@@ -433,7 +433,7 @@ public sealed partial class World
 		ref readonly var cmp = ref Component<T>();
 		EcsAssert.Panic(cmp.Size <= 0, "this is not a tag");
 
-		if (IsDeferred && !Has(entity, cmp.ID))
+		if (QueuesSet(entity, cmp.ID))
 		{
 			AddDeferred<T>(entity);
 
@@ -455,7 +455,7 @@ public sealed partial class World
 #if USE_PAIR
 		EcsAssert.Panic(cmp.Size > 0, "this is not a component");
 #endif
-		if (IsDeferred && !Has(entity, cmp.ID))
+		if (QueuesSet(entity, cmp.ID))
 		{
 			if (cmp.Size > 0)
 				SetDeferred(entity, component);
@@ -479,7 +479,7 @@ public sealed partial class World
 	/// <param name="id"></param>
 	public void Add(EcsID entity, EcsID id)
 	{
-		if (IsDeferred && !Has(entity, id))
+		if (QueuesSet(entity, id))
 		{
 			SetDeferred(entity, id, null, 0);
 

@@ -6,6 +6,8 @@ public sealed partial class World
 {
 	private readonly ConcurrentQueue<DeferredOp> _operations = new();
 	private readonly Dictionary<(EcsID entity, EcsID component), object> _deferredComponentCache = new();
+	// Components with a queued unset: a set after it must queue too, or the unset would undo it.
+	private readonly HashSet<(EcsID entity, EcsID component)> _deferredUnsets = new();
 	private WorldState _worldState = new() { Locks = 0 };
 
 	public bool IsDeferred => _worldState.Locks > 0;
@@ -13,6 +15,10 @@ public sealed partial class World
 
 
 
+
+	// While deferred, a set queues when the component is missing or about to be removed.
+	private bool QueuesSet(EcsID entity, EcsID id)
+		=> IsDeferred && (!Has(entity, id) || _deferredUnsets.Contains((entity, id)));
 
 	public void BeginDeferred()
 	{
@@ -122,6 +128,7 @@ public sealed partial class World
 	internal void UnsetDeferred<T>(EcsID entity) where T : struct
 	{
 		ref readonly var cmp = ref Component<T>();
+		_deferredUnsets.Add((entity, cmp.ID));
 
 		var cmd = new DeferredOp()
 		{
@@ -136,6 +143,7 @@ public sealed partial class World
 	internal void UnsetDeferred(EcsID entity, EcsID id)
 	{
 		var cmp = new ComponentInfo(id, 0);
+		_deferredUnsets.Add((entity, cmp.ID));
 
 		var cmd = new DeferredOp()
 		{
@@ -230,6 +238,7 @@ public sealed partial class World
 	{
 		// Clear deferred component cache
 		_deferredComponentCache.Clear();
+		_deferredUnsets.Clear();
 
 		while (_operations.TryDequeue(out var op))
 		{

@@ -102,6 +102,42 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
+		public void Deferred_SetUnsetSetInOneBatchEndsSet()
+		{
+			using var ctx = new Context();
+			var entity = ctx.World.Entity();
+
+			ctx.World.BeginDeferred();
+			entity.Set(new IntComponent() { Value = 1 });
+			entity.Unset<IntComponent>();
+			entity.Set(new IntComponent() { Value = 2 });
+			ctx.World.EndDeferred();
+
+			Assert.True(entity.Has<IntComponent>());
+			Assert.Equal(2, entity.Get<IntComponent>().Value);
+		}
+
+		[Fact]
+		public void Deferred_UnsetThenSetOnAPresentComponentEndsSet()
+		{
+			using var ctx = new Context();
+			var entity = ctx.World.Entity();
+			entity.Set(new IntComponent() { Value = 1 });
+			entity.Set<NormalTag>();
+
+			ctx.World.BeginDeferred();
+			entity.Unset<IntComponent>();
+			entity.Set(new IntComponent() { Value = 2 });
+			entity.Unset<NormalTag>();
+			entity.Set<NormalTag>();
+			ctx.World.EndDeferred();
+
+			Assert.True(entity.Has<IntComponent>());
+			Assert.Equal(2, entity.Get<IntComponent>().Value);
+			Assert.True(entity.Has<NormalTag>());
+		}
+
+		[Fact]
 		public void Deferred_GetComponent()
 		{
 			using var ctx = new Context();
