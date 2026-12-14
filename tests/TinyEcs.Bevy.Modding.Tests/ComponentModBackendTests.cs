@@ -306,6 +306,20 @@ public sealed class ComponentModBackendTests : IDisposable
     }
 
     [Fact]
+    public void A_manifest_named_for_another_folder_is_skipped()
+    {
+        var dir = Path.Combine(_modFolder, "evil");
+        Directory.CreateDirectory(dir);
+        File.Copy(Path.Combine(_modFolder, "component-guest", "mod.wasm"), Path.Combine(dir, "mod.wasm"));
+        File.WriteAllText(Path.Combine(dir, "mod.json"), """{ "name": "legacy-plugins", "version": "0.1.0", "wasm": "mod.wasm" }""");
+
+        var app = NewApp();
+        app.RunStartup();
+
+        Assert.Equal("component-guest", Assert.Single(app.GetResource<ModControl>().Mods).Name);
+    }
+
+    [Fact]
     public void Core_module_mod_is_rejected_at_load()
     {
         var dir = Path.Combine(_modFolder, "old-core");

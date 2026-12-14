@@ -592,8 +592,15 @@ public readonly struct ModdingPlugin : IPlugin
             return null;
         }
 
+        var folder = Path.GetFileName(dir);
         if (string.IsNullOrEmpty(manifest.Name))
-            manifest.Name = Path.GetFileName(dir);
+            manifest.Name = folder;
+        else if (!string.Equals(manifest.Name, folder, StringComparison.OrdinalIgnoreCase))
+        {
+            // A mod can write its own mod.json: the name is its identity (storage, sockets), so it can't claim another's.
+            Console.WriteLine("[ecs-mod] skipped {0}: mod.json is named '{1}', not its folder's name", dir, manifest.Name);
+            return null;
+        }
 
         return (manifest, wasmPath);
     }
