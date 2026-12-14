@@ -288,6 +288,24 @@ public sealed class ComponentModBackendTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_reload_disables_the_mod()
+    {
+        var app = NewApp();
+        app.RunStartup();
+        app.Update();
+
+        // A core module on disk now: the reload rejects it after the mod's tables are cleared.
+        File.WriteAllBytes(Path.Combine(_modFolder, "component-guest", "mod.wasm"), [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]);
+        var control = app.GetResource<ModControl>();
+        control.Reload(0);
+        app.Update();
+        app.Update();
+
+        Assert.False(Assert.Single(control.Mods).Enabled);
+        Assert.False(app.GetResource<ModRuntimes>().Runtimes[0].Enabled);
+    }
+
+    [Fact]
     public void Core_module_mod_is_rejected_at_load()
     {
         var dir = Path.Combine(_modFolder, "old-core");

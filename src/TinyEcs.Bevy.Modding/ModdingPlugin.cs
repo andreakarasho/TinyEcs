@@ -874,11 +874,21 @@ public readonly struct ModdingPlugin : IPlugin
 
         // Backend tears down + re-instantiates (reusing host imports where it applies)
         // and re-runs setup, which repopulates ctx.Systems via the guest.
-        var source = config.WasmManifestSource != null
-            ? new ModSource(rt.Manifest.Name, null)
-            : ReadModBytes(rt.Manifest.Name, rt.WasmPath);
-        RejectCoreModule(rt.Manifest, source.Bytes);
-        rt.Instance.Reload(in source);
+        try
+        {
+            var source = config.WasmManifestSource != null
+                ? new ModSource(rt.Manifest.Name, null)
+                : ReadModBytes(rt.Manifest.Name, rt.WasmPath);
+            RejectCoreModule(rt.Manifest, source.Bytes);
+            rt.Instance.Reload(in source);
+        }
+        catch
+        {
+            // Its systems and observers are already cleared: left enabled, it would run against the empty tables.
+            rt.Enabled = false;
+            if (info != null) info.Enabled = false;
+            throw;
+        }
 
         // The CEILING above, made visible: the host globals wired at first load stay
         // bound to the observer set the mod declared THEN. A reload declaring a
