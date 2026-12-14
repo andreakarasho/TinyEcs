@@ -602,30 +602,6 @@ node that is really the world (a full-screen viewport) is tagged
 `.Before(UiWheelRoutingPlugin.Label)`; a host capturing the wheel consumes it
 before the router runs.
 
-### `EcsInspectorPlugin`
-
-Debug window listing every non-empty archetype: a clickable header per
-archetype (entity count + component names), expanding to a table with one row
-per entity (first 50) and one column per component — data components show their
-value (`ToString`, or `field=value` when the type keeps the default one), tags a
-filled square. Rebuilt every second.
-
-```csharp
-app.AddPlugin(new EcsInspectorPlugin { Style = new EcsInspectorStyle { /* fonts, colours */ } });
-commands.EmitTrigger(new EcsInspectorToggle()); // open / close
-```
-
-The window root carries `UiMovable`. Decorate through marker components with
-`OnAdd<T>` observers: `EcsInspectorList` (the scroll container, e.g. attach a
-scrollbar), `EcsInspectorHeader` (archetype rows, e.g. hover feedback),
-`EcsInspectorCell` (truncated cells and column names; `FullText` holds the whole
-string, e.g. for a tooltip).
-
-It reads storage through `WorldArchetypes`, a read-only system param over
-`World.Archetypes` / `World.ComponentType(id)` / `Archetype.EntityIdAt(row)` /
-`Archetype.GetBoxed(column, row)`. Run systems using it `SingleThreaded()`.
-`GetBoxed` allocates and value formatting uses reflection — debug tooling only.
-
 ## Keyboard focus (`UiFocusPlugin`)
 
 bevy_input_focus-style. One resource, `InputFocus { Entity }` (`Get` / `Set` /
