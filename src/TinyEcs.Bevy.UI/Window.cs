@@ -41,6 +41,11 @@ public struct UiDragYield;
 /// press is still consumed so world systems don't act under the window.</summary>
 public struct UiNoRightClickClose;
 
+/// <summary>A modal window root (<c>&lt;dialog&gt;.showModal()</c>): while one exists, everything outside
+/// every modal is inert. The pick answers a modal root for a point outside them all, so what is
+/// behind (other windows, the world) gets no hover, click, press, drag or wheel.</summary>
+public struct UiModal;
+
 /// <summary>Popup root (context menu, dropdown, completion list): a press outside
 /// its subtree despawns it, as does any right press. Layout is the root's own
 /// Node; this marker is only the gesture.</summary>

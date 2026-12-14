@@ -23,6 +23,9 @@ public readonly struct UiHit
 
 	public static readonly UiHit None = new(0, int.MinValue);
 	public bool Found => Entity != 0;
+	/// <summary>A point outside every open <see cref="UiModal"/>: <see cref="Entity"/> is a modal's root, as
+	/// a blocker only (no raise, drag or right-click close).</summary>
+	public bool ModalBlock => PaintOrder == int.MaxValue;
 }
 
 /// <summary>
@@ -202,6 +205,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public readonly Query<Data<UiContainsByBounds>> Bounds;
 	public readonly Query<Data<Node>> Nodes;
 	public readonly Query<Data<ClipToParent>> ClipToParents;
+	public readonly Query<Data<UiModal>> Modals;
 	public readonly Res<UiPickCache> Cache;
 
 	public UiGesturePick()
@@ -212,6 +216,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		Bounds = Add(new Query<Data<UiContainsByBounds>>());
 		Nodes = Add(new Query<Data<Node>>());
 		ClipToParents = Add(new Query<Data<ClipToParent>>());
+		Modals = Add(new Query<Data<UiModal>>());
 		Cache = Add(new Res<UiPickCache>());
 	}
 
@@ -228,7 +233,39 @@ public sealed class UiGesturePick : CompositeSystemParam
 
 	/// <summary>Live pick (no cache) with every filter applied.</summary>
 	public UiHit Compute(Vector2 pos)
-		=> UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents);
+		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents));
+
+	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
+	/// <paramref name="entity"/> is inside one).</summary>
+	public ulong InertUnder(ulong entity)
+	{
+		ulong any = 0;
+		foreach (var (m, _) in Modals)
+		{
+			if (Within(entity, m.Ref)) return 0;
+			any = m.Ref;
+		}
+		return any;
+	}
+
+	// A hit outside every modal becomes the modal's root (above all): it blocks, and no gesture finds what is behind.
+	private UiHit UnderModal(UiHit hit)
+	{
+		var modal = InertUnder(hit.Entity);
+		return modal == 0 ? hit : new UiHit(modal, int.MaxValue);
+	}
+
+	private bool Within(ulong entity, ulong ancestor)
+	{
+		for (int i = 0; i < 64 && entity != 0; i++)
+		{
+			if (entity == ancestor) return true;
+			if (!Parents.TryGet(entity, out var row)) return false;
+			var (_, p) = row;
+			entity = (ulong)p.Ref.Id;
+		}
+		return false;
+	}
 
 	/// <summary>Topmost painted, visible element under <paramref name="pos"/>. Served
 	/// from the cache when it was computed at this position for the current layout.</summary>

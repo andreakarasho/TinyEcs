@@ -46,7 +46,7 @@ internal static class InteractionSystem
 		// UiPickCache, refreshed right after layout at this pointer position.
 		var hit = pick.Topmost(p.Position);
 		ulong hovered = UiPick.AncestorWith(hit.Entity, interactives, pick.Parents);
-		if (hovered != 0 && disabled.Contains(hovered))
+		if (hovered != 0 && (disabled.Contains(hovered) || hit.ModalBlock))
 			hovered = 0;
 
 		ctx.Value.HoveredEntity = hovered;

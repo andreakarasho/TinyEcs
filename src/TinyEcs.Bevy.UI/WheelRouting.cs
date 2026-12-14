@@ -94,6 +94,12 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		int topWindowZ = int.MinValue;
 		var uiHit = UiPick.Topmost(pos, pick.Rendered, pick.Parents, pixelHit: ctx.Value.PixelHitTest);
 		bool overUi = uiHit.Found && !passQ.Contains(uiHit.Entity);
+		// Under a modal only the modal scrolls; the wheel goes nowhere else.
+		if (pick.InertUnder(topScroll != 0 ? topScroll : uiHit.Entity) != 0)
+		{
+			mouse.Value.ConsumeWheel();
+			return;
+		}
 		if (overUi)
 		{
 			var root = pick.MovableRoot(uiHit.Entity);

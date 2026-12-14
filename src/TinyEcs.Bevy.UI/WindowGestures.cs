@@ -144,7 +144,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// this same press: consuming their edge would starve it.
 		if (once)
 		{
-			pressTarget.Value = pick.TopmostMovable(mouse.Value.Position);
+			pressTarget.Value = pick.Topmost(mouse.Value.Position).ModalBlock ? 0 : pick.TopmostMovable(mouse.Value.Position);
 			if (pressTarget.Value != 0 && !noCloseQ.Contains(pressTarget.Value))
 				mouse.Value.Consume(MouseButton.Right);
 			return;
@@ -329,7 +329,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// roots, so the drag starts on an opaque child where the window's own
 		// background is transparent.
 		var hit = pick.Topmost(pos);
-		if (!hit.Found) return;
+		if (!hit.Found || hit.ModalBlock) return;
 
 		var owner = pick.MovableRoot(hit.Entity);
 		if (owner == 0) return;

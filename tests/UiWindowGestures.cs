@@ -273,6 +273,33 @@ public class UiWindowGestureTests
 		Assert.False(rig.Alive(win));
 	}
 
+	// A modal makes what is outside it inert: a window behind it neither drags nor closes, and the pick
+	// answers the modal for a point outside it (it blocks, as a blocker only).
+	[Fact]
+	public void A_modal_leaves_the_windows_behind_it_inert()
+	{
+		var rig = new GestureRig();
+		var behind = rig.Window(100, 50, 80, 80, paintOrder: 1);
+		var modal = rig.Window(300, 50, 80, 80, paintOrder: 2, z: 5);
+		rig.World.Set<UiModal>(modal);
+
+		rig.Press(140, 90);
+		rig.Step(160, 110, MouseButtons.Left);
+		rig.Step(160, 110);
+		Assert.Equal(100f, rig.World.Get<UiNode>(behind).Left.Value);
+		Assert.Equal(300f, rig.World.Get<UiNode>(modal).Left.Value);
+
+		rig.Press(140, 90, MouseButtons.Right);
+		rig.Step(140, 90);
+		Assert.True(rig.Alive(behind));
+		Assert.True(rig.Alive(modal));
+
+		// The modal itself still takes its gestures.
+		rig.Press(340, 90, MouseButtons.Right);
+		rig.Step(340, 90);
+		Assert.False(rig.Alive(modal));
+	}
+
 	[Fact]
 	public void Right_click_released_after_dragging_off_does_not_close()
 	{
