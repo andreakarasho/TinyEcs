@@ -130,7 +130,7 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<Text>, Filter<With<EditableText>, Without<MaskedText>, Without<MultilineText>>>,
             Query<Data<MaskedText>, Filter<With<EditableText>>>,
             Query<Data<MultilineText>, With<EditableText>>,
-            Query<Data<ReadOnlyText>>> writeBackFn = WriteBack;
+            Query<Data<ReadOnlyText>>, Query<Data<TextLimit>>> writeBackFn = WriteBack;
         Action<Res<ActiveTextEdit>, Res<Time>,
             Query<Data<Node, TextEditCaret>>,
             Query<Data<Node, TextEditSelection>>,
@@ -1024,12 +1024,24 @@ public sealed class UiTextEditPlugin : IPlugin
         Query<Data<Text>, Filter<With<EditableText>, Without<MaskedText>, Without<MultilineText>>> textQ,
         Query<Data<MaskedText>, Filter<With<EditableText>>> maskedQ,
         Query<Data<MultilineText>, With<EditableText>> multiQ,
-        Query<Data<ReadOnlyText>> readOnlyQ)
+        Query<Data<ReadOnlyText>> readOnlyQ,
+        Query<Data<TextLimit>> limitQ)
     {
         var a = edit.Value;
         if (a.Entity == 0) return;
 
         var value = a.Buffer.ToString();
+        if (limitQ.TryGet(a.Entity, out var limitRow))
+        {
+            var (_, limit) = limitRow;
+            var (kept, caret) = limit.Ref.ApplyAt(value, a.State.Cursor);
+            if (!string.Equals(kept, value, StringComparison.Ordinal))
+            {
+                a.SetBuffer(kept);
+                a.State.Cursor = a.State.SelectStart = a.State.SelectEnd = caret;
+                value = kept;
+            }
+        }
         // Read-only: undo whatever the keys did to the buffer, keep caret + selection.
         if (readOnlyQ.Contains(a.Entity) && textQ.TryGet(a.Entity, out var roRow))
         {

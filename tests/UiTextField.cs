@@ -115,6 +115,24 @@ public class UiTextFieldTests
 		Assert.Equal("hi", Value(app, field));
 	}
 
+	// A limit trims typing at write-back: the overflow comes off the insert at the caret, not the tail.
+	[Fact]
+	public void A_text_limit_refuses_the_overflow_at_the_caret()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "ab");
+		app.GetWorld().Set(field, new TextLimit { MaxChars = 3, DigitsOnly = false });
+		Click(app, 110, 110);
+		Type(app, "xyz");
+		// The click put the caret after "a": "axyzb" keeps the first of the insert.
+		Assert.Equal("axb", Value(app, field));
+		Assert.Equal(2, app.GetResource<ActiveTextEdit>().State.Cursor);
+
+		Assert.Equal(("abc", 2), new TextLimit { MaxChars = 3 }.ApplyAt("abxyc", 4));
+		Assert.Equal(("abc", 0), new TextLimit { MaxChars = 3 }.ApplyAt("xabc", 1));
+		Assert.Equal(("12", 1), new TextLimit { DigitsOnly = true }.ApplyAt("1a2", 2));
+	}
+
 	[Fact]
 	public void Backspace_deletes_and_changed_fires()
 	{

@@ -22,6 +22,35 @@ public struct EditableText
 	public bool Multiline;
 }
 
+/// <summary>On an <see cref="EditableText"/> field: what it accepts. Typing and pasting past it are
+/// trimmed at write-back (<c>&lt;input maxlength&gt;</c>, <c>type=number</c>).</summary>
+public struct TextLimit
+{
+	/// <summary>0: no limit.</summary>
+	public int MaxChars;
+	public bool DigitsOnly;
+
+	/// <summary><paramref name="value"/> within the limit, with <paramref name="caret"/> mapped. The
+	/// overflow comes off the run just typed or pasted, which ends at the caret: <c>&lt;input
+	/// maxlength&gt;</c> refuses the insert rather than dropping the tail.</summary>
+	public readonly (string Value, int Caret) ApplyAt(string value, int caret)
+	{
+		var sb = new System.Text.StringBuilder(value.Length);
+		int kept = 0;
+		for (int i = 0; i < value.Length; i++)
+		{
+			if (DigitsOnly && !char.IsAsciiDigit(value[i])) continue;
+			if (i < caret) kept++;
+			sb.Append(value[i]);
+		}
+		int excess = MaxChars > 0 ? Math.Max(0, sb.Length - MaxChars) : 0;
+		int cut = Math.Min(excess, kept);
+		sb.Remove(kept - cut, cut);
+		if (MaxChars > 0 && sb.Length > MaxChars) sb.Length = MaxChars;
+		return (sb.ToString(), kept - cut);
+	}
+}
+
 /// <summary>On an <see cref="EditableText"/> field: select + copy only. Every edit
 /// is reverted at write-back.</summary>
 public struct ReadOnlyText;
