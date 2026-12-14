@@ -302,9 +302,7 @@ internal sealed class ModAbiRunner : IModInstance
                 stat.Calls++;
                 stat.BytesIn += len;
                 stat.BytesOut += reply.Length;
-                stat.BuildTicks += t1 - t0;
-                stat.GuestTicks += t2 - t1;
-                stat.ApplyTicks += ModProfiler.Now() - t2;
+                stat.Call(t1 - t0, t2 - t1, ModProfiler.Now() - t2);
             }
         }
         finally
@@ -668,8 +666,7 @@ internal sealed class ModAbiRunner : IModInstance
                 stat.Calls++;
                 stat.BytesIn += len;
                 stat.BytesOut += reply.Length;
-                stat.GuestTicks += t2 - t1;
-                stat.ApplyTicks += ModProfiler.Now() - t2;
+                stat.Call(0, t2 - t1, ModProfiler.Now() - t2);
             }
         }
         finally

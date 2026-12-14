@@ -17,6 +17,17 @@ internal static class ModProfiler
     internal sealed class Stat
     {
         public long Calls, Skipped, Rows, BytesIn, BytesOut, BuildTicks, GuestTicks, ApplyTicks;
+        // The costliest single call's split: the hitch an average hides.
+        public long WorstBuild, WorstGuest, WorstApply;
+
+        public void Call(long build, long guest, long apply)
+        {
+            BuildTicks += build;
+            GuestTicks += guest;
+            ApplyTicks += apply;
+            if (build + guest + apply > WorstBuild + WorstGuest + WorstApply)
+                (WorstBuild, WorstGuest, WorstApply) = (build, guest, apply);
+        }
     }
 
     private sealed class ModStats
@@ -107,11 +118,16 @@ internal static class ModProfiler
     {
         if (s_frames == 0)
             return;
+        Console.Write(ReportText(now, s_frames));
+    }
+
+    internal static string ReportText(long now, long frames)
+    {
         var ms = 1000.0 / Stopwatch.Frequency;
-        var f = (double)s_frames;
+        var f = (double)frames;
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
-        sb.AppendFormat(inv, "[mod-profile] {0} frames in {1:F1}s\n", s_frames, (now - s_windowStart) * ms / 1000.0);
+        sb.AppendFormat(inv, "[mod-profile] {0} frames in {1:F1}s\n", frames, (now - s_windowStart) * ms / 1000.0);
         foreach (var (mod, m) in s_mods)
         {
             double total = 0;
@@ -131,13 +147,17 @@ internal static class ModProfiler
                     "[mod-profile]   {0,-40} calls/f {1,6:F2} skip/f {2,5:F2} rows/f {3,7:F1} in/f {4,7:F0}B out/f {5,6:F0}B build {6:F3} guest {7:F3} apply {8:F3} ms/f\n",
                     key, s.Calls / f, s.Skipped / f, s.Rows / f, s.BytesIn / f, s.BytesOut / f,
                     s.BuildTicks * ms / f, s.GuestTicks * ms / f, s.ApplyTicks * ms / f);
+                var worst = (s.WorstBuild + s.WorstGuest + s.WorstApply) * ms;
+                if (worst > 1.0)
+                    sb.AppendFormat(inv, "[mod-profile]     worst call {0:F3} ms (build {1:F3} guest {2:F3} apply {3:F3})\n",
+                        worst, s.WorstBuild * ms, s.WorstGuest * ms, s.WorstApply * ms);
             }
             AppendTopIds(sb, m.PacketIds, 0, "in", f);
             AppendTopIds(sb, m.PacketIds, 256, "out", f);
             m.Entries.Clear();
             Array.Clear(m.PacketIds);
         }
-        Console.Write(sb.ToString());
+        return sb.ToString();
     }
 
     private static void AppendTopIds(StringBuilder sb, long[] ids, int baseIdx, string dir, double frames)
