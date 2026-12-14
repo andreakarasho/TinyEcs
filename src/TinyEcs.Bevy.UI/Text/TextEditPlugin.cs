@@ -588,8 +588,9 @@ public sealed class UiTextEditPlugin : IPlugin
             // Ctrl+Y is the OTHER redo every Windows editor ships; Ctrl+Shift+Z is
             // the one this editor already had. Both, so neither muscle memory loses.
             if (Edge(KeyCode.Y)) TextEdit.Key(a, a.State, TextEditKey.Redo);
-            if (Edge(KeyCode.Left)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.WordLeft, shift); }
-            if (Edge(KeyCode.Right)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.WordRight, shift); }
+            // Word moves stop where VS Code's do (`foo.bar`: `bar`, `.`, `foo`).
+            if (Edge(KeyCode.Left)) MoveCaret(a, WordLeft(a.Buffer, a.State.Cursor, false), shift);
+            if (Edge(KeyCode.Right)) MoveCaret(a, WordRight(a.Buffer, a.State.Cursor, false), shift);
             // Ctrl+Home/End = document start/end (plain Home/End are per line).
             if (Edge(KeyCode.Home)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.TextStart, shift); }
             if (Edge(KeyCode.End)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.TextEnd, shift); }
@@ -606,17 +607,36 @@ public sealed class UiTextEditPlugin : IPlugin
             if (Edge(KeyCode.Delete))
             {
                 a.RowGoalX = null;
-                if (a.State.SelectStart == a.State.SelectEnd) TextEdit.Key(a, a.State, TextEditKey.WordRight, shift: true);
+                if (a.State.SelectStart == a.State.SelectEnd)
+                {
+                    int c = a.State.Cursor;
+                    SetSelection(a, c, WordRight(a.Buffer, c, true));
+                }
                 TextEdit.Key(a, a.State, TextEditKey.Delete);
+            }
+            // VS Code's line keys: Ctrl+Enter / Ctrl+Shift+Enter open a line below / above, Ctrl+Shift+K deletes the
+            // line(s), Ctrl+L selects them, Ctrl+] / Ctrl+[ (in)dent them.
+            if (a.Multiline)
+            {
+                if (Edge(KeyCode.Enter)) OpenLine(a, shift);
+                if (Edge(KeyCode.K) && shift) DeleteLines(a);
+                if (Edge(KeyCode.L)) SelectLines(a);
+                if (Edge(KeyCode.OemCloseBrackets)) ShiftLines(a, false);
+                if (Edge(KeyCode.OemOpenBrackets)) ShiftLines(a, true);
             }
             return;
         }
 
         if (Edge(KeyCode.Left)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.Left, shift); }
         if (Edge(KeyCode.Right)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.Right, shift); }
-        if (Edge(KeyCode.Home)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.LineStart, shift); }
+        if (Edge(KeyCode.Home))
+        {
+            a.RowGoalX = null;
+            if (!(a.Multiline && SmartHome(a, shift))) TextEdit.Key(a, a.State, TextEditKey.LineStart, shift);
+        }
         if (Edge(KeyCode.End)) { a.RowGoalX = null; TextEdit.Key(a, a.State, TextEditKey.LineEnd, shift); }
         if (Edge(KeyCode.Delete)) TextEdit.Key(a, a.State, TextEditKey.Delete);
+        bool alt = Modifier(kb.Value, KeyCode.LeftAlt, KeyCode.RightAlt);
         // Multiline fields: arrows move between rows, Enter inserts a newline.
         // Enter newline comes from the key (not the char path): backends also
         // synthesize Enter as a TextInput '\r' (char 13), but RouteChars drops
@@ -628,28 +648,33 @@ public sealed class UiTextEditPlugin : IPlugin
             // list is short (its owner caps it), so Page* still move the caret.
             var items = CompletionLive(a, completion.Value);
             SyncCompletionSelection(a, items, completion.Value.Prefix);
+            // Alt+Up / Down move the line(s), Shift+Alt+Up / Down copy them (VS Code).
             if (Edge(KeyCode.Up))
             {
-                if (items != null) StepCompletion(a, items, -1);
+                if (alt) { if (shift) CopyLines(a, false); else MoveLines(a, false); }
+                else if (items != null) StepCompletion(a, items, -1);
                 else MoveRows(a, -1, shift);
             }
             if (Edge(KeyCode.Down))
             {
-                if (items != null) StepCompletion(a, items, 1);
+                if (alt) { if (shift) CopyLines(a, true); else MoveLines(a, true); }
+                else if (items != null) StepCompletion(a, items, 1);
                 else MoveRows(a, 1, shift);
             }
             if (Edge(KeyCode.PageUp)) MoveRows(a, -ActiveTextEdit.RowsPerPage, shift);
             if (Edge(KeyCode.PageDown)) MoveRows(a, ActiveTextEdit.RowsPerPage, shift);
-            // Shift+Enter is the same newline: a multiline field has no "submit",
-            // so there is no second meaning to give it.
-            if (Edge(KeyCode.Enter)) TextEdit.InputChar(a, a.State, '\n');
+            // Shift+Enter is the same newline: a multiline field has no "submit", so there is no second meaning to
+            // give it. The new line keeps the indent, one more after an opening bracket.
+            if (Edge(KeyCode.Enter)) NewlineIndented(a);
             // Tab indents instead of moving focus — UiFocusPlugin consumed Tab for
             // the multiline field, so Tab navigation yields. Backends that deliver
             // Tab as char 9 (and Delete/Home/End as 127/2/3) are dropped by
             // ClassifyChar, so this can't double.
+            // Over a selection across lines, Tab / Shift+Tab (in)dent every line.
             if (Edge(KeyCode.Tab))
             {
-                if (shift) Outdent(a);
+                if (shift) ShiftLines(a, true);
+                else if (SpansLines(a)) ShiftLines(a, false);
                 else if (!TryComplete(a, completion.Value, a.CompletionSelected)) Indent(a);
             }
         }
@@ -825,25 +850,296 @@ public sealed class UiTextEditPlugin : IPlugin
         TextEdit.Paste(a, a.State, s_tabRun.AsSpan(0, count));
     }
 
-    // Shift+Tab: outdent the caret's line by up to one tab stop of leading spaces.
-    // Deleted through the selection so stb records it as a single undo step, then
-    // the caret is put back where it was minus what vanished in front of it.
-    private static void Outdent(ActiveTextEdit a)
-    {
-        int lineStart = LineStart(a, a.State.Cursor);
-        int count = 0;
-        while (count < TabSpaces && lineStart + count < a.Buffer.Length
-               && a.Buffer[lineStart + count] == ' ')
-            ++count;
-        if (count == 0) return;
+    // ── VS Code's line editing (multiline fields) ──
+    // Each edit is ONE replace of a buffer range through stb (so undo restores it), then the caret and selection are
+    // put where VS Code leaves them.
 
-        int cursor = a.State.Cursor;
-        a.State.SelectStart = lineStart;
-        a.State.SelectEnd = lineStart + count;
-        a.State.Cursor = lineStart + count;
-        TextEdit.Key(a, a.State, TextEditKey.Delete);
-        int moved = Math.Max(lineStart, cursor - count);
-        a.State.Cursor = a.State.SelectStart = a.State.SelectEnd = moved;
+    // Index of the '\n' that closes the BUFFER line holding `index` (or the buffer's end).
+    private static int LineEnd(ActiveTextEdit a, int index)
+    {
+        int len = a.Buffer.Length, i = Math.Clamp(index, 0, len);
+        while (i < len && a.Buffer[i] != '\n') ++i;
+        return i;
+    }
+
+    // Leading spaces of the line starting at `ls`.
+    private static int IndentAt(ActiveTextEdit a, int ls)
+    {
+        int n = 0;
+        for (int i = Math.Min(ls, a.Buffer.Length); i < a.Buffer.Length && a.Buffer[i] == ' '; i++) n++;
+        return n;
+    }
+
+    // (anchor, end, cursor). stb leaves stale equal bounds when nothing is selected: the caret then.
+    private static (int Anchor, int End, int Cursor) SelState(ActiveTextEdit a)
+    {
+        int c = a.State.Cursor;
+        return a.State.SelectStart == a.State.SelectEnd ? (c, c, c) : (a.State.SelectStart, a.State.SelectEnd, c);
+    }
+
+    // The selection's (low, high) bounds; the caret twice when nothing is selected.
+    private static (int Lo, int Hi) Selection(ActiveTextEdit a)
+    {
+        var (anchor, end, _) = SelState(a);
+        return (Math.Min(anchor, end), Math.Max(anchor, end));
+    }
+
+    // A selection that crosses a line break.
+    private static bool SpansLines(ActiveTextEdit a)
+    {
+        var (s0, s1) = Selection(a);
+        for (int i = Math.Min(s0, a.Buffer.Length); i < Math.Min(s1, a.Buffer.Length); i++)
+            if (a.Buffer[i] == '\n') return true;
+        return false;
+    }
+
+    // The lines the caret or selection touches: (start of the first, end of the last, its '\n' excluded). A selection
+    // ending at column 0 leaves that line out, as VS Code does.
+    private static (int Start, int End) LineBlock(ActiveTextEdit a)
+    {
+        var (s0, s1) = Selection(a);
+        int last = s1 > s0 && s1 == LineStart(a, s1) ? s1 - 1 : s1;
+        return (LineStart(a, s0), LineEnd(a, last));
+    }
+
+    private static string Slice(ActiveTextEdit a, int start, int end) => a.Buffer.ToString(start, end - start);
+
+    // `buffer[start..end]` becomes `with`, one undo step; the caret lands after it.
+    private static void ReplaceRange(ActiveTextEdit a, int start, int end, string with)
+    {
+        a.RowGoalX = null;
+        TextEdit.Replace(a, a.State, start, end, with);
+    }
+
+    private static void SetSelection(ActiveTextEdit a, int anchor, int cursor)
+    {
+        int len = a.Buffer.Length;
+        a.State.SelectStart = Math.Min(anchor, len);
+        a.State.SelectEnd = a.State.Cursor = Math.Min(cursor, len);
+    }
+
+    // Moves the selection / caret by `by` chars (the text under it moved).
+    private static void OffsetSelection(ActiveTextEdit a, (int Anchor, int End, int Cursor) sel, int by)
+    {
+        static int At(int p, int by) => Math.Max(0, p + by);
+        SetSelection(a, At(sel.Anchor, by), At(sel.End, by));
+        a.State.Cursor = Math.Min(At(sel.Cursor, by), a.Buffer.Length);
+    }
+
+    private static string Spaces(int n) => new(' ', Math.Max(0, n));
+
+    // The closer of a bracket that opens a block.
+    private static char? Closer(char c) => c switch { '{' => '}', '[' => ']', '(' => ')', _ => null };
+
+    // The last non-space char of buffer[from..to], or null.
+    private static char? LastNonSpace(ActiveTextEdit a, int from, int to)
+    {
+        for (int i = to - 1; i >= from; i--)
+            if (a.Buffer[i] != ' ') return a.Buffer[i];
+        return null;
+    }
+
+    // Enter: a new line at the current line's indent; after `{` / `[` / `(` one level deeper, and with the matching
+    // closer right after the caret, that closer goes to its own line below.
+    private static void NewlineIndented(ActiveTextEdit a)
+    {
+        var (s0, s1) = Selection(a);
+        int ls = LineStart(a, s0);
+        int indent = Math.Min(IndentAt(a, ls), s0 - ls);
+        var run = "\n" + Spaces(indent);
+        if (LastNonSpace(a, ls, s0) is { } opener && Closer(opener) is { } close)
+        {
+            run += Spaces(TabSpaces);
+            int caret = s0 + run.Length;
+            if (s1 < a.Buffer.Length && a.Buffer[s1] == close) run += "\n" + Spaces(indent);
+            ReplaceRange(a, s0, s1, run);
+            SetSelection(a, caret, caret);
+            return;
+        }
+        ReplaceRange(a, s0, s1, run);
+    }
+
+    // Ctrl+Enter: a new line below the caret's line (Ctrl+Shift+Enter: above), at its indent.
+    private static void OpenLine(ActiveTextEdit a, bool above)
+    {
+        int ls = LineStart(a, a.State.Cursor), le = LineEnd(a, a.State.Cursor);
+        int indent = Math.Min(IndentAt(a, ls), le - ls);
+        if (above)
+        {
+            ReplaceRange(a, ls, ls, Spaces(indent) + "\n");
+            SetSelection(a, ls + indent, ls + indent);
+        }
+        else
+        {
+            bool deeper = LastNonSpace(a, ls, le) is { } c && Closer(c) != null;
+            var run = "\n" + Spaces(indent + (deeper ? TabSpaces : 0));
+            ReplaceRange(a, le, le, run);
+            SetSelection(a, le + run.Length, le + run.Length);
+        }
+    }
+
+    // Ctrl+Shift+K: deletes the line(s), their line break with them.
+    private static void DeleteLines(ActiveTextEdit a)
+    {
+        var (bs, be) = LineBlock(a);
+        var (start, end) = be < a.Buffer.Length ? (bs, be + 1) : (Math.Max(0, bs - 1), be);
+        ReplaceRange(a, start, end, "");
+        int caret = LineStart(a, start);
+        SetSelection(a, caret, caret);
+    }
+
+    // Ctrl+L: selects the caret's line, its break included; again, the next line too.
+    private static void SelectLines(ActiveTextEdit a)
+    {
+        var (s0, s1) = Selection(a);
+        SetSelection(a, LineStart(a, s0), Math.Min(LineEnd(a, s1) + 1, a.Buffer.Length));
+    }
+
+    // Alt+Up / Down: swaps the line(s) with the line above / below.
+    private static void MoveLines(ActiveTextEdit a, bool down)
+    {
+        var (bs, be) = LineBlock(a);
+        var sel = SelState(a);
+        if (down)
+        {
+            if (be >= a.Buffer.Length) return;
+            int ne = LineEnd(a, be + 1);
+            ReplaceRange(a, bs, ne, Slice(a, be + 1, ne) + "\n" + Slice(a, bs, be));
+            OffsetSelection(a, sel, ne - be);
+        }
+        else
+        {
+            if (bs == 0) return;
+            int ps = LineStart(a, bs - 1);
+            ReplaceRange(a, ps, be, Slice(a, bs, be) + "\n" + Slice(a, ps, bs - 1));
+            OffsetSelection(a, sel, -(bs - ps));
+        }
+    }
+
+    // Shift+Alt+Up / Down: duplicates the line(s) above / below; the selection rides the copy.
+    private static void CopyLines(ActiveTextEdit a, bool down)
+    {
+        var (bs, be) = LineBlock(a);
+        var sel = SelState(a);
+        var block = Slice(a, bs, be);
+        if (down)
+        {
+            ReplaceRange(a, be, be, "\n" + block);
+            OffsetSelection(a, sel, block.Length + 1);
+        }
+        else
+        {
+            ReplaceRange(a, bs, bs, block + "\n");
+            OffsetSelection(a, sel, 0);
+        }
+    }
+
+    // Indents (one tab stop of spaces, blank lines skipped) or outdents (up to one tab stop of leading spaces) every
+    // line of the block; the caret and selection stay on their text.
+    private static void ShiftLines(ActiveTextEdit a, bool @out)
+    {
+        var (bs, be) = LineBlock(a);
+        // (line start, chars added (+) / removed (-) at it)
+        var lines = new List<(int Start, int D)>();
+        for (int ls = bs; ; )
+        {
+            int le = LineEnd(a, ls);
+            int lead = Math.Min(IndentAt(a, ls), le - ls);
+            int d = @out ? -Math.Min(lead, TabSpaces) : le == ls ? 0 : TabSpaces;
+            lines.Add((ls, d));
+            if (le >= be) break;
+            ls = le + 1;
+        }
+        if (lines.TrueForAll(l => l.D == 0)) return;
+        var run = new System.Text.StringBuilder(be - bs + lines.Count * TabSpaces);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var (ls, d) = lines[i];
+            if (i > 0) run.Append('\n');
+            run.Append(' ', Math.Max(d, 0));
+            run.Append(a.Buffer, ls + Math.Max(-d, 0), LineEnd(a, ls) - ls - Math.Max(-d, 0));
+        }
+        var (sAnchor, sEnd, sCursor) = SelState(a);
+        bool hasSelection = sAnchor != sEnd;
+        int Map(int p)
+        {
+            int delta = 0;
+            foreach (var (ls, d) in lines)
+            {
+                if (p < ls || (p == ls && d > 0 && hasSelection)) break;
+                delta += d < 0 ? Math.Max(d, -(p - ls)) : d;
+            }
+            return Math.Max(0, p + delta);
+        }
+        int anchor = Map(sAnchor), end = Map(sEnd), cursor = Map(sCursor);
+        ReplaceRange(a, bs, be, run.ToString());
+        SetSelection(a, anchor, end);
+        a.State.Cursor = Math.Min(cursor, a.Buffer.Length);
+    }
+
+    // Home on a code line: to its first non-space char, again to column 0. False (plain Home) on a wrapped
+    // continuation row, which has no indent of its own.
+    private static bool SmartHome(ActiveTextEdit a, bool shift)
+    {
+        int c = Math.Min(a.State.Cursor, a.Buffer.Length);
+        int ls = LineStart(a, c);
+        foreach (var r in a.Rows)
+            if (r.Start > ls && r.Start <= c && r.Start < a.Buffer.Length && a.Buffer[r.Start - 1] != '\n')
+                return false;
+        int first = ls + Math.Min(IndentAt(a, ls), LineEnd(a, ls) - ls);
+        int target = c == first ? ls : first;
+        int anchor = shift && a.State.SelectStart != a.State.SelectEnd ? a.State.SelectStart : shift ? c : target;
+        SetSelection(a, anchor, target);
+        return true;
+    }
+
+    // The caret to `to`; with Shift the selection follows it from its anchor.
+    private static void MoveCaret(ActiveTextEdit a, int to, bool shift)
+    {
+        a.RowGoalX = null;
+        var (anchor, _, _) = SelState(a);
+        SetSelection(a, shift ? anchor : to, to);
+    }
+
+    // VS Code's default `editor.wordSeparators`: a run of them is a word of its own.
+    private const string WordSeparators = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
+
+    private enum CharClass { Newline, Space, Separator, Word }
+
+    private static CharClass ClassOf(char c) => c == '\n' ? CharClass.Newline
+        : char.IsWhiteSpace(c) ? CharClass.Space
+        : WordSeparators.Contains(c) ? CharClass.Separator
+        : CharClass.Word;
+
+    // Where Ctrl+Left (`delete` false) / Ctrl+Backspace (`delete` true) stop, from `c`, as VS Code: at a line start,
+    // just over the line break; else over the spaces, then one run of word chars or of separators. Deleting, 2+
+    // spaces before the caret go alone (VS Code's whitespace heuristic), and nothing past the line start is taken.
+    public static int WordLeft(System.Text.StringBuilder buf, int c, bool delete)
+    {
+        c = Math.Clamp(c, 0, buf.Length);
+        if (c == 0) return 0;
+        if (buf[c - 1] == '\n') return c - 1;
+        int i = c;
+        while (i > 0 && ClassOf(buf[i - 1]) == CharClass.Space) i--;
+        if ((delete && c - i >= 2) || i == 0 || buf[i - 1] == '\n') return i;
+        var run = ClassOf(buf[i - 1]);
+        while (i > 0 && ClassOf(buf[i - 1]) == run) i--;
+        return i;
+    }
+
+    // Ctrl+Right / Ctrl+Delete: WordLeft mirrored (to the END of the next word).
+    public static int WordRight(System.Text.StringBuilder buf, int c, bool delete)
+    {
+        int len = buf.Length;
+        c = Math.Clamp(c, 0, len);
+        if (c == len) return len;
+        if (buf[c] == '\n') return c + 1;
+        int i = c;
+        while (i < len && ClassOf(buf[i]) == CharClass.Space) i++;
+        if ((delete && i - c >= 2) || i == len || buf[i] == '\n') return i;
+        var run = ClassOf(buf[i]);
+        while (i < len && ClassOf(buf[i]) == run) i++;
+        return i;
     }
 
     // Index just past the '\n' that opens the BUFFER line holding `index` (0 on the
@@ -932,7 +1228,10 @@ public sealed class UiTextEditPlugin : IPlugin
     // RouteChars can drop the chord's composed text for as long as the letter is
     // physically down.
     private static readonly KeyCode[] s_chordKeys =
-        { KeyCode.A, KeyCode.C, KeyCode.X, KeyCode.V, KeyCode.Y, KeyCode.Z, KeyCode.Left, KeyCode.Right };
+    {
+        KeyCode.A, KeyCode.C, KeyCode.X, KeyCode.V, KeyCode.Y, KeyCode.Z, KeyCode.Left, KeyCode.Right,
+        KeyCode.K, KeyCode.L, KeyCode.OemOpenBrackets, KeyCode.OemCloseBrackets,
+    };
 
     // Is the key down this frame, or was it down last frame? One frame of grace
     // (IsReleased) so the auto-repeat char that arrives in the same poll as the
@@ -1350,22 +1649,8 @@ public sealed class UiTextEditPlugin : IPlugin
     // what the key path used to see.
     public static void SelectWordBackAt(ActiveTextEdit a)
     {
-        var buf = a.Buffer.ToString();
-        int len = buf.Length;
-        int c = Math.Clamp(a.State.Cursor, 0, len);
-        int start = c;
-        if (c > 0)
-        {
-            --start;
-            if (char.IsWhiteSpace(buf[start]))
-            {
-                while (start > 0 && char.IsWhiteSpace(buf[start - 1]) && buf[start - 1] != '\n') --start;
-            }
-            else
-            {
-                while (start > 0 && !char.IsWhiteSpace(buf[start - 1])) --start;
-            }
-        }
+        int c = Math.Clamp(a.State.Cursor, 0, a.Buffer.Length);
+        int start = WordLeft(a.Buffer, c, true);
         a.State.SelectStart = c;
         a.State.SelectEnd = start;
         a.State.Cursor = start;

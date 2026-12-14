@@ -27,7 +27,7 @@ public class UiTextFieldTests
 		return app;
 	}
 
-	private static ulong SpawnField(App app, string initial = "", float x = 100, float y = 100, bool masked = false)
+	private static ulong SpawnField(App app, string initial = "", float x = 100, float y = 100, bool masked = false, bool code = false)
 	{
 		ulong id = 0;
 		app.AddSystem((Commands c) =>
@@ -45,7 +45,7 @@ public class UiTextFieldTests
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new UiText(masked ? string.Empty : initial))
 				.Insert<TextInput>()
-				.Insert<EditableText>();
+				.Insert(new EditableText { Multiline = code });
 			if (masked) e.Insert(new MaskedText { Value = initial, MaskChar = '*' });
 			id = e.Id;
 		})
@@ -193,6 +193,67 @@ public class UiTextFieldTests
 		PressKey(app, KeyCode.Enter);
 
 		Assert.Equal("go", submitted);
+	}
+
+	// VS Code's line keys in a code field: each edit is one undo step, the caret stays on its text.
+	[Fact]
+	public void Code_fields_take_the_line_keys()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, initial: "a\n  b\nc", code: true);
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, 110, 110);
+		void Caret(int at) { edit.State.Cursor = edit.State.SelectStart = edit.State.SelectEnd = at; }
+
+		Caret(5); // in "  b"
+		PressKey(app, KeyCode.Down, KeyCode.LeftAlt);
+		Assert.Equal("a\nc\n  b", Value(app, field));
+		Assert.Equal(7, edit.State.Cursor);
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("a\n  b\nc", Value(app, field));
+
+		Caret(5);
+		PressKey(app, KeyCode.Down, KeyCode.LeftAlt, KeyCode.LeftShift);
+		Assert.Equal("a\n  b\n  b\nc", Value(app, field));
+		PressKey(app, KeyCode.K, KeyCode.LeftControl, KeyCode.LeftShift);
+		Assert.Equal("a\n  b\nc", Value(app, field));
+
+		Caret(5);
+		PressKey(app, KeyCode.Home); // to the first non-space, again to column 0
+		Assert.Equal(4, edit.State.Cursor);
+		PressKey(app, KeyCode.Home);
+		Assert.Equal(2, edit.State.Cursor);
+
+		edit.State.SelectStart = 0; edit.State.SelectEnd = edit.State.Cursor = 7;
+		PressKey(app, KeyCode.Tab, KeyCode.LeftShift);
+		Assert.Equal("a\nb\nc", Value(app, field));
+		PressKey(app, KeyCode.Tab);
+		Assert.Equal("    a\n    b\n    c", Value(app, field));
+	}
+
+	[Fact]
+	public void Enter_keeps_the_indent_and_opens_a_bracket()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, initial: "  f {}", code: true);
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, 110, 110);
+		edit.State.Cursor = edit.State.SelectStart = edit.State.SelectEnd = 5;
+		PressKey(app, KeyCode.Enter);
+		Assert.Equal("  f {\n      \n  }", Value(app, field));
+		Assert.Equal(12, edit.State.Cursor);
+	}
+
+	[Fact]
+	public void Word_stops_are_vs_codes()
+	{
+		var b = new System.Text.StringBuilder("foo.bar  baz");
+		Assert.Equal(9, UiTextEditPlugin.WordLeft(b, 11, false));
+		Assert.Equal(4, UiTextEditPlugin.WordLeft(b, 7, false));
+		Assert.Equal(3, UiTextEditPlugin.WordLeft(b, 4, false));
+		Assert.Equal(7, UiTextEditPlugin.WordLeft(b, 9, true)); // 2+ spaces go alone
+		Assert.Equal(3, UiTextEditPlugin.WordRight(b, 0, false));
+		Assert.Equal(4, UiTextEditPlugin.WordRight(b, 3, false));
 	}
 
 	[Fact]
