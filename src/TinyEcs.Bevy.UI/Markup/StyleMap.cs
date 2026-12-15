@@ -227,6 +227,31 @@ internal static class StyleMap
 		_ => TextWrapKind.Words,
 	};
 
+	/// `line-height` and `letter-spacing`, null when both are the font's.
+	public static TextSpacing? Spacing(Style s)
+	{
+		float Px(Prop p, float unit) => CssValue.SplitNumber(s[p], out var n, out var of) ? of == "px" ? n : n * unit : 0;
+		var spacing = new TextSpacing { LineHeight = MathF.Max(0, Px(Prop.LineHeight, s.FontSize)), Letters = Px(Prop.LetterSpacing, 0) };
+		return spacing is { LineHeight: 0, Letters: 0 } ? null : spacing;
+	}
+
+	/// `text-transform`.
+	public static string Transform(string text, Style s)
+	{
+		switch (s.Keyword(Prop.TextTransform))
+		{
+			case "uppercase": return text.ToUpperInvariant();
+			case "lowercase": return text.ToLowerInvariant();
+			case "capitalize":
+				var c = text.ToCharArray();
+				for (var i = 0; i < c.Length; i++)
+					if (i == 0 || char.IsWhiteSpace(c[i - 1]))
+						c[i] = char.ToUpperInvariant(c[i]);
+				return new string(c);
+			default: return text;
+		}
+	}
+
 	/// CSS white space processing of a text run.
 	public static string Collapse(string text, string whiteSpace)
 	{

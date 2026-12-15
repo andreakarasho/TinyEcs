@@ -30,6 +30,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<GridPlacementNames>> GridNames;
 	public readonly Query<Data<UiGradient>> Gradients;
 	public readonly Query<Data<TextJustify>> TextJustifies;
+	public readonly Query<Data<TextSpacing>> TextSpacings;
 	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
 
 	public UiLayoutQueries()
@@ -55,6 +56,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		GridNames       = Add(new Query<Data<GridPlacementNames>>());
 		Gradients       = Add(new Query<Data<UiGradient>>());
 		TextJustifies   = Add(new Query<Data<TextJustify>>());
+		TextSpacings    = Add(new Query<Data<TextSpacing>>());
 		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
 	}
 }
@@ -570,6 +572,11 @@ internal static class LayoutSystem
 				var (_, wrapPtr) = wrapData;
 				tcfg.WrapMode = (TextWrapMode)wrapPtr.Ref.Kind;
 				tcfg.Ellipsis = wrapPtr.Ref.Ellipsis;
+			}
+			if (q.TextSpacings.TryGet(entityId, out var spacingData))
+			{
+				var (_, spacingPtr) = spacingData;
+				(tcfg.LineHeight, tcfg.LetterSpacing) = (spacingPtr.Ref.LineHeight * scale, spacingPtr.Ref.Letters * scale);
 			}
 			if (q.TextJustifies.TryGet(entityId, out var justifyData))
 			{

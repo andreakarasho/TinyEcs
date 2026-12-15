@@ -292,12 +292,13 @@ public sealed partial class MarkupDocuments
 		WriteNode(commands, e);
 
 		var font = FontOf(s);
+		TextSpacing? spacing = Hooks.FixedSpacing?.Invoke(font.FontId) == true ? null : StyleMap.Spacing(s);
 		var color = s.Hidden ? UiColor.Transparent : Fade(TextColorOf(s), s.Opacity);
 		if (e.Kind == ElementKind.Range)
 			Thumb(commands, c, e, color, radius, s.Opacity);
 		foreach (var run in e.Generated ? e.GeneratedRuns : e.Dom.Children)
 			if (run.Run is { } box)
-				WriteRunStyle(commands, box, font, color, s);
+				WriteRunStyle(commands, box, font, color, s, spacing);
 		if (e.Kind == ElementKind.TextInput)
 		{
 			// Only a change of the CSS reaches the glyph: a font or colour the host gave it stays until then.
@@ -421,7 +422,7 @@ public sealed partial class MarkupDocuments
 
 	private static bool SameFont(in TextFont a, in TextFont b) => a.FontId == b.FontId && a.Size == b.Size;
 
-	private static void WriteRunStyle(Commands commands, TextRunBox run, TextFont font, UiColor color, Style s)
+	private static void WriteRunStyle(Commands commands, TextRunBox run, TextFont font, UiColor color, Style s, TextSpacing? spacing)
 	{
 		var wrap = StyleMap.Wrap(s);
 		var ellipsis = s.Keyword(Prop.TextOverflow) == "ellipsis";
@@ -436,6 +437,7 @@ public sealed partial class MarkupDocuments
 			if (justify == TextAlignment.Left) c.Remove<TextJustify>();
 			else c.Insert(new TextJustify(justify));
 		}
+		Put(c, ref run.Spacing, spacing);
 		Flag<UiPointerEventsNone>(c, ref run.PointerNone, s.Keyword(Prop.PointerEvents) == "none");
 		run.Styled = true;
 	}

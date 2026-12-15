@@ -150,6 +150,10 @@ public enum TextWrapKind : byte { Words = 0, Newlines = 1, None = 2 }
 /// <summary><see cref="Ellipsis"/>: a line wider than the clip it draws in ends in dots.</summary>
 public struct TextWrap     { public TextWrapKind Kind; public bool Ellipsis; public TextWrap(TextWrapKind k) => Kind = k; }
 
+/// <summary>The height of a Text's lines (0: the font's) and the px added between its letters. Replace it with an
+/// Insert: an in-place write doesn't relayout.</summary>
+public struct TextSpacing { public float LineHeight, Letters; }
+
 /// <summary>Where each wrapped line of a Text sits in its box (absent = left); the renderer aligns the lines.
 /// Replace it with an Insert: an in-place write doesn't relayout.</summary>
 public struct TextJustify  { public TextAlignment Value; public TextJustify(TextAlignment v) => Value = v; }

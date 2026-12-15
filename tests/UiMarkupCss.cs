@@ -47,6 +47,10 @@ public class UiMarkupCssTests
 		Assert.Null(get("bogus"));
 		get = Inline("font: inherit");
 		Assert.Equal(("inherit", "inherit"), (get("font-size"), get("font-family")));
+		get = Inline("font: italic 600 14px/1.5 \"Roboto Mono\", sans-serif");
+		Assert.Equal(("italic", "600", "14px", "1.5", "\"Roboto Mono\" , sans-serif"), (get("font-style"), get("font-weight"), get("font-size"), get("line-height"), get("font-family")));
+		get = Inline("font-weight: bold; font: 2em serif");
+		Assert.Equal(("normal", "2em", "normal", "serif"), (get("font-weight"), get("font-size"), get("line-height"), get("font-family")));
 		get = Inline("background: url(a.png) no-repeat #123");
 		Assert.Equal(("url(a.png)", "no-repeat", "#123"), (get("background-image"), get("background-repeat"), get("background-color")));
 		Assert.Equal((0, 3), ((int)StyleMap.Line("span 3").Start, (int)StyleMap.Line("span 3").Span));

@@ -71,12 +71,12 @@ public struct TextConfig
     /// <summary>
     /// Extra horizontal spacing between characters.
     /// </summary>
-    public ushort LetterSpacing;
+    public float LetterSpacing;
 
     /// <summary>
     /// Height of each line of text (0 = auto from font metrics).
     /// </summary>
-    public ushort LineHeight;
+    public float LineHeight;
 
     /// <summary>
     /// How text wraps when exceeding container width.

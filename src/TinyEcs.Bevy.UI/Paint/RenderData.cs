@@ -55,12 +55,12 @@ public struct TextRenderData
     /// <summary>
     /// Extra spacing between characters.
     /// </summary>
-    public ushort LetterSpacing;
+    public float LetterSpacing;
 
     /// <summary>
     /// Line height in pixels.
     /// </summary>
-    public ushort LineHeight;
+    public float LineHeight;
 
     /// <summary>
     /// Where each wrapped line sits in the bounding box.

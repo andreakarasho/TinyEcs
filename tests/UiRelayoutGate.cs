@@ -59,7 +59,7 @@ public class UiRelayoutGateTests
 	{
 		public float Px = 10;
 		public int Version { get; set; }
-		public Dimensions MeasureText(System.ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0)
+		public Dimensions MeasureText(System.ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
 			=> new(text.Length * Px, 16);
 	}
 

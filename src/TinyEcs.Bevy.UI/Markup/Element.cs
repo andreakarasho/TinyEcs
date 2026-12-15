@@ -22,6 +22,7 @@ internal sealed class TextRunBox
 	public UiColor Color;
 	public TextWrapKind Wrap;
 	public Paint.TextAlignment Justify;
+	public TextSpacing? Spacing;
 }
 
 /// A live element: the DOM node's entity, its style and what the world last got of both, so a restyle writes

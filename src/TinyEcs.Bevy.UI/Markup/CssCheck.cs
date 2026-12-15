@@ -51,8 +51,9 @@ internal static class CssCheck
 			case Prop.FontSize: return CssValue.FontSize(v, 16, 16, out _);
 			case Prop.FontWeight: return In(v, "normal bold bolder lighter") || int.TryParse(v, out _);
 			case Prop.FontStyle: return In(v, "normal italic oblique");
-			// A line is as tall as its font, the letters as far apart as the font has them.
-			case Prop.LineHeight or Prop.LetterSpacing: return v == "normal";
+			case Prop.LineHeight: return v == "normal" || CssValue.SplitNumber(v, out _, out var lu) && (lu is "" or "%" || Len(v));
+			case Prop.LetterSpacing: return v == "normal" || CssValue.Px(v, Any, out _);
+			case Prop.TextTransform: return In(v, "none uppercase lowercase capitalize");
 			case Prop.TextAlign: return In(v, "left right center start end");
 			case Prop.WhiteSpace: return In(v, "normal nowrap pre pre-wrap pre-line break-spaces");
 			case Prop.Visibility: return In(v, "visible hidden collapse");

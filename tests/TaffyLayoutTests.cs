@@ -13,7 +13,7 @@ public class TaffyLayoutTests
 	{
 		public int Calls;
 
-		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0)
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
 		{
 			Calls++;
 			var lines = new List<int>();

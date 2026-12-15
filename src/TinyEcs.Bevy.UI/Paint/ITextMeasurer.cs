@@ -21,7 +21,7 @@ public interface ITextMeasurer
     /// <param name="letterSpacing">Extra spacing between characters.</param>
     /// <param name="maxWidth">Wrap width in pixels, or ≤ 0 for no wrap.</param>
     /// <returns>The dimensions of the rendered text.</returns>
-    Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0);
+    Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0);
 
     /// <summary>Moves when the same text may measure differently (a face was registered or replaced, the
     /// resolution glyphs are made at changed): the layout then measures every text again.</summary>
@@ -44,7 +44,7 @@ public class SimpleTextMeasurer : ITextMeasurer
     /// </summary>
     public float LineHeightRatio { get; set; } = 1.2f;
 
-    public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0)
+    public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
     {
         float lineHeight = fontSize * LineHeightRatio;
 

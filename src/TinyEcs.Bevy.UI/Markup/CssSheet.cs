@@ -391,11 +391,35 @@ internal static class CssSheet
 				Add(Prop.FlexBasis, basis);
 				return;
 			}
-			// shortcut: only `font: inherit` and the like, when a page writes a whole font in one line split it here.
-			case "font" when global:
-				foreach (var p in FontProps)
-					Add(p, value);
+			case "font":
+			{
+				if (global)
+				{
+					foreach (var p in FontProps)
+						Add(p, value);
+					return;
+				}
+				// [style || weight] size[/line-height] family; what it leaves out goes back to its initial value.
+				string weight = "normal", style = "normal", line = "normal";
+				var i = 0;
+				for (; i < w.Count && !(CssValue.FontSize(w[i], 16, 16, out _) && !CssValue.Float(w[i], out _)); i++)
+					if (w[i].ToLowerInvariant() is "italic" or "oblique") style = w[i];
+					else if (w[i].ToLowerInvariant() is "bold" or "bolder" or "lighter" || CssValue.Float(w[i], out _)) weight = w[i];
+				var family = i + 1;
+				if (family < w.Count - 1 && w[family] == "/")
+					(line, family) = (w[family + 1], family + 2);
+				if (family >= w.Count)
+				{
+					CssValue.WarnOnce($"unsupported font `{value}` (a size and a family at least)");
+					return;
+				}
+				Add(Prop.FontStyle, style);
+				Add(Prop.FontWeight, weight);
+				Add(Prop.FontSize, w[i]);
+				Add(Prop.LineHeight, line);
+				Add(Prop.FontFamily, string.Join(' ', w.Skip(family)));
 				return;
+			}
 			case "flex-flow":
 				foreach (var word in w)
 					Add(word.Contains("wrap", StringComparison.OrdinalIgnoreCase) ? Prop.FlexWrap : Prop.FlexDirection, word);

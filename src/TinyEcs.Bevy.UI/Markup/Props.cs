@@ -102,6 +102,7 @@ public enum Prop : byte
 	TransitionDelay,
 	PointerEvents,
 	TextOverflow,
+	TextTransform,
 }
 
 public static class Props
@@ -121,6 +122,7 @@ public static class Props
 		"grid-row-end", "grid-auto-rows", "grid-auto-columns", "grid-auto-flow", "grid-template-areas", "overflow-x", "overflow-y", "align-content",
 		"justify-items", "justify-self", "scrollbar-gutter", "-ui-border-layout", "-ui-image-rotate", "-ui-image-slice", "float", "clear", "direction",
 		"content", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "pointer-events", "text-overflow",
+		"text-transform",
 	};
 
 	internal static readonly int Count = Names.Length;
@@ -142,5 +144,5 @@ public static class Props
 
 	internal static bool TryGet(string name, out Prop prop) => ByName.TryGetValue(name, out prop);
 
-	internal static bool Inherited(Prop p) => p is Prop.Color or Prop.FontSize or Prop.FontFamily or Prop.FontWeight or Prop.FontStyle or Prop.LineHeight or Prop.TextAlign or Prop.LetterSpacing or Prop.WhiteSpace or Prop.Visibility or Prop.Direction or Prop.PointerEvents;
+	internal static bool Inherited(Prop p) => p is Prop.Color or Prop.FontSize or Prop.FontFamily or Prop.FontWeight or Prop.FontStyle or Prop.LineHeight or Prop.TextAlign or Prop.LetterSpacing or Prop.WhiteSpace or Prop.Visibility or Prop.Direction or Prop.PointerEvents or Prop.TextTransform;
 }

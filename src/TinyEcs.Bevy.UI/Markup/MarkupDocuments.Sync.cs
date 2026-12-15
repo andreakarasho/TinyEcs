@@ -199,7 +199,7 @@ public sealed partial class MarkupDocuments
 			if (e.Style is { } old)
 			{
 				Transitions.Start(e, old, s, now);
-				e.Boxes |= old[Prop.WhiteSpace] != s[Prop.WhiteSpace] || old[Prop.Display] != s[Prop.Display];
+				e.Boxes |= old[Prop.WhiteSpace] != s[Prop.WhiteSpace] || old[Prop.TextTransform] != s[Prop.TextTransform] || old[Prop.Display] != s[Prop.Display];
 				// Its parent may lay it out as inline content now.
 				if (e.Parent != null && old.InlineDisplay != s.InlineDisplay)
 					e.Parent.Boxes = true;
@@ -215,7 +215,7 @@ public sealed partial class MarkupDocuments
 		for (var slot = 0; slot < 2; slot++)
 		{
 			var s = e.Page.Rules.Compute(e.Dom, null, own, e.RootFont, MatchContext.Live, slot == 0 ? Pseudo.Before : Pseudo.After);
-			var text = s == null ? null : StyleMap.Content(s[Prop.Content], e.Dom);
+			var text = s == null ? null : StyleMap.Content(s[Prop.Content], e.Dom) is { } content ? StyleMap.Transform(content, s) : null;
 			var box = e.Pseudos?[slot];
 			if (text == null)
 			{
@@ -278,7 +278,7 @@ public sealed partial class MarkupDocuments
 				e.HasText = true;
 				continue;
 			}
-			var text = StyleMap.Collapse(shown[i].Text, space);
+			var text = StyleMap.Transform(StyleMap.Collapse(shown[i].Text, space), style);
 			if (!preserve && i == 0) text = text.TrimStart(Whitespace);
 			if (!preserve && i == shown.Count - 1) text = text.TrimEnd(Whitespace);
 			shown[i].Shown = text;

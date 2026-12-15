@@ -56,7 +56,7 @@ public static class TextEditMeasurer
 		private readonly ITextMeasurer _m;
 		public Fallback(ITextMeasurer m) => _m = m;
 
-		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0)
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
 			=> _m.MeasureText(text, fontId, fontSize, letterSpacing, maxWidth);
 
 		public float MeasureWidth(string text, ushort fontId, ushort fontSize)

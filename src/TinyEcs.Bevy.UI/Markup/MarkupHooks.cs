@@ -15,6 +15,9 @@ public sealed class MarkupHooks
 	public Action<Commands, ulong>? ClearImage;
 	/// <summary>The font id of a request. Absent: 0.</summary>
 	public Func<FontRequest, ushort>? Font;
+	/// <summary>True for a font whose lines and letters sit where its file has them: `line-height` and
+	/// `letter-spacing` do nothing on it.</summary>
+	public Func<ushort, bool>? FixedSpacing;
 	/// <summary>Registers a sheet's `@font-face` (`src` relative to the 2nd argument, the sheet's folder); returns the
 	/// font file, which the page then watches like its sheets.</summary>
 	public Func<CssAtRule, string, string?>? FontFace;

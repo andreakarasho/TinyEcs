@@ -76,8 +76,8 @@ public sealed partial class TaffyLayout
 	private Dimensions MeasureText(string text, in TextConfig cfg, float maxWidth)
 	{
 		var d = _measurer.MeasureText(text, cfg.FontId, cfg.FontSize, cfg.LetterSpacing, maxWidth);
-		if (cfg.LineHeight > 0 && cfg.FontSize > 0)
-			d.Height *= cfg.LineHeight / (float)cfg.FontSize;
+		if (cfg.LineHeight > 0 && _measurer.MeasureText("x", cfg.FontId, cfg.FontSize, 0).Height is > 0 and var line)
+			d.Height *= cfg.LineHeight / line;
 		return d;
 	}
 
