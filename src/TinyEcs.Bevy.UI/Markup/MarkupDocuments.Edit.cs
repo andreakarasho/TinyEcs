@@ -14,8 +14,8 @@ public sealed partial class MarkupDocuments
 		return true;
 	}
 
-	/// <summary>Replaces the element's text (a text field: its value). Meant for elements that hold only text: their
-	/// child elements stay.</summary>
+	/// <summary>Replaces the element's text (a text field: its value), shown as written: its whitespace isn't collapsed
+	/// and "" still holds a line. Meant for elements that hold only text: their child elements stay.</summary>
 	public bool SetText(ulong handle, string text)
 	{
 		if (Find(handle) is not { } e)
@@ -28,20 +28,19 @@ public sealed partial class MarkupDocuments
 			e.ValueDirty = e.Page.Dirty = true;
 			return true;
 		}
-		var runs = e.Dom.Children.FindAll(c => !c.IsElement);
-		if (runs.Count == 1 ? runs[0].Text == text : runs.Count == 0 && text.Length == 0)
+		// Not the whitespace between its blocks, which shows nothing.
+		var runs = e.Dom.Children.FindAll(c => !c.IsElement && (c.Verbatim || c.Run != null || !string.IsNullOrWhiteSpace(c.Text)));
+		if (runs.Count == 1 && runs[0].Verbatim && runs[0].Text == text)
 			return true;
 		if (runs.Count == 0)
-			e.Dom.Append(DomNode.TextRun(text));
+			e.Dom.Append(new DomNode("") { Text = text, Verbatim = true });
 		else
+			(runs[0].Text, runs[0].Verbatim) = (text, true);
+		for (var i = 1; i < runs.Count; i++)
 		{
-			runs[0].Text = text;
-			for (var i = 1; i < runs.Count; i++)
-			{
-				if (runs[i].Run is { } run)
-					e.Page.Dead.Add(run.Entity);
-				runs[i].Detach();
-			}
+			if (runs[i].Run is { } run)
+				e.Page.Dead.Add(run.Entity);
+			runs[i].Detach();
 		}
 		e.Boxes = e.Page.Dirty = true;
 		return true;
@@ -222,6 +221,20 @@ public sealed partial class MarkupDocuments
 			_overlays.Add(e);
 		}
 		return true;
+	}
+
+	/// <summary>Gives a scroll box a bar beside it instead of the strip inside it (null: the strip again).</summary>
+	public bool SetScrollLane(ulong handle, UiScrollbarLane? lane)
+	{
+		if (Find(handle) is not { } e)
+			return false;
+		e.Lane = lane;
+		_overlays.Add(e);
+		return WithEntity(handle, c =>
+		{
+			if (lane is { } l) c.Insert(l);
+			else c.Remove<UiScrollbarLane>();
+		});
 	}
 
 	/// <summary>A range's value.</summary>

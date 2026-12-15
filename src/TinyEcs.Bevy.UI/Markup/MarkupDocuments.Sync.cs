@@ -272,6 +272,12 @@ public sealed partial class MarkupDocuments
 				inline |= child.Style!.InlineDisplay && child.Kind != ElementKind.Br;
 				continue;
 			}
+			if (shown[i].Verbatim)
+			{
+				shown[i].Shown = shown[i].Text;
+				e.HasText = true;
+				continue;
+			}
 			var text = StyleMap.Collapse(shown[i].Text, space);
 			if (!preserve && i == 0) text = text.TrimStart(Whitespace);
 			if (!preserve && i == shown.Count - 1) text = text.TrimEnd(Whitespace);
@@ -300,7 +306,7 @@ public sealed partial class MarkupDocuments
 				continue;
 			}
 			// Whitespace between blocks is dropped; between inline items it is a space.
-			var drop = c.Shown.Length == 0 || string.IsNullOrWhiteSpace(c.Shown) && (items || !inline && !preserve);
+			var drop = !c.Verbatim && (c.Shown.Length == 0 || string.IsNullOrWhiteSpace(c.Shown) && (items || !inline && !preserve));
 			if (!WriteRun(commands, c, drop ? null : c.Shown))
 				continue;
 			want.Add(c.Run!.Entity);

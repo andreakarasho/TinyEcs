@@ -27,6 +27,7 @@ internal sealed class PageRig
 		App.AddPlugin(new UiPlugin());
 		App.AddPlugin(new UiWindowPlugin());
 		App.AddPlugin(new UiWidgetsPlugin());
+		App.AddPlugin(new UiScrollbarPlugin());
 		App.AddPlugin(new MarkupPlugin());
 		App.AddSystem((Commands c) =>
 		{
@@ -98,14 +99,16 @@ internal sealed class PageRig
 	public UiColor? Back(ulong e) => Get<BackgroundColor>(e)?.Value;
 	public UiColor? Back(string id) => Back(E(id));
 
+	public (float X, float Y, float W, float H) Box(ulong e)
+	{
+		Assert.True(App.GetResource<UiClayContext>().TryGetElementBoundingBox(e, out var b));
+		return (b.X, b.Y, b.Width, b.Height);
+	}
+
 	public (float, float, float, float)[] Boxes(params string[] ids)
 	{
 		Update(2);
-		return ids.Select(i =>
-		{
-			Assert.True(App.GetResource<UiClayContext>().TryGetElementBoundingBox(E(i), out var b), i);
-			return (b.X, b.Y, b.Width, b.Height);
-		}).ToArray();
+		return ids.Select(i => Box(E(i))).ToArray();
 	}
 }
 

@@ -189,7 +189,7 @@ public sealed partial class MarkupDocuments
 		};
 	}
 
-	/// The CSS box with the code's over it.
+	/// The CSS box with the code's over it and its scrollbar's strip.
 	private static void WriteNode(Commands commands, Element e)
 	{
 		var n = e.CssNode;
@@ -199,6 +199,10 @@ public sealed partial class MarkupDocuments
 			if (o.Position is { } at) (n.Left, n.Top) = (Val.Px(at.X), Val.Px(at.Y));
 			if (o.Width is { } w) n.Width = w;
 		}
+		// Here too, not only by the scrollbar plugin: a restyled list must not lay out a frame without its strip.
+		if (e.Bar is { } bar && e.Lane == null && n.ScrollsY && n.ScrollbarWidth <= 0
+			&& ScrollbarGeometry.ResolveWidth(bar.Width, bar.Style) is var strip && (n.Padding.Right.Type != ValType.Px || n.Padding.Right.Value < strip))
+			n.Padding.Right = Val.Px(strip);
 		if (e.Node == n)
 			return;
 		e.Node = n;
@@ -246,7 +250,6 @@ public sealed partial class MarkupDocuments
 			else if (n.Width.IsAuto != n.Height.IsAuto && size.Y > 0 && n.AspectRatio == 0) n.AspectRatio = size.X / size.Y;
 		}
 		e.CssNode = n;
-		WriteNode(commands, e);
 		var radius = Paint(c, e, s, n, lengths);
 
 		Flag<UiPointerEventsNone>(c, ref e.PointerNone, s.Keyword(Prop.PointerEvents) == "none");
@@ -259,6 +262,7 @@ public sealed partial class MarkupDocuments
 		}
 		Grid(c, e, s, lengths);
 		Scroll(c, e, s, n, lengths);
+		WriteNode(commands, e);
 
 		var font = FontOf(s);
 		var color = s.Hidden ? UiColor.Transparent : Fade(TextColorOf(s), s.Opacity);

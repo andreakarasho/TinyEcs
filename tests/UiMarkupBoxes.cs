@@ -1,0 +1,212 @@
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Markup;
+using Xunit;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Tests;
+
+// The page engine's boxes against the ones its Rust original recorded (fixtures/classic_boxes).
+[Collection("ClayUi")]
+public class UiMarkupBoxesTests
+{
+	public UiMarkupBoxesTests() => Props.Alias("-cuo-border-layout", Prop.BorderLayout);
+
+	private static PageRig Page(string css, string body, MarkupHooks? hooks = null)
+	{
+		var p = new PageRig($"<!doctype html><html><head><style>{css}</style></head><body>{body}</body></html>", hooks);
+		p.Update(4);
+		return p;
+	}
+
+	private static readonly MarkupHooks Sprite = new() { Image = (_, _, r) => r.Repeat ? null : r.Src == "sprite:7" ? new Vector2(30, 20) : Vector2.Zero };
+
+	/// The elements' boxes from the page's corner, as the fixtures list them.
+	private static IEnumerable<float> At(PageRig p, params string[] ids)
+	{
+		p.Update(2);
+		var o = p.Box(p.Root);
+		return ids.SelectMany(i =>
+		{
+			var (x, y, w, h) = p.Box(p.E(i));
+			return new[] { x - o.X, y - o.Y, w, h };
+		});
+	}
+
+	private static float[] Doc(PageRig p, ulong e)
+	{
+		var (x, y, w, h) = p.Box(e);
+		return [x, y, w, h];
+	}
+
+	private static void Frozen(string key, IEnumerable<float> got, [CallerFilePath] string file = "")
+	{
+		var text = File.ReadAllText(Path.Combine(Path.GetDirectoryName(file)!, "fixtures", "classic_boxes", key + ".txt"));
+		// `Vec2(1.0, 2.0)`: every number but the type's 2.
+		var want = Regex.Matches(text.Replace("Vec2", ""), @"-?\d+(\.\d+)?").Select(m => float.Parse(m.Value, CultureInfo.InvariantCulture)).ToArray();
+		// The recorded boxes are in 64ths of a pixel.
+		var all = got.ToArray();
+		Assert.True(want.Length == all.Length && want.Zip(all).All(x => MathF.Abs(x.First - x.Second) < 1f / 64), $"{key}: [{string.Join(", ", all)}] is not [{string.Join(", ", want)}]");
+	}
+
+	private static ulong Window(PageRig p, Val width, Val height, float x = 20, float y = 30)
+	{
+		var win = p.World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(x), Top = Val.Px(y), Width = width, Height = height });
+		win.AddChild(p.Root);
+		p.Update(3);
+		return win.ID;
+	}
+
+	[Fact]
+	public void Insets_and_the_stretch_size_a_tiled_image()
+		=> Frozen("bg_tiled", At(Page(@"body { position: relative; width: 200px; height: 100px } div { background-image: url(""sprite:7"") }
+			#mid { position: absolute; top: 0; bottom: 0; width: 60px; background-repeat: repeat }
+			#row { position: absolute; left: 100px; top: 0; display: flex; height: 50px; background-image: none } #s { width: 20px; background-repeat: repeat-x }",
+			"<div id=mid></div><div id=row><div id=s></div></div>", Sprite), "mid", "s"));
+
+	[Fact]
+	public void Borders_take_no_room_unless_they_ask()
+	{
+		Frozen("border_room", At(Page("#a { width: 50px; height: 50px; border: 2px solid red } #c { width: 100%; height: 10px }", "<div id=a><div id=c></div></div>"), "a", "c"));
+		Frozen("border_layout", At(Page(".b { display: flex; width: 50px; height: 30px; border: 3px solid red; align-items: flex-start } .b > div { width: 5px; height: 5px } #on { -cuo-border-layout: true }",
+			"<div class=b id=off><div id=x></div></div><div class=b id=on><div id=y></div></div>"), "off", "x", "on", "y"));
+	}
+
+	[Fact]
+	public void Every_element_contains_its_absolute_children()
+	{
+		Frozen("abs_parent", At(Page(@"body { padding: 20px } #c { position: absolute; left: 5px; top: 5px; width: 4px; height: 4px }
+			#a, #b { width: 6px; height: 6px } #a { position: absolute; left: 0; top: 0; background-color: red } #b { background-color: blue }",
+			"<div id=p><div id=c></div></div><div id=q><div id=a></div><div id=b></div></div>"), "p", "c", "q", "a", "b"));
+		Frozen("static", At(Page(@"body { padding: 10px } .s { position: static } #p { width: 50px; height: 30px } #c { position: absolute; left: 5px; top: 5px; width: 4px; height: 4px }
+			#a { position: absolute; left: 0; top: 0; width: 60px; height: 60px; background-color: red } #b { width: 20px; height: 20px; background-color: blue }",
+			"<div id=q><div id=a></div><div id=b class=s></div></div><div id=p class=s><div id=c></div></div>"), "b", "p", "c"));
+		var body = Page("body { position: relative; background-image: url(sprite:7) } #a { position: absolute; left: 2px; top: 3px; width: 4px; height: 4px }", "<div id=a></div>", Sprite);
+		Frozen("bg_body", At(body, "a"));
+		Assert.Equal([0f, 0, 30, 20], Doc(body, body.Root));
+	}
+
+	[Fact]
+	public void A_fixed_box_is_placed_in_its_parent()
+	{
+		var p = Page(@"body { width: 300px; height: 200px; padding: 50px; overflow: hidden } .wrap { position: relative; width: 120px; height: 30px }
+			.dd { position: fixed; top: 40px; left: 0; min-width: 100%; height: 60px; background: rgb(0, 0, 255) }", "<div class=wrap id=w><div class=dd id=dd></div></div>");
+		var (w, d) = (p.Box(p.E("w")), p.Box(p.E("dd")));
+		Assert.Equal((w.X, w.Y + 40, 120, 60), d);
+	}
+
+	[Fact]
+	public void A_percent_flex_item_takes_its_share()
+	{
+		var p = Page(@"body { width: 400px; height: 300px } #row { display: flex; column-gap: 12px; padding: 0 4px; height: 50px }
+			#left { width: 38%; flex-shrink: 0 } #grow { flex: 1 1 0 } #fixed { width: 30px; margin-left: 6px; flex-shrink: 0 }
+			#col { display: flex; flex-direction: column; row-gap: 10px; height: 200px } #top { height: 50% } #bar { height: 20px }",
+			"<div id=row><div id=left></div><div id=grow></div><div id=fixed></div></div><div id=col><div id=top></div><div id=bar></div></div>");
+		string[] ids = ["row", "left", "grow", "fixed", "col", "top", "bar"];
+		Frozen("shares/laid_out", At(p, ids));
+		p.Docs.SetStyle(p["row"], "padding", "0 20px");
+		Frozen("shares/padded", At(p, ids));
+		p.Docs.SetStyle(p["left"], "width", "50px");
+		Frozen("shares/px", At(p, ids));
+	}
+
+	[Fact]
+	public void An_emptied_element_keeps_its_line()
+	{
+		var p = Page("body { width: 200px; font-size: 16px } #s { background-color: red }", "<div id=s></div><div id=t></div>");
+		p.Docs.SetText(p["s"], "");
+		var got = At(p, "s", "t").ToArray();
+		// The fixture's line is its font's (19); this one the test measurer's, 1.2 of the size.
+		Assert.Equal([0f, 0, 200, 19, 0, 19, 200, 0], got.Select(v => MathF.Round(v, MidpointRounding.AwayFromZero)));
+		Assert.Equal("", p.Docs.TextContent(p["s"]));
+	}
+
+	[Fact]
+	public void A_body_fills_its_window_or_the_screen()
+	{
+		var p = Page("body { position: relative; width: 100%; height: 100% } #a { position: absolute; right: 0; bottom: 0; width: 50%; height: 10px; background-color: red }", "<div id=a></div>");
+		Window(p, Val.Px(300), Val.Px(200));
+		Assert.Equal([20f, 30, 300, 200], Doc(p, p.Root));
+		Frozen("window/laid_out", At(p, "a"));
+
+		const string css = "body { position: relative; width: 100%; height: 100% } #input { position: absolute; left: 0; bottom: 6px; width: 100%; height: 22px }";
+		p = Page(css, "<div id=input></div>");
+		Frozen("full/screen", Doc(p, p.Root).Concat(At(p, "input")));
+		Window(p, Val.Percent(100), Val.Percent(100), 0, 0);
+		Frozen("full/window", At(p, "input"));
+
+		p = Page("body { position: relative; width: 100%; height: 100% } #a { width: 120px; height: 30px }", "<div id=a></div>");
+		Window(p, Val.Auto, Val.Auto);
+		Assert.Equal([20f, 30, 1280, 30], Doc(p, p.Root));
+
+		p = Page("body { position: absolute; left: 532px; top: 8px; width: 100px; height: 24px } #open { width: 100px; height: 24px; background-color: red }", "<div id=open></div>");
+		var win = Window(p, Val.Auto, Val.Auto);
+		Frozen("abs_body", At(p, "open").Concat(Doc(p, win)));
+	}
+
+	[Fact]
+	public void What_hangs_off_the_body_keeps_its_place()
+	{
+		var p = Page(@"body { position: relative; width: 100px; height: 50px } #k, #h { position: absolute; width: 16px; height: 16px }
+			#k { left: 10px; top: -20px; background-color: red } #h { right: 5px; bottom: -29px; background-color: blue }", "<div id=k></div><div id=h></div>");
+		Frozen("overhang", Doc(p, p.Root));
+		Assert.Equal([10f, -20, 16, 16, 79, 63, 16, 16], At(p, "k", "h"));
+	}
+
+	// A list 100x80 of twenty 20px rows.
+	private const string ListCss = "body { width: 100px; height: 80px } #list { width: 100px; height: 80px; overflow-y: scroll; background-color: black } #list div { height: 20px; background-color: blue } ";
+	private static readonly string List = $"<div id=list>{string.Concat(Enumerable.Range(0, 20).Select(i => $"<div id=r{i}></div>"))}</div>";
+
+	[Fact]
+	public void A_scrolled_list_moves_its_rows_and_reserves_its_bar()
+	{
+		var p = Page(ListCss, List);
+		string[] ids = ["list", "r0", "r1", "r5"];
+		Frozen("scroll/before", At(p, ids));
+		p.Docs.SetStyle(p["list"], "color", "red");
+		p.Update();
+		Assert.Equal(114, p.Box(p.E("list")).W);
+		var layout = p.App.GetResource<UiClayContext>();
+		layout.SetScrollPosition(p.E("list"), new Vector2(0, 40));
+		Frozen("scroll/after", At(p, ids));
+		var data = layout.GetScrollContainerData(UiClayId.Of(p.E("list")).Id);
+		Frozen("scroll/content", [data.ContentDimensions.Height, data.ContentDimensions.Height - data.ScrollContainerDimensions.Height]);
+	}
+
+	[Fact]
+	public void A_stable_gutter_lays_out_the_bar_on_either_side()
+	{
+		foreach (var (key, extra) in new[] { ("stable/ltr", ""), ("stable/rtl", "direction: rtl") })
+		{
+			var p = Page($"{ListCss} #list {{ padding: 0 4px; scrollbar-width: 14px; scrollbar-gutter: stable; {extra} }}", List);
+			Frozen(key, At(p, "list", "r0", "r5"));
+			var bar = p.App.GetResource<ScrollbarOverlays>().Bars.Single(b => b.Entity == p.E("list"));
+			Frozen($"{key}_lane", [bar.TrackX - p.Box(p.Root).X]);
+		}
+	}
+
+	[Fact]
+	public void A_lane_of_the_hosts_keeps_no_strip()
+	{
+		var p = Page($"{ListCss} #list {{ scrollbar-width: 34px }}", List);
+		Assert.Equal(134, p.Box(p.E("list")).W);
+		p.Docs.SetScrollLane(p["list"], new UiScrollbarLane { Gap = 8 });
+		p.Update(3);
+		Frozen("scroll_lane", At(p, "list", "r0"));
+	}
+
+	[Fact]
+	public void Editing_the_box_keeps_the_gutter()
+	{
+		var p = Page($"{ListCss} #list {{ padding: 0 4px; scrollbar-width: 14px; scrollbar-gutter: stable }}", List);
+		foreach (var (property, value) in new[] { ("width", "120px"), ("width", "110px"), ("padding-right", "6px"), ("padding-left", "2px"), ("width", "90px") })
+		{
+			p.Docs.SetStyle(p["list"], property, value);
+			Frozen($"gutter_edit/{property}_{value}", At(p, "list", "r0"));
+		}
+	}
+}

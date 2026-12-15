@@ -66,6 +66,7 @@ internal sealed class Element
 	public List<Action<EntityCommands>>? Ops;
 
 	public OverlayBox? Overlay;
+	public UiScrollbarLane? Lane;
 	public Node CssNode;
 
 	/// The entities under this one that the page put there, in order.
