@@ -113,12 +113,12 @@ public static class SelfEditCaretScroll
             var pad = node.Ref.Padding;
             // A bar in the layout covers the box's far edge.
             var strip = node.Ref.ScrollbarWidth;
-            // | not ||: both directions move in one go.
-            if (!(node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, o.CaretY, o.CaretH, box.Y + Px(pad.Top),
-                    box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue)
-                | node.Ref.ScrollsX && Follow(ref scroll.Ref.OffsetX, o.CaretWantX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
-                    box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue)))
-                break;
+            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, o.CaretY, o.CaretH, box.Y + Px(pad.Top),
+                box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
+            if (node.Ref.ScrollsX)
+                moved |= Follow(ref scroll.Ref.OffsetX, o.CaretWantX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
+                    box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
+            if (!moved) break;
             scrollers.SetChanged<ScrollPosition>(walk);
             return;
         }

@@ -366,19 +366,22 @@ public class UiTextFieldTests
 		Assert.Equal("a\nb", app.GetWorld().Entity(glyph).Get<MultilineText>().Value);
 	}
 
-	[Fact]
-	public void A_code_fields_box_follows_the_caret_sideways()
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void A_code_fields_box_follows_the_caret(bool scrollsX, bool scrollsY)
 	{
 		var app = MakeApp();
 		ulong view = 0, field = 0;
 		app.AddSystem((Commands c) =>
 		{
 			var box = c.Spawn()
-				.Insert(new UiNode { PositionType = PositionType.Absolute, Width = Val.Px(100), Height = Val.Px(60), OverflowX = Overflow.Scroll, OverflowY = Overflow.Scroll })
+				.Insert(new UiNode { PositionType = PositionType.Absolute, Width = Val.Px(100), Height = Val.Px(60), OverflowX = scrollsX ? Overflow.Scroll : Overflow.Visible, OverflowY = scrollsY ? Overflow.Scroll : Overflow.Visible })
 				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new ScrollPosition());
 			var code = c.Spawn()
-				.Insert(new UiNode { Width = Val.Px(600), Height = Val.Px(40), FlexShrink = 0f })
+				.Insert(new UiNode { Width = Val.Px(600), Height = Val.Px(400), FlexShrink = 0f })
 				.Insert(new Interaction()).Insert(new FocusPolicy { Block = true })
 				.Insert(new UiText("a")).Insert(new TextFont { Size = 16 }).Insert(new TextWrap { Kind = TextWrapKind.None })
 				.Insert<TextInput>().Insert(new EditableText { Multiline = true });
@@ -390,11 +393,12 @@ public class UiTextFieldTests
 		app.GetResource<InputFocus>().Entity = field;
 		app.Update();
 
+		for (var i = 0; i < 8; i++) PressKey(app, KeyCode.Enter);
 		Type(app, new string('w', 40));
 		app.Update();
 		app.Update();
-		var offset = app.GetWorld().Get<ScrollPosition>(view).OffsetX;
-		Assert.True(offset > 0, $"the box stayed at {offset}");
+		var at = app.GetWorld().Get<ScrollPosition>(view);
+		Assert.Equal((scrollsX, scrollsY), (at.OffsetX > 0, at.OffsetY > 0));
 
 		PressKey(app, KeyCode.Home);
 		app.Update();
