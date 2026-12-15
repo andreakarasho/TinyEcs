@@ -28,6 +28,9 @@ public struct ElementDeclaration
     /// </summary>
     public CornerRadius? CornerRadius;
 
+    /// <summary>Over the background colour, the first on top.</summary>
+    public Gradient[]? Gradients;
+
     /// <summary>
     /// Image configuration (if this is an image element).
     /// </summary>

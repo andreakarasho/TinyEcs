@@ -32,6 +32,7 @@ public struct RenderCommand
 
     // Type-specific render data (only one is valid based on CommandType)
     public RectangleRenderData Rectangle;
+    public GradientRenderData Gradient;
     public TextRenderData Text;
     public ImageRenderData Image;
     public CustomRenderData Custom;

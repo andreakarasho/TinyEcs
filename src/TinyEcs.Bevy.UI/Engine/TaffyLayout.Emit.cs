@@ -8,6 +8,16 @@ public sealed partial class TaffyLayout
 {
 	private readonly List<(int Elem, short Z)> _roots = new();
 
+	/// What a clipping element clips to: its box inside a border in the layout (CSS's padding box), the
+	/// whole box when the border is paint only.
+	private static BoundingBox ClipBox(Elem e)
+	{
+		var (box, b) = (e.BBox, e.Style.Border);
+		float l = Resolve(b.Left, box.Width), r = Resolve(b.Right, box.Width);
+		float t = Resolve(b.Top, box.Width), bo = Resolve(b.Bottom, box.Width);
+		return new BoundingBox(box.X + l, box.Y + t, MathF.Max(0, box.Width - l - r), MathF.Max(0, box.Height - t - bo));
+	}
+
 	private static bool Clips(Elem e) => e.Decl.Scroll != null || (e.Decl.Layout?.ClipContent ?? false);
 
 	/// The clip an absolute element with <c>FloatingClipTo.AttachedParent</c> paints under: its
@@ -20,7 +30,7 @@ public sealed partial class TaffyLayout
 		{
 			if (!Clips(Elems[p]))
 				continue;
-			var box = Elems[p].BBox;
+			var box = ClipBox(Elems[p]);
 			if (!found)
 			{
 				bounds = box;
@@ -116,6 +126,16 @@ public sealed partial class TaffyLayout
 				Rectangle = new RectangleRenderData { BackgroundColor = bg, CornerRadius = radius },
 			});
 
+		for (var g = (d.Gradients?.Length ?? 0) - 1; g >= 0; g--)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Gradient,
+				Id = e.Id,
+				ZIndex = z,
+				Gradient = new GradientRenderData { Gradient = d.Gradients![g], CornerRadius = radius },
+			});
+
 		if (d.Image is { } img)
 			PushCommand(new RenderCommand
 			{
@@ -144,17 +164,18 @@ public sealed partial class TaffyLayout
 			});
 
 		var scissor = Clips(e);
+		var inside = scissor ? ClipBox(e) : box;
 		if (scissor)
 		{
 			PushCommand(new RenderCommand
 			{
-				BoundingBox = box,
+				BoundingBox = inside,
 				CommandType = RenderCommandType.ScissorStart,
 				Id = e.Id,
 				ZIndex = z,
 				Scroll = d.Scroll is { } sc ? new ScrollRenderData { Horizontal = sc.Horizontal, Vertical = sc.Vertical } : default,
 			});
-			clip = box;
+			clip = inside;
 			hasClip = true;
 		}
 
@@ -185,12 +206,13 @@ public sealed partial class TaffyLayout
 					FontSize = tc.FontSize,
 					LetterSpacing = tc.LetterSpacing,
 					LineHeight = tc.LineHeight,
+					Alignment = tc.Alignment,
 				},
 			});
 		}
 
 		if (scissor)
-			PushCommand(new RenderCommand { BoundingBox = box, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
+			PushCommand(new RenderCommand { BoundingBox = inside, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
 
 		// After the children: it frames them.
 		if (d.Border is { } border && border.Width.HasBorder)

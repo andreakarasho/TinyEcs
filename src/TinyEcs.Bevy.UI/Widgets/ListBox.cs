@@ -148,7 +148,7 @@ public sealed class ListBoxPlugin : IPlugin
 			e = parent.Ref.Id;
 			if (!nodes.TryGet(e, out var nodeRow)) continue;
 			var (_, node) = nodeRow;
-			if (node.Ref.Overflow != Overflow.Scroll || !scrolls.TryGet(e, out var scrollRow)
+			if (!node.Ref.ScrollsY || !scrolls.TryGet(e, out var scrollRow)
 				|| !clay.TryGetElementBoundingBox(e, out var view))
 				continue;
 			var (_, sp) = scrollRow;

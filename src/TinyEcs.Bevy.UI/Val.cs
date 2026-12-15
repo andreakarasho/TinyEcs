@@ -38,7 +38,7 @@ public struct Val : IEquatable<Val>
 	public static bool operator !=(Val a, Val b) => !a.Equals(b);
 }
 
-public struct UiRect
+public record struct UiRect
 {
 	public Val Left, Right, Top, Bottom;
 
@@ -55,6 +55,10 @@ public enum Display : byte
 {
 	Flex = 0,
 	None = 1,
+	/// <summary>CSS block flow: children stack vertically at full width.</summary>
+	Block = 2,
+	/// <summary>CSS grid: tracks from <see cref="GridTemplate"/>, items placed by <see cref="GridPlacement"/>.</summary>
+	Grid = 3,
 }
 
 public enum PositionType : byte
@@ -74,13 +78,38 @@ public enum FlexDirection : byte
 {
 	Row = 0,
 	Column = 1,
+	RowReverse = 2,
+	ColumnReverse = 3,
 }
 
+/// <summary><c>Start</c> / <c>End</c> here and in the other alignments follow a reverse direction (CSS
+/// <c>flex-start</c>), the <c>Logical</c> ones don't (CSS <c>start</c>).</summary>
 public enum JustifyContent : byte
 {
 	Start = 0,
 	Center = 1,
 	End = 2,
+	SpaceBetween = 3,
+	SpaceAround = 4,
+	SpaceEvenly = 5,
+	LogicalStart = 6,
+	LogicalEnd = 7,
+	/// <summary>Grid: auto tracks share the free space. Flex: as <c>Start</c>.</summary>
+	Stretch = 8,
+}
+
+/// <summary>How the lines of a wrapping flex container or the tracks of a grid share the cross axis.</summary>
+public enum AlignContent : byte
+{
+	Start = 0,
+	Center = 1,
+	End = 2,
+	Stretch = 3,
+	SpaceBetween = 4,
+	SpaceAround = 5,
+	SpaceEvenly = 6,
+	LogicalStart = 7,
+	LogicalEnd = 8,
 }
 
 public enum AlignItems : byte
@@ -88,4 +117,37 @@ public enum AlignItems : byte
 	Start = 0,
 	Center = 1,
 	End = 2,
+	Stretch = 3,
+	Baseline = 4,
+	LogicalStart = 5,
+	LogicalEnd = 6,
 }
+
+/// <summary>A child's own alignment; <c>Auto</c> follows the parent's. The others are
+/// <see cref="AlignItems"/>'s, one up.</summary>
+public enum AlignSelf : byte
+{
+	Auto = 0,
+	Start = 1,
+	Center = 2,
+	End = 3,
+	Stretch = 4,
+	Baseline = 5,
+	LogicalStart = 6,
+	LogicalEnd = 7,
+}
+
+public enum FlexWrap : byte { NoWrap = 0, Wrap = 1, WrapReverse = 2 }
+
+/// <summary>Whether <c>Width</c> / <c>Height</c> include padding and border (CSS <c>box-sizing</c>).</summary>
+public enum BoxSizing : byte { BorderBox = 0, ContentBox = 1 }
+
+/// <summary>A child of a <see cref="Display.Block"/> parent taken out of the flow to one side (CSS <c>float</c>).
+/// Boxes only: there is no text flowing around it.</summary>
+public enum Float : byte { None = 0, Left = 1, Right = 2 }
+
+/// <summary>Moves a <see cref="Display.Block"/> child below the earlier floats (CSS <c>clear</c>).</summary>
+public enum Clear : byte { None = 0, Left = 1, Right = 2, Both = 3 }
+
+/// <summary>CSS <c>direction</c>.</summary>
+public enum UiDirection : byte { Ltr = 0, Rtl = 1 }

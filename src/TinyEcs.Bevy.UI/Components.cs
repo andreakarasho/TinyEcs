@@ -1,9 +1,12 @@
 using System.Numerics;
+using TinyEcs.Bevy.UI.Paint;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
-public struct Node
+/// <summary>A UI element: its box and how it lays out its children. The zeroed node (every length Auto)
+/// and <see cref="Default"/> lay out the same.</summary>
+public record struct Node
 {
 	public Display Display;
 	public PositionType PositionType;
@@ -19,6 +22,51 @@ public struct Node
 	public UiRect Border;
 	public Val Gap;
 	public float AspectRatio;
+
+	/// <summary>Auto is 0; <see cref="Val.Grow"/> is CSS <c>auto</c> (takes the free space, e.g. centers).</summary>
+	public UiRect Margin;
+	/// <summary>Null: from <c>Width</c> / <c>Height</c> (<see cref="Val.Grow"/> grows, anything else doesn't).</summary>
+	public float? FlexGrow;
+	/// <summary>Null: 0, an element never shrinks below its size.</summary>
+	public float? FlexShrink;
+	public Val FlexBasis;
+	public FlexWrap FlexWrap;
+	public AlignSelf AlignSelf;
+	public BoxSizing BoxSizing;
+	/// <summary>Null: <c>Gap</c>.</summary>
+	public Val? RowGap, ColumnGap;
+	/// <summary>Null: the display mode's default (CSS <c>normal</c>).</summary>
+	public AlignContent? AlignContent;
+	/// <summary>Grid only. Null: stretch.</summary>
+	public AlignItems? JustifyItems;
+	/// <summary>A grid item's inline alignment; Auto follows the parent's <c>JustifyItems</c>.</summary>
+	public AlignSelf JustifySelf;
+	/// <summary>Null: from <c>Overflow</c>. See <see cref="OverflowAxes"/>.</summary>
+	public Overflow? OverflowX, OverflowY;
+	/// <summary>&gt; 0: the layout reserves this much on the side of each scrolling axis (a bar in the layout,
+	/// not over it, and a <see cref="UiScrollbar"/> takes this width without touching the padding). 0: overlay.</summary>
+	public float ScrollbarWidth;
+	/// <summary><c>Left</c> / <c>Top</c> / <c>Right</c> / <c>Bottom</c> offset a Relative node from its place in the
+	/// flow. Off: they do nothing on it.</summary>
+	public bool RelativeInsets;
+	/// <summary><c>Border</c> takes space: the content sits inside it, and <c>BoxSizing</c> counts it as in CSS.
+	/// Off: paint only, drawn over the box's edge.</summary>
+	public bool BorderInLayout;
+	/// <summary>Only under a <see cref="Display.Block"/> parent.</summary>
+	public Float Float;
+	public Clear Clear;
+	public UiDirection Direction;
+
+	/// <summary>The overflow per axis. <c>Overflow</c> sets both, except that <see cref="Overflow.Scroll"/> keeps
+	/// its meaning of a vertical list: y scrolls, x clips (scrolling x takes <c>OverflowX</c>).</summary>
+	public readonly (Overflow X, Overflow Y) OverflowAxes
+		=> (OverflowX ?? (Overflow == Overflow.Scroll ? Overflow.Clip : Overflow), OverflowY ?? Overflow);
+
+	public readonly bool ScrollsX => OverflowX == Overflow.Scroll;
+	public readonly bool ScrollsY => (OverflowY ?? Overflow) == Overflow.Scroll;
+
+	/// <summary>One scissor clips both axes, so either axis asks for it.</summary>
+	public readonly bool Clips => OverflowAxes != (Overflow.Visible, Overflow.Visible);
 
 	public static readonly Node Default = new()
 	{
@@ -36,13 +84,22 @@ public struct Node
 		Border = UiRect.Zero,
 		Gap = Val.Px(0),
 		AspectRatio = 0,
+		Margin = UiRect.Zero,
 	};
 }
 
 public struct BackgroundColor { public UiColor Value; public BackgroundColor(UiColor c) => Value = c; }
 public struct BorderColor     { public UiColor Value; public BorderColor(UiColor c)     => Value = c; }
 
-public struct BorderRadius
+/// <summary>Per-side border colours, beside a <see cref="BorderColor"/> (the one the layout reads): only set when
+/// the sides differ.</summary>
+public record struct BorderSideColors { public UiColor Top, Right, Bottom, Left; }
+
+/// <summary><c>background-image</c> gradients, the first on top, over the <see cref="BackgroundColor"/>.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
+public struct UiGradient { public Gradient[] Value; public UiGradient(Gradient[] v) => Value = v; }
+
+public record struct BorderRadius
 {
 	public float TopLeft, TopRight, BottomLeft, BottomRight;
 	public static BorderRadius All(float r) => new() { TopLeft = r, TopRight = r, BottomLeft = r, BottomRight = r };
@@ -55,7 +112,7 @@ public struct Outline
 	public float Offset;
 }
 
-public struct BoxShadow
+public record struct BoxShadow
 {
 	public UiColor Color;
 	public float OffsetX, OffsetY;
@@ -92,6 +149,10 @@ public struct TextColor    { public UiColor Value; public TextColor(UiColor c) =
 public enum TextWrapKind : byte { Words = 0, Newlines = 1, None = 2 }
 public struct TextWrap     { public TextWrapKind Kind; public TextWrap(TextWrapKind k) => Kind = k; }
 
+/// <summary>Where each wrapped line of a Text sits in its box (absent = left); the renderer aligns the lines.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
+public struct TextJustify  { public TextAlignment Value; public TextJustify(TextAlignment v) => Value = v; }
+
 public enum Interaction : byte
 {
 	None = 0,
@@ -102,29 +163,33 @@ public enum Interaction : byte
 public struct FocusPolicy { public bool Block; public static readonly FocusPolicy BlockAll = new() { Block = true }; }
 
 /// <summary>Hit-test opt-out: this element's whole bounding box is the hit
-/// target — the pick (UiPick) skips the host's PixelHitTest hook for it, and it
+/// target â€” the pick (UiPick) skips the host's PixelHitTest hook for it, and it
 /// is a pick surface even when it paints nothing of its own. For
 /// elements whose transparent regions must still capture the pointer (a
 /// see-through frame, a bar with cutouts).</summary>
 public struct UiContainsByBounds;
 
+/// <summary>CSS <c>pointer-events: none</c>: the element paints but is never a pick surface, so the pointer goes
+/// to what is under it (a dimming overlay over buttons).</summary>
+public struct UiPointerEventsNone;
+
 /// Generic, stable string identity for a UI node. Host/gump code can tag notable
 /// containers/widgets with a UiName (e.g. "options.viewport", "topbar.full") so a
 /// modding layer can locate them by name instead of the host exposing a bespoke
-/// marker component per gump. The naming convention is the contract — keep stable.
+/// marker component per gump. The naming convention is the contract â€” keep stable.
 public struct UiName
 {
     public string Value;
     public UiName(string value) => Value = value;
 }
 
-/// <summary>A push button (Widgets.ButtonPlugin): a click release over it — or Enter /
-/// Space while it holds InputFocus — emits a bubbling Widgets.Activate, unless it
+/// <summary>A push button (Widgets.ButtonPlugin): a click release over it â€” or Enter /
+/// Space while it holds InputFocus â€” emits a bubbling Widgets.Activate, unless it
 /// is InteractionDisabled.</summary>
 public struct Button { }
 
 /// An Absolute (floating) node is NOT clipped by an Overflow.Clip/Scroll ancestor
-/// by default — it draws over everything, like Clay's floats. With this marker it
+/// by default â€” it draws over everything, like Clay's floats. With this marker it
 /// is clipped like an in-flow child: by the nearest clipping ancestor (intersected
 /// with that one's clipping ancestors), for both painting and pointer hits.
 public struct ClipToParent { }

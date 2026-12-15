@@ -123,6 +123,17 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<BoxShadow>>(app);
 		DirtyOn<OnRemove<UiCustom>>(app);
 		DirtyOn<OnRemove<ScrollPosition>>(app);
+		// Only ever replaced whole, so an insert is the change: no Changed<T> probe per frame for these.
+		DirtyOn<OnInsert<GridTemplate>>(app);
+		DirtyOn<OnRemove<GridTemplate>>(app);
+		DirtyOn<OnInsert<GridPlacement>>(app);
+		DirtyOn<OnRemove<GridPlacement>>(app);
+		DirtyOn<OnInsert<GridPlacementNames>>(app);
+		DirtyOn<OnRemove<GridPlacementNames>>(app);
+		DirtyOn<OnInsert<UiGradient>>(app);
+		DirtyOn<OnRemove<UiGradient>>(app);
+		DirtyOn<OnInsert<TextJustify>>(app);
+		DirtyOn<OnRemove<TextJustify>>(app);
 	}
 
 	private static void DirtyOn<TTrigger>(App app) where TTrigger : ITrigger, IEntityTrigger

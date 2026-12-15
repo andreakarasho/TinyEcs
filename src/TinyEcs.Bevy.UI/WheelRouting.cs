@@ -92,7 +92,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		// The owning window's z arbitrates scroll fall-through below; a
 		// non-window hit blocks the wheel too but carries no window z.
 		int topWindowZ = int.MinValue;
-		var uiHit = UiPick.Topmost(pos, pick.Rendered, pick.Parents, pixelHit: ctx.Value.PixelHitTest);
+		var uiHit = UiPick.Topmost(pos, pick.Rendered, pick.Parents, pixelHit: ctx.Value.PixelHitTest, passThrough: pick.PassThrough);
 		bool overUi = uiHit.Found && !passQ.Contains(uiHit.Entity);
 		// Under a modal only the modal scrolls; the wheel goes nowhere else.
 		if (pick.InertUnder(topScroll != 0 ? topScroll : uiHit.Entity) != 0)

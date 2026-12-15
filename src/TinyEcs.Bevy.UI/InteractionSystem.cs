@@ -241,6 +241,7 @@ internal static class InteractionSystem
 			// clip overflowing children to the visible viewport.
 			if (cmd.CommandType != RenderCommandType.Rectangle &&
 			    cmd.CommandType != RenderCommandType.Image &&
+			    cmd.CommandType != RenderCommandType.Gradient &&
 			    cmd.CommandType != RenderCommandType.Border &&
 			    cmd.CommandType != RenderCommandType.Text &&
 			    cmd.CommandType != RenderCommandType.Custom &&

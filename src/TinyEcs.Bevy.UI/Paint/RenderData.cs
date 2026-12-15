@@ -19,6 +19,15 @@ public struct RectangleRenderData
 }
 
 /// <summary>
+/// Render data for gradient commands.
+/// </summary>
+public struct GradientRenderData
+{
+    public Gradient Gradient;
+    public CornerRadius CornerRadius;
+}
+
+/// <summary>
 /// Render data for text commands.
 /// </summary>
 public struct TextRenderData
@@ -52,6 +61,11 @@ public struct TextRenderData
     /// Line height in pixels.
     /// </summary>
     public ushort LineHeight;
+
+    /// <summary>
+    /// Where each wrapped line sits in the bounding box.
+    /// </summary>
+    public TextAlignment Alignment;
 }
 
 /// <summary>

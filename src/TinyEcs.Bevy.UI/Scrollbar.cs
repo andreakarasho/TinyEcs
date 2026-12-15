@@ -41,6 +41,9 @@ public struct UiScrollbar
 	public UiScrollbarStyle Style;
 }
 
+/// <summary>The colours of a bar's thumb and track, beside its <see cref="UiScrollbar"/> (absent: the renderer's own).</summary>
+public record struct UiScrollbarColors { public Paint.Color Thumb, Track; }
+
 /// <summary>
 /// Lane placement for a <see cref="UiScrollbar"/>. With it the lane sits OUTSIDE
 /// the container — starting Gap px right of its right edge, no padding reserved —
@@ -83,6 +86,7 @@ public struct ScrollbarBar
 	public float MaxScroll;
 	public float PageHeight;
 	public UiScrollbarStyle Style;
+	public UiScrollbarColors? Colors;
 	/// <summary>The container's paint order: the bar draws right after its content.</summary>
 	public int PaintOrder;
 	public ushort ThumbArt;
@@ -194,6 +198,9 @@ public sealed class UiScrollbarPlugin : IPlugin
 	{
 		foreach (var (ent, node, bar) in q)
 		{
+			// A bar in the layout has its own room.
+			if (node.Ref.ScrollbarWidth > 0 || !node.Ref.ScrollsY)
+				continue;
 			var w = ScrollbarGeometry.ResolveWidth(bar.Ref.Width, bar.Ref.Style);
 			ref var pad = ref node.Ref.Padding.Right;
 			if (pad.Type != ValType.Px || pad.Value < w)
@@ -211,8 +218,11 @@ public sealed class UiScrollbarPlugin : IPlugin
 		Res<UiScrollbarSkin> skin,
 		UiGesturePick pick,
 		Query<Data<ScrollPosition, UiScrollbar, UiScrollbarLane>, Filter<Optional<UiScrollbarLane>>> barsQ,
-		Query<Data<GlobalZIndex>> zQ)
+		Query<Data<GlobalZIndex>> zQ,
+		Query<Data<UiScrollbarColors>> colorsQ,
+		Res<UiScale> uiScale)
 	{
+		var scale = MathF.Max(0.01f, uiScale.Value.Value);
 		var store = overlays.Value;
 		store.Clear();
 
@@ -222,6 +232,17 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var data = ctx.Value.GetScrollContainerData(clayId);
 			if (!data.Found) continue;
 			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
+			// shortcut: vertical bars only, add the horizontal one (and Shift + wheel) when something scrolls sideways.
+			var paintOrder = int.MaxValue;
+			var node = default(Node);
+			if (pick.Rendered.TryGet(ent.Ref, out var cnRow))
+			{
+				var (_, cn, n, _, _, _) = cnRow;
+				paintOrder = cn.Ref.PaintOrder;
+				node = n.Ref;
+			}
+			// Inside a border in the layout; a reserved gutter is on the side the layout chose.
+			float Edge(in Val v) => node.BorderInLayout && v.Type == ValType.Px ? v.Value * scale : 0f;
 
 			var outside = lane.IsValid();
 			var gap = outside ? lane.Ref.Gap : 0f;
@@ -229,7 +250,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var extendBottom = outside ? lane.Ref.ExtendBottom : 0f;
 			var art = outside ? lane.Ref.ThumbArt : (ushort)0;
 
-			var width = ScrollbarGeometry.ResolveWidth(bar.Ref.Width, bar.Ref.Style);
+			var width = node.ScrollbarWidth > 0 ? node.ScrollbarWidth * scale : ScrollbarGeometry.ResolveWidth(bar.Ref.Width, bar.Ref.Style);
 			UiScrollbarArt metrics = default;
 			if (art != 0)
 				metrics.Thumb = skin.Value.ThumbArtHeight?.Invoke(art) ?? 0f;
@@ -237,8 +258,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 				metrics = skin.Value.Skinned();
 			// The track (thumb travel, track clicks, drag) is the span BETWEEN the
 			// arrows; the renderer draws the arrows just outside it.
-			var laneY = box.Y - extendTop;
-			var laneHeight = box.Height + extendTop + extendBottom;
+			var laneY = box.Y + Edge(node.Border.Top) - extendTop;
+			var laneHeight = box.Height - Edge(node.Border.Top) - Edge(node.Border.Bottom) + extendTop + extendBottom;
 			var trackY = laneY + metrics.ArrowUp;
 			var trackHeight = laneHeight - metrics.ArrowUp - metrics.ArrowDown;
 			if (!ScrollbarGeometry.Compute(
@@ -258,13 +279,9 @@ public sealed class UiScrollbarPlugin : IPlugin
 				thumbHeight = MathF.Min(trackHeight, metrics.Thumb);
 			}
 
-			var trackX = outside ? box.X + box.Width + gap : box.X + box.Width - width;
-			var paintOrder = int.MaxValue;
-			if (pick.Rendered.TryGet(ent.Ref, out var cnRow))
-			{
-				var (_, cn, _, _, _, _) = cnRow;
-				paintOrder = cn.Ref.PaintOrder;
-			}
+			var trackX = outside ? box.X + box.Width + gap
+				: node.ScrollbarWidth > 0 && node.Direction == UiDirection.Rtl ? box.X + Edge(node.Border.Left)
+				: box.X + box.Width - width - Edge(node.Border.Right);
 			var pos = pointer.Value.Position;
 			var hovered = pos.X >= trackX && pos.X < trackX + width
 					   && pos.Y >= trackY + thumbTop && pos.Y < trackY + thumbTop + thumbHeight
@@ -290,6 +307,11 @@ public sealed class UiScrollbarPlugin : IPlugin
 				ArrowPressed = store.PressedArrowEntity == ent.Ref ? store.PressedArrowDir : (sbyte)0,
 				ThumbHovered = hovered,
 			};
+			if (colorsQ.TryGet(ent.Ref, out var colorRow))
+			{
+				var (_, colors) = colorRow;
+				entry.Colors = colors.Ref;
+			}
 			store.ByClayId[clayId] = entry;
 			store.Bars.Add(entry);
 		}

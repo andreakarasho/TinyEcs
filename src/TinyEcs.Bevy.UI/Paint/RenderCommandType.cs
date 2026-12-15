@@ -48,5 +48,10 @@ public enum RenderCommandType : byte
     /// <summary>
     /// Draw a drop shadow behind an element.
     /// </summary>
-    Shadow = 8
+    Shadow = 8,
+
+    /// <summary>
+    /// A gradient filling the bounding box.
+    /// </summary>
+    Gradient = 9
 }

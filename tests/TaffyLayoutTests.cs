@@ -49,7 +49,7 @@ public class TaffyLayoutTests
 		Size = new(w, h),
 		MinSize = new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Length(0)),
 		FlexShrink = 0,
-		JustifyContent = AlignContent.FlexStart,
+		JustifyContent = TaffySharp.AlignContent.FlexStart,
 		AlignItems = Tf.AlignItems.FlexStart,
 	};
 
@@ -229,7 +229,7 @@ public class TaffyLayoutTests
 	{
 		var t = New();
 		var parent = Fx(100, 40);
-		parent.JustifyContent = AlignContent.Center;
+		parent.JustifyContent = TaffySharp.AlignContent.Center;
 		parent.AlignItems = Tf.AlignItems.FlexEnd;
 		Declare(t, new Open("box", parent), new Open("a", Fx(80, 60)), C, new Open("b", Fx(80, 10)), C, C);
 		Assert.Equal((-30f, -20f, 80f, 60f), Bb(t, "a"));

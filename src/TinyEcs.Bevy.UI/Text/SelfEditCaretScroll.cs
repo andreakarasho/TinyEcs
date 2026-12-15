@@ -106,7 +106,7 @@ public static class SelfEditCaretScroll
             if (walk == 0) break;
             if (!scrollers.TryGet(walk, out var scrollRow)) continue;
             var (_, node, scroll) = scrollRow;
-            if (node.Ref.Overflow != Overflow.Scroll) continue;
+            if (!node.Ref.ScrollsY) continue;
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
             var top = box.Y + Px(node.Ref.Padding.Top);

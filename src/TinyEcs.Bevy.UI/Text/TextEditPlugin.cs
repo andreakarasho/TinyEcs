@@ -1415,14 +1415,14 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, rowNode) = rowRow;
 
             float want = 0f;
-            if (ent.Ref == a.Entity && !a.CustomMultiline && rowNode.Ref.Overflow == Overflow.Visible
+            if (ent.Ref == a.Entity && !a.CustomMultiline && !rowNode.Ref.Clips
                 && nodes.TryGet(g.Frame, out var frameRow) && computed.TryGet(g.Frame, out var frameCnRow))
             {
                 var (_, frameNode) = frameRow;
                 var (_, frameCn) = frameCnRow;
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
                 float visible = frameCn.Ref.Size.X - 2f * g.RowLeft;
-                if (frameNode.Ref.Overflow != Overflow.Visible && visible > 0f)
+                if (frameNode.Ref.Clips && visible > 0f)
                 {
                     float caretX = a.CaretXY(a.State.Cursor).X;
                     float textW = a.CaretXY(a.Buffer.Length).X;
@@ -1629,7 +1629,7 @@ public sealed class UiTextEditPlugin : IPlugin
     {
         foreach (var (ent, node, flag) in q)
         {
-            if (!flag.Ref.Multiline || node.Ref.Overflow != Overflow.Visible) continue;
+            if (!flag.Ref.Multiline || node.Ref.Clips) continue;
             node.Ref.Overflow = Overflow.Clip;
             q.SetChanged<Node>(ent.Ref);
         }

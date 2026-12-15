@@ -25,6 +25,11 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<ComputedNode>> Computed;
 	public readonly Query<Data<UiCustom>> Customs;
 	public readonly Query<Empty, Filter<With<ClipToParent>>> ClipToParents;
+	public readonly Query<Data<GridTemplate>> GridTemplates;
+	public readonly Query<Data<GridPlacement>> GridPlacements;
+	public readonly Query<Data<GridPlacementNames>> GridNames;
+	public readonly Query<Data<UiGradient>> Gradients;
+	public readonly Query<Data<TextJustify>> TextJustifies;
 
 	public UiLayoutQueries()
 	{
@@ -44,6 +49,11 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		Computed        = Add(new Query<Data<ComputedNode>>());
 		Customs         = Add(new Query<Data<UiCustom>>());
 		ClipToParents   = Add(new Query<Empty, Filter<With<ClipToParent>>>());
+		GridTemplates   = Add(new Query<Data<GridTemplate>>());
+		GridPlacements  = Add(new Query<Data<GridPlacement>>());
+		GridNames       = Add(new Query<Data<GridPlacementNames>>());
+		Gradients       = Add(new Query<Data<UiGradient>>());
+		TextJustifies   = Add(new Query<Data<TextJustify>>());
 	}
 }
 
@@ -207,19 +217,24 @@ public sealed class LayoutCache
 	internal readonly List<ulong> Prune = new();
 	internal uint Pass;
 
-	// Entity -> the style its last walk built, reused while its Node, its parent's axis and
-	// sizing, and the scale are unchanged: a re-walked root hands the engine the same instances.
+	// Entity -> the style its last walk built, reused while its Node, its grid, its parent's display,
+	// axis and sizing, and the scale are unchanged: a re-walked root hands the engine the same instances.
 	internal readonly Dictionary<ulong, StyleEntry> Styles = new();
 
 	internal struct StyleEntry
 	{
 		public Node Node;
+		public GridSpec Grid;
+		public Display ParentDisplay;
 		public FlexDirection ParentDir;
 		public ValType ParentW, ParentH;
 		public float Scale;
 		public TaffySharp.Style Style;
 	}
 }
+
+/// A node's grid components: its tracks, and its place in a parent's.
+internal record struct GridSpec(GridTemplate Template, GridPlacement? Place, GridPlacementNames? Names);
 
 internal static class LayoutSystem
 {
@@ -514,7 +529,7 @@ internal static class LayoutSystem
 		int resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
 		var decl = BuildDecl(entityId, in node, q, scale, resolvedZ);
-		var style = CachedStyle(cache, entityId, in node, in parent, scale);
+		var style = CachedStyle(cache, entityId, in node, GridOf(entityId, in node, in parent, q), in parent, scale);
 		if (profiler.Enabled)
 			profiler.LayoutBuildTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tBuild;
 
@@ -524,9 +539,10 @@ internal static class LayoutSystem
 		if (profiler.Enabled)
 			profiler.LayoutConfigTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tConfig;
 		c.ClayToEntity[decl.Id.Id] = entityId;
-		if (node.Overflow == Overflow.Scroll)
+		var scrolls = node.ScrollsX || node.ScrollsY;
+		if (scrolls)
 			c.ScrollClayToEntity[decl.Id.Id] = entityId;
-		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Open, Entity = entityId, Scroll = node.Overflow == Overflow.Scroll, Decl = decl, Style = style });
+		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Open, Entity = entityId, Scroll = scrolls, Decl = decl, Style = style });
 
 		if (q.Texts.TryGet(entityId, out var textData))
 		{
@@ -548,6 +564,11 @@ internal static class LayoutSystem
 			{
 				var (_, wrapPtr) = wrapData;
 				tcfg.WrapMode = (TextWrapMode)wrapPtr.Ref.Kind;
+			}
+			if (q.TextJustifies.TryGet(entityId, out var justifyData))
+			{
+				var (_, justifyPtr) = justifyData;
+				tcfg.Alignment = justifyPtr.Ref.Value;
 			}
 			var text = textPtr.Ref.Value ?? string.Empty;
 			ctx.AddText(text, tcfg);
@@ -588,110 +609,164 @@ internal static class LayoutSystem
 		return inheritedZ;
 	}
 
-	private static TaffySharp.Style CachedStyle(LayoutCache cache, ulong entityId, in Node node, in Node parent, float scale)
+	private static GridSpec GridOf(ulong entityId, in Node node, in Node parent, UiLayoutQueries q)
+	{
+		var g = default(GridSpec);
+		if (node.Display == Display.Grid && q.GridTemplates.TryGet(entityId, out var template))
+		{
+			var (_, p) = template;
+			g.Template = p.Ref;
+		}
+		if (parent.Display != Display.Grid)
+			return g;
+		if (q.GridPlacements.TryGet(entityId, out var place))
+		{
+			var (_, p) = place;
+			g.Place = p.Ref;
+		}
+		if (q.GridNames.TryGet(entityId, out var names))
+		{
+			var (_, p) = names;
+			g.Names = p.Ref;
+		}
+		return g;
+	}
+
+	private static TaffySharp.Style CachedStyle(LayoutCache cache, ulong entityId, in Node node, in GridSpec grid, in Node parent, float scale)
 	{
 		ref var e = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(cache.Styles, entityId, out var exists);
-		if (exists && e.Scale == scale && e.ParentDir == parent.FlexDirection && e.ParentW == parent.Width.Type
-			&& e.ParentH == parent.Height.Type && SameNode(in e.Node, in node))
+		if (exists && e.Scale == scale && e.ParentDisplay == parent.Display && e.ParentDir == parent.FlexDirection
+			&& e.ParentW == parent.Width.Type && e.ParentH == parent.Height.Type && e.Node == node && e.Grid == grid)
 			return e.Style;
 		e = new LayoutCache.StyleEntry
 		{
 			Node = node,
+			Grid = grid,
+			ParentDisplay = parent.Display,
 			ParentDir = parent.FlexDirection,
 			ParentW = parent.Width.Type,
 			ParentH = parent.Height.Type,
 			Scale = scale,
-			Style = NodeStyle(in node, in parent, scale),
+			Style = NodeStyle(in node, in grid, in parent, scale),
 		};
 		return e.Style;
 	}
 
-	private static bool SameNode(in Node a, in Node b)
-		=> a.Display == b.Display && a.PositionType == b.PositionType && a.Overflow == b.Overflow
-			&& a.FlexDirection == b.FlexDirection && a.JustifyContent == b.JustifyContent && a.AlignItems == b.AlignItems
-			&& a.Width == b.Width && a.Height == b.Height && a.MinWidth == b.MinWidth && a.MinHeight == b.MinHeight
-			&& a.MaxWidth == b.MaxWidth && a.MaxHeight == b.MaxHeight
-			&& a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom
-			&& SameRect(a.Padding, b.Padding) && a.Gap == b.Gap;
-
-	private static bool SameRect(in UiRect a, in UiRect b)
-		=> a.Left == b.Left && a.Right == b.Right && a.Top == b.Top && a.Bottom == b.Bottom;
-
 	// A root's parent: the viewport, a row sized by the surface (its children don't fill it).
 	private static readonly Node s_viewport = Node.Default;
 
-	/// The element's box as a Taffy style, scaled to layout pixels. The rules are the ones the UI
-	/// was built on (Clay's): a Px size is exact, a Grow along its parent's row or column takes an
-	/// equal share of what is left (flex-grow from its min), across it fills the parent (stretch),
-	/// min/max are Px only and apply to Auto and Grow sizes, nothing shrinks, padding and gap are
-	/// whole pixels, and the border paints over the box instead of taking room in it. A percent
-	/// is TaffyLayout's (of what the gaps and the fixed siblings leave, along the parent's axis).
-	internal static Tf.Style NodeStyle(in Node node, in Node parent, float scale)
+	/// The element's box as a Taffy style, scaled to layout pixels. The defaults are the ones the UI
+	/// was built on (Clay's): a Px size is exact unless the node flexes, a Grow along its parent's row or
+	/// column takes an equal share of what is left (flex-grow from its min), across it fills the parent
+	/// (stretch), nothing shrinks unless FlexShrink says so, padding and gap are whole pixels, and the
+	/// border paints over the box instead of taking room in it unless BorderInLayout. A percent along a
+	/// flex parent's axis is TaffyLayout's (of what the gaps and the fixed siblings leave).
+	/// Taffy's overflow is only set for a scrollbar in the layout: it also changes margin collapsing and
+	/// automatic minimums, which the UI's lists were built without.
+	internal static Tf.Style NodeStyle(in Node node, in GridSpec grid, in Node parent, float scale)
 	{
 		var abs = node.PositionType == PositionType.Absolute;
-		var parentRow = parent.FlexDirection == FlexDirection.Row;
+		var flexParent = parent.Display == Display.Flex;
+		var parentRow = parent.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse;
 		var s = new Tf.Style
 		{
-			Display = Tf.Display.Flex,
+			Display = node.Display switch { Display.Block => Tf.Display.Block, Display.Grid => Tf.Display.Grid, _ => Tf.Display.Flex },
 			Position = abs ? Tf.Position.Absolute : Tf.Position.Relative,
-			FlexDirection = node.FlexDirection == FlexDirection.Column ? Tf.FlexDirection.Column : Tf.FlexDirection.Row,
+			BoxSizing = node.BoxSizing == BoxSizing.ContentBox ? Tf.BoxSizing.ContentBox : Tf.BoxSizing.BorderBox,
+			FlexDirection = node.FlexDirection switch
+			{
+				FlexDirection.Column => Tf.FlexDirection.Column,
+				FlexDirection.RowReverse => Tf.FlexDirection.RowReverse,
+				FlexDirection.ColumnReverse => Tf.FlexDirection.ColumnReverse,
+				_ => Tf.FlexDirection.Row,
+			},
+			FlexWrap = node.FlexWrap switch { FlexWrap.Wrap => Tf.FlexWrap.Wrap, FlexWrap.WrapReverse => Tf.FlexWrap.WrapReverse, _ => Tf.FlexWrap.NoWrap },
 			JustifyContent = node.JustifyContent switch
 			{
 				JustifyContent.Center => Tf.AlignContent.Center,
 				JustifyContent.End => Tf.AlignContent.FlexEnd,
+				JustifyContent.SpaceBetween => Tf.AlignContent.SpaceBetween,
+				JustifyContent.SpaceAround => Tf.AlignContent.SpaceAround,
+				JustifyContent.SpaceEvenly => Tf.AlignContent.SpaceEvenly,
+				JustifyContent.LogicalStart => Tf.AlignContent.Start,
+				JustifyContent.LogicalEnd => Tf.AlignContent.End,
+				JustifyContent.Stretch => Tf.AlignContent.Stretch,
 				_ => Tf.AlignContent.FlexStart,
 			},
-			AlignItems = node.AlignItems switch
-			{
-				AlignItems.Center => Tf.AlignItems.Center,
-				AlignItems.End => Tf.AlignItems.FlexEnd,
-				_ => Tf.AlignItems.FlexStart,
-			},
-			Padding = new(Whole(node.Padding.Left, scale), Whole(node.Padding.Right, scale), Whole(node.Padding.Top, scale), Whole(node.Padding.Bottom, scale)),
-			Gap = node.Gap.Type == ValType.Px
-				? new(Whole(node.Gap, scale), Whole(node.Gap, scale))
-				: new(Tf.LengthPercentage.Zero, Tf.LengthPercentage.Zero),
-			FlexShrink = 0,
+			AlignItems = Align(node.AlignItems),
+			JustifySelf = AlignOwn(node.JustifySelf),
+			Direction = node.Direction == UiDirection.Rtl ? Tf.Direction.Rtl : Tf.Direction.Ltr,
+			Float = node.Float switch { Float.Left => Tf.Float.Left, Float.Right => Tf.Float.Right, _ => Tf.Float.None },
+			Clear = node.Clear switch { Clear.Left => Tf.Clear.Left, Clear.Right => Tf.Clear.Right, Clear.Both => Tf.Clear.Both, _ => Tf.Clear.None },
+			Padding = Whole(node.Padding, scale),
+			Margin = new(Margin(node.Margin.Left, scale), Margin(node.Margin.Right, scale), Margin(node.Margin.Top, scale), Margin(node.Margin.Bottom, scale)),
+			Gap = new(Whole(node.ColumnGap ?? node.Gap, scale), Whole(node.RowGap ?? node.Gap, scale)),
+			FlexShrink = node.FlexShrink ?? 0,
 		};
+		if (node.AlignContent is { } content)
+			s.AlignContent = content switch
+			{
+				AlignContent.Center => Tf.AlignContent.Center,
+				AlignContent.End => Tf.AlignContent.FlexEnd,
+				AlignContent.Stretch => Tf.AlignContent.Stretch,
+				AlignContent.SpaceBetween => Tf.AlignContent.SpaceBetween,
+				AlignContent.SpaceAround => Tf.AlignContent.SpaceAround,
+				AlignContent.SpaceEvenly => Tf.AlignContent.SpaceEvenly,
+				AlignContent.LogicalStart => Tf.AlignContent.Start,
+				AlignContent.LogicalEnd => Tf.AlignContent.End,
+				_ => Tf.AlignContent.FlexStart,
+			};
+		if (node.JustifyItems is { } items)
+			s.JustifyItems = Align(items);
+		if (node.AspectRatio > 0)
+			s.AspectRatio = node.AspectRatio;
 		if (abs)
 		{
-			// Left wins over Right, Top over Bottom; neither: the parent's top-left edge.
+			// Neither side set: the parent's top-left edge, not the flow position.
+			var (l, r, t, b) = (Edge(node.Left, scale), Edge(node.Right, scale), Edge(node.Top, scale), Edge(node.Bottom, scale));
 			var zero = Tf.LengthPercentageAuto.Length(0);
-			var auto = Tf.LengthPercentageAuto.Auto;
-			var left = node.Left.Type == ValType.Px;
-			var top = node.Top.Type == ValType.Px;
-			var right = !left && node.Right.Type == ValType.Px;
-			var bottom = !top && node.Bottom.Type == ValType.Px;
-			s.Inset = new(
-				left ? Tf.LengthPercentageAuto.Length(node.Left.Value * scale) : right ? auto : zero,
-				right ? Tf.LengthPercentageAuto.Length(node.Right.Value * scale) : auto,
-				top ? Tf.LengthPercentageAuto.Length(node.Top.Value * scale) : bottom ? auto : zero,
-				bottom ? Tf.LengthPercentageAuto.Length(node.Bottom.Value * scale) : auto);
+			s.Inset = new(l.IsAuto() && r.IsAuto() ? zero : l, r, t.IsAuto() && b.IsAuto() ? zero : t, b);
+		}
+		else if (node.RelativeInsets)
+		{
+			s.Inset = new(Edge(node.Left, scale), Edge(node.Right, scale), Edge(node.Top, scale), Edge(node.Bottom, scale));
+		}
+		if (node.BorderInLayout)
+			s.Border = Whole(node.Border, scale);
+		if (node.ScrollbarWidth > 0)
+		{
+			s.Overflow = new(node.ScrollsX ? Tf.Overflow.Scroll : Tf.Overflow.Visible, node.ScrollsY ? Tf.Overflow.Scroll : Tf.Overflow.Visible);
+			s.ScrollbarWidth = node.ScrollbarWidth * scale;
 		}
 
-		Axis(s, true, node.Width, node.MinWidth, node.MaxWidth, parent.Width, abs, parentRow, scale);
-		Axis(s, false, node.Height, node.MinHeight, node.MaxHeight, parent.Height, abs, parentRow, scale);
+		var exact = node.FlexGrow == null && node.FlexShrink == null;
+		Axis(s, true, node.Width, node.MinWidth, node.MaxWidth, parent.Width, abs || !flexParent, parentRow, exact, scale);
+		Axis(s, false, node.Height, node.MinHeight, node.MaxHeight, parent.Height, abs || !flexParent, parentRow, exact, scale);
+		if (node.FlexGrow is { } grow)
+			s.FlexGrow = grow;
+		if (node.FlexBasis.Type is ValType.Px or ValType.Percent)
+			s.FlexBasis = Edge(node.FlexBasis, scale);
+		if (AlignOwn(node.AlignSelf) is { } own)
+			s.AlignSelf = own;
+		GridStyle.Apply(s, in grid, scale);
 		return s;
 
-		static void Axis(Tf.Style s, bool x, in Val val, in Val min, in Val max, in Val parentSize, bool abs, bool parentRow, float scale)
+		static void Axis(Tf.Style s, bool x, in Val val, in Val min, in Val max, in Val parentSize, bool free, bool parentRow, bool exact, float scale)
 		{
-			var minD = min.Type == ValType.Px ? Tf.LengthPercentageAuto.Length(min.Value * scale) : Tf.LengthPercentageAuto.Length(0);
+			var minD = min.Type is ValType.Px or ValType.Percent ? Edge(min, scale) : Tf.LengthPercentageAuto.Length(0);
 			// A max of 0 or less is none.
-			var maxD = max.Type == ValType.Px && max.Value > 0 ? Tf.LengthPercentageAuto.Length(max.Value * scale) : Tf.LengthPercentageAuto.Auto;
+			var maxD = max.Value > 0 ? Edge(max, scale) : Tf.LengthPercentageAuto.Auto;
 			Tf.Dimension size;
 			switch (val.Type)
 			{
-				case ValType.Px:
-					// Exactly its size.
+				case ValType.Px when exact:
 					size = Tf.Dimension.Length(val.Value * scale);
 					minD = maxD = Tf.LengthPercentageAuto.Length(val.Value * scale);
 					break;
-				case ValType.Percent:
-					size = Tf.Dimension.Percent(val.Value * 0.01f);
-					minD = Tf.LengthPercentageAuto.Length(0);
-					maxD = Tf.LengthPercentageAuto.Auto;
+				case ValType.Px or ValType.Percent:
+					size = Edge(val, scale);
 					break;
-				case ValType.Grow when abs:
+				case ValType.Grow when free:
 					size = Tf.Dimension.Auto;
 					break;
 				case ValType.Grow when parentRow == x:
@@ -730,9 +805,37 @@ internal static class LayoutSystem
 		}
 	}
 
-	// Whole layout pixels, as the UI has always had padding and gaps.
+	private static Tf.AlignItems Align(AlignItems a) => a switch
+	{
+		AlignItems.Center => Tf.AlignItems.Center,
+		AlignItems.End => Tf.AlignItems.FlexEnd,
+		AlignItems.Stretch => Tf.AlignItems.Stretch,
+		AlignItems.Baseline => Tf.AlignItems.Baseline,
+		AlignItems.LogicalStart => Tf.AlignItems.Start,
+		AlignItems.LogicalEnd => Tf.AlignItems.End,
+		_ => Tf.AlignItems.FlexStart,
+	};
+
+	private static Tf.AlignItems? AlignOwn(AlignSelf a) => a == AlignSelf.Auto ? null : Align((AlignItems)(a - 1));
+
+	private static Tf.LengthPercentageAuto Edge(in Val v, float scale) => v.Type switch
+	{
+		ValType.Px => Tf.LengthPercentageAuto.Length(v.Value * scale),
+		ValType.Percent => Tf.LengthPercentageAuto.Percent(v.Value * 0.01f),
+		_ => Tf.LengthPercentageAuto.Auto,
+	};
+
+	// The zeroed Node has Auto margins: they are 0, Grow is CSS's auto.
+	private static Tf.LengthPercentageAuto Margin(in Val v, float scale)
+		=> v.Type == ValType.Auto ? Tf.LengthPercentageAuto.Length(0) : Edge(v, scale);
+
+	// Whole layout pixels, as the UI has always had padding and gaps. Auto and Grow are 0.
+	// shortcut: px padding / gap truncate, drop the truncation once no layout relies on it.
 	private static Tf.LengthPercentage Whole(in Val v, float scale)
-		=> Tf.LengthPercentage.Length(MathF.Floor(MathF.Max(0, v.Value * scale)));
+		=> v.Type == ValType.Percent ? Tf.LengthPercentage.Percent(v.Value * 0.01f) : Tf.LengthPercentage.Length(MathF.Floor(MathF.Max(0, v.Value * scale)));
+
+	private static Tf.Rect<Tf.LengthPercentage> Whole(in UiRect r, float scale)
+		=> new(Whole(r.Left, scale), Whole(r.Right, scale), Whole(r.Top, scale), Whole(r.Bottom, scale));
 
 	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, float scale, int resolvedZ)
 	{
@@ -740,16 +843,22 @@ internal static class LayoutSystem
 		{
 			Id = UiClayId.Of(entityId),
 			// The box is the style's (NodeStyle); the declaration only paints.
-			Layout = new LayoutConfig { ClipContent = node.Overflow == Overflow.Clip || node.Overflow == Overflow.Scroll },
+			Layout = new LayoutConfig { ClipContent = node.Clips },
 		};
 
-		if (node.Overflow == Overflow.Scroll)
-			decl.Scroll = ScrollConfig.VerticalScroll;
+		if (node.ScrollsX || node.ScrollsY)
+			decl.Scroll = new ScrollConfig(node.ScrollsX, node.ScrollsY);
 
 		if (q.Backgrounds.TryGet(entityId, out var bg))
 		{
 			var (_, p) = bg;
 			decl.BackgroundColor = p.Ref.Value;
+		}
+
+		if (q.Gradients.TryGet(entityId, out var gradient))
+		{
+			var (_, p) = gradient;
+			decl.Gradients = p.Ref.Value;
 		}
 
 		if (q.BorderRadii.TryGet(entityId, out var br))

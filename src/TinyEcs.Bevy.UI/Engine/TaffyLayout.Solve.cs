@@ -58,7 +58,7 @@ public sealed partial class TaffyLayout
 		Size = new(Dimension.Length(d.Width), Dimension.Length(d.Height)),
 		MinSize = new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Length(0)),
 		FlexShrink = 0,
-		JustifyContent = AlignContent.FlexStart,
+		JustifyContent = Tf.AlignContent.FlexStart,
 		AlignItems = Tf.AlignItems.FlexStart,
 		Position = Position.Relative,
 	};
@@ -406,7 +406,8 @@ public sealed partial class TaffyLayout
 		=> a.FontId == b.FontId && a.FontSize == b.FontSize && a.LetterSpacing == b.LetterSpacing
 			&& a.LineHeight == b.LineHeight && a.WrapMode == b.WrapMode;
 
-	/// The style fields the UI sets (grid and floats aren't used).
+	/// Whether two styles lay out the same. Grids compare by instance: the caller keeps an unchanged
+	/// node's style.
 	internal static bool SameBox(Style a, Style b)
 		=> a.Display == b.Display && a.Position == b.Position && a.Inset.Equals(b.Inset)
 			&& a.Size.Equals(b.Size) && a.MinSize.Equals(b.MinSize) && a.MaxSize.Equals(b.MaxSize)
@@ -416,7 +417,11 @@ public sealed partial class TaffyLayout
 			&& Nullable.Equals(a.AlignSelf, b.AlignSelf) && a.AlignContent == b.AlignContent
 			&& a.FlexGrow == b.FlexGrow && a.FlexShrink == b.FlexShrink && a.FlexBasis == b.FlexBasis
 			&& Nullable.Equals(a.AspectRatio, b.AspectRatio) && a.Overflow.Equals(b.Overflow)
-			&& a.ScrollbarWidth == b.ScrollbarWidth && a.BoxSizing == b.BoxSizing;
+			&& a.ScrollbarWidth == b.ScrollbarWidth && a.BoxSizing == b.BoxSizing
+			&& a.Float == b.Float && a.Clear == b.Clear && a.Direction == b.Direction
+			&& a.JustifyItems == b.JustifyItems && Nullable.Equals(a.JustifySelf, b.JustifySelf)
+			&& a.GridRow.Equals(b.GridRow) && a.GridColumn.Equals(b.GridColumn)
+			&& a.Display != Tf.Display.Grid;
 
 	/// A wrapped text sizes a parent that takes its width from its content, and that parent could
 	/// then only ever offer it the same width: it goes back to its natural width, so the parent
@@ -523,7 +528,7 @@ public sealed partial class TaffyLayout
 		var e = Elems[i];
 		var s = Tree.Style(_node[i]);
 		var l = Tree.Layout(_node[i]);
-		if (s.Display != Tf.Display.Flex || s.FlexWrap != FlexWrap.NoWrap)
+		if (s.Display != Tf.Display.Flex || s.FlexWrap != Tf.FlexWrap.NoWrap)
 		{
 			var o = l.ScrollableOverflowRect;
 			return new Dimensions(o.Right + l.ScrollbarSize.Width + l.Border.Left + l.Border.Right, o.Bottom + l.ScrollbarSize.Height + l.Border.Top + l.Border.Bottom);

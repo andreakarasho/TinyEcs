@@ -67,7 +67,8 @@ public static class UiPick
 		Query<Data<UiContainsByBounds>>? bounds = null,
 		Query<Data<Node>>? nodes = null,
 		UiPixelHitTest? pixelHit = null,
-		Query<Data<ClipToParent>>? clipToParent = null)
+		Query<Data<ClipToParent>>? clipToParent = null,
+		Query<Data<UiPointerEventsNone>>? passThrough = null)
 	{
 		var hit = UiHit.None;
 		foreach (var (ent, computed, node, custom, bg, text) in rendered)
@@ -83,6 +84,7 @@ public static class UiPick
 			}
 			else if (!pixelHit(ent.Ref, custom.IsValid() ? custom.Ref.Data : null, pos, in bb))
 				continue;
+			if (passThrough != null && passThrough.Contains(ent.Ref)) continue;
 			if (parents != null && HiddenOrClippedOut(ent.Ref, pos, rendered, parents, nodes, clipToParent)) continue;
 			hit = new UiHit(ent.Ref, bb.PaintOrder);
 		}
@@ -125,7 +127,7 @@ public static class UiPick
 			}
 			if (!clipped || !rendered.TryGet(cur, out var renderedRow)) continue;
 			var (_, comp, node, _, _, _) = renderedRow;
-			if (node.Ref.Overflow == Overflow.Visible) continue;
+			if (!node.Ref.Clips) continue;
 			if (!comp.Ref.Contains(pos))
 				return true;
 		}
@@ -206,6 +208,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public readonly Query<Data<Node>> Nodes;
 	public readonly Query<Data<ClipToParent>> ClipToParents;
 	public readonly Query<Data<UiModal>> Modals;
+	public readonly Query<Data<UiPointerEventsNone>> PassThrough;
 	public readonly Res<UiPickCache> Cache;
 
 	public UiGesturePick()
@@ -217,6 +220,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		Nodes = Add(new Query<Data<Node>>());
 		ClipToParents = Add(new Query<Data<ClipToParent>>());
 		Modals = Add(new Query<Data<UiModal>>());
+		PassThrough = Add(new Query<Data<UiPointerEventsNone>>());
 		Cache = Add(new Res<UiPickCache>());
 	}
 
@@ -233,7 +237,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 
 	/// <summary>Live pick (no cache) with every filter applied.</summary>
 	public UiHit Compute(Vector2 pos)
-		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents));
+		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents, PassThrough));
 
 	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
 	/// <paramref name="entity"/> is inside one).</summary>
