@@ -72,4 +72,25 @@ public class ObserverCommandsTests
 		Assert.True(testEventFired, "Entity observer should have fired");
 		Assert.True(helloEventFired, "Global observer should have fired - Commands.EmitTrigger was auto-applied");
 	}
+
+	[Fact]
+	public void AnObserverCanEmitItsOwnTriggerThroughCommands()
+	{
+		var app = new App();
+		var seen = new List<int>();
+		app.AddObserver<On<HelloEvent>, Commands>((trigger, commands) =>
+		{
+			seen.Add(trigger.Event.Value);
+			if (trigger.Event.Value < 3)
+			{
+				commands.EmitTrigger(new HelloEvent { Value = trigger.Event.Value + 1 });
+				commands.EmitTrigger(new HelloEvent { Value = 10 });
+			}
+		});
+		app.AddSystem((Commands commands) => commands.EmitTrigger(new HelloEvent { Value = 1 })).InStage(Stage.Startup).Build();
+
+		app.Run();
+
+		Assert.Equal([1, 2, 3, 10, 10], seen);
+	}
 }

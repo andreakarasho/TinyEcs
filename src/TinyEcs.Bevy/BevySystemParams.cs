@@ -385,7 +385,8 @@ public class EventWriter<T> : ISystemParam where T : notnull
 public class Commands : ISystemParam
 {
 	private App? _app;
-	private readonly List<IDeferredCommand> _localCommands = new();
+	private List<IDeferredCommand> _localCommands = new();
+	private List<IDeferredCommand>? _spareCommands;
 	// Per-Commands pool of boxed command wrappers, keyed by wrapper concrete type.
 	// Reuses wrapper class instances across frames to eliminate the per-command boxing
 	// allocation that would otherwise occur when adding a struct command to a
@@ -482,7 +483,11 @@ public class Commands : ISystemParam
 		// sources (e.g. RelationshipEntityMapper for parent lookups), not on archetype
 		// component storage which lags until EndDeferred drains.
 		var world = World;
-		foreach (var cmd in _localCommands)
+		// A trigger emitted here can run the observer these commands belong to again: it queues into its own list.
+		var running = _localCommands;
+		_localCommands = _spareCommands ?? new();
+		_spareCommands = null;
+		foreach (var cmd in running)
 		{
 			cmd.Execute(world, this);
 			// Return pooled wrappers so the next frame doesn't allocate fresh ones.
@@ -490,7 +495,8 @@ public class Commands : ISystemParam
 				ReturnBox(box);
 		}
 
-		_localCommands.Clear();
+		running.Clear();
+		_spareCommands = running;
 	}
 
 	/// <summary>
