@@ -67,6 +67,8 @@ public sealed class SelfEditOverlay
 
     public bool CaretOn;
     public float CaretX, CaretY, CaretW, CaretH;
+    // Where a multiline caret wants to be along x, not clamped into the content box.
+    public float CaretWantX;
     public UiColor CaretColor;
 
     // Multi-line field: caret (line, column) and the line span the selection
@@ -276,6 +278,7 @@ public static class SelfEditOverlaySystem
         var caretYVisible = SelfEditGeometry.ClipY(
             caretTop, inkHeight, o.ContentTop, o.ContentBottom, out var clippedCaretY, out var clippedCaretH);
         o.CaretX = mcaretX;
+        o.CaretWantX = textX + cx;
         // Unclipped y/h stay published when the line is out of view: the
         // caret-into-view pass needs where the caret WANTS to be, not where it
         // would have been trimmed to.

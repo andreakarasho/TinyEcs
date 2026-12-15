@@ -224,9 +224,8 @@ public sealed partial class MarkupDocuments
 			if (o.Width is { } w) n.Width = w;
 		}
 		// Here too, not only by the scrollbar plugin: a restyled list must not lay out a frame without its strip.
-		if (e.Bar is { } bar && e.Lane == null && n.ScrollsY && n.ScrollbarWidth <= 0
-			&& ScrollbarGeometry.ResolveWidth(bar.Width, bar.Style) is var strip && (n.Padding.Right.Type != ValType.Px || n.Padding.Right.Value < strip))
-			n.Padding.Right = Val.Px(strip);
+		if (e.Bar is { } bar && e.Lane == null)
+			UiScrollbarPlugin.Reserve(ref n, new UiScrollbar { Width = bar.Width, Style = bar.Style });
 		if (e.Node == n)
 			return;
 		e.Node = n;

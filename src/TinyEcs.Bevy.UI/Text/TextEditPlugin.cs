@@ -118,7 +118,7 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<MaskedText>, Filter<With<EditableText>>>,
             Query<Data<TextFont>, With<EditableText>>,
             Query<Data<MultilineText>, With<EditableText>>,
-            Query<Data<EditableText>>,
+            Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
             Res<SelfEditOverlay>, Res<Time>> syncFn = SyncActiveEditor;
         Action<Res<MouseInput>, Res<Time>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
             Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>> mouseFn = RouteMouse;
@@ -448,7 +448,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Query<Data<MaskedText>, Filter<With<EditableText>>> maskedQ,
         Query<Data<TextFont>, With<EditableText>> fontQ,
         Query<Data<MultilineText>, With<EditableText>> multiQ,
-        Query<Data<EditableText>> flagQ,
+        Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>> flagQ,
         Res<SelfEditOverlay> selfEdit,
         Res<Time> time)
     {
@@ -465,11 +465,12 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // A plain-Text field asking for the multi-line editor (the code-field
         // shape). Masked fields never qualify: a password has no lines.
-        bool selfMulti = false;
+        bool selfMulti = false, noWrap = false;
         if (isPlain && flagQ.TryGet(e, out var flagRow))
         {
-            var (_, flag) = flagRow;
+            var (_, flag, wrap) = flagRow;
             selfMulti = flag.Ref.Multiline;
+            noWrap = wrap.IsValid() && wrap.Ref.Kind == TextWrapKind.None;
         }
         bool wantMulti = isMulti || selfMulti;
         // A self-editable field wraps at the width Clay gave its TEXT command —
@@ -481,7 +482,8 @@ public sealed class UiTextEditPlugin : IPlugin
         if (selfMulti)
         {
             var so = selfEdit.Value;
-            if (so.Active && so.Entity == e && so.TextW > 0) selfWrap = (int)so.TextW;
+            // Unwrapped text is as wide as its box: cut to a whole pixel, the last char would get a row of its own.
+            if (!noWrap && so.Active && so.Entity == e && so.TextW > 0) selfWrap = (int)so.TextW;
             if (a.Entity == e && !isMulti) a.WrapWidth = selfWrap;
         }
 

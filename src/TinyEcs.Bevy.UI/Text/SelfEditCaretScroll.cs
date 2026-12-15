@@ -106,38 +106,42 @@ public static class SelfEditCaretScroll
             if (walk == 0) break;
             if (!scrollers.TryGet(walk, out var scrollRow)) continue;
             var (_, node, scroll) = scrollRow;
-            if (!node.Ref.ScrollsY) continue;
+            if (!node.Ref.ScrollsX && !node.Ref.ScrollsY) continue;
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
-            var top = box.Y + Px(node.Ref.Padding.Top);
-            var bottom = box.Y + box.Height - Px(node.Ref.Padding.Bottom);
-            if (bottom - top < o.CaretH) break;
-
-            // Clay's ScrollPosition.Y is a POSITIVE scrolled-down amount (child
-            // offset -= it), clamped to [0, content - viewport] by the layout.
-            var offset = scroll.Ref.OffsetY;
-            if (o.CaretY < top)
-                offset -= top - o.CaretY + Margin;
-            else if (o.CaretY + o.CaretH > bottom)
-                offset += o.CaretY + o.CaretH - bottom + Margin;
-            else
-                break;
-
-            // Clamp here rather than letting the layout do it: an offset the
-            // container cannot reach (caret on the last row, Margin past the
-            // content end) would otherwise be re-requested every frame and keep
-            // the follow armed, which is exactly what ate the wheel.
             var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeClayId(walk));
-            var max = data.Found ? data.MaxScrollY : float.MaxValue;
-            var target = Math.Clamp(offset, 0f, max);
-            if (MathF.Abs(target - scroll.Ref.OffsetY) < 0.5f) break;
-
-            scroll.Ref.OffsetY = target;
+            var pad = node.Ref.Padding;
+            // A bar in the layout covers the box's far edge.
+            var strip = node.Ref.ScrollbarWidth;
+            // | not ||: both directions move in one go.
+            if (!(node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, o.CaretY, o.CaretH, box.Y + Px(pad.Top),
+                    box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue)
+                | node.Ref.ScrollsX && Follow(ref scroll.Ref.OffsetX, o.CaretWantX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
+                    box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue)))
+                break;
             scrollers.SetChanged<ScrollPosition>(walk);
             return;
         }
 
         st.Pending = false;
+    }
+
+    // Moves a scroll offset (a POSITIVE scrolled amount) so the caret's span lies in [from, to]; true when it moved.
+    private static bool Follow(ref float offset, float caret, float length, float from, float to, float max)
+    {
+        if (to - from < length) return false;
+        float want;
+        if (caret < from) want = offset - (from - caret + Margin);
+        else if (caret + length > to) want = offset + caret + length - to + Margin;
+        else return false;
+        // Clamp here rather than letting the layout do it: an offset the
+        // container cannot reach (caret on the last row, Margin past the
+        // content end) would otherwise be re-requested every frame and keep
+        // the follow armed, which is exactly what ate the wheel.
+        want = Math.Clamp(want, 0f, max);
+        if (MathF.Abs(want - offset) < 0.5f) return false;
+        offset = want;
+        return true;
     }
 
     private static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;

@@ -237,6 +237,7 @@ public sealed partial class TaffyLayout
 					ScrollPosition = s.Position,
 					ScrollContainerDimensions = new Dimensions(s.Container.Width, s.Container.Height),
 					ContentDimensions = s.Content,
+					Config = new ScrollConfig(s.Horizontal, s.Vertical),
 					Found = true,
 				};
 		return default;

@@ -11,6 +11,7 @@
 // consumes it before this runs; a host gesture that must see the notch first
 // orders itself .Before(Label).
 
+using System.Numerics;
 using TinyEcs.Bevy.Input;
 
 namespace TinyEcs.Bevy.UI;
@@ -34,23 +35,26 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 	public void Build(App app)
 	{
 		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		if (!app.HasResource<KeyboardInput>()) app.AddResource(new KeyboardInput());
 		var step = PixelsPerNotch;
 		// Stage.First, after the host's input feed (declaration order): world
 		// consumers in Update read WheelConsumed.
 		app.AddSystem((
 			ResMut<MouseInput> mouse,
+			Res<KeyboardInput> keys,
 			ResMut<UiClayContext> ctx,
 			Query<Data<ScrollPosition>> scrollPosQ,
 			UiGesturePick pick,
 			Query<Data<GlobalZIndex>> zQ,
 			Query<Data<UiWheelPassThrough>> passQ,
 			Query<Data<UiWheelStep>> stepQ) =>
-			Route(mouse, ctx, scrollPosQ, pick, zQ, passQ, stepQ, step))
+			Route(mouse, keys, ctx, scrollPosQ, pick, zQ, passQ, stepQ, step))
 			.InStage(Stage.First).Label(Label).Build();
 	}
 
 	private static void Route(
 		ResMut<MouseInput> mouse,
+		Res<KeyboardInput> keys,
 		ResMut<UiClayContext> ctx,
 		Query<Data<ScrollPosition>> scrollPosQ,
 		UiGesturePick pick,
@@ -68,13 +72,16 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		// the root carries one). Highest z wins so the front window scrolls, not an
 		// overlapping one behind it. Uses last frame's layout.
 		ulong topScroll = 0;
-		float maxY = 0f;
+		var max = Vector2.Zero;
+		var shift = Held(keys.Value, KeyCode.LeftShift) || Held(keys.Value, KeyCode.RightShift);
 		int topZ = int.MinValue;
 		float topArea = float.MaxValue;
 		foreach (var (ent, _) in scrollPosQ)
 		{
 			var data = ctx.Value.GetScrollContainerData(UiClayId.Of(ent.Ref).Id);
-			if (!data.Found || data.MaxScrollY <= 0f) continue;
+			if (!data.Found) continue;
+			var can = new Vector2(data.Config.Horizontal ? data.MaxScrollX : 0f, data.Config.Vertical ? data.MaxScrollY : 0f);
+			if (can == Vector2.Zero) continue;
 			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var bb)) continue;
 			if (pos.X < bb.X || pos.X > bb.X + bb.Width) continue;
 			if (pos.Y < bb.Y || pos.Y > bb.Y + bb.Height) continue;
@@ -88,7 +95,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 			topZ = z;
 			topArea = area;
 			topScroll = ent.Ref;
-			maxY = data.MaxScrollY;
+			max = can;
 		}
 
 		// Is the cursor over ANY UI? Pixel-perfect over every painted element (not
@@ -132,12 +139,16 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 			var (_, own) = stepRow;
 			step = own.Ref.Pixels;
 		}
-		// wheel > 0 (up) -> OffsetY decreases.
-		var want = Math.Clamp(sp.Ref.OffsetY - wheel * step, 0f, maxY);
-		if (sp.Ref.OffsetY != want)
+		// Shift, or a box that only scrolls sideways: along x. wheel > 0 (up) -> the offset decreases.
+		var sideways = max.X > 0f && (shift || max.Y <= 0f);
+		ref var offset = ref sideways ? ref sp.Ref.OffsetX : ref sp.Ref.OffsetY;
+		var want = Math.Clamp(offset - wheel * step, 0f, sideways ? max.X : max.Y);
+		if (offset != want)
 		{
-			sp.Ref.OffsetY = want;
+			offset = want;
 			scrollPosQ.SetChanged<ScrollPosition>(topScroll);
 		}
 	}
+
+	private static bool Held(KeyboardInput keys, KeyCode key) => keys.IsPressedRaw(key) || keys.IsPressedOnceRaw(key);
 }

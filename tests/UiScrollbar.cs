@@ -414,6 +414,81 @@ public class ScrollbarGestureTests
     }
 }
 
+// A box that scrolls both ways: 100x50 at (0, 0), 300x200 of content, with flat 8 px bars.
+[Collection("ClayUi")]
+public class UiSidewaysScrollTests
+{
+    private readonly App _app = new(ThreadingMode.Single);
+    private readonly MouseInput _mouse = new();
+    private readonly KeyboardInput _keys = new();
+    private readonly ulong _view;
+    private float _t;
+
+    public UiSidewaysScrollTests()
+    {
+        _app.AddResource(_mouse);
+        _app.AddResource(_keys);
+        _app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+        _app.AddPlugin(new UiWindowPlugin());
+        _app.AddPlugin(new UiScrollbarPlugin());
+        _app.AddPlugin(new UiWheelRoutingPlugin());
+        _app.RunStartup();
+        var w = _app.GetWorld();
+        var view = w.Entity()
+            .Set(new Node { PositionType = PositionType.Absolute, Width = Val.Px(100), Height = Val.Px(50), OverflowX = Overflow.Scroll, OverflowY = Overflow.Scroll })
+            .Set(new BackgroundColor(new UiColor(0, 0, 0, 255)))
+            .Set(new GlobalZIndex(1))
+            .Set(new ScrollPosition())
+            .Set(new UiScrollbar { Style = UiScrollbarStyle.Flat });
+        var content = w.Entity().Set(new Node { Width = Val.Px(300), Height = Val.Px(200), FlexShrink = 0f }).Set(new BackgroundColor(new UiColor(9, 9, 9, 255)));
+        w.AddChild(view.ID, content.ID);
+        _view = view.ID;
+        for (var i = 0; i < 3; i++) Frame(10, 10);
+    }
+
+    private void Frame(float x, float y, bool down = false, float wheel = 0, bool shift = false)
+    {
+        _mouse.SetSnapshot(new Vector2(x, y), down ? MouseButtons.Left : MouseButtons.None, wheel);
+        _mouse.Update(_t += 16f);
+        _keys.SetSnapshot(shift ? [KeyCode.LeftShift] : []);
+        _keys.Update(_t);
+        var p = _app.GetResource<UiPointer>();
+        (p.Position, p.Down) = (new Vector2(x, y), down);
+        _app.Update();
+    }
+
+    private (float X, float Y) Offset() => _app.GetWorld().Get<ScrollPosition>(_view) is var s ? (s.OffsetX, s.OffsetY) : default;
+
+    [Fact]
+    public void The_bottom_bar_sits_beside_the_side_one_and_drags_sideways()
+    {
+        var bars = _app.GetResource<ScrollbarOverlays>().Bars;
+        var bottom = Assert.Single(bars, b => b.Horizontal);
+        var side = Assert.Single(bars, b => !b.Horizontal);
+        Assert.Equal((0f, 42f, 92f, 8f), (bottom.TrackX, bottom.TrackY, bottom.TrackWidth, bottom.TrackHeight));
+        Assert.Equal((92f, 0f, 8f, 42f), (side.TrackX, side.TrackY, side.TrackWidth, side.TrackHeight));
+        Assert.True(bottom.MaxScroll > 0);
+
+        Frame(5, 45, down: true);
+        Frame(400, 45, down: true);
+        Assert.Equal((bottom.MaxScroll, 0f), Offset());
+        Frame(400, 45);
+        Frame(5, 45, down: true); // the track before the thumb: one page back
+        Assert.Equal(bottom.MaxScroll - bottom.PageHeight, Offset().X, 0.1f);
+    }
+
+    [Fact]
+    public void Shift_turns_the_wheel_sideways()
+    {
+        Frame(10, 10, wheel: -1);
+        var (x, y) = Offset();
+        Assert.True(x == 0 && y > 0);
+        Frame(10, 10, wheel: -1, shift: true);
+        Assert.Equal(y, Offset().Y);
+        Assert.True(Offset().X > 0);
+    }
+}
+
 [Collection("ClayUi")]
 public class UiWheelRoutingTests
 {

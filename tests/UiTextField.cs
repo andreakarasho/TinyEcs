@@ -366,6 +366,42 @@ public class UiTextFieldTests
 		Assert.Equal("a\nb", app.GetWorld().Entity(glyph).Get<MultilineText>().Value);
 	}
 
+	[Fact]
+	public void A_code_fields_box_follows_the_caret_sideways()
+	{
+		var app = MakeApp();
+		ulong view = 0, field = 0;
+		app.AddSystem((Commands c) =>
+		{
+			var box = c.Spawn()
+				.Insert(new UiNode { PositionType = PositionType.Absolute, Width = Val.Px(100), Height = Val.Px(60), OverflowX = Overflow.Scroll, OverflowY = Overflow.Scroll })
+				.Insert(new BackgroundColor(UiColor.White))
+				.Insert(new ScrollPosition());
+			var code = c.Spawn()
+				.Insert(new UiNode { Width = Val.Px(600), Height = Val.Px(40), FlexShrink = 0f })
+				.Insert(new Interaction()).Insert(new FocusPolicy { Block = true })
+				.Insert(new UiText("a")).Insert(new TextFont { Size = 16 }).Insert(new TextWrap { Kind = TextWrapKind.None })
+				.Insert<TextInput>().Insert(new EditableText { Multiline = true });
+			box.AddChild(code);
+			(view, field) = (box.Id, code.Id);
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+
+		Type(app, new string('w', 40));
+		app.Update();
+		app.Update();
+		var offset = app.GetWorld().Get<ScrollPosition>(view).OffsetX;
+		Assert.True(offset > 0, $"the box stayed at {offset}");
+
+		PressKey(app, KeyCode.Home);
+		app.Update();
+		app.Update();
+		Assert.True(app.GetWorld().Get<ScrollPosition>(view).OffsetX < 20);
+	}
+
 	private sealed class FakeClipboard : IClipboardBackend
 	{
 		public string Text = string.Empty;
