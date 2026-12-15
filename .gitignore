@@ -3,8 +3,9 @@
 ##
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
-# External cloned dependencies (cloned per-machine, not vendored)
-external/
+# External cloned dependencies (cloned per-machine, not vendored), except the vendored sources
+external/*
+!external/StbTextEdit/
 
 
 # User-specific files
