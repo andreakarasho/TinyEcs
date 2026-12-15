@@ -29,6 +29,7 @@ public sealed class HtmlParser
 
 	private readonly string _s;
 	private int _i;
+	private bool _split;
 	private readonly List<DomNode> _open = new();
 	private readonly DomNode _html = new("html");
 	private DomNode? _head, _body;
@@ -123,6 +124,8 @@ public sealed class HtmlParser
 		{
 			var end = _s.IndexOf("-->", _i + 4, StringComparison.Ordinal);
 			_i = end < 0 ? _s.Length : end + 3;
+			// As a comment node would: the text after it is a node of its own.
+			_split = true;
 			return;
 		}
 		var close = _s.IndexOf('>', _i);
@@ -148,10 +151,11 @@ public sealed class HtmlParser
 	private void AddText(string t)
 	{
 		var kids = Current.Children;
-		if (kids.Count > 0 && !kids[^1].IsElement)
+		if (!_split && kids.Count > 0 && !kids[^1].IsElement)
 			kids[^1].Text += t;
 		else
 			Current.Append(DomNode.TextRun(t));
+		_split = false;
 	}
 
 	private static string Decode(string t) => t.Contains('&') ? WebUtility.HtmlDecode(t) : t;
