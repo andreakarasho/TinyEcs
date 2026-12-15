@@ -77,6 +77,7 @@ public sealed partial class MarkupDocuments
 		var decls = CssSheet.ParseDecls($"{property}: {value}", e.Page.Vars);
 		if (decls.Count == 0 || e.Inline != null && decls.TrueForAll(e.Inline.Contains))
 			return decls.Count > 0;
+		CssCheck.Report(e.Page.File ?? e.Page.Base, decls, Hooks);
 		e.Inline ??= new();
 		e.Inline.RemoveAll(d => decls.Exists(n => n.Prop == d.Prop));
 		e.Inline.AddRange(decls);

@@ -101,6 +101,7 @@ public enum Prop : byte
 	TransitionTimingFunction,
 	TransitionDelay,
 	PointerEvents,
+	TextOverflow,
 }
 
 public static class Props
@@ -119,7 +120,7 @@ public static class Props
 		"z-index", "box-shadow", "box-sizing", "aspect-ratio", "grid-template-columns", "grid-template-rows", "grid-column", "grid-row", "grid-column-end",
 		"grid-row-end", "grid-auto-rows", "grid-auto-columns", "grid-auto-flow", "grid-template-areas", "overflow-x", "overflow-y", "align-content",
 		"justify-items", "justify-self", "scrollbar-gutter", "-ui-border-layout", "-ui-image-rotate", "-ui-image-slice", "float", "clear", "direction",
-		"content", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "pointer-events",
+		"content", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "pointer-events", "text-overflow",
 	};
 
 	internal static readonly int Count = Names.Length;

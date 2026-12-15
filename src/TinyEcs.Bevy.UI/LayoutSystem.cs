@@ -564,6 +564,7 @@ internal static class LayoutSystem
 			{
 				var (_, wrapPtr) = wrapData;
 				tcfg.WrapMode = (TextWrapMode)wrapPtr.Ref.Kind;
+				tcfg.Ellipsis = wrapPtr.Ref.Ellipsis;
 			}
 			if (q.TextJustifies.TryGet(entityId, out var justifyData))
 			{

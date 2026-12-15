@@ -17,7 +17,7 @@ internal sealed class TextRunBox
 {
 	public ulong Entity;
 	public string Text = "";
-	public bool Styled, PointerNone;
+	public bool Styled, PointerNone, Ellipsis;
 	public TextFont Font;
 	public UiColor Color;
 	public TextWrapKind Wrap;

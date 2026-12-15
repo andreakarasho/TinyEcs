@@ -147,7 +147,8 @@ public struct TextColor    { public UiColor Value; public TextColor(UiColor c) =
 /// <summary>How a Text node's content wraps at the container width. Mirrors
 /// Clay's TextWrapMode; absent = Words (Clay's default).</summary>
 public enum TextWrapKind : byte { Words = 0, Newlines = 1, None = 2 }
-public struct TextWrap     { public TextWrapKind Kind; public TextWrap(TextWrapKind k) => Kind = k; }
+/// <summary><see cref="Ellipsis"/>: a line wider than the clip it draws in ends in dots.</summary>
+public struct TextWrap     { public TextWrapKind Kind; public bool Ellipsis; public TextWrap(TextWrapKind k) => Kind = k; }
 
 /// <summary>Where each wrapped line of a Text sits in its box (absent = left); the renderer aligns the lines.
 /// Replace it with an Insert: an in-place write doesn't relayout.</summary>

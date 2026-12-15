@@ -391,11 +391,12 @@ public sealed partial class MarkupDocuments
 	private static void WriteRunStyle(Commands commands, TextRunBox run, TextFont font, UiColor color, Style s)
 	{
 		var wrap = StyleMap.Wrap(s);
+		var ellipsis = s.Keyword(Prop.TextOverflow) == "ellipsis";
 		var justify = s.Keyword(Prop.TextAlign) switch { "center" => TextAlignment.Center, "right" or "end" => TextAlignment.Right, _ => TextAlignment.Left };
 		var c = commands.Entity(run.Entity);
 		if (!run.Styled || !SameFont(run.Font, font)) c.Insert(run.Font = font);
 		if (!run.Styled || run.Color != color) c.Insert(new TextColor(run.Color = color));
-		if (!run.Styled || run.Wrap != wrap) c.Insert(new TextWrap(run.Wrap = wrap));
+		if (!run.Styled || run.Wrap != wrap || run.Ellipsis != ellipsis) c.Insert(new TextWrap(run.Wrap = wrap) { Ellipsis = run.Ellipsis = ellipsis });
 		if (run.Justify != justify)
 		{
 			run.Justify = justify;

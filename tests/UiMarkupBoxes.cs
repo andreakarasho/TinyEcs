@@ -116,6 +116,44 @@ public class UiMarkupBoxesTests
 	}
 
 	[Fact]
+	public void A_cut_line_ends_in_dots()
+	{
+		string Drawn(string css)
+		{
+			var p = Page($"body {{ width: 400px; font-size: 10px }} #a {{ white-space: nowrap; overflow: hidden; {css} }}", "<div id=a>abcdefghijklmnopqrstuvwxyz</div>");
+			return p.App.GetResource<UiRenderCommands>().Span.ToArray().Single(c => c.CommandType == TinyEcs.Bevy.UI.Paint.RenderCommandType.Text).Text.Text!;
+		}
+		const string all = "abcdefghijklmnopqrstuvwxyz";
+		Assert.Equal(all, Drawn("width: 60px"));
+		Assert.Equal(all, Drawn("width: 300px; text-overflow: ellipsis"));
+		// 6 px a letter: ten fit, three of them the dots.
+		Assert.Equal("abcdefg...", Drawn("width: 60px; text-overflow: ellipsis"));
+		Assert.Equal("...", Drawn("width: 2px; text-overflow: ellipsis"));
+	}
+
+	[Fact]
+	public void A_value_without_effect_is_reported_once_a_page()
+	{
+		var hooks = new MarkupHooks { Color = v => v.StartsWith("hue(") ? TinyEcs.Bevy.UI.Paint.Color.Black : null };
+		foreach (var (css, ok) in new[]
+		{
+			("width: 10px", true), ("width: calc(1px + 2px)", false), ("display: table", false), ("color: hue(3)", true), ("color: hsb(1)", false), ("border-top-style: dashed", false),
+			("line-height: 2", false), ("box-shadow: 0 1px 2px red", true), ("box-shadow: inset 0 0 1px red", false), ("background-position: center", true), ("overflow-x: overlay", false),
+			("z-index: auto", true), ("font-weight: 600", true), ("text-align: justify", false), ("border-top-left-radius: 50%", false),
+		})
+		{
+			var d = CssSheet.ParseDecls(css, new()).Single();
+			Assert.True(CssCheck.Understood(d.Prop, d.Value, hooks) == ok, css);
+		}
+		var said = new List<string>();
+		var was = CssValue.Warning;
+		CssValue.Warning = said.Add;
+		try { Page("#a, #b { display: table; width: 4px } #c { display: table }", "<div id=a></div><div id=b></div>"); }
+		finally { CssValue.Warning = was; }
+		Assert.Single(said, m => m.EndsWith("`display: table` has no effect"));
+	}
+
+	[Fact]
 	public void An_emptied_element_keeps_its_line()
 	{
 		var p = Page("body { width: 200px; font-size: 16px } #s { background-color: red }", "<div id=s></div><div id=t></div>");

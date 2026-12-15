@@ -81,6 +81,25 @@ public sealed partial class TaffyLayout
 	private static bool Outside(in BoundingBox b, in BoundingBox clip)
 		=> b.Right < clip.X || b.Bottom < clip.Y || b.X > clip.Right || b.Y > clip.Bottom;
 
+	/// The text with dots at the end of what fits in `width`, whole when all of it does.
+	private string Cut(Elem e, float width)
+	{
+		const string dots = "...";
+		var (text, cfg) = (e.Text!, e.TextConfig);
+		if (MeasureText(text, cfg, 0).Width <= width + 0.5f)
+			return text;
+		int lo = 0, hi = text.Length;
+		while (lo < hi)
+		{
+			var mid = (lo + hi + 1) / 2;
+			if (MeasureText(text[..mid] + dots, cfg, 0).Width <= width) lo = mid;
+			else hi = mid - 1;
+		}
+		if (lo > 0 && char.IsHighSurrogate(text[lo - 1]))
+			lo--;
+		return text[..lo].TrimEnd() + dots;
+	}
+
 	private void EmitElem(int i, short z, BoundingBox clip, bool hasClip)
 	{
 		var e = Elems[i];
@@ -200,7 +219,7 @@ public sealed partial class TaffyLayout
 				ZIndex = z,
 				Text = new TextRenderData
 				{
-					Text = child.Text!,
+					Text = tc.Ellipsis && hasClip ? Cut(child, clip.Right - child.BBox.X) : child.Text!,
 					TextColor = tc.TextColor,
 					FontId = tc.FontId,
 					FontSize = tc.FontSize,

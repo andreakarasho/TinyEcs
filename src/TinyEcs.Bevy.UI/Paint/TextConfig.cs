@@ -55,6 +55,9 @@ public struct TextConfig
     /// </summary>
     public Color TextColor;
 
+    /// <summary>The text ends in dots where its clip would cut it.</summary>
+    public bool Ellipsis;
+
     /// <summary>
     /// Font identifier (passed to text measurement function).
     /// </summary>

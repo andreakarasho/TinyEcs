@@ -306,6 +306,7 @@ public sealed partial class MarkupDocuments
 				if (rule.Name == "font-face" && hook(rule, at) is { } file && !sources.Contains(file))
 					sources.Add(file);
 		page.Rules = new StyleRules(rules);
+		CssCheck.Report(page.File ?? folder, rules.Where(r => r.Origin > 0).SelectMany(r => r.Decls), Hooks);
 
 		page.Html = Attach(page, page.Dom, null);
 		page.Body = body.Element!;
@@ -348,7 +349,7 @@ public sealed partial class MarkupDocuments
 		dom.Element = e;
 		_elements[e.Handle] = e;
 		if (dom.Attr("style") is { } style)
-			e.Inline = CssSheet.ParseDecls(style, page.Vars);
+			CssCheck.Report(page.File ?? page.Base, e.Inline = CssSheet.ParseDecls(style, page.Vars), Hooks);
 		if (ids && dom.Id is { } id)
 			page.Ids.TryAdd(id, e);
 		if (dom.Tag == "input")
