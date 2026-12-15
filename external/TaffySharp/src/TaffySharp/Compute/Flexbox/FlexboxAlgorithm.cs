@@ -231,7 +231,7 @@ internal static partial class FlexboxAlgorithm
         // with candidates bubbled from in-flow children's subtrees). These are laid out by the
         // out-of-flow positioning pass (ComputeOofLayout), which runs after this algorithm.
         OofCandidates candidates = OofCandidates.None;
-        CollectOofCandidates(tree, node, constants, flexLines, ref candidates);
+        CollectOofCandidates(tree, node, constants, flexLines, ref candidates, scratch);
 
         bool isRtl = constants.LayoutDirection.IsRtl();
         Rect<float> absolutePositionInset = constants.Border.Add(new Rect<float>(
@@ -272,7 +272,16 @@ internal static partial class FlexboxAlgorithm
             }
             else
             {
-                FlexItem item = items.FirstOrDefault(i => i.ParticipatesInBaselineAlignment(constants.Dir)) ?? items[0];
+                FlexItem item = items[0];
+                foreach (FlexItem candidate in items)
+                {
+                    if (candidate.ParticipatesInBaselineAlignment(constants.Dir))
+                    {
+                        item = candidate;
+                        break;
+                    }
+                }
+
                 firstVerticalBaseline = item.Baseline;
             }
         }
@@ -367,7 +376,7 @@ internal static partial class FlexboxAlgorithm
         // *horizontal* space to be reserved for a scrollbar
         float scrollbarWidth = style.ScrollbarWidth;
         Point<Overflow> overflow = style.Overflow;
-        Point<float> scrollbarGutter = overflow.Transpose().Map(o => o == Overflow.Scroll ? scrollbarWidth : 0f);
+        Point<float> scrollbarGutter = new(overflow.Y == Overflow.Scroll ? scrollbarWidth : 0f, overflow.X == Overflow.Scroll ? scrollbarWidth : 0f);
         bool isScrollContainer = overflow.X.IsScrollContainer() || overflow.Y.IsScrollContainer();
 
         Rect<float> contentBoxInset = padding.Add(border);
@@ -463,10 +472,10 @@ internal static partial class FlexboxAlgorithm
             : constants.NodeInnerSize.WithMain(constants.Dir, null);
 
         List<FlexItem> flexItems = scratch.ItemList();
-        int index = -1;
-        foreach (NodeId child in tree.ChildIds(node))
+        int childCount = tree.ChildCount(node);
+        for (int index = 0; index < childCount; index++)
         {
-            index++;
+            NodeId child = tree.GetChildId(node, index);
             IFlexboxItemStyle childStyle = tree.GetFlexboxChildStyle(child);
             if (childStyle.Position.IsOutOfFlow() || childStyle.BoxGenerationMode == BoxGenerationMode.None)
             {
@@ -496,7 +505,7 @@ internal static partial class FlexboxAlgorithm
                         constants)
                     : Size.Zero;
             item.Margin = marginStyle.ResolveOrZero(constants.NodeInnerSize.Width, calc);
-            item.MarginIsAuto = marginStyle.Map(m => m.IsAuto());
+            item.MarginIsAuto = new Rect<bool>(marginStyle.Left.IsAuto(), marginStyle.Right.IsAuto(), marginStyle.Top.IsAuto(), marginStyle.Bottom.IsAuto());
             item.Padding = padding;
             item.Border = border;
             item.AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf ?? constants.AlignItems)

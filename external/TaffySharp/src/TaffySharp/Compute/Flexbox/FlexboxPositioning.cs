@@ -210,11 +210,12 @@ internal static partial class FlexboxAlgorithm
         NodeId node,
         AlgoConstants constants,
         List<FlexLine> flexLines,
-        ref OofCandidates candidates)
+        ref OofCandidates candidates,
+        FlexScratch scratch)
     {
         // Lines are contiguous slices of the items in document order (reversal is applied to
         // positions, not storage), so walking the lines yields items sorted by `order`
-        List<FlexItem> items = new();
+        List<FlexItem> items = scratch.ItemList();
         foreach (FlexLine line in flexLines)
         {
             foreach (FlexItem item in line.Items)

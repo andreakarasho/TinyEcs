@@ -187,8 +187,8 @@ internal static partial class FlexboxAlgorithm
                         float? childMaxCross = item.MaxSize.Cross(dir);
                         AvailableSpace crossAxisAvailableSpace = availableSpace
                             .Cross(dir)
-                            .MapDefiniteValue(val => MathHelpers.Max(
-                                constants.DividedCrossSpace(crossAxisParentSize ?? val) - item.Margin.CrossAxisSum(dir),
+                            .MapDefiniteValue((constants, crossAxisParentSize, item.Margin.CrossAxisSum(dir)), static (val, s) => MathHelpers.Max(
+                                s.constants.DividedCrossSpace(s.crossAxisParentSize ?? val) - s.Item3,
                                 0f))
                             .MaybeClamp(childMinCross, childMaxCross);
 
@@ -589,7 +589,7 @@ internal static partial class FlexboxAlgorithm
                 .MaybeMax(paddingBorderSum);
             AvailableSpace childAvailableCross = availableSpace
                 .Cross(dir)
-                .MapDefiniteValue(val => MathHelpers.Max(constants.DividedCrossSpace(val) - child.Margin.CrossAxisSum(dir), 0f))
+                .MapDefiniteValue((constants, child.Margin.CrossAxisSum(dir)), static (val, s) => MathHelpers.Max(s.constants.DividedCrossSpace(val) - s.Item2, 0f))
                 .MaybeClamp(transferredMinCross, transferredMaxCross)
                 .MaybeMax(paddingBorderSum);
 

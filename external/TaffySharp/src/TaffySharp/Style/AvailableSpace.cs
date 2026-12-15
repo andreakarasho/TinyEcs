@@ -60,6 +60,10 @@ public readonly struct AvailableSpace : IEquatable<AvailableSpace>
 
     public AvailableSpace MapDefiniteValue(Func<float, float> mapFunction) => IsDefinite ? Definite(mapFunction(_value)) : this;
 
+    /// <summary><see cref="MapDefiniteValue(Func{float, float})"/> with its state passed in, so a static lambda allocates nothing.</summary>
+    public AvailableSpace MapDefiniteValue<TState>(TState state, Func<float, TState, float> mapFunction) =>
+        IsDefinite ? Definite(mapFunction(_value, state)) : this;
+
     /// <summary>Compute free space given the passed used space.</summary>
     public float ComputeFreeSpace(float usedSpace) => _kind switch
     {
