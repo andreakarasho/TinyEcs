@@ -102,6 +102,7 @@ public sealed class UiClayContext
 	// them — they get a stored-last compare instead.
 	internal Vector2 LastSurfaceSize;
 	internal float LastScale;
+	internal int LastTextVersion;
 	internal bool ForceRelayout = true;
 
 	// Incremented by LayoutSystem on every REAL relayout (never on a gated-out

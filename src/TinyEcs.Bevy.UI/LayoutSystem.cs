@@ -272,7 +272,8 @@ internal static class LayoutSystem
 		// Skipping leaves the retained layout tree + LastCommands untouched —
 		// InteractionSystem.PostLayout (hover/click) and RenderSystem.Publish
 		// read those every frame regardless, so pointer picking stays live.
-		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || c.LastScale != s;
+		var textVersion = c.Engine.Measurer.Version;
+		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || c.LastScale != s || c.LastTextVersion != textVersion;
 		// Scroll frames only need the engine to run (every root can replay); ForceRelayout
 		// (host escape hatch) and surface / scale re-walk every root.
 		var rewalkAll = c.ForceRelayout || surfaceDirty;
@@ -314,6 +315,7 @@ internal static class LayoutSystem
 		c.DirtyEntities.Clear();
 		c.LastSurfaceSize = surface.Value.LogicalSize;
 		c.LastScale = s;
+		c.LastTextVersion = textVersion;
 		if (profiler.Enabled)
 			profiler.LayoutDirtyMask = dirtyMask;
 

@@ -22,6 +22,10 @@ public interface ITextMeasurer
     /// <param name="maxWidth">Wrap width in pixels, or ≤ 0 for no wrap.</param>
     /// <returns>The dimensions of the rendered text.</returns>
     Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0);
+
+    /// <summary>Moves when the same text may measure differently (a face was registered or replaced, the
+    /// resolution glyphs are made at changed): the layout then measures every text again.</summary>
+    int Version => 0;
 }
 
 /// <summary>

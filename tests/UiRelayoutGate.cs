@@ -55,6 +55,36 @@ public class UiRelayoutGateTests
 		return id;
 	}
 
+	private sealed class ScaledMeasurer : ITextMeasurer
+	{
+		public float Px = 10;
+		public int Version { get; set; }
+		public Dimensions MeasureText(System.ReadOnlySpan<char> text, ushort fontId, ushort fontSize, ushort letterSpacing, float maxWidth = 0)
+			=> new(text.Length * Px, 16);
+	}
+
+	[Fact]
+	public void A_new_measurer_version_measures_every_text_again()
+	{
+		var measurer = new ScaledMeasurer();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600), TextMeasurer = measurer });
+		ulong text = 0;
+		app.AddSystem((Commands c) =>
+		{
+			text = c.Spawn().Insert(UiNode.Default).Insert(new Text("abcd")).Id;
+			c.AddChild(c.Spawn().Insert(new UiNode { Display = Display.Flex, Width = Val.Px(300) }).Id, text);
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		var ctx = Settle(app);
+		Assert.True(ctx.TryGetElementBoundingBox(text, out var box) && box.Width == 40);
+
+		measurer.Px = 12;
+		measurer.Version++;
+		app.Update();
+		Assert.True(ctx.TryGetElementBoundingBox(text, out box) && box.Width == 48);
+		Settle(app);
+	}
+
 	[Fact]
 	public void InPlace_node_write_without_SetChanged_is_skipped()
 	{

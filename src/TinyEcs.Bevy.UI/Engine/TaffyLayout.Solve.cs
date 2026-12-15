@@ -15,6 +15,8 @@ public sealed partial class TaffyLayout
 		public TextConfig Config;
 		/// Wrap to the width Taffy offers.
 		public bool Wraps;
+		/// The measurer's version its size is from.
+		public int Version;
 		/// fix_pass's last width for a row of the given width.
 		public bool HasFix;
 		public float FixAvail;
@@ -294,11 +296,12 @@ public sealed partial class TaffyLayout
 						restyled = true;
 					}
 					var leaf = r.Leaf!;
-					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Wraps != wraps)
+					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Wraps != wraps || leaf.Version != _measurer.Version)
 					{
 						leaf.Text = e.Text!;
 						leaf.Config = e.TextConfig;
 						leaf.Wraps = wraps;
+						leaf.Version = _measurer.Version;
 						leaf.HasFix = false;
 						Tree.MarkDirty(r.Node);
 					}
@@ -322,7 +325,7 @@ public sealed partial class TaffyLayout
 			}
 			else if (e.IsText)
 			{
-				var leaf = new TextLeaf { Text = e.Text!, Config = e.TextConfig, Wraps = wraps };
+				var leaf = new TextLeaf { Text = e.Text!, Config = e.TextConfig, Wraps = wraps, Version = _measurer.Version };
 				leaf.Measure = (known, avail) => MeasureLeafText(leaf, known, avail);
 				r = new Retained { Node = Tree.NewLeafWithContext(s_textStyle, leaf), Fixed = isFixed, Leaf = leaf };
 			}
