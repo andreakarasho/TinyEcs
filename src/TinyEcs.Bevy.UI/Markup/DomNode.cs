@@ -15,7 +15,7 @@ public sealed class DomNode
 	internal Element? Element;
 	/// <summary>A text run's entity.</summary>
 	internal TextRunBox? Run;
-	/// <summary>A text run code wrote: shown as it is, and kept (a line high) when empty.</summary>
+	/// <summary>A text run code wrote: kept (a line high) when empty.</summary>
 	internal bool Verbatim;
 	/// <summary>A text run's text with its whitespace collapsed.</summary>
 	internal string Shown = "";

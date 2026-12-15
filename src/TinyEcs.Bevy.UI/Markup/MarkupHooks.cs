@@ -26,6 +26,9 @@ public sealed class MarkupHooks
 	/// <summary>Builds a text field in its frame; returns the glyph entity holding its value (<see cref="Text"/>,
 	/// <see cref="MaskedText"/> or <see cref="MultilineText"/>), 0 for the UI's own <see cref="UiTextField"/>.</summary>
 	public Func<Commands, TextFieldRequest, ulong>? TextField;
+	/// <summary>True for an element whose text, when code writes it, isn't the page's but the host's own format: its
+	/// whitespace isn't collapsed.</summary>
+	public Func<DomNode, bool>? KeepSpaces;
 	/// <summary>A scroll box's pixels per wheel notch; 0: the UI's own (<see cref="UiWheelRoutingPlugin"/>).</summary>
 	public float WheelStep;
 }

@@ -253,7 +253,7 @@ public sealed partial class MarkupDocuments
 	private static readonly char[] Whitespace = { ' ', '\t', '\n', '\r', '\f' };
 
 	/// Makes the entities under `e` those of its DOM children, in their order.
-	private static void SyncBoxes(Commands commands, Element e)
+	private void SyncBoxes(Commands commands, Element e)
 	{
 		e.Boxes = false;
 		if (e.Kind is ElementKind.TextInput or ElementKind.Br)
@@ -272,7 +272,7 @@ public sealed partial class MarkupDocuments
 				inline |= child.Style!.InlineDisplay && child.Kind != ElementKind.Br;
 				continue;
 			}
-			if (shown[i].Verbatim)
+			if (shown[i].Verbatim && Hooks.KeepSpaces?.Invoke(e.Dom) == true)
 			{
 				shown[i].Shown = shown[i].Text;
 				e.HasText = true;
@@ -282,7 +282,7 @@ public sealed partial class MarkupDocuments
 			if (!preserve && i == 0) text = text.TrimStart(Whitespace);
 			if (!preserve && i == shown.Count - 1) text = text.TrimEnd(Whitespace);
 			shown[i].Shown = text;
-			e.HasText |= !string.IsNullOrWhiteSpace(text);
+			e.HasText |= shown[i].Verbatim || !string.IsNullOrWhiteSpace(text);
 		}
 		inline |= e.HasText;
 		if (e.Pseudos != null)

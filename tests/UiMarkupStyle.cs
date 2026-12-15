@@ -119,6 +119,28 @@ public class UiMarkupStyleTests
 	private static readonly UiColor Red = new(255, 0, 0), Blue = new(0, 0, 255), Green = new(0, 128, 0);
 
 	[Fact]
+	public void Text_code_writes_collapses_its_spaces_as_the_css_says()
+	{
+		var p = new PageRig("<div id=a></div><div id=b style='white-space: pre'></div><div id=c data-own></div><div id=d>x</div>", new() { KeepSpaces = e => e.Attr("data-own") != null });
+		foreach (var id in new[] { "a", "b", "c" }) p.Docs.SetText(p[id], " host  ·  2.0 \n x ");
+		p.Docs.SetText(p["d"], "");
+		p.Update();
+		Assert.Equal(("host · 2.0 x", " host  ·  2.0 \n x ", " host  ·  2.0 \n x ", ""), (p.Text(p.E("a")), p.Text(p.E("b")), p.Text(p.E("c")), p.Text(p.E("d"))));
+		// Emptied, it keeps its line.
+		Assert.True(p.Boxes("d")[0].Item4 > 10);
+	}
+
+	[Fact]
+	public void A_button_taller_than_its_label_centres_it()
+	{
+		var p = new PageRig("<style>button { border: none; padding: 0; width: 100px } #t { height: 60px }</style><button id=t>Add</button><button id=auto>Add</button>");
+		p.Update(2);
+		var (box, label) = (p.Box(p.E("t")), p.Box(p.Run(p.E("t"))));
+		Assert.Equal(box.Y + (60 - label.H) / 2, label.Y, 0.6f);
+		Assert.Equal(p.Box(p.E("auto")).Y, p.Box(p.Run(p.E("auto"))).Y, 0.1f);
+	}
+
+	[Fact]
 	public void A_page_is_a_tree_of_entities_with_its_ids()
 	{
 		var p = new PageRig("<div id=a><span id=b>hi  there\n you</span></div><section id=s><div></div></section>");

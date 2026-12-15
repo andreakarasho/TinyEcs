@@ -14,8 +14,8 @@ public sealed partial class MarkupDocuments
 		return true;
 	}
 
-	/// <summary>Replaces the element's text (a text field: its value), shown as written: its whitespace isn't collapsed
-	/// and "" still holds a line. Meant for elements that hold only text: their child elements stay.</summary>
+	/// <summary>Replaces the element's text (a text field: its value), its whitespace collapsed as its `white-space` says;
+	/// "" still holds a line. Meant for elements that hold only text: their child elements stay.</summary>
 	public bool SetText(ulong handle, string text)
 	{
 		if (Find(handle) is not { } e)
