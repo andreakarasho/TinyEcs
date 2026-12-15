@@ -1,12 +1,12 @@
 # UI Layer (`TinyEcs.Bevy.UI`)
 
 ECS-driven retained-mode UI built on the Bevy layer, with layout from
-[Clay.NET](https://github.com/andreakarasho/Clay.NET) and Bevy-style
+Taffy ([TaffySharp](https://github.com/HanJaeJoon/TaffySharp), vendored in `external/TaffySharp`) and Bevy-style
 component types (`Node`, `BackgroundColor`, `Interaction`, …).
 
 ## Project requirements
 - Targets: .NET 9.0 / 10.0
-- Depends on `TinyEcs.Bevy` and the Clay.NET submodule
+- Depends on `TinyEcs.Bevy` and the vendored TaffySharp and StbTextEdit
 - Renderer-agnostic — the UI assembly only produces `RenderCommand`s; the
   caller draws them (the sample uses Raylib).
 
@@ -28,8 +28,8 @@ app.AddPlugin(new UiPlugin
 | Stage              | Job                                                |
 |--------------------|----------------------------------------------------|
 | `UiPickPreGestureStage` | (after `Stage.First`) refresh `UiPickCache` for the frame's gestures. |
-| `UiPreLayoutStage` | Feed pointer state to Clay, reset `Interaction`.   |
-| `UiLayoutStage`    | Walk the entity tree, declare to Clay, `EndLayout`, write `ComputedNode`. |
+| `UiPreLayoutStage` | Feed pointer state to the layout engine, reset `Interaction`.   |
+| `UiLayoutStage`    | Walk the entity tree, declare to the layout engine, `EndLayout`, write `ComputedNode`. |
 | `UiPickPostLayoutStage` | Refresh `UiPickCache` against the fresh layout. |
 | `UiPostLayoutStage`| Resolve hover / press from the pick, fire `UiClick` / `UiOver` / etc. |
 | `UiRenderStage`    | Publish render commands to `UiRenderCommands`.     |
@@ -40,7 +40,7 @@ Resources registered: `UiScale`, `UiSurface`, `UiPointer`, `UiRenderCommands`,
 
 ## The relayout gate
 
-Clay is immediate-mode, but the tree only needs re-solving when a layout INPUT
+The tree only needs re-solving when a layout INPUT
 changed, so `UiLayoutStage` is gated. The signal is **change ticks**: one
 `Changed<T>` query per layout component (`Node`, `BackgroundColor`,
 `BorderColor`, `BorderRadius`, `UiImage`, `Text`, `TextFont`, `TextColor`,
@@ -67,14 +67,14 @@ registers: `OnRemove<Node>`, `OnRemove<T>` for every other layout component,
 and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its
 entity. Anything else
 invisible to both — a font or text-measurer registered after the text nodes
-exist, retained Clay state poked directly — calls
+exist, retained layout-engine state poked directly — calls
 `UiClayContext.MarkLayoutDirty()`.
 
 **Timing.** The gate's window is `(this system's previous run, this run]`, and
 the change tick advances per system run (see docs/bevy.md, "The
 change-detection window"). So a gameplay system that mutates a layout component
 earlier in the same frame opens the gate on **that** frame — the UI never lags a
-mutation — and it opens it **once**, so a one-shot marked write costs one Clay
+mutation — and it opens it **once**, so a one-shot marked write costs one layout-engine
 pass, not two.
 
 A pass that resizes an element still costs a second pass, for an unrelated
@@ -90,10 +90,10 @@ observer marked (removal, reparent, despawn — `UiClayContext.DirtyEntities`),
 or one whose size the writeback changed. A dirty entity also dirties the root it
 was last emitted under, so a node that moved or died leaves that root's stream.
 Every other root replays the declarations it recorded last time straight into
-Clay. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every root.
+the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every root.
 `SystemProfiler.LayoutReplayed` counts the replayed roots.
 
-A skipped frame leaves the retained Clay tree, `LastCommands` and every
+A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
 `RenderSystem.Publish` and the `ComputedNode` writeback are themselves gated on
 `UiClayContext.LayoutGeneration`, which only advances on a real relayout.
@@ -213,7 +213,7 @@ new Node
 - `ZIndex { Value }` — local layer. Higher wins over siblings.
 - `GlobalZIndex { Value }` — overrides `ZIndex` and is treated as global.
 
-**Caveat:** Clay only z-sorts floating elements, so z-index is currently
+**Caveat:** the layout engine only z-sorts floating elements, so z-index is currently
 respected on `PositionType.Absolute` nodes. Non-absolute siblings stack in
 tree declaration order.
 
@@ -406,7 +406,7 @@ are unaffected. Defaults to `1`.
 app.GetResource<UiScale>().Value = 2f;   // crisp HiDPI at 200%
 ```
 
-Because the resource scales the **layout output** (everything Clay computes
+Because the resource scales the **layout output** (everything the layout engine computes
 ends up in scaled pixels), your pointer feed must live in the same space —
 multiply incoming mouse coordinates by the scale before writing to
 `UiPointer.Position`, or, equivalently, feed your renderer in scaled pixels
@@ -533,7 +533,7 @@ hands it back to the owner when it closes; one opened by the mouse leaves focus
 alone, so a host that shares the keyboard (arrows = walk) keeps it.
 
 **ListBox.** When an item gains `Selected`, the nearest `Overflow.Scroll`
-ancestor scrolls just enough to show it (from Clay's boxes, which exist for
+ancestor scrolls just enough to show it (from the layout engine's boxes, which exist for
 culled elements too).
 
 ```csharp
@@ -572,7 +572,7 @@ button.Insert(new MenuButton()).Observe((On<MenuOpen> t, Commands c) =>
 
 A vertical bar for any `Overflow.Scroll` + `ScrollPosition` container: tag it
 `UiScrollbar { Width, Style }`. The bar is an OVERLAY, not entities — geometry
-derived post-layout from Clay's scroll data into `ScrollbarOverlays`
+derived post-layout from the layout engine's scroll data into `ScrollbarOverlays`
 (`ByClayId` for the renderer, `Bars` for the gesture). The container reserves
 the lane as right padding so flow children never run under it.
 
@@ -595,7 +595,7 @@ See `samples/TinyEcsGame` (`UiDemoPlugin` + `RaylibUiPlugin.DrawScrollbar`).
 
 Stage.First: the wheel over a scroll container scrolls the topmost one (by
 window z, then the smaller box) through its `ScrollPosition`, and is consumed
-(`MouseInput.ConsumeWheel`, Clay's `ScrollDelta` zeroed) whenever the cursor is
+(`MouseInput.ConsumeWheel`, the layout engine's `ScrollDelta` zeroed) whenever the cursor is
 over painted UI, so world consumers reading `WheelConsumed` stay put. A painted
 node that is really the world (a full-screen viewport) is tagged
 `UiWheelPassThrough`. A host gesture that needs the notch first orders itself
@@ -683,7 +683,7 @@ horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
   visibility guard for secrets); `Decorate` tags every sub-entity.
 - A SELF-EDITABLE node: one entity with `Text + TextInput + EditableText`. A
   press focuses it (and a press elsewhere blurs it); the caret / selection
-  geometry is computed into `SelfEditOverlay` from Clay's laid-out boxes, and
+  geometry is computed into `SelfEditOverlay` from the layout engine's laid-out boxes, and
   the host paints it inline at the field's own render commands
   (`SelPaintId` under the glyphs, `CaretPaintId` over them).
   `SelfEditCaretScroll` keeps a multiline caret inside its scroll container.

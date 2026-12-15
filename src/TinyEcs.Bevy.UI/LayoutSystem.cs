@@ -145,26 +145,25 @@ public sealed class UiLayoutChanged : CompositeSystemParam
 	}
 }
 
-// Clay element id derived from a TinyEcs entity.
+// Layout element id derived from a TinyEcs entity.
 //
 // Keyed on the entity INDEX only (the low 32 bits of the EcsID). The index is
-// unique among LIVE entities, so no two live elements ever collide on a Clay id
-// in a single frame — which is exactly what Clay's duplicate-id check enforces.
+// unique among LIVE entities, so no two live elements ever collide on an id
+// in a single frame.
 //
-// Generation (high 32 bits) is deliberately NOT mixed in: the Clay id is only
+// Generation (high 32 bits) is deliberately NOT mixed in: the id is only
 // 32 bits, the entity index can exceed 2^20 (the world index space is shared
 // with mobiles/items), so no injective pack fits and any hash that folds in the
-// generation can map two DISTINCT live entities to the same id → Clay throws
-// "Duplicate element ID". Index-only is collision-free over the index values in
-// use, matching the long-standing behaviour.
+// generation can map two DISTINCT live entities to the same id. Index-only is
+// collision-free over the index values in use.
 //
-// Caveat: a recycled index (despawn → respawn) reuses its Clay id, so the new
-// element inherits the dead one's retained per-id Clay state (scroll/hover).
+// Caveat: a recycled index (despawn → respawn) reuses its id, so the new
+// element inherits the dead one's retained per-id state (scroll/hover).
 // That is a cosmetic state-bleed, not a disappearance, and is the lesser evil
 // versus duplicate-id crashes. Callers that must not bleed state should despawn
 // only when no live element needs the freed index that same frame.
 //
-// Every Clay-id site MUST go through this so the forward id and the reverse
+// Every element-id site MUST go through this so the forward id and the reverse
 // ClayToEntity map agree.
 internal static class UiClayId
 {
@@ -173,10 +172,10 @@ internal static class UiClayId
 		=> ElementId.HashNumber((uint)entityId);
 }
 
-/// Per-root record of the declarations the last walk handed Clay. A relayout
+/// Per-root record of the declarations the last walk handed the layout engine. A relayout
 /// re-walks (ECS lookups + BuildDecl) only the roots holding a changed entity
-/// and replays the rest: Clay is immediate-mode, so every root is re-declared
-/// every relayout, but a clean root's declarations are identical to last time.
+/// and replays the rest: every root is re-declared every relayout (the engine
+/// diffs them against its retained tree), but a clean root's declarations are identical to last time.
 public sealed class LayoutCache
 {
 	internal enum OpKind : byte { Open, Text, Close }
@@ -201,7 +200,7 @@ public sealed class LayoutCache
 	internal readonly Dictionary<ulong, Root> Roots = new();
 	// Entity -> the root its last walk emitted it under. A dirty entity also
 	// dirties that root: a despawned or re-parented node must leave the stream it
-	// is still recorded in, or Clay would see its id twice.
+	// is still recorded in, or the engine would see its id twice.
 	internal readonly Dictionary<ulong, ulong> RootOf = new();
 	internal readonly HashSet<ulong> Dirty = new();
 	internal readonly HashSet<ulong> DirtyRoots = new();
@@ -245,19 +244,19 @@ internal static class LayoutSystem
 		ref var c = ref ctx.Value;
 		var s = MathF.Max(0.01f, scale.Value.Value);
 
-		// Relayout gate: Clay is immediate-mode, but the tree only needs
+		// Relayout gate: the tree only needs
 		// re-solving when a layout INPUT changed. `changed` carries one
 		// Changed<T> query per input component; surface size / UiScale are host
 		// resources (not components) so they get a stored-last compare.
-		// Wheel/drag-scroll frames force a run so Clay consumes the delta;
+		// Wheel/drag-scroll frames force a run so the engine consumes the delta;
 		// scroll momentum keeps ScrollPosition changed (the writeback at the end
 		// of this method marks it) until it settles, holding the gate open by
 		// itself.
-		// Skipping leaves the retained Clay tree + LastCommands untouched —
+		// Skipping leaves the retained layout tree + LastCommands untouched —
 		// InteractionSystem.PostLayout (hover/click) and RenderSystem.Publish
 		// read those every frame regardless, so pointer picking stays live.
 		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || c.LastScale != s;
-		// Scroll frames only need Clay to run (every root can replay); ForceRelayout
+		// Scroll frames only need the engine to run (every root can replay); ForceRelayout
 		// (host escape hatch) and surface / scale re-walk every root.
 		var rewalkAll = c.ForceRelayout || surfaceDirty;
 		var force = c.ForceRelayout
@@ -461,7 +460,7 @@ internal static class LayoutSystem
 				cache.RootOf.Remove(op.Entity);
 	}
 
-	// Clay ids a text run by its index among the element's children; the text is
+	// The engine ids a text run by its index among the element's children; the text is
 	// added before any child element, so it is always child 0.
 	private static uint TextId(uint elementId) => ElementId.HashNumber(0, elementId).Id;
 
@@ -507,8 +506,8 @@ internal static class LayoutSystem
 		// Resolve the z once here so it can be both applied to this element and
 		// threaded down to children. An element with no z of its own inherits
 		// its ancestor's — so a window only needs to carry a single z on its
-		// root and the whole subtree rides that layer (Clay sorts every
-		// absolute element as an independent float root by z, equal z keeping
+		// root and the whole subtree rides that layer (the engine sorts every
+		// absolute element as an independent root by z, equal z keeping
 		// DFS order). Backward-compatible: an element that sets its own z is
 		// unchanged.
 		var tBuild = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -550,9 +549,6 @@ internal static class LayoutSystem
 				var (_, wrapPtr) = wrapData;
 				tcfg.WrapMode = (TextWrapMode)wrapPtr.Ref.Kind;
 			}
-			// Pass the string directly (not .AsSpan()): Clay's string overload
-			// stores the reference instead of copying the span into a fresh
-			// string every frame (immediate-mode runs this per text node/frame).
 			var text = textPtr.Ref.Value ?? string.Empty;
 			ctx.AddText(text, tcfg);
 			c.TextClayToEntity[TextId(decl.Id.Id)] = entityId;
