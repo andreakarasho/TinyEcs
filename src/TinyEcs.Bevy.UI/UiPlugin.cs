@@ -134,6 +134,8 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<UiGradient>>(app);
 		DirtyOn<OnInsert<TextJustify>>(app);
 		DirtyOn<OnRemove<TextJustify>>(app);
+		DirtyOn<OnInsert<UiSizedByContent>>(app);
+		DirtyOn<OnRemove<UiSizedByContent>>(app);
 	}
 
 	private static void DirtyOn<TTrigger>(App app) where TTrigger : ITrigger, IEntityTrigger

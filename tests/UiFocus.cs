@@ -112,6 +112,41 @@ public class UiFocusTests
 	}
 
 	[Fact]
+	public void A_press_focuses_the_control_around_it_and_elsewhere_blurs_it()
+	{
+		var app = MakeApp();
+		var ids = Spawn(app, (c, ids) =>
+		{
+			var control = c.Spawn().Insert(new UiNode()).Insert(new Focusable());
+			var label = c.Spawn().Insert(new UiNode());
+			control.AddChild(label);
+			ids.Add(control.Id); ids.Add(label.Id);
+			ids.Add(c.Spawn().Insert(new UiNode()).Id);
+		});
+		var focus = app.GetResource<InputFocus>();
+		var press = 0ul;
+		app.AddSystem((Commands c) => { if (press != 0) c.Entity(press).EmitTrigger(new UiPointerDown(), propagate: true); press = 0; })
+			.InStage(BevyStage.Update).SingleThreaded().Build();
+		press = ids[1];
+		app.Update();
+		Assert.Equal(ids[0], focus.Entity);
+		press = ids[2];
+		app.Update();
+		Assert.Equal(0ul, focus.Entity);
+	}
+
+	[Fact]
+	public void Tab_stays_the_hosts_with_nothing_focused_when_asked()
+	{
+		var app = MakeApp();
+		Spawn(app, (c, ids) => ids.Add(c.Spawn().Insert(new UiNode()).Insert(new TabIndex(0)).Id));
+		var focus = app.GetResource<InputFocus>();
+		focus.TabFromNothing = false;
+		Press(app, KeyCode.Tab);
+		Assert.Equal(0ul, focus.Entity);
+	}
+
+	[Fact]
 	public void AutoFocus_takes_focus_and_gained_lost_fire()
 	{
 		var app = MakeApp();

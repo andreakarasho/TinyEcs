@@ -53,7 +53,7 @@ public sealed class CheckboxPlugin : IPlugin
 		app.AddObserver<On<FocusedKey>, Commands, Query<Data<Checkbox>>, Query<Data<InteractionDisabled>>, Query<Data<Checked>>>(
 			(t, commands, boxes, disabled, checkedQ) =>
 			{
-				if (ButtonPlugin.IsActivateKey(t.Event) && boxes.Contains(t.EntityId) && !disabled.Contains(t.EntityId))
+				if (ButtonPlugin.IsToggleKey(t.Event) && boxes.Contains(t.EntityId) && !disabled.Contains(t.EntityId))
 					Emit(commands, t.EntityId, !checkedQ.Contains(t.EntityId));
 			});
 

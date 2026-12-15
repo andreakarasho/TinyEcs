@@ -49,8 +49,12 @@ public sealed partial class MarkupDocuments
 		else if (dom.Tag == "input" && InputType(dom) == "radio")
 			Control(c.Insert(new RadioButton()), e);
 		var focus = commands.Entity(e.FocusTarget);
-		if (int.TryParse(dom.Attr("tabindex"), out var tab))
+		// A control takes the keyboard by a press and by Tab; `tabindex` makes one of any element.
+		var indexed = int.TryParse(dom.Attr("tabindex"), out var tab);
+		if (indexed || e.Interactive)
 			focus.Insert(new TabIndex(tab));
+		if (e.Kind != ElementKind.TextInput && (indexed || e.Interactive))
+			focus.Insert(new Focusable());
 		if (dom.Attr("autofocus") != null)
 			focus.Insert(new AutoFocus());
 	}
@@ -126,10 +130,18 @@ public sealed partial class MarkupDocuments
 				.Insert(new Text(hint)).Insert(req.Font).Insert(new TextColor(req.Color with { A = req.Color.A * 0.5f }))
 				// As the glyph row: an absolute part without it escapes a scrolled list's clip.
 				.Insert(new UiPointerEventsNone()).Insert(new ClipToParent()).Insert(new MarkupPlaceholder { Field = e.Handle }).Id);
-		int.TryParse(dom.Attr("maxlength"), out var max);
-		var digits = CssValue.Is(dom.Attr("type"), "number") || CssValue.Is(dom.Attr("inputmode"), "numeric");
+		Limit(commands, e);
+	}
+
+	/// The field's `maxlength` and digits-only input.
+	private static void Limit(Commands commands, Element e)
+	{
+		int.TryParse(e.Dom.Attr("maxlength"), out var max);
+		var digits = CssValue.Is(e.Dom.Attr("type"), "number") || CssValue.Is(e.Dom.Attr("inputmode"), "numeric");
 		if (max > 0 || digits)
 			commands.Entity(e.Part).Insert(new TextLimit { MaxChars = Math.Max(0, max), DigitsOnly = digits });
+		else
+			commands.Entity(e.Part).Remove<TextLimit>();
 	}
 
 	/// The widget state code moved since the last sync.
@@ -146,11 +158,23 @@ public sealed partial class MarkupDocuments
 			e.ValueDirty = false;
 			WriteField(commands, e.Part, e.Value ?? "", fields);
 		}
+		if (e.LimitDirty)
+		{
+			e.LimitDirty = false;
+			Limit(commands, e);
+		}
+		if (e.Mask is { } masked)
+		{
+			e.Mask = null;
+			var glyph = commands.Entity(e.Part);
+			if (masked) glyph.Insert(new MaskedText { Value = e.Value ?? "", MaskChar = '*' });
+			else glyph.Remove<MaskedText>().Insert(new Text(e.Value ?? ""));
+		}
 		if (e.Ops is { } ops)
 		{
 			e.Ops = null;
-			foreach (var op in ops)
-				op(c);
+			foreach (var (op, focus) in ops)
+				op(focus ? commands.Entity(e.FocusTarget) : c);
 		}
 	}
 
@@ -369,11 +393,15 @@ public sealed partial class MarkupDocuments
 	}
 
 	/// `overflow: scroll|auto`: a scroll box with the UI's scrollbar (`scrollbar-width: none` hides it).
-	private static void Scroll(EntityCommands c, Element e, Style s, in Node n, in LengthContext lengths)
+	private void Scroll(EntityCommands c, Element e, Style s, in Node n, in LengthContext lengths)
 	{
 		var scrolls = n.ScrollsX || n.ScrollsY;
 		if (scrolls && !e.Scrolls)
+		{
 			c.Insert(new ScrollPosition());
+			if (Hooks.WheelStep > 0)
+				c.Insert(new UiWheelStep { Pixels = Hooks.WheelStep });
+		}
 		e.Scrolls |= scrolls;
 		var width = s.Keyword(Prop.ScrollbarWidth);
 		(float Width, UiScrollbarStyle Style)? bar = scrolls && width != "none" ? (CssValue.Px(width, lengths, out var px) ? px : 0, StyleMap.BarStyle(s)) : null;

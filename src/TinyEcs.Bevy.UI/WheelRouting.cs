@@ -19,6 +19,9 @@ namespace TinyEcs.Bevy.UI;
 /// whatever lies behind it (a full-screen world viewport drawn as a UI node).</summary>
 public struct UiWheelPassThrough;
 
+/// <summary>On a scroll box: its content pixels per wheel notch, instead of the plugin's.</summary>
+public struct UiWheelStep { public float Pixels; }
+
 public sealed class UiWheelRoutingPlugin : IPlugin
 {
 	/// <summary>System label: a host wheel gesture that must see the notch before UI
@@ -40,8 +43,9 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 			Query<Data<ScrollPosition>> scrollPosQ,
 			UiGesturePick pick,
 			Query<Data<GlobalZIndex>> zQ,
-			Query<Data<UiWheelPassThrough>> passQ) =>
-			Route(mouse, ctx, scrollPosQ, pick, zQ, passQ, step))
+			Query<Data<UiWheelPassThrough>> passQ,
+			Query<Data<UiWheelStep>> stepQ) =>
+			Route(mouse, ctx, scrollPosQ, pick, zQ, passQ, stepQ, step))
 			.InStage(Stage.First).Label(Label).Build();
 	}
 
@@ -52,6 +56,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		UiGesturePick pick,
 		Query<Data<GlobalZIndex>> zQ,
 		Query<Data<UiWheelPassThrough>> passQ,
+		Query<Data<UiWheelStep>> stepQ,
 		float step)
 	{
 		var wheel = mouse.Value.Wheel;
@@ -122,6 +127,11 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		if (topZ < topWindowZ) return;
 
 		var (_, sp) = scrollPosQ.Get(topScroll);
+		if (stepQ.TryGet(topScroll, out var stepRow))
+		{
+			var (_, own) = stepRow;
+			step = own.Ref.Pixels;
+		}
 		// wheel > 0 (up) -> OffsetY decreases.
 		var want = Math.Clamp(sp.Ref.OffsetY - wheel * step, 0f, maxY);
 		if (sp.Ref.OffsetY != want)

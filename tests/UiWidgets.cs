@@ -161,6 +161,52 @@ public class UiButtonWidgetTests
 	}
 
 	[Fact]
+	public void Keys_on_a_button_click_it_and_a_checkbox_toggles_on_space_only()
+	{
+		var rig = new WidgetRig();
+		var clicks = new List<ulong>();
+		rig.App.AddObserver<On<UiClick>>(t => clicks.Add(t.EntityId));
+		var button = rig.Spawn(c => WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(10, 10))).Insert(new Button()).Id);
+		var box = 0ul;
+		rig.Run(c => box = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(10, 60))).Insert(new Button()).Insert(new Checkbox()).Insert(new SelfUpdate()).Id);
+		rig.Focus.Set(button);
+		rig.Press(KeyCode.Enter);
+		Assert.Equal(new[] { button }, clicks);
+		rig.Focus.Set(box);
+		rig.Press(KeyCode.Enter);
+		Assert.False(rig.World.Entity(box).Has<Checked>());
+		rig.Press(KeyCode.Space);
+		Assert.True(rig.World.Entity(box).Has<Checked>());
+	}
+
+	[Fact]
+	public void A_held_repeat_button_keeps_activating_and_its_release_adds_nothing()
+	{
+		var rig = new WidgetRig();
+		var count = 0;
+		rig.App.AddObserver<On<Activate>>(_ => count++);
+		rig.Spawn(c => WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(10, 10))).Insert(new Button()).Insert(new RepeatOnHold()).Id);
+		var at = new Vector2(20, 20);
+		var time = rig.App.GetResource<Time>();
+		void Hold(float ms, bool down = true) { time.Total += ms; rig.Frame(at, down); }
+		rig.Click(20, 20);
+		Assert.Equal(1, count);
+		Hold(0);
+		Hold(0);
+		Hold(0);
+		Hold(390);
+		Assert.Equal(1, count);
+		Hold(20);
+		Hold(70);
+		Hold(70);
+		Assert.Equal(4, count);
+		for (var i = 0; i < 4; i++) Hold(16, down: false);
+		Assert.Equal(4, count);
+		rig.Click(20, 20);
+		Assert.Equal(5, count);
+	}
+
+	[Fact]
 	public void Activate_bubbles_to_ancestors()
 	{
 		var rig = new WidgetRig();
@@ -549,6 +595,31 @@ public class UiListTabsWidgetTests
 		rig.Frame();
 		Assert.True(rig.World.Entity(ids[1]).Has<Selected>());
 		Assert.Equal(0f, rig.World.Entity(ids[0]).Get<ScrollPosition>().OffsetY);
+	}
+
+	[Fact]
+	public void A_list_that_clicks_its_rows_selects_and_clicks_once_from_mouse_keys_and_typed_letters()
+	{
+		var rig = new WidgetRig();
+		var clicks = new List<ulong>();
+		rig.App.AddObserver<On<UiClick>>(t => clicks.Add(t.EntityId));
+		var ids = List(rig, 3, selfUpdate: false);
+		rig.Run(c =>
+		{
+			c.Entity(ids[0]).Insert(new ListBoxClicksRows());
+			c.Entity(ids[3]).Insert(new Text("zulu"));
+		});
+		rig.Click(10, 40);
+		Assert.Equal(new[] { ids[2] }, clicks);
+		Assert.True(rig.World.Entity(ids[2]).Has<Selected>());
+		rig.Focus.Set(ids[0]);
+		rig.Press(KeyCode.Up);
+		Assert.Equal(new[] { ids[2], ids[1] }, clicks);
+		Assert.True(rig.World.Entity(ids[1]).Has<Selected>());
+		rig.Run(c => c.Entity(ids[0]).EmitTrigger(new FocusedChar { Value = 'Z' }, propagate: true));
+		rig.Frame();
+		Assert.Equal(new[] { ids[2], ids[1], ids[3] }, clicks);
+		Assert.True(rig.World.Entity(ids[3]).Has<Selected>());
 	}
 
 	[Fact]

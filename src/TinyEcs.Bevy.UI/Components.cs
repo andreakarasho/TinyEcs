@@ -174,6 +174,10 @@ public struct UiContainsByBounds;
 /// to what is under it (a dimming overlay over buttons).</summary>
 public struct UiPointerEventsNone;
 
+/// <summary>The element lays out at its content's size whatever its <see cref="Node.Width"/> / <see cref="Node.Height"/>
+/// say: the host writes the laid-out size there for its own readers.</summary>
+public struct UiSizedByContent;
+
 /// Generic, stable string identity for a UI node. Host/gump code can tag notable
 /// containers/widgets with a UiName (e.g. "options.viewport", "topbar.full") so a
 /// modding layer can locate them by name instead of the host exposing a bespoke

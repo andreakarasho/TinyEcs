@@ -60,10 +60,12 @@ internal sealed class Element
 	public bool Checked, Selected, Disabled, HasChecked, HasSelected, HasDisabled;
 	public ElementState NextState, MovedState;
 	public string? Value;
-	public bool ValueDirty;
+	public bool ValueDirty, LimitDirty;
+	/// A masked field shown as typed, or the other way round, at the next sync.
+	public bool? Mask;
 	public float Number;
 	public bool RangeDirty;
-	public List<Action<EntityCommands>>? Ops;
+	public List<(Action<EntityCommands> Edit, bool FocusTarget)>? Ops;
 
 	public OverlayBox? Overlay;
 	public UiScrollbarLane? Lane;
@@ -117,7 +119,8 @@ internal sealed class Element
 /// A loaded page.
 internal sealed class Page
 {
-	public readonly ulong Root;
+	/// 0: not attached yet.
+	public ulong Root;
 	/// The document's handle: its body's, kept across reloads.
 	public ulong Handle;
 	public DomNode Dom = null!;

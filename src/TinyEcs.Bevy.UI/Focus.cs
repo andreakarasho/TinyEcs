@@ -29,13 +29,16 @@ namespace TinyEcs.Bevy.UI;
 public sealed class InputFocus
 {
 	public ulong Entity { get; set; }
+	/// <summary>Tab with nothing focused goes to the first stop; off when the host uses the key itself.</summary>
+	public bool TabFromNothing = true;
 
 	public ulong Get() => Entity;
 	public void Set(ulong entity) => Entity = entity;
 	public void Clear() => Entity = 0;
 }
 
-/// <summary>A left press on this entity gives it <see cref="InputFocus"/>.</summary>
+/// <summary>A left press on this entity, or on what it holds, gives it <see cref="InputFocus"/>; a press on another
+/// element takes it away again.</summary>
 public struct Focusable;
 
 /// <summary>Take <see cref="InputFocus"/> as soon as it is inserted (then removed —
@@ -97,7 +100,7 @@ public struct UiKeyCapture
 }
 
 /// <summary>Tab-navigation order inside the nearest <see cref="TabGroup"/>
-/// (ascending; ties keep spawn order). Negative = focusable but skipped by Tab.</summary>
+/// (ascending; ties keep tree order). Negative = focusable but skipped by Tab.</summary>
 public struct TabIndex
 {
 	public int Value;
@@ -132,13 +135,9 @@ public sealed class UiFocusPlugin : IPlugin
 				Query<Data<EditableText>> editables,
 				Query<Data<MultilineText>> multilines,
 				Query<Data<UiFocusPassthrough>> passthrough,
-				Query<Data<TabIndex>> tabbable,
-				Query<Data<TabGroup>> groups,
-				Query<Data<TinyEcs.Parent>> parents,
-				Query<Data<Node>> nodes,
-				Query<Data<InteractionDisabled>> disabled,
+				TabStops stops,
 				Query<Data<UiKeyCapture>> keyCapture) =>
-				Dispatch(commands, focus, kb, chars, editables, multilines, passthrough, tabbable, groups, parents, nodes, disabled, keyCapture))
+				Dispatch(commands, focus, kb, chars, editables, multilines, passthrough, stops, keyCapture))
 			.InStage(Stage.First)
 			.Label(DispatchLabel)
 			.SingleThreaded()
@@ -150,10 +149,14 @@ public sealed class UiFocusPlugin : IPlugin
 			.SingleThreaded()
 			.Build();
 
-		app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, Query<Data<Focusable>>>((t, focus, focusables) =>
+		app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, Query<Data<Focusable>>, Query<Data<UiFocusPassthrough>>, Query<Data<TinyEcs.Parent>>>((t, focus, focusables, passthrough, parents) =>
 		{
-			if (focusables.Contains(t.EntityId))
-				focus.Value.Entity = t.EntityId;
+			if (Widgets.WidgetTree.Nearest(t.EntityId, focusables, parents) is var target and not 0)
+				focus.Value.Entity = target;
+			// A text field keeps its own rules.
+			else if (focusables.Contains(focus.Value.Entity) && !passthrough.Contains(focus.Value.Entity)
+				&& !Widgets.WidgetTree.IsDescendantOrSelf(t.EntityId, focus.Value.Entity, parents))
+				focus.Value.Clear();
 		});
 
 		app.AddObserver<OnAdd<AutoFocus>, Commands, ResMut<InputFocus>>((t, commands, focus) =>
@@ -188,11 +191,7 @@ public sealed class UiFocusPlugin : IPlugin
 		Query<Data<EditableText>> editables,
 		Query<Data<MultilineText>> multilines,
 		Query<Data<UiFocusPassthrough>> passthrough,
-		Query<Data<TabIndex>> tabbable,
-		Query<Data<TabGroup>> groups,
-		Query<Data<TinyEcs.Parent>> parents,
-		Query<Data<Node>> nodes,
-		Query<Data<InteractionDisabled>> disabled,
+		TabStops stops,
 		Query<Data<UiKeyCapture>> keyCapture)
 	{
 		var target = focus.Value.Entity;
@@ -200,7 +199,7 @@ public sealed class UiFocusPlugin : IPlugin
 		if (target == 0 || !commands.Exists(target))
 		{
 			foreach (var _ in chars.Read()) { }
-			NavigateTab(k, focus.Value, tabbable, groups, parents, nodes, disabled);
+			NavigateTab(k, focus.Value, passthrough, stops);
 			return;
 		}
 
@@ -210,7 +209,7 @@ public sealed class UiFocusPlugin : IPlugin
 			var (_, edit) = editRow;
 			capture = edit.Ref.Multiline || multilines.Contains(target) ? KeyCaptureMode.Multiline : KeyCaptureMode.Text;
 		}
-		var widgetKeys = passthrough.Contains(target) ? UiKeys.None : WidgetKeys(target, keyCapture, parents);
+		var widgetKeys = passthrough.Contains(target) ? UiKeys.None : WidgetKeys(target, keyCapture, stops.Parents);
 
 		bool shift = Held(k, KeyCode.LeftShift) || Held(k, KeyCode.RightShift);
 		bool ctrl = Held(k, KeyCode.LeftControl) || Held(k, KeyCode.RightControl);
@@ -226,7 +225,7 @@ public sealed class UiFocusPlugin : IPlugin
 		foreach (var ev in chars.Read())
 			ec.EmitTrigger(new FocusedChar { Value = ev.Value }, propagate: true);
 
-		NavigateTab(k, focus.Value, tabbable, groups, parents, nodes, disabled);
+		NavigateTab(k, focus.Value, passthrough, stops);
 	}
 
 	private static bool Held(KeyboardInput k, KeyCode key) => k.IsPressedRaw(key) || k.IsPressedOnceRaw(key);
@@ -295,69 +294,81 @@ public sealed class UiFocusPlugin : IPlugin
 
 	// ── Tab navigation ────────────────────────────────────────────────────
 
-	private static void NavigateTab(
-		KeyboardInput k,
-		InputFocus focus,
-		Query<Data<TabIndex>> tabbable,
-		Query<Data<TabGroup>> groups,
-		Query<Data<TinyEcs.Parent>> parents,
-		Query<Data<Node>> nodes,
-		Query<Data<InteractionDisabled>> disabled)
+	private static void NavigateTab(KeyboardInput k, InputFocus focus, Query<Data<UiFocusPassthrough>> passthrough, TabStops stops)
 	{
 		if (!k.IsPressedOnce(KeyCode.Tab)) return;
+		// A line sharing its keys with the host leaves Tab to it; so does nothing focused when Tab is the host's key.
+		if (passthrough.Contains(focus.Entity) || focus.Entity == 0 && !focus.TabFromNothing) return;
 		bool back = k.IsPressedRaw(KeyCode.LeftShift) || k.IsPressedOnceRaw(KeyCode.LeftShift)
 			|| k.IsPressedRaw(KeyCode.RightShift) || k.IsPressedOnceRaw(KeyCode.RightShift);
-		var next = TabNavigation.Next(focus.Entity, back, tabbable, groups, parents, nodes, disabled);
+		var next = stops.Next(focus.Entity, back);
 		if (next == 0) return;
 		focus.Entity = next;
 		k.Consume(KeyCode.Tab);
 	}
 }
 
-/// <summary>The Tab-order walk, exposed for hosts that drive focus from their own gesture.</summary>
-public static class TabNavigation
+/// <summary>What Tab walks: the <see cref="TabIndex"/> entities by <see cref="TabGroup"/>, then index, then tree order. In a radio group or a tab list only the chosen item is a stop (the first when
+/// none is).</summary>
+public sealed class TabStops : CompositeSystemParam
 {
-	private struct Stop
+	private readonly Query<Data<TabIndex>> _tabbable;
+	private readonly Query<Data<TabGroup>> _groups;
+	internal readonly Query<Data<TinyEcs.Parent>> Parents;
+	private readonly Query<Data<TinyEcs.Children>> _children;
+	private readonly Query<Data<Node>> _nodes;
+	private readonly Query<Data<InteractionDisabled>> _disabled;
+	private readonly Query<Data<Widgets.RadioGroup>> _radioGroups;
+	private readonly Query<Data<Widgets.TabList>> _tabLists;
+	private readonly Query<Data<Widgets.RadioButton>> _radios;
+	private readonly Query<Data<Widgets.Tab>> _tabs;
+	private readonly Query<Data<Checked>> _checked;
+	private readonly Query<Data<Selected>> _selected;
+
+	public TabStops()
 	{
-		public ulong Entity, Group;
-		public int GroupOrder, Index;
+		_tabbable = Add(new Query<Data<TabIndex>>());
+		_groups = Add(new Query<Data<TabGroup>>());
+		Parents = Add(new Query<Data<TinyEcs.Parent>>());
+		_children = Add(new Query<Data<TinyEcs.Children>>());
+		_nodes = Add(new Query<Data<Node>>());
+		_disabled = Add(new Query<Data<InteractionDisabled>>());
+		_radioGroups = Add(new Query<Data<Widgets.RadioGroup>>());
+		_tabLists = Add(new Query<Data<Widgets.TabList>>());
+		_radios = Add(new Query<Data<Widgets.RadioButton>>());
+		_tabs = Add(new Query<Data<Widgets.Tab>>());
+		_checked = Add(new Query<Data<Checked>>());
+		_selected = Add(new Query<Data<Selected>>());
 	}
+
+	private readonly record struct Stop(ulong Entity, ulong Group, int GroupOrder, int Index, int[] Path);
 
 	/// <summary>The entity Tab (or Shift+Tab when <paramref name="back"/>) moves focus
 	/// to from <paramref name="current"/>; 0 when there is nowhere to go.</summary>
-	public static ulong Next(
-		ulong current, bool back,
-		Query<Data<TabIndex>> tabbable,
-		Query<Data<TabGroup>> groups,
-		Query<Data<TinyEcs.Parent>> parents,
-		Query<Data<Node>> nodes,
-		Query<Data<InteractionDisabled>> disabled)
+	public ulong Next(ulong current, bool back)
 	{
-		var stops = new List<Stop>();
-		foreach (var (ent, idx) in tabbable)
-		{
-			if (idx.Ref.Value < 0 || disabled.Contains(ent.Ref) || Hidden(ent.Ref, parents, nodes)) continue;
-			var group = GroupOf(ent.Ref, groups, parents, out var order);
-			stops.Add(new Stop { Entity = ent.Ref, Group = group, GroupOrder = order, Index = idx.Ref.Value });
-		}
-		if (stops.Count == 0) return 0;
-
-		var currentGroup = current != 0 ? GroupOf(current, groups, parents, out _) : 0;
-		if (currentGroup != 0 && groups.TryGet(currentGroup, out var groupRow))
+		var currentGroup = current != 0 ? GroupOf(current, out _) : 0;
+		var modal = false;
+		if (currentGroup != 0 && _groups.TryGet(currentGroup, out var groupRow))
 		{
 			var (_, g) = groupRow;
-			if (g.Ref.Modal) stops.RemoveAll(s => s.Group != currentGroup);
-			if (stops.Count == 0) return 0;
+			modal = g.Ref.Modal;
 		}
-
+		var stops = new List<Stop>();
+		foreach (var (ent, idx) in _tabbable)
+		{
+			var group = GroupOf(ent.Ref, out var order);
+			if (idx.Ref.Value < 0 || modal && group != currentGroup || _disabled.Contains(ent.Ref) || Hidden(ent.Ref) || !RovingStop(ent.Ref))
+				continue;
+			stops.Add(new Stop(ent.Ref, group, order, idx.Ref.Value, PathOf(ent.Ref)));
+		}
+		if (stops.Count == 0) return 0;
 		stops.Sort(static (a, b) =>
 		{
 			var c = a.GroupOrder.CompareTo(b.GroupOrder);
-			if (c != 0) return c;
-			c = a.Group.CompareTo(b.Group);
-			if (c != 0) return c;
-			c = a.Index.CompareTo(b.Index);
-			return c != 0 ? c : a.Entity.CompareTo(b.Entity);
+			if (c == 0) c = a.Group.CompareTo(b.Group);
+			if (c == 0) c = a.Index.CompareTo(b.Index);
+			return c != 0 ? c : a.Path.AsSpan().SequenceCompareTo(b.Path);
 		});
 
 		var at = stops.FindIndex(s => s.Entity == current);
@@ -366,39 +377,74 @@ public static class TabNavigation
 		return stops[(at + (back ? n - 1 : 1)) % n].Entity;
 	}
 
-	private static ulong GroupOf(ulong entity, Query<Data<TabGroup>> groups, Query<Data<TinyEcs.Parent>> parents, out int order)
+	private ulong ParentOf(ulong entity)
 	{
-		var e = entity;
-		for (var depth = 0; depth < 64 && e != 0; depth++)
-		{
-			if (groups.TryGet(e, out var row))
-			{
-				var (_, g) = row;
-				order = g.Ref.Order;
-				return e;
-			}
-			if (!parents.TryGet(e, out var p)) break;
-			var (_, parent) = p;
-			e = parent.Ref.Id;
-		}
-		order = 0;
-		return 0;
+		if (!Parents.TryGet(entity, out var row)) return 0;
+		var (_, p) = row;
+		return p.Ref.Id;
 	}
 
-	private static bool Hidden(ulong entity, Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes)
+	/// The entity's place in the tree: its root, then each ancestor's index among its siblings.
+	private int[] PathOf(ulong entity)
+	{
+		var path = new List<int>();
+		for (var e = entity; path.Count < 64;)
+		{
+			var parent = ParentOf(e);
+			if (parent == 0 || !_children.TryGet(parent, out var row))
+			{
+				path.Add((int)(uint)e);
+				break;
+			}
+			var (_, kids) = row;
+			var at = 0;
+			foreach (var child in kids.Ref)
+			{
+				if (child == e) break;
+				at++;
+			}
+			path.Add(at);
+			e = parent;
+		}
+		path.Reverse();
+		return path.ToArray();
+	}
+
+	private ulong GroupOf(ulong entity, out int order)
+	{
+		order = 0;
+		var group = Widgets.WidgetTree.Nearest(entity, _groups, Parents);
+		if (group != 0 && _groups.TryGet(group, out var row))
+		{
+			var (_, g) = row;
+			order = g.Ref.Order;
+		}
+		return group;
+	}
+
+	private bool Hidden(ulong entity)
 	{
 		var e = entity;
-		for (var depth = 0; depth < 64 && e != 0; depth++)
-		{
-			if (nodes.TryGet(e, out var row))
+		for (var depth = 0; depth < 64 && e != 0; depth++, e = ParentOf(e))
+			if (_nodes.TryGet(e, out var row))
 			{
 				var (_, node) = row;
 				if (node.Ref.Display == Display.None) return true;
 			}
-			if (!parents.TryGet(e, out var p)) return false;
-			var (_, parent) = p;
-			e = parent.Ref.Id;
-		}
 		return false;
 	}
+
+	private bool RovingStop(ulong entity)
+	{
+		var radio = _radios.Contains(entity);
+		if (!radio && !_tabs.Contains(entity)) return true;
+		var owner = radio ? Widgets.WidgetTree.Nearest(entity, _radioGroups, Parents) : Widgets.WidgetTree.Nearest(entity, _tabLists, Parents);
+		if (owner == 0 || Chosen(entity)) return true;
+		var members = new List<ulong>();
+		if (radio) Widgets.WidgetTree.Collect(owner, _radios, _children, _nodes, _disabled, members);
+		else Widgets.WidgetTree.Collect(owner, _tabs, _children, _nodes, _disabled, members);
+		return members.Count > 0 && members[0] == entity && !members.Exists(Chosen);
+	}
+
+	private bool Chosen(ulong entity) => _checked.Contains(entity) || _selected.Contains(entity);
 }

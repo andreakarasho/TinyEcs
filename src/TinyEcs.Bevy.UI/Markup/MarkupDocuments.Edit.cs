@@ -125,6 +125,7 @@ public sealed partial class MarkupDocuments
 			e.Number = RangeOf(e.Dom).Clamp(e.Number);
 			e.RangeDirty = true;
 		}
+		e.LimitDirty |= e.Kind == ElementKind.TextInput && name is "maxlength" or "inputmode";
 		e.Page.LinksDirty |= name is "for" or "name";
 		e.Page.StatesMoved = true;
 		return Touch(e);
@@ -248,6 +249,36 @@ public sealed partial class MarkupDocuments
 		return true;
 	}
 
+	/// <summary>A text field's characters masked or shown, its value kept.</summary>
+	public bool SetMasked(ulong handle, bool on)
+	{
+		if (Find(handle) is not { Kind: ElementKind.TextInput } e)
+			return false;
+		e.Mask = on;
+		e.Page.Dirty = true;
+		return true;
+	}
+
+	/// <summary>The `:checked` state of a checkbox, its attribute left alone.</summary>
+	public bool SetChecked(ulong handle, bool on)
+	{
+		if (Find(handle) is not { } e)
+			return false;
+		e.Checked = on;
+		e.Page.StatesMoved = e.Page.Dirty = true;
+		return true;
+	}
+
+	/// <summary>The `:disabled` state, its attribute left alone.</summary>
+	public bool SetDisabled(ulong handle, bool on)
+	{
+		if (Find(handle) is not { } e)
+			return false;
+		e.Disabled = on;
+		e.Page.StatesMoved = e.Page.Dirty = true;
+		return true;
+	}
+
 	/// <summary>The `:checked` state of a row or tab that is no checkbox.</summary>
 	public bool SetSelected(ulong handle, bool on)
 	{
@@ -259,11 +290,16 @@ public sealed partial class MarkupDocuments
 	}
 
 	/// <summary>Runs on the element's entity at the next sync: the host's own components on it.</summary>
-	public bool WithEntity(ulong handle, Action<EntityCommands> edit)
+	public bool WithEntity(ulong handle, Action<EntityCommands> edit) => Queue(handle, edit, false);
+
+	/// <summary><see cref="WithEntity"/> on what takes the keyboard for the element (a text field's glyph).</summary>
+	public bool WithFocusTarget(ulong handle, Action<EntityCommands> edit) => Queue(handle, edit, true);
+
+	private bool Queue(ulong handle, Action<EntityCommands> edit, bool focusTarget)
 	{
 		if (Find(handle) is not { } e)
 			return false;
-		(e.Ops ??= new()).Add(edit);
+		(e.Ops ??= new()).Add((edit, focusTarget));
 		e.Page.Dirty = true;
 		return true;
 	}

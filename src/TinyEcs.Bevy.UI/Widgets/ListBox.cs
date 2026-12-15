@@ -15,6 +15,11 @@ public struct ListBox;
 
 public struct ListItem;
 
+/// <summary>On a <see cref="ListBox"/> whose rows are buttons the app already handles by <see cref="UiClick"/>: the
+/// list moves <see cref="Selected"/> itself, and a keyboard pick clicks the newly selected row, so the row's own click
+/// handler serves the keys too.</summary>
+public struct ListBoxClicksRows;
+
 /// <summary>Entity command on a <see cref="ListItem"/> or <see cref="Tab"/>: make it the
 /// selected entry of its list / tab list. No <see cref="ValueChange{T}"/>.</summary>
 public struct SetSelected;
@@ -23,6 +28,7 @@ public sealed class SelectionQueries : CompositeSystemParam
 {
 	public readonly Query<Data<ListBox>> Lists;
 	public readonly Query<Data<ListItem>> Items;
+	public readonly Query<Data<ListBoxClicksRows>> ClicksRows;
 	public readonly Query<Data<TabList>> TabLists;
 	public readonly Query<Data<Tab>> Tabs;
 	public readonly Query<Data<Selected>> SelectedQ;
@@ -36,6 +42,7 @@ public sealed class SelectionQueries : CompositeSystemParam
 	{
 		Lists = Add(new Query<Data<ListBox>>());
 		Items = Add(new Query<Data<ListItem>>());
+		ClicksRows = Add(new Query<Data<ListBoxClicksRows>>());
 		TabLists = Add(new Query<Data<TabList>>());
 		Tabs = Add(new Query<Data<Tab>>());
 		SelectedQ = Add(new Query<Data<Selected>>());
@@ -89,7 +96,9 @@ public sealed class ListBoxPlugin : IPlugin
 			if (item == 0 || q.Disabled.Contains(item)) return;
 			var list = WidgetTree.Nearest(item, q.Lists, q.Parents);
 			if (list == 0 || q.Disabled.Contains(list) || q.SelectedQ.Contains(item)) return;
-			Emit(commands, list, item);
+			// The row's own handler already has this click.
+			if (q.ClicksRows.Contains(list)) q.Select(commands, list, item, q.Items);
+			else Emit(commands, list, item);
 		});
 
 		app.AddObserver<On<FocusedKey>, Commands, SelectionQueries>((t, commands, q) =>
@@ -113,8 +122,30 @@ public sealed class ListBoxPlugin : IPlugin
 		app.AddObserver<On<ValueChange<ulong>>, Commands, SelectionQueries>((t, commands, q) =>
 		{
 			var list = t.Event.Source;
-			if (q.Lists.Contains(list) && q.SelfUpdating.Contains(list))
+			if (!q.Lists.Contains(list)) return;
+			if (q.SelfUpdating.Contains(list) || q.ClicksRows.Contains(list))
 				q.Select(commands, list, t.Event.Value, q.Items);
+			if (q.ClicksRows.Contains(list) && q.Items.Contains(t.Event.Value))
+				commands.Entity(t.Event.Value).EmitTrigger(new UiClick(), propagate: true);
+		});
+
+		// A typed letter selects the next item it starts.
+		app.AddObserver<On<FocusedChar>, Commands, SelectionQueries, Query<Data<Text>>, Query<Data<EditableText>>>((t, commands, q, texts, fields) =>
+		{
+			var list = WidgetTree.Nearest(t.EntityId, q.Lists, q.Parents);
+			// A letter typed into a field inside the list is text, not a row pick.
+			if (list == 0 || q.Disabled.Contains(list) || fields.Contains(t.EntityId) || char.IsWhiteSpace(t.Event.Value)) return;
+			var items = new List<ulong>();
+			WidgetTree.Collect(list, q.Items, q.Children, q.Nodes, q.Disabled, items);
+			var current = items.FindIndex(q.SelectedQ.Contains);
+			for (var i = 1; i <= items.Count; i++)
+			{
+				var at = (current + i) % items.Count;
+				if (TextOf(items[at], texts, q.Children) is not { Length: > 0 } text || char.ToLowerInvariant(text[0]) != char.ToLowerInvariant(t.Event.Value))
+					continue;
+				if (at != current) Emit(commands, list, items[at]);
+				return;
+			}
 		});
 
 		app.AddObserver<OnAdd<Selected>, Commands, Query<Data<ListItem>>>((t, commands, items) =>
@@ -149,6 +180,23 @@ public sealed class ListBoxPlugin : IPlugin
 
 	private static void Emit(Commands commands, ulong list, ulong item)
 		=> commands.Entity(list).EmitTrigger(new ValueChange<ulong> { Source = list, Value = item, IsFinal = true }, propagate: true);
+
+	/// The first text at or under the entity.
+	private static string? TextOf(ulong entity, Query<Data<Text>> texts, Query<Data<TinyEcs.Children>> children)
+	{
+		if (texts.TryGet(entity, out var row))
+		{
+			var (_, text) = row;
+			if (text.Ref.Value?.TrimStart() is { Length: > 0 } own) return own;
+		}
+		if (children.TryGet(entity, out var kidsRow))
+		{
+			var (_, kids) = kidsRow;
+			foreach (var child in kids.Ref)
+				if (TextOf(child, texts, children) is { } found) return found;
+		}
+		return null;
+	}
 
 	/// <summary>Scroll the nearest <see cref="Overflow.Scroll"/> ancestor just enough to
 	/// show <paramref name="entity"/>'s laid-out box (last layout; Clay keeps the

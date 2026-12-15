@@ -51,7 +51,7 @@ public sealed class RadioPlugin : IPlugin
 
 		app.AddObserver<On<FocusedKey>, Commands, RadioQueries>((t, commands, q) =>
 		{
-			if (q.Buttons.Contains(t.EntityId) && ButtonPlugin.IsActivateKey(t.Event))
+			if (q.Buttons.Contains(t.EntityId) && ButtonPlugin.IsToggleKey(t.Event))
 			{
 				Choose(commands, q, t.EntityId);
 				return;

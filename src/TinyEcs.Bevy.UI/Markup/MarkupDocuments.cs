@@ -123,7 +123,8 @@ public sealed partial class MarkupDocuments
 
 	/// <summary>Opens the page at <paramref name="path"/> into <paramref name="root"/>, which becomes its body, and
 	/// keeps it in step with its files. A page that lacks one of the <paramref name="required"/> ids (or one its
-	/// built-in copy marks `data-required`) is replaced by the built-in copy. Returns the document.</summary>
+	/// built-in copy marks `data-required`) is replaced by the built-in copy. Returns the document. Root 0: it waits for
+	/// <see cref="Attach(ulong, ulong)"/>.</summary>
 	public ulong Open(ulong root, string path, params string[] required)
 	{
 		var page = Create(root);
@@ -131,6 +132,19 @@ public sealed partial class MarkupDocuments
 		page.Required = required;
 		Load(page);
 		return page.Handle;
+	}
+
+	/// <summary>Puts a page opened without a root into its root.</summary>
+	public void Attach(ulong document, ulong root)
+	{
+		if (PageOf(document) is not { Root: 0 } p)
+			return;
+		p.Root = root;
+		if (p.Body != null)
+		{
+			p.Body.Entity = root;
+			_byEntity[root] = p.Body;
+		}
 	}
 
 	/// <summary>Opens `html` into <paramref name="root"/>; relative sheets and images resolve against
@@ -145,7 +159,7 @@ public sealed partial class MarkupDocuments
 
 	private Page Create(ulong root)
 	{
-		_pages.FindAll(p => p.Root == root).ForEach(Close);
+		_pages.FindAll(p => root != 0 && p.Root == root).ForEach(Close);
 		var page = new Page(root) { Handle = _nextHandle++ };
 		_pages.Add(page);
 		return page;
@@ -203,7 +217,7 @@ public sealed partial class MarkupDocuments
 		for (var i = _pages.Count - 1; i >= 0; i--)
 		{
 			var p = _pages[i];
-			if (!commands.Exists(p.Root))
+			if (p.Root != 0 && !commands.Exists(p.Root))
 			{
 				Close(p);
 				continue;
@@ -215,12 +229,12 @@ public sealed partial class MarkupDocuments
 				Load(p);
 		}
 		foreach (var p in _loaded)
-			if (p.Alive)
+			if (p.Alive && p.Root != 0)
 			{
 				commands.Entity(p.Root).EmitTrigger(new MarkupFill { Document = p.Handle });
 				commands.Entity(p.Root).EmitTrigger(new MarkupLoaded { Document = p.Handle });
 			}
-		_loaded.Clear();
+		_loaded.RemoveAll(p => !p.Alive || p.Root != 0);
 	}
 
 	/// <summary>Forgets a page. Its entities are its root's, which the host despawns.</summary>
@@ -311,7 +325,8 @@ public sealed partial class MarkupDocuments
 		page.Html = Attach(page, page.Dom, null);
 		page.Body = body.Element!;
 		page.Body.Entity = page.Root;
-		_byEntity[page.Root] = page.Body;
+		if (page.Root != 0)
+			_byEntity[page.Root] = page.Body;
 		if (old != null)
 			Adopt(page.Body, old);
 		(page.OrderDirty, page.Dirty, page.Full, page.StatesMoved, page.LinksDirty) = (true, true, true, true, true);

@@ -30,6 +30,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<GridPlacementNames>> GridNames;
 	public readonly Query<Data<UiGradient>> Gradients;
 	public readonly Query<Data<TextJustify>> TextJustifies;
+	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
 
 	public UiLayoutQueries()
 	{
@@ -54,6 +55,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		GridNames       = Add(new Query<Data<GridPlacementNames>>());
 		Gradients       = Add(new Query<Data<UiGradient>>());
 		TextJustifies   = Add(new Query<Data<TextJustify>>());
+		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
 	}
 }
 
@@ -506,8 +508,9 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, in Node node, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, int inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, int inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
+		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
 		if (node.Display == Display.None)
 		{
 			if (profiler.Enabled)

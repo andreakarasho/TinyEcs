@@ -1,5 +1,6 @@
 using System.Numerics;
 using TinyEcs.Bevy;
+using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Markup;
 using TinyEcs.Bevy.UI.Paint;
@@ -461,6 +462,76 @@ public class UiMarkupTests
 		p.Docs.SetText(p["c"], "z");
 		p.Update();
 		Assert.Equal((11, "z"), (p.Get<TextFont>(c)!.Value.Size, p.Get<Text>(c)!.Value.Value));
+	}
+
+	[Fact]
+	public void A_page_opened_before_its_root_waits_for_it()
+	{
+		var p = new PageRig();
+		var loaded = 0;
+		p.App.AddObserver<On<MarkupLoaded>>(_ => loaded++);
+		using var dir = new Folder();
+		var doc = p.Docs.Open(0, dir.Write("a.html", "<div id=a>x</div>"));
+		p.Docs.SetText(p.Docs.ElementById(doc, "a"), "early");
+		p.Update(2);
+		Assert.Equal((0, 0ul), (loaded, p.Docs.EntityOf(p.Docs.ElementById(doc, "a"))));
+		p.Docs.Attach(doc, p.World.Entity().ID);
+		p.Update(2);
+		Assert.Equal((1, "early"), (loaded, p.Text(p.Docs.EntityOf(p.Docs.ElementById(doc, "a")))));
+	}
+
+	[Fact]
+	public void A_host_root_sized_by_its_content_ignores_its_own_size()
+	{
+		var p = new PageRig("<body style='width: 120px; height: 40px'></body>");
+		var host = p.World.Entity().Set(new UiNode { PositionType = PositionType.Absolute, Width = Val.Px(7), Height = Val.Px(7) }).Set(new UiSizedByContent());
+		host.AddChild(p.World.Entity(p.Root));
+		p.Update(2);
+		Assert.Equal((0f, 0f, 120f, 40f), p.Box(host));
+		p.World.Entity(host).Unset<UiSizedByContent>();
+		p.Update(2);
+		Assert.Equal((0f, 0f, 7f, 7f), p.Box(host));
+	}
+
+	[Fact]
+	public void State_setters_limits_masks_and_the_focus_target()
+	{
+		var p = new PageRig("<button id=b>b</button><input id=cb type=checkbox><input id=t maxlength=3><style>#b:disabled, #cb:checked { background-color: red }</style>");
+		var d = p.Docs;
+		d.SetDisabled(p["b"], true);
+		d.SetChecked(p["cb"], true);
+		d.SetAttr(p["t"], "maxlength", "5");
+		d.SetText(p["t"], "abc");
+		d.SetMasked(p["t"], true);
+		d.WithFocusTarget(p["t"], c => c.Insert(new UiFocusPassthrough()));
+		p.Update(2);
+		Assert.Equal((Red, Red), (p.Back("b"), p.Back("cb")));
+		Assert.True(p.Has<InteractionDisabled>(p.E("b")) && p.Has<Checked>(p.E("cb")));
+		var glyph = d.FocusTargetOf(p["t"]);
+		Assert.Equal(5, p.Get<TextLimit>(glyph)!.Value.MaxChars);
+		Assert.Equal("abc", p.Get<MaskedText>(glyph)!.Value.Value);
+		Assert.True(p.Has<UiFocusPassthrough>(glyph));
+		d.SetMasked(p["t"], false);
+		p.Update(2);
+		Assert.False(p.Has<MaskedText>(glyph));
+		Assert.Equal("abc", p.World.Get<Text>(glyph).Value);
+	}
+
+	[Fact]
+	public void Controls_are_tab_stops_in_document_order()
+	{
+		var p = new PageRig("<div id=d>x</div><button id=a>a</button><input id=t><button id=off disabled>o</button><button id=z>z</button>");
+		p.Update(2);
+		var kb = p.App.GetResource<KeyboardInput>();
+		var focus = p.App.GetResource<InputFocus>();
+		var seen = new List<ulong>();
+		for (var i = 0; i < 4; i++)
+		{
+			kb.SetSnapshot([TinyEcs.Bevy.Input.KeyCode.Tab]); kb.Update(0f); p.Update();
+			kb.SetSnapshot([]); kb.Update(0f); p.Update();
+			seen.Add(focus.Entity);
+		}
+		Assert.Equal(new[] { p.E("a"), p.Docs.FocusTargetOf(p["t"]), p.E("z"), p.E("a") }, seen);
 	}
 
 	[Fact]

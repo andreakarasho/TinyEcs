@@ -67,7 +67,7 @@ public sealed partial class MarkupDocuments
 				foreach (var e in p.Order)
 					e.Apply = true;
 			}
-			if (p.Dirty && commands.Exists(p.Root))
+			if (p.Dirty && p.Root != 0 && commands.Exists(p.Root))
 				Sync(p, commands, fields, measurer, now);
 		}
 		foreach (var e in _overlays)
