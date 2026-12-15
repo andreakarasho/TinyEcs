@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Markup;
+using TinyEcs.Bevy.UI.Widgets;
 using Xunit;
 using UiNode = TinyEcs.Bevy.UI.Node;
 
@@ -175,6 +176,26 @@ public class UiMarkupBoxesTests
 		Frozen("scroll/after", At(p, ids));
 		var data = layout.GetScrollContainerData(UiClayId.Of(p.E("list")).Id);
 		Frozen("scroll/content", [data.ContentDimensions.Height, data.ContentDimensions.Height - data.ScrollContainerDimensions.Height]);
+	}
+
+	[Fact]
+	public void A_new_selected_item_scrolls_into_view_by_its_own_box()
+	{
+		var p = Page(ListCss, List);
+		p.World.Entity(p.E("list")).Set(new ListBox());
+		// A dead row leaves its index, and its box in the last layout, to the new one.
+		p.Docs.Remove(p["r19"]);
+		p.Update(3);
+		var old = p.E("r10");
+		var row = p.World.Entity().Set(UiNode.Default with { Width = Val.Px(100), Height = Val.Px(20) }).Set(new ListItem());
+		p.World.Entity(p.E("list")).AddChild(row);
+		row.Set(new Selected());
+		p.Update(4);
+		// Nineteen rows before it in a view four rows high.
+		Assert.Equal(320, p.World.Get<ScrollPosition>(p.E("list")).OffsetY);
+		p.World.Entity(old).Set(new Focused());
+		p.Update(4);
+		Assert.Equal(200, p.World.Get<ScrollPosition>(p.E("list")).OffsetY);
 	}
 
 	[Fact]

@@ -117,13 +117,34 @@ public sealed class ListBoxPlugin : IPlugin
 				q.Select(commands, list, t.Event.Value, q.Items);
 		});
 
-		app.AddObserver<OnAdd<Selected>, Res<UiClayContext>, Query<Data<ListItem>>, Query<Data<Node>>,
-			Query<Data<ScrollPosition>>, Query<Data<TinyEcs.Parent>>>(
-			(t, clay, items, nodes, scrolls, parents) =>
-			{
-				if (items.Contains(t.EntityId))
-					ScrollIntoView(clay.Value, t.EntityId, nodes, scrolls, parents);
-			});
+		app.AddObserver<OnAdd<Selected>, Commands, Query<Data<ListItem>>>((t, commands, items) =>
+		{
+			if (items.Contains(t.EntityId))
+				commands.Entity(t.EntityId).Insert(new RevealAfterLayout());
+		});
+		app.AddObserver<OnAdd<Focused>, Commands>((t, commands) => commands.Entity(t.EntityId).Insert(new RevealAfterLayout()));
+		var revealFn = RevealLaidOut;
+		app.AddSystem(revealFn).InStage(UiPlugin.UiPostLayoutStage).Build();
+	}
+
+	/// <summary>On an element to scroll into view at the next layout: boxes are keyed by entity index, so before its
+	/// first one a new element would answer with the box of the dead element it replaced.</summary>
+	private struct RevealAfterLayout;
+
+	private static void RevealLaidOut(
+		Commands commands,
+		Res<UiClayContext> clay,
+		Query<Data<RevealAfterLayout>> pending,
+		Query<Data<Node>> nodes,
+		Query<Data<ScrollPosition>> scrolls,
+		Query<Data<TinyEcs.Parent>> parents)
+	{
+		foreach (var (ent, _) in pending)
+		{
+			if (!clay.Value.TryGetElementBoundingBox(ent.Ref, out _)) continue;
+			ScrollIntoView(clay.Value, ent.Ref, nodes, scrolls, parents);
+			commands.Entity(ent.Ref).Remove<RevealAfterLayout>();
+		}
 	}
 
 	private static void Emit(Commands commands, ulong list, ulong item)
@@ -155,6 +176,8 @@ public sealed class ListBoxPlugin : IPlugin
 			float top = item.Y, bottom = item.Y + item.Height;
 			float viewTop = view.Y, viewBottom = view.Y + view.Height;
 			float offset = sp.Ref.OffsetY;
+			// A box already covering the view stays, as a tall code field does.
+			if (top < viewTop && bottom > viewBottom) return;
 			if (top < viewTop) offset -= viewTop - top;
 			else if (bottom > viewBottom) offset += MathF.Min(bottom - viewBottom, top - viewTop);
 			offset = MathF.Max(0f, offset);
