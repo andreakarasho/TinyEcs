@@ -33,8 +33,8 @@ public sealed class PopoverPlugin : IPlugin
 	{
 		app.AddSystem((Res<UiSurface> surface, Res<UiScale> scale,
 				Query<Data<Popover, Node>> popovers,
-				Query<Data<ComputedNode>> computed,
-				Query<Data<TinyEcs.Parent>> parents) => Place(surface, scale, popovers, computed, parents))
+				Res<UiClayContext> layout,
+				Query<Data<TinyEcs.Parent>> parents) => Place(surface, scale, popovers, layout.Value, parents))
 			.InStage(UiPlugin.UiPreLayoutStage).SingleThreaded().Build();
 	}
 
@@ -42,34 +42,26 @@ public sealed class PopoverPlugin : IPlugin
 		Res<UiSurface> surface,
 		Res<UiScale> scaleRes,
 		Query<Data<Popover, Node>> popovers,
-		Query<Data<ComputedNode>> computed,
+		UiClayContext layout,
 		Query<Data<TinyEcs.Parent>> parents)
 	{
 		var scale = scaleRes.Value.Value > 0 ? scaleRes.Value.Value : 1f;
 		var bounds = surface.Value.LogicalSize;
 		foreach (var (ent, pop, node) in popovers)
 		{
-			if (!computed.TryGet(pop.Ref.Anchor, out var anchorRow)) continue;
-			var (_, anchorBox) = anchorRow;
-			var aPos = anchorBox.Ref.Position / scale;
-			var aSize = anchorBox.Ref.Size / scale;
-
-			Vector2 size;
-			if (computed.TryGet(ent.Ref, out var ownRow))
-			{
-				var (_, own) = ownRow;
-				size = own.Ref.Size / scale;
-			}
-			else
-				size = new Vector2(Px(node.Ref.Width), Px(node.Ref.Height));
+			// The engine's boxes: an anchor that paints nothing has no ComputedNode.
+			if (!layout.TryGetElementBoundingBox(pop.Ref.Anchor, out var anchorBox)) continue;
+			var aPos = new Vector2(anchorBox.X, anchorBox.Y) / scale;
+			var aSize = new Vector2(anchorBox.Width, anchorBox.Height) / scale;
+			var size = layout.TryGetElementBoundingBox(ent.Ref, out var own)
+				? new Vector2(own.Width, own.Height) / scale : new Vector2(Px(node.Ref.Width), Px(node.Ref.Height));
 
 			var min = Vector2.Zero;
 			var max = bounds;
-			if (pop.Ref.Within != 0 && computed.TryGet(pop.Ref.Within, out var withinRow))
+			if (pop.Ref.Within != 0 && layout.TryGetElementBoundingBox(pop.Ref.Within, out var wb))
 			{
-				var (_, wb) = withinRow;
-				min = wb.Ref.Position / scale;
-				max = min + wb.Ref.Size / scale;
+				min = new Vector2(wb.X, wb.Y) / scale;
+				max = min + new Vector2(wb.Width, wb.Height) / scale;
 			}
 			var p = Compute(pop.Ref, aPos, aSize, size, min, max);
 
@@ -77,11 +69,8 @@ public sealed class PopoverPlugin : IPlugin
 			if (parents.TryGet(ent.Ref, out var parentRow))
 			{
 				var (_, parent) = parentRow;
-				if (computed.TryGet(parent.Ref.Id, out var parentBox))
-				{
-					var (_, pb) = parentBox;
-					p -= pb.Ref.Position / scale;
-				}
+				if (layout.TryGetElementBoundingBox(parent.Ref.Id, out var pb))
+					p -= new Vector2(pb.X, pb.Y) / scale;
 			}
 
 			var left = Val.Px(MathF.Round(p.X));

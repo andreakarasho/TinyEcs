@@ -126,6 +126,13 @@ public sealed class UiClayContext
 	public ScrollContainerData GetScrollContainerData(uint clayId)
 		=> Engine.ScrollContainerData(new ElementId { Id = clayId });
 
+	/// The scroll state of a scroll box, by entity id: false when it isn't one, or wasn't laid out last frame.
+	public bool TryGetScrollData(ulong entityId, out ScrollContainerData data)
+	{
+		data = Engine.ScrollContainerData(UiClayId.Of(entityId));
+		return data.Found;
+	}
+
 	/// Last-frame layout bounding box for an entity, by entity id. Returns false
 	/// when the entity emitted no element last frame. Works for layout-only nodes
 	/// (e.g. an empty scroll/clip container) that paint nothing and therefore have
