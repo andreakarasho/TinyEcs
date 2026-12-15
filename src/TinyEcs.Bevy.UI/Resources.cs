@@ -43,7 +43,7 @@ public sealed class UiRenderCommands
 
 public sealed class UiClayContext
 {
-	internal ClayContext Context = null!;
+	internal TaffyLayout Engine = null!;
 	// Reusable buffer for the most recent frame's render commands. LayoutSystem
 	// copies Clay's span into this and bumps Count; consumers read via the
 	// LastCommands span getter. No per-frame allocation.
@@ -124,7 +124,7 @@ public sealed class UiClayContext
 	internal readonly HashSet<ulong> DirtyEntities = new();
 
 	public ScrollContainerData GetScrollContainerData(uint clayId)
-		=> Context.GetScrollContainerData(new ElementId { Id = clayId });
+		=> Engine.ScrollContainerData(new ElementId { Id = clayId });
 
 	/// Last-frame layout bounding box for an entity, by entity id. Returns false
 	/// when the entity emitted no element last frame. Works for layout-only nodes
@@ -132,7 +132,7 @@ public sealed class UiClayContext
 	/// no render command / ComputedNode — the host can still hit-test them.
 	public bool TryGetElementBoundingBox(ulong entityId, out BoundingBox box)
 	{
-		var data = Context.GetElementData(UiClayId.Of(entityId));
+		var data = Engine.ElementData(UiClayId.Of(entityId));
 		box = data.BoundingBox;
 		return data.Found;
 	}
@@ -142,7 +142,7 @@ public sealed class UiClayContext
 	public void SetScrollPosition(ulong entityId, Vector2 offset)
 	{
 		var clayId = UiClayId.Of(entityId);
-		Context.SetScrollPosition(clayId, offset);
+		Engine.SetScrollPosition(clayId, offset);
 		// Retained Clay state, not a component: the relayout gate cannot see it,
 		// and without a relayout the offset never reaches the tree (nor the
 		// ScrollPosition writeback).

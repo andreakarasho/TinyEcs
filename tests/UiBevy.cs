@@ -876,45 +876,6 @@ public class UiBevyTests
 	}
 
 	[Fact]
-	public void Clay_PointerOverIds_topmost_first_after_layout()
-	{
-		var app = MakeApp();
-		app.AddSystem((Commands c) =>
-		{
-			// Parent + flex child in the same layout tree (no absolute positioning,
-			// which would split into separate floating roots and short-circuit DFS
-			// via Capture mode).
-			var parent = c.Spawn()
-				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(200) })
-				.Insert(new BackgroundColor(ClayColor.White));
-
-			var child = c.Spawn()
-				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(60), Height = Val.Px(60) })
-				.Insert(new BackgroundColor(ClayColor.Red));
-
-			c.AddChild(parent, child);
-		})
-		.InStage(BevyStage.Startup).SingleThreaded().Build();
-
-		app.RunStartup();
-		app.Update();
-		// Child sits at top-left of parent in flex layout; (30,30) lands inside it.
-		app.GetResource<UiPointer>().Position = new Vector2(30, 30);
-		app.Update();
-
-		var ctx = global::Clay.Clay.Context!;
-		var ids = ctx.PointerOverIds.AsReadOnlySpan();
-		Assert.True(ids.Length >= 2, $"expected >=2 ids (parent + child overlap), got {ids.Length}");
-
-		// First entry = topmost (child); a later entry = ancestor (parent or
-		// Clay's implicit root). Bbox area is a stand-in for depth here.
-		var first = ctx.GetElementData(ids[0]).BoundingBox;
-		var last = ctx.GetElementData(ids[ids.Length - 1]).BoundingBox;
-		Assert.True(first.Width * first.Height <= last.Width * last.Height,
-			$"first {first.Width}x{first.Height} should not be larger than last {last.Width}x{last.Height}");
-	}
-
-	[Fact]
 	public void UiScale_doubles_computed_size_for_px_values()
 	{
 		var app = MakeApp();

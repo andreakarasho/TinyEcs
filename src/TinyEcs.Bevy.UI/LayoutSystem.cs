@@ -1,5 +1,6 @@
 using System.Numerics;
 using Clay;
+using Tf = TaffySharp;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -186,6 +187,7 @@ public sealed class LayoutCache
 		public ulong Entity;
 		public bool Scroll;
 		public ElementDeclaration Decl;
+		public Tf.Style Style;
 		public string? Text;
 		public TextConfig TextConfig;
 	}
@@ -205,6 +207,19 @@ public sealed class LayoutCache
 	internal readonly HashSet<ulong> DirtyRoots = new();
 	internal readonly List<ulong> Prune = new();
 	internal uint Pass;
+
+	// Entity -> the style its last walk built, reused while its Node, its parent's axis and
+	// sizing, and the scale are unchanged: a re-walked root hands the engine the same instances.
+	internal readonly Dictionary<ulong, StyleEntry> Styles = new();
+
+	internal struct StyleEntry
+	{
+		public Node Node;
+		public FlexDirection ParentDir;
+		public ValType ParentW, ParentH;
+		public float Scale;
+		public TaffySharp.Style Style;
+	}
 }
 
 internal static class LayoutSystem
@@ -286,10 +301,9 @@ internal static class LayoutSystem
 		if (profiler.Enabled)
 			profiler.LayoutDirtyMask = dirtyMask;
 
-		Clay.Clay.SetContext(c.Context);
-		Clay.Clay.SetLayoutDimensions(new Dimensions(surface.Value.LogicalSize.X * s, surface.Value.LogicalSize.Y * s));
-
-		Clay.Clay.UpdateScrollContainers(c.EnableDragScrolling, c.ScrollDelta, time.Value.Frame);
+		var engine = c.Engine;
+		engine.LayoutDimensions = new Dimensions(surface.Value.LogicalSize.X * s, surface.Value.LogicalSize.Y * s);
+		engine.UpdateScrollContainers(c.ScrollDelta);
 
 		foreach (var (eid, sp) in scrollPositions)
 		{
@@ -297,10 +311,10 @@ internal static class LayoutSystem
 			if (c.LastSyncedScroll.TryGetValue(eid.Ref, out var last) && last == current)
 				continue;
 			var clayId = UiClayId.Of(eid.Ref);
-			Clay.Clay.Context!.SetScrollPosition(clayId, current);
+			engine.SetScrollPosition(clayId, current);
 		}
 
-		Clay.Clay.BeginLayout(time.Value.Frame);
+		engine.BeginLayout();
 
 		c.ClayToEntity.Clear();
 		c.ScrollClayToEntity.Clear();
@@ -338,12 +352,21 @@ internal static class LayoutSystem
 				Forget(cache, rec, rootId);
 			rec.Ops.Clear();
 			rec.Seen = pass;
-			EmitNode(rootId, parentId: 0, in node.Ref, c, q, s, inheritedZ: 0, rec.Ops, profiler);
+			EmitNode(rootId, in node.Ref, in s_viewport, c, q, s, inheritedZ: 0, rec.Ops, cache, profiler);
 			foreach (var op in rec.Ops)
 				if (op.Kind == LayoutCache.OpKind.Open)
 					cache.RootOf[op.Entity] = rootId;
 		}
 		cache.DirtyRoots.Clear();
+		if (cache.Styles.Count > cache.RootOf.Count)
+		{
+			cache.Prune.Clear();
+			foreach (var key in cache.Styles.Keys)
+				if (!cache.RootOf.ContainsKey(key))
+					cache.Prune.Add(key);
+			foreach (var dead in cache.Prune)
+				cache.Styles.Remove(dead);
+		}
 
 		cache.Prune.Clear();
 		foreach (var (rootId, rec) in cache.Roots)
@@ -357,7 +380,7 @@ internal static class LayoutSystem
 
 		var solveStart = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
-		var cmds = Clay.Clay.EndLayout();
+		var cmds = engine.EndLayout();
 
 		if (profiler.Enabled)
 		{
@@ -444,15 +467,14 @@ internal static class LayoutSystem
 
 	private static void Replay(List<LayoutCache.Op> ops, UiClayContext c)
 	{
-		var ctx = Clay.Clay.Context!;
+		var ctx = c.Engine;
 		LayoutCache.Op open = default;
 		foreach (var op in ops)
 		{
 			switch (op.Kind)
 			{
 				case LayoutCache.OpKind.Open:
-					ctx.OpenElement();
-					ctx.ConfigureOpenElement(op.Decl);
+					ctx.OpenElement(op.Decl, op.Style);
 					c.ClayToEntity[op.Decl.Id.Id] = op.Entity;
 					if (op.Scroll)
 						c.ScrollClayToEntity[op.Decl.Id.Id] = op.Entity;
@@ -470,7 +492,7 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, ulong parentId, in Node node, UiClayContext c, UiLayoutQueries q, float scale, int inheritedZ, List<LayoutCache.Op> rec, SystemProfiler profiler)
+	private static void EmitNode(ulong entityId, in Node node, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, int inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		if (node.Display == Display.None)
 		{
@@ -492,21 +514,20 @@ internal static class LayoutSystem
 		var tBuild = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 		int resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
-		var decl = BuildDecl(entityId, parentId, in node, q, scale, resolvedZ);
+		var decl = BuildDecl(entityId, in node, q, scale, resolvedZ);
+		var style = CachedStyle(cache, entityId, in node, in parent, scale);
 		if (profiler.Enabled)
 			profiler.LayoutBuildTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tBuild;
 
-		var ctx = Clay.Clay.Context!;
-		ctx.OpenElement();
-
+		var ctx = c.Engine;
 		var tConfig = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-		ctx.ConfigureOpenElement(decl);
+		ctx.OpenElement(decl, style);
 		if (profiler.Enabled)
 			profiler.LayoutConfigTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tConfig;
 		c.ClayToEntity[decl.Id.Id] = entityId;
 		if (node.Overflow == Overflow.Scroll)
 			c.ScrollClayToEntity[decl.Id.Id] = entityId;
-		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Open, Entity = entityId, Scroll = node.Overflow == Overflow.Scroll, Decl = decl });
+		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Open, Entity = entityId, Scroll = node.Overflow == Overflow.Scroll, Decl = decl, Style = style });
 
 		if (q.Texts.TryGet(entityId, out var textData))
 		{
@@ -547,7 +568,7 @@ internal static class LayoutSystem
 				if (!q.Nodes.TryGet(childId, out var childNodeData))
 					continue;
 				var (_, childNodePtr) = childNodeData;
-				EmitNode(childId, entityId, in childNodePtr.Ref, c, q, scale, resolvedZ, rec, profiler);
+				EmitNode(childId, in childNodePtr.Ref, in node, c, q, scale, resolvedZ, rec, cache, profiler);
 			}
 		}
 
@@ -571,32 +592,159 @@ internal static class LayoutSystem
 		return inheritedZ;
 	}
 
-	private static ElementDeclaration BuildDecl(ulong entityId, ulong parentId, in Node node, UiLayoutQueries q, float scale, int resolvedZ)
+	private static TaffySharp.Style CachedStyle(LayoutCache cache, ulong entityId, in Node node, in Node parent, float scale)
+	{
+		ref var e = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(cache.Styles, entityId, out var exists);
+		if (exists && e.Scale == scale && e.ParentDir == parent.FlexDirection && e.ParentW == parent.Width.Type
+			&& e.ParentH == parent.Height.Type && SameNode(in e.Node, in node))
+			return e.Style;
+		e = new LayoutCache.StyleEntry
+		{
+			Node = node,
+			ParentDir = parent.FlexDirection,
+			ParentW = parent.Width.Type,
+			ParentH = parent.Height.Type,
+			Scale = scale,
+			Style = NodeStyle(in node, in parent, scale),
+		};
+		return e.Style;
+	}
+
+	private static bool SameNode(in Node a, in Node b)
+		=> a.Display == b.Display && a.PositionType == b.PositionType && a.Overflow == b.Overflow
+			&& a.FlexDirection == b.FlexDirection && a.JustifyContent == b.JustifyContent && a.AlignItems == b.AlignItems
+			&& a.Width == b.Width && a.Height == b.Height && a.MinWidth == b.MinWidth && a.MinHeight == b.MinHeight
+			&& a.MaxWidth == b.MaxWidth && a.MaxHeight == b.MaxHeight
+			&& a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom
+			&& SameRect(a.Padding, b.Padding) && a.Gap == b.Gap;
+
+	private static bool SameRect(in UiRect a, in UiRect b)
+		=> a.Left == b.Left && a.Right == b.Right && a.Top == b.Top && a.Bottom == b.Bottom;
+
+	// A root's parent: the viewport, a row sized by the surface (its children don't fill it).
+	private static readonly Node s_viewport = Node.Default;
+
+	/// The element's box as a Taffy style, scaled to layout pixels. The rules are the ones the UI
+	/// was built on (Clay's): a Px size is exact, a Grow along its parent's row or column takes an
+	/// equal share of what is left (flex-grow from its min), across it fills the parent (stretch),
+	/// min/max are Px only and apply to Auto and Grow sizes, nothing shrinks, padding and gap are
+	/// whole pixels, and the border paints over the box instead of taking room in it. A percent
+	/// is TaffyLayout's (of what the gaps and the fixed siblings leave, along the parent's axis).
+	internal static Tf.Style NodeStyle(in Node node, in Node parent, float scale)
+	{
+		var abs = node.PositionType == PositionType.Absolute;
+		var parentRow = parent.FlexDirection == FlexDirection.Row;
+		var s = new Tf.Style
+		{
+			Display = Tf.Display.Flex,
+			Position = abs ? Tf.Position.Absolute : Tf.Position.Relative,
+			FlexDirection = node.FlexDirection == FlexDirection.Column ? Tf.FlexDirection.Column : Tf.FlexDirection.Row,
+			JustifyContent = node.JustifyContent switch
+			{
+				JustifyContent.Center => Tf.AlignContent.Center,
+				JustifyContent.End => Tf.AlignContent.FlexEnd,
+				_ => Tf.AlignContent.FlexStart,
+			},
+			AlignItems = node.AlignItems switch
+			{
+				AlignItems.Center => Tf.AlignItems.Center,
+				AlignItems.End => Tf.AlignItems.FlexEnd,
+				_ => Tf.AlignItems.FlexStart,
+			},
+			Padding = new(Whole(node.Padding.Left, scale), Whole(node.Padding.Right, scale), Whole(node.Padding.Top, scale), Whole(node.Padding.Bottom, scale)),
+			Gap = node.Gap.Type == ValType.Px
+				? new(Whole(node.Gap, scale), Whole(node.Gap, scale))
+				: new(Tf.LengthPercentage.Zero, Tf.LengthPercentage.Zero),
+			FlexShrink = 0,
+		};
+		if (abs)
+		{
+			// Left wins over Right, Top over Bottom; neither: the parent's top-left edge.
+			var zero = Tf.LengthPercentageAuto.Length(0);
+			var auto = Tf.LengthPercentageAuto.Auto;
+			var left = node.Left.Type == ValType.Px;
+			var top = node.Top.Type == ValType.Px;
+			var right = !left && node.Right.Type == ValType.Px;
+			var bottom = !top && node.Bottom.Type == ValType.Px;
+			s.Inset = new(
+				left ? Tf.LengthPercentageAuto.Length(node.Left.Value * scale) : right ? auto : zero,
+				right ? Tf.LengthPercentageAuto.Length(node.Right.Value * scale) : auto,
+				top ? Tf.LengthPercentageAuto.Length(node.Top.Value * scale) : bottom ? auto : zero,
+				bottom ? Tf.LengthPercentageAuto.Length(node.Bottom.Value * scale) : auto);
+		}
+
+		Axis(s, true, node.Width, node.MinWidth, node.MaxWidth, parent.Width, abs, parentRow, scale);
+		Axis(s, false, node.Height, node.MinHeight, node.MaxHeight, parent.Height, abs, parentRow, scale);
+		return s;
+
+		static void Axis(Tf.Style s, bool x, in Val val, in Val min, in Val max, in Val parentSize, bool abs, bool parentRow, float scale)
+		{
+			var minD = min.Type == ValType.Px ? Tf.LengthPercentageAuto.Length(min.Value * scale) : Tf.LengthPercentageAuto.Length(0);
+			// A max of 0 or less is none.
+			var maxD = max.Type == ValType.Px && max.Value > 0 ? Tf.LengthPercentageAuto.Length(max.Value * scale) : Tf.LengthPercentageAuto.Auto;
+			Tf.Dimension size;
+			switch (val.Type)
+			{
+				case ValType.Px:
+					// Exactly its size.
+					size = Tf.Dimension.Length(val.Value * scale);
+					minD = maxD = Tf.LengthPercentageAuto.Length(val.Value * scale);
+					break;
+				case ValType.Percent:
+					size = Tf.Dimension.Percent(val.Value * 0.01f);
+					minD = Tf.LengthPercentageAuto.Length(0);
+					maxD = Tf.LengthPercentageAuto.Auto;
+					break;
+				case ValType.Grow when abs:
+					size = Tf.Dimension.Auto;
+					break;
+				case ValType.Grow when parentRow == x:
+					s.FlexBasis = minD;
+					s.FlexGrow = 1;
+					size = Tf.Dimension.Auto;
+					break;
+				case ValType.Grow:
+					// A capped stretch sits at the start: 100% (capped) of a parent that has a size.
+					if (!maxD.IsAuto() && parentSize.Type != ValType.Auto)
+					{
+						size = Tf.Dimension.Percent(1);
+					}
+					else
+					{
+						s.AlignSelf = Tf.AlignItems.Stretch;
+						size = Tf.Dimension.Auto;
+					}
+					break;
+				default:
+					size = Tf.Dimension.Auto;
+					break;
+			}
+			if (x)
+			{
+				s.Size = new(size, s.Size.Height);
+				s.MinSize = new(minD, s.MinSize.Height);
+				s.MaxSize = new(maxD, s.MaxSize.Height);
+			}
+			else
+			{
+				s.Size = new(s.Size.Width, size);
+				s.MinSize = new(s.MinSize.Width, minD);
+				s.MaxSize = new(s.MaxSize.Width, maxD);
+			}
+		}
+	}
+
+	// Whole layout pixels, as the UI has always had padding and gaps.
+	private static Tf.LengthPercentage Whole(in Val v, float scale)
+		=> Tf.LengthPercentage.Length(MathF.Floor(MathF.Max(0, v.Value * scale)));
+
+	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, float scale, int resolvedZ)
 	{
 		var decl = new ElementDeclaration
 		{
 			Id = UiClayId.Of(entityId),
-			Layout = new LayoutConfig
-			{
-				Sizing = new Sizing(
-					ClayMap.ToSizing(node.Width,  node.MinWidth,  node.MaxWidth, scale),
-					ClayMap.ToSizing(node.Height, node.MinHeight, node.MaxHeight, scale)),
-				Padding = ClayMap.ToPadding(node.Padding, scale),
-				ChildGap = node.Gap.Type == ValType.Px ? (ushort)MathF.Max(0, node.Gap.Value * scale) : (ushort)0,
-				// Clay's ChildAlignment is direction-agnostic (X, Y). Flexbox semantics
-				// flip the axes by FlexDirection: row → main=X/cross=Y, column →
-				// main=Y/cross=X. Map JustifyContent to the main axis and AlignItems
-				// to the cross axis accordingly.
-				ChildAlignment = node.FlexDirection == FlexDirection.Column
-					? new ChildAlignment(
-						ClayMap.MapAlignItemsX(node.AlignItems),
-						ClayMap.MapJustifyY(node.JustifyContent))
-					: new ChildAlignment(
-						ClayMap.MapJustify(node.JustifyContent),
-						ClayMap.MapAlign(node.AlignItems)),
-				Direction = ClayMap.MapDirection(node.FlexDirection),
-				ClipContent = node.Overflow == Overflow.Clip || node.Overflow == Overflow.Scroll,
-			},
+			// The box is the style's (NodeStyle); the declaration only paints.
+			Layout = new LayoutConfig { ClipContent = node.Overflow == Overflow.Clip || node.Overflow == Overflow.Scroll },
 		};
 
 		if (node.Overflow == Overflow.Scroll)
@@ -657,41 +805,12 @@ internal static class LayoutSystem
 
 		if (node.PositionType == PositionType.Absolute)
 		{
-			// Clay's Floating only honours `Offset` (relative to parent top-left),
-			// so anchor to the opposite edge by translating Right/Bottom into a
-			// left/top offset using the parent's size. Left wins over Right when
-			// both are set; same for Top vs Bottom.
-			bool useRight  = node.Right.Type  == ValType.Px && node.Left.Type != ValType.Px;
-			bool useBottom = node.Bottom.Type == ValType.Px && node.Top.Type  != ValType.Px;
-
-			// Parent's ComputedNode.Size is already in scaled (Clay-output) pixels,
-			// so we compare child dimensions in the same space.
-			float parentW = 0f, parentH = 0f;
-			if ((useRight || useBottom) && parentId != 0 && q.Computed.TryGet(parentId, out var pcData))
-			{
-				var (_, pc) = pcData;
-				parentW = pc.Ref.Size.X;
-				parentH = pc.Ref.Size.Y;
-			}
-
-			float childW = node.Width.Type  == ValType.Px ? node.Width.Value  * scale : 0f;
-			float childH = node.Height.Type == ValType.Px ? node.Height.Value * scale : 0f;
-
-			float ox = useRight
-				? MathF.Max(0f, parentW - childW - node.Right.Value * scale)
-				: (node.Left.Type == ValType.Px ? node.Left.Value * scale : 0f);
-			float oy = useBottom
-				? MathF.Max(0f, parentH - childH - node.Bottom.Value * scale)
-				: (node.Top.Type  == ValType.Px ? node.Top.Value  * scale : 0f);
-
-			// Z layering on absolute elements maps directly to Clay's Floating.ZIndex
-			// (signed 16-bit). resolvedZ is the element's own z, or its ancestor's
-			// when it carries none — so children ride their window's root layer.
-			// Non-absolute elements ignore z since Clay only z-sorts floats.
+			// Placed by the style's insets; the declaration carries its paint layer and clip.
+			// resolvedZ is the element's own z, or its ancestor's when it carries none, so
+			// children ride their window's root layer. Non-absolute elements ignore z.
 			decl.Floating = new FloatingConfig
 			{
 				AttachTo = FloatingAttachTo.Parent,
-				Offset = new Vector2(ox, oy),
 				ZIndex = (short)Math.Clamp(resolvedZ, short.MinValue, short.MaxValue),
 				ClipTo = q.ClipToParents.Contains(entityId) ? FloatingClipTo.AttachedParent : FloatingClipTo.None,
 			};

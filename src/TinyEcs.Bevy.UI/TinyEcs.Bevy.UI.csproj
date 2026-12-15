@@ -17,5 +17,6 @@
     <ProjectReference Include="..\TinyEcs.Bevy.Input\TinyEcs.Bevy.Input.csproj" />
     <ProjectReference Include="..\..\external\Clay.NET\src\Clay\Clay.csproj" />
     <ProjectReference Include="..\..\external\StbTextEdit\StbTextEdit.csproj" />
+    <ProjectReference Include="..\..\external\TaffySharp\src\TaffySharp\TaffySharp.csproj" />
   </ItemGroup>
 </Project>

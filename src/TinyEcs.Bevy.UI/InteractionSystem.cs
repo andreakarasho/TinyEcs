@@ -12,8 +12,7 @@ internal static class InteractionSystem
 	{
 		ref readonly var p = ref pointer.Value;
 		ref var c = ref ctx.Value;
-		global::Clay.Clay.SetContext(c.Context);
-		global::Clay.Clay.SetPointerState(p.Position, p.Down);
+		c.Engine.SetPointerState(p.Position);
 
 		// Reset interactions; PostLayout re-applies Hovered/Pressed for the topmost entity.
 		// Compare first: an unconditional store dirties the whole Interaction

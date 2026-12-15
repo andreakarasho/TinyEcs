@@ -7,6 +7,7 @@ public sealed class UiPlugin : IPlugin
 {
 	public ITextMeasurer? TextMeasurer;
 	public Vector2 LogicalSize = new(1280, 720);
+	/// Unused: the layout engine grows as the tree does.
 	public int MaxElements = 8192;
 
 	public static readonly Stage UiPreLayoutStage  = Stage.Custom("UiPreLayout");
@@ -23,8 +24,7 @@ public sealed class UiPlugin : IPlugin
 	{
 		var measurer = TextMeasurer ?? new SimpleTextMeasurer();
 
-		Clay.Clay.Initialize(new Dimensions(LogicalSize.X, LogicalSize.Y), measurer, MaxElements);
-		var clayCtx = Clay.Clay.Context!;
+		var engine = new TaffyLayout(new Dimensions(LogicalSize.X, LogicalSize.Y), measurer);
 
 		app.AddPlugin(new TimePlugin());
 
@@ -33,7 +33,7 @@ public sealed class UiPlugin : IPlugin
 		app.AddResource(new UiSurface { LogicalSize = LogicalSize, PhysicalSize = LogicalSize });
 		app.AddResource(new UiPointer());
 		app.AddResource(new UiRenderCommands());
-		app.AddResource(new UiClayContext { Context = clayCtx });
+		app.AddResource(new UiClayContext { Engine = engine });
 		app.AddResource(new UiTextureRegistry());
 		app.AddResource(new UiFontRegistry());
 		app.AddResource(new UiGestureGate());

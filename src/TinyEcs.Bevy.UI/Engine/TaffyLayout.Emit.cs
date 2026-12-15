@@ -1,0 +1,207 @@
+using Clay;
+
+namespace TinyEcs.Bevy.UI;
+
+// Element boxes -> render commands, in the order the renderer has always had them: the viewport's
+// tree, then each absolute element's (a z root of its own) by z, stable.
+public sealed partial class TaffyLayout
+{
+	private readonly List<(int Elem, short Z)> _roots = new();
+
+	private static bool Clips(Elem e) => e.Decl.Scroll != null || (e.Decl.Layout?.ClipContent ?? false);
+
+	/// The clip an absolute element with <c>FloatingClipTo.AttachedParent</c> paints under: its
+	/// nearest clipping ancestor's box, cut by that one's own clipping ancestors.
+	private bool TryClipChain(int i, out BoundingBox bounds)
+	{
+		bounds = default;
+		var found = false;
+		for (var p = Elems[i].Parent; p >= 0; p = Elems[p].Parent)
+		{
+			if (!Clips(Elems[p]))
+				continue;
+			var box = Elems[p].BBox;
+			if (!found)
+			{
+				bounds = box;
+				found = true;
+				continue;
+			}
+			float x = MathF.Max(bounds.X, box.X), y = MathF.Max(bounds.Y, box.Y);
+			float r = MathF.Min(bounds.Right, box.Right), b = MathF.Min(bounds.Bottom, box.Bottom);
+			bounds = new BoundingBox(x, y, MathF.Max(0, r - x), MathF.Max(0, b - y));
+		}
+		return found;
+	}
+
+	private void Emit()
+	{
+		_roots.Clear();
+		for (var i = 0; i < Elems.Count; i++)
+			if (i == 0 || Elems[i].Absolute)
+				_roots.Add((i, i == 0 ? (short)0 : Elems[i].Decl.Floating?.ZIndex ?? 0));
+		// Insertion sort: stable, and the roots come nearly sorted.
+		for (var i = 1; i < _roots.Count; i++)
+		{
+			var key = _roots[i];
+			var j = i - 1;
+			while (j >= 0 && _roots[j].Z > key.Z)
+			{
+				_roots[j + 1] = _roots[j];
+				j--;
+			}
+			_roots[j + 1] = key;
+		}
+
+		foreach (var (r, z) in _roots)
+		{
+			var e = Elems[r];
+			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip))
+			{
+				EmitElem(r, z, default, false);
+				continue;
+			}
+			// A clipped absolute element: one scissor around the whole subtree, also its culling bounds.
+			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorStart, Id = e.Id, ZIndex = z });
+			EmitElem(r, z, clip, true);
+			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
+		}
+	}
+
+	private static bool Outside(in BoundingBox b, in BoundingBox clip)
+		=> b.Right < clip.X || b.Bottom < clip.Y || b.X > clip.Right || b.Y > clip.Bottom;
+
+	private void EmitElem(int i, short z, BoundingBox clip, bool hasClip)
+	{
+		var e = Elems[i];
+		var box = e.BBox;
+		if (box.Right < 0 || box.Bottom < 0 || box.X > _dimensions.Width || box.Y > _dimensions.Height)
+			return;
+		if (hasClip && Outside(box, clip))
+			return;
+
+		ref readonly var d = ref e.Decl;
+		var bg = d.BackgroundColor ?? default;
+		var radius = d.CornerRadius ?? default;
+
+		if (d.Shadow is { } sh)
+		{
+			// Grown by the offset, spread and blur, plus 1px so the innermost layer tucks under rounded corners.
+			var expand = sh.SpreadRadius + sh.BlurRadius + 1;
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = new BoundingBox(box.X + sh.OffsetX - expand, box.Y + sh.OffsetY - expand, box.Width + expand * 2, box.Height + expand * 2),
+				CommandType = RenderCommandType.Shadow,
+				Id = e.Id,
+				ZIndex = z,
+				Shadow = new ShadowRenderData
+				{
+					Color = sh.Color,
+					CornerRadius = sh.CornerRadius.HasRadius ? sh.CornerRadius : radius,
+					OffsetX = sh.OffsetX,
+					OffsetY = sh.OffsetY,
+					BlurRadius = sh.BlurRadius,
+					SpreadRadius = sh.SpreadRadius,
+				},
+			});
+		}
+
+		if (bg.IsVisible)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Rectangle,
+				Id = e.Id,
+				ZIndex = z,
+				Rectangle = new RectangleRenderData { BackgroundColor = bg, CornerRadius = radius },
+			});
+
+		if (d.Image is { } img)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Image,
+				Id = e.Id,
+				ZIndex = z,
+				Image = new ImageRenderData
+				{
+					ImageData = img.ImageData,
+					SourceDimensions = img.SourceDimensions,
+					BackgroundColor = img.Tint.A > 0 ? img.Tint : bg,
+					CornerRadius = radius,
+					Slice = img.Slice,
+				},
+			});
+
+		// Behind the children: a custom fill is the element's background.
+		if (d.Custom is { } custom)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Custom,
+				Id = e.Id,
+				ZIndex = z,
+				Custom = new CustomRenderData { CustomData = custom.CustomData, BackgroundColor = bg, CornerRadius = radius },
+			});
+
+		var scissor = Clips(e);
+		if (scissor)
+		{
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.ScissorStart,
+				Id = e.Id,
+				ZIndex = z,
+				Scroll = d.Scroll is { } sc ? new ScrollRenderData { Horizontal = sc.Horizontal, Vertical = sc.Vertical } : default,
+			});
+			clip = box;
+			hasClip = true;
+		}
+
+		foreach (var c in e.Children)
+		{
+			var child = Elems[c];
+			if (child.Absolute)
+				continue;
+			if (!child.IsText)
+			{
+				EmitElem(c, z, clip, hasClip);
+				continue;
+			}
+			if (hasClip && Outside(child.BBox, clip))
+				continue;
+			ref readonly var tc = ref child.TextConfig;
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = child.BBox,
+				CommandType = RenderCommandType.Text,
+				Id = child.Id,
+				ZIndex = z,
+				Text = new TextRenderData
+				{
+					Text = child.Text!,
+					TextColor = tc.TextColor,
+					FontId = tc.FontId,
+					FontSize = tc.FontSize,
+					LetterSpacing = tc.LetterSpacing,
+					LineHeight = tc.LineHeight,
+				},
+			});
+		}
+
+		if (scissor)
+			PushCommand(new RenderCommand { BoundingBox = box, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
+
+		// After the children: it frames them.
+		if (d.Border is { } border && border.Width.HasBorder)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Border,
+				Id = e.Id,
+				ZIndex = z,
+				Border = new BorderRenderData { Color = border.Color, Width = border.Width, CornerRadius = radius },
+			});
+	}
+}
