@@ -402,6 +402,8 @@ public sealed partial class MarkupDocuments
 
 	/// <summary>The element's entity, 0 until its page's next sync.</summary>
 	public ulong EntityOf(ulong handle) => Find(handle)?.Entity ?? 0;
+	/// <summary>The entity that holds a text field's `Text` (0: no text field, or not in the world yet).</summary>
+	public ulong FieldOf(ulong handle) => Find(handle) is { Kind: ElementKind.TextInput } e ? e.Part : 0;
 
 	/// <summary>What takes the keyboard for the element: a text field's glyph, else its entity.</summary>
 	public ulong FocusTargetOf(ulong handle) => Find(handle)?.FocusTarget ?? 0;

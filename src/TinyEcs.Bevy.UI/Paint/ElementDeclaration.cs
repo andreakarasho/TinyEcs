@@ -41,6 +41,9 @@ public struct ElementDeclaration
     /// </summary>
     public FloatingConfig? Floating;
 
+    /// <summary>A sticky element's least distance from its scroll container's left and top edge (NaN: free).</summary>
+    public System.Numerics.Vector2? Sticky;
+
     /// <summary>
     /// Custom element configuration.
     /// </summary>

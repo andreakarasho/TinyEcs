@@ -198,11 +198,17 @@ public sealed partial class TaffyLayout
 			hasClip = true;
 		}
 
+		var sticky = false;
 		foreach (var c in e.Children)
 		{
 			var child = Elems[c];
 			if (child.Absolute)
 				continue;
+			if (child.Decl.Sticky != null)
+			{
+				sticky = true;
+				continue;
+			}
 			if (!child.IsText)
 			{
 				EmitElem(c, z, clip, hasClip);
@@ -229,6 +235,11 @@ public sealed partial class TaffyLayout
 				},
 			});
 		}
+
+		if (sticky)
+			foreach (var c in e.Children)
+				if (Elems[c].Decl.Sticky != null)
+					EmitElem(c, z, clip, hasClip);
 
 		if (scissor)
 			PushCommand(new RenderCommand { BoundingBox = inside, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });

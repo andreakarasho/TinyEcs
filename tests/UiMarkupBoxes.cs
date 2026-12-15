@@ -217,6 +217,21 @@ public class UiMarkupBoxesTests
 	}
 
 	[Fact]
+	public void A_sticky_box_stays_in_view_as_far_as_its_parent_reaches()
+	{
+		var p = Page("#box { width: 100px; height: 100px; overflow: auto scroll; overflow-x: scroll } #row { display: flex; flex-direction: row; flex: none; width: 300px; height: 40px } "
+			+ "#num { position: sticky; left: 0; width: 20px; height: 40px; flex: none; background-color: red } #code { width: 280px; flex: none; background-color: blue }",
+			"<div id=box><div id=row><div id=num></div><div id=code></div></div></div>");
+		var x = p.Box(p.E("num")).X;
+		p.App.GetResource<UiClayContext>().SetScrollPosition(p.E("box"), new Vector2(150, 0));
+		p.Update();
+		Assert.Equal((x, x + 20 - 150), (p.Box(p.E("num")).X, p.Box(p.E("code")).X));
+		// Over what scrolls under it.
+		var painted = p.App.GetResource<UiRenderCommands>().Span.ToArray().Where(c => c.CommandType == TinyEcs.Bevy.UI.Paint.RenderCommandType.Rectangle).Select(c => c.Rectangle.BackgroundColor.R > 0).ToList();
+		Assert.Equal([false, true], painted);
+	}
+
+	[Fact]
 	public void A_new_selected_item_scrolls_into_view_by_its_own_box()
 	{
 		var p = Page(ListCss, List);

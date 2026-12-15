@@ -43,6 +43,8 @@ public sealed partial class TaffyLayout
 	private readonly List<NodeId> _orphans = new();
 	private NodeId[] _node = new NodeId[256];
 	private Vector2[] _origin = new Vector2[256];
+	// The scroll container each element is in (0: none).
+	private int[] _scroller = new int[256];
 	private readonly List<int> _fixes = new();
 	private readonly List<int> _stack = new();
 	private readonly List<int> _openScroll = new();
@@ -163,7 +165,7 @@ public sealed partial class TaffyLayout
 		if (_node.Length < n)
 		{
 			_node = new NodeId[n * 2];
-			_origin = new Vector2[n * 2];
+			(_origin, _scroller) = (new Vector2[n * 2], new int[n * 2]);
 		}
 		var restyled = SyncTree();
 		// Sized from the parent's laid-out size (see FixPass), parents first.
@@ -202,6 +204,12 @@ public sealed partial class TaffyLayout
 				var e = Elems[i];
 				var at = _origin[i];
 				var l = Tree.Layout(_node[i]);
+				if (e.Decl.Sticky is { } keep && _scroller[i] is > 0 and var by)
+				{
+					var (view, room) = (Elems[by].BBox, Elems[e.Parent].BBox);
+					if (at.X < view.X + keep.X) at.X = MathF.Max(at.X, MathF.Min(view.X + keep.X, room.Right - l.Size.Width));
+					if (at.Y < view.Y + keep.Y) at.Y = MathF.Max(at.Y, MathF.Min(view.Y + keep.Y, room.Bottom - l.Size.Height));
+				}
 				e.BBox = new BoundingBox(at.X, at.Y, l.Size.Width, l.Size.Height);
 				var childOrigin = at;
 				if (e.Decl.Scroll is { } sc)
@@ -240,6 +248,7 @@ public sealed partial class TaffyLayout
 					var abs = Elems[c].Absolute;
 					var o = abs ? at : childOrigin;
 					_origin[c] = new Vector2(o.X + cl.X, o.Y + cl.Y);
+					_scroller[c] = abs ? 0 : e.Decl.Scroll != null ? i : _scroller[i];
 					if (!abs)
 						_stack.Add(c);
 				}

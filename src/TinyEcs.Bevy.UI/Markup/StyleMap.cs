@@ -70,6 +70,7 @@ internal static class StyleMap
 			case "absolute" or "fixed": n.PositionType = PositionType.Absolute; break;
 			// Only when asked for: a plain element's `left` & co. do nothing, as in CSS.
 			case "relative": n.RelativeInsets = true; break;
+			case "sticky": n.Sticky = true; break;
 		}
 		if (floated)
 			n.Float = s.Keyword(Prop.Float) == "left" ? Float.Left : Float.Right;

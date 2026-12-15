@@ -933,6 +933,8 @@ internal static class LayoutSystem
 				ClipTo = q.ClipToParents.Contains(entityId) ? FloatingClipTo.AttachedParent : FloatingClipTo.None,
 			};
 		}
+		else if (node.Sticky)
+			decl.Sticky = new(node.Left.Type == ValType.Px ? node.Left.Value * scale : float.NaN, node.Top.Type == ValType.Px ? node.Top.Value * scale : float.NaN);
 
 		return decl;
 	}

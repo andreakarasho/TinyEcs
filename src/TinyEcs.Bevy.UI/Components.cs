@@ -49,6 +49,9 @@ public record struct Node
 	/// <summary><c>Left</c> / <c>Top</c> / <c>Right</c> / <c>Bottom</c> offset a Relative node from its place in the
 	/// flow. Off: they do nothing on it.</summary>
 	public bool RelativeInsets;
+	/// <summary>CSS `position: sticky`: scrolled past its <c>Left</c> / <c>Top</c> (px), it stays that far inside the
+	/// scroll container, as long as its parent reaches. Drawn over its siblings.</summary>
+	public bool Sticky;
 	/// <summary><c>Border</c> takes space: the content sits inside it, and <c>BoxSizing</c> counts it as in CSS.
 	/// Off: paint only, drawn over the box's edge.</summary>
 	public bool BorderInLayout;

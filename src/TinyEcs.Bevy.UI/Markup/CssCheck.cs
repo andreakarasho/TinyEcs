@@ -28,7 +28,7 @@ internal static class CssCheck
 		switch (p)
 		{
 			case Prop.Display: return In(v, "none flex inline-flex inline grid inline-grid block inline-block");
-			case Prop.Position: return In(v, "static relative absolute fixed");
+			case Prop.Position: return In(v, "static relative absolute fixed sticky");
 			case Prop.Top or Prop.Right or Prop.Bottom or Prop.Left or Prop.Width or Prop.Height or Prop.MinWidth or Prop.MinHeight or Prop.FlexBasis
 				or Prop.MarginTop or Prop.MarginRight or Prop.MarginBottom or Prop.MarginLeft or Prop.PaddingTop or Prop.PaddingRight or Prop.PaddingBottom or Prop.PaddingLeft:
 				return Len(v);
