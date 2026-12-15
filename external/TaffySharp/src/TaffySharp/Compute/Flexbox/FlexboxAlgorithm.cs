@@ -9,7 +9,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         IFlexboxContainerStyle style = tree.GetFlexboxContainerStyle(node);
 
@@ -87,7 +87,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         // Define some general constants we will need for the remainder of the algorithm.
         AlgoConstants constants = ComputeConstants(
@@ -322,7 +322,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> parentSize,
         Size<AvailableSpace> availableSpace)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         FlexDirection dir = style.FlexDirection;
         bool isRow = dir.IsRow();
         bool isColumn = dir.IsColumn();
@@ -437,7 +437,7 @@ internal static partial class FlexboxAlgorithm
     /// <summary>Generate anonymous flex items.</summary>
     private static List<FlexItem> GenerateAnonymousFlexItems(ILayoutFlexboxContainer tree, NodeId node, AlgoConstants constants)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         // Percentage sizes of items resolve against the container's inner size, but only if that size
         // is definite. A known main size which is derived from the container's own content is treated
@@ -523,7 +523,7 @@ internal static partial class FlexboxAlgorithm
         Size<AvailableSpace> availableSpace,
         List<FlexItem> flexItems)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         FlexDirection dir = constants.Dir;
 
         foreach (FlexItem child in flexItems)

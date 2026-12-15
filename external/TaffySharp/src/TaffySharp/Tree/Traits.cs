@@ -30,6 +30,9 @@ public interface ILayoutPartialTree : ITraversePartialTree
     /// <summary>Resolve a <c>calc()</c> value (as created by <see cref="LengthPercentage.Calc"/>) against a basis. Return 0 if calc is unused.</summary>
     float ResolveCalcValue(object val, float basis);
 
+    /// <summary><see cref="ResolveCalcValue"/> as a delegate. Implementations cache it, so the algorithms don't allocate one per call.</summary>
+    Func<object, float, float> CalcResolver => ResolveCalcValue;
+
     /// <summary>Set the node's unrounded layout.</summary>
     void SetUnroundedLayout(NodeId nodeId, in Layout layout);
 

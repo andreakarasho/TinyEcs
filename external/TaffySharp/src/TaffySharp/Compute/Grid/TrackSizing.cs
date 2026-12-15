@@ -78,7 +78,7 @@ internal sealed class IntrinsicSizeMeasurer
         _axis = axis;
         _innerNodeSize = innerNodeSize;
         _getTrackSizeEstimate = getTrackSizeEstimate;
-        _calc = tree.ResolveCalcValue;
+        _calc = tree.CalcResolver;
     }
 
     /// <summary>Compute the available_space to be passed to the child sizing functions.</summary>
@@ -289,7 +289,7 @@ internal static class TrackSizing
         Func<GridTrack, float?, ILayoutPartialTree, float?> getTrackSizeEstimate,
         bool hasBaselineAlignedItem)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         // 11.4 Initialise Track sizes
         // Initialize each track's base size and growth limit.
@@ -424,7 +424,7 @@ internal static class TrackSizing
     /// <summary>11.4 Initialise Track sizes. Initialize each track's base size and growth limit.</summary>
     private static void InitializeTrackSizes(ILayoutPartialTree tree, List<GridTrack> axisTracks, float? axisInnerNodeSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         foreach (GridTrack track in axisTracks)
         {
             // For each track, if the track's min track sizing function is:
@@ -455,7 +455,7 @@ internal static class TrackSizing
     /// <summary>11.5.1 Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment.</summary>
     private static void ResolveItemBaselines(ILayoutPartialTree tree, AbstractAxis axis, List<GridItem> items, Size<float?> innerNodeSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         // Sort items by track in the other axis (row) start position so that we can iterate items in groups which
         // are in the same track in the other axis (row)

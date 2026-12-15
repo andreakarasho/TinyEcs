@@ -174,7 +174,7 @@ public static partial class Compute
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         IBlockContainerStyle style = tree.GetBlockContainerStyle(nodeId);
 
         // Pull these out earlier to avoid borrowing issues
@@ -262,7 +262,7 @@ public static partial class Compute
         Size<AvailableSpace> availableSpace = inputs.AvailableSpace;
         RunMode runMode = inputs.RunMode;
         Line<bool> verticalMarginsAreCollapsible = inputs.VerticalMarginsAreCollapsible;
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         IBlockContainerStyle style = tree.GetBlockContainerStyle(nodeId);
         Rect<LengthPercentage> rawPadding = style.Padding;
@@ -593,7 +593,7 @@ public static partial class Compute
     /// <summary>Create a <see cref="BlockItem"/> for each child of the container that generates a box.</summary>
     private static List<BlockItem> GenerateBlockItemList(ILayoutBlockContainer tree, NodeId node, Size<float?> nodeInnerSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         List<BlockItem> items = new();
         uint order = 0;
         foreach (NodeId childNodeId in tree.ChildIds(node))
@@ -693,7 +693,7 @@ public static partial class Compute
             return Point.Zero;
         }
 
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         float? left = item.Inset.Left.MaybeResolve(parentSize.Width, calc);
         float? right = item.Inset.Right.MaybeResolve(parentSize.Width, calc);
         float? top = item.Inset.Top.MaybeResolve(parentSize.Height, calc);
@@ -705,7 +705,7 @@ public static partial class Compute
     /// <summary>Compute the content-based width of a block container whose width is not known.</summary>
     private static float DetermineContentBasedContainerWidth(ILayoutPartialTree tree, List<BlockItem> items, AvailableSpace availableWidth)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Size<AvailableSpace> availableSpace = new(availableWidth, AvailableSpace.MinContent);
 
         float maxChildWidth = 0f;
@@ -775,7 +775,7 @@ public static partial class Compute
         bool isScrollContainer,
         BlockContext blockCtx)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
 
         // Resolve container_inner_width for sizing child nodes using initial content_box_inset
         float containerInnerWidth = MathHelpers.Max(containerOuterWidth - resolvedContentBoxInset.HorizontalAxisSum(), 0f);

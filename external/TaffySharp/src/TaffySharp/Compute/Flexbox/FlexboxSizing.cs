@@ -555,7 +555,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> nodeSize,
         Size<AvailableSpace> availableSpace)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         FlexDirection dir = constants.Dir;
 
         // If the flex container is single-line and has a definite cross size then that is the cross size of the
@@ -824,7 +824,7 @@ internal static partial class FlexboxAlgorithm
     /// <summary>Determine the used cross size of each flex item.</summary>
     private static void DetermineUsedCrossSize(ILayoutFlexboxContainer tree, List<FlexLine> flexLines, AlgoConstants constants)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         FlexDirection dir = constants.Dir;
 
         foreach (FlexLine line in flexLines)

@@ -83,7 +83,7 @@ internal static class SizingKeyword
                 areaSize.Height - (inset.Top ?? 0f) - (inset.Bottom ?? 0f) - (margin.Top ?? 0f) - (margin.Bottom ?? 0f),
                 0f));
 
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         SizingKeywordResolution? keywordWidth = knownDimensions.Width is null
             ? ResolveSizingKeyword(sizeStyle.Width, stretchSize.Width, areaSize.Width, calc)
             : null;

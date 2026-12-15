@@ -18,6 +18,18 @@ public static partial class Compute
         Func<TTree, NodeId, LayoutInput, LayoutOutput> computeUncached)
         where TTree : ICacheTree
     {
+        return ComputeCachedLayout(tree, node, inputs, computeUncached, static (t, n, i, f) => f(t, n, i));
+    }
+
+    /// <summary>As above, with the state the computation needs passed along (so it can be a static lambda).</summary>
+    public static LayoutOutput ComputeCachedLayout<TTree, TState>(
+        TTree tree,
+        NodeId node,
+        LayoutInput inputs,
+        TState state,
+        Func<TTree, NodeId, LayoutInput, TState, LayoutOutput> computeUncached)
+        where TTree : ICacheTree
+    {
         // First we check if we have a cached result for the given input
         LayoutOutput? cacheEntry = tree.CacheGet(node, inputs);
         if (cacheEntry is LayoutOutput cached)
@@ -25,7 +37,7 @@ public static partial class Compute
             return cached;
         }
 
-        LayoutOutput computedSizeAndBaselines = computeUncached(tree, node, inputs);
+        LayoutOutput computedSizeAndBaselines = computeUncached(tree, node, inputs, state);
 
         // Cache result
         tree.CacheStore(node, inputs, computedSizeAndBaselines.Clone());

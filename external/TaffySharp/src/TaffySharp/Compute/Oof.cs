@@ -119,7 +119,7 @@ public static partial class Compute
         ref bool rootIsCached)
         where TTree : ILayoutContainingBlock, ICacheTree
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Size<float?> knownDimensions = Size.None;
 
         // The available space passed to the root excludes the root's margins
@@ -604,7 +604,7 @@ public static partial class Compute
         NodeId? gridOwner,
         Action<LayoutInput>? beforeLayout)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         IOofItemStyle childStyle = tree.GetOofItemStyle(candidate.Node);
 
         // If the current node is a grid container then the box is positioned relative to the

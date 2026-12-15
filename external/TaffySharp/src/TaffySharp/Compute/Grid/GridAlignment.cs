@@ -108,7 +108,7 @@ internal static class GridAlignment
         bool containerIsScrollContainer,
         ref OofCandidates bubbledCandidates)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         IGridItemStyle style = tree.GetGridChildStyle(node);
 
         Point<Overflow> overflow = style.Overflow;

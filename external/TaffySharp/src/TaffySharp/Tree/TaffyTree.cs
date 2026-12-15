@@ -392,7 +392,10 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
     {
         _taffy = taffy;
         _measureFunction = measureFunction;
+        CalcResolver = ResolveCalcValue;
     }
+
+    public Func<object, float, float> CalcResolver { get; }
 
     private TaffyTree<TNodeContext>.NodeData Node(NodeId id) => _taffy.Nodes[id];
 
@@ -410,7 +413,7 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         }
 
         // Check the cache for an entry matching the node and inputs, computing (and caching) a new result if there is none
-        return Compute.ComputeCachedLayout(this, nodeId, inputs, (tree, node, nodeInputs) =>
+        return Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
         {
             TaffyTree<TNodeContext>.NodeData data = tree.Node(node);
             Display displayMode = data.Style.Display;

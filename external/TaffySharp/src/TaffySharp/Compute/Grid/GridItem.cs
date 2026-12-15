@@ -270,7 +270,7 @@ internal sealed class GridItem
     /// <summary>Compute the known_dimensions to be passed to the child sizing functions.</summary>
     private Size<float?> KnownDimensions(ILayoutPartialTree tree, Size<float?> gridAreaSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Size<float> margins = MarginsAxisSumsWithBaselineShims(gridAreaSize.Width, tree);
         float? aspectRatio = AspectRatio;
 
@@ -435,7 +435,7 @@ internal sealed class GridItem
     /// <summary>Compute the item's resolved margins for size contributions. Horizontal percentage margins always resolve to zero if the container size is indefinite as otherwise this would introduce a cyclic dependency.</summary>
     public Size<float> MarginsAxisSumsWithBaselineShims(float? innerNodeWidth, ILayoutPartialTree tree)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         return new Rect<float>(
             Margin.Left.ResolveOrZero(0f, calc),
             Margin.Right.ResolveOrZero(0f, calc),
@@ -527,7 +527,7 @@ internal sealed class GridItem
             return availableSpace;
         }
 
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Rect<float> margin = Margin.ResolveOrZero(gridAreaSize.Width, calc);
         return new Size<float?>(
             availableSpace.Width is float width ? MathHelpers.Max(width - margin.HorizontalAxisSum(), 0f) : null,
@@ -542,7 +542,7 @@ internal sealed class GridItem
             return availableSpace;
         }
 
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Size<float> margins = MarginsAxisSumsWithBaselineShims(gridAreaSize.Width, tree);
         Size<AvailableSpace> adjusted = availableSpace;
         foreach (AbstractAxis axis in new[] { AbstractAxis.Inline, AbstractAxis.Block })
@@ -587,7 +587,7 @@ internal sealed class GridItem
     /// </summary>
     public float MinimumContribution(ILayoutPartialTree tree, AbstractAxis axis, IReadOnlyList<GridTrack> axisTracks, Size<float?> gridAreaSize, Size<float?> innerNodeSize)
     {
-        Func<object, float, float> calc = tree.ResolveCalcValue;
+        Func<object, float, float> calc = tree.CalcResolver;
         Rect<float> padding = Padding.ResolveOrZero(gridAreaSize.Width, calc);
         Rect<float> border = Border.ResolveOrZero(gridAreaSize.Width, calc);
         Size<float> paddingBorderSize = padding.Add(border).SumAxes();
