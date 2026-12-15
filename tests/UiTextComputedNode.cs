@@ -3,7 +3,7 @@ using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -24,14 +24,14 @@ public class UiTextComputedNodeTests
 		{
 			var r = c.Spawn()
 				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(10), Top = Val.Px(10), Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			var l = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(120), Height = Val.Px(20) })
 				.Insert(new Text("label"));
 			r.AddChild(l);
 			var o = c.Spawn()
 				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(400), Top = Val.Px(10), Width = Val.Px(50), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			(root, label, other) = (r.Id, l.Id, o.Id);
 		}).InStage(BevyStage.Startup).SingleThreaded().Build();
 		for (var i = 0; i < 8; i++)
@@ -60,7 +60,7 @@ public class UiTextComputedNodeTests
 		var (app, root, label, other) = Build();
 		var w = app.GetWorld();
 
-		w.Get<BackgroundColor>(other) = new BackgroundColor(ClayColor.Black);
+		w.Get<BackgroundColor>(other) = new BackgroundColor(UiColor.Black);
 		w.SetChanged<BackgroundColor>(other);
 		app.Update();
 		app.Update();
@@ -86,7 +86,7 @@ public class UiTextComputedNodeTests
 			var viewport = c.Spawn()
 				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(10), Top = Val.Px(10), Width = Val.Px(300), Height = Val.Px(200), Overflow = Overflow.Scroll })
 				.Insert(new ScrollPosition())
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			var f = c.Spawn()
 				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(20), Top = Val.Px(30), Width = Val.Px(50), Height = Val.Px(16) })
 				.Insert<ClipToParent>();

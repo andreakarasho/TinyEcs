@@ -9,7 +9,7 @@
 // window can overlap them.
 
 using System.Numerics;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -31,7 +31,7 @@ public sealed class UiAnchorPreview { public ulong Entity; }
 public sealed class UiAnchorPlugin : IPlugin
 {
 	/// <summary>Fill of the drop-preview ghost.</summary>
-	public ClayColor PreviewColor = new(192, 192, 192, 128);
+	public UiColor PreviewColor = new(192, 192, 192, 128);
 	/// <summary>Pinned z of the ghost (above the window stack, see UiZCounter.OverlayFloor).</summary>
 	public int PreviewZ = 40000;
 
@@ -151,7 +151,7 @@ public sealed class UiAnchorPlugin : IPlugin
 		Query<Data<UiAnchorable, Node, ComputedNode>> anchorablesQ,
 		Query<Data<UiAnchorMember>> membersQ,
 		Query<Data<Node>> nodeQ,
-		ClayColor color,
+		UiColor color,
 		int z)
 	{
 		var owner = drag.Value.Owner;

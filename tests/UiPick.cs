@@ -3,7 +3,7 @@ using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using UiText = TinyEcs.Bevy.UI.Text;
 using BevyStage = TinyEcs.Bevy.Stage;
@@ -297,13 +297,13 @@ public class UiPickTests
 			.Set(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(50), Top = Val.Px(50), Width = Val.Px(200), Height = Val.Px(100) })
 			.Set<UiMovable>()
 			.Set(new GlobalZIndex(0))
-			.Set(new BackgroundColor(new ClayColor(40, 40, 40, 255))).ID;
+			.Set(new BackgroundColor(new UiColor(40, 40, 40, 255))).ID;
 		var outer = w.Entity()
 			.Set(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(10), Top = Val.Px(10), Width = Val.Px(180), Height = Val.Px(50), Overflow = Overflow.Scroll })
 			.Set(new ScrollPosition()).ID;                 // bare scroll viewport (no own paint)
 		var inner = w.Entity()
 			.Set(new UiNode { Width = Val.Px(180), Height = Val.Px(300) })  // overflows the 50px viewport
-			.Set(new BackgroundColor(new ClayColor(200, 0, 0, 255))).ID;
+			.Set(new BackgroundColor(new UiColor(200, 0, 0, 255))).ID;
 		w.AddChild(root, outer);
 		w.AddChild(outer, inner);
 

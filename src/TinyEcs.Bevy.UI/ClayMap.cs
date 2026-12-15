@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI;
 

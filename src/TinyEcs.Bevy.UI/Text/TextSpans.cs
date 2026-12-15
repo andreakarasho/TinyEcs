@@ -11,7 +11,7 @@
 // are collected once per frame by the host renderer and keyed by the id Clay gives
 // a node's OWN text, the same id SelfEditOverlay paints its caret on.
 
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -21,7 +21,7 @@ public struct TextSpan
 {
     public int Start;
     public int Length;
-    public ClayColor Color;
+    public UiColor Color;
 }
 
 /// <summary>
@@ -51,7 +51,7 @@ public struct TextSpanCursor
 
     /// <summary>The colour covering <paramref name="charIndex"/>, if any.
     /// <paramref name="charIndex"/> must not go backwards between calls.</summary>
-    public bool TryColor(ReadOnlySpan<TextSpan> spans, int charIndex, out ClayColor color)
+    public bool TryColor(ReadOnlySpan<TextSpan> spans, int charIndex, out UiColor color)
     {
         while (_index < spans.Length && spans[_index].Start + spans[_index].Length <= charIndex)
             _index++;

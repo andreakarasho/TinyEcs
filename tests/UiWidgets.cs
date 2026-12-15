@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Widgets;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -96,7 +96,7 @@ internal sealed class WidgetRig
 		Width = Val.Px(100), Height = Val.Px(h),
 	};
 
-	public static EntityCommands Hit(EntityCommands e) => e.Insert(new BackgroundColor(ClayColor.White)).Insert(new Interaction());
+	public static EntityCommands Hit(EntityCommands e) => e.Insert(new BackgroundColor(UiColor.White)).Insert(new Interaction());
 }
 
 [Collection("ClayUi")]
@@ -112,7 +112,7 @@ public class UiButtonWidgetTests
 		{
 			var b = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(10, 10, 100, 40))).Insert(new Button());
 			var label = c.Spawn().Insert(new UiNode { Width = Val.Px(50), Height = Val.Px(20) })
-				.Insert(new Text("ok")).Insert(new TextColor(ClayColor.Black));
+				.Insert(new Text("ok")).Insert(new TextColor(UiColor.Black));
 			b.AddChild(label);
 			return b.Id;
 		});
@@ -401,7 +401,7 @@ public class UiPopoverMenuWidgetTests
 		{
 			popup = c.Spawn()
 				.Insert(WidgetRig.Box(10, 100, 100, 60))
-				.Insert(new BackgroundColor(ClayColor.Gray))
+				.Insert(new BackgroundColor(UiColor.Gray))
 				.Insert(new MenuPopup { Owner = t.EntityId }).Id;
 		});
 		rig.Spawn(c => WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(10, 10, 100, 30))).Insert(new MenuButton()).Id);
@@ -424,7 +424,7 @@ public class UiPopoverMenuWidgetTests
 			items.Clear();
 			var p = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, FlexDirection = FlexDirection.Column, PositionType = PositionType.Absolute, Width = Val.Px(100), Height = Val.Px(90) })
-				.Insert(new BackgroundColor(ClayColor.Gray))
+				.Insert(new BackgroundColor(UiColor.Gray))
 				.Insert(new GlobalZIndex(10))
 				.Insert(new MenuPopup { Owner = t.EntityId })
 				.Insert(new Popover { Anchor = t.EntityId, Side = PopoverSide.Bottom });
@@ -624,8 +624,8 @@ public class UiPickableControlTests
 	{
 		var rig = new WidgetRig();
 		rig.App.AddPlugin(new UiHoverTintPlugin());
-		var normal = new ClayColor(1, 1, 1, 255);
-		var hover = new ClayColor(9, 9, 9, 255);
+		var normal = new UiColor(1, 1, 1, 255);
+		var hover = new UiColor(9, 9, 9, 255);
 		var id = rig.Spawn(c => c.Spawn().Insert(WidgetRig.Box(10, 10)).Insert(new BackgroundColor(normal)).Insert(new Interaction())
 			.Insert(new UiHoverTint { Normal = normal, Hover = hover }).Id);
 		rig.Frame(new Vector2(500, 500));

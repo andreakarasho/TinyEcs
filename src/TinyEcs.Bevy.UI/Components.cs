@@ -1,5 +1,5 @@
 using System.Numerics;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -39,8 +39,8 @@ public struct Node
 	};
 }
 
-public struct BackgroundColor { public ClayColor Value; public BackgroundColor(ClayColor c) => Value = c; }
-public struct BorderColor     { public ClayColor Value; public BorderColor(ClayColor c)     => Value = c; }
+public struct BackgroundColor { public UiColor Value; public BackgroundColor(UiColor c) => Value = c; }
+public struct BorderColor     { public UiColor Value; public BorderColor(UiColor c)     => Value = c; }
 
 public struct BorderRadius
 {
@@ -50,14 +50,14 @@ public struct BorderRadius
 
 public struct Outline
 {
-	public ClayColor Color;
+	public UiColor Color;
 	public float Width;
 	public float Offset;
 }
 
 public struct BoxShadow
 {
-	public ClayColor Color;
+	public UiColor Color;
 	public float OffsetX, OffsetY;
 	public float BlurRadius, SpreadRadius;
 }
@@ -66,7 +66,7 @@ public struct UiImage
 {
 	public object? ImageData;
 	public Vector2 SourceSize;
-	public ClayColor Tint;
+	public UiColor Tint;
 }
 
 /// Local layering order. Higher values render on top of siblings.
@@ -85,7 +85,7 @@ public struct GlobalZIndex { public int Value; public GlobalZIndex(int v) => Val
 
 public struct Text         { public string Value; public Text(string v) => Value = v; }
 public struct TextFont     { public ushort FontId; public ushort Size; }
-public struct TextColor    { public ClayColor Value; public TextColor(ClayColor c) => Value = c; }
+public struct TextColor    { public UiColor Value; public TextColor(UiColor c) => Value = c; }
 
 /// <summary>How a Text node's content wraps at the container width. Mirrors
 /// Clay's TextWrapMode; absent = Words (Clay's default).</summary>
@@ -165,7 +165,7 @@ public struct ComputedNode
 /// Marker that makes the layout pass emit a Clay Custom render command for this
 /// entity. Renderers can resolve the originating entity via
 /// `UiClayContext.ClayToEntity` and pull whatever per-renderer data they need.
-/// `Data` is passed through to `Clay.RenderCommand.Custom.CustomData`.
+/// `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
 public struct UiCustom
 {
 	public object? Data;

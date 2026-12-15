@@ -1,11 +1,11 @@
 using System;
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Widgets;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcsMonogameSample;
 
@@ -33,12 +33,12 @@ sealed class UiDemoPlugin : IPlugin
 		"Starfruit", "Strawberry", "Tamarind", "Tangerine", "Watermelon",
 	};
 
-	private static readonly ClayColor PanelBg     = ClayColor.Rgba(20, 24, 32, 230);
-	private static readonly ClayColor RowBase     = ClayColor.Rgba(36, 42, 54, 255);
-	private static readonly ClayColor RowHover    = ClayColor.Rgba(60, 70, 90, 255);
-	private static readonly ClayColor RowPressed  = ClayColor.Rgba(80, 90, 120, 255);
-	private static readonly ClayColor RowSelected = ClayColor.Rgba(60, 130, 220, 255);
-	private static readonly ClayColor RowSelHover = ClayColor.Rgba(90, 150, 240, 255);
+	private static readonly UiColor PanelBg     = UiColor.Rgba(20, 24, 32, 230);
+	private static readonly UiColor RowBase     = UiColor.Rgba(36, 42, 54, 255);
+	private static readonly UiColor RowHover    = UiColor.Rgba(60, 70, 90, 255);
+	private static readonly UiColor RowPressed  = UiColor.Rgba(80, 90, 120, 255);
+	private static readonly UiColor RowSelected = UiColor.Rgba(60, 130, 220, 255);
+	private static readonly UiColor RowSelHover = UiColor.Rgba(90, 150, 240, 255);
 
 	public void Build(App app)
 	{
@@ -81,7 +81,7 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new Node { Width = Val.Auto, Height = Val.Auto })
 				.Insert(new Text("Pick your favorite fruit"))
 				.Insert(new TextFont { Size = 18 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 
 			// Row that holds the scroll list.
 			var listRow = commands.Spawn()
@@ -108,7 +108,7 @@ sealed class UiDemoPlugin : IPlugin
 					Gap = Val.Px(2),
 					Overflow = Overflow.Scroll,
 				})
-				.Insert(new BackgroundColor(ClayColor.Rgba(12, 14, 20, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(12, 14, 20, 255)))
 				.Insert(new BorderRadius { TopLeft = 4, TopRight = 4, BottomLeft = 4, BottomRight = 4 })
 				.Insert(new ScrollPosition())
 				// Overlay bar on the right edge: UiScrollbarPlugin reserves its lane,
@@ -143,7 +143,7 @@ sealed class UiDemoPlugin : IPlugin
 					.Insert(new Node())
 					.Insert(new Text(fruit))
 					.Insert(new TextFont { Size = 16 })
-					.Insert(new TextColor(ClayColor.White));
+					.Insert(new TextColor(UiColor.White));
 
 				commands.AddChild(list, row);
 				commands.AddChild(row, rowText);
@@ -160,7 +160,7 @@ sealed class UiDemoPlugin : IPlugin
 				})
 				.Insert(new Text("Selected: (none)"))
 				.Insert(new TextFont { Size = 14 })
-				.Insert(new TextColor(ClayColor.Rgba(180, 200, 230, 255)))
+				.Insert(new TextColor(UiColor.Rgba(180, 200, 230, 255)))
 				.Insert(new StatusLabel());
 
 			commands.AddChild(panel, status);
@@ -183,14 +183,14 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new SelfUpdate())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.Rgba(40, 48, 64, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(40, 48, 64, 255)))
 				.Insert(new BorderRadius { TopLeft = 3, TopRight = 3, BottomLeft = 3, BottomRight = 3 });
 
 			var checkboxLabel = commands.Spawn()
 				.Insert(new Node())
 				.Insert(new Text("I really like fruit"))
 				.Insert(new TextFont { Size = 14 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 
 			commands.AddChild(panel, checkboxRow);
 			commands.AddChild(checkboxRow, checkbox);
@@ -225,7 +225,7 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new SelfUpdate())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.Rgba(40, 48, 64, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(40, 48, 64, 255)))
 				.Insert(new BorderRadius { TopLeft = 6, TopRight = 6, BottomLeft = 6, BottomRight = 6 });
 
 			var sliderThumb = commands.Spawn()
@@ -233,14 +233,14 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new SliderThumb())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.Rgba(180, 200, 230, 240)))
+				.Insert(new BackgroundColor(UiColor.Rgba(180, 200, 230, 240)))
 				.Insert(new BorderRadius { TopLeft = 6, TopRight = 6, BottomLeft = 6, BottomRight = 6 });
 
 			var sliderValueLabel = commands.Spawn()
 				.Insert(new Node { Width = Val.Px(50), Height = Val.Auto })
 				.Insert(new Text("50"))
 				.Insert(new TextFont { Size = 14 })
-				.Insert(new TextColor(ClayColor.White))
+				.Insert(new TextColor(UiColor.White))
 				.Insert(new SliderValueLabel());
 
 			commands.AddChild(panel, sliderRow);
@@ -277,14 +277,14 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new Button())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.Rgba(60, 130, 220, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(60, 130, 220, 255)))
 				.Insert(new BorderRadius { TopLeft = 4, TopRight = 4, BottomLeft = 4, BottomRight = 4 });
 
 			var buttonText = commands.Spawn()
 				.Insert(new Node())
 				.Insert(new Text("Send"))
 				.Insert(new TextFont { Size = 14 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 
 			commands.AddChild(panel, buttonRow);
 			commands.AddChild(buttonRow, button);
@@ -310,7 +310,7 @@ sealed class UiDemoPlugin : IPlugin
 				.Insert(new Node())
 				.Insert(new Text("Pick fruit"))
 				.Insert(new TextFont { Size = 14 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 			commands.AddChild(buttonRow, menuButton);
 			commands.AddChild(menuButton, menuText);
 
@@ -347,7 +347,7 @@ sealed class UiDemoPlugin : IPlugin
 					Width = Val.Px(40),
 					Height = Val.Px(40),
 				})
-				.Insert(new BackgroundColor(ClayColor.Rgba(220, 80, 80, 230)))
+				.Insert(new BackgroundColor(UiColor.Rgba(220, 80, 80, 230)))
 				.Insert(new BorderRadius { TopLeft = 4, TopRight = 4, BottomLeft = 4, BottomRight = 4 })
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
@@ -364,7 +364,7 @@ sealed class UiDemoPlugin : IPlugin
 					Width = Val.Px(40),
 					Height = Val.Px(40),
 				})
-				.Insert(new BackgroundColor(ClayColor.Rgba(80, 160, 220, 230)))
+				.Insert(new BackgroundColor(UiColor.Rgba(80, 160, 220, 230)))
 				.Insert(new BorderRadius { TopLeft = 4, TopRight = 4, BottomLeft = 4, BottomRight = 4 })
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
@@ -475,7 +475,7 @@ sealed class UiDemoPlugin : IPlugin
 					.Insert(new Node())
 					.Insert(new Text(name))
 					.Insert(new TextFont { Size = 14 })
-					.Insert(new TextColor(ClayColor.White));
+					.Insert(new TextColor(UiColor.White));
 				commands.AddChild(item, label);
 				commands.AddChild(popup, item);
 			}
@@ -487,8 +487,8 @@ sealed class UiDemoPlugin : IPlugin
 			foreach (var (ent, bg) in boxes)
 			{
 				var want = isChecked.Contains(ent.Ref)
-					? ClayColor.Rgba(80, 180, 120, 255)
-					: ClayColor.Rgba(40, 48, 64, 255);
+					? UiColor.Rgba(80, 180, 120, 255)
+					: UiColor.Rgba(40, 48, 64, 255);
 				if (bg.Ref.Value.R == want.R && bg.Ref.Value.G == want.G) continue;
 				bg.Ref.Value = want;
 				boxes.SetChanged<BackgroundColor>(ent.Ref);

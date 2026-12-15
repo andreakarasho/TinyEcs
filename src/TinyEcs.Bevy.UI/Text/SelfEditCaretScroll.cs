@@ -21,7 +21,7 @@
 // straight back to the caret row — a focused editor could not be scrolled with
 // the wheel at all.
 
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 

@@ -1,5 +1,5 @@
 using System.Numerics;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -10,7 +10,7 @@ public struct UiTextFieldOptions
 	public Vector2 ContentOffset;
 	public TextFont Font;
 	/// <summary>Glyph colour, also the caret bar's.</summary>
-	public ClayColor Color;
+	public UiColor Color;
 	public string? Initial;
 	/// <summary>Password field: the value lives in <see cref="MaskedText"/>.</summary>
 	public bool Masked;
@@ -30,7 +30,7 @@ public struct UiTextFieldOptions
 	/// the glyphs past it (a box with a button inside it). 0 = the row grows.</summary>
 	public int ClipWidth;
 	/// <summary>Selection highlight; default = translucent blue.</summary>
-	public ClayColor SelectionColor;
+	public UiColor SelectionColor;
 	/// <summary>Applied to every spawned sub-entity (glyph, selection, caret, row) —
 	/// scene / page markers that gate visibility.</summary>
 	public Action<EntityCommands>? Decorate;
@@ -50,7 +50,7 @@ public struct UiTextFieldOptions
 /// </summary>
 public static class UiTextField
 {
-	public static readonly ClayColor DefaultSelectionColor = new(70, 110, 180, 120);
+	public static readonly UiColor DefaultSelectionColor = new(70, 110, 180, 120);
 
 	public static ulong Spawn(Commands commands, ITextEditMeasurer measurer, EntityCommands frame, in UiTextFieldOptions o)
 	{

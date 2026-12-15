@@ -1,10 +1,10 @@
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using Raylib_cs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using RColor = Raylib_cs.Color;
 
 namespace TinyEcsMonogameSample;
@@ -150,6 +150,6 @@ sealed class RaylibUiPlugin : IPlugin
 			bar.ThumbHovered ? new RColor(210, 225, 245, 240) : new RColor(180, 200, 230, 220));
 	}
 
-	private static RColor ToRaylib(ClayColor c)
+	private static RColor ToRaylib(UiColor c)
 		=> new((byte)c.R, (byte)c.G, (byte)c.B, (byte)c.A);
 }

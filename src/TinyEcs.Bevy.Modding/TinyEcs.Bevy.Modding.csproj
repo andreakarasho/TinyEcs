@@ -53,7 +53,6 @@
     <ProjectReference Include="..\TinyEcs\TinyEcs.csproj" />
     <ProjectReference Include="..\TinyEcs.Bevy\TinyEcs.Bevy.csproj" />
     <ProjectReference Include="..\TinyEcs.Bevy.UI\TinyEcs.Bevy.UI.csproj" />
-    <ProjectReference Include="..\..\external\Clay.NET\src\Clay\Clay.csproj" />
   </ItemGroup>
 
   <!-- ModWasmExecutor.cs (the executor/sink seam interfaces) and ModAbiBacking.cs

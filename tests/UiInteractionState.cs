@@ -4,7 +4,7 @@ using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Widgets;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -37,7 +37,7 @@ public class UiInteractionStateTests
 	private static ulong SpawnButton(App app, float x, float y, System.Func<EntityView, EntityView>? extra = null)
 		=> Spawn(app, e =>
 		{
-			e = e.Set(Box(x, y)).Set(new BackgroundColor(ClayColor.White)).Set(new Interaction());
+			e = e.Set(Box(x, y)).Set(new BackgroundColor(UiColor.White)).Set(new Interaction());
 			return extra != null ? extra(e) : e;
 		});
 
@@ -97,7 +97,7 @@ public class UiInteractionStateTests
 	{
 		var app = MakeApp();
 		// An interactive panel behind; the disabled button sits on top of it.
-		var panel = Spawn(app, e => e.Set(Box(0, 0, 300, 200)).Set(new BackgroundColor(ClayColor.Gray)).Set(new Interaction()));
+		var panel = Spawn(app, e => e.Set(Box(0, 0, 300, 200)).Set(new BackgroundColor(UiColor.Gray)).Set(new Interaction()));
 		var btn = SpawnButton(app, 10, 10, e => e.Set(new InteractionDisabled()));
 		app.GetWorld().AddChild(panel, btn);
 
@@ -126,7 +126,7 @@ public class UiInteractionStateTests
 	{
 		var app = MakeApp();
 		var btn = SpawnButton(app, 0, 0);
-		Spawn(app, e => e.Set(Box(0, 0, 50, 50)).Set(new BackgroundColor(ClayColor.Red)).Set(new GlobalZIndex(5)));
+		Spawn(app, e => e.Set(Box(0, 0, 50, 50)).Set(new BackgroundColor(UiColor.Red)).Set(new GlobalZIndex(5)));
 
 		var clicks = 0;
 		app.AddObserver<On<UiClick>>(_ => clicks++);
@@ -151,7 +151,7 @@ public class UiInteractionStateTests
 	{
 		var app = MakeApp();
 		var btn = SpawnButton(app, 0, 0);
-		var label = Spawn(app, e => e.Set(new UiNode { Width = Val.Px(40), Height = Val.Px(20) }).Set(new BackgroundColor(ClayColor.Blue)));
+		var label = Spawn(app, e => e.Set(new UiNode { Width = Val.Px(40), Height = Val.Px(20) }).Set(new BackgroundColor(UiColor.Blue)));
 		app.GetWorld().AddChild(btn, label);
 
 		ulong clicked = 0;
@@ -172,7 +172,7 @@ public class UiInteractionStateTests
 	{
 		var app = MakeApp();
 		var btn = Spawn(app, e => e.Set(Box(0, 0, 120, 40)).Set(new Interaction()).Set(new UiContainsByBounds()));
-		var label = Spawn(app, e => e.Set(new UiNode { Width = Val.Px(20), Height = Val.Px(20) }).Set(new BackgroundColor(ClayColor.Blue)));
+		var label = Spawn(app, e => e.Set(new UiNode { Width = Val.Px(20), Height = Val.Px(20) }).Set(new BackgroundColor(UiColor.Blue)));
 		app.GetWorld().AddChild(btn, label);
 		var plain = Spawn(app, e => e.Set(Box(200, 0, 120, 40)).Set(new Interaction()));
 

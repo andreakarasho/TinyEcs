@@ -1,4 +1,4 @@
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -129,7 +129,6 @@ public sealed partial class TaffyLayout
 					SourceDimensions = img.SourceDimensions,
 					BackgroundColor = img.Tint.A > 0 ? img.Tint : bg,
 					CornerRadius = radius,
-					Slice = img.Slice,
 				},
 			});
 

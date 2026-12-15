@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -48,7 +48,7 @@ public class UiRelayoutGateTests
 		{
 			id = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Id;
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -124,10 +124,10 @@ public class UiRelayoutGateTests
 		{
 			var root = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			c.AddChild(root, child);
 			childId = child.Id;
 		})
@@ -166,11 +166,11 @@ public class UiRelayoutGateTests
 		{
 			rootId = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Id;
 			orphanId = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red))
+				.Insert(new BackgroundColor(UiColor.Red))
 				.Id;
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -205,10 +205,10 @@ public class UiRelayoutGateTests
 		{
 			var root = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			c.AddChild(root, child);
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -333,7 +333,7 @@ public class UiRelayoutGateTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction());
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();

@@ -1,10 +1,10 @@
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -53,7 +53,7 @@ public class UiWindowZOrderTests
 					Left = Val.Px(x), Top = Val.Px(y),
 					Width = Val.Px(200), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new UiMovable())
@@ -138,7 +138,7 @@ public class UiWindowZOrderTests
 					Left = Val.Px(50), Top = Val.Px(30),
 					Width = Val.Px(200), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new UiMovable())
@@ -181,7 +181,7 @@ public class UiSurfaceBoundsTests
 					Left = Val.Px(x), Top = Val.Px(y),
 					Width = Val.Px(200), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new UiMovable())

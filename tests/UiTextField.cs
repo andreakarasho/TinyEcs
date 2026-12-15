@@ -1,11 +1,11 @@
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using UiText = TinyEcs.Bevy.UI.Text;
 using BevyStage = TinyEcs.Bevy.Stage;
@@ -40,7 +40,7 @@ public class UiTextFieldTests
 					Left = Val.Px(x), Top = Val.Px(y),
 					Width = Val.Px(200), Height = Val.Px(30),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new UiText(masked ? string.Empty : initial))
@@ -344,11 +344,11 @@ public class UiTextFieldTests
 			{
 				PositionType = PositionType.Absolute,
 				Left = Val.Px(50), Top = Val.Px(50), Width = Val.Px(300), Height = Val.Px(200),
-			}).Insert(new BackgroundColor(ClayColor.White));
+			}).Insert(new BackgroundColor(UiColor.White));
 			glyph = UiTextField.Spawn(c, edit.Value.Measurer, frame, new UiTextFieldOptions
 			{
 				Font = new TextFont { FontId = 0, Size = 16 },
-				Color = ClayColor.Black,
+				Color = UiColor.Black,
 				Initial = "a",
 				Multiline = true,
 				WrapWidth = 280,

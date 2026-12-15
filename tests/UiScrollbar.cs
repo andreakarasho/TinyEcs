@@ -4,7 +4,7 @@ using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using Node = TinyEcs.Bevy.UI.Node;
 
 namespace TinyEcs.Tests;
@@ -142,7 +142,7 @@ public class ScrollbarGestureTests
             Left = Val.Px(WinX), Top = Val.Px(WinY),
             Width = Val.Px(WinW), Height = Val.Px(WinH),
         });
-        win.Set(new BackgroundColor(new ClayColor(18, 18, 26, 255)));
+        win.Set(new BackgroundColor(new UiColor(18, 18, 26, 255)));
         win.Set(Interaction.None);
         win.Set<UiMovable>();
         win.Set<UiContainsByBounds>();
@@ -168,7 +168,7 @@ public class ScrollbarGestureTests
         {
             var row = world.Entity();
             row.Set(new Node { Width = Val.Px(ViewW - 20), Height = Val.Px(RowH) });
-            row.Set(new BackgroundColor(new ClayColor(40, 40, 60, 255)));
+            row.Set(new BackgroundColor(new UiColor(40, 40, 60, 255)));
             world.AddChild(fix.Viewport, row.ID);
         }
 
@@ -217,7 +217,7 @@ public class ScrollbarGestureTests
             Left = Val.Px(bar.TrackX - 50), Top = Val.Px(bar.TrackY - 10),
             Width = Val.Px(150), Height = Val.Px(150),
         });
-        cover.Set(new BackgroundColor(new ClayColor(60, 20, 20, 255)));
+        cover.Set(new BackgroundColor(new UiColor(60, 20, 20, 255)));
         cover.Set(Interaction.None);
         cover.Set<UiMovable>();
         cover.Set(new GlobalZIndex(20));
@@ -352,7 +352,7 @@ public class ScrollbarGestureTests
             Left = Val.Px(bar.TrackX - 20), Top = Val.Px(bar.TrackY - 10),
             Width = Val.Px(100), Height = Val.Px(150),
         });
-        behind.Set(new BackgroundColor(new ClayColor(20, 60, 20, 255)));
+        behind.Set(new BackgroundColor(new UiColor(20, 60, 20, 255)));
         behind.Set(Interaction.None);
         behind.Set<UiMovable>();
         behind.Set(new GlobalZIndex(5));
@@ -383,7 +383,7 @@ public class ScrollbarGestureTests
             Left = Val.Px(bar.TrackX - 20), Top = Val.Px(bar.TrackY - 10),
             Width = Val.Px(100), Height = Val.Px(150),
         });
-        cover.Set(new BackgroundColor(new ClayColor(60, 20, 20, 255)));
+        cover.Set(new BackgroundColor(new UiColor(60, 20, 20, 255)));
         cover.Set(Interaction.None);
         cover.Set<UiMovable>();
         cover.Set(new GlobalZIndex(20));
@@ -429,13 +429,13 @@ public class UiWheelRoutingTests
         var w = app.GetWorld();
         var backdrop = w.Entity()
             .Set(new Node { PositionType = PositionType.Absolute, Width = Val.Px(800), Height = Val.Px(600) })
-            .Set(new BackgroundColor(new ClayColor(0, 0, 0, 255)))
+            .Set(new BackgroundColor(new UiColor(0, 0, 0, 255)))
             .Set(new GlobalZIndex(1));
         backdrop.Set<UiWheelPassThrough>();
 
         var win = w.Entity()
             .Set(new Node { PositionType = PositionType.Absolute, Left = Val.Px(100), Top = Val.Px(100), Width = Val.Px(200), Height = Val.Px(100) })
-            .Set(new BackgroundColor(new ClayColor(18, 18, 26, 255)))
+            .Set(new BackgroundColor(new UiColor(18, 18, 26, 255)))
             .Set(new GlobalZIndex(10));
         win.Set<UiMovable>();
         var view = w.Entity()
@@ -445,7 +445,7 @@ public class UiWheelRoutingTests
         for (var i = 0; i < 10; i++)
         {
             var row = w.Entity().Set(new Node { Width = Val.Px(180), Height = Val.Px(30) })
-                .Set(new BackgroundColor(new ClayColor(40, 40, 60, 255)));
+                .Set(new BackgroundColor(new UiColor(40, 40, 60, 255)));
             w.AddChild(view.ID, row.ID);
         }
         return (app, mouse, view.ID, backdrop.ID);

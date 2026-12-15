@@ -1,11 +1,11 @@
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Widgets;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using UiText = TinyEcs.Bevy.UI.Text;
 using BevyStage = TinyEcs.Bevy.Stage;
@@ -37,7 +37,7 @@ public class UiInteractionExtrasTests
 					Left = Val.Px(x), Top = Val.Px(y),
 					Width = Val.Px(100), Height = Val.Px(50),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 			extra?.Invoke(e);
@@ -152,7 +152,7 @@ public class UiInteractionExtrasTests
 					Left = Val.Px(100), Top = Val.Px(100),
 					Width = Val.Px(20), Height = Val.Px(20),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new Checkbox())
@@ -167,7 +167,7 @@ public class UiInteractionExtrasTests
 					Left = Val.Px(140), Top = Val.Px(100),
 					Width = Val.Px(80), Height = Val.Px(20),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new CheckboxLabel { Target = boxId })

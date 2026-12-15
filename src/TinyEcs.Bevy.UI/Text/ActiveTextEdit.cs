@@ -282,7 +282,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
 
     // The editor metrics (caret band, line pitch, wrap). UiTextEditPlugin binds the
     // app's layout measurer, so caret math and glyph layout share one source.
-    public ITextEditMeasurer Measurer = TextEditMeasurer.For(new Clay.SimpleTextMeasurer());
+    public ITextEditMeasurer Measurer = TextEditMeasurer.For(new TinyEcs.Bevy.UI.Paint.SimpleTextMeasurer());
 
     private readonly List<TextRow> _wrapScratch = new();
 

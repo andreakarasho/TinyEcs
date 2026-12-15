@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using BevyStage = TinyEcs.Bevy.Stage;
 
@@ -33,10 +33,10 @@ public class UiLayoutCacheTests
 		{
 			EntityCommands Root(float left) => c.Spawn()
 				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(left), Top = Val.Px(10), Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			EntityCommands Child(float w) => c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(w), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			var a = Root(10);
 			var ac = Child(50);
 			var b = Root(300);

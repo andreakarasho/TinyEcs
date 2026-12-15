@@ -22,8 +22,8 @@
 // is why such a field must also carry TextWrap.None. The selection becomes one
 // rect per spanned row.
 
-using Clay;
-using ClayColor = Clay.Color;
+using TinyEcs.Bevy.UI.Paint;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -67,7 +67,7 @@ public sealed class SelfEditOverlay
 
     public bool CaretOn;
     public float CaretX, CaretY, CaretW, CaretH;
-    public ClayColor CaretColor;
+    public UiColor CaretColor;
 
     // Multi-line field: caret (line, column) and the line span the selection
     // covers. Published for diagnostics and read by the caret-into-view scroll
@@ -108,7 +108,7 @@ public static class SelfEditGeometry
     // character", which on an EMPTY line means no band at all.
     public const float NewlineStubWidth = 4f;
     // Same highlight as UiTextField's selection overlay.
-    public static readonly ClayColor SelectionColor = new(70, 110, 180, 120);
+    public static readonly UiColor SelectionColor = new(70, 110, 180, 120);
 
     // Clay ids a node's own text: LayoutSystem calls AddText before it emits any
     // child element, and Clay hashes a text element as
@@ -237,7 +237,7 @@ public static class SelfEditOverlaySystem
         o.CaretPaintId = textFound ? textId : nodeId;
         if (!bound) return;
 
-        o.CaretColor = new ClayColor(255, 255, 255, 255);
+        o.CaretColor = new UiColor(255, 255, 255, 255);
         if (colorsQ.TryGet(entity, out var colorRow))
         {
             var (_, color) = colorRow;

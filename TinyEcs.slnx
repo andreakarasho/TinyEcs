@@ -14,7 +14,6 @@
     <Project Path="tests/TinyEcs.Tests.csproj" />
   </Folder>
   <Folder Name="/external/">
-    <Project Path="external/Clay.NET/src/Clay/Clay.csproj" />
     <Project Path="external/StbTextEdit/StbTextEdit.csproj" />
     <Project Path="external/TaffySharp/src/TaffySharp/TaffySharp.csproj" />
     <Project Path="external/TaffySharp/tests/TaffySharp.Tests/TaffySharp.Tests.csproj" />

@@ -1,12 +1,12 @@
 using System.Linq;
 using System.Numerics;
-using Clay;
+using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Widgets;
 using Xunit;
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiButton = TinyEcs.Bevy.UI.Button;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using UiText = TinyEcs.Bevy.UI.Text;
@@ -35,7 +35,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
 
@@ -59,11 +59,11 @@ public class UiBevyTests
 					FlexDirection = FlexDirection.Column,
 					Width = Val.Px(200), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.Rgba(20, 20, 20, 255)));
+				.Insert(new BackgroundColor(UiColor.Rgba(20, 20, 20, 255)));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(50), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 
 			c.AddChild(root, child);
 		})
@@ -85,7 +85,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -118,7 +118,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -153,7 +153,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -189,7 +189,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -232,7 +232,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -281,7 +281,7 @@ public class UiBevyTests
 					Left = Val.Px(0), Top = Val.Px(0),
 					Width = Val.Px(100), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 			leftId = left.Id;
@@ -294,7 +294,7 @@ public class UiBevyTests
 					Left = Val.Px(200), Top = Val.Px(0),
 					Width = Val.Px(100), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 			rightId = right.Id;
@@ -333,7 +333,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 		})
@@ -375,14 +375,14 @@ public class UiBevyTests
 					Height = Val.Px(100),
 					Overflow = Overflow.Scroll,
 				})
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			// Stuff enough rows to overflow.
 			for (var i = 0; i < 20; i++)
 			{
 				var row = c.Spawn()
 					.Insert(new UiNode { Width = Val.Px(180), Height = Val.Px(24) })
-					.Insert(new BackgroundColor(ClayColor.Red));
+					.Insert(new BackgroundColor(UiColor.Red));
 				c.AddChild(root, row);
 			}
 		})
@@ -414,14 +414,14 @@ public class UiBevyTests
 					Height = Val.Px(100),
 					Overflow = Overflow.Scroll,
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new ScrollPosition());
 
 			for (var i = 0; i < 20; i++)
 			{
 				var row = c.Spawn()
 					.Insert(new UiNode { Width = Val.Px(180), Height = Val.Px(24) })
-					.Insert(new BackgroundColor(ClayColor.Red));
+					.Insert(new BackgroundColor(UiColor.Red));
 				c.AddChild(root, row);
 			}
 		})
@@ -460,14 +460,14 @@ public class UiBevyTests
 					Height = Val.Px(100),
 					Overflow = Overflow.Scroll,
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new ScrollPosition());
 
 			for (var i = 0; i < 20; i++)
 			{
 				var row = c.Spawn()
 					.Insert(new UiNode { Width = Val.Px(180), Height = Val.Px(24) })
-					.Insert(new BackgroundColor(ClayColor.Red));
+					.Insert(new BackgroundColor(UiColor.Red));
 				c.AddChild(root, row);
 			}
 		})
@@ -514,7 +514,7 @@ public class UiBevyTests
 				.Insert(new UiNode())
 				.Insert(new UiText("hello"))
 				.Insert(new TextFont { Size = 16 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 
 			c.AddChild(root, label);
 		})
@@ -534,7 +534,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction());
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -560,7 +560,7 @@ public class UiBevyTests
 		{
 			var box = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(40), Height = Val.Px(40) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Insert(new Checkbox())
@@ -603,7 +603,7 @@ public class UiBevyTests
 		{
 			var slider = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Gray))
+				.Insert(new BackgroundColor(UiColor.Gray))
 				.Insert(new Slider
 				{
 					ThumbLength = 20,
@@ -617,7 +617,7 @@ public class UiBevyTests
 				.Insert(new SliderThumb())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			thumbId = thumb.Id;
 
 			c.AddChild(slider, thumb);
@@ -657,14 +657,14 @@ public class UiBevyTests
 				.Insert(new SliderValue(0))
 				.Insert(new SliderRange(0, 100))
 				.Insert(new SelfUpdate())
-				.Insert(new BackgroundColor(ClayColor.Gray));
+				.Insert(new BackgroundColor(UiColor.Gray));
 
 			var thumb = c.Spawn()
 				.Insert(new UiNode())
 				.Insert(new SliderThumb())
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 			c.AddChild(track, thumb);
 			trackId = track.Id;
 		})
@@ -694,7 +694,7 @@ public class UiBevyTests
 		{
 			var parent = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(200) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var lower = c.Spawn()
 				.Insert(new UiNode
@@ -704,7 +704,7 @@ public class UiBevyTests
 					Left = Val.Px(10), Top = Val.Px(10),
 					Width = Val.Px(40), Height = Val.Px(40),
 				})
-				.Insert(new BackgroundColor(ClayColor.Red))
+				.Insert(new BackgroundColor(UiColor.Red))
 				.Insert(new ZIndex(1));
 
 			var higher = c.Spawn()
@@ -715,7 +715,7 @@ public class UiBevyTests
 					Left = Val.Px(20), Top = Val.Px(20),
 					Width = Val.Px(40), Height = Val.Px(40),
 				})
-				.Insert(new BackgroundColor(ClayColor.Blue))
+				.Insert(new BackgroundColor(UiColor.Blue))
 				.Insert(new ZIndex(5));
 
 			c.AddChild(parent, lower);
@@ -749,7 +749,7 @@ public class UiBevyTests
 		{
 			var parent = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(400), Height = Val.Px(300) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var child = c.Spawn()
 				.Insert(new UiNode
@@ -761,7 +761,7 @@ public class UiBevyTests
 					Right = Val.Px(10),
 					Bottom = Val.Px(15),
 				})
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 
 			c.AddChild(parent, child);
 			childId = child.Id;
@@ -790,7 +790,7 @@ public class UiBevyTests
 		{
 			var parent = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(200) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var lower = c.Spawn()
 				.Insert(new UiNode
@@ -800,7 +800,7 @@ public class UiBevyTests
 					Left = Val.Px(20), Top = Val.Px(20),
 					Width = Val.Px(80), Height = Val.Px(80),
 				})
-				.Insert(new BackgroundColor(ClayColor.Red))
+				.Insert(new BackgroundColor(UiColor.Red))
 				.Insert(new ZIndex(1))
 				.Insert(new Interaction());
 			lowerId = lower.Id;
@@ -813,7 +813,7 @@ public class UiBevyTests
 					Left = Val.Px(20), Top = Val.Px(20),
 					Width = Val.Px(80), Height = Val.Px(80),
 				})
-				.Insert(new BackgroundColor(ClayColor.Blue))
+				.Insert(new BackgroundColor(UiColor.Blue))
 				.Insert(new ZIndex(5))
 				.Insert(new Interaction());
 			higherId = higher.Id;
@@ -844,7 +844,7 @@ public class UiBevyTests
 		{
 			var parent = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(200) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction());
 			parentId = parent.Id;
 
@@ -856,7 +856,7 @@ public class UiBevyTests
 					Left = Val.Px(40), Top = Val.Px(40),
 					Width = Val.Px(60), Height = Val.Px(60),
 				})
-				.Insert(new BackgroundColor(ClayColor.Red))
+				.Insert(new BackgroundColor(UiColor.Red))
 				.Insert(new Interaction());
 			childId = child.Id;
 
@@ -883,7 +883,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
 
@@ -910,11 +910,11 @@ public class UiBevyTests
 					Width = Val.Px(200), Height = Val.Px(200),
 					Padding = UiRect.All(10),
 				})
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(50), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 
 			c.AddChild(root, child);
@@ -941,11 +941,11 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var target = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(100), Height = Val.Px(50) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			targetId = target.Id;
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -978,7 +978,7 @@ public class UiBevyTests
 		{
 			var target = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 			targetId = target.Id;
@@ -1007,7 +1007,7 @@ public class UiBevyTests
 		{
 			var target = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true });
 			targetId = target.Id;
@@ -1042,7 +1042,7 @@ public class UiBevyTests
 		{
 			c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(120), Height = Val.Px(40) })
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
 
@@ -1073,7 +1073,7 @@ public class UiBevyTests
 					Width = Val.Percent(100f),
 					Height = Val.Percent(100f),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Id;
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -1100,7 +1100,7 @@ public class UiBevyTests
 					Width = Val.Percent(50f),
 					Height = Val.Percent(50f),
 				})
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Id;
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -1136,7 +1136,7 @@ public class UiBevyTests
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 
 			c.AddChild(root, child);
@@ -1162,13 +1162,13 @@ public class UiBevyTests
 			var root = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, PositionType = PositionType.Absolute,
 					Left = Val.Px(0), Top = Val.Px(0), Width = Val.Px(100), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.Rgba(255, 0, 0, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(255, 0, 0, 255)))
 				.Insert(new GlobalZIndex(7));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, PositionType = PositionType.Absolute,
 					Left = Val.Px(10), Top = Val.Px(10), Width = Val.Px(20), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Rgba(0, 255, 0, 255)));
+				.Insert(new BackgroundColor(UiColor.Rgba(0, 255, 0, 255)));
 
 			c.AddChild(root, child);
 		})
@@ -1193,13 +1193,13 @@ public class UiBevyTests
 			var root = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, PositionType = PositionType.Absolute,
 					Left = Val.Px(0), Top = Val.Px(0), Width = Val.Px(100), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.Rgba(255, 0, 0, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(255, 0, 0, 255)))
 				.Insert(new GlobalZIndex(7));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, PositionType = PositionType.Absolute,
 					Left = Val.Px(10), Top = Val.Px(10), Width = Val.Px(20), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Rgba(0, 255, 0, 255)))
+				.Insert(new BackgroundColor(UiColor.Rgba(0, 255, 0, 255)))
 				.Insert(new GlobalZIndex(3));
 
 			c.AddChild(root, child);
@@ -1222,7 +1222,7 @@ public class UiBevyTests
 		{
 			id = c.Spawn()
 				.Insert(new UiNode { Display = Display.Flex, Width = Val.Px(200), Height = Val.Px(100) })
-				.Insert(new BackgroundColor(ClayColor.White))
+				.Insert(new BackgroundColor(UiColor.White))
 				.Insert(new Interaction())
 				.Insert(new FocusPolicy { Block = true })
 				.Id;
@@ -1368,11 +1368,11 @@ public class UiBevyTests
 					JustifyContent = JustifyContent.Center,
 					AlignItems = AlignItems.Center,
 				})
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1407,7 +1407,7 @@ public class UiBevyTests
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1447,7 +1447,7 @@ public class UiBevyTests
 				.Insert(new UiNode { Width = Val.Auto, Height = Val.Auto })
 				.Insert(new UiText("Shanon"))
 				.Insert(new TextFont { Size = 16 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1486,13 +1486,13 @@ public class UiBevyTests
 					JustifyContent = JustifyContent.Center,
 					AlignItems = AlignItems.Center,
 				})
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Auto, Height = Val.Auto })
 				.Insert(new UiText("Shanon"))
 				.Insert(new TextFont { Size = 16 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1529,7 +1529,7 @@ public class UiBevyTests
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1572,7 +1572,7 @@ public class UiBevyTests
 
 			var child = c.Spawn()
 				.Insert(new UiNode { Width = Val.Px(40), Height = Val.Px(20) })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			childId = child.Id;
 			c.AddChild(parent, child);
 		})
@@ -1612,7 +1612,7 @@ public class UiBevyTests
 				.Insert(new UiNode { Width = Val.Auto, Height = Val.Auto })
 				.Insert(new UiText("Shanon"))
 				.Insert(new TextFont { Size = 16 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 			c.AddChild(parent, child);
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -1654,7 +1654,7 @@ public class UiBevyTests
 				.Insert(new UiNode())
 				.Insert(new UiText("Shanon"))
 				.Insert(new TextFont { Size = 16 })
-				.Insert(new TextColor(ClayColor.White));
+				.Insert(new TextColor(UiColor.White));
 			c.AddChild(parent, child);
 		})
 		.InStage(BevyStage.Startup).SingleThreaded().Build();
@@ -1685,14 +1685,14 @@ public class UiBevyTests
 					FlexDirection = FlexDirection.Column,
 					Width = Val.Px(200), Height = Val.Px(100),
 				})
-				.Insert(new BackgroundColor(ClayColor.White));
+				.Insert(new BackgroundColor(UiColor.White));
 
 			// Taller than the parent on its own: nothing is left for the grow children.
 			var fixedChild = c.Spawn().Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(150) });
 
 			// Solid: only elements that emit a render command get a ComputedNode.
 			var grow = c.Spawn().Insert(new UiNode { Width = Val.Px(200), Height = Val.Grow })
-				.Insert(new BackgroundColor(ClayColor.Red));
+				.Insert(new BackgroundColor(UiColor.Red));
 			// Its content is 400 tall — the size the old pass left it at.
 			var content = c.Spawn().Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(400) });
 			c.AddChild(grow, content);
@@ -1700,7 +1700,7 @@ public class UiBevyTests
 			var growWithMin = c.Spawn().Insert(new UiNode
 			{
 				Width = Val.Px(200), Height = Val.Grow, MinHeight = Val.Px(30),
-			}).Insert(new BackgroundColor(ClayColor.Red));
+			}).Insert(new BackgroundColor(UiColor.Red));
 
 			c.AddChild(root, fixedChild);
 			c.AddChild(root, grow);
@@ -1737,7 +1737,7 @@ public class UiBevyTests
 						FlexDirection = FlexDirection.Column,
 						Width = Val.Px(200), Height = Val.Px(300),
 					})
-					.Insert(new BackgroundColor(ClayColor.White));
+					.Insert(new BackgroundColor(UiColor.White));
 				var header = c.Spawn().Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(headerHeight) });
 				var body = c.Spawn()
 					.Insert(new UiNode
@@ -1746,12 +1746,12 @@ public class UiBevyTests
 						Overflow = Overflow.Scroll,
 						Width = Val.Px(200), Height = Val.Grow,
 					})
-					.Insert(new BackgroundColor(ClayColor.Red))
+					.Insert(new BackgroundColor(UiColor.Red))
 					.Insert(new ScrollPosition());
 				var rowE = c.Spawn().Insert(new UiNode
 				{
 					Width = Val.Grow, Height = Val.Grow, MinHeight = Val.Px(1000),
-				}).Insert(new BackgroundColor(ClayColor.Red));
+				}).Insert(new BackgroundColor(UiColor.Red));
 				c.AddChild(body, rowE);
 				c.AddChild(root, header);
 				c.AddChild(root, body);

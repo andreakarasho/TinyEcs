@@ -1,4 +1,4 @@
-using ClayColor = Clay.Color;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.UI;
 
@@ -58,8 +58,8 @@ public struct UiControl : IBundle
 /// <see cref="Focused"/> entity also shows Hover (keyboard navigation).</summary>
 public struct UiHoverTint
 {
-	public ClayColor Normal;
-	public ClayColor Hover;
+	public UiColor Normal;
+	public UiColor Hover;
 }
 
 /// <summary>Applies <see cref="UiHoverTint"/>. Runs in Stage.Last: after the
