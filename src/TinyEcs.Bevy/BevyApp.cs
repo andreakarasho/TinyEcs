@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
 using TinyEcs.Collections;
@@ -630,8 +631,14 @@ public class App
 	{
 		// ConcurrentDictionary indexer is thread-safe.
 		_appState.Resources[typeof(T)] = new ResourceBox<T>(resource);
+		Interlocked.Increment(ref _resourceEpoch);
 		return this;
 	}
+
+	private int _resourceEpoch;
+
+	/// <summary>Bumped whenever a resource is added, replaced or removed: a cached <see cref="ResourceBox{T}"/> is good while it holds.</summary>
+	internal int ResourceEpoch => Volatile.Read(ref _resourceEpoch);
 
 	// ------------------------------------------------------------------
 	// App-side Bevy state API
@@ -708,7 +715,9 @@ public class App
 	private bool RemoveResourceCore(Type type)
 	{
 		// ConcurrentDictionary.TryRemove is lock-free.
-		return _appState.Resources.TryRemove(type, out _);
+		var removed = _appState.Resources.TryRemove(type, out _);
+		Interlocked.Increment(ref _resourceEpoch);
+		return removed;
 	}
 
 	/// <summary>

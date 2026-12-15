@@ -897,6 +897,26 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
+		public void ResParamsSeeAResourceReplacedOrRemovedAfterTheirFirstFetch()
+		{
+			using var world = new World();
+			var app = new App(world, ThreadingMode.Single);
+			app.AddResource(new MutableCounter { Value = 1 });
+			var seen = new List<int>();
+			app.AddSystem((Res<MutableCounter> c, ResMut<MutableCounter> m) => { seen.Add(c.Value.Value); seen.Add(m.Value.Value); })
+				.InStage(Stage.Update)
+				.Build();
+
+			app.Run();
+			app.AddResource(new MutableCounter { Value = 7 });
+			app.Run();
+			app.RemoveResource<MutableCounter>();
+			Assert.Throws<InvalidOperationException>(() => app.Run());
+
+			Assert.Equal(new[] { 1, 1, 7, 7 }, seen);
+		}
+
+		[Fact]
 		public void SystemsRespectAfterOrdering()
 		{
 			using var world = new World();

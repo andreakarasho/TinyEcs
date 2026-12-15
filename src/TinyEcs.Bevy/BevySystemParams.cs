@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using TinyEcs;
@@ -86,6 +87,9 @@ public class SystemParamAccess
 public abstract class CompositeSystemParam : ISystemParam
 {
 	private readonly List<ISystemParam> _params = new();
+	// The inner params' Fetch as delegates: an interface call per param per frame went through the
+	// runtime's interface dispatch resolver, a megamorphic call site.
+	private Action<App>[]? _fetch;
 	private SystemParamAccess? _cachedAccess;
 
 	/// <summary>
@@ -106,8 +110,10 @@ public abstract class CompositeSystemParam : ISystemParam
 
 	public virtual void Fetch(App app)
 	{
-		foreach (var p in _params)
-			p.Fetch(app);
+		if (_fetch is null || _fetch.Length != _params.Count)
+			_fetch = _params.ConvertAll(p => (Action<App>)p.Fetch).ToArray();
+		foreach (var f in _fetch)
+			f(app);
 	}
 
 	public virtual SystemParamAccess GetAccess()
@@ -147,15 +153,23 @@ internal readonly struct DeferredEntityRef
 public class Res<T> : ISystemParam where T : notnull
 {
 	private ResourceBox<T>? _box;
+	private int _epoch;
 
 	public void Initialize(App app)
 	{
 		_box = null;
 	}
 
+	// The box stays the same until a resource is added or removed: a lookup by Type every frame
+	// for every param was a hashed ConcurrentDictionary probe.
 	public void Fetch(App app)
 	{
-		_box = app.GetResourceBoxInternal<T>();
+		var epoch = app.ResourceEpoch;
+		if (_box is null || _epoch != epoch)
+		{
+			_box = app.GetResourceBoxInternal<T>();
+			_epoch = epoch;
+		}
 	}
 
 	public SystemParamAccess GetAccess()
@@ -186,6 +200,7 @@ public class Res<T> : ISystemParam where T : notnull
 public class ResMut<T> : ISystemParam where T : notnull
 {
 	private ResourceBox<T>? _box;
+	private int _epoch;
 
 	public void Initialize(App app)
 	{
@@ -194,7 +209,12 @@ public class ResMut<T> : ISystemParam where T : notnull
 
 	public void Fetch(App app)
 	{
-		_box = app.GetResourceBoxInternal<T>();
+		var epoch = app.ResourceEpoch;
+		if (_box is null || _epoch != epoch)
+		{
+			_box = app.GetResourceBoxInternal<T>();
+			_epoch = epoch;
+		}
 	}
 
 	public SystemParamAccess GetAccess()
@@ -1528,6 +1548,10 @@ public class ParameterizedSystem : ISystem
 
 	private readonly Action<TinyEcs.World> _systemFn;
 	private readonly ISystemParam[] _parameters;
+	// Fetch as delegates and the Commands to apply, made once: an interface call per param per frame
+	// went through the runtime's interface dispatch resolver, a megamorphic call site.
+	private Action<App>[] _fetch = [];
+	private Commands[] _commands = [];
 	private bool _initialized = false;
 	private SystemParamAccess? _cachedAccess;
 	private App? _app;
@@ -1561,25 +1585,24 @@ public class ParameterizedSystem : ISystem
 			{
 				param.Initialize(_app);
 			}
+			_fetch = Array.ConvertAll(_parameters, p => (Action<App>)p.Fetch);
+			_commands = _parameters.OfType<Commands>().ToArray();
 			_initialized = true;
 		}
 
 		// Fetch latest data for all parameters
-		foreach (var param in _parameters)
+		foreach (var fetch in _fetch)
 		{
-			param.Fetch(_app);
+			fetch(_app);
 		}
 
 		// Run the system
 		_systemFn(world);
 
 		// Apply any queued commands (thread-safe per-system)
-		foreach (var param in _parameters)
+		foreach (var commands in _commands)
 		{
-			if (param is Commands commands)
-			{
-				commands.Apply();
-			}
+			commands.Apply();
 		}
 	}
 

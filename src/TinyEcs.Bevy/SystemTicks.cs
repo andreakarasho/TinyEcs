@@ -23,17 +23,31 @@ public static class SystemTicks
 	[ThreadStatic]
 	private static uint s_current;
 
+	// A single-threaded wasm runtime has one thread: a plain static skips the thread-static lookup
+	// every change-detected read paid there.
+	private static uint s_single;
+
+	private static bool SingleThread => OperatingSystem.IsWasi() || OperatingSystem.IsBrowser();
+
 	/// <summary>
 	/// The change tick of the system run in progress on this thread. Valid for
 	/// the duration of a system body, an observer flush, or an OnEnter/OnExit
 	/// handler.
 	/// </summary>
-	public static uint Current => s_current;
+	public static uint Current => SingleThread ? s_single : s_current;
 
 	/// <summary>
 	/// Bump the world's change tick and publish the new value as this thread's
 	/// current system tick. Called once per system run and once per observer
 	/// flush.
 	/// </summary>
-	public static uint Advance(TinyEcs.World world) => s_current = world.BumpTick();
+	public static uint Advance(TinyEcs.World world)
+	{
+		var tick = world.BumpTick();
+		if (SingleThread)
+			s_single = tick;
+		else
+			s_current = tick;
+		return tick;
+	}
 }
