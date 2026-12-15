@@ -432,8 +432,7 @@ public class SystemDescriptor
 		// happen before the params Fetch, hence before System.Run.
 		SystemTicks.Advance(world);
 
-		// Plain Res: fetch the profiler resource per run (App always registers it).
-		var profiler = App?.GetResource<SystemProfiler>();
+		var profiler = App?.Profiler;
 		if (profiler is not { Enabled: true })
 		{
 			System.Run(world);
@@ -639,6 +638,24 @@ public class App
 
 	/// <summary>Bumped whenever a resource is added, replaced or removed: a cached <see cref="ResourceBox{T}"/> is good while it holds.</summary>
 	internal int ResourceEpoch => Volatile.Read(ref _resourceEpoch);
+
+	private SystemProfiler? _profiler;
+	private int _profilerEpoch = -1;
+
+	/// <summary>The SystemProfiler resource, looked up again only after a resource is added or removed (every system run asks).</summary>
+	internal SystemProfiler? Profiler
+	{
+		get
+		{
+			var epoch = ResourceEpoch;
+			if (_profilerEpoch != epoch)
+			{
+				_profiler = _appState.Resources.TryGetValue(typeof(SystemProfiler), out var boxed) ? ((ResourceBox<SystemProfiler>)boxed).Value : null;
+				_profilerEpoch = epoch;
+			}
+			return _profiler;
+		}
+	}
 
 	// ------------------------------------------------------------------
 	// App-side Bevy state API
@@ -1334,8 +1351,8 @@ public class App
 
 		if (!startup)
 		{
-			var profiler = GetResource<SystemProfiler>();
-			if (profiler.Enabled)
+			var profiler = Profiler;
+			if (profiler is { Enabled: true })
 				ReportSystemProfileIfDue(profiler);
 		}
 	}
