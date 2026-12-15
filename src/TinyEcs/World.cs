@@ -232,6 +232,9 @@ public sealed partial class World : IDisposable
 		=> ref _slotComponents[_idToSlot[id]];
 
 
+	// The entity's record, or a null ref when it is dead or never existed.
+	internal ref EcsRecord TryGetRecord(EcsID id) => ref _entities.Get(id);
+
 	internal ref EcsRecord GetRecord(EcsID id)
 	{
 		ref var record = ref _entities.Get(id);

@@ -89,6 +89,10 @@ public sealed class Query
 	private readonly List<Archetype> _matchedArchetypes;
 	private readonly HashSet<EcsID> _archetypesIdSet;
 	private EcsID _lastArchetypeIdMatched;
+	// The last archetype a single-entity Iter asked about and whether it matched: lookups in a
+	// loop mostly land in the same archetype, and the id set probe was a hashed lookup each.
+	private Archetype? _probeArchetype;
+	private bool _probeMatched;
 	private ulong _lastStructuralVersion;
 	private readonly int[] _indices;
 	private readonly ulong[] _termIdsAccess;
@@ -183,6 +187,7 @@ public sealed class Query
 		_archetypesIdSet.Clear();
 		foreach (var arch in _matchedArchetypes)
 			_archetypesIdSet.Add(arch.Id);
+		_probeArchetype = null;
 	}
 
 	public int Count()
@@ -208,10 +213,16 @@ public sealed class Query
 	{
 		Match();
 
-		if (World.Exists(entity))
+		ref var record = ref World.TryGetRecord(entity);
+		if (!Unsafe.IsNullRef(ref record))
 		{
-			ref var record = ref World.GetRecord(entity);
-			if (_archetypesIdSet.Contains(record.Archetype.Id))
+			var arch = record.Archetype;
+			if (!ReferenceEquals(arch, _probeArchetype))
+			{
+				_probeMatched = _archetypesIdSet.Contains(arch.Id);
+				_probeArchetype = arch;
+			}
+			if (_probeMatched)
 			{
 				var archetypes = new ReadOnlySpan<Archetype>(ref record.Archetype);
 				return Iter(archetypes, record.Row, 1);
