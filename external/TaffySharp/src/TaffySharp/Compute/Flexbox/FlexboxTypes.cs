@@ -102,6 +102,44 @@ internal sealed class FlexItem
     /// <summary>Out-of-flow candidates bubbled up from the item's subtree.</summary>
     public OofCandidates OofCandidates;
 
+    /// <summary>Back to a fresh item (the pool reuses them).</summary>
+    public void Reset()
+    {
+        Node = default;
+        Order = default;
+        Size = default;
+        SizeStyle = default;
+        MinSize = default;
+        MaxSize = default;
+        AspectRatio = default;
+        AlignSelf = default;
+        Overflow = default;
+        Contain = default;
+        ScrollbarWidth = default;
+        FlexShrink = default;
+        FlexGrow = default;
+        FlexBasisIsDefinite = default;
+        ResolvedMinimumMainSize = default;
+        RelativeInset = default;
+        Margin = default;
+        MarginIsAuto = default;
+        Padding = default;
+        Border = default;
+        FlexBasis = default;
+        InnerFlexBasis = default;
+        Violation = default;
+        Frozen = default;
+        ContentFlexFraction = default;
+        HypotheticalInnerSize = default;
+        HypotheticalOuterSize = default;
+        TargetSize = default;
+        OuterTargetSize = default;
+        Baseline = default;
+        OffsetMain = default;
+        OffsetCross = default;
+        OofCandidates = default;
+    }
+
     /// <summary>Returns the box sizing adjustment (padding + border for content-box sizing).</summary>
     public Size<float> BoxSizingAdjustment(ICoreStyle style) =>
         style.BoxSizing == BoxSizing.ContentBox ? Padding.Add(Border).SumAxes() : TaffySharp.Size.Zero;
@@ -127,6 +165,8 @@ internal sealed class FlexItem
 internal sealed class FlexLine
 {
     public FlexLine(List<FlexItem> items) => Items = items;
+
+    public FlexLine() => Items = null!;
 
     /// <summary>The items in this line.</summary>
     public List<FlexItem> Items;
@@ -181,5 +221,76 @@ internal sealed class AlgoConstants
         }
 
         return crossAvailableSpace;
+    }
+}
+
+/// <summary>
+/// The flex algorithm's working objects (items, lines, constants and their lists), reused across
+/// layouts. A container takes them as a stack frame: <see cref="Enter"/> before, <see cref="Leave"/>
+/// after, so the nested layouts of its children (which run in between) take the ones above its own.
+/// </summary>
+internal sealed class FlexScratch
+{
+    [ThreadStatic] private static FlexScratch? s_current;
+
+    public static FlexScratch Current => s_current ??= new FlexScratch();
+
+    private readonly List<FlexItem> _items = new();
+    private readonly List<FlexLine> _lines = new();
+    private readonly List<AlgoConstants> _constants = new();
+    private readonly List<List<FlexItem>> _itemLists = new();
+    private readonly List<List<FlexLine>> _lineLists = new();
+    private int _item, _line, _constant, _itemList, _lineList;
+
+    public readonly record struct Mark(int Item, int Line, int Constant, int ItemList, int LineList);
+
+    public Mark Enter() => new(_item, _line, _constant, _itemList, _lineList);
+
+    public void Leave(Mark m) => (_item, _line, _constant, _itemList, _lineList) = (m.Item, m.Line, m.Constant, m.ItemList, m.LineList);
+
+    public FlexItem Item()
+    {
+        if (_item == _items.Count)
+            _items.Add(new FlexItem());
+        FlexItem item = _items[_item++];
+        item.Reset();
+        return item;
+    }
+
+    public FlexLine Line(List<FlexItem> items)
+    {
+        if (_line == _lines.Count)
+            _lines.Add(new FlexLine());
+        FlexLine line = _lines[_line++];
+        line.Items = items;
+        line.CrossSize = 0f;
+        line.OffsetCross = 0f;
+        return line;
+    }
+
+    /// <summary>Every field is set by the caller.</summary>
+    public AlgoConstants Constants()
+    {
+        if (_constant == _constants.Count)
+            _constants.Add(new AlgoConstants());
+        return _constants[_constant++];
+    }
+
+    public List<FlexItem> ItemList()
+    {
+        if (_itemList == _itemLists.Count)
+            _itemLists.Add(new List<FlexItem>());
+        List<FlexItem> list = _itemLists[_itemList++];
+        list.Clear();
+        return list;
+    }
+
+    public List<FlexLine> LineList()
+    {
+        if (_lineList == _lineLists.Count)
+            _lineLists.Add(new List<FlexLine>());
+        List<FlexLine> list = _lineLists[_lineList++];
+        list.Clear();
+        return list;
     }
 }
