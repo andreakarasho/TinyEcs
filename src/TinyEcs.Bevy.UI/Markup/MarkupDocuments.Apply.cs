@@ -272,6 +272,10 @@ public sealed partial class MarkupDocuments
 			if (n.Width.IsAuto && n.Height.IsAuto) (n.Width, n.Height) = (Val.Px(size.X), Val.Px(size.Y));
 			else if (n.Width.IsAuto != n.Height.IsAuto && size.Y > 0 && n.AspectRatio == 0) n.AspectRatio = size.X / size.Y;
 		}
+		// A button centres its label in a height taller than it, whatever the lines' own alignment.
+		// shortcut: only inline content (text, icons), a block inside a button stays on top until one needs it.
+		if (e.Dom.Tag == "button" && !e.Generated && e.InlineContent && n.FlexWrap == FlexWrap.Wrap)
+			n.AlignContent ??= AlignContent.Center;
 		e.CssNode = n;
 		var radius = Paint(c, e, s, n, lengths);
 
