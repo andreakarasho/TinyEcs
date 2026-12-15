@@ -325,10 +325,12 @@ public sealed partial class MarkupDocuments
 		}
 		e.Imaged = true;
 		var fit = ImageFit.Parse(s, lengths);
+		var repeat = s.Keyword(Prop.BackgroundRepeat);
 		var size = Hooks.Image(commands, e.Entity, new ImageRequest
 		{
 			Src = src, Base = e.Page.Base, Opacity = s.Hidden ? 0 : s.Opacity, Fit = fit,
-			Repeat = s.Keyword(Prop.BackgroundRepeat) is "repeat" or "repeat-x" or "repeat-y" or "round" or "space",
+			OneRow = repeat == "repeat-x", OneColumn = repeat == "repeat-y",
+			Repeat = repeat is "repeat" or "repeat-x" or "repeat-y" or "round" or "space",
 		});
 		// A sliced image is a frame for whatever box it gets: it has no size of its own.
 		return fit.Slice > 0 ? null : size;

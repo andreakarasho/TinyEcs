@@ -19,13 +19,13 @@ public class UiMarkupTests
 	private static readonly UiColor Red = new(255, 0, 0), Blue = new(0, 0, 255), Green = new(0, 128, 0);
 
 	/// What the test image hook was asked to draw.
-	private record struct Img(string Src, bool Repeat, float Opacity);
+	private record struct Img(string Src, bool Repeat, float Opacity, bool OneRow = false);
 
 	private static MarkupHooks Images() => new()
 	{
 		Image = (c, e, r) =>
 		{
-			c.Entity(e).Insert(new Img(r.Src, r.Repeat, r.Opacity));
+			c.Entity(e).Insert(new Img(r.Src, r.Repeat, r.Opacity, r.OneRow));
 			return new Vector2(10, 10);
 		},
 		ClearImage = (c, e) => c.Entity(e).Remove<Img>(),
@@ -307,11 +307,12 @@ public class UiMarkupTests
 		Props.Alias("-host-image-slice", Prop.ImageSlice);
 		var p = new PageRig(@"<style>.box { background-image: url('gump:1') } .box.off { background-image: none } .tile { background-repeat: repeat }
 			#fade { opacity: 0.5; background-color: #ff0000 } #inner { opacity: 50% }</style>
-			<div id=a class=box></div><div id=t class='box tile'></div>
+			<div id=a class=box></div><div id=t class='box tile'></div><div id=row class=box style='background-repeat: repeat-x'></div>
 			<div id=fade><div id=inner class=box style='background-color: #0000ff'>x</div></div><img id=i src='art:2'><img id=w src='art:3' style='width: 80px'>", Images());
 		var (a, inner, i) = (p.E("a"), p.E("inner"), p.E("i"));
 		Assert.Equal(new Img("gump:1", false, 1), p.Get<Img>(a));
-		Assert.True(p.Get<Img>(p.E("t"))!.Value.Repeat);
+		Assert.True(p.Get<Img>(p.E("t"))!.Value is { Repeat: true, OneRow: false });
+		Assert.True(p.Get<Img>(p.E("row"))!.Value is { Repeat: true, OneRow: true });
 		Assert.Equal("art:2", p.Get<Img>(i)!.Value.Src);
 		Assert.Equal((Val.Px(80), Val.Auto, 1f), (p.Node("w").Width, p.Node("w").Height, p.Node("w").AspectRatio));
 		p.Docs.AddClass(p["a"], "off");

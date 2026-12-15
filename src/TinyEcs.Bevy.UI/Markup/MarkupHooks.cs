@@ -39,6 +39,9 @@ public readonly struct ImageRequest
 	public required string Base { get; init; }
 	/// <summary>`background-repeat: repeat`: tile the box instead of drawing the image once.</summary>
 	public bool Repeat { get; init; }
+	/// <summary>With <see cref="Repeat"/>: `repeat-x` / `repeat-y`, one row or column of tiles.</summary>
+	public bool OneRow { get; init; }
+	public bool OneColumn { get; init; }
 	/// <summary>The element's effective `opacity` (its ancestors' included).</summary>
 	public float Opacity { get; init; }
 	public ImageFit Fit { get; init; }

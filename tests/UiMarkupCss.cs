@@ -45,6 +45,8 @@ public class UiMarkupCssTests
 		Assert.Equal(("1px", "4px"), (get("border-top-left-radius"), get("border-bottom-left-radius")));
 		Assert.Equal("inherit", get("padding-left"));
 		Assert.Null(get("bogus"));
+		get = Inline("font: inherit");
+		Assert.Equal(("inherit", "inherit"), (get("font-size"), get("font-family")));
 		get = Inline("background: url(a.png) no-repeat #123");
 		Assert.Equal(("url(a.png)", "no-repeat", "#123"), (get("background-image"), get("background-repeat"), get("background-color")));
 		Assert.Equal((0, 3), ((int)StyleMap.Line("span 3").Start, (int)StyleMap.Line("span 3").Span));

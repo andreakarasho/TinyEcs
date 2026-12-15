@@ -301,6 +301,8 @@ internal static class CssSheet
 		new[] { Prop.BorderTopLeftRadius, Prop.BorderTopRightRadius, Prop.BorderBottomRightRadius, Prop.BorderBottomLeftRadius },
 	};
 
+	private static readonly Prop[] FontProps = { Prop.FontSize, Prop.FontFamily, Prop.FontWeight, Prop.FontStyle, Prop.LineHeight };
+
 	private static bool IsBorderStyle(string v)
 		=> v.ToLowerInvariant() is "none" or "hidden" or "solid" or "dashed" or "dotted" or "double" or "groove" or "ridge" or "inset" or "outset";
 
@@ -389,6 +391,11 @@ internal static class CssSheet
 				Add(Prop.FlexBasis, basis);
 				return;
 			}
+			// shortcut: only `font: inherit` and the like, when a page writes a whole font in one line split it here.
+			case "font" when global:
+				foreach (var p in FontProps)
+					Add(p, value);
+				return;
 			case "flex-flow":
 				foreach (var word in w)
 					Add(word.Contains("wrap", StringComparison.OrdinalIgnoreCase) ? Prop.FlexWrap : Prop.FlexDirection, word);
