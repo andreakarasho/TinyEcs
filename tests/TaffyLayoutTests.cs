@@ -128,6 +128,27 @@ public class TaffyLayoutTests
 	}
 
 	[Fact]
+	public void Every_command_carries_the_place_of_the_window_it_is_in()
+	{
+		var t = New();
+		ElementDeclaration El(string name) => new() { Id = ElementId.Hash(name), BackgroundColor = new Color(255, 255, 255, 255) };
+		t.BeginLayout();
+		t.OpenElement(El("win"), Abs(Fx(100, 50), 10.5f, 4));
+		t.OpenElement(El("field"), Fx(40, 20));
+		t.AddText("hi", Ten);
+		t.CloseElement();
+		t.OpenElement(El("popup") with { Floating = new FloatingConfig { ZIndex = 1 } }, Abs(Fx(10, 10), 3, 3));
+		t.CloseElement();
+		t.CloseElement();
+		t.OpenElement(El("other"), Abs(Fx(20, 20), 200.25f, 30));
+		t.CloseElement();
+		var at = t.EndLayout().ToArray().Select(c => c.Window).ToArray();
+		Vector2 win = new(10.5f, 4), other = new(200.25f, 30);
+		// The popup is a z root of its own, painted last, and still the window's.
+		Assert.Equal([win, win, win, other, win], at);
+	}
+
+	[Fact]
 	public void Percent_takes_what_fixed_siblings_and_gaps_leave()
 	{
 		var t = New();

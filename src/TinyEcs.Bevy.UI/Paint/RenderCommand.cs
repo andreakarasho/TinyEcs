@@ -30,6 +30,12 @@ public struct RenderCommand
     /// </summary>
     public RenderCommandType CommandType;
 
+    /// <summary>
+    /// The laid-out top-left of the window (the viewport's child) the element is in. A renderer that moves every
+    /// command of a window by what puts this on a whole pixel rounds its contents alike wherever the window is.
+    /// </summary>
+    public System.Numerics.Vector2 Window;
+
     // Type-specific render data (only one is valid based on CommandType)
     public RectangleRenderData Rectangle;
     public GradientRenderData Gradient;

@@ -183,7 +183,8 @@ public sealed partial class TaffyLayout
 	{
 		if (_commandCount == _commands.Length)
 			Array.Resize(ref _commands, _commands.Length * 2);
-		_commands[_commandCount++] = c;
+		_commands[_commandCount] = c;
+		_commands[_commandCount++].Window = _window;
 	}
 
 	// ── scroll containers, the wheel and the pointer ─────────────────────────

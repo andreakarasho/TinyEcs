@@ -1,3 +1,4 @@
+using System.Numerics;
 using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI;
@@ -7,6 +8,15 @@ namespace TinyEcs.Bevy.UI;
 public sealed partial class TaffyLayout
 {
 	private readonly List<(int Elem, short Z, long Order)> _roots = new();
+	/// What the commands pushed now carry as <see cref="RenderCommand.Window"/>.
+	private Vector2 _window;
+
+	private Vector2 WindowOf(int i)
+	{
+		if (i <= 0) return default;
+		while (Elems[i].Parent > 0) i = Elems[i].Parent;
+		return new Vector2(Elems[i].BBox.X, Elems[i].BBox.Y);
+	}
 
 	/// What a clipping element clips to: its box inside a border in the layout (CSS's padding box), the
 	/// whole box when the border is paint only.
@@ -69,6 +79,7 @@ public sealed partial class TaffyLayout
 		foreach (var (r, z, _) in _roots)
 		{
 			var e = Elems[r];
+			_window = WindowOf(r);
 			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip))
 			{
 				EmitElem(r, z, default, false);
@@ -214,6 +225,7 @@ public sealed partial class TaffyLayout
 			}
 			if (!child.IsText)
 			{
+				if (i == 0) _window = WindowOf(c);
 				EmitElem(c, z, clip, hasClip);
 				continue;
 			}
