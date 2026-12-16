@@ -281,7 +281,6 @@ public sealed partial class World : IDisposable
 
 		record.Row = record.Archetype.MoveEntity(foundArch!, record.Row, true);
 		record.Archetype = foundArch!;
-		_structuralChangeVersion++;
 		EndDeferred();
 
 #if USE_PAIR
@@ -367,7 +366,6 @@ public sealed partial class World : IDisposable
 
 		record.Row = record.Archetype.MoveEntity(foundArch!, record.Row, false);
 		record.Archetype = foundArch!;
-		_structuralChangeVersion++;
 		EndDeferred();
 
 		// Fire both OnComponentAdded (first time) and OnComponentSet (all times)

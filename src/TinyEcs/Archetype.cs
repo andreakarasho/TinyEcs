@@ -518,7 +518,8 @@ public sealed class Archetype : IComparable<Archetype>
 					continue;
 				}
 
-				if (result == ArchetypeSearchResult.Found && node._count > 0)
+				// Empty ones too: the list then stays right as entities come and go.
+				if (result == ArchetypeSearchResult.Found)
 				{
 					matched.Add(node);
 				}

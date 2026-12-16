@@ -173,7 +173,7 @@ public sealed class Query
 
 	private void Match()
 	{
-		// Check if either new archetypes were created OR entities moved between archetypes
+		// Only archetypes made or removed change the list; an entity moving between them doesn't.
 		if (_lastArchetypeIdMatched == World.LastArchetypeId &&
 			_lastStructuralVersion == World.StructuralChangeVersion)
 			return;
