@@ -118,10 +118,14 @@ internal static class Lookup
 
 		static Component()
 		{
-			_arrayCreator.Add(Value.ID, count => Size > 0 ? new T[count] : Array.Empty<T>());
-			_columnCreator.Add(Value.ID, count => new Column<T>(Size > 0 ? count : 0));
-			_components.Add(Value.ID, Value);
-			_types.Add(Value.ID, typeof(T));
+			// Two types used for the first time on two threads: unguarded, one of them gets lost.
+			lock (_components)
+			{
+				_arrayCreator.Add(Value.ID, count => Size > 0 ? new T[count] : Array.Empty<T>());
+				_columnCreator.Add(Value.ID, count => new Column<T>(Size > 0 ? count : 0));
+				_components.Add(Value.ID, Value);
+				_types.Add(Value.ID, typeof(T));
+			}
 		}
 
 		// credit: BeanCheeseBurrito from Flecs.NET
