@@ -372,7 +372,7 @@ internal static class LayoutSystem
 				Forget(cache, rec, rootId);
 			rec.Ops.Clear();
 			rec.Seen = pass;
-			EmitNode(rootId, in node.Ref, in s_viewport, c, q, s, inheritedZ: 0, rec.Ops, cache, profiler);
+			EmitNode(rootId, in node.Ref, in s_viewport, c, q, s, new Layer(), rec.Ops, cache, profiler);
 			foreach (var op in rec.Ops)
 				if (op.Kind == LayoutCache.OpKind.Open)
 					cache.RootOf[op.Entity] = rootId;
@@ -512,7 +512,7 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, int inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
 		if (node.Display == Display.None)
@@ -533,7 +533,7 @@ internal static class LayoutSystem
 		// DFS order). Backward-compatible: an element that sets its own z is
 		// unchanged.
 		var tBuild = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-		int resolvedZ = ResolveZ(entityId, q, inheritedZ);
+		var resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
 		var decl = BuildDecl(entityId, in node, q, scale, resolvedZ);
 		var style = CachedStyle(cache, entityId, in node, GridOf(entityId, in node, in parent, q), in parent, scale);
@@ -606,20 +606,26 @@ internal static class LayoutSystem
 		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Close });
 	}
 
+	/// A place in the paint order: the window's global z, then the local z-orders from the outermost element down to
+	/// the own one, 16 bits each, so a local z only orders what is inside the same ancestor with one.
+	// shortcut: three levels of local z inside a window, a fourth follows its third, more bits when one needs it.
+	private readonly record struct Layer(int Z, long Local = 0, int Level = 0);
+
 	// Own z wins; absent z inherits the ancestor's (threaded down the walk).
-	private static int ResolveZ(ulong entityId, UiLayoutQueries q, int inheritedZ)
+	private static Layer ResolveZ(ulong entityId, UiLayoutQueries q, in Layer inherited)
 	{
 		if (q.GlobalZIndexes.TryGet(entityId, out var gz))
 		{
 			var (_, p) = gz;
-			return p.Ref.Value;
+			return new(p.Ref.Value);
 		}
-		if (q.ZIndexes.TryGet(entityId, out var z))
+		if (inherited.Level < 3 && q.ZIndexes.TryGet(entityId, out var z))
 		{
 			var (_, p) = z;
-			return p.Ref.Value;
+			var own = (long)Math.Clamp(p.Ref.Value, short.MinValue, short.MaxValue) << (32 - 16 * inherited.Level);
+			return new(inherited.Z, inherited.Local + own, inherited.Level + 1);
 		}
-		return inheritedZ;
+		return inherited;
 	}
 
 	private static GridSpec GridOf(ulong entityId, in Node node, in Node parent, UiLayoutQueries q)
@@ -850,7 +856,7 @@ internal static class LayoutSystem
 	private static Tf.Rect<Tf.LengthPercentage> Whole(in UiRect r, float scale)
 		=> new(Whole(r.Left, scale), Whole(r.Right, scale), Whole(r.Top, scale), Whole(r.Bottom, scale));
 
-	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, float scale, int resolvedZ)
+	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, float scale, in Layer resolvedZ)
 	{
 		var decl = new ElementDeclaration
 		{
@@ -929,7 +935,8 @@ internal static class LayoutSystem
 			decl.Floating = new FloatingConfig
 			{
 				AttachTo = FloatingAttachTo.Parent,
-				ZIndex = (short)Math.Clamp(resolvedZ, short.MinValue, short.MaxValue),
+				ZIndex = (short)Math.Clamp(resolvedZ.Z, short.MinValue, short.MaxValue),
+				Local = resolvedZ.Local,
 				ClipTo = q.ClipToParents.Contains(entityId) ? FloatingClipTo.AttachedParent : FloatingClipTo.None,
 			};
 		}

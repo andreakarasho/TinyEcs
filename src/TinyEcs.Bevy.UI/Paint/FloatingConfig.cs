@@ -138,6 +138,11 @@ public struct FloatingConfig
     public short ZIndex;
 
     /// <summary>
+    /// Order inside `ZIndex`: the local z-orders from the outermost down, 16 bits each (see LayoutSystem.Layer).
+    /// </summary>
+    public long Local;
+
+    /// <summary>
     /// How the floating element attaches to its parent.
     /// </summary>
     public FloatingAttachPoints AttachPoints;

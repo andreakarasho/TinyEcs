@@ -687,6 +687,30 @@ public class UiBevyTests
 	}
 
 	[Fact]
+	public void A_local_zindex_orders_inside_its_window_only()
+	{
+		var app = MakeApp();
+		app.AddSystem((Commands c) =>
+		{
+			EntityCommands Box(byte red) => c.Spawn()
+				.Insert(new UiNode { Display = Display.Flex, PositionType = PositionType.Absolute, Width = Val.Px(40), Height = Val.Px(40) })
+				.Insert(new BackgroundColor(new UiColor { R = red, A = 255 }));
+			EntityCommands window = Box(1).Insert(new GlobalZIndex(40)), over = Box(2).Insert(new GlobalZIndex(41));
+			EntityCommands menu = Box(5).Insert(new ZIndex(5)), plain = Box(3), back = Box(6).Insert(new ZIndex(-1)), inMenu = Box(4).Insert(new ZIndex(1)), under = Box(7).Insert(new ZIndex(4));
+			c.AddChild(window, menu);
+			c.AddChild(menu, inMenu);
+			c.AddChild(window, plain);
+			c.AddChild(window, back);
+			c.AddChild(window, under);
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.Run();
+		var order = new List<int>();
+		foreach (var cmd in app.GetResource<UiRenderCommands>().Span)
+			if (cmd.CommandType == RenderCommandType.Rectangle) order.Add((int)cmd.Rectangle.BackgroundColor.R);
+		Assert.Equal([6, 1, 3, 7, 5, 4, 2], order);
+	}
+
+	[Fact]
 	public void Absolute_zindex_orders_render_commands()
 	{
 		var app = MakeApp();

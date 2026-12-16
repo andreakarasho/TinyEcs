@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.UI;
 // tree, then each absolute element's (a z root of its own) by z, stable.
 public sealed partial class TaffyLayout
 {
-	private readonly List<(int Elem, short Z)> _roots = new();
+	private readonly List<(int Elem, short Z, long Order)> _roots = new();
 
 	/// What a clipping element clips to: its box inside a border in the layout (CSS's padding box), the
 	/// whole box when the border is paint only.
@@ -49,13 +49,16 @@ public sealed partial class TaffyLayout
 		_roots.Clear();
 		for (var i = 0; i < Elems.Count; i++)
 			if (i == 0 || Elems[i].Absolute)
-				_roots.Add((i, i == 0 ? (short)0 : Elems[i].Decl.Floating?.ZIndex ?? 0));
+			{
+				var f = i == 0 ? null : Elems[i].Decl.Floating;
+				_roots.Add((i, f?.ZIndex ?? 0, ((long)(f?.ZIndex ?? 0) << 48) + (f?.Local ?? 0)));
+			}
 		// Insertion sort: stable, and the roots come nearly sorted.
 		for (var i = 1; i < _roots.Count; i++)
 		{
 			var key = _roots[i];
 			var j = i - 1;
-			while (j >= 0 && _roots[j].Z > key.Z)
+			while (j >= 0 && _roots[j].Order > key.Order)
 			{
 				_roots[j + 1] = _roots[j];
 				j--;
@@ -63,7 +66,7 @@ public sealed partial class TaffyLayout
 			_roots[j + 1] = key;
 		}
 
-		foreach (var (r, z) in _roots)
+		foreach (var (r, z, _) in _roots)
 		{
 			var e = Elems[r];
 			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip))

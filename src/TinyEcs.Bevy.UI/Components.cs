@@ -129,7 +129,7 @@ public struct UiImage
 	public UiColor Tint;
 }
 
-/// Local layering order. Higher values render on top of siblings.
+/// Local layering order. Higher values render on top of siblings, inside the nearest ancestor with a z of either kind.
 /// Currently only respected on `PositionType.Absolute` elements (Clay z-sorts
 /// floating elements only). Non-absolute siblings stack in tree order.
 public struct ZIndex       { public int Value; public ZIndex(int v)       => Value = v; }
