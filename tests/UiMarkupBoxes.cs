@@ -217,6 +217,16 @@ public class UiMarkupBoxesTests
 	}
 
 	[Fact]
+	public void A_full_scroll_box_does_not_squeeze_what_has_no_height()
+	{
+		string Css(string overflow) => "#box { display: flex; flex-direction: column; width: 100px; height: 60px; overflow-y: " + overflow + " } #in { height: 30px; flex: none } #rest { height: 90px; flex: none }";
+		const string Body = "<div id=box><div id=title><div id=in></div></div><div id=rest></div></div>";
+		var p = Page(Css("auto"), Body);
+		Assert.Equal((30f, p.Box(p.E("title")).Y + 30), (p.Box(p.E("title")).H, p.Box(p.E("rest")).Y));
+		Assert.Equal(0, Page(Css("visible"), Body) is var q ? q.Box(q.E("title")).H : -1);
+	}
+
+	[Fact]
 	public void A_sticky_box_stays_in_view_as_far_as_its_parent_reaches()
 	{
 		var p = Page("#box { width: 100px; height: 100px; overflow: auto scroll; overflow-x: scroll } #row { display: flex; flex-direction: row; flex: none; width: 300px; height: 40px } "

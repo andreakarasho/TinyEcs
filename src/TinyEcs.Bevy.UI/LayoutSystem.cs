@@ -232,6 +232,7 @@ public sealed class LayoutCache
 		public Display ParentDisplay;
 		public FlexDirection ParentDir;
 		public ValType ParentW, ParentH;
+		public bool ParentScrollsX, ParentScrollsY;
 		public float Scale;
 		public TaffySharp.Style Style;
 	}
@@ -655,7 +656,7 @@ internal static class LayoutSystem
 	{
 		ref var e = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(cache.Styles, entityId, out var exists);
 		if (exists && e.Scale == scale && e.ParentDisplay == parent.Display && e.ParentDir == parent.FlexDirection
-			&& e.ParentW == parent.Width.Type && e.ParentH == parent.Height.Type && e.Node == node && e.Grid == grid)
+			&& e.ParentW == parent.Width.Type && e.ParentH == parent.Height.Type && e.ParentScrollsX == parent.ScrollsX && e.ParentScrollsY == parent.ScrollsY && e.Node == node && e.Grid == grid)
 			return e.Style;
 		e = new LayoutCache.StyleEntry
 		{
@@ -665,6 +666,8 @@ internal static class LayoutSystem
 			ParentDir = parent.FlexDirection,
 			ParentW = parent.Width.Type,
 			ParentH = parent.Height.Type,
+			ParentScrollsX = parent.ScrollsX,
+			ParentScrollsY = parent.ScrollsY,
 			Scale = scale,
 			Style = NodeStyle(in node, in grid, in parent, scale),
 		};
@@ -761,6 +764,14 @@ internal static class LayoutSystem
 		var exact = node.FlexGrow == null && node.FlexShrink == null;
 		Axis(s, true, node.Width, node.MinWidth, node.MaxWidth, parent.Width, abs || !flexParent, parentRow, exact, scale);
 		Axis(s, false, node.Height, node.MinHeight, node.MaxHeight, parent.Height, abs || !flexParent, parentRow, exact, scale);
+		// CSS's automatic minimum, in a scroll box only: what doesn't fit scrolls, it isn't squeezed over its neighbour.
+		if (!abs && flexParent && node.FlexShrink > 0 && node.FlexBasis.Type is not (ValType.Px or ValType.Percent))
+		{
+			if (parentRow && parent.ScrollsX && !node.ScrollsX && node.MinWidth.Type == ValType.Auto && node.Width.Type == ValType.Auto)
+				s.MinSize = new(Tf.LengthPercentageAuto.Auto, s.MinSize.Height);
+			else if (!parentRow && parent.ScrollsY && !node.ScrollsY && node.MinHeight.Type == ValType.Auto && node.Height.Type == ValType.Auto)
+				s.MinSize = new(s.MinSize.Width, Tf.LengthPercentageAuto.Auto);
+		}
 		if (node.FlexGrow is { } grow)
 			s.FlexGrow = grow;
 		if (node.FlexBasis.Type is ValType.Px or ValType.Percent)
