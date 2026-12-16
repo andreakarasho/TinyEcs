@@ -402,6 +402,24 @@ public sealed partial class MarkupDocuments
 
 	/// <summary>The element's entity, 0 until its page's next sync.</summary>
 	public ulong EntityOf(ulong handle) => Find(handle)?.Entity ?? 0;
+
+	/// <summary>The element's entity, made now when its page has yet to sync (0: no such element). Its page's sync
+	/// puts it in its place.</summary>
+	public ulong EnsureEntity(ulong handle, World world)
+	{
+		if (Find(handle) is not { } e)
+			return 0;
+		// The page's own entity is the window it is attached to.
+		if (e.Entity == 0 && e != e.Page.Body && e != e.Page.Html)
+		{
+			var entity = world.Entity();
+			entity.Set(Node.Default);
+			e.Entity = entity.ID;
+			_byEntity[e.Entity] = e;
+		}
+		return e.Entity;
+	}
+
 	/// <summary>The entity that holds a text field's `Text` (0: no text field, or not in the world yet).</summary>
 	public ulong FieldOf(ulong handle) => Find(handle) is { Kind: ElementKind.TextInput } e ? e.Part : 0;
 
