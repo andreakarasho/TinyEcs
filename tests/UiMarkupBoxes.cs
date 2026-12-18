@@ -15,8 +15,6 @@ namespace TinyEcs.Tests;
 [Collection("ClayUi")]
 public class UiMarkupBoxesTests
 {
-	public UiMarkupBoxesTests() => Props.Alias("-cuo-border-layout", Prop.BorderLayout);
-
 	private static PageRig Page(string css, string body, MarkupHooks? hooks = null)
 	{
 		var p = new PageRig($"<!doctype html><html><head><style>{css}</style></head><body>{body}</body></html>", hooks);
@@ -73,7 +71,7 @@ public class UiMarkupBoxesTests
 	public void Borders_take_no_room_unless_they_ask()
 	{
 		Frozen("border_room", At(Page("#a { width: 50px; height: 50px; border: 2px solid red } #c { width: 100%; height: 10px }", "<div id=a><div id=c></div></div>"), "a", "c"));
-		Frozen("border_layout", At(Page(".b { display: flex; width: 50px; height: 30px; border: 3px solid red; align-items: flex-start } .b > div { width: 5px; height: 5px } #on { -cuo-border-layout: true }",
+		Frozen("border_layout", At(Page(".b { display: flex; width: 50px; height: 30px; border: 3px solid red; align-items: flex-start } .b > div { width: 5px; height: 5px } #on { -ui-border-layout: true }",
 			"<div class=b id=off><div id=x></div></div><div class=b id=on><div id=y></div></div>"), "off", "x", "on", "y"));
 	}
 
