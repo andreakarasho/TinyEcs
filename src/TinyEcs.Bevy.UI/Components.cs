@@ -130,6 +130,11 @@ public record struct BoxShadow
 	public float BlurRadius, SpreadRadius;
 }
 
+/// <summary>Blurs what is painted behind the node, inside its box (<c>backdrop-filter: blur()</c>): the radius is the
+/// blur's standard deviation. Shows through a translucent <see cref="BackgroundColor"/>.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
+public record struct BackdropBlur { public float Radius; }
+
 public struct UiImage
 {
 	public object? ImageData;

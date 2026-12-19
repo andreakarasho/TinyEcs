@@ -205,6 +205,7 @@ new Node
 | `BorderRadius`    | Per-corner radius. Use `BorderRadius.All(r)` for uniform. |
 | `Outline`         | Outset stroke outside the border.                         |
 | `BoxShadow`       | Drop shadow (offset / blur / spread).                     |
+| `BackdropBlur`    | Blurs what is painted behind the node, inside its box.    |
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
 

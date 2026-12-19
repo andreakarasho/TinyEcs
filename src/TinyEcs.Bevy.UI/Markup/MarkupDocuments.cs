@@ -345,7 +345,7 @@ public sealed partial class MarkupDocuments
 	private void Adopt(Element body, Element old)
 	{
 		(body.Node, body.Interactive, body.RadioGroup, body.ClipToParent, body.PointerNone, body.Scrolls) = (old.Node, old.Interactive, old.RadioGroup, old.ClipToParent, old.PointerNone, old.Scrolls);
-		(body.Background, body.Border, body.Sides, body.Radius, body.Shadow, body.ZIndex) = (old.Background, old.Border, old.Sides, old.Radius, old.Shadow, old.ZIndex);
+		(body.Background, body.Border, body.Sides, body.Radius, body.Shadow, body.Backdrop, body.ZIndex) = (old.Background, old.Border, old.Sides, old.Radius, old.Shadow, old.Backdrop, old.ZIndex);
 		(body.Gradient, body.Template, body.Placement, body.PlacementNames, body.Bar, body.BarColors) = (old.Gradient, old.Template, old.Placement, old.PlacementNames, old.Bar, old.BarColors);
 		(body.Overlay, body.Imaged) = (old.Overlay, old.Imaged);
 	}

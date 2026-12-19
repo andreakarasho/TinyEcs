@@ -348,6 +348,7 @@ public class TaffyLayoutTests
 		a.CornerRadius = new CornerRadius(4, 4, 4, 4);
 		a.Border = new BorderConfig { Color = new Color(1, 2, 3, 255), Width = new BorderWidth(2, 2, 2, 2) };
 		a.Shadow = new ShadowConfig { Color = new Color(0, 0, 0, 255), OffsetX = 2, OffsetY = 3, BlurRadius = 4 };
+		a.BackdropBlur = 8;
 		a.Image = new ImageConfig { Tint = new Color(5, 5, 5, 255) };
 		a.Custom = new CustomConfig();
 		t.OpenElement(a, Fx(200, 100));
@@ -360,7 +361,7 @@ public class TaffyLayoutTests
 		t.CloseElement();
 		var kinds = t.EndLayout().ToArray().Select(c => c.CommandType).ToArray();
 		Assert.Equal(
-			[RenderCommandType.Shadow, RenderCommandType.Rectangle, RenderCommandType.Image, RenderCommandType.Custom, RenderCommandType.Text, RenderCommandType.Border],
+			[RenderCommandType.Backdrop, RenderCommandType.Shadow, RenderCommandType.Rectangle, RenderCommandType.Image, RenderCommandType.Custom, RenderCommandType.Text, RenderCommandType.Border],
 			kinds);
 	}
 

@@ -103,6 +103,7 @@ public enum Prop : byte
 	PointerEvents,
 	TextOverflow,
 	TextTransform,
+	BackdropFilter,
 }
 
 public static class Props
@@ -122,7 +123,7 @@ public static class Props
 		"grid-row-end", "grid-auto-rows", "grid-auto-columns", "grid-auto-flow", "grid-template-areas", "overflow-x", "overflow-y", "align-content",
 		"justify-items", "justify-self", "scrollbar-gutter", "-ui-border-layout", "-ui-image-rotate", "-ui-image-slice", "float", "clear", "direction",
 		"content", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "pointer-events", "text-overflow",
-		"text-transform",
+		"text-transform", "backdrop-filter",
 	};
 
 	internal static readonly int Count = Names.Length;

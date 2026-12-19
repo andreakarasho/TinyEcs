@@ -65,6 +65,11 @@ public struct ElementDeclaration
     public ShadowConfig? Shadow;
 
     /// <summary>
+    /// Standard deviation of the blur of what is behind the element (0: none).
+    /// </summary>
+    public float BackdropBlur;
+
+    /// <summary>
     /// User-defined data (passed through to render commands).
     /// </summary>
     public nint? UserData;

@@ -127,6 +127,17 @@ public sealed partial class TaffyLayout
 		var bg = d.BackgroundColor ?? default;
 		var radius = d.CornerRadius ?? default;
 
+		// First: the element's own shadow isn't behind it.
+		if (d.BackdropBlur > 0)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.Backdrop,
+				Id = e.Id,
+				ZIndex = z,
+				Backdrop = new BackdropRenderData { BlurRadius = d.BackdropBlur, CornerRadius = radius },
+			});
+
 		if (d.Shadow is { } sh)
 		{
 			// Grown by the offset, spread and blur, plus 1px so the innermost layer tucks under rounded corners.

@@ -383,6 +383,7 @@ public sealed partial class MarkupDocuments
 		var radius = StyleMap.Radius(s, lengths);
 		Put(c, ref e.Radius, radius == default ? null : radius);
 		Put(c, ref e.Shadow, !hidden && StyleMap.Shadow(s, lengths, current) is { } shadow ? shadow with { Color = Fade(shadow.Color, s.Opacity) } : null);
+		Put(c, ref e.Backdrop, hidden || s.Opacity <= 0 ? null : StyleMap.Backdrop(s, lengths));
 		return radius;
 	}
 

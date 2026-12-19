@@ -221,6 +221,10 @@ internal static class StyleMap
 		return l.Count < 2 ? null : new BoxShadow { Color = color, OffsetX = L(0), OffsetY = L(1), BlurRadius = L(2), SpreadRadius = L(3) };
 	}
 
+	/// `backdrop-filter: blur(...)`, the only filter.
+	public static BackdropBlur? Backdrop(Style s, in LengthContext c)
+		=> s[Prop.BackdropFilter] is { } v && CssValue.Function(v.Trim(), "blur") is { } r && CssValue.Px(r, c, out var px) && px > 0 ? new BackdropBlur { Radius = px } : null;
+
 	public static TextWrapKind Wrap(Style s) => s.Keyword(Prop.WhiteSpace) switch
 	{
 		"nowrap" => TextWrapKind.None,

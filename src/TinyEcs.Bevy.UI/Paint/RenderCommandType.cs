@@ -53,5 +53,10 @@ public enum RenderCommandType : byte
     /// <summary>
     /// A gradient filling the bounding box.
     /// </summary>
-    Gradient = 9
+    Gradient = 9,
+
+    /// <summary>
+    /// Blur what is already painted inside the bounding box.
+    /// </summary>
+    Backdrop = 10
 }

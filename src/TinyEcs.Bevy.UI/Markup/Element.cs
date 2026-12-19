@@ -82,6 +82,7 @@ internal sealed class Element
 	public BorderSideColors? Sides;
 	public BorderRadius? Radius;
 	public BoxShadow? Shadow;
+	public BackdropBlur? Backdrop;
 	public int? ZIndex;
 	public bool Gradient;
 	public GridTemplate? Template;

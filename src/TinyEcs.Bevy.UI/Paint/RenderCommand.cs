@@ -45,4 +45,5 @@ public struct RenderCommand
     public BorderRenderData Border;
     public ScrollRenderData Scroll;
     public ShadowRenderData Shadow;
+    public BackdropRenderData Backdrop;
 }

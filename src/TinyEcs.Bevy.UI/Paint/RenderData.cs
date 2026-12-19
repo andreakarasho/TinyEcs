@@ -173,6 +173,22 @@ public struct ShadowRenderData
 }
 
 /// <summary>
+/// Render data for backdrop blur commands.
+/// </summary>
+public struct BackdropRenderData
+{
+    /// <summary>
+    /// Standard deviation of the blur.
+    /// </summary>
+    public float BlurRadius;
+
+    /// <summary>
+    /// Corner rounding radius.
+    /// </summary>
+    public CornerRadius CornerRadius;
+}
+
+/// <summary>
 /// Render data for scissor (clip) commands.
 /// </summary>
 public struct ScrollRenderData

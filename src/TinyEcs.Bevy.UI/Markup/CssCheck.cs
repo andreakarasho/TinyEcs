@@ -68,6 +68,7 @@ internal static class CssCheck
 			case Prop.ZIndex: return v == "auto" || int.TryParse(v, out _);
 			case Prop.BoxShadow:
 				return v == "none" || CssValue.Words(value) is var sh && !sh.Contains(",") && sh.TrueForAll(x => CssValue.Px(x, Any, out _) || Colour(x));
+			case Prop.BackdropFilter: return v == "none" || CssValue.Function(v, "blur") is { } blur && CssValue.Px(blur, Any, out _);
 			case Prop.BoxSizing: return In(v, "border-box content-box");
 			case Prop.AspectRatio: return v == "auto" || CssValue.Words(v).Exists(x => CssValue.Float(x, out _));
 			case Prop.ScrollbarGutter: return In(v, "auto stable");

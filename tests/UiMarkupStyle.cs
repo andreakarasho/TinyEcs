@@ -212,7 +212,7 @@ public class UiMarkupStyleTests
 			#f { display: flex; flex-flow: column wrap; justify-content: space-between; align-items: center; gap: 4px 6px;
 				margin: 1px 2px 3px 4px; padding: 5px 6px; border: 2px solid red; border-radius: 3px; overflow: hidden;
 				position: absolute; left: 7px; top: 8px; max-width: 300px; z-index: 5; box-sizing: border-box; aspect-ratio: 16 / 9;
-				box-shadow: 1px 2px 3px 4px rgba(0, 0, 0, 0.5) }
+				box-shadow: 1px 2px 3px 4px rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px) }
 			#c { flex: 2; align-self: flex-end; overflow-y: auto }
 			#g { display: grid; grid-template-columns: repeat(2, 1fr) 100px auto; grid-template-rows: 20px min-content 50% }
 			#gi { grid-column: 1 / span 2; grid-row: 2 / 4 }
@@ -234,6 +234,8 @@ public class UiMarkupStyleTests
 		var sh = p.Get<BoxShadow>(fe)!.Value;
 		Assert.Equal((1f, 2f, 3f, 4f), (sh.OffsetX, sh.OffsetY, sh.BlurRadius, sh.SpreadRadius));
 		Assert.InRange(sh.Color.A, 126.5f, 128.5f);
+		Assert.Equal(new BackdropBlur { Radius = 8 }, p.Get<BackdropBlur>(fe));
+		Assert.Null(p.Get<BackdropBlur>(p.E("c")));
 
 		var c = p.Node("c");
 		Assert.Equal((2f, 1f, Val.Percent(0)), (c.FlexGrow!.Value, c.FlexShrink!.Value, c.FlexBasis));

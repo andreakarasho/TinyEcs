@@ -124,6 +124,8 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<UiCustom>>(app);
 		DirtyOn<OnRemove<ScrollPosition>>(app);
 		// Only ever replaced whole, so an insert is the change: no Changed<T> probe per frame for these.
+		DirtyOn<OnInsert<BackdropBlur>>(app);
+		DirtyOn<OnRemove<BackdropBlur>>(app);
 		DirtyOn<OnInsert<GridTemplate>>(app);
 		DirtyOn<OnRemove<GridTemplate>>(app);
 		DirtyOn<OnInsert<GridPlacement>>(app);

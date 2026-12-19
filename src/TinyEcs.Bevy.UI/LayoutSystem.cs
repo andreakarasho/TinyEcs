@@ -22,6 +22,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<ZIndex>> ZIndexes;
 	public readonly Query<Data<GlobalZIndex>> GlobalZIndexes;
 	public readonly Query<Data<BoxShadow>> Shadows;
+	public readonly Query<Data<BackdropBlur>> Backdrops;
 	public readonly Query<Data<ComputedNode>> Computed;
 	public readonly Query<Data<UiCustom>> Customs;
 	public readonly Query<Empty, Filter<With<ClipToParent>>> ClipToParents;
@@ -48,6 +49,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		ZIndexes        = Add(new Query<Data<ZIndex>>());
 		GlobalZIndexes  = Add(new Query<Data<GlobalZIndex>>());
 		Shadows         = Add(new Query<Data<BoxShadow>>());
+		Backdrops       = Add(new Query<Data<BackdropBlur>>());
 		Computed        = Add(new Query<Data<ComputedNode>>());
 		Customs         = Add(new Query<Data<UiCustom>>());
 		ClipToParents   = Add(new Query<Empty, Filter<With<ClipToParent>>>());
@@ -918,6 +920,12 @@ internal static class LayoutSystem
 				BlurRadius = p.Ref.BlurRadius * scale,
 				SpreadRadius = p.Ref.SpreadRadius * scale,
 			};
+		}
+
+		if (q.Backdrops.TryGet(entityId, out var bd))
+		{
+			var (_, p) = bd;
+			decl.BackdropBlur = p.Ref.Radius * scale;
 		}
 
 		if (q.Images.TryGet(entityId, out var img))

@@ -138,6 +138,7 @@ public class UiMarkupBoxesTests
 			("width: 10px", true), ("width: calc(1px + 2px)", false), ("display: table", false), ("color: hue(3)", true), ("color: hsb(1)", false), ("border-top-style: dashed", false),
 			("line-height: 2", true), ("line-height: tall", false), ("letter-spacing: 5%", false), ("text-transform: full-width", false), ("box-shadow: 0 1px 2px red", true), ("box-shadow: inset 0 0 1px red", false), ("background-position: center", true), ("overflow-x: overlay", false),
 			("z-index: auto", true), ("font-weight: 600", true), ("text-align: justify", false), ("border-top-left-radius: 50%", false),
+			("backdrop-filter: blur(8px)", true), ("backdrop-filter: none", true), ("backdrop-filter: blur(50%)", false), ("backdrop-filter: blur(2px) saturate(2)", false),
 		})
 		{
 			var d = CssSheet.ParseDecls(css, new()).Single();
