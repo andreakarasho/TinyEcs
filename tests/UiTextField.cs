@@ -333,6 +333,36 @@ public class UiTextFieldTests
 		Assert.Equal(new[] { "Enter" }, seen);
 	}
 
+	// A border in the layout moves the text: a click lands on the glyph drawn under it.
+	[Theory]
+	[InlineData(0f)]
+	[InlineData(10f)]
+	public void A_click_finds_the_glyph_inside_a_border_in_the_layout(float border)
+	{
+		var app = MakeApp();
+		ulong glyph = 0;
+		app.AddSystem((Commands c) =>
+		{
+			var frame = c.Spawn().Insert(new UiNode
+			{
+				Display = Display.Flex, PositionType = PositionType.Absolute, Left = Val.Px(100), Top = Val.Px(100), Width = Val.Px(200), Height = Val.Px(40),
+				Border = UiRect.All(border), BorderInLayout = true,
+			}).Insert(new BackgroundColor(UiColor.White)).Insert(new Interaction());
+			glyph = UiTextField.Spawn(c, TextEditMeasurer.For(app.GetResource<UiTextMeasure>().Measurer), frame,
+				new UiTextFieldOptions { ContentOffset = new Vector2(4, 4), Font = new TextFont { Size = 16 }, Color = UiColor.Black, Initial = "hello world" });
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.Update();
+		var text = app.GetWorld().Entity(glyph).Get<ComputedNode>();
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, text.Position.X + 1, text.Position.Y + 1);
+		app.Update();
+		Click(app, text.Position.X + edit.CaretXY(5).X + 1, text.Position.Y + 1);
+		Assert.Equal(glyph, edit.Entity);
+		Assert.Equal(5, edit.State.Cursor);
+	}
+
 	[Fact]
 	public void Wrapped_multiline_field_spawned_by_UiTextField_inserts_newlines()
 	{

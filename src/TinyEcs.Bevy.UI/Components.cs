@@ -55,6 +55,14 @@ public record struct Node
 	/// <summary><c>Border</c> takes space: the content sits inside it, and <c>BoxSizing</c> counts it as in CSS.
 	/// Off: paint only, drawn over the box's edge.</summary>
 	public bool BorderInLayout;
+	/// <summary>What <c>Border</c> takes from each side of the box, as the layout rounds it: 0 when it is paint only.
+	/// An absolute child's offsets start inside it, a <see cref="ComputedNode"/> is the box around it.</summary>
+	public readonly (float Left, float Top, float Right, float Bottom) BorderInsets(float scale = 1f)
+	{
+		if (!BorderInLayout) return default;
+		float Px(in Val v) => v.Type == ValType.Px ? MathF.Floor(MathF.Max(0, v.Value * scale)) / scale : 0f;
+		return (Px(Border.Left), Px(Border.Top), Px(Border.Right), Px(Border.Bottom));
+	}
 	/// <summary>Only under a <see cref="Display.Block"/> parent.</summary>
 	public Float Float;
 	public Clear Clear;

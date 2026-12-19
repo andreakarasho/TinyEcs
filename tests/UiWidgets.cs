@@ -396,6 +396,34 @@ public class UiSliderWidgetTests
 		Assert.Equal(90f, rig.World.Entity(track).Get<SliderValue>().Value);
 	}
 
+	// A border in the layout pushes the thumb inside it: it fills what is left, and the drag and the track click
+	// count the same travel. The layout takes whole px of a fractional border.
+	[Theory]
+	[InlineData(10f, 10f)]
+	[InlineData(1.5f, 1f)]
+	public void A_thumb_stays_inside_a_border_in_the_layout(float border, float edge)
+	{
+		var rig = new WidgetRig();
+		ulong thumb = 0;
+		var track = rig.Spawn(c =>
+		{
+			var t = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(0, 0, 240, 40) with { Border = UiRect.All(border), BorderInLayout = true }))
+				.Insert(new Slider { ThumbLength = 20, TrackClick = SliderTrackClick.Snap }).Insert(new SliderValue(100)).Insert(new SliderRange(0, 100)).Insert(new SelfUpdate());
+			var th = WidgetRig.Hit(c.Spawn().Insert(new UiNode())).Insert(new SliderThumb());
+			t.AddChild(th);
+			thumb = th.Id;
+			return t.Id;
+		});
+		rig.Frame();
+		var box = rig.World.Entity(thumb).Get<ComputedNode>();
+		Assert.Equal(240 - edge - 20, box.Position.X, 0.01f);
+		Assert.Equal(edge, box.Position.Y, 0.01f);
+		Assert.Equal(40 - 2 * edge, box.Size.Y, 0.01f);
+
+		rig.Click(120, 20); // the middle of the track
+		Assert.Equal(50f, rig.World.Entity(track).Get<SliderValue>().Value, 0.01f);
+	}
+
 	[Fact]
 	public void Disabled_slider_ignores_pointer_and_keys()
 	{
@@ -427,6 +455,25 @@ public class UiPopoverMenuWidgetTests
 
 		var end = PopoverPlugin.Compute(pop with { Align = PopoverAlign.End }, new Vector2(10, 100), new Vector2(80, 20), new Vector2(120, 60), surface);
 		Assert.Equal(0f, end.X); // 10+80-120 clamped into the surface
+	}
+
+	[Fact]
+	public void A_popover_in_a_bordered_parent_still_meets_its_anchor()
+	{
+		var rig = new WidgetRig();
+		ulong pop = 0;
+		rig.Spawn(c =>
+		{
+			var parent = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(50, 50, 300, 300) with { Border = UiRect.All(10), BorderInLayout = true }));
+			var anchor = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(20, 20, 100, 30)));
+			var p = WidgetRig.Hit(c.Spawn().Insert(WidgetRig.Box(0, 0, 80, 40))).Insert(new Popover { Anchor = anchor.Id, Side = PopoverSide.Bottom });
+			parent.AddChild(anchor);
+			parent.AddChild(p);
+			pop = p.Id;
+			return parent.Id;
+		});
+		rig.Frame();
+		Assert.Equal(new Vector2(80, 110), rig.World.Entity(pop).Get<ComputedNode>().Position); // the anchor is at (80, 80)
 	}
 
 	[Fact]

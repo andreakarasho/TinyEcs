@@ -34,7 +34,7 @@ public sealed class PopoverPlugin : IPlugin
 		app.AddSystem((Res<UiSurface> surface, Res<UiScale> scale,
 				Query<Data<Popover, Node>> popovers,
 				Res<UiClayContext> layout,
-				Query<Data<TinyEcs.Parent>> parents) => Place(surface, scale, popovers, layout.Value, parents))
+				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale, popovers, layout.Value, parents, nodes))
 			.InStage(UiPlugin.UiPreLayoutStage).SingleThreaded().Build();
 	}
 
@@ -43,7 +43,8 @@ public sealed class PopoverPlugin : IPlugin
 		Res<UiScale> scaleRes,
 		Query<Data<Popover, Node>> popovers,
 		UiClayContext layout,
-		Query<Data<TinyEcs.Parent>> parents)
+		Query<Data<TinyEcs.Parent>> parents,
+		Query<Data<Node>> nodes)
 	{
 		var scale = scaleRes.Value.Value > 0 ? scaleRes.Value.Value : 1f;
 		var bounds = surface.Value.LogicalSize;
@@ -65,12 +66,18 @@ public sealed class PopoverPlugin : IPlugin
 			}
 			var p = Compute(pop.Ref, aPos, aSize, size, min, max);
 
-			// Absolute offsets are relative to the parent's box.
+			// Absolute offsets are relative to the parent's box, inside a border in the layout.
 			if (parents.TryGet(ent.Ref, out var parentRow))
 			{
 				var (_, parent) = parentRow;
 				if (layout.TryGetElementBoundingBox(parent.Ref.Id, out var pb))
 					p -= new Vector2(pb.X, pb.Y) / scale;
+				if (nodes.TryGet(parent.Ref.Id, out var parentNodeRow))
+				{
+					var (_, parentNode) = parentNodeRow;
+					var border = parentNode.Ref.BorderInsets(scale);
+					p -= new Vector2(border.Left, border.Top);
+				}
 			}
 
 			var left = Val.Px(MathF.Round(p.X));

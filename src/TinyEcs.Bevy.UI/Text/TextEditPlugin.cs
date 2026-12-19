@@ -121,7 +121,7 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
             Res<SelfEditOverlay>, Res<Time>> syncFn = SyncActiveEditor;
         Action<Res<MouseInput>, Res<Time>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
-            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>> mouseFn = RouteMouse;
+            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn = RouteMouse;
         Action<Commands, Res<KeyboardInput>, Res<Time>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
             Res<TextCompletion>> keysFn = RouteKeys;
         Action<EventReader<CharInput>, Res<KeyboardInput>,
@@ -309,15 +309,16 @@ public sealed class UiTextEditPlugin : IPlugin
     // observer (PendingClick) sets the caret at the clicked glyph; holding +
     // moving extends the selection. localX is in the glyph's logical text space:
     // ComputedNode.Position, the mouse, and the handler's measured widths are
-    // all logical px, so the glyph origin is just the frame's x + the content
-    // row's left offset.
+    // all logical px, so the glyph origin is just the frame's x + its border in the
+    // layout + the content row's left offset.
     public static void RouteMouse(
         Res<MouseInput> mouse,
         Res<Time> time,
         ResMut<ActiveTextEdit> edit,
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
-        Query<Data<TextFieldGeom>> geomQ)
+        Query<Data<TextFieldGeom>> geomQ,
+        Query<Data<Node>> nodeQ)
     {
         var a = edit.Value;
         // Recorded whether or not a field is focused: the press that matters for a
@@ -358,6 +359,11 @@ public sealed class UiTextEditPlugin : IPlugin
             if (!computedQ.TryGet(geom.Ref.Frame, out var frameRow)) { a.PendingClickEntity = 0; return; }
             var (_, frameCn) = frameRow;
             glyphLogicalX = frameCn.Ref.Position.X + geom.Ref.OffsetX - geom.Ref.Scroll;
+            if (nodeQ.TryGet(geom.Ref.Frame, out var frameNodeRow))
+            {
+                var (_, frameNode) = frameNodeRow;
+                glyphLogicalX += frameNode.Ref.BorderInsets().Left;
+            }
             glyphLogicalY = 0;
         }
         else if (selfEdit.Value.Active && selfEdit.Value.Entity == a.Entity)
@@ -1423,7 +1429,8 @@ public sealed class UiTextEditPlugin : IPlugin
                 var (_, frameNode) = frameRow;
                 var (_, frameCn) = frameCnRow;
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
-                float visible = frameCn.Ref.Size.X - 2f * g.RowLeft;
+                var border = frameNode.Ref.BorderInsets();
+                float visible = frameCn.Ref.Size.X - border.Left - border.Right - 2f * g.RowLeft;
                 if (frameNode.Ref.Clips && visible > 0f)
                 {
                     float caretX = a.CaretXY(a.State.Cursor).X;

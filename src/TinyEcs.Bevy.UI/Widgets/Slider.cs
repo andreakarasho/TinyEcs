@@ -87,7 +87,7 @@ public sealed class SliderQueries : CompositeSystemParam
 	public readonly Query<Data<Slider>> Tracks;
 	public readonly Query<Data<SliderThumb>> Thumbs;
 	public readonly Query<Data<SliderStep>> Steps;
-	public readonly Query<Data<ComputedNode>> Computed;
+	public readonly Query<Data<ComputedNode, Node>> Computed;
 	public readonly Query<Data<TinyEcs.Parent>> Parents;
 	public readonly Query<Data<InteractionDisabled>> Disabled;
 
@@ -97,7 +97,7 @@ public sealed class SliderQueries : CompositeSystemParam
 		Tracks   = Add(new Query<Data<Slider>>());
 		Thumbs   = Add(new Query<Data<SliderThumb>>());
 		Steps    = Add(new Query<Data<SliderStep>>());
-		Computed = Add(new Query<Data<ComputedNode>>());
+		Computed = Add(new Query<Data<ComputedNode, Node>>());
 		Parents  = Add(new Query<Data<TinyEcs.Parent>>());
 		Disabled = Add(new Query<Data<InteractionDisabled>>());
 	}
@@ -195,21 +195,29 @@ public sealed class SliderPlugin : IPlugin
 
 	private static float Along(Vector2 v, bool vertical) => vertical ? v.Y : v.X;
 
+	/// The box the thumb moves in, inside a border in the layout: its offset in the slider's box, and its size.
+	private static (Vector2 At, Vector2 Size) Track(in ComputedNode computed, in Node node)
+	{
+		var b = node.BorderInsets();
+		return (new Vector2(b.Left, b.Top), Vector2.Max(Vector2.Zero, computed.Size - new Vector2(b.Left + b.Right, b.Top + b.Bottom)));
+	}
+
 	private static void PositionThumbs(
 		Query<Data<Slider, SliderValue, SliderRange, ComputedNode, TinyEcs.Children>> sliders,
 		Query<Data<SliderThumb>> thumbs,
 		Query<Data<Node>> nodes)
 	{
-		foreach (var (_, slider, value, range, computed, kids) in sliders)
+		foreach (var (ent, slider, value, range, computed, kids) in sliders)
 		{
 			ulong thumbId = 0;
 			foreach (var cid in kids.Ref)
 				if (thumbs.Contains(cid)) { thumbId = cid; break; }
-			if (thumbId == 0 || !nodes.TryGet(thumbId, out var thumbRow))
+			if (thumbId == 0 || !nodes.TryGet(thumbId, out var thumbRow) || !nodes.TryGet(ent.Ref, out var sliderRow))
 				continue;
 
 			bool vertical = slider.Ref.Orientation == ScrollbarOrientation.Vertical;
-			var size = computed.Ref.Size;
+			var (_, sliderNode) = sliderRow;
+			var (_, size) = Track(computed.Ref, sliderNode.Ref);
 			float thumbLen = ThumbLength(slider.Ref);
 			var span = range.Ref.Span;
 			float t = span == 0 ? 0f : Math.Clamp((value.Ref.Value - range.Ref.Start) / span, 0f, 1f);
@@ -245,10 +253,11 @@ public sealed class SliderPlugin : IPlugin
 		if (slider == 0 || q.Disabled.Contains(slider) || !q.Sliders.Contains(slider) || !q.Computed.TryGet(slider, out var cRow))
 			return;
 		var (_, sl, value, range) = q.Sliders.Get(slider);
-		var (_, computed) = cRow;
+		var (_, computed, node) = cRow;
 		bool vertical = sl.Ref.Orientation == ScrollbarOrientation.Vertical;
-		float origin = Along(computed.Ref.Position, vertical);
-		float size = Along(computed.Ref.Size, vertical);
+		var track = Track(computed.Ref, node.Ref);
+		float origin = Along(computed.Ref.Position + track.At, vertical);
+		float size = Along(track.Size, vertical);
 		float at = Along(pointer, vertical);
 		if (size <= 0f)
 			return;
