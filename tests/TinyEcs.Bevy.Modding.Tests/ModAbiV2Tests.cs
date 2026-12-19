@@ -286,7 +286,7 @@ public class ModAbiV2Tests
     }
 
     [Fact]
-    public void Handshake_stamps_abi_version_3()
+    public void Handshake_stamps_the_abi_version()
     {
         using var world = new World();
         var ctx = new ModHostContext { World = world, Registry = new ModComponentRegistry() };
@@ -298,7 +298,7 @@ public class ModAbiV2Tests
         new ModAbiRunner(exec, 0, new ModRelayState(), ctx).Setup();
 
         var hs = Handshake.Serializer.Parse(exec.HandshakeBytes!);
-        Assert.Equal(4u, hs.AbiVersion);
+        Assert.Equal(5u, hs.AbiVersion);
     }
 
     // ── packet observers through the runner ─────────────────────────────────────

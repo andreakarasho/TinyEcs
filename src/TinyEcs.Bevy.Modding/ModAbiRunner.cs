@@ -20,7 +20,7 @@ internal sealed class ModAbiRunner : IModInstance
 {
     // Canonical ABI version stamped into every Handshake. Bumped only on a
     // breaking wire change; the guest asserts it matches its compiled schema.
-    internal const uint AbiVersion = 4;
+    internal const uint AbiVersion = 5;
 
     private readonly IModWasmExecutor _executor;
     private readonly int _handle;
