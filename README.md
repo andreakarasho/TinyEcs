@@ -15,8 +15,8 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
--   Core ECS (`TinyEcs`): .NET 8.0 / 9.0 / 10.0
--   Bevy layer (`TinyEcs.Bevy`): .NET 9.0 / 10.0
+-   Core ECS (`TinyEcs`): .NET 8.0 / 9.0 / 10.0 / 11.0
+-   Bevy layer (`TinyEcs.Bevy`): .NET 9.0 / 10.0 / 11.0
 
 ## Getting Started
 
@@ -679,7 +679,7 @@ the current SDK"). A host that itself runs as a wasm guest (no embedded wasmtime
 relayed over the FlatBuffers wire in `abi/mod-abi.fbs` (`ModRelayBackend` + `ModAbiRunner`) to its
 native host, which runs the component mods.
 
-> Requires `net10.0` and the `external/wasmtime-dotnet` submodule
+> Requires `net10.0` or `net11.0` and the `external/wasmtime-dotnet` submodule
 > (`git submodule update --init --recursive`).
 
 ## Run the pepe game!

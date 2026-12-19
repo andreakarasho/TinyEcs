@@ -7,10 +7,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <!-- net10.0 only: every consumer is net10.0, and a
-         single TFM avoids dragging TinyEcs/Clay/Wasmtime into net9.0 inner builds
-         they never otherwise exercise. Wasmtime resolves to its net9.0 asset. -->
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- No net9.0: no consumer is on it. Wasmtime resolves to its net9.0 asset. -->
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -78,9 +76,10 @@
     <PackageReference Include="FlatSharp.Runtime" Version="7.9.0" />
   </ItemGroup>
 
+  <!-- One derived copy per TFM: their builds run in parallel. -->
   <PropertyGroup Condition="'$(UseFlatSharp)' == 'true'">
     <CanonicalModAbiFbs>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\abi\mod-abi.fbs'))</CanonicalModAbiFbs>
-    <DerivedModAbiFbs>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\obj\mod-abi.fs.fbs'))</DerivedModAbiFbs>
+    <DerivedModAbiFbs>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\obj\$(TargetFramework)\mod-abi.fs.fbs'))</DerivedModAbiFbs>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(UseFlatSharp)' == 'true'">
@@ -104,7 +103,7 @@
           BeforeTargets="FlatSharpFbsCompile"
           Inputs="$(CanonicalModAbiFbs)"
           Outputs="$(DerivedModAbiFbs)">
-    <MakeDir Directories="$(MSBuildProjectDirectory)\obj" />
+    <MakeDir Directories="$(MSBuildProjectDirectory)\obj\$(TargetFramework)" />
     <PropertyGroup>
       <_ModAbi>$([System.IO.File]::ReadAllText('$(CanonicalModAbiFbs)'))</_ModAbi>
       <_ModAbi>$(_ModAbi.Replace('table Handshake {', 'table Handshake (fs_serializer) {'))</_ModAbi>

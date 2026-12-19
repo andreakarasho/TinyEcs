@@ -5,7 +5,7 @@ Taffy ([TaffySharp](https://github.com/HanJaeJoon/TaffySharp), vendored in `exte
 component types (`Node`, `BackgroundColor`, `Interaction`, …).
 
 ## Project requirements
-- Targets: .NET 9.0 / 10.0
+- Targets: .NET 9.0 / 10.0 / 11.0
 - Depends on `TinyEcs.Bevy` and the vendored TaffySharp and StbTextEdit
 - Renderer-agnostic — the UI assembly only produces `RenderCommand`s; the
   caller draws them (the sample uses Raylib).

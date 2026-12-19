@@ -5,7 +5,7 @@ system-parameter injection, plugins, observers, states, events, bundles,
 and threaded execution.
 
 ## Project requirements
-- Targets: .NET 9.0 / 10.0
+- Targets: .NET 9.0 / 10.0 / 11.0
 - Depends on `TinyEcs` core
 - No reflection in hot paths
 
