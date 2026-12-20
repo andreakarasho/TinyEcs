@@ -94,6 +94,25 @@ app.AddSystem((Query<Data<Position, Velocity>> query, Res<Time> time) =>
 - **Topological sort** - Automatically resolves dependency graph
 - **Error handling** - Throws exception if label doesn't exist
 
+### System Sets (`src/TinyEcs.Bevy/SystemSets.cs`)
+Bevy's `SystemSet`: a named group of systems ordered, nested and conditioned as one. Identity is the
+instance, so declare each set once as a `static readonly SystemSet`.
+```csharp
+public static readonly SystemSet Prepare = new("draw:prepare"), Passes = new("draw:passes"), Finish = new("draw:finish");
+
+app.ConfigureSets(Prepare, Passes, Finish).Chain();          // run in this order
+app.ConfigureSets(Passes, Finish).RunIf((Res<Frame> f) => f.Value.Active);
+app.ConfigureSets(Passes).InSet(Outer).After(OtherSet).Before(Later);
+
+app.AddSystem(DrawTiles).InStage(Stage.PostUpdate).InSet(Passes).Build();
+app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system ↔ set
+```
+- Sets are stage-agnostic: their ordering links only the systems of one stage; an order whose other side has no system in that stage adds nothing. Unlike a label, a set needs no system registered before it is referenced.
+- A set's conditions run **at most once per stage run** (and per OnEnter/OnExit batch), before its first system; every system of the set sees that answer, even if an earlier one changed what the condition reads. A nested set must pass its parents' conditions too.
+- `ConfigureSets(a, b).RunIf(...)` gives each set its own copy (Bevy's `distributive_run_if`): for one shared evaluation, condition a parent set.
+- Membership resolves when the execution order is built (`App.ResolveSets`, before the topological sort). Nesting a set in itself throws there.
+- Sets do not flush commands. A sync point does: `app.AddSystem(new ApplyDeferred()).InStage(s).After(A).Before(B).Build()` applies what was queued so far in the stage and runs the observers it triggers, as a stage end does (always single-threaded). None is inserted automatically (Bevy does): `Query.SetChanged` is deferred too, so auto insertion would flush at almost every edge. `UiPlugin.UiStage` is the example: its steps are sets chained with a sync point between each (`UiPlugin.ChainWithSyncPoints`).
+
 ### Threading Modes
 - `ThreadingMode.Auto` - Use parallel execution if `ProcessorCount > 1`
 - `ThreadingMode.Single` - Force all systems to run sequentially

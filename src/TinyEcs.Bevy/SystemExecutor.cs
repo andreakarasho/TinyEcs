@@ -59,6 +59,8 @@ public sealed class ThreadedSystemExecutor : SystemExecutor, IDisposable
 			}
 			else
 			{
+				foreach (var descriptor in batch)
+					descriptor.EvaluateSets(world);
 				(_pool ??= new ParallelSystemExecutor()).Run(batch, world);
 			}
 		}

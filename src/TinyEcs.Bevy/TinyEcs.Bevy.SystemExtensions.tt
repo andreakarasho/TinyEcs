@@ -90,4 +90,33 @@ public static class SystemExtensions
     }
 #>
 
+	// ============================================================================
+	// RunIf Extensions - SetConfigurator
+	// ============================================================================
+<#
+    for (var i = 1; i <= MAX_PARAMS; ++i)
+    {
+        var generics = GenericParams(i);
+        var whereClause = WhereConstraints(i);
+        var paramDecls = ParamDecls(i);
+        var fetchCalls = FetchCalls(i);
+        var funcParams = FuncParams(i);
+#>
+
+	public static SetConfigurator RunIf<<#= generics #>>(this SetConfigurator configurator, Func<<#= generics #>, bool> condition)
+		<#= whereClause #>
+	{
+		var ownerApp = configurator.App;
+		<#= paramDecls #>
+		<#= InitCalls(i) #>
+		return configurator.RunIf(world =>
+		{
+			<#= fetchCalls #>
+			return condition(<#= funcParams #>);
+		});
+	}
+<#
+    }
+#>
+
 }

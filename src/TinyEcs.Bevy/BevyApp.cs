@@ -371,6 +371,15 @@ public class SystemDescriptor
 	public string? Label { get; set; }
 	public Stage? Stage { get; set; }
 
+	/// <summary>The sets the system is in (<see cref="ISystemConfigurator.InSet"/>).</summary>
+	public HashSet<SystemSet> Sets { get; } = new();
+	// Ordering against sets: the sets this system runs after / before.
+	internal readonly HashSet<SystemSet> AfterSets = new();
+	internal readonly HashSet<SystemSet> BeforeSets = new();
+	// The sets with run conditions the system must pass, outermost first. Resolved with the
+	// execution order (App.ResolveSets).
+	internal SetDescriptor[] ConditionedSets = [];
+
 	/// <summary>
 	/// Override threading mode for this specific system. Null means use App default.
 	/// </summary>
@@ -383,6 +392,17 @@ public class SystemDescriptor
 
 	public bool ShouldRun(TinyEcs.World world)
 	{
+		var sets = ConditionedSets;
+		if (sets.Length > 0)
+		{
+			var stageRun = App!.StageRun;
+			for (var i = 0; i < sets.Length; i++)
+			{
+				if (!sets[i].Evaluate(world, stageRun))
+					return false;
+			}
+		}
+
 		// Plain loop, NOT RunConditions.All(c => c(world)): that lambda captures
 		// `world` (a per-call closure) and the delegate handed to LINQ .All is a
 		// Func<Func<World,bool>,bool> — both allocated for EVERY system EVERY
@@ -405,6 +425,21 @@ public class SystemDescriptor
 				return false;
 		}
 		return true;
+	}
+
+	/// <summary>
+	/// Evaluates the system's set conditions for this stage run without its own. The threaded
+	/// executor calls it on its own thread before a parallel batch, so workers only read the
+	/// cached results and never run a set's condition twice or concurrently.
+	/// </summary>
+	internal void EvaluateSets(TinyEcs.World world)
+	{
+		var sets = ConditionedSets;
+		if (sets.Length == 0)
+			return;
+		var stageRun = App!.StageRun;
+		foreach (var set in sets)
+			set.Evaluate(world, stageRun);
 	}
 
 	// --- profiling (opt-in via SystemProfiler.Enabled) ---
@@ -498,6 +533,12 @@ public interface ISystemConfigurator
 	ISystemConfigurator After(string label);
 	ISystemConfigurator Before(string label);
 	ISystemConfigurator Label(string label);
+	/// <summary>Puts the system in <paramref name="set"/> (additive: a system can be in several).</summary>
+	ISystemConfigurator InSet(SystemSet set);
+	/// <summary>Runs after every system of <paramref name="set"/> in the same stage.</summary>
+	ISystemConfigurator After(SystemSet set);
+	/// <summary>Runs before every system of <paramref name="set"/> in the same stage.</summary>
+	ISystemConfigurator Before(SystemSet set);
 	ISystemConfigurator Chain();
 	App Build();
 }
@@ -506,7 +547,7 @@ public interface ISystemConfigurator
 // App Builder (uses TinyEcs.World under the hood)
 // ============================================================================
 
-public class App
+public partial class App
 {
 	/// <summary>
 	/// Per-stage runtime state: raw system list, topologically sorted view,
@@ -610,6 +651,9 @@ public class App
 			}
 			_executionOrderDirty = false;
 		}
+
+		// Set membership becomes conditions and system edges before the systems sort.
+		ResolveSets();
 
 		// Sort stages once
 		_sortedStages = TopologicalSortStages();
@@ -1015,6 +1059,8 @@ public class App
 			ps.SetApp(this);
 
 		var descriptor = new SystemDescriptor(system) { App = this };
+		if (system is ApplyDeferred)
+			descriptor.ThreadingMode = ThreadingMode.Single;
 		var previous = _previousSystem;
 		_previousSystem = descriptor;
 		return (descriptor, previous);
@@ -1165,14 +1211,14 @@ public class App
 			{
 				var exitKey = (type, (object)previousState.Value);
 				if (_app._onExitSystems.TryGetValue(exitKey, out var exitSystems))
-					RunTransitionBatch(world, exitSystems);
+					RunTransitionBatch(_app, world, exitSystems);
 			}
 
 			if (currentState.HasValue)
 			{
 				var enterKey = (type, (object)currentState.Value);
 				if (_app._onEnterSystems.TryGetValue(enterKey, out var enterSystems))
-					RunTransitionBatch(world, enterSystems);
+					RunTransitionBatch(_app, world, enterSystems);
 			}
 		}
 
@@ -1180,8 +1226,9 @@ public class App
 		// a transition schedule's commands after the whole schedule). Without it every
 		// system's Commands applied immediately, so an OnExit that snapshots windows
 		// (gump persistence) saw them already despawned by an earlier teardown system.
-		private static void RunTransitionBatch(TinyEcs.World world, List<SystemDescriptor> systems)
+		private static void RunTransitionBatch(App app, TinyEcs.World world, List<SystemDescriptor> systems)
 		{
+			app.StageRun++;
 			world.BeginDeferred();
 			try
 			{
@@ -1459,6 +1506,7 @@ public class App
 
 		var executor = stage == Stage.Startup ? StartupExecutor : _executor;
 
+		StageRun++;
 		_world.BeginDeferred();
 		try
 		{
@@ -1899,6 +1947,27 @@ public class SystemConfigurator : ISystemStageSelector, ISystemConfigurator
 	public ISystemConfigurator Label(string label)
 	{
 		_app.RegisterLabel(label, _descriptor);
+		return this;
+	}
+
+	public ISystemConfigurator InSet(SystemSet set)
+	{
+		_descriptor.Sets.Add(set);
+		_app.MarkExecutionOrderDirty();
+		return this;
+	}
+
+	public ISystemConfigurator After(SystemSet set)
+	{
+		_descriptor.AfterSets.Add(set);
+		_app.MarkExecutionOrderDirty();
+		return this;
+	}
+
+	public ISystemConfigurator Before(SystemSet set)
+	{
+		_descriptor.BeforeSets.Add(set);
+		_app.MarkExecutionOrderDirty();
 		return this;
 	}
 
