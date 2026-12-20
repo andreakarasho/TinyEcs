@@ -1508,13 +1508,15 @@ public class App
 	{
 		var batch = new List<SystemDescriptor>();
 		var batchAccess = new SystemParamAccess();
+		// Not run before this batch: a system joins only once all its predecessors have.
+		var pending = new HashSet<SystemDescriptor>(remaining);
 
 		// Process systems in forward order to preserve topological sort order
 		for (int i = 0; i < remaining.Count;)
 		{
 			var descriptor = remaining[i];
 
-			if (TryAddToBatch(descriptor, batch, batchAccess))
+			if (TryAddToBatch(descriptor, batch, batchAccess, pending))
 			{
 				remaining.RemoveAt(i);
 				// Next item shifted into current position — single-threaded batches return immediately
@@ -1534,8 +1536,16 @@ public class App
 	/// Decides whether <paramref name="descriptor"/> can join <paramref name="batch"/>.
 	/// On success, mutates <paramref name="batchAccess"/> to include the descriptor's access pattern.
 	/// </summary>
-	private static bool TryAddToBatch(SystemDescriptor descriptor, List<SystemDescriptor> batch, SystemParamAccess batchAccess)
+	private static bool TryAddToBatch(SystemDescriptor descriptor, List<SystemDescriptor> batch, SystemParamAccess batchAccess, HashSet<SystemDescriptor> pending)
 	{
+		// A predecessor not yet run, even one with no direct edge to the batch (A→B→C: C
+		// must not share A's batch while B waits).
+		foreach (var before in descriptor.BeforeSystems)
+		{
+			if (pending.Contains(before))
+				return false;
+		}
+
 		bool systemRequiresSingleThread = descriptor.ThreadingMode == ThreadingMode.Single;
 
 		// Single-threaded systems must occupy their own batch

@@ -10,6 +10,21 @@ namespace TinyEcs.Tests
 	public class SystemOrderingBugTests
 	{
 		[Fact]
+		public void ParallelBatchWaitsForAPredecessorWithNoDirectEdgeToIt()
+		{
+			// A -> B -> C: C has no edge to A, but must not share A's batch while B waits.
+			var app = new App(new World(), ThreadingMode.Multi);
+			var executed = new List<string>();
+			app.AddSystem((Local<int> _) => { lock (executed) executed.Add("a"); }).InStage(Stage.Update).Label("a").Build();
+			app.AddSystem((Local<int> _) => { lock (executed) executed.Add("b"); }).InStage(Stage.Update).Label("b").After("a").Build();
+			app.AddSystem((Local<int> _) => { lock (executed) executed.Add("c"); }).InStage(Stage.Update).After("b").Build();
+
+			app.Run();
+
+			Assert.Equal(new[] { "a", "b", "c" }, executed);
+		}
+
+		[Fact]
 		public void SystemsWithChainedDependenciesShouldPreserveOrderWhenUnrelatedSystemAdded()
 		{
 			using var world = new World();
