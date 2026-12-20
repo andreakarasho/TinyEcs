@@ -131,6 +131,10 @@ public class UiTextFieldTests
 		Assert.Equal(("abc", 2), new TextLimit { MaxChars = 3 }.ApplyAt("abxyc", 4));
 		Assert.Equal(("abc", 0), new TextLimit { MaxChars = 3 }.ApplyAt("xabc", 1));
 		Assert.Equal(("12", 1), new TextLimit { DigitsOnly = true }.ApplyAt("1a2", 2));
+		// Within the limit: the same string, so a focused field costs nothing per frame.
+		var fits = new string('7', 3);
+		Assert.Same(fits, new TextLimit { MaxChars = 3, DigitsOnly = true }.ApplyAt(fits, 2).Value);
+		Assert.Equal((fits, 2), new TextLimit { MaxChars = 3 }.ApplyAt(fits, 2));
 	}
 
 	[Fact]

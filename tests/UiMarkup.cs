@@ -116,6 +116,22 @@ public class UiMarkupTests
 	}
 
 	[Fact]
+	public void A_class_already_as_asked_allocates_nothing()
+	{
+		var p = new PageRig("<div id=a class=on>a</div>");
+		p.Docs.ToggleClass(p["a"], "on", true);
+		var a = p["a"];
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+		{
+			p.Docs.ToggleClass(a, "on", true);
+			p.Docs.ToggleClass(a, "off", false);
+		}
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.False(p.Docs.ToggleClass(a, "two names", true));
+	}
+
+	[Fact]
 	public void Templates_clone_rows()
 	{
 		var p = new PageRig(@"<style>.row { display: flex; color: green } .row:hover { color: red } .row.sel { color: blue }</style>

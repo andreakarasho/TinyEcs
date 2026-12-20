@@ -48,7 +48,10 @@ public sealed partial class MarkupDocuments
 
 	private static bool OneClass(string name)
 	{
-		if (name.Length > 0 && !name.Any(char.IsWhiteSpace))
+		var ok = name.Length > 0;
+		foreach (var c in name) // not Any: it allocates, on every class toggle
+			ok &= !char.IsWhiteSpace(c);
+		if (ok)
 			return true;
 		CssValue.WarnOnce($"`{name}` is not one class name");
 		return false;
@@ -63,9 +66,15 @@ public sealed partial class MarkupDocuments
 			return false;
 		if (e.Dom.HasClass(name) == on)
 			return true;
+		SetClass(e, name, on);
+		return Touch(e);
+	}
+
+	// Apart from ToggleClass: its lambda's capture would be allocated on every call, the ones that change nothing too.
+	private static void SetClass(Element e, string name, bool on)
+	{
 		var classes = e.Dom.Classes.ToArray().Where(c => c != name);
 		e.Dom.SetAttr("class", string.Join(' ', on ? classes.Append(name) : classes));
-		return Touch(e);
 	}
 
 	/// <summary>An inline style declaration (`width`, `37%`); a shorthand sets its longhands. It beats the sheets and

@@ -35,6 +35,9 @@ public struct TextLimit
 	/// maxlength&gt;</c> refuses the insert rather than dropping the tail.</summary>
 	public readonly (string Value, int Caret) ApplyAt(string value, int caret)
 	{
+		// Every frame of a focused field, mostly with nothing to trim.
+		if ((MaxChars <= 0 || value.Length <= MaxChars) && !(DigitsOnly && value.AsSpan().ContainsAnyExceptInRange('0', '9')))
+			return (value, Math.Clamp(caret, 0, value.Length));
 		var sb = new System.Text.StringBuilder(value.Length);
 		int kept = 0;
 		for (int i = 0; i < value.Length; i++)
