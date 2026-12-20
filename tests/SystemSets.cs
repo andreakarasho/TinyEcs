@@ -147,6 +147,47 @@ namespace TinyEcs.Tests
 			Assert.Equal(1, seenWithSync);
 		}
 
+		private enum Phase { Off, On }
+
+		[Fact]
+		public void TransitionSystemsOrderBySetsWhateverTheRegistrationOrder()
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			var log = new List<string>();
+			app.AddState(Phase.Off);
+			app.ConfigureSets(A, B).Chain();
+
+			app.AddSystem(() => log.Add("exit-b")).OnExit(Phase.Off).InSet(B).Build();
+			app.AddSystem(() => log.Add("exit-a")).OnExit(Phase.Off).InSet(A).Build();
+			app.AddSystem(() => log.Add("enter-after-a")).OnEnter(Phase.On).After(A).Build();
+			app.AddSystem(() => log.Add("enter-a")).OnEnter(Phase.On).InSet(A).Build();
+
+			app.Run();
+			app.SetState(Phase.On);
+			app.Run();
+
+			Assert.Equal(new[] { "exit-a", "exit-b", "enter-a", "enter-after-a" }, log);
+		}
+
+		[Fact]
+		public void TransitionOrderingRunsNoSystemOfAnotherBatch()
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			var log = new List<string>();
+			app.AddState(Phase.Off);
+
+			app.AddSystem(() => log.Add("enter-off")).OnEnter(Phase.Off).InSet(A).Build();
+			app.AddSystem(() => log.Add("update-a")).InStage(Stage.Update).InSet(A).Build();
+			app.AddSystem(() => log.Add("enter-on")).OnEnter(Phase.On).After(A).Build();
+
+			app.Run();
+			log.Clear();
+			app.SetState(Phase.On);
+			app.Run();
+
+			Assert.Equal(new[] { "update-a", "enter-on" }, log);
+		}
+
 		[Fact]
 		public void ApplyDeferredRunsTheObserversItsFlushTriggers()
 		{

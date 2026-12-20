@@ -188,11 +188,43 @@ public partial class App
 			AddSetOrderingEdges(runtime.Systems);
 		}
 		foreach (var systems in _onEnterSystems.Values)
-			foreach (var system in systems)
-				ResolveConditionedSets(system);
+			ResolveTransitionBatch(systems);
 		foreach (var systems in _onExitSystems.Values)
-			foreach (var system in systems)
-				ResolveConditionedSets(system);
+			ResolveTransitionBatch(systems);
+	}
+
+	// An OnEnter / OnExit batch is ordered like a stage: its sets' edges, then a topological sort,
+	// in place (re-sorting a sorted batch keeps it as is). Edges to systems outside it are ignored.
+	private void ResolveTransitionBatch(List<SystemDescriptor> systems)
+	{
+		foreach (var system in systems)
+			ResolveConditionedSets(system);
+		AddSetOrderingEdges(systems);
+
+		var visited = new HashSet<SystemDescriptor>();
+		var visiting = new HashSet<SystemDescriptor>();
+		var sorted = new List<SystemDescriptor>(systems.Count);
+
+		void Visit(SystemDescriptor node)
+		{
+			if (visited.Contains(node))
+				return;
+			if (!visiting.Add(node))
+				throw new InvalidOperationException("Circular dependency detected in system ordering");
+			foreach (var before in systems)
+			{
+				if (node.BeforeSystems.Contains(before))
+					Visit(before);
+			}
+			visiting.Remove(node);
+			visited.Add(node);
+			sorted.Add(node);
+		}
+
+		foreach (var system in systems)
+			Visit(system);
+		systems.Clear();
+		systems.AddRange(sorted);
 	}
 
 	// Every set the system is in, its own and their ancestors, outermost first.

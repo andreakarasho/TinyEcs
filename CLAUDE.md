@@ -110,6 +110,7 @@ app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system 
 - Sets are stage-agnostic: their ordering links only the systems of one stage; an order whose other side has no system in that stage adds nothing. Unlike a label, a set needs no system registered before it is referenced.
 - A set's conditions run **at most once per stage run** (and per OnEnter/OnExit batch), before its first system; every system of the set sees that answer, even if an earlier one changed what the condition reads. A nested set must pass its parents' conditions too.
 - `ConfigureSets(a, b).RunIf(...)` gives each set its own copy (Bevy's `distributive_run_if`): for one shared evaluation, condition a parent set.
+- An OnEnter / OnExit batch is ordered like a stage (sets, `.After/.Before`, `.Chain()`), among its own systems only; with no edges it runs in registration order.
 - Membership resolves when the execution order is built (`App.ResolveSets`, before the topological sort). Nesting a set in itself throws there.
 - Sets do not flush commands. A sync point does: `app.AddSystem(new ApplyDeferred()).InStage(s).After(A).Before(B).Build()` applies what was queued so far in the stage and runs the observers it triggers, as a stage end does (always single-threaded). None is inserted automatically (Bevy does): `Query.SetChanged` is deferred too, so auto insertion would flush at almost every edge. `UiPlugin.UiStage` is the example: its steps are sets chained with a sync point between each (`UiPlugin.ChainWithSyncPoints`).
 

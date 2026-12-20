@@ -1127,6 +1127,7 @@ public partial class App
 			_onEnterSystems[key] = list;
 		}
 		list.Add(descriptor);
+		MarkExecutionOrderDirty();
 
 		RegisterStateChangeDetector<TState>();
 	}
@@ -1141,6 +1142,7 @@ public partial class App
 			_onExitSystems[key] = list;
 		}
 		list.Add(descriptor);
+		MarkExecutionOrderDirty();
 
 		RegisterStateChangeDetector<TState>();
 	}
