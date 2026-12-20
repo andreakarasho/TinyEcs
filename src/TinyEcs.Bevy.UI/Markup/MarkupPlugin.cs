@@ -7,23 +7,22 @@ namespace TinyEcs.Bevy.UI.Markup;
 public sealed class MarkupPlugin : IPlugin
 {
 	/// <summary>Reads the pages' files and asks the pages just loaded for their content, so a page opened in an earlier
-	/// stage shows filled this frame.</summary>
-	public static readonly Stage LoadStage = Stage.Custom("UiMarkupLoad");
-	/// <summary>Writes the pages to their entities.</summary>
-	public static readonly Stage SyncStage = Stage.Custom("UiMarkupSync");
+	/// step shows filled this frame. First of <see cref="UiPlugin.UiStage"/>.</summary>
+	public static readonly SystemSet LoadSet = new("ui:markup-load");
+	/// <summary>Writes the pages to their entities, before <see cref="UiPlugin.PreLayoutSet"/>.</summary>
+	public static readonly SystemSet SyncSet = new("ui:markup-sync");
 
 	public void Build(App app)
 	{
 		if (!app.HasResource<MarkupDocuments>())
 			app.AddResource(new MarkupDocuments());
-		app.AddStage(LoadStage).After(Stage.PostUpdate).Before(SyncStage);
-		app.AddStage(SyncStage).Before(UiPlugin.UiPreLayoutStage);
+		UiPlugin.ChainWithSyncPoints(app, LoadSet, SyncSet, UiPlugin.PreLayoutSet);
 
 		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<Time> time) => docs.Value.Poll(commands, time.Value.Total))
-			.InStage(LoadStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(LoadSet).SingleThreaded().Build();
 		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<UiSurface> surface, Res<UiTextMeasure> measure, Res<Time> time, FieldQueries fields) =>
 				docs.Value.Sync(commands, fields, measure.Value.Measurer, surface.Value.LogicalSize, time.Value.Total))
-			.InStage(SyncStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(SyncSet).SingleThreaded().Build();
 		app.AddSystem((Res<MarkupDocuments> docs, Query<Data<MarkupPlaceholder, Node>> hints) =>
 			{
 				foreach (var (id, hint, node) in hints)
@@ -35,10 +34,10 @@ public sealed class MarkupPlugin : IPlugin
 					hints.SetChanged<Node>(id.Ref);
 				}
 			})
-			.InStage(UiPlugin.UiPreLayoutStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 		app.AddSystem((ResMut<MarkupDocuments> docs, ResMut<UiClayContext> layout, ResMut<UiRenderCommands> commands, Res<Time> time) =>
 				docs.Value.Transitions.Tick(time.Value.Total, layout.Value, commands.Value))
-			.InStage(UiPlugin.UiPostLayoutStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).SingleThreaded().Build();
 
 		Track<Hovered>(app, ElementState.Hover);
 		Track<Pressed>(app, ElementState.Active);

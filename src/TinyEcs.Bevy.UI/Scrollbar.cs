@@ -204,7 +204,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 
 		// After Clay solved the layout, before the render stage reads it.
 		var buildFn = BuildOverlays;
-		app.AddSystem(buildFn).InStage(UiPlugin.UiPostLayoutStage).Build();
+		app.AddSystem(buildFn).InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).Build();
 	}
 
 	// Keep the bar's strip clear of flow children. Idempotent: only widens, and

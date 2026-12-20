@@ -374,12 +374,12 @@ public sealed class UiPickCachePlugin : IPlugin
 	{
 		if (!app.HasResource<UiPickCache>()) app.AddResource(new UiPickCache());
 		app.AddStage(UiPlugin.UiPickPreGestureStage).After(Stage.First).Before(Stage.PreUpdate);
-		app.AddStage(UiPlugin.UiPickPostLayoutStage).After(UiPlugin.UiLayoutStage).Before(UiPlugin.UiPostLayoutStage);
+		app.AddStage(UiPlugin.UiStage).After(Stage.PostUpdate).Before(Stage.Last);
 		app.AddSystem((Res<UiPointer> p, Res<UiClayContext> c, UiGesturePick pick) =>
 			UiPickCache.Refresh(p, c, pick))
 			.InStage(UiPlugin.UiPickPreGestureStage).SingleThreaded().Build();
 		app.AddSystem((Res<UiPointer> p, Res<UiClayContext> c, UiGesturePick pick) =>
 			UiPickCache.Refresh(p, c, pick))
-			.InStage(UiPlugin.UiPickPostLayoutStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PickPostLayoutSet).SingleThreaded().Build();
 	}
 }

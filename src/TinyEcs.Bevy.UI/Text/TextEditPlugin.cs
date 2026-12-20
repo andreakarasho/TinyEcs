@@ -223,7 +223,7 @@ public sealed class UiTextEditPlugin : IPlugin
                 if (edge && ctx.Value.PressedEntity == 0)
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
-            .InStage(UiPlugin.UiPostLayoutStage)
+            .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
             .RunIfResourceExists<UiClayContext>()
             .Build();
     }

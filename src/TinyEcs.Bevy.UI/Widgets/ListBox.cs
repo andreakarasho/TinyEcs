@@ -155,7 +155,7 @@ public sealed class ListBoxPlugin : IPlugin
 		});
 		app.AddObserver<OnAdd<Focused>, Commands>((t, commands) => commands.Entity(t.EntityId).Insert(new RevealAfterLayout()));
 		var revealFn = RevealLaidOut;
-		app.AddSystem(revealFn).InStage(UiPlugin.UiPostLayoutStage).Build();
+		app.AddSystem(revealFn).InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).Build();
 	}
 
 	/// <summary>On an element to scroll into view at the next layout: boxes are keyed by entity index, so before its

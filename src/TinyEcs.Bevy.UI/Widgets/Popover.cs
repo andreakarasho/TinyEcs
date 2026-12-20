@@ -35,7 +35,7 @@ public sealed class PopoverPlugin : IPlugin
 				Query<Data<Popover, Node>> popovers,
 				Res<UiClayContext> layout,
 				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale, popovers, layout.Value, parents, nodes))
-			.InStage(UiPlugin.UiPreLayoutStage).SingleThreaded().Build();
+			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 	}
 
 	private static void Place(

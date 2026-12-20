@@ -23,16 +23,22 @@ app.AddPlugin(new UiPlugin
 });
 ```
 
-`UiPlugin` adds four custom stages between `Stage.Update` and `Stage.Last`:
+`UiPlugin` adds the stage `UiPickPreGestureStage` (after `Stage.First`: refresh `UiPickCache` for
+the frame's gestures) and `UiStage` (after `Stage.PostUpdate`, before `Stage.Last`), whose steps are
+system sets run in this order, with a sync point (`ApplyDeferred`) between each, so every step sees
+the commands the one before it queued:
 
-| Stage              | Job                                                |
-|--------------------|----------------------------------------------------|
-| `UiPickPreGestureStage` | (after `Stage.First`) refresh `UiPickCache` for the frame's gestures. |
-| `UiPreLayoutStage` | Feed pointer state to the layout engine, reset `Interaction`.   |
-| `UiLayoutStage`    | Walk the entity tree, declare to the layout engine, `EndLayout`, write `ComputedNode`. |
-| `UiPickPostLayoutStage` | Refresh `UiPickCache` against the fresh layout. |
-| `UiPostLayoutStage`| Resolve hover / press from the pick, fire `UiClick` / `UiOver` / etc. |
-| `UiRenderStage`    | Publish render commands to `UiRenderCommands`.     |
+| Set (`UiPlugin.`)   | Job                                                |
+|---------------------|----------------------------------------------------|
+| (`MarkupPlugin.LoadSet`, `SyncSet`) | Read the markup pages, write them to their entities. |
+| `PreLayoutSet`      | Feed pointer state to the layout engine, reset `Interaction`.   |
+| `LayoutSet`         | Walk the entity tree, declare to the layout engine, `EndLayout`, write `ComputedNode`. |
+| `PickPostLayoutSet` | Refresh `UiPickCache` against the fresh layout. |
+| `PostLayoutSet`     | Resolve hover / press from the pick, fire `UiClick` / `UiOver` / etc. |
+| `RenderSet`         | Publish render commands to `UiRenderCommands`.     |
+
+A system joins a step with `.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)`.
+`UiPlugin.ChainWithSyncPoints(app, ...)` chains further steps the same way.
 
 Resources registered: `UiScale`, `UiSurface`, `UiPointer`, `UiRenderCommands`,
 `UiClayContext`, `UiTextureRegistry`, `UiFontRegistry`, `UiPickCache`,
@@ -41,7 +47,7 @@ Resources registered: `UiScale`, `UiSurface`, `UiPointer`, `UiRenderCommands`,
 ## The relayout gate
 
 The tree only needs re-solving when a layout INPUT
-changed, so `UiLayoutStage` is gated. The signal is **change ticks**: one
+changed, so `LayoutSet` is gated. The signal is **change ticks**: one
 `Changed<T>` query per layout component (`Node`, `BackgroundColor`,
 `BorderColor`, `BorderRadius`, `UiImage`, `Text`, `TextFont`, `TextColor`,
 `TextWrap`, `ZIndex`, `GlobalZIndex`, `BoxShadow`, `UiCustom`,
@@ -279,7 +285,7 @@ claims `Window`.
 ## Pointer events
 
 Fired as entity-targeted triggers via `commands.EmitTrigger` during
-`UiPostLayoutStage`. Observe globally or per-entity:
+`PostLayoutSet`. Observe globally or per-entity:
 
 | Trigger          | When                                                      |
 |------------------|-----------------------------------------------------------|
@@ -418,7 +424,7 @@ and let the OS layer hand you scaled pointer coords already.
 Nodes can be despawned at any time — including while they are hovered or
 pressed — without crashing the UI pipeline:
 
-- `ClayToEntity` and `ScrollClayToEntity` are rebuilt every `UiLayoutStage`,
+- `ClayToEntity` and `ScrollClayToEntity` are rebuilt every `LayoutSet`,
   so stale entries can't linger.
 - `LastSyncedScroll` is purged of dead entity ids at the end of the same
   stage, so id recycling can't resurrect a stale offset.
@@ -428,7 +434,7 @@ pressed — without crashing the UI pipeline:
 
 ## Rendering
 
-`UiRenderStage` publishes a flat list of `RenderCommand`s to
+`RenderSet` publishes a flat list of `RenderCommand`s to
 `UiRenderCommands`. Consume from your renderer:
 
 ```csharp
@@ -459,7 +465,7 @@ app.GetResource<UiFontRegistry>().Register(fontId: 1, myFont);
 
 ## `ComputedNode`
 
-Written to every visible node after `UiLayoutStage`:
+Written to every visible node after `LayoutSet`:
 
 ```csharp
 public struct ComputedNode
@@ -516,7 +522,7 @@ under the press and drags from there; `Drag` drags from the current value;
 `Step` moves one step towards the press. Missing `SliderValue` / `SliderRange`
 are inserted as 0 and 0..1.
 
-**Popover.** Placed in `UiPreLayoutStage` from last frame's boxes: on `Side` of
+**Popover.** Placed in `PreLayoutSet` from last frame's boxes: on `Side` of
 the anchor, `Gap` away, aligned `Start / Center / End`; flipped to the opposite
 side when that overflows less, then clamped inside the surface (or `Within`'s
 box). A fresh popover lands from its declared `Px` size and settles once it has

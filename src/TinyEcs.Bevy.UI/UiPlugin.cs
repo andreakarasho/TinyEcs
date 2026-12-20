@@ -10,15 +10,19 @@ public sealed class UiPlugin : IPlugin
 	/// Unused: the layout engine grows as the tree does.
 	public int MaxElements = 8192;
 
-	public static readonly Stage UiPreLayoutStage  = Stage.Custom("UiPreLayout");
-	public static readonly Stage UiLayoutStage     = Stage.Custom("UiLayout");
-	public static readonly Stage UiPostLayoutStage = Stage.Custom("UiPostLayout");
-	public static readonly Stage UiRenderStage     = Stage.Custom("UiRender");
+	/// The UI's frame, after Stage.PostUpdate: its steps are the sets below, in this order, with a
+	/// sync point (<see cref="ApplyDeferred"/>) between each, so a step sees what the one before
+	/// it queued (MarkupPlugin puts its own two steps first).
+	public static readonly Stage UiStage = Stage.Custom("Ui");
+	public static readonly SystemSet PreLayoutSet = new("ui:pre-layout");
+	public static readonly SystemSet LayoutSet = new("ui:layout");
+	/// UiPickCache refresh against the fresh layout, before PostLayoutSet.
+	public static readonly SystemSet PickPostLayoutSet = new("ui:pick-post-layout");
+	public static readonly SystemSet PostLayoutSet = new("ui:post-layout");
+	public static readonly SystemSet RenderSet = new("ui:render");
 	/// UiPickCache refresh for the frame's gestures: after input (Stage.First,
 	/// where hosts feed UiPointer), before PreUpdate.
 	public static readonly Stage UiPickPreGestureStage = Stage.Custom("UiPickPreGesture");
-	/// UiPickCache refresh against the fresh layout, before UiPostLayout.
-	public static readonly Stage UiPickPostLayoutStage = Stage.Custom("UiPickPostLayout");
 
 	public void Build(App app)
 	{
@@ -38,14 +42,12 @@ public sealed class UiPlugin : IPlugin
 		app.AddResource(new UiFontRegistry());
 		app.AddResource(new UiGestureGate());
 
-		app.AddStage(UiPreLayoutStage).After(Stage.PreUpdate).Before(UiLayoutStage);
-		app.AddStage(UiLayoutStage).After(Stage.Update);
-		app.AddStage(UiPostLayoutStage).After(UiLayoutStage);
-		app.AddStage(UiRenderStage).After(UiPostLayoutStage).Before(Stage.Last);
+		app.AddStage(UiStage).After(Stage.PostUpdate).Before(Stage.Last);
+		ChainWithSyncPoints(app, PreLayoutSet, LayoutSet, PickPostLayoutSet, PostLayoutSet, RenderSet);
 
 		app.AddSystem((Res<UiPointer> p, ResMut<UiClayContext> c, Query<Data<Interaction>> q) =>
 			InteractionSystem.PreLayout(p, c, q))
-			.InStage(UiPreLayoutStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(PreLayoutSet).SingleThreaded().Build();
 
 		app.AddSystem((Res<UiSurface> s, Res<UiScale> scale, ResMut<UiClayContext> c,
 			Res<Time> time,
@@ -60,17 +62,17 @@ public sealed class UiPlugin : IPlugin
 			Local<LayoutCache> cache,
 			ResMut<SystemProfiler> prof) =>
 			LayoutSystem.Run(s, scale, c, time, pointer, roots, q, changed, scrolls, liveIds, pruneBuf, parents, cache, prof.Value))
-			.InStage(UiLayoutStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(LayoutSet).SingleThreaded().Build();
 
-		// Declaration order within UiLayoutStage: after the solve. Its inserts
-		// flush with the stage, so the pick below sees new elements this frame.
+		// Declaration order within LayoutSet: after the solve. Its inserts
+		// flush at the sync point after LayoutSet, so the pick sees new elements this frame.
 		app.AddSystem((Commands cmd, ResMut<UiClayContext> c,
 			Query<Data<ComputedNode>> computed,
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
 			Local<InteractionSystem.ComputedScratch> scratch) =>
 			InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch))
-			.InStage(UiLayoutStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(LayoutSet).SingleThreaded().Build();
 
 		app.AddPlugin(new UiPickCachePlugin());
 
@@ -83,17 +85,17 @@ public sealed class UiPlugin : IPlugin
 			Query<Data<Pressed>> pressed,
 			UiGesturePick pick) =>
 			InteractionSystem.PostLayout(cmd, p, c, time, q, relCursor, disabled, hovered, pressed, pick))
-			.InStage(UiPostLayoutStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(PostLayoutSet).SingleThreaded().Build();
 
 		app.AddSystem((Commands cmd, Res<UiPointer> p, Res<UiClayContext> c, Res<Time> time,
 			Local<InteractionSystem.HoverIntentState> state,
 			Query<Data<UiHoverIntent>> intents) =>
 			InteractionSystem.HoverIntent(cmd, p, c, time, state, intents))
-			.InStage(UiPostLayoutStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(PostLayoutSet).SingleThreaded().Build();
 
 		app.AddSystem((Res<UiClayContext> c, ResMut<UiRenderCommands> o) =>
 			RenderSystem.Publish(c, o))
-			.InStage(UiRenderStage).SingleThreaded().Build();
+			.InStage(UiStage).InSet(RenderSet).SingleThreaded().Build();
 
 		// Structural edits the Changed<T> gate cannot see. A tick only exists
 		// while the component does, so REMOVING one (or despawning its entity)
@@ -144,4 +146,12 @@ public sealed class UiPlugin : IPlugin
 
 	private static void DirtyOn<TTrigger>(App app) where TTrigger : ITrigger, IEntityTrigger
 		=> app.AddObserver<TTrigger, ResMut<UiClayContext>>((t, ctx) => ctx.Value.DirtyEntities.Add(t.EntityId));
+
+	/// <summary>Orders <paramref name="sets"/> in <see cref="UiStage"/> with a sync point between each pair.</summary>
+	public static void ChainWithSyncPoints(App app, params SystemSet[] sets)
+	{
+		app.ConfigureSets(sets).Chain();
+		for (var i = 1; i < sets.Length; i++)
+			app.AddSystem(new ApplyDeferred()).InStage(UiStage).After(sets[i - 1]).Before(sets[i]).Build();
+	}
 }

@@ -190,9 +190,9 @@ internal static class InteractionSystem
 		public readonly List<ulong> BareKeys = new();
 	}
 
-	// ComputedNode writeback: runs in UiLayoutStage right after the solve, so a
+	// ComputedNode writeback: runs in LayoutSet right after the solve, so a
 	// ComputedNode inserted for a newly rendered entity is applied by the
-	// stage's command flush BEFORE the pick (UiPickCache refresh + PostLayout)
+	// sync point after LayoutSet BEFORE the pick (UiPickCache refresh + PostLayout)
 	// reads it — a fresh element is hittable on the frame it first lays out.
 	//
 	// PaintOrder = 2 * render-command index. The odd slots are for
