@@ -7,6 +7,8 @@ namespace TinyEcs.Bevy.UI.Render;
 /// <summary>
 /// Paints the UI of <see cref="UiPlugin"/>, over every camera of its target, and feeds it the target's size and the
 /// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not.
+/// Add it after <see cref="RenderPlugin"/>, without which nothing is painted, and before
+/// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
 /// </summary>
 public sealed class UiRenderPlugin : IPlugin
 {
@@ -59,6 +61,34 @@ public sealed class UiRenderPlugin : IPlugin
 			Feed(mouse.Value, context.Value.MouseToLayout, pointer.Value);
 			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
+
+		if (app.HasResource<RenderApp>())
+			AddPainting(app, target);
+		else
+			app.AddSystem(() =>
+			{
+				if (app.HasResource<RenderApp>())
+					app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException("The UI is not painted: add UiRenderPlugin after RenderPlugin."));
+			}).InStage(Stage.Startup).Build();
+	}
+
+	private static void AddPainting(App app, RenderTarget target)
+	{
+		var render = app.GetResource<RenderApp>();
+		render.App.AddResource(new ExtractedUi());
+		var painter = render.Own(new UiPainter(render.Device, render.App.GetResource<PipelineCache>(), app.GetResource<Assets<Shader>>(), target));
+
+		app.AddSystem((
+			Res<UiRenderCommands> commands,
+			Res<UiSurface> surface,
+			Res<UiScale> scale,
+			Res<ScrollbarOverlays> bars,
+			Res<SelfEditOverlay> edit,
+			Query<Data<BorderSideColors>> sides,
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides))
+			.InStage(RenderStages.Extract).Build();
+		render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs, Res<RenderFrame> frame) => painter.Paint(ui.Value, outputs.Value, frame.Value))
+			.InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 	}
 
 	// Null while there is nothing to fit to: a removed image, a window that is minimised or was just replaced.

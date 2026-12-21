@@ -9,3 +9,13 @@ public sealed class GpuFactAttribute : FactAttribute
 			Skip = "no GPU adapter";
 	}
 }
+
+/// <summary>As <see cref="GpuFactAttribute"/>, for a theory.</summary>
+public sealed class GpuTheoryAttribute : TheoryAttribute
+{
+	public GpuTheoryAttribute()
+	{
+		if (!RenderDevice.IsAvailable)
+			Skip = "no GPU adapter";
+	}
+}

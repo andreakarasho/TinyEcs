@@ -69,7 +69,7 @@ internal enum UiStepKind : byte
 	/// <summary>Blur by <see cref="UiStep.Sigma"/> what is painted so far inside <see cref="UiStep.Box"/>, rounded by
 	/// <see cref="UiStep.Radii"/>.</summary>
 	Backdrop,
-	/// <summary>Give <see cref="UiStep.Box"/> to <see cref="UiStep.Custom"/>, the element's own data.</summary>
+	/// <summary>Give <see cref="UiStep.Box"/> to <see cref="UiStep.Custom"/>.</summary>
 	Custom,
 }
 
@@ -81,7 +81,7 @@ internal struct UiStep
 	public int First, Count;
 	public Vector4 Box, Radii;
 	public float Sigma;
-	public object? Custom;
+	public IUiPainter? Custom;
 }
 
 /// <summary>
@@ -98,9 +98,11 @@ internal sealed class UiPaintList
 	public readonly List<UiStop> Stops = new();
 	public readonly List<UiStep> Steps = new();
 
+	/// <summary>From the layout's space to the output of the last <see cref="Build"/>.</summary>
+	public Vector2 PixelsPerUnit { get; private set; }
+
 	private readonly List<(UiScissor Outer, bool Scrolls)> _clips = new();
 	private UiScissor _clip;
-	private Vector2 _scale;
 
 	/// <summary>Lays <paramref name="ui"/> over an output of this size, in pixels.</summary>
 	public void Build(ExtractedUi ui, int width, int height)
@@ -110,7 +112,7 @@ internal sealed class UiPaintList
 		Steps.Clear();
 		_clips.Clear();
 		_clip = new(0, 0, width, height);
-		_scale = UiSpace.From(ui.LogicalSize, new(width, height), ui.UiScale).PixelsPerUnit;
+		PixelsPerUnit = UiSpace.From(ui.LogicalSize, new(width, height), ui.UiScale).PixelsPerUnit;
 
 		foreach (ref readonly var command in ui.Commands.AsSpan(0, ui.Count))
 		{
@@ -130,11 +132,11 @@ internal sealed class UiPaintList
 					break;
 				case RenderCommandType.Backdrop:
 					if (TryShape(command.BoundingBox, command.Backdrop.CornerRadius, out var blurred))
-						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = command.Backdrop.BlurRadius * _scale.X });
+						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = command.Backdrop.BlurRadius * PixelsPerUnit.X });
 					break;
 				case RenderCommandType.Custom:
-					if (command.Custom.CustomData is { } data && TryShape(command.BoundingBox, default, out var custom))
-						Steps.Add(new() { Kind = UiStepKind.Custom, Scissor = _clip, Box = custom.Box, Custom = data });
+					if (command.Custom.CustomData is IUiPainter painter && TryShape(command.BoundingBox, default, out var custom))
+						Steps.Add(new() { Kind = UiStepKind.Custom, Scissor = _clip, Box = custom.Box, Custom = painter });
 					break;
 				case RenderCommandType.ScissorStart:
 					_clips.Add((_clip, command.Scroll.Horizontal || command.Scroll.Vertical));
@@ -160,8 +162,8 @@ internal sealed class UiPaintList
 	{
 		ref readonly var border = ref command.Border;
 		var widths = new Vector4(
-			Thickness(border.Width.Top, _scale.Y), Thickness(border.Width.Right, _scale.X),
-			Thickness(border.Width.Bottom, _scale.Y), Thickness(border.Width.Left, _scale.X));
+			Thickness(border.Width.Top, PixelsPerUnit.Y), Thickness(border.Width.Right, PixelsPerUnit.X),
+			Thickness(border.Width.Bottom, PixelsPerUnit.Y), Thickness(border.Width.Left, PixelsPerUnit.X));
 		if (widths == Vector4.Zero || !TryShape(command.BoundingBox, border.CornerRadius, out var quad))
 			return;
 
@@ -224,7 +226,7 @@ internal sealed class UiPaintList
 		quad.Kind = UiQuadKind.Shadow;
 		quad.Color = Premultiply(shadow.Color);
 		// As in CSS, the deviation is half the blur radius.
-		quad.Sigma = shadow.BlurRadius / 2 * _scale.X;
+		quad.Sigma = shadow.BlurRadius / 2 * PixelsPerUnit.X;
 		Add(quad);
 
 		// A square corner stays one.
@@ -288,7 +290,7 @@ internal sealed class UiPaintList
 		if (!radius.HasRadius)
 			return true;
 
-		var radii = new Vector4(radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft) * _scale.X;
+		var radii = new Vector4(radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft) * PixelsPerUnit.X;
 		// As in CSS: all shrink alike until those of each side fit it.
 		var fit = MathF.Min(
 			MathF.Min(size.X / (radii.X + radii.Y), size.X / (radii.W + radii.Z)),
@@ -300,12 +302,13 @@ internal sealed class UiPaintList
 	// On whole pixels, as a scissor is: neighbours share an edge, and none is soft.
 	private Vector4 Edges(in BoundingBox box)
 	{
-		var min = Vector2.Round(new Vector2(box.X, box.Y) * _scale, MidpointRounding.AwayFromZero);
-		var max = Vector2.Round(new Vector2(box.Right, box.Bottom) * _scale, MidpointRounding.AwayFromZero);
+		var min = Vector2.Round(new Vector2(box.X, box.Y) * PixelsPerUnit, MidpointRounding.AwayFromZero);
+		var max = Vector2.Round(new Vector2(box.Right, box.Bottom) * PixelsPerUnit, MidpointRounding.AwayFromZero);
 		return new(min, max.X, max.Y);
 	}
 
-	private static UiScissor Intersect(UiScissor clip, Vector4 edges)
+	/// <summary>The part of a clip inside a box; without a size when they do not meet.</summary>
+	public static UiScissor Intersect(UiScissor clip, Vector4 edges)
 	{
 		var left = (int)Math.Clamp(edges.X, clip.X, clip.X + clip.Width);
 		var top = (int)Math.Clamp(edges.Y, clip.Y, clip.Y + clip.Height);

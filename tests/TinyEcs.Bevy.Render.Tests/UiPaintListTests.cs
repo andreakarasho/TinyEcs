@@ -13,6 +13,11 @@ public class UiPaintListTests
 {
 	private static readonly UiColor Red = UiColor.Red, Green = UiColor.Green, Blue = UiColor.Blue;
 
+	private sealed class NoPainter : IUiPainter
+	{
+		public void Paint(ref UiPaintContext context) { }
+	}
+
 	private readonly List<RenderCommand> _commands = new();
 	private readonly ExtractedUi _ui = new() { LogicalSize = new(100, 100) };
 	private readonly UiPaintList _list = new();
@@ -285,7 +290,7 @@ public class UiPaintListTests
 		Clip(0, 0, 50, 50, id: 1);
 		Clip(x, y, width, height, id: 2);
 		Rect(0, 0, 100, 100);
-		_commands.Add(Command(RenderCommandType.Custom, 0, 0, 10, 10) with { Custom = new() { CustomData = this } });
+		_commands.Add(Command(RenderCommandType.Custom, 0, 0, 10, 10) with { Custom = new() { CustomData = new NoPainter() } });
 		_commands.Add(Command(RenderCommandType.Backdrop, 0, 0, 10, 10) with { Backdrop = new() { BlurRadius = 4 } });
 		Clip(0, 0, 100, 100, id: 3);
 		Rect(0, 0, 100, 100);
@@ -301,17 +306,18 @@ public class UiPaintListTests
 	[Fact]
 	public void BackdropAndCustomSplitTheRunInOrder()
 	{
-		var painter = new object();
+		var painter = new NoPainter();
 		Rect(0, 0, 10, 10, Red);
 		_commands.Add(Command(RenderCommandType.Backdrop, 10, 10, 20, 20) with { Backdrop = new() { BlurRadius = 3, CornerRadius = CornerRadius.All(4) } });
 		Rect(0, 0, 10, 10, Green);
 		_commands.Add(Command(RenderCommandType.Custom, 5, 5, 10, 10));
+		_commands.Add(Command(RenderCommandType.Custom, 5, 5, 10, 10) with { Custom = new() { CustomData = "not a painter" } });
 		Rect(0, 0, 10, 10, Green);
 		_commands.Add(Command(RenderCommandType.Custom, 5, 5, 10, 10) with { Custom = new() { CustomData = painter } });
 		Rect(0, 0, 10, 10, Blue);
 		Build(200, 200);
 
-		// The custom command without data is skipped.
+		// The custom commands without a painter are skipped.
 		Assert.Equal([UiStepKind.Quads, UiStepKind.Backdrop, UiStepKind.Quads, UiStepKind.Custom, UiStepKind.Quads], _list.Steps.Select(s => s.Kind));
 		Assert.Equal([(0, 1), (1, 2), (3, 1)], _list.Steps.Where(s => s.Kind == UiStepKind.Quads).Select(s => (s.First, s.Count)));
 		var backdrop = _list.Steps[1];
@@ -493,7 +499,7 @@ public class UiPaintListTests
 				.Insert(new BoxShadow { Color = UiColor.Black, BlurRadius = 4 })
 				.Insert(new UiGradient([new Gradient { Stops = [(0, Red), (1, Blue)] }]))
 				.Insert(new BackdropBlur { Radius = 4 })
-				.Insert(new UiCustom { Data = new object() }))
+				.Insert(new UiCustom { Data = new NoPainter() }))
 			.InStage(Stage.Startup).Build();
 		long before = 0, allocated = 0;
 		app.AddSystem(() => { before = GC.GetAllocatedBytesForCurrentThread(); })
