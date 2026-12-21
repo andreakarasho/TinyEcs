@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>preview</LangVersion>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>TinyEcs.Bevy.Render</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Render.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.UI.Render" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Alimer.Bindings.WebGPU" Version="1.8.0" />
+    <PackageReference Include="Alimer.WebGPU.Native" Version="1.0.6" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TinyEcs.Bevy\TinyEcs.Bevy.csproj" />
+  </ItemGroup>
+</Project>
