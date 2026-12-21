@@ -1,0 +1,100 @@
+using System.Numerics;
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.UI.Render;
+
+/// <summary>
+/// Paints the UI of <see cref="UiPlugin"/>, over every camera of its target, and feeds it the target's size and the
+/// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not.
+/// </summary>
+public sealed class UiRenderPlugin : IPlugin
+{
+	/// <summary>Registered in <see cref="UiFontRegistry"/> as id 0, the font of a text that names none.</summary>
+	public Font? DefaultFont;
+
+	/// <summary>Where the UI is painted, the primary window by default. An image also gives the layout its size,
+	/// one unit per pixel.</summary>
+	public RenderTarget Target;
+
+	/// <inheritdoc/>
+	public void Build(App app)
+	{
+		if (!app.IsPluginAdded<UiPlugin>())
+		{
+			var fonts = new UiFontRegistry();
+			app.AddPlugin(new UiPlugin { TextMeasurer = new FontTextMeasurer(fonts) });
+			// Over UiPlugin's own registry: the measurer needs one before the plugin makes it.
+			app.AddResource(fonts);
+		}
+		if (DefaultFont is not null)
+			app.GetResource<UiFontRegistry>().Register(0, DefaultFont);
+
+		app.AddPlugin(new InputPlugin());
+		if (!app.HasResource<Assets<Image>>())
+			app.AddResource(new Assets<Image>());
+		if (!app.HasResource<UiZoom>())
+			app.AddResource(new UiZoom());
+		// Painted when there is something in them, whether or not their plugins are added.
+		if (!app.HasResource<ScrollbarOverlays>())
+			app.AddResource(new ScrollbarOverlays());
+		if (!app.HasResource<SelfEditOverlay>())
+			app.AddResource(new SelfEditOverlay());
+
+		var target = Target;
+		app.AddSystem((
+			Query<View<Window>, With<PrimaryWindow>> windows,
+			Res<Assets<Image>> images,
+			Res<MouseInput> mouse,
+			Res<UiScale> scale,
+			Res<UiZoom> zoom,
+			ResMut<UiSurface> surface,
+			ResMut<UiPointer> pointer,
+			ResMut<UiClayContext> context) =>
+		{
+			var zoomed = UiSpace.Usable(zoom.Value.Value);
+			if (TargetSize(target, windows, images.Value) is { } size)
+				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
+			Feed(mouse.Value, UiSpace.Usable(scale.Value.Value) / zoomed, pointer.Value);
+			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
+		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
+	}
+
+	// Null while there is nothing to fit to: a removed image, a window that is minimised or was just replaced.
+	private static (Vector2 Logical, Vector2 Physical)? TargetSize(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
+	{
+		if (target.Image != default)
+		{
+			if (!images.TryGet(target.Image, out var image))
+				return null;
+			var size = new Vector2(image.Width, image.Height);
+			return (size, size);
+		}
+
+		foreach (var (_, window) in windows)
+		{
+			var (width, height) = window.Ref.PhysicalSize;
+			return window.Ref.Handle.System != WindowSystem.None && width > 0 && height > 0
+				? (window.Ref.LogicalSize, new(width, height))
+				: null;
+		}
+		return null;
+	}
+
+	private static void Feed(MouseInput mouse, float scale, UiPointer pointer)
+	{
+		pointer.Position = mouse.Position * scale;
+		pointer.Down = IsDown(MouseButton.Left, pointer.Down);
+		pointer.RightDown = IsDown(MouseButton.Right, pointer.RightDown);
+
+		// Down only from a press on: a button held when the window gets the focus is pressed, but its press was not ours.
+		bool IsDown(MouseButton button, bool wasDown) => mouse.IsPressedOnce(button) || (wasDown && mouse.IsPressed(button));
+	}
+}
+
+/// <summary>Resource: how large the UI is shown. 2 lays it out in half the target's size and paints it twice as large.</summary>
+public sealed class UiZoom
+{
+	/// <summary>1 unless set.</summary>
+	public float Value = 1;
+}
