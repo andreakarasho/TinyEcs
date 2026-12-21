@@ -182,7 +182,15 @@ public sealed class UiFontRegistry
 {
 	private readonly Dictionary<ushort, object> _byId = new();
 
-	public void Register(ushort id, object font) => _byId[id] = font;
+	/// <summary>Moves with every <see cref="Register"/>, for <see cref="Paint.ITextMeasurer.Version"/>.</summary>
+	public int Version { get; private set; }
+
+	public void Register(ushort id, object font)
+	{
+		_byId[id] = font;
+		Version++;
+	}
+
 	public bool TryGet(ushort id, out object font)
 	{
 		if (_byId.TryGetValue(id, out var f)) { font = f; return true; }
