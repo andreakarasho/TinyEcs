@@ -410,7 +410,7 @@ app.AddSystem((Local<int> counter) => {
 ```
 ---
 #### Events
-Events enable communication between systems. They persist across stages but clear between frames.
+Events enable communication between systems. The later stages read an event in the same frame, the stage it is sent in and the earlier ones in the next; then it is gone.
 
 ```csharp
 struct ScoreEvent { public int Points; }
@@ -420,7 +420,7 @@ app.AddSystem((EventWriter<ScoreEvent> writer) => {
     writer.Send(new ScoreEvent { Points = 100 });
 }).InStage(Stage.Update).Build();
 
-// Read events (available in same frame, after writer runs)
+// Read events (each reader reads each one once)
 app.AddSystem((EventReader<ScoreEvent> reader) => {
     foreach (var evt in reader.Read())
         Console.WriteLine($"Score: {evt.Points}");

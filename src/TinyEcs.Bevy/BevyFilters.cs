@@ -11,9 +11,9 @@ namespace TinyEcs.Bevy;
 public struct With<T> : IFilter<With<T>>, IQueryFilterAccess
 	where T : struct
 {
-	private static readonly System.Type[] s_components = { typeof(T) };
 	private static readonly System.Type[] s_emptyTypes = System.Array.Empty<System.Type>();
-	public static System.ReadOnlySpan<System.Type> ReadComponents => s_components;
+	// Whether T is there, never its value: no conflict with a system that writes it.
+	public static System.ReadOnlySpan<System.Type> ReadComponents => s_emptyTypes;
 	public static System.ReadOnlySpan<System.Type> WriteComponents => s_emptyTypes;
 	[UnscopedRef]
 	ref With<T> IQueryIterator<With<T>>.Current => ref this;

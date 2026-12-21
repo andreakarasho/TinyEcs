@@ -272,15 +272,19 @@ public class Local<T> : ISystemParam where T : new()
 // ============================================================================
 
 /// <summary>
-/// Reads events of type T from the event queue.
-/// Events are consumed after being read.
+/// Reads the events of type T this reader has not read yet. An event is readable from the stage after
+/// the one it is sent in, as what a system queues on <see cref="Commands"/>, to the end of the next
+/// frame: a reader that does not run in between misses it.
+/// <para>
+/// A reader in a run condition reads too: in <c>RunIf</c>, put what else must hold in a <c>RunIf</c> of its
+/// own before it, or an event seen while that does not hold is gone for the condition.
+/// </para>
 /// </summary>
 public class EventReader<T> : ISystemParam where T : notnull
 {
 	private EventChannel<T>? _channel;
 	private readonly List<T> _events = new();
-	private ulong _lastEpoch = ulong.MaxValue;
-	private int _lastReadIndex;
+	private ulong _next;
 
 	public void Initialize(App app)
 	{
@@ -292,7 +296,7 @@ public class EventReader<T> : ISystemParam where T : notnull
 		_events.Clear();
 		if (_channel is null)
 			_channel = app.GetOrCreateEventChannel<T>();
-		_channel.CopyEvents(ref _lastEpoch, ref _lastReadIndex, _events);
+		_channel.CopyEvents(ref _next, _events);
 	}
 
 	/// <summary>
@@ -337,7 +341,6 @@ public class EventReader<T> : ISystemParam where T : notnull
 
 /// <summary>
 /// Writes events of type T to the event queue.
-/// Events will be processed at the end of the current stage.
 /// </summary>
 public class EventWriter<T> : ISystemParam where T : notnull
 {
@@ -355,7 +358,7 @@ public class EventWriter<T> : ISystemParam where T : notnull
 	}
 
 	/// <summary>
-	/// Send an event to be processed at the end of the current frame
+	/// Send an event: the later stages read it in this frame, this one and the earlier ones in the next.
 	/// </summary>
 	public void Send(T evt)
 	{

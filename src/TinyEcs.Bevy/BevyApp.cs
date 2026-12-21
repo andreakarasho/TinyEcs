@@ -232,26 +232,26 @@ internal readonly struct QueuedStateTransition<TState> : IQueuedStateTransition 
 
 internal interface IEventChannel
 {
-	void Flush(ulong frame);
+	void Publish();
+	void Flush();
 }
 
 internal sealed class EventChannel<T> : IEventChannel
 {
 	private readonly object _lock = new();
-	private List<T> _readBuffer = new();
-	private List<T> _writeBuffer = new();
 	private readonly List<Action<T>> _observers = new();
-	private ulong _epoch;
-	// Frame identity, NOT a change tick: the world tick now moves per system run,
-	// so "same tick" stopped meaning "same frame".
-	private ulong _activeFrame = ulong.MaxValue;
-	private int _observerCursor;
+	// An event lasts two flushes (bevy_ecs's double buffer), so a system that runs before its writer
+	// still reads it in the next frame. Only the first _published are readable.
+	private readonly List<T> _events = new();
+	private ulong _dropped;
+	private int _published;
+	private int _flushed;
 
 	internal void Enqueue(T evt)
 	{
 		lock (_lock)
 		{
-			_writeBuffer.Add(evt);
+			_events.Add(evt);
 		}
 	}
 
@@ -263,31 +263,31 @@ internal sealed class EventChannel<T> : IEventChannel
 		}
 	}
 
-	internal void CopyEvents(ref ulong epoch, ref int lastReadIndex, List<T> target)
+	/// <param name="next">The number, from the channel's first event ever, of the reader's next one.</param>
+	internal void CopyEvents(ref ulong next, List<T> target)
 	{
 		lock (_lock)
 		{
-			if (epoch != _epoch)
-			{
-				epoch = _epoch;
-				lastReadIndex = 0;
-			}
-
-			if (lastReadIndex > _readBuffer.Count)
-			{
-				lastReadIndex = _readBuffer.Count;
-			}
-
-			for (var i = lastReadIndex; i < _readBuffer.Count; i++)
-			{
-				target.Add(_readBuffer[i]);
-			}
-
-			lastReadIndex = _readBuffer.Count;
+			var from = next > _dropped ? (int)(next - _dropped) : 0;
+			target.AddRange(CollectionsMarshal.AsSpan(_events)[from.._published]);
+			next = _dropped + (ulong)_published;
 		}
 	}
 
-	public void Flush(ulong frame)
+	/// <summary>
+	/// Makes readable what was sent so far. Between two stages, where the commands apply too: an event
+	/// never comes before the entity it is about.
+	/// </summary>
+	public void Publish()
+	{
+		lock (_lock)
+		{
+			_published = _events.Count;
+		}
+	}
+
+	/// <summary>The end of a frame.</summary>
+	public void Flush()
 	{
 		using var toNotify = new PooledList<T>(8);
 		using var observersSnapshot = new PooledList<Action<T>>(4);
@@ -295,44 +295,12 @@ internal sealed class EventChannel<T> : IEventChannel
 
 		lock (_lock)
 		{
-			var newFrame = _activeFrame != frame;
-
-			if (newFrame)
-			{
-				_activeFrame = frame;
-
-				// Drop last frame's events; observers already saw them via _observerCursor.
-				if (_readBuffer.Count > 0)
-				{
-					_readBuffer.Clear();
-					_epoch++;
-				}
-
-				_observerCursor = 0;
-
-				// Promote the write buffer so readers can see this frame's events next frame.
-				if (_writeBuffer.Count > 0)
-				{
-					(_readBuffer, _writeBuffer) = (_writeBuffer, _readBuffer);
-					_writeBuffer.Clear();
-					_epoch++;
-				}
-			}
-			else if (_writeBuffer.Count > 0)
-			{
-				// Mid-frame append: drain pending writes into the readable buffer.
-				// No _epoch bump — readers stay attached to the same epoch and resume
-				// from their last index, picking up the newly appended items.
-				_readBuffer.AddRange(_writeBuffer);
-				_writeBuffer.Clear();
-			}
-
 			// Snapshot un-notified events for observers (each event delivered exactly once).
-			if (_observers.Count > 0 && _observerCursor < _readBuffer.Count)
+			if (_observers.Count > 0 && _flushed < _events.Count)
 			{
-				for (var i = _observerCursor; i < _readBuffer.Count; i++)
+				for (var i = _flushed; i < _events.Count; i++)
 				{
-					toNotify.Add(_readBuffer[i]);
+					toNotify.Add(_events[i]);
 				}
 				foreach (var obs in _observers)
 				{
@@ -341,7 +309,9 @@ internal sealed class EventChannel<T> : IEventChannel
 				haveWork = true;
 			}
 
-			_observerCursor = _readBuffer.Count;
+			_events.RemoveRange(0, _flushed);
+			_dropped += (ulong)_flushed;
+			_flushed = _published = _events.Count;
 		}
 
 		if (!haveWork)
@@ -1032,11 +1002,16 @@ public partial class App
 	/// </summary>
 	internal void ProcessEvents()
 	{
-		// Channels are only ever added (at plugin-build time / first EventReader fetch),
-		// never removed — so a count change is the only way the set can differ. Reading
-		// .Values every frame allocated an array + ReadOnlyCollection + enumerator, which
-		// measured as ~40% of the client's whole steady-state allocation.
-		var frame = _world.FrameCount;
+		foreach (var channel in EventChannels())
+			channel.Flush();
+	}
+
+	// Channels are only ever added (at plugin-build time / first EventReader fetch),
+	// never removed — so a count change is the only way the set can differ. Reading
+	// .Values every frame allocated an array + ReadOnlyCollection + enumerator, which
+	// measured as ~40% of the client's whole steady-state allocation.
+	private IEventChannel[] EventChannels()
+	{
 		var registered = _appState.EventChannels;
 		if (_eventChannelsCache.Length != registered.Count)
 		{
@@ -1049,11 +1024,7 @@ public partial class App
 			}
 			_eventChannelsCache = snapshot;
 		}
-
-		foreach (var channel in _eventChannelsCache)
-		{
-			channel.Flush(frame);
-		}
+		return _eventChannelsCache;
 	}
 
 	private IEventChannel[] _eventChannelsCache = [];
@@ -1480,6 +1451,8 @@ public partial class App
 				if (stageDesc.Stage == Stage.Startup)
 					continue;
 
+				foreach (var channel in EventChannels())
+					channel.Publish();
 				ExecuteSystemsParallel(stageDesc.Stage);
 
 				// Auto-flush observers after each stage (like Bevy's apply_deferred)
@@ -1840,10 +1813,11 @@ public partial class App
 
 			visiting.Add(node);
 
-			// Visit dependencies in their original declaration order.
-			// Preserves List.IndexOf semantics: cross-stage refs not in this list return -1 and sort first.
+			// Visit dependencies in their original declaration order. One of another stage is not ours
+			// to run: the stages' own order decides.
 			var orderedBefore = node.BeforeSystems
-				.OrderBy(s => declarationIndex.GetValueOrDefault(s, -1))
+				.Where(declarationIndex.ContainsKey)
+				.OrderBy(s => declarationIndex[s])
 				.ToList();
 
 			foreach (var before in orderedBefore)

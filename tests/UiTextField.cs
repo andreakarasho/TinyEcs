@@ -54,8 +54,7 @@ public class UiTextFieldTests
 		return id;
 	}
 
-	// External SendEvent lands in the channel's write buffer; the end-of-frame
-	// flush promotes it, so readers see it one Update later - hence two Updates.
+	// The second Update is for what the first one's edit changes a frame later.
 	private static void Type(App app, string text)
 	{
 		foreach (var ch in text)

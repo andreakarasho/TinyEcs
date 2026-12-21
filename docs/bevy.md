@@ -121,6 +121,18 @@ Declaration order hides a missing `.After`. `app.ShuffleSeed = 1` (or the
 that no constraint orders in a random order, the same for the same seed. What breaks
 relied on the declaration order.
 
+`app.FindAmbiguities()` names the suspects: every pair of systems of one stage that
+touches the same data, one of them writing, with no order between the two. Call it in a
+test, once all plugins are added:
+
+```csharp
+foreach (var ambiguity in app.FindAmbiguities())
+    Console.WriteLine(ambiguity);   // Update: Move and Collide, on Position
+```
+
+Order the pair, or read with `View<...>` what both only read. A pair can be harmless,
+as two queries that no entity can both match: the check does not look at the filters.
+
 ### Errors
 
 By default an exception in a system, a run condition or an observer reaches the
@@ -316,7 +328,10 @@ app.AddSystem((Local<int> n) => Console.WriteLine(++n.Value))
 ```
 
 ### Events — `EventReader<T>` / `EventWriter<T>`
-Queue lives on `App`. Events clear between frames.
+Queue lives on `App`. An event is readable from the stage after the one it is sent in,
+when the commands of that stage are applied too: it never comes before the entity it is
+about. The stages up to that one read it in the next frame, after which it is gone. Each
+reader reads each event once.
 
 ```csharp
 struct ScoreEvent { public int Points; }
@@ -330,6 +345,14 @@ app.AddSystem((EventReader<ScoreEvent> r) =>
         Console.WriteLine(e.Points);
 })
 .InStage(Stage.PostUpdate).Build();
+```
+
+A reader in a run condition reads too. Give what else must hold a `RunIf` of its own,
+before it, or an event seen while that does not hold is gone for the condition:
+
+```csharp
+.RunIf((Res<State<GameState>> s) => s.Value.Current == GameState.Playing)
+.RunIf((EventReader<ScoreEvent> r) => r.HasEvents)
 ```
 
 ### States — `Res<State<T>>` / `ResMut<NextState<T>>`

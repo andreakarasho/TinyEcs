@@ -563,7 +563,7 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
-		public void EventQueuesRemainVisibleAcrossAllStagesForSingleFrame()
+		public void EventsReachTheLaterStagesInTheirFrameAndTheEarlierInTheNext()
 		{
 			using var world = new World();
 			var app = new App(world);
@@ -607,15 +607,15 @@ namespace TinyEcs.Tests
 
 			app.Run();
 			Assert.Empty(preUpdateEvents);
-			Assert.Empty(postUpdateEvents);
-
-			app.Run();
-			Assert.Equal(new[] { 0 }, preUpdateEvents);
 			Assert.Equal(new[] { 0 }, postUpdateEvents);
 
 			app.Run();
-			Assert.Equal(new[] { 0, 1 }, preUpdateEvents);
+			Assert.Equal(new[] { 0 }, preUpdateEvents);
 			Assert.Equal(new[] { 0, 1 }, postUpdateEvents);
+
+			app.Run();
+			Assert.Equal(new[] { 0, 1 }, preUpdateEvents);
+			Assert.Equal(new[] { 0, 1, 2 }, postUpdateEvents);
 		}
 
 
