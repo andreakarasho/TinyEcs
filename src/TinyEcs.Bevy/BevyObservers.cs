@@ -43,12 +43,18 @@ public interface IPropagatingTrigger
 	void Propagate(bool propagate = true);
 }
 
+// The component triggers are not records: a record's ToString and equality are compiled once per component
+// type, close to a megabyte in an AOT build with a few hundred of them.
+
 /// <summary>
 /// Trigger when a component is added to an entity
 /// </summary>
-public record struct OnAdd<T>(ulong EntityId, T Component) : ITrigger, IEntityTrigger
+public struct OnAdd<T>(ulong entityId, T component) : ITrigger, IEntityTrigger
 	where T : struct
 {
+	public ulong EntityId { get; set; } = entityId;
+	public T Component { get; set; } = component;
+
 #if NET9_0_OR_GREATER
 	public static void Register(TinyEcs.World world)
 #else
@@ -60,9 +66,12 @@ public record struct OnAdd<T>(ulong EntityId, T Component) : ITrigger, IEntityTr
 /// <summary>
 /// Trigger when a component is inserted/updated on an entity
 /// </summary>
-public record struct OnInsert<T>(ulong EntityId, T Component) : ITrigger, IEntityTrigger
+public struct OnInsert<T>(ulong entityId, T component) : ITrigger, IEntityTrigger
 	where T : struct
 {
+	public ulong EntityId { get; set; } = entityId;
+	public T Component { get; set; } = component;
+
 #if NET9_0_OR_GREATER
 	public static void Register(TinyEcs.World world)
 #else
@@ -74,9 +83,12 @@ public record struct OnInsert<T>(ulong EntityId, T Component) : ITrigger, IEntit
 /// <summary>
 /// Trigger when a component is removed from an entity
 /// </summary>
-public record struct OnRemove<T>(ulong EntityId, T Component) : ITrigger, IEntityTrigger
+public struct OnRemove<T>(ulong entityId, T component) : ITrigger, IEntityTrigger
 	where T : struct
 {
+	public ulong EntityId { get; set; } = entityId;
+	public T Component { get; set; } = component;
+
 #if NET9_0_OR_GREATER
 	public static void Register(TinyEcs.World world)
 #else
@@ -92,9 +104,12 @@ public record struct OnRemove<T>(ulong EntityId, T Component) : ITrigger, IEntit
 /// OnInsert + OnReplace never holds a stale key. An in-place <c>.Ref</c> write does not fire it. For an
 /// overwrite it is delivered with the observer flush, when the entity may already be gone.
 /// </summary>
-public record struct OnReplace<T>(ulong EntityId, T Component) : ITrigger, IEntityTrigger
+public struct OnReplace<T>(ulong entityId, T component) : ITrigger, IEntityTrigger
 	where T : struct
 {
+	public ulong EntityId { get; set; } = entityId;
+	public T Component { get; set; } = component;
+
 #if NET9_0_OR_GREATER
 	public static void Register(TinyEcs.World world)
 #else
