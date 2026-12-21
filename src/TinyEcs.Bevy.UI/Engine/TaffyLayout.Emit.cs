@@ -87,7 +87,9 @@ public sealed partial class TaffyLayout
 			}
 			// A clipped absolute element: one scissor around the whole subtree, also its culling bounds.
 			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorStart, Id = e.Id, ZIndex = z });
-			EmitElem(r, z, clip, true);
+			// Clips that do not meet leave an empty box, which is not inside them: its edge would still paint a line.
+			if (clip.Width > 0 && clip.Height > 0)
+				EmitElem(r, z, clip, true);
 			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
 		}
 	}

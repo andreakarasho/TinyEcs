@@ -434,6 +434,24 @@ public class TaffyLayoutTests
 		Assert.Equal((0f, 0f, 60f, 60f), (s.BoundingBox.X, s.BoundingBox.Y, s.BoundingBox.Width, s.BoundingBox.Height));
 	}
 
+	[Fact]
+	public void Clips_that_do_not_meet_paint_nothing()
+	{
+		var t = New();
+		t.BeginLayout();
+		t.OpenElement(Clip("viewport"), Col(Fx(100, 50)));
+		t.OpenElement(El("above"), Fx(100, 80));
+		t.CloseElement();
+		// Below the viewport, with the float right on its top edge: a slider's thumb scrolled out.
+		t.OpenElement(Clip("track"), Fx(100, 16));
+		t.OpenElement(Float("thumb", 0, true), Abs(Fx(16, 16), 0, 0));
+		t.CloseElement();
+		t.CloseElement();
+		t.CloseElement();
+		var cmds = t.EndLayout().ToArray();
+		Assert.DoesNotContain(cmds, c => c.CommandType == RenderCommandType.Rectangle);
+	}
+
 	// ── scroll ───────────────────────────────────────────────────────────
 
 	private static TaffyLayout ScrollList(Vector2 pointer, out Op[] ops)
