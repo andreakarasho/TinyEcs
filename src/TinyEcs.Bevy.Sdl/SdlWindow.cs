@@ -47,11 +47,7 @@ public sealed unsafe class SdlWindow : IDisposable
 			SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY
 			| (driver == "cocoa" ? SDL_WindowFlags.SDL_WINDOW_METAL : 0));
 		if (_window == null)
-		{
-			var error = SDL_GetError();
-			SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
-			throw new InvalidOperationException($"SDL could not open a window: {error}");
-		}
+			throw Failed("SDL could not open a window");
 
 		var props = SDL_GetWindowProperties(_window);
 		switch (driver)
@@ -70,6 +66,8 @@ public sealed unsafe class SdlWindow : IDisposable
 				break;
 			case "cocoa":
 				_metalView = SDL_Metal_CreateView(_window);
+				if (_metalView == 0)
+					throw Failed("SDL could not create a Metal view");
 				_handle = new(WindowSystem.Metal, SDL_Metal_GetLayer(_metalView), 0);
 				break;
 		}
@@ -78,6 +76,16 @@ public sealed unsafe class SdlWindow : IDisposable
 		_focused = (SDL_GetWindowFlags(_window) & SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS) != 0;
 		Measure();
 		_entity = world.Entity().Set(window with { LogicalSize = _size, ScaleFactor = _scale, Handle = _handle }).Set<PrimaryWindow>().ID;
+	}
+
+	// Undoes what the constructor opened.
+	private InvalidOperationException Failed(string what)
+	{
+		var message = $"{what}: {SDL_GetError()}";
+		if (_window != null)
+			SDL_DestroyWindow(_window);
+		SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
+		return new(message);
 	}
 
 	/// <summary>Null once disposed.</summary>
@@ -157,7 +165,8 @@ public sealed unsafe class SdlWindow : IDisposable
 
 		var oldSize = _size;
 		Measure();
-		events.Value.Resized = _size != oldSize ? _size : null;
+		if (_size != oldSize)
+			events.Value.Resized = _size;
 		if (windows.TryGet(_entity, out var current))
 		{
 			current.Deconstruct(out var window);

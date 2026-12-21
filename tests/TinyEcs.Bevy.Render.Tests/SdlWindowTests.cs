@@ -8,7 +8,11 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 public sealed unsafe class SdlWindowTests : IDisposable
 {
-	static SdlWindowTests() => Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
+	// Through SDL: on Unix, SDL does not see Environment.SetEnvironmentVariable.
+	public SdlWindowTests() => UseDriver("dummy"u8);
+
+	private static void UseDriver(ReadOnlySpan<byte> name)
+		=> Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, name, SDL_HintPriority.SDL_HINT_OVERRIDE));
 
 	private readonly App _app = new(new World(), ThreadingMode.Single);
 	private readonly List<char> _chars = [];
@@ -104,16 +108,9 @@ public sealed unsafe class SdlWindowTests : IDisposable
 	[Fact]
 	public void NoWindowThrowsWithTheReasonOfSdl()
 	{
-		SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "none such"u8, SDL_HintPriority.SDL_HINT_OVERRIDE);
-		try
-		{
-			var error = Assert.Throws<InvalidOperationException>(() => _app.AddPlugin(new SdlWindowPlugin()));
-			Assert.Contains("none such", error.Message);
-		}
-		finally
-		{
-			SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
-		}
+		UseDriver("none such"u8);
+		var error = Assert.Throws<InvalidOperationException>(() => _app.AddPlugin(new SdlWindowPlugin()));
+		Assert.Contains("none such", error.Message);
 	}
 
 	[Fact]
@@ -240,7 +237,7 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		Assert.Equal([Primary().Entity], _changed);
 
 		_app.Update();
-		Assert.Null(Events.Resized);
+		Assert.Equal(new Vector2(800, 600), Events.Resized);
 		Assert.Single(_changed);
 	}
 
@@ -248,10 +245,9 @@ public sealed unsafe class SdlWindowTests : IDisposable
 	public void TitleChangeReachesSdl()
 	{
 		Open();
-		var handle = Primary().Window.Handle;
-		Change(new Window { Title = "Ünïcode" });
+		Change(new Window { Title = "Ünïcode", ScaleFactor = 3 });
 		Assert.Equal("Ünïcode", SDL_GetWindowTitle(Native));
-		Assert.Equal(handle, Primary().Window.Handle);
+		Assert.Equal(1, Primary().Window.ScaleFactor); // the scale is the real window's, not the inserted one
 	}
 
 	[Fact]
