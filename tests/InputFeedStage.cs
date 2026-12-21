@@ -57,13 +57,19 @@ public class InputFeedStageTests
 		}
 	}
 
-	// The wheel plugin reads input in Stage.First without the focus plugin.
-	[Fact]
-	public void WheelRoutingPutsTheFeedStageBeforeFirst()
+	// These read input without the focus plugin.
+	public static TheoryData<IPlugin> InputReaders => new()
+	{
+		new UiWheelRoutingPlugin(), new UiScrollbarPlugin(), new UiResizablePlugin(), new UiWindowPlugin(),
+	};
+
+	[Theory]
+	[MemberData(nameof(InputReaders))]
+	public void InputReadersPutTheFeedStageBeforeFirst(IPlugin reader)
 	{
 		var app = MakeApp();
 		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
-		app.AddPlugin(new UiWheelRoutingPlugin());
+		app.AddPlugin(reader);
 		var ran = new List<string>();
 		app.AddSystem(() => ran.Add("first")).InStage(BevyStage.First).Build();
 		app.AddSystem(() => ran.Add("feed")).InStage(InputPlugin.FeedStage).Build();

@@ -28,7 +28,7 @@ public sealed class UiWindowPlugin : IPlugin
 	public void Build(App app)
 	{
 		app.AddPlugin(new UiZOrderPlugin());
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		app.AddPlugin(new InputPlugin());
 		if (!app.HasResource<UiGestureGate>()) app.AddResource(new UiGestureGate());
 		app.AddResource(new ForcedWindowDrag());
 		app.AddResource(new ActiveWindowDrag());
