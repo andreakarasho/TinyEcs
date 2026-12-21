@@ -1,0 +1,114 @@
+using System.Numerics;
+
+namespace TinyEcs.Bevy;
+
+/// <summary>
+/// Where an entity is, relative to its <see cref="Parent"/> when that has a transform too, else to the
+/// world. <see cref="TransformPlugin"/> computes the <see cref="GlobalTransform"/> from it, which it
+/// also adds. Write it in place through a query's <c>.Ref</c>: no <c>SetChanged</c> is needed.
+/// </summary>
+public struct Transform
+{
+	/// <summary>The position. Y is up, and higher Z is in front in 2D.</summary>
+	public Vector3 Translation;
+	/// <summary>The rotation, about the entity's own origin.</summary>
+	public Quaternion Rotation;
+	/// <summary>The scale along the entity's own axes. A negative one mirrors.</summary>
+	public Vector3 Scale;
+
+	/// <summary>No translation, no rotation, scale 1. <c>default(Transform)</c> has scale 0 instead.</summary>
+	public Transform()
+	{
+		Rotation = Quaternion.Identity;
+		Scale = Vector3.One;
+	}
+
+	/// <summary>A translation in the plane Z = 0, without rotation or scaling.</summary>
+	public static Transform FromXY(float x, float y) => FromXYZ(x, y, 0);
+
+	/// <summary>A translation, without rotation or scaling.</summary>
+	public static Transform FromXYZ(float x, float y, float z) => new() { Translation = new Vector3(x, y, z) };
+
+	/// <summary>Scales, then rotates, then translates a row vector (<c>Vector3.Transform(v, matrix)</c>).</summary>
+	public readonly Matrix4x4 ToMatrix()
+	{
+		var matrix = Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Rotation);
+		matrix.Translation = Translation;
+		return matrix;
+	}
+}
+
+/// <summary>
+/// Where an entity is in the world: written for every <see cref="Transform"/>, every frame, by
+/// <see cref="TransformPlugin"/>. Read-only for everyone else. <c>Changed&lt;GlobalTransform&gt;</c> does
+/// not see those writes.
+/// </summary>
+public struct GlobalTransform
+{
+	/// <summary>From the entity's space to the world, for row vectors.</summary>
+	public Matrix4x4 Value;
+
+	/// <summary>The identity.</summary>
+	public GlobalTransform() => Value = Matrix4x4.Identity;
+
+	/// <summary>The position in the world.</summary>
+	public readonly Vector3 Translation => Value.Translation;
+}
+
+/// <summary>The sets of <see cref="TransformPlugin"/>.</summary>
+public static class TransformSystems
+{
+	/// <summary>
+	/// Computes every <see cref="GlobalTransform"/>, in <see cref="Stage.PostUpdate"/>. Order what moves an
+	/// entity in that stage before it, and what reads where it ended up after it.
+	/// </summary>
+	public static readonly SystemSet Propagate = new("transform:propagate");
+}
+
+/// <summary>
+/// Computes the <see cref="GlobalTransform"/> of every entity with a <see cref="Transform"/> from its
+/// parents', each frame. A child of an entity without a transform is placed in the world, as if it had no
+/// parent. Install it before the first entity with a <see cref="Transform"/> is spawned.
+/// </summary>
+public struct TransformPlugin : IPlugin
+{
+	public void Build(App app)
+	{
+		app.RequireComponent<Transform, GlobalTransform>(() => new GlobalTransform());
+		app.AddSystem((
+			Query<Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
+			Query<View<Transform, GlobalTransform>> placed,
+			Local<Stack<(Children, Matrix4x4)>> pending) => Propagate(transforms, placed, pending.Value))
+			.InStage(Stage.PostUpdate).InSet(TransformSystems.Propagate).Build();
+	}
+
+	// Every transform every frame: a write through .Ref leaves no tick to skip the others by.
+	private static void Propagate(
+		Query<Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
+		Query<View<Transform, GlobalTransform>> placed,
+		Stack<(Children Children, Matrix4x4 World)> pending)
+	{
+		foreach (var (transform, global, parent, children) in transforms)
+		{
+			if (parent.IsValid() && placed.Contains(parent.Ref.Id))
+				continue; // reached from its root
+
+			var world = global.Ref.Value = transform.Ref.ToMatrix();
+			if (children.IsValid())
+				pending.Push((children.Ref, world));
+
+			while (pending.TryPop(out var node))
+			{
+				foreach (var child in node.Children)
+				{
+					if (!transforms.TryGet(child, out var row))
+						continue;
+					var (childTransform, childGlobal, _, grandchildren) = row;
+					var childWorld = childGlobal.Ref.Value = childTransform.Ref.ToMatrix() * node.World;
+					if (grandchildren.IsValid())
+						pending.Push((grandchildren.Ref, childWorld));
+				}
+			}
+		}
+	}
+}

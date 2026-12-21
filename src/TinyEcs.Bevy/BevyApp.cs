@@ -167,6 +167,8 @@ internal class AppState
 	public ConcurrentDictionary<Type, object> States { get; } = new();
 	public ConcurrentDictionary<Type, object> PreviousStates { get; } = new();
 	public HashSet<Type> StatesProcessedThisFrame { get; } = new();
+	// Set since the last frame's end, where Previous catches up with Current.
+	public List<Type> StatesSet { get; } = new();
 	public List<IStateChangeDetector> StateChangeDetectors { get; } = new();
 	public Dictionary<Type, IQueuedStateTransition> PendingStateChanges { get; } = new();
 }
@@ -861,6 +863,18 @@ public partial class App
 	}
 
 	/// <summary>
+	/// Reports an error that must not end the frame, as an exception of a system is: to the handler of
+	/// <see cref="SetErrorHandler"/>, or to standard error when there is none.
+	/// </summary>
+	/// <param name="source">The name of what failed.</param>
+	/// <param name="error">What went wrong.</param>
+	public void ReportError(string source, Exception error)
+	{
+		if (!_world.HandleError(source, error))
+			Console.Error.WriteLine($"{source}: {error}");
+	}
+
+	/// <summary>
 	/// Lazily fetch (or create) the event channel for <typeparamref name="T"/>.
 	/// Used by both App-level event send/observer registration and by App-aware
 	/// system parameters (EventReader/EventWriter).
@@ -891,6 +905,7 @@ public partial class App
 				_appState.PreviousStates[type] = current;
 			}
 			_appState.States[type] = state;
+			_appState.StatesSet.Add(type);
 			_appState.PendingStateChanges.Remove(type);
 			_appState.StatesProcessedThisFrame.Remove(type);
 		}
@@ -1055,7 +1070,9 @@ public partial class App
 		if (_stageDescriptorByStage.TryGetValue(stage, out var existing))
 			return existing;
 
-		_stageRuntimes[stage] = new StageRuntime();
+		if (!_stageRuntimes.TryAdd(stage, new StageRuntime()))
+			throw new InvalidOperationException($"{stage} is a schedule: it has no place among the stages of the frame.");
+
 		var descriptor = new StageDescriptor(stage);
 		_stageDescriptors.Add(descriptor);
 		_stageDescriptorByStage[stage] = descriptor;
@@ -1066,6 +1083,65 @@ public partial class App
 	{
 		var descriptor = GetOrCreateStageDescriptor(stage);
 		return new StageConfigurator(this, descriptor);
+	}
+
+	/// <summary>
+	/// Adds a schedule: a stage that is not part of the frame and runs when <see cref="RunSchedule"/> asks
+	/// (bevy_app's <c>Schedule</c>). Its systems are added with <c>InStage(schedule)</c>, and ordered,
+	/// grouped in sets and conditioned like those of a stage. Add it before its systems; adding it again
+	/// does nothing.
+	/// </summary>
+	public App AddSchedule(Stage schedule)
+	{
+		if (_stageDescriptorByStage.ContainsKey(schedule))
+			throw new InvalidOperationException($"{schedule} is already a stage of the frame. Call AddSchedule before adding systems to it.");
+
+		_stageRuntimes.TryAdd(schedule, new StageRuntime());
+		return this;
+	}
+
+	/// <summary>
+	/// Runs the systems of a schedule once, applies their commands and runs the observers these trigger
+	/// (bevy_ecs's <c>run_schedule</c>). Call it between two updates of this app: from inside one of its own
+	/// systems or observers it throws. From a system of another app it is fine.
+	/// <para>
+	/// State transitions queued in it, and the observers of the events it sends
+	/// (<see cref="RegisterGlobalObserver{T}"/>), wait for the end of the next <see cref="Update"/>.
+	/// </para>
+	/// </summary>
+	public void RunSchedule(Stage schedule)
+	{
+		if (_runsInProgress > 0 || _world.IsDeferred || _world.IsMerging)
+			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update, schedules or observers.");
+		if (_stageDescriptorByStage.ContainsKey(schedule) || !_stageRuntimes.ContainsKey(schedule))
+			throw new InvalidOperationException($"{schedule} is not a schedule. Did you call AddSchedule?");
+
+		BuildExecutionOrder();
+
+		var outerTick = BeginRun();
+		try
+		{
+			RunStage(schedule);
+		}
+		finally
+		{
+			EndRun(outerTick);
+		}
+	}
+
+	// Frames and schedules of this app being run.
+	private int _runsInProgress;
+
+	private uint BeginRun()
+	{
+		_runsInProgress++;
+		return SystemTicks.BeginRun();
+	}
+
+	private void EndRun(uint outerTick)
+	{
+		SystemTicks.EndRun(outerTick);
+		_runsInProgress--;
 	}
 
 	public App AddPlugin(IPlugin plugin)
@@ -1432,6 +1508,19 @@ public partial class App
 	/// </param>
 	private void RunFrame(bool startup)
 	{
+		var outerTick = BeginRun();
+		try
+		{
+			RunFrameStages(startup);
+		}
+		finally
+		{
+			EndRun(outerTick);
+		}
+	}
+
+	private void RunFrameStages(bool startup)
+	{
 		// Increment world tick for change detection
 		// This marks all modifications in this frame with the new tick
 		_world.Update();
@@ -1451,14 +1540,7 @@ public partial class App
 				if (stageDesc.Stage == Stage.Startup)
 					continue;
 
-				foreach (var channel in EventChannels())
-					channel.Publish();
-				ExecuteSystemsParallel(stageDesc.Stage);
-
-				// Auto-flush observers after each stage (like Bevy's apply_deferred)
-				var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
-				_world.FlushObservers();
-				ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+				RunStage(stageDesc.Stage);
 			}
 		}
 
@@ -1479,6 +1561,18 @@ public partial class App
 			if (profiler is { Enabled: true })
 				ReportSystemProfileIfDue(profiler);
 		}
+	}
+
+	private void RunStage(Stage stage)
+	{
+		foreach (var channel in EventChannels())
+			channel.Publish();
+		ExecuteSystemsParallel(stage);
+
+		// Auto-flush observers after each stage (like Bevy's apply_deferred)
+		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
+		_world.FlushObservers();
+		ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
 	}
 
 	private long _profNextReportTs;
@@ -1751,10 +1845,11 @@ public partial class App
 		// update PreviousStates to match current States so StateChanged returns false next frame
 		lock (_appState.SyncRoot)
 		{
-			foreach (var kvp in _appState.States)
+			foreach (var type in _appState.StatesSet)
 			{
-				_appState.PreviousStates[kvp.Key] = kvp.Value;
+				_appState.PreviousStates[type] = _appState.States[type];
 			}
+			_appState.StatesSet.Clear();
 		}
 	}
 
