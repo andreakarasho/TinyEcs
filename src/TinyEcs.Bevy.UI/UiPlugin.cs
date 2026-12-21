@@ -91,7 +91,7 @@ public sealed class UiPlugin : IPlugin
 			Local<InteractionSystem.HoverIntentState> state,
 			Query<Data<UiHoverIntent>> intents) =>
 			InteractionSystem.HoverIntent(cmd, p, c, time, state, intents))
-			.InStage(UiStage).InSet(PostLayoutSet).SingleThreaded().Build();
+			.InStage(UiStage).InSet(PostLayoutSet).Chain().SingleThreaded().Build();
 
 		app.AddSystem((Res<UiClayContext> c, ResMut<UiRenderCommands> o) =>
 			RenderSystem.Publish(c, o))

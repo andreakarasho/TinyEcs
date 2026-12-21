@@ -139,21 +139,12 @@ public sealed class UiTextEditPlugin : IPlugin
         Action<Query<Data<Node, EditableText>,
             Filter<With<Text>, Without<MultilineText>, Without<TextFieldGeom>>>> clipFn = ClipEditorContent;
 
-        // Declaration order is preserved within a stage (no explicit labels
-        // needed). PreUpdate: sync focus, then position overlays. Update: route
-        // keys, route chars, write the buffer back.
+        // PreUpdate: sync focus, follow the caret, then position overlays.
         app.AddSystem(syncFn).InStage(Stage.PreUpdate).Build();
         Action<Res<ActiveTextEdit>, Query<Data<TextFieldGeom>>, Query<Data<Node>>,
             Query<Data<ComputedNode>>> followFn = FollowCaret;
-        app.AddSystem(followFn).InStage(Stage.PreUpdate).Build();
-        app.AddSystem(overlayFn).InStage(Stage.PreUpdate).Build();
-        app.AddSystem(mouseFn).InStage(Stage.Update).Build();
-        app.AddSystem(keysFn).InStage(Stage.Update).Label(RouteKeysLabel).Build();
-        app.AddSystem(charsFn).InStage(Stage.Update).Label(RouteCharsLabel).Build();
-        app.AddSystem(writeBackFn).InStage(Stage.Update).Label(WriteBackLabel).Build();
-        // After WriteBack so the wrapped glyph box tracks the just-edited text.
-        app.AddSystem(sizeFn).InStage(Stage.Update).Build();
-        app.AddSystem(clipFn).InStage(Stage.Update).Build();
+        app.AddSystem(followFn).InStage(Stage.PreUpdate).Chain().Build();
+        app.AddSystem(overlayFn).InStage(Stage.PreUpdate).Chain().Build();
 
         // Caret + selection geometry for SELF-EDITABLE nodes (no caret/selection
         // children). Reads the Clay layout, so only where a UI is installed.
@@ -162,7 +153,7 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>>,
             Query<Data<TextFont>>,
             Query<Data<TextColor>>> selfEditGeomFn = SelfEditOverlaySystem.Build;
-        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Build();
+        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
 
         // A multiline self-editable field lives inside a scroll body; the field
         // can't scroll its own glyphs, so keep the caret line in the container's
@@ -172,7 +163,16 @@ public sealed class UiTextEditPlugin : IPlugin
             Local<SelfEditCaretScroll.FollowState>,
             Query<Data<TinyEcs.Parent>>,
             Query<Data<Node, ScrollPosition>>> caretScrollFn = SelfEditCaretScroll.Run;
-        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Build();
+        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
+
+        // Update: route mouse, keys, chars, write the buffer back.
+        app.AddSystem(mouseFn).InStage(Stage.Update).Build();
+        app.AddSystem(keysFn).InStage(Stage.Update).Label(RouteKeysLabel).Chain().Build();
+        app.AddSystem(charsFn).InStage(Stage.Update).Label(RouteCharsLabel).Chain().Build();
+        app.AddSystem(writeBackFn).InStage(Stage.Update).Label(WriteBackLabel).Chain().Build();
+        // After WriteBack so the wrapped glyph box tracks the just-edited text.
+        app.AddSystem(sizeFn).InStage(Stage.Update).Chain().Build();
+        app.AddSystem(clipFn).InStage(Stage.Update).Chain().Build();
 
         // Click-to-focus for an element that is its OWN editable target. A
         // UiTextField field can't use this — its hittable parts (frame, row,
