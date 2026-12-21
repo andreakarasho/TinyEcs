@@ -124,6 +124,38 @@ public class FontTests
 		Assert.Equal(measurer.MeasureText("AV To", 0, 20, 0).Width, measurer.MeasureWidth("AV To", 0, 20));
 	}
 
+	// The editor measures every prefix, also those that end inside a pair or a "\r\n".
+	[Fact]
+	public void PrefixThatSplitsACharacterMeasuresWithoutIt()
+	{
+		var measurer = new FontTextMeasurer(Registry());
+		var a = measurer.MeasureWidth("a", 0, 40);
+		Assert.Equal(a, measurer.MeasureWidth("a\uD83D", 0, 40));
+		Assert.Equal(a, measurer.MeasureWidth("a\r", 0, 40));
+		Assert.Equal(0f, measurer.MeasureWidth("\uD83D", 0, 40));
+
+		const string text = "a😀b";
+		var last = 0f;
+		for (var count = 1; count <= text.Length; count++)
+		{
+			var width = measurer.MeasureWidth(text[..count], 0, 40);
+			Assert.True(width >= last, $"{count}: {width} < {last}");
+			last = width;
+		}
+	}
+
+	[Fact]
+	public void MissingFontIsReportedToAHandlerSetLater()
+	{
+		var missing = new List<ushort>();
+		var measurer = new FontTextMeasurer(Registry());
+		measurer.MeasureWidth("hello", 7, 20);
+		measurer.MissingFont = missing.Add;
+		measurer.MeasureWidth("hello", 7, 20);
+		measurer.MeasureWidth("hello", 7, 20);
+		Assert.Equal(new ushort[] { 7 }, missing);
+	}
+
 	[Fact]
 	public void WrapRowsMatchesBreak()
 	{

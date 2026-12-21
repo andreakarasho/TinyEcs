@@ -3,7 +3,8 @@ using TinyEcs.Bevy.UI.Paint;
 namespace TinyEcs.Bevy.UI.Render;
 
 /// <summary>Measures text with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>, on the lines the painter
-/// draws. A font id with no <see cref="Font"/> measures zero.</summary>
+/// draws. A font id with no <see cref="Font"/> measures zero. Not for two threads at once: every call reuses one
+/// list of lines.</summary>
 public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 {
 	private readonly List<TextLine> _lines = new();
@@ -19,8 +20,8 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	{
 		if (fonts.TryGet(fontId, out var found) && found is Font font)
 			return font;
-		if (_missing.Add(fontId))
-			MissingFont?.Invoke(fontId);
+		if (MissingFont is { } report && _missing.Add(fontId))
+			report(fontId);
 		return null;
 	}
 
@@ -37,7 +38,14 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	}
 
 	/// <inheritdoc/>
-	public float MeasureWidth(string text, ushort fontId, ushort fontSize) => MeasureText(text, fontId, fontSize, 0).Width;
+	public float MeasureWidth(string text, ushort fontId, ushort fontSize)
+	{
+		var run = text.AsSpan();
+		// The editor measures every prefix: one may end inside a surrogate pair or a "\r\n".
+		if (run.Length > 0 && (char.IsHighSurrogate(run[^1]) || run[^1] == '\r'))
+			run = run[..^1];
+		return MeasureText(run, fontId, fontSize, 0).Width;
+	}
 
 	/// <inheritdoc/>
 	public float LineHeight(ushort fontId, ushort fontSize) => Find(fontId)?.LineHeight(fontSize) ?? 0;
