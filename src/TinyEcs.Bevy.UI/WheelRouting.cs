@@ -34,10 +34,9 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 
 	public void Build(App app)
 	{
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
-		if (!app.HasResource<KeyboardInput>()) app.AddResource(new KeyboardInput());
+		app.AddPlugin(new InputPlugin());
 		var step = PixelsPerNotch;
-		// Stage.First, after the host's input feed (declaration order): world
+		// Stage.First, after the host's input feed (InputPlugin.FeedStage): world
 		// consumers in Update read WheelConsumed.
 		app.AddSystem((
 			ResMut<MouseInput> mouse,
