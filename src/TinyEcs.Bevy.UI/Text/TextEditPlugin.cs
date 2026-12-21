@@ -322,13 +322,13 @@ public sealed class UiTextEditPlugin : IPlugin
         Query<Data<Node>> nodeQ)
     {
         var a = edit.Value;
+        var pos = mouse.Value.Position * selfEdit.Value.MouseToLayout;
         // Recorded whether or not a field is focused: the press that matters for a
         // seeded caret (see SeedClickFrames) lands BEFORE the field exists.
         if (mouse.Value.IsPressedOnce(MouseButton.Left))
         {
-            var p = mouse.Value.Position;
-            a.LastPressX = p.X;
-            a.LastPressY = p.Y;
+            a.LastPressX = pos.X;
+            a.LastPressY = pos.Y;
             a.LastPressTime = time.Value.Total;
             a.LastPressConsumed = false;
         }
@@ -440,7 +440,7 @@ public sealed class UiTextEditPlugin : IPlugin
         else if (a.MouseSelecting && mouse.Value.IsPressed(MouseButton.Left))
         {
             a.RowGoalX = null;
-            TextEdit.Drag(a, a.State, mouse.Value.Position.X - glyphLogicalX, LocalY(mouse.Value.Position.Y));
+            TextEdit.Drag(a, a.State, pos.X - glyphLogicalX, LocalY(pos.Y));
         }
     }
 

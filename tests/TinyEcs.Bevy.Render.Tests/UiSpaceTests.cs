@@ -82,6 +82,23 @@ public class UiSpaceTests
 		Assert.Equal(new Vector2(200, 100), Pointer.Position);
 	}
 
+	[Theory]
+	[InlineData(1, 1, 1)]
+	[InlineData(2, 1, 2)]
+	[InlineData(1, 2, 0.5f)]
+	[InlineData(2, 2, 1)]
+	public void GesturesGetThePointersFactor(float uiScale, float zoom, float expected)
+	{
+		Start(new Window { Handle = Open });
+		_app.GetResource<UiScale>().Value = uiScale;
+		_app.GetResource<UiZoom>().Value = zoom;
+		_mouse.Position = new(100, 50);
+		_app.Update();
+		var factor = _app.GetResource<UiClayContext>().MouseToLayout;
+		Assert.Equal(new Vector2(expected), factor);
+		Assert.Equal(_mouse.Position * factor, Pointer.Position);
+	}
+
 	[Fact]
 	public void WindowWithoutHandleKeepsTheLastSize()
 	{

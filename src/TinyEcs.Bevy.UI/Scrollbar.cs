@@ -379,6 +379,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 
 	private static void DragBar(
 		Res<MouseInput> mouse,
+		Res<UiClayContext> ctx,
 		ResMut<UiGestureGate> gate,
 		ResMut<ScrollbarOverlays> overlays,
 		ResMut<UiPointer> pointer,
@@ -400,8 +401,9 @@ public sealed class UiScrollbarPlugin : IPlugin
 			return;
 		}
 
+		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
 		if (mouse.Value.IsPressedOnce(MouseButton.Left))
-			Latch(mouse.Value.Position, gate.Value, overlays.Value, ref anchor.Value, pick, scrollQ);
+			Latch(pos, gate.Value, overlays.Value, ref anchor.Value, pick, scrollQ);
 
 		// The host fed the raw button into the pointer earlier this frame; hold it
 		// low for the whole bar gesture (see ScrollbarOverlays.PressOwned).
@@ -411,7 +413,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 		if (anchor.Value.Active && anchor.Value.Travel > 0f)
 		{
 			var a = anchor.Value;
-			var along = a.Horizontal ? mouse.Value.Position.X : mouse.Value.Position.Y;
+			var along = a.Horizontal ? pos.X : pos.Y;
 			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, Math.Clamp(a.Offset0 + (along - a.Mouse0) * (a.MaxScroll / a.Travel), 0f, a.MaxScroll));
 		}
 	}

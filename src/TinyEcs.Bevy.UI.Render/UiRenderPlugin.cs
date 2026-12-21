@@ -14,7 +14,7 @@ public sealed class UiRenderPlugin : IPlugin
 	public Font? DefaultFont;
 
 	/// <summary>Where the UI is painted, the primary window by default. An image also gives the layout its size,
-	/// one unit per pixel.</summary>
+	/// one unit per pixel, and the position of the mouse in the window is then taken as pixels of the image.</summary>
 	public RenderTarget Target;
 
 	/// <inheritdoc/>
@@ -55,7 +55,8 @@ public sealed class UiRenderPlugin : IPlugin
 			var zoomed = UiSpace.Usable(zoom.Value.Value);
 			if (TargetSize(target, windows, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
-			Feed(mouse.Value, UiSpace.Usable(scale.Value.Value) / zoomed, pointer.Value);
+			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
+			Feed(mouse.Value, context.Value.MouseToLayout, pointer.Value);
 			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 	}
@@ -81,9 +82,9 @@ public sealed class UiRenderPlugin : IPlugin
 		return null;
 	}
 
-	private static void Feed(MouseInput mouse, float scale, UiPointer pointer)
+	private static void Feed(MouseInput mouse, Vector2 toLayout, UiPointer pointer)
 	{
-		pointer.Position = mouse.Position * scale;
+		pointer.Position = mouse.Position * toLayout;
 		pointer.Down = IsDown(MouseButton.Left, pointer.Down);
 		pointer.RightDown = IsDown(MouseButton.Right, pointer.RightDown);
 
