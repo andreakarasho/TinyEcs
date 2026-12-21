@@ -64,6 +64,7 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
+		app.AddPlugin(new SpritePlugin());
 	}
 
 	private static void AddAssets<T>(App app) where T : notnull

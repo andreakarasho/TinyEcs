@@ -4,7 +4,13 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 public class SpriteTests
 {
-	private readonly App _app = new App(new World(), ThreadingMode.Single).AddPlugin(new SpritePlugin());
+	// The half of SpritePlugin that needs no GPU.
+	private struct SpritesWithoutGpu : IPlugin
+	{
+		public readonly void Build(App app) => SpritePlugin.AddBounds(app);
+	}
+
+	private readonly App _app = new App(new World(), ThreadingMode.Single).AddPlugin(new SpritesWithoutGpu());
 	private World World => _app.GetWorld();
 	private Assets<Image> Images => _app.GetResource<Assets<Image>>();
 
@@ -136,7 +142,7 @@ public class SpriteTests
 	public void PluginKeepsTheHostsResources()
 	{
 		var layouts = new Assets<TextureAtlasLayout>();
-		var app = new App(new World(), ThreadingMode.Single).AddResource(layouts).AddPlugin(new SpritePlugin());
+		var app = new App(new World(), ThreadingMode.Single).AddResource(layouts).AddPlugin(new SpritesWithoutGpu());
 		Assert.Same(layouts, app.GetResource<Assets<TextureAtlasLayout>>());
 	}
 
