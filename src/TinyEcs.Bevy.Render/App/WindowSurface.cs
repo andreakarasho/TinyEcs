@@ -1,0 +1,148 @@
+using WebGPU;
+using static WebGPU.WebGPU;
+
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>The primary window of the frame.</summary>
+internal sealed class ExtractedWindow
+{
+	public WindowHandle Handle;
+	public int Width, Height;
+	public PresentMode PresentMode;
+
+	/// <summary>
+	/// Whether it can be drawn to. False for a frame when the game inserted a new <see cref="Window"/>, until its
+	/// host puts the handle back.
+	/// </summary>
+	public bool IsShown => Handle.System != WindowSystem.None && Width > 0 && Height > 0;
+
+	public void Extract(Query<View<Window>, With<PrimaryWindow>> windows)
+	{
+		Handle = default;
+		foreach (var (_, window) in windows)
+		{
+			Handle = window.Ref.Handle;
+			(Width, Height) = window.Ref.PhysicalSize;
+			PresentMode = window.Ref.PresentMode;
+			break;
+		}
+	}
+}
+
+/// <summary>Resource of the render app: shows the window's output in the window.</summary>
+internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
+{
+	private WGPUSurface _surface;
+	private WindowHandle _handle;
+	private WGPUSurfaceConfiguration _configuration;
+	private PresentMode _presentMode;
+	private WGPUPresentMode _withoutVsync;
+	private WGPUTexture _texture;
+
+	/// <summary>
+	/// Records the copy of the output to the window. False when this frame does not reach it: there is no window
+	/// to show, or it is minimised or being resized.
+	/// </summary>
+	public bool Draw(ExtractedWindow window, Outputs outputs, Blitter blitter, RenderFrame frame)
+	{
+		if (!outputs.TryGet(default, out var output) || !Configure(window))
+			return false;
+
+		wgpuSurfaceGetCurrentTexture(_surface, out WGPUSurfaceTexture current);
+		if (current.status is not (WGPUSurfaceGetCurrentTextureStatus.SuccessOptimal or WGPUSurfaceGetCurrentTextureStatus.SuccessSuboptimal))
+		{
+			if (current.texture.IsNotNull)
+				wgpuTextureRelease(current.texture);
+			if (current.status is WGPUSurfaceGetCurrentTextureStatus.Outdated or WGPUSurfaceGetCurrentTextureStatus.Lost)
+				_configuration.width = 0; // configured again in the next frame
+			return false;
+		}
+
+		_texture = current.texture;
+		var view = wgpuTextureCreateView(_texture, null);
+		// An sRGB window encodes what it gets, another one takes the bytes as they are.
+		var source = _configuration.format is WGPUTextureFormat.BGRA8UnormSrgb or WGPUTextureFormat.RGBA8UnormSrgb ? output.Srgb : output.Unorm;
+		blitter.Draw(frame, source, view, _configuration.format, PipelineCache.Replace, WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
+		wgpuTextureViewRelease(view);
+		return true;
+	}
+
+	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or drops it when it was not sent to the GPU.</summary>
+	public void Finish(bool submitted)
+	{
+		if (submitted)
+			wgpuSurfacePresent(_surface);
+		else
+			_configuration.width = 0; // Vulkan never gets the texture back, and has only a few
+		wgpuTextureRelease(_texture);
+		_texture = default;
+	}
+
+	public void Dispose()
+	{
+		if (_surface.IsNull)
+			return;
+		if (_configuration.width != 0)
+			wgpuSurfaceUnconfigure(_surface);
+		wgpuSurfaceRelease(_surface);
+		_surface = default;
+		_handle = default;
+		_configuration = default;
+	}
+
+	private bool Configure(ExtractedWindow window)
+	{
+		if (window.Handle != _handle)
+		{
+			Dispose();
+			_handle = window.Handle;
+			_surface = device.CreateSurface(window.Handle);
+			if (_surface.IsNotNull)
+				Choose();
+		}
+		if (_surface.IsNull || _configuration.format == WGPUTextureFormat.Undefined)
+			return false;
+
+		if (_configuration.width == window.Width && _configuration.height == window.Height && _presentMode == window.PresentMode)
+			return true;
+
+		_presentMode = window.PresentMode;
+		_configuration.presentMode = window.PresentMode == PresentMode.AutoNoVsync ? _withoutVsync : WGPUPresentMode.Fifo;
+		_configuration.width = (uint)window.Width;
+		_configuration.height = (uint)window.Height;
+		fixed (WGPUSurfaceConfiguration* configuration = &_configuration)
+			wgpuSurfaceConfigure(_surface, configuration);
+		return true;
+	}
+
+	// The format and present modes from what the window can do.
+	private void Choose()
+	{
+		wgpuSurfaceGetCapabilities(_surface, device.Adapter, out WGPUSurfaceCapabilities capabilities);
+		var formats = new ReadOnlySpan<WGPUTextureFormat>(capabilities.formats, (int)capabilities.formatCount);
+		var modes = new ReadOnlySpan<WGPUPresentMode>(capabilities.presentModes, (int)capabilities.presentModeCount);
+		if (formats.IsEmpty)
+			device.Errors.Add("window", $"the GPU cannot present to this {_handle.System} window");
+
+		_configuration = new()
+		{
+			device = device.Device,
+			format = formats.IsEmpty ? WGPUTextureFormat.Undefined : formats[0],
+			usage = WGPUTextureUsage.RenderAttachment,
+			alphaMode = WGPUCompositeAlphaMode.Auto,
+		};
+		foreach (var format in formats)
+		{
+			if (format is WGPUTextureFormat.BGRA8Unorm or WGPUTextureFormat.RGBA8Unorm)
+			{
+				_configuration.format = format;
+				break;
+			}
+		}
+
+		_withoutVsync = modes.Contains(WGPUPresentMode.Immediate) ? WGPUPresentMode.Immediate
+			: modes.Contains(WGPUPresentMode.Mailbox) ? WGPUPresentMode.Mailbox
+			: WGPUPresentMode.Fifo;
+		wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+	}
+}
