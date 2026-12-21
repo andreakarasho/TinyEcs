@@ -3,10 +3,13 @@ using System.Numerics;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>A colour in sRGB, each channel in 0..1.</summary>
-public struct Color
+public record struct Color
 {
 	/// <summary>Channels; alpha is linear.</summary>
 	public float R, G, B, A;
+
+	/// <summary>Opaque white, as Bevy's default. <c>default</c> is <see cref="Transparent"/>.</summary>
+	public Color() => R = G = B = A = 1;
 
 	/// <summary>A colour from sRGB channels.</summary>
 	public static Color Srgb(float r, float g, float b, float a = 1) => new() { R = r, G = g, B = b, A = a };

@@ -52,6 +52,35 @@ public class ImageTests
 		}
 	}
 
+	[Theory]
+	[InlineData(0, 0)]
+	[InlineData(0, 1)]
+	[InlineData(1, 0)]
+	public void ImageOfNoSizeThrows(int width, int height)
+	{
+		// A 24-bit BMP header with no pixels, which the decoder accepts.
+		var bmp = new MemoryStream();
+		var w = new BinaryWriter(bmp);
+		w.Write("BM"u8);
+		foreach (var field in new[] { 58, 0, 54, 40, width, height })
+			w.Write(field);
+		w.Write((short)1);
+		w.Write((short)24);
+		w.Write(new byte[28]);
+
+		Assert.Throws<InvalidDataException>(() => Image.FromEncoded(bmp.ToArray()));
+		var path = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllBytes(path, bmp.ToArray());
+			Assert.Contains(path, Assert.Throws<InvalidDataException>(() => Image.FromFile(path)).Message);
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
 	[Fact]
 	public void RenderTargetHasNoPixels()
 	{

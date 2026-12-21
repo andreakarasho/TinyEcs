@@ -24,6 +24,14 @@ public class ColorTests
 	}
 
 	[Fact]
+	public void NewColorIsWhiteAndTransparentIsZero()
+	{
+		Assert.True(new Color() == Color.White);
+		Assert.Equal(Vector4.One, new Color().ToLinear());
+		Assert.Equal(Vector4.Zero, Color.Transparent.ToLinear());
+	}
+
+	[Fact]
 	public void NamedColors()
 	{
 		Assert.Equal(Vector4.One, Color.White.ToLinear());

@@ -76,8 +76,9 @@ public sealed class Image
 			throw new InvalidDataException($"Could not decode the image: {e.Message}", e);
 		}
 
-		if (result is null)
-			throw new InvalidDataException("Could not decode the image: unknown format.");
+		// The decoder accepts a BMP of no width or height.
+		if (result is null || result.Width <= 0 || result.Height <= 0)
+			throw new InvalidDataException("Could not decode the image: unknown format or no pixels.");
 		return FromPixels(result.Width, result.Height, result.Data);
 	}
 

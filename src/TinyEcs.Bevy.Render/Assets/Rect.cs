@@ -3,7 +3,7 @@ using System.Numerics;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>An axis-aligned rectangle.</summary>
-public struct Rect
+public record struct Rect
 {
 	/// <summary>Corners.</summary>
 	public Vector2 Min, Max;
