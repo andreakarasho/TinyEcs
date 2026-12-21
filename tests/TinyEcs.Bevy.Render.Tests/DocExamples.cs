@@ -491,10 +491,12 @@ public class DocExamples
 		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new SdlWindowPlugin());
 		using var sdl = app.GetResource<SdlWindow>();
 
-		app.AddResource(new UiClipboard { Backend = new OsClipboard() });
+		app.AddPlugin(new UiTextEditPlugin());
+		app.GetResource<UiClipboard>().Backend = new OsClipboard();
 
 		app.GetResource<UiClipboard>().Text = "copied";
 		Assert.Equal("copied", SdlClipboard.Get());
+		Assert.IsType<OsClipboard>(app.GetResource<ActiveTextEdit>().ClipboardStore.Backend);
 		Assert.False(app.GetResource<UiClipboard>().OsRefusedWrite);
 	}
 

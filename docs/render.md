@@ -327,9 +327,10 @@ app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera2d>> cameras, Res
 .InStage(Stage.Update).Build();
 ```
 
-- Both give null while the camera has nothing to draw to: no window, a minimised one, a
+- Both give null while the camera has nothing to draw to: no window or one of no size, a
   removed image, or before the first `Stage.PostUpdate`. `WorldToViewport` does too for a
   point nearer or farther than the camera sees.
+- A minimised window on Windows keeps its size, so both keep answering.
 - A point outside the viewport gives an answer as well. With several cameras, check
   which one the cursor is over.
 - The camera's side is computed in `Stage.PostUpdate`. Before that you read the last
@@ -440,7 +441,8 @@ When the window loses the focus, all keys and buttons are let go.
 ### Clipboard
 
 `SdlClipboard.Get()` and `Set(text)` reach the clipboard of the system while the window
-is open. For the text fields of the UI, hand them over as the backend of `UiClipboard`:
+is open. For the text fields of the UI, hand them over as the backend of `UiClipboard`,
+after `UiTextEditPlugin`:
 
 ```csharp
 sealed class OsClipboard : IClipboardBackend
@@ -449,8 +451,12 @@ sealed class OsClipboard : IClipboardBackend
     public bool Set(string text) => SdlClipboard.Set(text);
 }
 
-app.AddResource(new UiClipboard { Backend = new OsClipboard() });
+app.AddPlugin(new UiTextEditPlugin());
+app.GetResource<UiClipboard>().Backend = new OsClipboard();
 ```
+
+Set the backend of the resource that is there. The editor keeps the `UiClipboard` it found
+when the plugin was added, so with a new one added later, copy and paste stay inside the app.
 
 ## Fonts
 
@@ -471,6 +477,7 @@ app.AddPlugin(new UiPlugin
 app.AddResource(fonts);   // in place of the empty registry UiPlugin adds
 ```
 
+- Add `UiTextEditPlugin` after `UiPlugin`: the editor takes the measurer as it is added.
 - The number is the `FontId` of a `TextFont`; 0 is what a `TextFont` has unless set.
 - A size is the height from the font's ascender to its descender, not the em, so the same
   number gives smaller letters than in a browser.
