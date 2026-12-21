@@ -7,11 +7,12 @@ internal static class ShaderPreprocessor
 	/// <summary>
 	/// Resolves <c>#import</c> (whole file, included once) and <c>#ifdef</c> / <c>#else</c> / <c>#endif</c>.
 	/// </summary>
+	/// <param name="included">Gets the name of every import asked for, an unknown one too.</param>
 	/// <exception cref="InvalidDataException">A bad directive, an unknown import or an import cycle.</exception>
-	public static string Process(string source, IReadOnlyDictionary<string, string> imports, ReadOnlySpan<string> defines)
+	public static string Process(string source, IReadOnlyDictionary<string, string> imports, ReadOnlySpan<string> defines, HashSet<string>? included = null)
 	{
 		var output = new StringBuilder();
-		Append(output, source, null, imports, defines, [], []);
+		Append(output, source, null, imports, defines, [], included ?? []);
 		if (output.Length > 0)
 			output.Length--;
 		return output.ToString();

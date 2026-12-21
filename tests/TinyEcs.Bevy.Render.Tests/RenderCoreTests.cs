@@ -1,0 +1,618 @@
+using System.Diagnostics;
+using System.Numerics;
+using WebGPU;
+using static WebGPU.WebGPU;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+public class RenderCoreTests
+{
+	private static readonly (int, int, int, int) Black = (0, 0, 0, 255), Red = (255, 0, 0, 255), Green = (0, 255, 0, 255), Blue = (0, 0, 255, 255);
+
+	[GpuFact]
+	public void ClearsToColour()
+	{
+		using var h = new RenderHarness(camera: false);
+		var camera = h.SpawnCamera(0, ClearColorConfig.Custom(Color.Red));
+		h.Frame();
+		foreach (var (x, y) in new[] { (0, 0), (63, 0), (0, 63), (63, 63) })
+			Assert.Equal(Red, h.Pixel(x, y));
+
+		h.Get<Camera>(camera).ClearColor = ClearColorConfig.Custom(Color.Srgb(.5f, .5f, .5f));
+		h.Frame();
+		Assert.InRange(h.Pixel(32, 32).R, 127, 129);
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void OddSizesReadBack()
+	{
+		using var h = new RenderHarness(37, 5, camera: false);
+		h.SpawnCamera(0, ClearColorConfig.Custom(Color.Red));
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Green), new() { X = 36, Y = 4, Width = 1, Height = 1 });
+		h.Frame();
+		Assert.Equal(37 * 5 * 4, h.Render.ReadImage(h.Target).Length);
+		Assert.Equal(Green, h.Pixel(36, 4));
+		Assert.Equal(Red, h.Pixel(35, 4));
+		Assert.Equal(Red, h.Pixel(36, 3));
+	}
+
+	[GpuFact]
+	public void ViewportOnlyTouchesItself()
+	{
+		using var h = new RenderHarness();
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Green), new() { X = 32, Width = 32, Height = 32 });
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(48, 16));
+		Assert.Equal(Black, h.Pixel(16, 16));
+		Assert.Equal(Black, h.Pixel(48, 48));
+	}
+
+	[GpuFact]
+	public void ViewportPastItsTargetIsClamped()
+	{
+		using var h = new RenderHarness();
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Green), new() { X = 48, Y = -8, Width = 1000, Height = 16 });
+		h.SpawnCamera(2, ClearColorConfig.Custom(Color.Red), new() { X = 64, Y = 64, Width = 10, Height = 10 });
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(63, 7));
+		Assert.Equal(Black, h.Pixel(63, 8));
+		Assert.Equal(Black, h.Pixel(63, 63));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void NoClearKeepsWhatIsBelow()
+	{
+		using var h = new RenderHarness(camera: false);
+		h.SpawnCamera(0, ClearColorConfig.Custom(Color.Red));
+		h.SpawnCamera(1, ClearColorConfig.None);
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void OrderDecides()
+	{
+		using var h = new RenderHarness(camera: false);
+		h.SpawnCamera(5, ClearColorConfig.Custom(Color.Red));
+		h.SpawnCamera(-5, ClearColorConfig.Custom(Color.Green));
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void EqualOrderIsBySpawnOrder()
+	{
+		using var h = new RenderHarness();
+		// Ids given back are used again, so an id does not tell when its entity was spawned.
+		var ids = new[] { h.Spawn(new Quad()), h.Spawn(new Quad()), h.Spawn(new Quad()) };
+		foreach (var id in ids)
+			h.App.GetWorld().Delete(id);
+		foreach (var color in new[] { Color.Red, Color.Blue, Color.Green })
+		{
+			h.SpawnCamera(1, ClearColorConfig.Custom(color));
+			h.Frame();
+		}
+		Assert.Equal(Green, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void InactiveCameraDrawsNothing()
+	{
+		using var h = new RenderHarness();
+		h.Get<Camera>(h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red))).IsActive = false;
+		h.Frame();
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void OutputWithoutCameraIsClearColor()
+	{
+		using var h = new RenderHarness(camera: false);
+		h.App.GetResource<ClearColor>().Value = Color.FromHex(0x336699FF);
+		h.Frame();
+		Assert.Equal((0x33, 0x66, 0x99, 255), h.Pixel(10, 50));
+	}
+
+	[GpuFact]
+	public void DefaultClearIsTheClearColorResource()
+	{
+		using var h = new RenderHarness(camera: false);
+		h.SpawnCamera(0, ClearColorConfig.Default);
+		h.Frame();
+		h.App.GetResource<ClearColor>().Value = Color.Green;
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void MsaaOffAndFourBothDraw()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Size = new(32), Turn = 0.3f, Color = new(1, 0, 0, 1) });
+
+		var greys = new Dictionary<Msaa, int>();
+		foreach (var msaa in new[] { Msaa.Off, Msaa.Sample4 })
+		{
+			h.App.GetWorld().Set(h.Camera, msaa);
+			h.Frame();
+			Assert.Equal(Red, h.Pixel(32, 32));
+			Assert.Equal(Black, h.Pixel(2, 2));
+			for (var y = 0; y < 64; y++)
+			for (var x = 0; x < 64; x++)
+				greys[msaa] = greys.GetValueOrDefault(msaa) + (h.Pixel(x, y).R is > 0 and < 255 ? 1 : 0);
+		}
+		Assert.Equal(0, greys[Msaa.Off]);
+		Assert.InRange(greys[Msaa.Sample4], 20, 1000);
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void ItemsDrawWhereTheCameraSeesThem()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Center = new(16, 16), Color = new(1, 0, 0, 1) }); // Y is up
+		h.SpawnCamera(1, ClearColorConfig.None, new() { Width = 16, Height = 16 });
+		h.Spawn(new Quad { Size = new(4), Color = new(0, 1, 0, 1) });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(48, 16));
+		Assert.Equal(Black, h.Pixel(48, 48));
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.Equal(Green, h.Pixel(8, 8)); // again, in the middle of the second camera
+	}
+
+	[GpuFact]
+	public void OpaqueUsesDepthAndTransparentIsUnderNearerOpaque()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Z = 5, Color = new(1, 0, 0, 1), Phase = QuadPhase.Opaque });
+		h.Spawn(new Quad { Z = 0, Color = new(0, 1, 0, 1), Phase = QuadPhase.Opaque });
+		h.Spawn(new Quad { Z = 2, Size = new(32), Color = new(0, 0, 1, 1) });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+		Assert.Equal(Blue, h.Pixel(20, 32));
+	}
+
+	[GpuFact]
+	public void TransparentBlendsInLinearSpaceOverWhatIsBelow()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Color = new(1, 1, 1, 0.5f) });
+		h.Frame();
+		Assert.InRange(h.Pixel(32, 32).R, 186, 190);
+	}
+
+	[GpuFact]
+	public void CameraOnRemovedImageIsSkipped()
+	{
+		using var h = new RenderHarness();
+		var gone = h.Images.Add(Image.NewRenderTarget(16, 16));
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red), target: gone);
+		h.Frame();
+		h.Images.Remove(gone);
+		h.Frame();
+		Assert.Equal(Black, h.Pixel(32, 32));
+
+		// Removed after the cameras were updated.
+		var late = h.Images.Add(Image.NewRenderTarget(16, 16));
+		h.SpawnCamera(2, ClearColorConfig.Custom(Color.Red), target: late);
+		h.App.AddSystem((ResMut<Assets<Image>> images) => { images.Value.Remove(late); }).InStage(Stage.Last).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void ImageThatIsNoRenderTargetIsReportedOnce()
+	{
+		using var h = new RenderHarness();
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red), target: h.Images.Add(Image.FromPixels(1, 1, new byte[4])));
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Contains("IsRenderTarget", Assert.Single(h.Errors).Error.Message);
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void TargetShrunkAfterTheCamerasWereUpdatedIsSkippedNotAnError()
+	{
+		using var h = new RenderHarness();
+		h.App.AddSystem((ResMut<Assets<Image>> images) => { images.Value.GetMut(h.Target).Width = 32; }).InStage(Stage.Last).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Equal(32 * 64 * 4, h.Render.ReadImage(h.Target).Length);
+	}
+
+	private const string BrokenFragment = """
+		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
+			let oops = ;
+			return vec4f(0, 1, 0, 1);
+		}
+		""";
+
+	[GpuFact]
+	public void BrokenShaderIsReportedOnce()
+	{
+		using var h = new RenderHarness();
+		var shader = h.Shaders.Add(new Shader { ImportName = "test::wobbly", Source = QuadPlugin.Vertex + BrokenFragment });
+		h.Spawn(new Quad { Shader = shader });
+		h.Spawn(new Quad { Center = new(20, 0), Size = new(8), Color = new(1, 0, 0, 1) });
+		for (var i = 0; i < 5; i++)
+			h.Frame();
+
+		var (source, error) = Assert.Single(h.Errors);
+		Assert.Contains("test::wobbly", source);
+		Assert.Contains("let oops = ;", error.Message);
+		Assert.Equal(Black, h.Pixel(32, 32));
+		Assert.Equal(Red, h.Pixel(52, 32)); // the rest still draws
+
+		h.Shaders.GetMut(shader).Source = QuadPlugin.Vertex + BrokenFragment.Replace("let oops = ;", "");
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.Single(h.Errors);
+	}
+
+	[GpuFact]
+	public void ChangedImportRebuildsThePipeline()
+	{
+		using var h = new RenderHarness();
+		var shader = h.Shaders.Add(new Shader
+		{
+			Source = "#import test::color\n" + QuadPlugin.Vertex + "@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return color(); }",
+		});
+		h.Spawn(new Quad { Shader = shader });
+		h.Frame();
+		h.Frame();
+		Assert.Contains("test::color", Assert.Single(h.Errors).Error.Message);
+
+		var import = h.Shaders.Add(new Shader { ImportName = "test::color", Source = "fn color() -> vec4f { return vec4f(1, 0, 0, 1); }" });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+
+		h.Shaders.GetMut(import).Source = "fn color() -> vec4f { return vec4f(0, 1, 0, 1); }";
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.Single(h.Errors);
+	}
+
+	[GpuFact]
+	public void WrongDrawIsReportedOnceAndTheNextFramesGoOn()
+	{
+		using var h = new RenderHarness(plugins: app =>
+		{
+			var render = app.GetResource<RenderApp>();
+			var drawer = render.App.GetResource<RenderPhases>().AddDrawer(new NoIndicesDrawer());
+			render.App.AddSystem((ResMut<RenderPhases> phases, Local<int> frame) =>
+			{
+				if (frame.Value++ < 3)
+					phases.Value[0].Transparent.Add(new() { Drawer = drawer });
+			}).InStage(RenderSteps.Queue).Build();
+		});
+		h.Spawn(new Quad());
+		for (var i = 0; i < 4; i++)
+			h.Frame();
+		Assert.Single(h.Errors);
+		Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
+	}
+
+	private sealed unsafe class NoIndicesDrawer : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => wgpuRenderPassEncoderDrawIndexed(pass.Encoder, 3, 1, 0, 0, 0);
+	}
+
+	[GpuFact]
+	public void ImageChangeIsUploaded()
+	{
+		using var h = new RenderHarness();
+		var image = h.Images.Add(Image.FromPixels(1, 1, [255, 0, 0, 255]));
+		h.Spawn(new Quad { Image = image });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+		Assert.True(h.GpuImages.TryGet(image, out var before));
+
+		h.Images.GetMut(image).Data = [0, 255, 0, 255];
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.True(h.GpuImages.TryGet(image, out var after));
+		Assert.NotEqual(before.Version, after.Version);
+
+		// Another size, and pixels of one byte.
+		h.Images.GetMut(image) = Image.FromPixels(3, 1, [255, 255, 255], ImageFormat.R8Unorm);
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+		Assert.True(h.GpuImages.TryGet(image, out after));
+		Assert.Equal((3, 1), (after.Width, after.Height));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void RemovedImageIsFreed()
+	{
+		using var h = new RenderHarness();
+		h.Frame();
+		var count = h.GpuImages.Count;
+		var image = h.Images.Add(Image.FromPixels(1, 1, [255, 0, 0, 255]));
+		h.Spawn(new Quad { Image = image });
+		h.Frame();
+		Assert.Equal(count + 1, h.GpuImages.Count);
+
+		h.Images.Remove(image);
+		h.Frame();
+		Assert.False(h.GpuImages.TryGet(image, out _));
+		Assert.Equal(count, h.GpuImages.Count);
+		Assert.Equal(Black, h.Pixel(32, 32));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void ImageThatCannotBeUploadedIsReportedAndDrawsNothing()
+	{
+		using var h = new RenderHarness();
+		var image = h.Images.Add(new Image { Width = 2, Height = 2, Data = new byte[3] });
+		var huge = h.Images.Add(new Image { Width = 1 << 20, Height = 1 });
+		h.Spawn(new Quad { Image = image });
+		h.Frame();
+		h.Frame();
+		Assert.Equal(2, h.Errors.Count);
+		Assert.False(h.GpuImages.TryGet(image, out _));
+		Assert.False(h.GpuImages.TryGet(huge, out _));
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void LaterCameraSeesThePictureOfAnEarlierOne()
+	{
+		using var h = new RenderHarness();
+		var picture = h.Images.Add(Image.NewRenderTarget(8, 8));
+		var first = h.SpawnCamera(-1, ClearColorConfig.Custom(Color.Red), target: picture);
+		h.App.GetWorld().Set(first, Transform.FromXY(1000, 0));
+		h.Spawn(new Quad { Image = picture });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+	}
+
+	private sealed class Seen { public int Value; }
+
+	[GpuFact]
+	public void ExtractSeesThisFramesUpdate()
+	{
+		using var h = new RenderHarness();
+		var written = 0;
+		h.Render.App.AddResource(new Seen());
+		h.App.AddSystem(() => { written++; }).InStage(Stage.Update).Build();
+		h.App.AddSystem((RenderRes<Seen> seen) => { seen.Value.Value = written; }).InStage(RenderStages.Extract).Build();
+		for (var frame = 1; frame <= 3; frame++)
+		{
+			h.Frame();
+			Assert.Equal(frame, h.Render.App.GetResource<Seen>().Value);
+		}
+	}
+
+	[GpuFact]
+	public void RenderResIsAWriteOfItsResource()
+	{
+		using var h = new RenderHarness();
+		h.Render.App.AddResource(new Seen());
+		h.Render.App.AddResource("other");
+		var param = new RenderRes<Seen>();
+		Assert.True(param.GetAccess().ConflictsWith(new RenderRes<Seen>().GetAccess()));
+		Assert.False(param.GetAccess().ConflictsWith(new RenderRes<string>().GetAccess()));
+
+		param.Initialize(h.App);
+		param.Fetch(h.App);
+		var replaced = new Seen();
+		h.Render.App.AddResource(replaced);
+		param.Fetch(h.App);
+		Assert.Same(replaced, param.Value);
+	}
+
+	[GpuFact]
+	public void ErrorOfARenderSystemGoesToTheGameOnce()
+	{
+		using var h = new RenderHarness();
+		h.Render.App.AddSystem(() => throw new InvalidOperationException("boom")).InStage(RenderSteps.Queue).Build();
+		h.Render.App.AddSystem(() => throw new InvalidOperationException("late boom")).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Equal(["boom", "late boom"], h.Errors.Select(e => e.Error.Message).Order());
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public unsafe void UiDrawsOverEveryCameraInSrgbSpace()
+	{
+		using var h = new RenderHarness();
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red));
+		var render = h.Render.App;
+		render.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame) =>
+		{
+			Assert.True(outputs.Value.TryGet(new() { Image = h.Target }, out var output));
+			Assert.Equal((64, 64), (output.Width, output.Height));
+			var color = new WGPURenderPassColorAttachment
+			{
+				view = output.Unorm, loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store,
+				depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, clearValue = new(0.5, 0, 0, 1),
+			};
+			WGPURenderPassDescriptor pass = new() { colorAttachmentCount = 1, colorAttachments = &color };
+			var encoder = wgpuCommandEncoderBeginRenderPass(frame.Value.Encoder, &pass);
+			wgpuRenderPassEncoderEnd(encoder);
+			wgpuRenderPassEncoderRelease(encoder);
+		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+		h.Frame();
+		Assert.InRange(h.Pixel(32, 32).R, 127, 128);
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void DisposeTwiceThenUpdate()
+	{
+		var h = new RenderHarness();
+		h.Spawn(new Quad());
+		h.Frame();
+		h.Render.Dispose();
+		h.Render.Dispose();
+		h.Images.Add(Image.FromPixels(1, 1, new byte[4]));
+		h.Frame();
+		Assert.Throws<ObjectDisposedException>(() => h.Render.ReadImage(h.Target));
+		Assert.Empty(h.Errors);
+
+		// The device was lent to it.
+		using var other = new RenderHarness();
+		other.Frame();
+		Assert.Equal(Black, other.Pixel(0, 0));
+	}
+
+	[GpuFact]
+	public unsafe void EveryGpuObjectIsReleased()
+	{
+		static string Kept()
+		{
+			WGPUGlobalReport report;
+			wgpuDevicePoll(RenderHarness.Device.Device, true, null);
+			wgpuGenerateReport(RenderHarness.Device.Instance, &report);
+			ref var hub = ref report.hub;
+			return $"textures {hub.textures.numAllocated}, views {hub.textureViews.numAllocated}, buffers {hub.buffers.numAllocated}, groups {hub.bindGroups.numAllocated}, "
+				+ $"layouts {hub.bindGroupLayouts.numAllocated}/{hub.pipelineLayouts.numAllocated}, samplers {hub.samplers.numAllocated}, "
+				+ $"shaders {hub.shaderModules.numAllocated}, pipelines {hub.renderPipelines.numAllocated}, commands {hub.commandBuffers.numAllocated}";
+		}
+
+		var before = Kept();
+		using (var h = new RenderHarness())
+		{
+			h.SpawnCamera(1, ClearColorConfig.None, new() { Width = 20, Height = 20 });
+			h.Spawn(new Quad { Image = h.Images.Add(Image.FromPixels(1, 1, new byte[4])) });
+			h.Spawn(new Quad());
+			h.Frame();
+			h.Frame();
+			var warm = Kept();
+			var target = h.Target;
+			for (var i = 0; i < 10; i++)
+			{
+				// Another size each frame, and a new image in place of the last.
+				h.Images.GetMut(target).Width = 64 + i % 2;
+				h.Images.Remove(h.Images.Add(Image.FromPixels(1, 1, new byte[4])));
+				h.Spawn(new Quad());
+				h.Frame();
+				h.Frame();
+			}
+			h.Images.GetMut(target).Width = 64;
+			h.Frame();
+			h.Frame();
+			Assert.Equal(warm, Kept());
+			Assert.Empty(h.Errors);
+		}
+		Assert.Equal(before, Kept());
+	}
+
+	[GpuFact]
+	public void WarmFrameAllocatesNothing()
+	{
+		using var h = new RenderHarness();
+		h.SpawnCamera(1, ClearColorConfig.None, new() { Width = 20, Height = 20 });
+		for (var i = 0; i < 100; i++)
+			h.Spawn(new Quad { Z = i % 7, Center = new(i % 50 - 25, 0), Phase = (QuadPhase)(i % 3) });
+
+		long before = 0, allocated = 0;
+		h.App.AddStage(s_beforeExtract).After(Stage.Last).Before(RenderStages.Extract);
+		h.App.AddStage(s_afterRender).After(RenderStages.Render);
+		h.App.AddSystem(() => { before = GC.GetAllocatedBytesForCurrentThread(); }).InStage(s_beforeExtract).Build();
+		h.App.AddSystem(() => { allocated += GC.GetAllocatedBytesForCurrentThread() - before; }).InStage(s_afterRender).Build();
+		for (var i = 0; i < 60; i++)
+			h.App.Update();
+		allocated = 0;
+		for (var i = 0; i < 100; i++)
+			h.App.Update();
+		Assert.Equal(0, allocated);
+		Assert.Empty(h.Errors);
+	}
+
+	private static readonly Stage s_beforeExtract = Stage.Custom("BeforeExtract"), s_afterRender = Stage.Custom("AfterRender");
+
+	[GpuFact]
+	public void LostDeviceIsReportedOnceAndTheGameGoesOn()
+	{
+		using var device = RenderDevice.Create();
+		var app = new App(ThreadingMode.Single);
+		var errors = new List<string>();
+		var updates = 0;
+		app.SetErrorHandler((source, error) => errors.Add($"{source}: {error.Message}"));
+		app.AddPlugin(new RenderPlugin { Device = device });
+		app.AddSystem(() => { updates++; }).InStage(Stage.Update).Build();
+		app.GetWorld().Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(8, 8)) } });
+		app.Update();
+		Assert.Empty(errors);
+
+		wgpuDeviceDestroy(device.Device);
+		for (var i = 0; i < 4; i++)
+			app.Update();
+		Assert.Contains("lost", Assert.Single(errors));
+		Assert.Equal(5, updates);
+		app.GetResource<RenderApp>().Dispose();
+	}
+
+	[GpuFact]
+	public void PluginWithoutADeviceMakesAndFreesItsOwn()
+	{
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin());
+		var render = app.GetResource<RenderApp>();
+		app.Update();
+		render.Dispose();
+		render.Dispose();
+		app.Update();
+	}
+
+	[GpuFact]
+	public void BackendVariable()
+	{
+		if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable(ChildVariable) is not null)
+			return;
+		Assert.Equal("D3D12", ReadBackend("dx12"));
+		Assert.Equal("Vulkan", ReadBackend("vulkan"));
+		// An unknown value is ignored, with a message.
+		Assert.Single(System.Text.RegularExpressions.Regex.Matches(ReadBackend("quantum"), "quantum"));
+	}
+
+	private const string ChildVariable = "TINYECS_BACKEND_CHILD";
+
+	// Another process: a device reads the variable once, when it is made.
+	private static string ReadBackend(string backend)
+	{
+		var file = Path.GetTempFileName();
+		try
+		{
+			var start = new ProcessStartInfo("dotnet", ["vstest", typeof(RenderCoreTests).Assembly.Location, $"/Tests:{nameof(BackendChild)}"])
+			{
+				RedirectStandardOutput = true,
+				Environment = { ["WGPU_BACKEND"] = backend, [ChildVariable] = file },
+			};
+			using var child = Process.Start(start)!;
+			var output = child.StandardOutput.ReadToEnd();
+			child.WaitForExit();
+			Assert.True(child.ExitCode == 0, output);
+			return File.ReadAllText(file);
+		}
+		finally
+		{
+			File.Delete(file);
+		}
+	}
+
+	/// <summary>Does something only in the child process of <see cref="BackendVariable"/>.</summary>
+	[Fact]
+	public void BackendChild()
+	{
+		if (Environment.GetEnvironmentVariable(ChildVariable) is not { } file)
+			return;
+		using var h = new RenderHarness();
+		h.Frame();
+		h.Frame();
+		var text = $"{RenderHarness.Device.Backend}";
+		foreach (var (source, error) in h.Errors)
+			text += $" {source} {error.Message}";
+		File.WriteAllText(file, text);
+	}
+}
