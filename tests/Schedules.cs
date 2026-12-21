@@ -160,9 +160,10 @@ namespace TinyEcs.Tests
 			Assert.Empty(log);
 			Assert.Equal(Screen.A, app.GetState<Screen>());
 			app.Update();
-			app.Update();
 			Assert.Equal(new[] { "exit A", "enter B" }, log);
 			Assert.Equal(Screen.B, app.GetState<Screen>());
+			app.Update();
+			Assert.Equal(2, log.Count);
 		}
 
 		// As the documentation of RunSchedule says.
@@ -179,6 +180,7 @@ namespace TinyEcs.Tests
 			app.RunSchedule(schedule);
 			Assert.Equal(0, got);
 			app.Update();
+			Assert.Equal(3, got);
 			app.Update();
 			Assert.Equal(3, got);
 		}
