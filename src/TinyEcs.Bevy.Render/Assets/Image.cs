@@ -1,0 +1,103 @@
+using StbImageSharp;
+
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>Pixel format of an <see cref="Image"/>.</summary>
+public enum ImageFormat
+{
+	/// <summary>Four bytes per pixel, colour in sRGB.</summary>
+	Rgba8UnormSrgb,
+	/// <summary>Four bytes per pixel, linear.</summary>
+	Rgba8Unorm,
+	/// <summary>One byte per pixel.</summary>
+	R8Unorm,
+}
+
+/// <summary>How an image is sampled between pixels.</summary>
+public enum ImageFilter
+{
+	/// <summary>Smooth.</summary>
+	Linear,
+	/// <summary>Blocky.</summary>
+	Nearest,
+}
+
+/// <summary>What sampling outside an image reads.</summary>
+public enum ImageAddressMode
+{
+	/// <summary>The edge pixel.</summary>
+	ClampToEdge,
+	/// <summary>The image again.</summary>
+	Repeat,
+}
+
+/// <summary>An image asset: pixels, and how to sample them.</summary>
+public sealed class Image
+{
+	/// <summary>Size in pixels.</summary>
+	public int Width, Height;
+	/// <summary>Pixels, rows from the top; null for a render target.</summary>
+	public byte[]? Data;
+	/// <summary>Pixel format.</summary>
+	public ImageFormat Format;
+	/// <summary>Sampling filter.</summary>
+	public ImageFilter Filter;
+	/// <summary>Sampling outside the image.</summary>
+	public ImageAddressMode AddressMode;
+	/// <summary>Whether cameras can draw into it.</summary>
+	public bool IsRenderTarget;
+
+	/// <summary>Decodes a PNG, JPEG, BMP or TGA file.</summary>
+	/// <exception cref="InvalidDataException">The file is not an image that can be decoded.</exception>
+	public static Image FromFile(string path)
+	{
+		var bytes = File.ReadAllBytes(path);
+		try
+		{
+			return FromEncoded(bytes);
+		}
+		catch (InvalidDataException e)
+		{
+			throw new InvalidDataException($"{path}: {e.Message}", e);
+		}
+	}
+
+	/// <summary>Decodes the bytes of a PNG, JPEG, BMP or TGA file.</summary>
+	/// <exception cref="InvalidDataException">The bytes are not an image that can be decoded.</exception>
+	public static Image FromEncoded(byte[] bytes)
+	{
+		ImageResult? result;
+		try
+		{
+			result = ImageResult.FromMemory(bytes, ColorComponents.RedGreenBlueAlpha);
+		}
+		catch (Exception e) when (e is not OutOfMemoryException)
+		{
+			throw new InvalidDataException($"Could not decode the image: {e.Message}", e);
+		}
+
+		if (result is null)
+			throw new InvalidDataException("Could not decode the image: unknown format.");
+		return FromPixels(result.Width, result.Height, result.Data);
+	}
+
+	/// <summary>An image over <paramref name="data"/>, which is not copied.</summary>
+	/// <exception cref="ArgumentException">The length of the data does not fit the size and format.</exception>
+	public static Image FromPixels(int width, int height, byte[] data, ImageFormat format = ImageFormat.Rgba8UnormSrgb)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+		var expected = (long)width * height * (format == ImageFormat.R8Unorm ? 1 : 4);
+		if (data.Length != expected)
+			throw new ArgumentException($"A {width}x{height} {format} image takes {expected} bytes, not {data.Length}.", nameof(data));
+		return new() { Width = width, Height = height, Data = data, Format = format };
+	}
+
+	/// <summary>An empty image for a camera to draw into.</summary>
+	public static Image NewRenderTarget(int width, int height)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+		return new() { Width = width, Height = height, IsRenderTarget = true };
+	}
+}

@@ -1,0 +1,115 @@
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>Names an asset in an <see cref="Assets{T}"/>. The default value is "no asset".</summary>
+public readonly record struct Handle<T>(uint Index, uint Generation);
+
+/// <summary>Assets of one type, addressed by <see cref="Handle{T}"/>. Handles are not reference-counted.</summary>
+public sealed class Assets<T> where T : notnull
+{
+	private struct Slot
+	{
+		public T Value;
+		public uint Generation;
+		public bool Used, Changed;
+	}
+
+	private Slot[] _slots = [];
+	private int _length;
+	private readonly Stack<uint> _free = new();
+	private readonly List<Handle<T>> _changed = [];
+	private readonly List<Handle<T>> _removed = [];
+
+	/// <summary>Number of assets in the store.</summary>
+	public int Count => _length - _free.Count;
+
+	/// <summary>Stores an asset and returns its handle.</summary>
+	public Handle<T> Add(T asset)
+	{
+		if (!_free.TryPop(out var index))
+		{
+			if (_length == _slots.Length)
+				Array.Resize(ref _slots, Math.Max(4, _length * 2));
+			index = (uint)_length++;
+			// Generations start at 1 so that default(Handle<T>) never matches.
+			_slots[index].Generation = 1;
+		}
+
+		ref var slot = ref _slots[index];
+		slot.Value = asset;
+		slot.Used = true;
+		MarkChanged(index);
+		return new(index, slot.Generation);
+	}
+
+	/// <summary>Reads an asset; false when the handle names none.</summary>
+	public bool TryGet(Handle<T> handle, out T asset)
+	{
+		if (Contains(handle))
+		{
+			asset = _slots[handle.Index].Value;
+			return true;
+		}
+
+		asset = default!;
+		return false;
+	}
+
+	/// <summary>
+	/// The stored asset, marked as changed. The reference is valid until the next <see cref="Add"/>.
+	/// </summary>
+	/// <exception cref="KeyNotFoundException">The handle names no asset.</exception>
+	public ref T GetMut(Handle<T> handle)
+	{
+		if (!Contains(handle))
+			throw new KeyNotFoundException($"No asset for {handle}.");
+		MarkChanged(handle.Index);
+		return ref _slots[handle.Index].Value;
+	}
+
+	/// <summary>Removes an asset; false when the handle names none.</summary>
+	public bool Remove(Handle<T> handle)
+	{
+		if (!Contains(handle))
+			return false;
+
+		ref var slot = ref _slots[handle.Index];
+		slot.Value = default!;
+		slot.Used = slot.Changed = false;
+		if (++slot.Generation == 0)
+			slot.Generation = 1;
+		_free.Push(handle.Index);
+		_removed.Add(handle);
+		return true;
+	}
+
+	/// <summary>Appends what was added or changed, and what was removed, since the last call.</summary>
+	internal void DrainChanges(List<Handle<T>> changed, List<Handle<T>> removed)
+	{
+		foreach (var handle in _changed)
+		{
+			// Removed since it changed: it is reported as removed only.
+			if (!Contains(handle))
+				continue;
+			_slots[handle.Index].Changed = false;
+			changed.Add(handle);
+		}
+
+		removed.AddRange(_removed);
+		_changed.Clear();
+		_removed.Clear();
+	}
+
+	private bool Contains(Handle<T> handle)
+		=> handle.Index < (uint)_length
+			&& _slots[handle.Index].Used
+			&& _slots[handle.Index].Generation == handle.Generation;
+
+	private void MarkChanged(uint index)
+	{
+		ref var slot = ref _slots[index];
+		if (slot.Changed)
+			return;
+		slot.Changed = true;
+		_changed.Add(new(index, slot.Generation));
+	}
+}
