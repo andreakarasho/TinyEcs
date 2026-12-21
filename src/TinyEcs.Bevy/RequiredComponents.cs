@@ -1,5 +1,6 @@
 namespace TinyEcs.Bevy;
 
+/// <summary>Components that bring others with them (bevy_ecs's required components).</summary>
 public static class RequiredComponents
 {
 	/// <summary>

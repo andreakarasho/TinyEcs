@@ -9,8 +9,11 @@ namespace TinyEcs.Bevy;
 /// </summary>
 public struct Transform
 {
+	/// <summary>The position. Y is up, and higher Z is in front in 2D.</summary>
 	public Vector3 Translation;
+	/// <summary>The rotation, about the entity's own origin.</summary>
 	public Quaternion Rotation;
+	/// <summary>The scale along the entity's own axes. A negative one mirrors.</summary>
 	public Vector3 Scale;
 
 	/// <summary>No translation, no rotation, scale 1. <c>default(Transform)</c> has scale 0 instead.</summary>
@@ -20,8 +23,10 @@ public struct Transform
 		Scale = Vector3.One;
 	}
 
+	/// <summary>A translation in the plane Z = 0, without rotation or scaling.</summary>
 	public static Transform FromXY(float x, float y) => FromXYZ(x, y, 0);
 
+	/// <summary>A translation, without rotation or scaling.</summary>
 	public static Transform FromXYZ(float x, float y, float z) => new() { Translation = new Vector3(x, y, z) };
 
 	/// <summary>Scales, then rotates, then translates a row vector (<c>Vector3.Transform(v, matrix)</c>).</summary>
@@ -46,6 +51,7 @@ public struct GlobalTransform
 	/// <summary>The identity.</summary>
 	public GlobalTransform() => Value = Matrix4x4.Identity;
 
+	/// <summary>The position in the world.</summary>
 	public readonly Vector3 Translation => Value.Translation;
 }
 

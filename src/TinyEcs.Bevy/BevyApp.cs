@@ -867,6 +867,7 @@ public partial class App
 	/// <see cref="SetErrorHandler"/>, or to standard error when there is none.
 	/// </summary>
 	/// <param name="source">The name of what failed.</param>
+	/// <param name="error">What went wrong.</param>
 	public void ReportError(string source, Exception error)
 	{
 		if (!_world.HandleError(source, error))
@@ -1103,11 +1104,15 @@ public partial class App
 	/// Runs the systems of a schedule once, applies their commands and runs the observers these trigger
 	/// (bevy_ecs's <c>run_schedule</c>). Call it between two updates of this app: from inside one of its own
 	/// systems or observers it throws. From a system of another app it is fine.
+	/// <para>
+	/// State transitions queued in it, and the observers of the events it sends
+	/// (<see cref="RegisterGlobalObserver{T}"/>), wait for the end of the next <see cref="Update"/>.
+	/// </para>
 	/// </summary>
 	public void RunSchedule(Stage schedule)
 	{
-		if (_runsInProgress > 0)
-			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update or schedules.");
+		if (_runsInProgress > 0 || _world.IsDeferred || _world.IsMerging)
+			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update, schedules or observers.");
 		if (_stageDescriptorByStage.ContainsKey(schedule) || !_stageRuntimes.ContainsKey(schedule))
 			throw new InvalidOperationException($"{schedule} is not a schedule. Did you call AddSchedule?");
 

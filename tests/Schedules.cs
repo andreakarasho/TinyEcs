@@ -106,6 +106,83 @@ namespace TinyEcs.Tests
 			Assert.IsType<InvalidOperationException>(inSchedule);
 		}
 
+		// No frame is running, but the world is: what the schedule queues would not be applied on return.
+		[Theory]
+		[InlineData("delete")]
+		[InlineData("trigger")]
+		[InlineData("merge")]
+		public void RunScheduleInsideAnObserverBetweenFramesThrows(string how)
+		{
+			var app = NewApp();
+			var world = app.GetWorld();
+			var schedule = Stage.Custom("Core2d");
+			int ran = 0, observed = 0;
+			Exception? thrown = null;
+			void Try()
+			{
+				observed++;
+				thrown = Record.Exception(() => app.RunSchedule(schedule));
+			}
+			app.AddSchedule(schedule).AddSystem(() => ran++).InStage(schedule).Build();
+			app.AddObserver<OnDespawn>(_ => Try());
+			app.AddObserver<On<Marker>>(_ => Try());
+			app.Update();
+
+			var e = world.Entity().ID;
+			if (how == "delete")
+				world.Delete(e);
+			else if (how == "trigger")
+				world.EmitTrigger(e, new Marker());
+			else
+				world.Deferred(w => w.Delete(e));
+
+			Assert.Equal(1, observed);
+			Assert.IsType<InvalidOperationException>(thrown);
+			Assert.Equal(0, ran);
+			app.RunSchedule(schedule);
+			Assert.Equal(1, ran);
+		}
+
+		[Fact]
+		public void AStateQueuedInAScheduleChangesOnceAtTheNextUpdate()
+		{
+			var app = NewApp();
+			var schedule = Stage.Custom("Core2d");
+			var log = new List<string>();
+			app.AddState(Screen.A).AddSchedule(schedule);
+			app.AddSystem((ResMut<NextState<Screen>> next) => next.Value.Set(Screen.B)).InStage(schedule).Build();
+			app.AddSystem(() => log.Add("exit A")).OnExit(Screen.A).Build();
+			app.AddSystem(() => log.Add("enter B")).OnEnter(Screen.B).Build();
+			app.Update();
+
+			app.RunSchedule(schedule);
+			app.RunSchedule(schedule);
+			Assert.Empty(log);
+			Assert.Equal(Screen.A, app.GetState<Screen>());
+			app.Update();
+			app.Update();
+			Assert.Equal(new[] { "exit A", "enter B" }, log);
+			Assert.Equal(Screen.B, app.GetState<Screen>());
+		}
+
+		// As the documentation of RunSchedule says.
+		[Fact]
+		public void EventObserversWaitForTheNextUpdate()
+		{
+			var app = NewApp();
+			var schedule = Stage.Custom("Core2d");
+			var got = 0;
+			app.AddSchedule(schedule).RegisterGlobalObserver<Marker>(m => got += m.Value);
+			app.AddSystem((EventWriter<Marker> w) => w.Send(new Marker { Value = 3 })).InStage(schedule).Build();
+			app.Update();
+
+			app.RunSchedule(schedule);
+			Assert.Equal(0, got);
+			app.Update();
+			app.Update();
+			Assert.Equal(3, got);
+		}
+
 		[Fact]
 		public void AThrowingSystemLeavesTheScheduleRunnable()
 		{
