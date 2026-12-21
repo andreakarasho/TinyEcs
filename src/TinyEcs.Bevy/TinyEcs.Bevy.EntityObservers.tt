@@ -37,7 +37,7 @@ public static partial class EntityCommandsObserverExtensions
 	/// The observer reacts to triggers on this specific entity only.
 	/// Commands parameters are automatically applied after the observer executes.
 	/// </summary>
-	public static EntityCommands Observe<TTrigger, <#= generics #>>(this EntityCommands entity, Action<TTrigger, <#= generics #>> callback)
+	public static EntityCommands Observe<TTrigger, <#= generics #>>(this EntityCommands entity, Action<TTrigger, <#= generics #>> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		<#= whereClause #>
 	{
@@ -65,7 +65,7 @@ public static partial class EntityCommandsObserverExtensions
 				cmd.Apply();
 				w.FlushObservers();
 			}
-		});
+		}, runIf);
 	}
 
 <#

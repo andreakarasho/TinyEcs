@@ -8,6 +8,7 @@ public sealed class QueryBuilder
 {
 	private readonly World _world;
 	private readonly Dictionary<EcsID, IQueryTerm> _components = new();
+	private readonly List<Func<Archetype, bool>> _predicates = new();
 	private Query? _query;
 
 	internal QueryBuilder(World world) => _world = world;
@@ -70,10 +71,26 @@ public sealed class QueryBuilder
 		return this;
 	}
 
+	/// <summary>
+	/// Keeps only the archetypes <paramref name="predicate"/> accepts, for what the terms, all
+	/// required, cannot say. It may ask about the components of <paramref name="terms"/>: the ones
+	/// nothing else in this query names are read as optional.
+	/// </summary>
+	public QueryBuilder Where(Func<Archetype, bool> predicate, QueryBuilder terms)
+	{
+		foreach (var term in terms._components.Values)
+		{
+			if (term.Op != TermOp.Without && _world.GetComponentInfo(term.Id).Size > 0)
+				_components.TryAdd(term.Id, new OptionalTerm(term.Id));
+		}
+		_predicates.Add(predicate);
+		return this;
+	}
+
 	public Query Build()
 	{
 		_query = null;
-		_query ??= new Query(_world, _components.Values.ToArray());
+		_query ??= new Query(_world, _components.Values.ToArray(), _predicates.ToArray());
 		return _query;
 	}
 }
@@ -97,10 +114,12 @@ public sealed class Query
 	private readonly int[] _indices;
 	private readonly ulong[] _termIdsAccess;
 	private readonly bool _hasOptional;
+	private readonly Func<Archetype, bool>[] _predicates;
 
-	internal Query(World world, IQueryTerm[] terms)
+	internal Query(World world, IQueryTerm[] terms, Func<Archetype, bool>[] predicates)
 	{
 		World = world;
+		_predicates = predicates;
 		_matchedArchetypes = new();
 		_archetypesIdSet = new();
 
@@ -183,6 +202,8 @@ public sealed class Query
 
 		_matchedArchetypes.Clear();
 		World.Root.GetSuperSets(this, _matchedArchetypes);
+		foreach (var predicate in _predicates)
+			_matchedArchetypes.RemoveAll(arch => !predicate(arch));
 
 		_archetypesIdSet.Clear();
 		foreach (var arch in _matchedArchetypes)
@@ -312,6 +333,35 @@ public ref struct QueryIterator
 		return DataRow<T>.CreateFrom(ref Unsafe.Add(ref column.GetFirstRef(), _start));
 	}
 
+	/// <summary>
+	/// Whether a row of <typeparamref name="T"/>'s column may have changed after <paramref name="tick"/>.
+	/// One comparison for the whole archetype; false means no row did.
+	/// </summary>
+	public readonly bool ChangedSince<T>(uint tick) where T : struct
+	{
+		var arch = _archetypeIterator.Current;
+		var column = arch.GetColumn(arch.GetComponentIndex(arch.World.Component<T>().ID));
+		return column is not null && ChangeTick.IsNewerThan(column.LastChanged, tick, arch.World.CurrentTick);
+	}
+
+	/// <summary><see cref="ChangedSince"/> for the ticks of the rows' addition.</summary>
+	public readonly bool AddedSince<T>(uint tick) where T : struct
+	{
+		var arch = _archetypeIterator.Current;
+		var column = arch.GetColumn(arch.GetComponentIndex(arch.World.Component<T>().ID));
+		return column is not null && ChangeTick.IsNewerThan(column.LastAdded, tick, arch.World.CurrentTick);
+	}
+
+	/// <summary>Tells the column of the term <paramref name="index"/> that a row's changed tick is being written.</summary>
+	public readonly void MarkColumnChanged(int index)
+	{
+		var arch = _archetypeIterator.Current;
+		arch.Columns![_indices[index]].LastChanged = arch.World.CurrentTick;
+	}
+
+	/// <summary>
+	/// The changed tick of every row, to read. Who writes one calls <see cref="MarkColumnChanged"/> too.
+	/// </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public readonly Span<uint> GetChangedTicks(int index)
 	{

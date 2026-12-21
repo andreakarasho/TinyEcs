@@ -826,22 +826,22 @@ public ref struct EntityCommands
 	/// The observer is stored as a component on the entity and automatically cleaned up when the entity is despawned.
 	/// NOTE: The observer is attached immediately before subsequent Insert/Remove commands to ensure it sees those events.
 	/// </summary>
-	public readonly EntityCommands Observe<TTrigger>(Action<TTrigger> callback)
+	public readonly EntityCommands Observe<TTrigger>(Action<TTrigger> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 	{
 		// Insert the observer command at the front of the queue (right after Spawn if this is a spawned entity)
 		// This ensures the observer is attached BEFORE any subsequent Insert/Remove commands
-		_commands.InsertObserverCommand(new AttachObserverCommand<TTrigger>(ToDeferredRef(), callback));
+		_commands.InsertObserverCommand(new AttachObserverCommand<TTrigger>(ToDeferredRef(), callback, runIf));
 		return this;
 	}
 
 	/// <summary>
 	/// Internal method for system parameter support. Use the Observe overloads with system parameters instead.
 	/// </summary>
-	internal readonly EntityCommands ObserveWithWorld<TTrigger>(Action<World, TTrigger> callback)
+	internal readonly EntityCommands ObserveWithWorld<TTrigger>(Action<World, TTrigger> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 	{
-		_commands.InsertObserverCommand(new AttachObserverWithWorldCommand<TTrigger>(ToDeferredRef(), callback));
+		_commands.InsertObserverCommand(new AttachObserverWithWorldCommand<TTrigger>(ToDeferredRef(), callback, runIf));
 		return this;
 	}
 
@@ -1146,11 +1146,13 @@ internal readonly struct AttachObserverCommand<TTrigger> : IDeferredCommand
 {
 	private readonly DeferredEntityRef _entityRef;
 	private readonly Action<TTrigger> _callback;
+	private readonly Func<World, bool>? _runIf;
 
-	public AttachObserverCommand(DeferredEntityRef entityRef, Action<TTrigger> callback)
+	public AttachObserverCommand(DeferredEntityRef entityRef, Action<TTrigger> callback, Func<World, bool>? runIf)
 	{
 		_entityRef = entityRef;
 		_callback = callback;
+		_runIf = runIf;
 	}
 
 	public void Execute(TinyEcs.World world, Commands commands)
@@ -1176,7 +1178,7 @@ internal readonly struct AttachObserverCommand<TTrigger> : IDeferredCommand
 		// Wrap to ignore the World parameter to match the typed list signature.
 		var callback = _callback;
 		// Wrap callback to ignore World parameter
-		observers.Add(new Observer<TTrigger>((w, trigger) => callback(trigger)));
+		observers.Add(new Observer<TTrigger>((w, trigger) => callback(trigger), _runIf));
 	}
 }
 
@@ -1189,11 +1191,13 @@ internal readonly struct AttachObserverWithWorldCommand<TTrigger> : IDeferredCom
 {
 	private readonly DeferredEntityRef _entityRef;
 	private readonly Action<World, TTrigger> _callback;
+	private readonly Func<World, bool>? _runIf;
 
-	public AttachObserverWithWorldCommand(DeferredEntityRef entityRef, Action<World, TTrigger> callback)
+	public AttachObserverWithWorldCommand(DeferredEntityRef entityRef, Action<World, TTrigger> callback, Func<World, bool>? runIf)
 	{
 		_entityRef = entityRef;
 		_callback = callback;
+		_runIf = runIf;
 	}
 
 	public void Execute(World world, Commands commands)
@@ -1216,7 +1220,7 @@ internal readonly struct AttachObserverWithWorldCommand<TTrigger> : IDeferredCom
 		}
 
 		// Directly use the callback with World parameter
-		observers.Add(new Observer<TTrigger>(_callback));
+		observers.Add(new Observer<TTrigger>(_callback, _runIf));
 	}
 }
 
@@ -1514,10 +1518,17 @@ public ref struct BevyQueryIter<TQueryData, TQueryFilter>
 	{
 		if (TQueryData.TryAdvance(ref _row))
 			return true;
-		if (!_iterator.Next())
-			return false;
-		TQueryData.LoadChunk(ref _row, _iterator);
-		return true;
+		while (_iterator.Next())
+		{
+			// JIT constant per specialization, as in MoveNext.
+			if (typeof(TQueryFilter) == typeof(Empty) || _filterIterator.EnterChunk(_iterator))
+			{
+				TQueryData.LoadChunk(ref _row, _iterator);
+				return true;
+			}
+			_filterIterator.SkipChunk();
+		}
+		return false;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]

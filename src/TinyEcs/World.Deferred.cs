@@ -41,8 +41,15 @@ public sealed partial class World
 		if (locks == 0 && (_operations.Count > 0 || _deferredTypedRelationships.Count > 0))
 		{
 			_worldState.Lock();
-			Merge();
-			_worldState.Unlock();
+			try
+			{
+				Merge();
+			}
+			finally
+			{
+				// A throwing hook must not leave the world merging: nothing would ever be deferred again.
+				_worldState.Unlock();
+			}
 		}
 	}
 

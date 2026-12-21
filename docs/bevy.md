@@ -91,6 +91,49 @@ app.AddSystem(MovePlayer)
 - `.Chain()` runs after the previously added system.
 - Topological sort resolves the graph. Missing labels throw.
 
+### System sets
+
+A `SystemSet` names a group of systems, so ordering and conditions are written once
+for the group instead of once per label:
+
+```csharp
+public static readonly SystemSet Input = new("input");
+public static readonly SystemSet Simulate = new("simulate");
+
+app.ConfigureSets(Input, Simulate).Chain();               // Input, then Simulate
+app.ConfigureSets(Simulate).RunIf((Res<Paused> p) => !p.Value.On);
+
+app.AddSystem(ReadKeys).InStage(Stage.Update).InSet(Input).Build();
+app.AddSystem(Move).InStage(Stage.Update).InSet(Simulate).Build();
+app.AddSystem(Draw).InStage(Stage.Update).After(Simulate).Build();
+```
+
+- A set's `RunIf` is evaluated once per stage run: all its systems get the same answer.
+- Sets nest (`ConfigureSets(child).InSet(parent)`), and can be ordered before any
+  system joins them.
+- Commands apply at the end of the stage. When a later set needs them earlier, put
+  the sync point `new ApplyDeferred()` between the two, as a system.
+
+### Finding missing constraints
+
+Declaration order hides a missing `.After`. `app.ShuffleSeed = 1` (or the
+`TINYECS_SHUFFLE=1` environment variable, for a whole test suite) runs the systems
+that no constraint orders in a random order, the same for the same seed. What breaks
+relied on the declaration order.
+
+### Errors
+
+By default an exception in a system, a run condition or an observer reaches the
+caller of `app.Update()`, and the rest of the frame does not run. With a handler the
+frame goes on:
+
+```csharp
+app.SetErrorHandler((source, e) => Console.Error.WriteLine($"{source}: {e}"));
+```
+
+The commands of the run that threw are dropped; its in-place writes stay. A condition
+that throws counts as false.
+
 ### Threading
 - `ThreadingMode.Auto` — parallel if `ProcessorCount > 1`.
 - `ThreadingMode.Single` — sequential.
@@ -152,6 +195,19 @@ app.AddSystem((Query<Data<Position, Velocity>> q) =>
 .InStage(Stage.Update).Build();
 ```
 
+`Data<...>` counts as writing all its components. A system that only reads them asks
+for `View<...>`: the same rows, but the refs are read-only and the systems that share a
+component this way can run in parallel.
+
+```csharp
+app.AddSystem((Query<View<Position, Velocity>> q) =>
+{
+    foreach (var (entity, pos, vel) in q)
+        Console.WriteLine(pos.Ref.X + vel.Ref.X);   // pos.Ref.X = 1 does not compile
+})
+.InStage(Stage.Update).Build();
+```
+
 Add a `Filter<...>` for matching constraints:
 
 | Filter        | Effect                                                         |
@@ -162,6 +218,7 @@ Add a `Filter<...>` for matching constraints:
 | `Added<T>`    | `T` was added in the same window.                              |
 | `Optional<T>` | Include matching entities; `Ptr<T>.IsValid()` indicates state. |
 | `MarkChanged<T>` | Manually flag `T` as changed.                                |
+| `Or<A, B, ...>` | Passes when at least one of its filters does. A `Filter<...>` inside is one branch of several conditions. |
 
 An in-place write through `.Ref` does NOT bump the component's change tick.
 When a `Changed<T>` consumer must see it, mark the row explicitly (Bevy's
@@ -204,6 +261,9 @@ frame counter; use `World.FrameCount` for that. Consequences:
   system of the same parallel batch may already have bumped. A system can
   therefore see its own direct write as "changed" on its next run. Go through
   `Commands` when that matters.
+- **An idle consumer is nearly free.** Each column keeps the newest tick of its rows,
+  so `Changed<T>` / `Added<T>` skip a whole archetype with one comparison when nothing
+  in it changed.
 
 Long-lived worlds: at ~300 systems and 1000 fps the 32-bit tick wraps in hours,
 so `App` runs Bevy's `check_change_ticks` pass (`World.CheckChangeTicks`) every
@@ -221,6 +281,7 @@ Query<Data<Position, Velocity>, Without<Mass>> q1;
 Query<Data<Position>, Changed<Position>>       q2;
 Query<Data<Sprite>,    Filter<With<Mass>, Without<Moon>>> q3;
 Query<Empty,           Filter<With<Position>, With<Mass>>>  q4;
+Query<Data<Transform>, Or<Changed<Position>, Changed<Rotation>>> q5;
 ```
 
 `Optional<T>` example — the query type is shown so the `Ptr<T>` shape of the
@@ -290,6 +351,15 @@ app.AddSystem((Res<State<GameState>> s) =>
 ```
 
 Transitions queue via `NextState` and apply after the frame.
+
+An entity that belongs to a state needs no OnExit system to clean it up:
+
+```csharp
+cmd.Spawn().Insert(new DespawnOnExit<GameState>(GameState.Menu));
+```
+
+It goes with its children when the state is left, after the `OnExit` systems and
+before the next state's `OnEnter` ones.
 
 ### `RunIf`
 Gate a system on any system-parameter-driven condition. Multiple conditions
@@ -399,6 +469,13 @@ app.AddObserver<OnDespawn, Res<EntityTracker>, ResMut<Stats>>((t, tracker, stats
 });
 ```
 
+The last argument of `AddObserver` and `Observe` is an optional condition, asked at
+every trigger. `app.When` makes one from system parameters:
+```csharp
+var playing = app.When((Res<Paused> p) => !p.Value.On);
+app.AddObserver<On<Hit>, ResMut<Stats>>((t, stats) => stats.Value.Hits++, playing);
+```
+
 Entity-tied observers attach during spawn or to an existing entity. Stored as
 a component on the entity; auto-cleaned on despawn. The base form takes the
 trigger only; extra system parameters can follow.
@@ -435,6 +512,9 @@ app.AddSystem((Commands cmd) =>
 Available trigger types:
 - `OnSpawn`, `OnDespawn`
 - `OnAdd<T>`, `OnInsert<T>`, `OnRemove<T>`
+- `OnReplace<T>` — carries the OLD value when it is overwritten, removed or lost with
+  its entity, before the matching `OnInsert<T>` / `OnRemove<T>`. With `OnInsert<T>` it
+  keeps an index by value right. An in-place `.Ref` write does not fire it.
 - `On<TEvent>`
 
 All triggers implement `IEntityTrigger` with reflection-free `EntityId`

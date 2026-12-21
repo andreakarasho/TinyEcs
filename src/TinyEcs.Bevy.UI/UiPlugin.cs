@@ -64,15 +64,15 @@ public sealed class UiPlugin : IPlugin
 			LayoutSystem.Run(s, scale, c, time, pointer, roots, q, changed, scrolls, liveIds, pruneBuf, parents, cache, prof.Value))
 			.InStage(UiStage).InSet(LayoutSet).SingleThreaded().Build();
 
-		// Declaration order within LayoutSet: after the solve. Its inserts
-		// flush at the sync point after LayoutSet, so the pick sees new elements this frame.
+		// After the solve. Its inserts flush at the sync point after LayoutSet, so the pick sees new
+		// elements this frame.
 		app.AddSystem((Commands cmd, ResMut<UiClayContext> c,
 			Query<Data<ComputedNode>> computed,
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
 			Local<InteractionSystem.ComputedScratch> scratch) =>
 			InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch))
-			.InStage(UiStage).InSet(LayoutSet).SingleThreaded().Build();
+			.InStage(UiStage).InSet(LayoutSet).Chain().SingleThreaded().Build();
 
 		app.AddPlugin(new UiPickCachePlugin());
 

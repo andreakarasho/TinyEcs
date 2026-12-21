@@ -44,8 +44,19 @@ namespace TinyEcs.Bevy
         var callSubIterators = GenerateSequence(i + 1, "\n\t\t\t", j => $"var i{j} = _iter{j}.MoveNext();");
         var callResultsSubIterators = GenerateSequence(i + 1, " && ", j => $"i{j}");
         var setTicksSubIterators = GenerateSequence(i + 1, "\n\t\t\t", j => $"_iter{j}.SetTicks(lastRun, thisRun);");
-        var appendReadCalls = GenerateSequence(i + 1, "\n\t\t\t", j => $"AppendTypes(builder, T{j}.ReadComponents);");
-        var appendWriteCalls = GenerateSequence(i + 1, "\n\t\t\t", j => $"AppendTypes(builder, T{j}.WriteComponents);");
+        var appendReadCalls = GenerateSequence(i + 1, "\n            ", j => $"AppendTypes(builder, T{j}.ReadComponents);");
+        var appendWriteCalls = GenerateSequence(i + 1, "\n            ", j => $"AppendTypes(builder, T{j}.WriteComponents);");
+        var appendBranchTerms = GenerateSequence(i + 1, "\n            ", j => $"T{j}.Build(branches);");
+        var matchesAll = GenerateSequence(i + 1, " && ", j => $"T{j}.Matches(archetype)");
+        var matchesAny = GenerateSequence(i + 1, " || ", j => $"T{j}.Matches(archetype)");
+        var enterSubIterators = GenerateSequence(i + 1, "\n            ", j => $"var i{j} = _iter{j}.EnterChunk(chunk);");
+        var skipSubIterators = GenerateSequence(i + 1, "\n            ", j => $"_iter{j}.SkipChunk();");
+        var onFields = GenerateSequence(i + 1, ", ", j => $"_on{j}");
+        var onAny = GenerateSequence(i + 1, " || ", j => $"_on{j}");
+        var enterBranches = GenerateSequence(i + 1, "\n            ", j => $"_on{j} = _iter{j}.EnterChunk(chunk) && T{j}.Matches(chunk.Archetype);\n            if (!_on{j}) _iter{j}.SkipChunk();");
+        var skipBranches = GenerateSequence(i + 1, "\n            ", j => $"if (_on{j}) _iter{j}.SkipChunk();");
+        var callBranches = GenerateSequence(i + 1, "\n            ", j => $"var i{j} = _on{j} && _iter{j}.MoveNext();");
+        var anyBranch = GenerateSequence(i + 1, " || ", j => $"i{j}");
 #>
     public ref struct Filter<<#= genericsArgs #>> : IFilter<Filter<<#= genericsArgs #>>>, IQueryFilterAccess
         <#= genericsArgsWhere #>
@@ -117,6 +128,115 @@ namespace TinyEcs.Bevy
         public void SetTicks(uint lastRun, uint thisRun)
         {
             <#= setTicksSubIterators #>
+        }
+
+        public static bool Matches(Archetype archetype) => <#= matchesAll #>;
+
+        // Every sub filter is told, whatever the others answer: an Or picks its branches here.
+        public bool EnterChunk(in QueryIterator chunk)
+        {
+            <#= enterSubIterators #>
+            return <#= callResultsSubIterators #>;
+        }
+
+        public void SkipChunk()
+        {
+            <#= skipSubIterators #>
+        }
+    }
+
+    /// <summary>
+    /// Passes the rows that at least one of its filters passes (bevy_ecs's <c>Or</c>):
+    /// <c>Or&lt;Changed&lt;Position&gt;, Changed&lt;Rotation&gt;&gt;</c>. A <c>Filter</c> inside it is a branch of
+    /// several conditions; <c>Optional</c> and <c>MarkChanged</c> have no meaning as a branch.
+    /// </summary>
+    public ref struct Or<<#= genericsArgs #>> : IFilter<Or<<#= genericsArgs #>>>, IQueryFilterAccess
+        <#= genericsArgsWhere #>
+    {
+        private QueryIterator _iterator;
+        <#= subIterators #>
+        // The branches that can pass a row of the current chunk. The others already skipped it.
+        private bool <#= onFields #>;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal Or(QueryIterator iterator)
+        {
+            _iterator = iterator;
+            <#= createSubIterators #>
+        }
+
+        public static void Build(QueryBuilder builder)
+        {
+            var branches = builder.World.QueryBuilder();
+            <#= appendBranchTerms #>
+            builder.Where(Matches, branches);
+        }
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+        ref Or<<#= genericsArgs #>> IQueryIterator<Or<<#= genericsArgs #>>>.Current => ref this;
+
+        static Or<<#= genericsArgs #>> IFilter<Or<<#= genericsArgs #>>>.CreateIterator(QueryIterator iterator)
+        {
+            return new(iterator);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        readonly Or<<#= genericsArgs #>> IQueryIterator<Or<<#= genericsArgs #>>>.GetEnumerator()
+        {
+            return this;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool IQueryIterator<Or<<#= genericsArgs #>>>.MoveNext()
+        {
+            <#= callBranches #>
+            return <#= anyBranch #>;
+        }
+
+        private static Type[] BuildReadComponents()
+        {
+            var builder = new List<Type>();
+            <#= appendReadCalls #>
+            return builder.ToArray();
+        }
+
+        private static Type[] BuildWriteComponents()
+        {
+            var builder = new List<Type>();
+            <#= appendWriteCalls #>
+            return builder.ToArray();
+        }
+
+        private static readonly Type[] s_readComponents = BuildReadComponents();
+        private static readonly Type[] s_writeComponents = BuildWriteComponents();
+
+        public static ReadOnlySpan<Type> ReadComponents => s_readComponents;
+        public static ReadOnlySpan<Type> WriteComponents => s_writeComponents;
+
+        private static void AppendTypes(List<Type> builder, ReadOnlySpan<Type> types)
+        {
+            foreach (var type in types)
+            {
+                builder.Add(type);
+            }
+        }
+
+        public void SetTicks(uint lastRun, uint thisRun)
+        {
+            <#= setTicksSubIterators #>
+        }
+
+        public static bool Matches(Archetype archetype) => <#= matchesAny #>;
+
+        public bool EnterChunk(in QueryIterator chunk)
+        {
+            <#= enterBranches #>
+            return <#= onAny #>;
+        }
+
+        public void SkipChunk()
+        {
+            <#= skipBranches #>
         }
     }
 

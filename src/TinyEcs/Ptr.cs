@@ -14,6 +14,8 @@ public readonly ref struct PtrRO<T> where T : struct
 	public PtrRO(ref readonly T r) => Ref = ref r;
 
 	public readonly ref readonly T Ref;
+
+	public readonly bool IsValid() => !Unsafe.IsNullRef(in Ref);
 }
 
 

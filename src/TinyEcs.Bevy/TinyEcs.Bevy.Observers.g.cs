@@ -10,7 +10,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1>(this App app, Action<TTrigger, T1> callback)
+	public static App AddObserver<TTrigger, T1>(this App app, Action<TTrigger, T1> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new()
 	{
@@ -30,7 +30,7 @@ public static partial class AppObserverExtensions
 			p1.Fetch(app);
 			callback(trigger, p1);
 			if (p1 is Commands cmd1) cmd1.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -38,7 +38,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2>(this App app, Action<TTrigger, T1, T2> callback)
+	public static App AddObserver<TTrigger, T1, T2>(this App app, Action<TTrigger, T1, T2> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new()
 	{
@@ -62,7 +62,7 @@ public static partial class AppObserverExtensions
 			callback(trigger, p1, p2);
 			if (p1 is Commands cmd1) cmd1.Apply();
 			if (p2 is Commands cmd2) cmd2.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -70,7 +70,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3>(this App app, Action<TTrigger, T1, T2, T3> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3>(this App app, Action<TTrigger, T1, T2, T3> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new()
 	{
@@ -98,7 +98,7 @@ public static partial class AppObserverExtensions
 			if (p1 is Commands cmd1) cmd1.Apply();
 			if (p2 is Commands cmd2) cmd2.Apply();
 			if (p3 is Commands cmd3) cmd3.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -106,7 +106,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4>(this App app, Action<TTrigger, T1, T2, T3, T4> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4>(this App app, Action<TTrigger, T1, T2, T3, T4> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new()
 	{
@@ -138,7 +138,7 @@ public static partial class AppObserverExtensions
 			if (p2 is Commands cmd2) cmd2.Apply();
 			if (p3 is Commands cmd3) cmd3.Apply();
 			if (p4 is Commands cmd4) cmd4.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -146,7 +146,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5>(this App app, Action<TTrigger, T1, T2, T3, T4, T5> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5>(this App app, Action<TTrigger, T1, T2, T3, T4, T5> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new()
 	{
@@ -182,7 +182,7 @@ public static partial class AppObserverExtensions
 			if (p3 is Commands cmd3) cmd3.Apply();
 			if (p4 is Commands cmd4) cmd4.Apply();
 			if (p5 is Commands cmd5) cmd5.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -190,7 +190,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new()
 	{
@@ -230,7 +230,7 @@ public static partial class AppObserverExtensions
 			if (p4 is Commands cmd4) cmd4.Apply();
 			if (p5 is Commands cmd5) cmd5.Apply();
 			if (p6 is Commands cmd6) cmd6.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -238,7 +238,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new()
 	{
@@ -282,7 +282,7 @@ public static partial class AppObserverExtensions
 			if (p5 is Commands cmd5) cmd5.Apply();
 			if (p6 is Commands cmd6) cmd6.Apply();
 			if (p7 is Commands cmd7) cmd7.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -290,7 +290,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new()
 	{
@@ -338,7 +338,7 @@ public static partial class AppObserverExtensions
 			if (p6 is Commands cmd6) cmd6.Apply();
 			if (p7 is Commands cmd7) cmd7.Apply();
 			if (p8 is Commands cmd8) cmd8.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -346,7 +346,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new()
 	{
@@ -398,7 +398,7 @@ public static partial class AppObserverExtensions
 			if (p7 is Commands cmd7) cmd7.Apply();
 			if (p8 is Commands cmd8) cmd8.Apply();
 			if (p9 is Commands cmd9) cmd9.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -406,7 +406,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new()
 	{
@@ -462,7 +462,7 @@ public static partial class AppObserverExtensions
 			if (p8 is Commands cmd8) cmd8.Apply();
 			if (p9 is Commands cmd9) cmd9.Apply();
 			if (p10 is Commands cmd10) cmd10.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -470,7 +470,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new()
 	{
@@ -530,7 +530,7 @@ public static partial class AppObserverExtensions
 			if (p9 is Commands cmd9) cmd9.Apply();
 			if (p10 is Commands cmd10) cmd10.Apply();
 			if (p11 is Commands cmd11) cmd11.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -538,7 +538,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new()
 	{
@@ -602,7 +602,7 @@ public static partial class AppObserverExtensions
 			if (p10 is Commands cmd10) cmd10.Apply();
 			if (p11 is Commands cmd11) cmd11.Apply();
 			if (p12 is Commands cmd12) cmd12.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -610,7 +610,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new()
 	{
@@ -678,7 +678,7 @@ public static partial class AppObserverExtensions
 			if (p11 is Commands cmd11) cmd11.Apply();
 			if (p12 is Commands cmd12) cmd12.Apply();
 			if (p13 is Commands cmd13) cmd13.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -686,7 +686,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new()
 	{
@@ -758,7 +758,7 @@ public static partial class AppObserverExtensions
 			if (p12 is Commands cmd12) cmd12.Apply();
 			if (p13 is Commands cmd13) cmd13.Apply();
 			if (p14 is Commands cmd14) cmd14.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}
@@ -766,7 +766,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15> callback)
+	public static App AddObserver<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Action<TTrigger, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new()
 	{
@@ -842,7 +842,7 @@ public static partial class AppObserverExtensions
 			if (p13 is Commands cmd13) cmd13.Apply();
 			if (p14 is Commands cmd14) cmd14.Apply();
 			if (p15 is Commands cmd15) cmd15.Apply();
-		});
+		}, runIf);
 
 		return app;
 	}

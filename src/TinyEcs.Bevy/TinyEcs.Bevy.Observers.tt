@@ -37,7 +37,7 @@ public static partial class AppObserverExtensions
 	/// <summary>
 	/// Register an observer with system parameters
 	/// </summary>
-	public static App AddObserver<TTrigger, <#= generics #>>(this App app, Action<TTrigger, <#= generics #>> callback)
+	public static App AddObserver<TTrigger, <#= generics #>>(this App app, Action<TTrigger, <#= generics #>> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 		<#= whereClause #>
 	{
@@ -56,7 +56,7 @@ public static partial class AppObserverExtensions
 			<#= fetchCalls #>
 			callback(trigger, <#= callbackParams #>);
 			<#= applyCalls #>
-		});
+		}, runIf);
 
 		return app;
 	}

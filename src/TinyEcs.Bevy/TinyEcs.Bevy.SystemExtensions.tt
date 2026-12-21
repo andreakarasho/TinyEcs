@@ -11,8 +11,8 @@
     string WhereConstraints(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"where T{i} : ISystemParam, new()"));
     string FuncParams(int count) => string.Join(", ", Enumerable.Range(1, count).Select(i => $"p{i}"));
     string ParamDecls(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"var p{i} = new T{i}();"));
-    string InitCalls(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"p{i}.Initialize(ownerApp);"));
-    string FetchCalls(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"p{i}.Fetch(ownerApp);"));
+    string InitCalls(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"p{i}.Initialize(app);"));
+    string FetchCalls(int count) => string.Join(" ", Enumerable.Range(1, count).Select(i => $"p{i}.Fetch(app);"));
 #>
 #pragma warning disable 1591
 #nullable enable
@@ -69,23 +69,11 @@ public static class SystemExtensions
     {
         var generics = GenericParams(i);
         var whereClause = WhereConstraints(i);
-        var paramDecls = ParamDecls(i);
-        var fetchCalls = FetchCalls(i);
-        var funcParams = FuncParams(i);
 #>
 
 	public static ISystemConfigurator RunIf<<#= generics #>>(this ISystemConfigurator configurator, Func<<#= generics #>, bool> condition)
 		<#= whereClause #>
-	{
-		var ownerApp = ((SystemConfigurator)configurator).App;
-		<#= paramDecls #>
-		<#= InitCalls(i) #>
-		return configurator.RunIf(world =>
-		{
-			<#= fetchCalls #>
-			return condition(<#= funcParams #>);
-		});
-	}
+		=> configurator.RunIf(((SystemConfigurator)configurator).App.When(condition));
 <#
     }
 #>
@@ -98,25 +86,43 @@ public static class SystemExtensions
     {
         var generics = GenericParams(i);
         var whereClause = WhereConstraints(i);
-        var paramDecls = ParamDecls(i);
-        var fetchCalls = FetchCalls(i);
-        var funcParams = FuncParams(i);
 #>
 
 	public static SetConfigurator RunIf<<#= generics #>>(this SetConfigurator configurator, Func<<#= generics #>, bool> condition)
 		<#= whereClause #>
-	{
-		var ownerApp = configurator.App;
-		<#= paramDecls #>
-		<#= InitCalls(i) #>
-		return configurator.RunIf(world =>
-		{
-			<#= fetchCalls #>
-			return condition(<#= funcParams #>);
-		});
-	}
+		=> configurator.RunIf(configurator.App.When(condition));
 <#
     }
 #>
 
+}
+
+/// <summary>
+/// <c>app.When((Res&lt;Paused&gt; p) => !p.Value.On)</c>: a run condition with system parameters, for what
+/// takes a plain <c>Func&lt;World, bool&gt;</c>, as the <c>runIf</c> of an observer. Make it once, where the
+/// plugin builds, and share it.
+/// </summary>
+public static class ConditionExtensions
+{
+<#
+    for (var i = 1; i <= MAX_PARAMS; ++i)
+    {
+        var generics = GenericParams(i);
+        var whereClause = WhereConstraints(i);
+#>
+	public static Func<World, bool> When<<#= generics #>>(this App app, Func<<#= generics #>, bool> condition)
+		<#= whereClause #>
+	{
+		<#= ParamDecls(i) #>
+		<#= InitCalls(i) #>
+		return _ =>
+		{
+			<#= FetchCalls(i) #>
+			return condition(<#= FuncParams(i) #>);
+		};
+	}
+
+<#
+    }
+#>
 }

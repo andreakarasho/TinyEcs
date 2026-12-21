@@ -30,9 +30,15 @@ public sealed class ApplyDeferred : ISystem
 	{
 		// The executor advanced the tick for this run: the merge is stamped with it, after
 		// every system before the sync point (the stage end does the same).
-		world.EndDeferred();
-		world.FlushObservers();
-		world.BeginDeferred();
+		try
+		{
+			world.EndDeferred();
+			world.FlushObservers();
+		}
+		finally
+		{
+			world.BeginDeferred();
+		}
 	}
 }
 
@@ -61,13 +67,22 @@ internal sealed class SetDescriptor
 		// with its own change tick.
 		SystemTicks.Advance(world);
 		var result = true;
-		for (var i = 0; i < RunConditions.Count; i++)
+		try
 		{
-			if (!RunConditions[i](world))
+			for (var i = 0; i < RunConditions.Count; i++)
 			{
-				result = false;
-				break;
+				if (!RunConditions[i](world))
+				{
+					result = false;
+					break;
+				}
 			}
+		}
+		catch (Exception e)
+		{
+			if (!world.HandleError(Set.Name, e))
+				throw;
+			result = false;
 		}
 		_result = result;
 		_evaluatedRun = stageRun;

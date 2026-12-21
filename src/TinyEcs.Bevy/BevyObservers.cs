@@ -86,6 +86,24 @@ public record struct OnRemove<T>(ulong EntityId, T Component) : ITrigger, IEntit
 }
 
 /// <summary>
+/// Trigger when a component's value is about to go: overwritten by another insert, removed, or lost
+/// with its entity (bevy_ecs's <c>Replace</c>). Carries the OLD value, and comes before the
+/// <see cref="OnInsert{T}"/> of the new one or the <see cref="OnRemove{T}"/>, so an index kept by
+/// OnInsert + OnReplace never holds a stale key. An in-place <c>.Ref</c> write does not fire it. For an
+/// overwrite it is delivered with the observer flush, when the entity may already be gone.
+/// </summary>
+public record struct OnReplace<T>(ulong EntityId, T Component) : ITrigger, IEntityTrigger
+	where T : struct
+{
+#if NET9_0_OR_GREATER
+	public static void Register(TinyEcs.World world)
+#else
+	public readonly void Register(TinyEcs.World world)
+#endif
+		=> world.EnableReplace<T>();
+}
+
+/// <summary>
 /// Trigger when an entity is spawned
 /// </summary>
 public record struct OnSpawn(ulong EntityId) : ITrigger, IEntityTrigger
@@ -181,19 +199,33 @@ public class Observer<TTrigger> : IObserver
 	where TTrigger : ITrigger
 {
 	private readonly Action<World, TTrigger> _callback;
+	private readonly Func<World, bool>? _runIf;
 
 	public Type TriggerType => typeof(TTrigger);
 
-	public Observer(Action<World, TTrigger> callback)
+	public Observer(Action<World, TTrigger> callback, Func<World, bool>? runIf = null)
 	{
 		_callback = callback;
+		_runIf = runIf;
 	}
 
 	public void Execute(TinyEcs.World world, ITrigger trigger)
 	{
 		world.BeginDeferred();
-		_callback(world, (TTrigger)trigger);
-		world.EndDeferred();
+		try
+		{
+			if (_runIf is null || _runIf(world))
+				_callback(world, (TTrigger)trigger);
+		}
+		catch (Exception e)
+		{
+			if (!world.HandleError("observer of " + typeof(TTrigger), e))
+				throw;
+		}
+		finally
+		{
+			world.EndDeferred();
+		}
 	}
 }
 
@@ -209,6 +241,10 @@ internal interface IComponentHandler
 	void HandleSet(TinyEcs.World world, ulong entityId);
 	void HandleAdd(TinyEcs.World world, ulong entityId);
 	void HandleUnset(TinyEcs.World world, ulong entityId);
+	/// <summary>An <see cref="OnReplace{T}"/> observer exists: only then the old values are kept.</summary>
+	bool WatchesReplace { get; set; }
+	object ReadBoxed(TinyEcs.World world, ulong entityId);
+	void HandleReplace(TinyEcs.World world, ulong entityId, object old);
 }
 
 /// <summary>
@@ -222,6 +258,8 @@ internal class ComponentHandler<T> : IComponentHandler where T : struct
 	private readonly bool _isTag;
 
 	public ComponentHandler(bool isTag) => _isTag = isTag;
+
+	public bool WatchesReplace { get; set; }
 
 	private T Read(TinyEcs.World world, ulong entityId)
 		=> _isTag ? default : world.Get<T>(entityId);
@@ -247,8 +285,15 @@ internal class ComponentHandler<T> : IComponentHandler where T : struct
 		if (!world.Has<T>(entityId))
 			return;
 
+		if (WatchesReplace)
+			world.EmitTriggerInner(new OnReplace<T>(entityId, Read(world, entityId)));
 		world.EmitTriggerInner(new OnRemove<T>(entityId, Read(world, entityId)));
 	}
+
+	public object ReadBoxed(TinyEcs.World world, ulong entityId) => Read(world, entityId);
+
+	public void HandleReplace(TinyEcs.World world, ulong entityId, object old)
+		=> world.EmitTriggerInner(new OnReplace<T>(entityId, (T)old));
 }
 
 // ============================================================================
@@ -279,6 +324,14 @@ public static class ObserverExtensions
 			RegisterWorldHooks(w, state);
 			return state;
 		})).Value;
+	}
+
+	/// <summary>Hands <paramref name="e"/> to the handler of <see cref="App.SetErrorHandler"/>; false when there is none, and the caller rethrows.</summary>
+	internal static bool HandleError(this TinyEcs.World world, string source, Exception e)
+	{
+		var handler = world.GetObserverState().ErrorHandler;
+		handler?.Invoke(source, e);
+		return handler != null;
 	}
 
 	private static void RegisterWorldHooks(TinyEcs.World world, ObserverState state)
@@ -324,7 +377,7 @@ public static class ObserverExtensions
 			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler))
 			{
 				// Queue for processing after Set() completes - this fires OnInsert
-				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Set));
+				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Set, null));
 			}
 		};
 
@@ -340,7 +393,7 @@ public static class ObserverExtensions
 			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler))
 			{
 				// Queue for processing after Set() completes - this fires OnAdd
-				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Add));
+				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Add, null));
 			}
 		};
 
@@ -376,6 +429,9 @@ public static class ObserverExtensions
 	/// Call this once per component type you want to observe.
 	/// </summary>
 	public static void EnableObservers<T>(this TinyEcs.World world) where T : struct
+		=> EnsureHandler<T>(world);
+
+	private static IComponentHandler EnsureHandler<T>(TinyEcs.World world) where T : struct
 	{
 		var state = world.GetObserverState();
 
@@ -389,14 +445,36 @@ public static class ObserverExtensions
 
 		state.HooksEnabled = wasEnabled;
 
-		if (!state.ComponentHandlers.ContainsKey(componentId))
-			state.ComponentHandlers[componentId] = new ComponentHandler<T>(world.IsTag<T>());
+		if (!state.ComponentHandlers.TryGetValue(componentId, out var handler))
+			state.ComponentHandlers[componentId] = handler = new ComponentHandler<T>(world.IsTag<T>());
+		return handler;
+	}
+
+	/// <summary>Keeps <typeparamref name="T"/>'s old values for <see cref="OnReplace{T}"/>.</summary>
+	internal static void EnableReplace<T>(this TinyEcs.World world) where T : struct
+	{
+		var state = world.GetObserverState();
+		EnsureHandler<T>(world).WatchesReplace = true;
+
+		if (state.ReplaceHooked)
+			return;
+		state.ReplaceHooked = true;
+
+		// Queued like the insert that follows it, so the two arrive in order; the value is read now,
+		// the insert overwrites it.
+		world.OnComponentReplaced += (w, entityId, componentInfo) =>
+		{
+			if (!state.HooksEnabled || IsComponentEntity(state, entityId)) return;
+
+			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler) && handler.WatchesReplace)
+				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Replace, handler.ReadBoxed(w, entityId)));
+		};
 	}
 
 	/// <summary>
 	/// Register an observer for a specific trigger
 	/// </summary>
-	public static void RegisterObserver<TTrigger>(this TinyEcs.World world, Action<World, TTrigger> callback)
+	public static void RegisterObserver<TTrigger>(this TinyEcs.World world, Action<World, TTrigger> callback, Func<World, bool>? runIf = null)
 		where TTrigger : ITrigger
 	{
 		var state = world.GetObserverState();
@@ -408,7 +486,7 @@ public static class ObserverExtensions
 			state.Observers[triggerType] = observers;
 		}
 
-		observers.Add(new Observer<TTrigger>(callback));
+		observers.Add(new Observer<TTrigger>(callback, runIf));
 	}
 
 	public static void EmitTrigger<T>(this TinyEcs.World world, ulong entityId, T ev)
@@ -503,7 +581,14 @@ public static class ObserverExtensions
 
 		while (state.PendingComponentActions.TryDequeue(out var pending))
 		{
-			var (entityId, handler, action) = pending;
+			var (entityId, handler, action, old) = pending;
+
+			// Of a deleted entity too: its old value is still gone from any index.
+			if (action == PendingComponentActionType.Replace)
+			{
+				handler.HandleReplace(world, entityId, old!);
+				continue;
+			}
 
 			if (!world.Exists(entityId))
 			{
@@ -528,7 +613,8 @@ public static class ObserverExtensions
 internal enum PendingComponentActionType
 {
 	Set,
-	Add
+	Add,
+	Replace
 }
 
 internal class ObserverState
@@ -536,7 +622,9 @@ internal class ObserverState
 	public Dictionary<Type, List<IObserver>> Observers { get; } = new();
 	public Dictionary<ulong, List<IObserver>> EntityObservers { get; } = new();
 	public Dictionary<ulong, IComponentHandler> ComponentHandlers { get; } = new();
-	public Queue<(ulong EntityId, IComponentHandler Handler, PendingComponentActionType Action)> PendingComponentActions { get; } = new();
+	public Queue<(ulong EntityId, IComponentHandler Handler, PendingComponentActionType Action, object? Old)> PendingComponentActions { get; } = new();
 	public bool HooksEnabled { get; set; } = true;
+	public Action<string, Exception>? ErrorHandler { get; set; }
+	public bool ReplaceHooked { get; set; }
 	public ulong MaxComponentEntityId { get; set; } // Component entities have IDs <= this value
 }

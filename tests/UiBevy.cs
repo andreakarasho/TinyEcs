@@ -1078,6 +1078,29 @@ public class UiBevyTests
 		Assert.Equal(40f, computed.Size.Y);
 	}
 
+	// The plugin states its order, it does not lean on the declaration order.
+	[Theory]
+	[InlineData(1)]
+	[InlineData(2)]
+	[InlineData(3)]
+	[InlineData(4)]
+	[InlineData(5)]
+	public void ComputedNode_is_written_in_the_first_frame_whatever_the_free_order(int seed)
+	{
+		var app = MakeApp();
+		app.ShuffleSeed = seed;
+		app.AddSystem((Commands c) =>
+			c.Spawn().Insert(new UiNode { Display = Display.Flex, Width = Val.Px(120), Height = Val.Px(40) })
+				.Insert(new BackgroundColor(UiColor.White)))
+		.InStage(BevyStage.Startup).SingleThreaded().Build();
+
+		app.Run();
+
+		var widths = new List<float>();
+		foreach (var (_, c) in app.GetWorld().Query<Data<ComputedNode>>()) widths.Add(c.Ref.Size.X);
+		Assert.Equal(new[] { 120f }, widths);
+	}
+
 	// Regression: Val.Percent uses Bevy's 0..100 range. Val.Percent(100) on a root
 	// must produce a ComputedNode that fills the logical surface. A prior bug
 	// shipped Val.Percent(1f) in samples and saw a 1% root (~8x6 on an 800x600

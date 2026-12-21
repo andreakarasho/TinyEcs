@@ -41,6 +41,18 @@ public interface IFilter<TFilter> : ITermCreator, IQueryIterator<TFilter>
 {
 	void SetTicks(uint lastRun, uint thisRun);
 	public static abstract TFilter CreateIterator(QueryIterator iterator);
+
+	/// <summary>Whether an archetype can hold rows this filter passes. What <c>Or</c> picks its branches by.</summary>
+	public static virtual bool Matches(Archetype archetype) => true;
+
+	/// <summary>
+	/// The query enters <paramref name="chunk"/>: false when no row of it can pass. The query then
+	/// calls <see cref="SkipChunk"/> in place of a MoveNext per row.
+	/// </summary>
+	bool EnterChunk(in QueryIterator chunk);
+
+	/// <summary>Moves the filter's own iterator past the chunk just entered.</summary>
+	void SkipChunk();
 }
 
 [SkipLocalsInit]
@@ -79,6 +91,8 @@ public ref struct Empty : IData<Empty>, IFilter<Empty>, TinyEcs.IQueryComponentA
 	public bool MoveNext() => _asFilter || _iterator.Next();
 
 	public readonly void SetTicks(uint lastRun, uint thisRun) { }
+	public readonly bool EnterChunk(in QueryIterator chunk) => true;
+	public readonly void SkipChunk() { }
 
 	static void IData<Empty>.LoadChunk(ref Empty row, QueryIterator iterator)
 	{

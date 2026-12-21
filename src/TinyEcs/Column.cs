@@ -4,6 +4,10 @@ internal abstract class Column
 {
 	public uint[] ChangedTicks;
 	public uint[] AddedTicks;
+	// The newest tick any row ever took (bevy_ecs's summary tick), or newer: a consumer whose last run
+	// is not older skips the whole column.
+	public uint LastChanged;
+	public uint LastAdded;
 
 	protected Column(int initialCapacity)
 	{
@@ -17,11 +21,22 @@ internal abstract class Column
 	public abstract void SetUntyped(int row, object value);
 	public abstract object GetUntyped(int row);
 
+	/// <param name="ticks">The world's current tick, so never older than the column's.</param>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public void MarkChanged(int index, uint ticks) => ChangedTicks[index] = ticks;
+	public void MarkChanged(int index, uint ticks) => ChangedTicks[index] = LastChanged = ticks;
 
+	/// <inheritdoc cref="MarkChanged"/>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public void MarkAdded(int index, uint ticks) => AddedTicks[index] = ticks;
+	public void MarkAdded(int index, uint ticks) => AddedTicks[index] = LastAdded = ticks;
+
+	/// <summary>A row came from another column with its ticks, which can be older than this column's.</summary>
+	public void TakeTicksOf(int row, uint now)
+	{
+		if (ChangeTick.Age(ChangedTicks[row], now) < ChangeTick.Age(LastChanged, now))
+			LastChanged = ChangedTicks[row];
+		if (ChangeTick.Age(AddedTicks[row], now) < ChangeTick.Age(LastAdded, now))
+			LastAdded = AddedTicks[row];
+	}
 
 	protected void GrowTicks(int newCapacity)
 	{

@@ -31,8 +31,11 @@ namespace TinyEcs.Bevy
 {
 #if NET9_0_OR_GREATER
 <#
+    // View is Data without the write access: same rows, read through PtrRO.
+    foreach (var name in new[] { "Data", "View" })
     for (var i = 0; i < MAX_GENERICS; ++i)
     {
+        var isView = name == "View";
         var generics = GenerateSequence(i + 1, ", ", j => $"T{j}");
         var whereGenerics = GenerateSequence(i + 1, " ", j => $"where T{j} : struct");
         var ptrList = GenerateSequence(i + 1, "\n\t\t", j => $"internal DataRow<T{j}> _current{j};");
@@ -41,20 +44,30 @@ namespace TinyEcs.Bevy
         var ptrAdvanceRow = GenerateSequence(i + 1, "\n\t\t\t\t", j => $"row._current{j}.Next();");
         var ptrAdvanceRowMasked = GenerateSequence(i + 1, "\n\t\t\t", j => $"if ((m & (1u << {j})) != 0) row._current{j}.Next();");
         var allPresentMask = ((1L << (i + 1)) - 1).ToString("X") + "u";
-        var fieldSign = GenerateSequence(i + 1, ", ", j => $"out Ptr<T{j}> ptr{j}");
-        var fieldAssignments = GenerateSequence(i + 1, "\n\t\t\t", j => $"ptr{j} = _current{j}.Value;");
+        var fieldSign = GenerateSequence(i + 1, ", ", j => $"out {(isView ? "PtrRO" : "Ptr")}<T{j}> ptr{j}");
+        var fieldAssignments = GenerateSequence(i + 1, "\n\t\t\t", j => isView ? $"ptr{j} = new (in _current{j}.Value.Ref);" : $"ptr{j} = _current{j}.Value;");
         var queryBuilderCalls = GenerateSequence(i + 1, "\n\t\t\t", j => $"builder.With<T{j}>();");
 		var typeOfs = GenerateSequence(i + 1, ", ", j => $"typeof(T{j})");
 #>
+<#
+        if (isView)
+        {
+#>
+    /// <summary>
+    /// <see cref="Data{T0}"/> to read only: the systems that only read a component run in parallel.
+    /// </summary>
+<#
+        }
+#>
     [SkipLocalsInit]
-    public unsafe ref struct Data<<#= generics #>> : IData<Data<<#= generics #>>>, IQueryComponentAccess
+    public unsafe ref struct <#= name #><<#= generics #>> : IData<<#= name #><<#= generics #>>>, IQueryComponentAccess
         <#= whereGenerics #>
     {
         private const uint ALL_PRESENT_MASK = 0x<#= allPresentMask #>;
 
 		private static readonly System.Type[] s_componentTypes = new[] { <#= typeOfs #> };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => <#= isView ? "default" : "s_componentTypes" #>;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -68,7 +81,7 @@ namespace TinyEcs.Bevy
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void LoadChunk(ref Data<<#= generics #>> row, QueryIterator iterator)
+        public static void LoadChunk(ref <#= name #><<#= generics #>> row, QueryIterator iterator)
         {
             <#= ptrSetRow #>
             if (iterator.HasOptional)
@@ -87,7 +100,7 @@ namespace TinyEcs.Bevy
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool TryAdvance(ref Data<<#= generics #>> row)
+        public static bool TryAdvance(ref <#= name #><<#= generics #>> row)
         {
             if (++row._index >= row._count)
                 return false;

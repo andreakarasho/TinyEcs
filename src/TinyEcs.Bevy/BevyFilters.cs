@@ -41,6 +41,9 @@ public struct With<T> : IFilter<With<T>>, IQueryFilterAccess
 	}
 
 	public readonly void SetTicks(uint lastRun, uint thisRun) { }
+	public static bool Matches(Archetype archetype) => archetype.GetComponentIndex<T>() >= 0;
+	public readonly bool EnterChunk(in QueryIterator chunk) => true;
+	public readonly void SkipChunk() { }
 }
 
 /// <summary>
@@ -79,6 +82,9 @@ public ref struct Without<T> : IFilter<Without<T>>, IQueryFilterAccess
 	}
 
 	public readonly void SetTicks(uint lastRun, uint thisRun) { }
+	public static bool Matches(Archetype archetype) => archetype.GetComponentIndex<T>() < 0;
+	public readonly bool EnterChunk(in QueryIterator chunk) => true;
+	public readonly void SkipChunk() { }
 }
 
 /// <summary>
@@ -119,6 +125,8 @@ public ref struct Optional<T> : IFilter<Optional<T>>, IQueryFilterAccess
 	}
 
 	public readonly void SetTicks(uint lastRun, uint thisRun) { }
+	public readonly bool EnterChunk(in QueryIterator chunk) => true;
+	public readonly void SkipChunk() { }
 }
 
 /// <summary>
@@ -202,6 +210,16 @@ public ref struct Changed<T> : IFilter<Changed<T>>, IQueryFilterAccess
 	{
 		_lastRun = lastRun;
 		_thisRun = thisRun;
+	}
+
+	public static bool Matches(Archetype archetype) => archetype.GetComponentIndex<T>() >= 0;
+
+	public readonly bool EnterChunk(in QueryIterator chunk) => chunk.ChangedSince<T>(_lastRun);
+
+	public void SkipChunk()
+	{
+		_iterator.Next();
+		_row = _count = -1;
 	}
 }
 
@@ -287,6 +305,16 @@ public ref struct Added<T> : IFilter<Added<T>>, IQueryFilterAccess
 		_lastRun = lastRun;
 		_thisRun = thisRun;
 	}
+
+	public static bool Matches(Archetype archetype) => archetype.GetComponentIndex<T>() >= 0;
+
+	public readonly bool EnterChunk(in QueryIterator chunk) => chunk.AddedSince<T>(_lastRun);
+
+	public void SkipChunk()
+	{
+		_iterator.Next();
+		_row = _count = -1;
+	}
 }
 
 /// <summary>
@@ -351,6 +379,7 @@ public ref struct MarkChanged<T> : IFilter<MarkChanged<T>>, IQueryFilterAccess
 			{
 				_stateRow.Ref = ref MemoryMarshal.GetReference(states);
 				_size = Unsafe.SizeOf<uint>();
+				_iterator.MarkColumnChanged(index);
 			}
 		}
 		else
@@ -370,4 +399,12 @@ public ref struct MarkChanged<T> : IFilter<MarkChanged<T>>, IQueryFilterAccess
 
 	// A stamping filter has no read window.
 	public void SetTicks(uint lastRun, uint thisRun) { }
+
+	public readonly bool EnterChunk(in QueryIterator chunk) => true;
+
+	public void SkipChunk()
+	{
+		_iterator.Next();
+		_row = _count = -1;
+	}
 }

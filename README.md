@@ -211,6 +211,9 @@ app.AddSystem(MovePlayer)
    .Build();
 ```
 
+Groups of systems are ordered and gated with a `SystemSet`: see
+[System sets](docs/bevy.md#system-sets).
+
 ### Threading
 
 ```csharp
@@ -280,6 +283,8 @@ app.AddSystem((Query<Data<Position, Velocity>> query) =>
 .Build();
 ```
 
+
+Use `View<T0...TN>` in place of `Data<T0...TN>` when the system only reads: such systems can run in parallel.
 
 #### `Query<TData, TFilter>`
 Filters help you to express a more granular search.
@@ -352,6 +357,15 @@ This is to mix all the filters above to create more complex queries.
 Query<
     Data<Position, Velocity>,
     Filter<Optional<Position>, With<Mass>, Without<Moon>>
+> query
+```
+
+##### `Or<T0...TN>`
+Passes when at least one of its filters does.
+```csharp
+Query<
+    Data<Transform>,
+    Or<Changed<Position>, Changed<Rotation>>
 > query
 ```
 ---
@@ -446,6 +460,7 @@ app.AddSystem((ResMut<NextState<GameState>> next) =>
 
 - `Res<State<TState>>` exposes `.Current` and `.Previous`.
 - `ResMut<NextState<TState>>` queues the next transition; it runs after the frame.
+- `DespawnOnExit<TState>` on an entity despawns it, with its children, when that state is left.
 ---
 #### System conditions
 Use `RunIf` to gate a system on any system parameter. Conditions stack — all must hold for the system to run.
@@ -557,6 +572,7 @@ app.AddSystem((Commands commands) =>
 - `OnDespawn` - Entity deleted
 - `OnAdd<T>` - Component added (first time only)
 - `OnInsert<T>` - Component added or updated
+- `OnReplace<T>` - Old value about to be overwritten or removed
 - `OnRemove<T>` - Component removed
 - `On<TEvent>` - Custom user-defined events
 

@@ -353,7 +353,9 @@ public sealed class Archetype : IComparable<Archetype>
 				++y;
 			}
 
-			_columns![i].CopyTo(oldRow, newArch._columns![j], newRow);
+			var column = newArch._columns![j];
+			_columns![i].CopyTo(oldRow, column, newRow);
+			column.TakeTicksOf(newRow, _world.CurrentTick);
 		}
 
 		_ = RemoveByRow(oldRow);

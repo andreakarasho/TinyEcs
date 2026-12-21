@@ -77,6 +77,8 @@ public sealed partial class World
 	public event Action<World, EcsID>? OnEntityCreated, OnEntityDeleted;
 	public event Action<World, EcsID, ComponentInfo>? OnComponentSet, OnComponentUnset;
 	public event Action<World, EcsID, ComponentInfo>? OnComponentAdded;
+	/// <summary>A component the entity already has is about to be set again: the old value is still readable.</summary>
+	public event Action<World, EcsID, ComponentInfo>? OnComponentReplaced;
 	public event Action<World>? OnDisposed;
 	public static event Action<World>? OnPluginInitialization;
 

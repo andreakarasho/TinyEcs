@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
@@ -419,12 +420,21 @@ public class SystemDescriptor
 		// condition-less systems so their RunProfiled tick stays the only bump.
 		SystemTicks.Advance(world);
 
-		for (var i = 0; i < conditions.Count; i++)
+		try
 		{
-			if (!conditions[i](world))
-				return false;
+			for (var i = 0; i < conditions.Count; i++)
+			{
+				if (!conditions[i](world))
+					return false;
+			}
+			return true;
 		}
-		return true;
+		catch (Exception e)
+		{
+			if (!world.HandleError(ProfName, e))
+				throw;
+			return false;
+		}
 	}
 
 	/// <summary>
@@ -470,12 +480,12 @@ public class SystemDescriptor
 		var profiler = App?.Profiler;
 		if (profiler is not { Enabled: true })
 		{
-			System.Run(world);
+			RunHandled(world);
 			return;
 		}
 
 		var start = global::System.Diagnostics.Stopwatch.GetTimestamp();
-		System.Run(world);
+		RunHandled(world);
 		var dt = global::System.Diagnostics.Stopwatch.GetTimestamp() - start;
 		ProfTicks += dt;
 		ProfCalls++;
@@ -484,6 +494,19 @@ public class SystemDescriptor
 		var fid = App!.ProfFrameId;
 		if (ProfFrameId != fid) { ProfFrameId = fid; ProfFrameTicks = 0; }
 		ProfFrameTicks += dt;
+	}
+
+	private void RunHandled(TinyEcs.World world)
+	{
+		try
+		{
+			System.Run(world);
+		}
+		catch (Exception e)
+		{
+			if (!world.HandleError(ProfName, e))
+				throw;
+		}
 	}
 }
 
@@ -579,6 +602,9 @@ public partial class App
 	internal readonly Dictionary<(Type StateType, object StateValue), List<SystemDescriptor>> _onEnterSystems = new();
 	internal readonly Dictionary<(Type StateType, object StateValue), List<SystemDescriptor>> _onExitSystems = new();
 	private readonly HashSet<Type> _registeredStateTypes = new();
+	// A state no OnEnter / OnExit system names has transitions too (DespawnOnExit). Registered at the
+	// first build, after those that are named, whose order does not depend on AddState.
+	private readonly List<Action> _stateDetectors = new();
 
 	// Startup tracking
 	private bool _startupHasRun = false;
@@ -652,6 +678,13 @@ public partial class App
 			_executionOrderDirty = false;
 		}
 
+		if (_shuffleSeed is { } seed)
+			ShuffleSystems(seed);
+
+		foreach (var register in _stateDetectors)
+			register();
+		_stateDetectors.Clear();
+
 		// Set membership becomes conditions and system edges before the systems sort.
 		ResolveSets();
 
@@ -668,6 +701,38 @@ public partial class App
 				runtime.Batches = BuildParallelBatches(sortedSystems);
 			}
 		}
+	}
+
+	private int? _shuffleSeed = int.TryParse(Environment.GetEnvironmentVariable("TINYECS_SHUFFLE"), out var seed) ? seed : null;
+
+	/// <summary>
+	/// Runs the systems that no ordering constrains in a random order, the same for the same seed
+	/// (bevy_ecs's <c>shuffle_seed</c>). Null, the default, runs them in declaration order. For tests:
+	/// what breaks under some seed relied on the declaration order and needs a
+	/// <see cref="ISystemConfigurator.After(SystemSet)"/>, a <c>Before</c> or a <c>Chain</c>.
+	/// Set it before the first <see cref="Update"/>: a build already shuffled is not put back.
+	/// Starts as the <c>TINYECS_SHUFFLE</c> environment variable, so a whole suite can run shuffled.
+	/// </summary>
+	public int? ShuffleSeed
+	{
+		get => _shuffleSeed;
+		set
+		{
+			_shuffleSeed = value;
+			MarkExecutionOrderDirty();
+		}
+	}
+
+	// Both sorts keep the order of their input wherever no edge decides, so shuffling it is enough.
+	private void ShuffleSystems(int seed)
+	{
+		var random = new Random(seed);
+		foreach (var runtime in _stageRuntimes.Values)
+			random.Shuffle(CollectionsMarshal.AsSpan(runtime.Systems));
+		foreach (var systems in _onEnterSystems.Values)
+			random.Shuffle(CollectionsMarshal.AsSpan(systems));
+		foreach (var systems in _onExitSystems.Values)
+			random.Shuffle(CollectionsMarshal.AsSpan(systems));
 	}
 
 	public App AddResource<T>(T resource) where T : notnull
@@ -794,7 +859,35 @@ public partial class App
 	/// </summary>
 	public void RegisterGlobalObserver<T>(Action<T> observer) where T : notnull
 	{
-		GetOrCreateEventChannel<T>().RegisterObserver(observer);
+		GetOrCreateEventChannel<T>().RegisterObserver(evt =>
+		{
+			try
+			{
+				observer(evt);
+			}
+			catch (Exception e)
+			{
+				if (!_world.HandleError("observer of " + typeof(T), e))
+					throw;
+			}
+		});
+	}
+
+	/// <summary>
+	/// Hands every exception of a system, a run condition or an observer to <paramref name="handler"/>,
+	/// with the name of what threw, and goes on with the frame (bevy_ecs's fallback error handler).
+	/// Without a handler, the default, the exception reaches the caller of <see cref="Update"/> and the
+	/// rest of the frame does not run.
+	/// <para>
+	/// What threw stops where it threw: the commands of that run are dropped, its in-place writes and
+	/// the (empty) entities it spawned stay, and a condition that throws counts as false. A system that
+	/// throws every frame calls the handler every frame. Under a threaded executor the calls can come from several threads at once.
+	/// </para>
+	/// </summary>
+	public App SetErrorHandler(Action<string, Exception>? handler)
+	{
+		_world.GetObserverState().ErrorHandler = handler;
+		return this;
 	}
 
 	/// <summary>
@@ -972,6 +1065,10 @@ public partial class App
 		if (!HasResource<State<TState>>())
 		{
 			AddResource(new State<TState>(this));
+			if (_sortedStages is null)
+				_stateDetectors.Add(RegisterStateChangeDetector<TState>);
+			else
+				RegisterStateChangeDetector<TState>();
 		}
 
 		if (!HasResource<NextState<TState>>())
@@ -1066,7 +1163,11 @@ public partial class App
 		return (descriptor, previous);
 	}
 
-	public App AddObserver<T>(Action<T> observer)
+	/// <summary>
+	/// Register an observer. With <paramref name="runIf"/> (see <see cref="ConditionExtensions"/>'s
+	/// <c>app.When</c>) it runs only for the triggers fired while the condition holds.
+	/// </summary>
+	public App AddObserver<T>(Action<T> observer, Func<TinyEcs.World, bool>? runIf = null)
 		where T : ITrigger
 	{
 		// Auto-register component type if this is a component trigger
@@ -1076,7 +1177,7 @@ public partial class App
 		default(T).Register(_world);
 #endif
 
-		_world.RegisterObserver<T>((w, t) => observer(t));
+		_world.RegisterObserver<T>((w, t) => observer(t), runIf);
 		return this;
 	}
 
@@ -1214,6 +1315,7 @@ public partial class App
 				var exitKey = (type, (object)previousState.Value);
 				if (_app._onExitSystems.TryGetValue(exitKey, out var exitSystems))
 					RunTransitionBatch(_app, world, exitSystems);
+				DespawnOnExit<TState>.Despawn(world, previousState.Value);
 			}
 
 			if (currentState.HasValue)

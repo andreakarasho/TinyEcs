@@ -127,11 +127,11 @@ public sealed partial class World : IDisposable
 				continue;
 
 			var count = archetype.Count;
-			if (count <= 0)
-				continue;
-
 			foreach (var column in columns)
 			{
+				column.LastChanged = ChangeTick.ClampAge(column.LastChanged, now);
+				column.LastAdded = ChangeTick.ClampAge(column.LastAdded, now);
+
 				// Only live rows: a free slot holds a stale 0 that a clamp would
 				// turn into "recently changed" for whichever entity moves in.
 				var changed = column.ChangedTicks.AsSpan(0, Math.Min(count, column.ChangedTicks.Length));
@@ -315,6 +315,7 @@ public sealed partial class World : IDisposable
 		if (column >= 0)
 		{
 			// Component already exists - this is an update, not an add
+			OnComponentReplaced?.Invoke(this, entity, new ComponentInfo(id, size));
 			OnComponentSet?.Invoke(this, entity, new ComponentInfo(id, size));
 
 			if (size > 0)
