@@ -29,9 +29,10 @@ public struct CameraPlugin : IPlugin
 		app.ConfigureSets(VisibilitySystems.UpdateCameras).After(TransformSystems.Propagate).Before(VisibilitySystems.Propagate);
 
 		app.AddSystem((
-			Query<Data<Camera, Projection, GlobalTransform>> cameras,
+			Query<Data<Camera>> cameras,
+			Query<View<Projection, GlobalTransform>> lenses,
 			Query<View<Window>, With<PrimaryWindow>> windows,
-			Res<Assets<Image>> images) => UpdateCameras(cameras, windows, images.Value))
+			Res<Assets<Image>> images) => UpdateCameras(cameras, lenses, windows, images.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
@@ -50,24 +51,29 @@ public struct CameraPlugin : IPlugin
 	}
 
 	private static void UpdateCameras(
-		Query<Data<Camera, Projection, GlobalTransform>> cameras,
+		Query<Data<Camera>> cameras,
+		Query<View<Projection, GlobalTransform>> lenses,
 		Query<View<Window>, With<PrimaryWindow>> windows,
 		Assets<Image> images)
 	{
-		foreach (var (cameraPtr, projection, global) in cameras)
+		foreach (var (entity, cameraPtr) in cameras)
 		{
 			ref var camera = ref cameraPtr.Ref;
 			camera.LogicalViewportSize = Vector2.Zero;
+			camera.PhysicalViewport = default;
 
-			var (size, scale) = TargetSize(camera.Target, windows, images);
-			if (size == Vector2.Zero)
+			if (!lenses.TryGet(entity.Ref, out var lens))
 				continue;
+			var (projection, global) = lens;
+
+			var (shown, size, scale) = Target(camera.Target, windows, images);
 			if (camera.Viewport is { } viewport)
 			{
-				if (viewport.Width <= 0 || viewport.Height <= 0)
-					continue;
-				size = new Vector2(viewport.Width, viewport.Height) / scale;
+				shown = Intersect(viewport, shown.Width, shown.Height);
+				size = new Vector2(shown.Width, shown.Height) / scale;
 			}
+			if (shown.Width <= 0 || shown.Height <= 0)
+				continue;
 
 			Matrix4x4.Invert(global.Ref.Value, out var viewFromWorld);
 			var clipFromView = projection.Ref.Matrix(size);
@@ -79,19 +85,42 @@ public struct CameraPlugin : IPlugin
 			camera.ViewFromWorld = viewFromWorld;
 			camera.ClipFromView = clipFromView;
 			camera.LogicalViewportSize = size;
+			camera.LogicalViewportOffset = new Vector2(shown.X, shown.Y) / scale;
+			camera.PhysicalViewport = shown;
 			camera.WorldArea = VisibilitySystems.WorldRect(area.Min, area.Max, global.Ref.Value);
 		}
 	}
 
-	// In logical pixels, with the physical pixels in one; zero when there is nothing to draw to.
-	private static (Vector2 Size, float Scale) TargetSize(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
+	// All of the target, its size in logical pixels, and the physical pixels in one; empty when there is nothing to draw to.
+	private static (Viewport Whole, Vector2 LogicalSize, float Scale) Target(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
 	{
 		if (target.Image != default)
-			return images.TryGet(target.Image, out var image) && image is { Width: > 0, Height: > 0 } ? (new(image.Width, image.Height), 1) : default;
+		{
+			return images.TryGet(target.Image, out var image)
+				? (new() { Width = image.Width, Height = image.Height }, new(image.Width, image.Height), 1)
+				: default;
+		}
 
 		foreach (var (_, window) in windows)
-			return window.Ref.PhysicalSize is ( > 0, > 0) ? (window.Ref.LogicalSize, window.Ref.ScaleFactor) : default;
+		{
+			var (width, height) = window.Ref.PhysicalSize;
+			return (new() { Width = width, Height = height }, window.Ref.LogicalSize, window.Ref.ScaleFactor);
+		}
 		return default;
+	}
+
+	// Empty when they do not meet. In long: X + Width may not fit an int.
+	private static Viewport Intersect(Viewport viewport, int width, int height)
+	{
+		var left = Math.Max(viewport.X, 0);
+		var top = Math.Max(viewport.Y, 0);
+		return new()
+		{
+			X = left,
+			Y = top,
+			Width = (int)Math.Max(Math.Min((long)viewport.X + viewport.Width, width) - left, 0),
+			Height = (int)Math.Max(Math.Min((long)viewport.Y + viewport.Height, height) - top, 0),
+		};
 	}
 
 	// Every entity every frame: a write through .Ref leaves no tick to skip the others by.

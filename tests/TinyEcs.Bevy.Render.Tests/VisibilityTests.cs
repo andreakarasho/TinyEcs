@@ -250,6 +250,44 @@ public class VisibilityTests
 		_app.Update();
 		Assert.Equal(new Vector2(800, 600), World.Get<Camera>(whole.ID).LogicalViewportSize);
 		Assert.Equal(new Vector2(200, 100), World.Get<Camera>(part.ID).LogicalViewportSize);
+		Assert.Equal(new Viewport { Width = 1600, Height = 1200 }, World.Get<Camera>(whole.ID).PhysicalViewport);
+		Assert.Equal(new Viewport { X = 10, Y = 10, Width = 400, Height = 200 }, World.Get<Camera>(part.ID).PhysicalViewport);
+	}
+
+	// The window is 800x600; what is left of the viewport is what the camera shows.
+	[Theory]
+	[InlineData(700, 500, 400, 200, 700, 500, 100, 100)]
+	[InlineData(-50, -20, 150, 100, 0, 0, 100, 80)]
+	[InlineData(0, 0, 2000, 1000, 0, 0, 800, 600)]
+	[InlineData(100, 0, int.MaxValue, 600, 100, 0, 700, 600)]
+	public void ViewportIsClampedToTheTarget(int x, int y, int width, int height, int left, int top, int shownWidth, int shownHeight)
+	{
+		var given = new Viewport { X = x, Y = y, Width = width, Height = height };
+		var entity = Camera(new Camera { Viewport = given });
+		Assert.True(Seen(Spawn(shownWidth / 2 + 5)));
+		Assert.False(Seen(Spawn(shownWidth / 2 + 15)));
+
+		var camera = World.Get<Camera>(entity.ID);
+		Assert.Equal(given, camera.Viewport);
+		Assert.Equal(new Viewport { X = left, Y = top, Width = shownWidth, Height = shownHeight }, camera.PhysicalViewport);
+		Assert.Equal(new Vector2(shownWidth, shownHeight), camera.LogicalViewportSize);
+		var center = camera.WorldToViewport(new GlobalTransform(), Vector3.Zero)!.Value;
+		Assert.True(Vector2.Distance(new Vector2(left, top) + camera.LogicalViewportSize / 2, center) < 1e-2f);
+	}
+
+	[Theory]
+	[InlineData(800, 0, 100, 100)]
+	[InlineData(0, -100, 100, 100)]
+	[InlineData(0, 0, 0, 100)]
+	[InlineData(10, 10, 100, -5)]
+	public void ViewportOffTheTargetSeesNothing(int x, int y, int width, int height)
+	{
+		var camera = Camera(new Camera { Viewport = new Viewport { X = x, Y = y, Width = width, Height = height } });
+		Assert.False(Seen(Spawn(0)));
+		Assert.False(World.Get<Camera>(camera.ID).Draws);
+
+		World.Get<Camera>(camera.ID).Viewport = null;
+		Assert.True(Seen(Spawn(0)));
 	}
 
 	[Fact]
@@ -288,6 +326,13 @@ public class VisibilityTests
 		Assert.Empty(_app.FindAmbiguities());
 		_app.Update();
 		Assert.Equal(1, bounds);
+	}
+
+	[Fact]
+	public void ReadersOfProjectionNeedNoOrder()
+	{
+		_app.AddSystem((Query<View<Projection>> _) => { }).InStage(Stage.PostUpdate).Build();
+		Assert.Empty(_app.FindAmbiguities());
 	}
 
 	[Fact]
