@@ -53,7 +53,7 @@ public struct Camera
 	public int Order;
 	/// <summary>Whether it draws. Yours to set; nothing here writes it.</summary>
 	public bool IsActive;
-	/// <summary>The part of the target it draws to; null is all of it.</summary>
+	/// <summary>The part of the target it draws to; null is all of it. What lies outside the target is left out.</summary>
 	public Viewport? Viewport;
 	/// <summary>What its view is filled with first.</summary>
 	public ClearColorConfig ClearColor;
@@ -72,6 +72,12 @@ public struct Camera
 	/// <summary>Size of the viewport in logical pixels; zero while there is nothing to draw to.</summary>
 	public Vector2 LogicalViewportSize { readonly get; internal set; }
 
+	/// <summary><see cref="Viewport"/> within the target, or the whole target; empty while there is nothing to draw to.</summary>
+	internal Viewport PhysicalViewport;
+
+	/// <summary>The top left of <see cref="PhysicalViewport"/> in logical pixels.</summary>
+	internal Vector2 LogicalViewportOffset;
+
 	/// <summary>The rectangle of the world around what it shows.</summary>
 	internal Rect WorldArea;
 
@@ -79,8 +85,9 @@ public struct Camera
 	internal readonly bool Draws => IsActive && LogicalViewportSize != Vector2.Zero;
 
 	/// <summary>
-	/// Where a point of the world is in the viewport, in logical pixels from its top left, Y down. Null when
-	/// the camera has nothing to draw to or no size, or the point is nearer or farther than it sees.
+	/// Where a point of the world is on the camera's target, in logical pixels from the target's top left, Y
+	/// down, as a cursor position in the window. Null when the camera has nothing to draw to or no size, or
+	/// the point is nearer or farther than it sees.
 	/// </summary>
 	/// <param name="camera">The camera entity's own transform.</param>
 	/// <param name="world">The point.</param>
@@ -92,12 +99,13 @@ public struct Camera
 		var clip = Vector3.Transform(world, viewFromWorld * ClipFromView);
 		if (!(clip.Z is >= 0 and <= 1))
 			return null;
-		return new Vector2(clip.X + 1, 1 - clip.Y) / 2 * LogicalViewportSize;
+		return new Vector2(clip.X + 1, 1 - clip.Y) / 2 * LogicalViewportSize + LogicalViewportOffset;
 	}
 
 	/// <summary>
-	/// The point of the world under a point of the viewport, given in logical pixels from its top left, Y
-	/// down. Null when the camera has nothing to draw to.
+	/// The point of the world under a point of the camera's target, given in logical pixels from the target's
+	/// top left, Y down: a cursor position in the window can be passed as it is. Null when the camera has
+	/// nothing to draw to.
 	/// </summary>
 	/// <param name="camera">The camera entity's own transform.</param>
 	/// <param name="viewport">The point; it may lie outside the viewport.</param>
@@ -106,7 +114,7 @@ public struct Camera
 		if (LogicalViewportSize == Vector2.Zero || !Matrix4x4.Invert(ClipFromView, out var viewFromClip))
 			return null;
 
-		var clip = viewport / LogicalViewportSize * 2 - Vector2.One;
+		var clip = (viewport - LogicalViewportOffset) / LogicalViewportSize * 2 - Vector2.One;
 		var world = Vector3.Transform(new Vector3(clip.X, -clip.Y, 0), viewFromClip * camera.Value);
 		return new(world.X, world.Y);
 	}

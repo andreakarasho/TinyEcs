@@ -72,12 +72,12 @@ public class ProjectionTests
 		Assert.True(Depth(0) < Depth(-1000));
 	}
 
-	private static Camera UpdatedCamera(Transform transform, out GlobalTransform global)
+	private static Camera UpdatedCamera(Transform transform, out GlobalTransform global, Viewport? viewport = null, float scale = 1)
 	{
 		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new CameraPlugin());
 		var world = app.GetWorld();
-		world.Entity().Set(new Window { LogicalSize = Size }).Set(new PrimaryWindow());
-		var camera = world.Entity().Set(new Camera2d()).Set(transform).ID;
+		world.Entity().Set(new Window { LogicalSize = Size, ScaleFactor = scale }).Set(new PrimaryWindow());
+		var camera = world.Entity().Set(new Camera { Viewport = viewport }).Set(new Camera2d()).Set(transform).ID;
 		app.Update();
 		global = world.Get<GlobalTransform>(camera);
 		return world.Get<Camera>(camera);
@@ -104,6 +104,20 @@ public class ProjectionTests
 		AssertNear(new(-350, 320), camera.ViewportToWorld2D(global, Vector2.Zero));
 		AssertNear(new(450, -280), camera.ViewportToWorld2D(global, Size));
 		AssertNear(Vector2.Zero, camera.WorldToViewport(global, new(-350, 320, 0)));
+	}
+
+	// Both are positions in the window, as the cursor's.
+	[Fact]
+	public void ConversionsCountTheViewportsOffset()
+	{
+		var viewport = new Viewport { X = 200, Y = 100, Width = 400, Height = 200 };
+		var camera = UpdatedCamera(Transform.FromXY(50, 20), out var global, viewport, 2);
+
+		// 200x100 logical pixels, from (100, 50).
+		AssertNear(new(200, 100), camera.WorldToViewport(global, new(50, 20, 0)));
+		AssertNear(new(100, 50), camera.WorldToViewport(global, new(-50, 70, 0)));
+		AssertNear(new(50, 20), camera.ViewportToWorld2D(global, new(200, 100)));
+		AssertNear(new(-50, 70), camera.ViewportToWorld2D(global, new(100, 50)));
 	}
 
 	[Fact]
