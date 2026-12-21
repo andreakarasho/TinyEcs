@@ -152,6 +152,28 @@ namespace TinyEcs.Tests
 			Assert.Equal(22, G(app, second).X);
 		}
 
+		private struct Extra { public int Value; }
+
+		// The query's columns must not follow the order the components were registered in.
+		[Fact]
+		public void HierarchyIgnoresComponentOrder()
+		{
+			var world = new World();
+			world.AddChild(world.Entity().ID, world.Entity().ID); // Parent and Children first
+			world.Entity().Set(new GlobalTransform());
+			world.Entity().Set(new Extra());
+			var app = new App(world, ThreadingMode.Single).AddPlugin(new TransformPlugin());
+			var parent = Spawn(app, Transform.FromXY(10, 0));
+			var child = Spawn(app, Transform.FromXY(5, 0), parent);
+			var grandchild = Spawn(app, Transform.FromXY(1, 0), child);
+			world.Set(child, new Extra { Value = 1 });
+
+			app.Update();
+			Assert.Equal(10, G(app, parent).X);
+			Assert.Equal(15, G(app, child).X);
+			Assert.Equal(16, G(app, grandchild).X);
+		}
+
 		[Fact]
 		public void NoAllocationWhenWarm()
 		{
