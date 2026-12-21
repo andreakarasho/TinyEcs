@@ -191,7 +191,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 	{
 		app.AddResource(new ScrollbarOverlays());
 		if (!app.HasResource<UiScrollbarSkin>()) app.AddResource(new UiScrollbarSkin());
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		app.AddPlugin(new InputPlugin());
 
 		var reserveFn = ReserveBarWidth;
 		app.AddSystem(reserveFn).InStage(Stage.PreUpdate).Build();

@@ -29,7 +29,7 @@ public sealed class UiResizablePlugin : IPlugin
 
 	public void Build(App app)
 	{
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		app.AddPlugin(new InputPlugin());
 		var resizeFn = ResizeDrag;
 		app.AddSystem(resizeFn).InStage(Stage.PreUpdate).Build();
 	}

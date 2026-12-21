@@ -167,7 +167,8 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // Update: route mouse, keys, chars, write the buffer back.
         app.AddSystem(mouseFn).InStage(Stage.Update).Build();
-        app.AddSystem(keysFn).InStage(Stage.Update).Label(RouteKeysLabel).Chain().Build();
+        // Single-threaded: it uses the clipboard, which an OS backend ties to the main thread.
+        app.AddSystem(keysFn).InStage(Stage.Update).Label(RouteKeysLabel).Chain().SingleThreaded().Build();
         app.AddSystem(charsFn).InStage(Stage.Update).Label(RouteCharsLabel).Chain().Build();
         app.AddSystem(writeBackFn).InStage(Stage.Update).Label(WriteBackLabel).Chain().Build();
         // After WriteBack so the wrapped glyph box tracks the just-edited text.

@@ -260,6 +260,7 @@ public sealed partial class TaffyLayout
 					LetterSpacing = tc.LetterSpacing,
 					LineHeight = tc.LineHeight,
 					Alignment = tc.Alignment,
+					WrapMode = tc.WrapMode,
 				},
 			});
 		}
