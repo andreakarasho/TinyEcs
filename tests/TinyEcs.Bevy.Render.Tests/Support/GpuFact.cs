@@ -1,0 +1,11 @@
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>A test that needs a GPU: skipped where there is none.</summary>
+public sealed class GpuFactAttribute : FactAttribute
+{
+	public GpuFactAttribute()
+	{
+		if (!RenderDevice.IsAvailable)
+			Skip = "no GPU adapter";
+	}
+}
