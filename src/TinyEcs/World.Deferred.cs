@@ -38,7 +38,7 @@ public sealed partial class World
 		var locks = _worldState.End();
 		EcsAssert.Assert(locks >= 0, "");
 
-		if (locks == 0 && (_operations.Count > 0 || _deferredTypedRelationships.Count > 0))
+		if (locks == 0 && _operations.Count > 0)
 		{
 			_worldState.Lock();
 			try
@@ -213,7 +213,10 @@ public sealed partial class World
 		}
 
 		public void Apply(World world)
-			=> world.GetTypedRelationshipMapper<TKind>().Add(_parent, _child, _index);
+		{
+			if (world.Exists(_parent) && world.Exists(_child))
+				world.GetTypedRelationshipMapper<TKind>().Add(_parent, _child, _index);
+		}
 	}
 
 	private readonly struct RemoveChildTypedOp<TKind> : IDeferredTypedRelationship
@@ -227,17 +230,19 @@ public sealed partial class World
 			=> world.GetTypedRelationshipMapper<TKind>().Remove(_child);
 	}
 
-	private readonly List<IDeferredTypedRelationship> _deferredTypedRelationships = new();
+	// In the same queue as every other operation: a link after a despawn stays after it.
+	private void EnqueueTypedRelationship(IDeferredTypedRelationship op)
+		=> _operations.Enqueue(new DeferredOp() { Op = DeferredOpTypes.TypedRelationship, Data = op });
 
 	internal void AddChildTypedDeferred<TKind>(EcsID parent, EcsID child, int index)
 		where TKind : struct
 	{
-		_deferredTypedRelationships.Add(new AddChildTypedOp<TKind>(parent, child, index));
+		EnqueueTypedRelationship(new AddChildTypedOp<TKind>(parent, child, index));
 	}
 
 	internal void RemoveChildTypedDeferred<TKind>(EcsID child) where TKind : struct
 	{
-		_deferredTypedRelationships.Add(new RemoveChildTypedOp<TKind>(child));
+		EnqueueTypedRelationship(new RemoveChildTypedOp<TKind>(child));
 	}
 
 
@@ -297,14 +302,10 @@ public sealed partial class World
 							RelationshipEntityMapper.Remove(op.Entity);
 						break;
 					}
+				case DeferredOpTypes.TypedRelationship:
+					((IDeferredTypedRelationship)op.Data!).Apply(this);
+					break;
 			}
-		}
-
-		if (_deferredTypedRelationships.Count > 0)
-		{
-			foreach (var op in _deferredTypedRelationships)
-				op.Apply(this);
-			_deferredTypedRelationships.Clear();
 		}
 	}
 
@@ -336,6 +337,7 @@ public sealed partial class World
 		UnsetComponent,
 		SetChanged,
 		AddChild,
-		RemoveChild
+		RemoveChild,
+		TypedRelationship
 	}
 }

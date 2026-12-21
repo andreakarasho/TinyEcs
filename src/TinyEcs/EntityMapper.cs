@@ -10,6 +10,8 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent>
 	private readonly World _world;
 	private readonly CleanupPolicy _policy;
 
+	internal CleanupPolicy Policy => _policy;
+
 	protected EntityMapper(World world, CleanupPolicy policy)
 	{
 		_world = world;

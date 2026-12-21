@@ -140,7 +140,10 @@ world.RemoveChild<Owns>(sword);
 ```
 
 Default cleanup: typed `AddChild<TKind>` uses `UnlinkDescendants` on delete;
-the non-generic `AddChild` uses `DeleteDescendants`.
+the non-generic `AddChild` uses `DeleteDescendants`. Change it for a kind before
+its first link: `world.SetCleanupPolicy<Owns>(CleanupPolicy.DeleteDescendants)`.
+
+In systems: `commands.AddChild<Owns>(player, sword)` / `commands.RemoveChild<Owns>(sword)`.
 
 ## Entity-tied observers
 

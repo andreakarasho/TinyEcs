@@ -1,3 +1,5 @@
+using TinyEcs.Bevy;
+
 namespace TinyEcs.Tests
 {
 	public class TypedRelationshipsTest
@@ -81,6 +83,64 @@ namespace TinyEcs.Tests
 			Assert.NotNull(children);
 			Assert.Single(children);
 			Assert.Equal(child.ID, children[0]);
+		}
+
+		[Fact]
+		public void DeferredTypedRelationshipKeepsItsPlaceAmongTheOtherOperations()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			world.SetCleanupPolicy<Owns>(CleanupPolicy.DeleteDescendants);
+
+			ulong first = world.Entity(), second = world.Entity(), kept = world.Entity(), lost = world.Entity(), dead = world.Entity();
+			world.AddChild<Owns>(first, lost);
+
+			world.BeginDeferred();
+			world.AddChild<Owns>(first, kept);
+			world.AddChild<Owns>(second, kept);
+			world.Delete(first);
+			world.Delete(dead);
+			world.AddChild<Owns>(second, dead);
+			world.EndDeferred();
+
+			Assert.False(world.Exists(lost));
+			Assert.True(world.Exists(kept));
+			Assert.Equal(second, world.GetParent<Owns>(kept));
+			Assert.Equal(new[] { kept }, world.GetChildren<Owns>(second));
+		}
+
+		[Fact]
+		public void CleanupPolicyOfAKindInUseCannotChange()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			world.AddChild<Owns>(world.Entity(), world.Entity());
+
+			world.SetCleanupPolicy<Owns>(CleanupPolicy.UnlinkDescendants);
+			Assert.Throws<InvalidOperationException>(() => world.SetCleanupPolicy<Owns>(CleanupPolicy.DeleteDescendants));
+		}
+
+		[Fact]
+		public void CommandsLinkAndUnlinkATypedRelationship()
+		{
+			var app = new App(ThreadingMode.Single);
+			ulong parent = 0, child = 0;
+			var step = 0;
+			app.AddSystem((Commands commands) =>
+			{
+				if (step++ == 0)
+				{
+					(parent, child) = (commands.Spawn().Id, commands.Spawn().Id);
+					commands.AddChild<Owns>(parent, child);
+				}
+				else
+					commands.RemoveChild<Owns>(child);
+			}).InStage(Stage.Update).Build();
+
+			app.Update();
+			Assert.Equal(parent, (ulong)app.GetWorld().GetParent<Owns>(child));
+			app.Update();
+			Assert.Equal(0ul, (ulong)app.GetWorld().GetParent<Owns>(child));
 		}
 	}
 }

@@ -660,6 +660,22 @@ public class Commands : ISystemParam
 		_localCommands.Add(new RemoveChildCommand(new DeferredEntityRef(childId)));
 	}
 
+	/// <summary>
+	/// Attach a child under a parent in the <typeparamref name="TKind"/> relationship.
+	/// </summary>
+	public void AddChild<TKind>(ulong parentId, ulong childId) where TKind : struct
+	{
+		_localCommands.Add(RentBox(new AddTypedChildCommand<TKind>(parentId, childId)));
+	}
+
+	/// <summary>
+	/// Detach a child from its parent in the <typeparamref name="TKind"/> relationship.
+	/// </summary>
+	public void RemoveChild<TKind>(ulong childId) where TKind : struct
+	{
+		_localCommands.Add(RentBox(new RemoveTypedChildCommand<TKind>(childId)));
+	}
+
 	internal ulong ResolveEntityId(in DeferredEntityRef entityRef)
 	{
 		return entityRef.EntityId;
@@ -1071,6 +1087,16 @@ internal readonly struct RemoveChildCommand : IDeferredCommand
 			world.RemoveChild(childId);
 		}
 	}
+}
+
+internal readonly struct AddTypedChildCommand<TKind>(ulong parent, ulong child) : IDeferredCommand where TKind : struct
+{
+	public void Execute(TinyEcs.World world, Commands commands) => world.AddChild<TKind>(parent, child);
+}
+
+internal readonly struct RemoveTypedChildCommand<TKind>(ulong child) : IDeferredCommand where TKind : struct
+{
+	public void Execute(TinyEcs.World world, Commands commands) => world.RemoveChild<TKind>(child);
 }
 
 /// <summary>
