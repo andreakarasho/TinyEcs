@@ -37,6 +37,54 @@ public class QueryProbeCacheTest
         Assert.True(query.TryGet(b.ID, out _));
     }
 
+    [Fact]
+    public void Contains_FollowsArchetypeMovesAndDeadEntities()
+    {
+        var app = new App();
+        var world = app.GetWorld();
+        var a = world.Entity().Set(new Position { X = 1 });
+        var b = world.Entity().Set(new Velocity { V = 2 });
+
+        var query = new Query<Data<Position>>();
+        query.Initialize(app);
+        query.Fetch(app);
+
+        Assert.True(query.Contains(a.ID));
+        Assert.False(query.Contains(b.ID));
+        Assert.False(query.Contains(0));
+
+        b.Set(new Position { X = 3 });
+        a.Unset<Position>();
+        Assert.True(query.Contains(b.ID));
+        Assert.False(query.Contains(a.ID));
+
+        b.Delete();
+        Assert.False(query.Contains(b.ID));
+
+        // A row filter still has its say.
+        var changed = new Query<Data<Velocity>, Filter<Without<Position>, Changed<Velocity>>>();
+        changed.Initialize(app);
+        changed.Fetch(app);
+        a.Set(new Velocity { V = 4 });
+        Assert.Equal(changed.TryGet(a.ID, out _), changed.Contains(a.ID));
+    }
+
+    // The bit test and the matched set must agree, for a query with a predicate too.
+    [Fact]
+    public void Matches_AgreesWithTheMatchedArchetypes()
+    {
+        using var world = new World();
+        var pos = world.Entity().Set(new Position { X = 1 }).ID;
+        var vel = world.Entity().Set(new Velocity { V = 1 }).ID;
+        var both = world.Entity().Set(new Position { X = 1 }).Set(new Velocity { V = 1 }).ID;
+
+        var without = world.QueryBuilder().With<Position>().Without<Velocity>().Build();
+        Assert.Equal((true, false, false), (without.Matches(pos), without.Matches(vel), without.Matches(both)));
+
+        var never = world.QueryBuilder().With<Position>().Where(_ => false, world.QueryBuilder()).Build();
+        Assert.Equal((false, false), (never.Matches(pos), never.Matches(both)));
+    }
+
     // Rebuilding every query's list on each move was a 5 ms spike in the client.
     [Fact]
     public void Entities_moving_between_known_archetypes_are_seen_without_a_rebuild()

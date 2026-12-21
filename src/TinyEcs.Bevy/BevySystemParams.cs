@@ -1396,6 +1396,10 @@ public class Query<TQueryData, TQueryFilter> : ISystemParam
 		if (id == 0)
 			return false;
 
+		// No filter to ask about the row: the archetype answers.
+		if (typeof(TQueryFilter) == typeof(Empty))
+			return _lowLevelQuery!.Matches(id);
+
 		var iter = GetIter(id);
 		return iter.MoveNext();
 	}

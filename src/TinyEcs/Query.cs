@@ -235,22 +235,33 @@ public sealed class Query
 		Match();
 
 		ref var record = ref World.TryGetRecord(entity);
-		if (!Unsafe.IsNullRef(ref record))
-		{
-			var arch = record.Archetype;
-			if (!ReferenceEquals(arch, _probeArchetype))
-			{
-				_probeMatched = _archetypesIdSet.Contains(arch.Id);
-				_probeArchetype = arch;
-			}
-			if (_probeMatched)
-			{
-				var archetypes = new ReadOnlySpan<Archetype>(ref record.Archetype);
-				return Iter(archetypes, record.Row, 1);
-			}
-		}
+		return Matches(ref record)
+			? Iter(new ReadOnlySpan<Archetype>(ref record.Archetype), record.Row, 1)
+			: Iter([], 0, 0);
+	}
 
-		return Iter([], 0, 0);
+	/// <summary>Whether the entity is in an archetype this query matches.</summary>
+	public bool Matches(EcsID entity)
+	{
+		Match();
+		return Matches(ref World.TryGetRecord(entity));
+	}
+
+	private bool Matches(ref EcsRecord record)
+	{
+		if (Unsafe.IsNullRef(ref record))
+			return false;
+
+		var arch = record.Archetype;
+		if (!ReferenceEquals(arch, _probeArchetype))
+		{
+			// The bit test costs less than the set's hash.
+			_probeMatched = _fastPath && _predicates.Length == 0
+				? FilterMatch.MatchBits(arch, _withMask!, _withoutMask!) == ArchetypeSearchResult.Found
+				: _archetypesIdSet.Contains(arch.Id);
+			_probeArchetype = arch;
+		}
+		return _probeMatched;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
