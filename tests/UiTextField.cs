@@ -389,6 +389,8 @@ public class UiTextFieldTests
 		}).InStage(BevyStage.Startup).SingleThreaded().Build();
 		app.RunStartup();
 		app.Update();
+		// What a host draws the value in.
+		Assert.Equal(UiColor.Black, app.GetWorld().Entity(glyph).Get<TextColor>().Value);
 
 		app.GetResource<InputFocus>().Entity = glyph;
 		app.Update();

@@ -835,4 +835,23 @@ public class UiMarkupTests
 		p.Doc = no;
 		Assert.Equal((Val.Auto, Val.Px(4)), (p.Node("a").Height, p.Node("b").Width));
 	}
+
+	[Fact]
+	public void An_image_address_is_read_like_a_sheets()
+	{
+		using var dir = new Folder();
+		dir.Write("theme/images/w.png", "");
+		var docs = new MarkupDocuments { Shared = new(dir.At("ui/theme.css"), "") };
+		string File(string src) => docs.ImageFile(new ImageRequest { Src = src, Base = dir.At("ui/pages") });
+
+		Assert.Equal(dir.At("ui/pages/a.png"), File("a.png"));
+		Assert.Equal(dir.At("ui/images/w.png"), File("../images/./w.png"));
+		Assert.Equal(dir.At("ui/images/w.png"), File("theme:/images/w.png"));
+		docs.Theme = new(dir.At("ui"), dir.At("theme"));
+		Assert.Equal(dir.At("theme/images/w.png"), File("../images/w.png"));
+		Assert.Equal(dir.At("theme/images/w.png"), File("theme:/images/w.png"));
+		Assert.Equal(dir.At("ui/pages/a.png"), File("a.png"));
+		// A page can't make its host connect to a share.
+		Assert.Equal("/server/share/a.png", File("//server/share/a.png"));
+	}
 }
