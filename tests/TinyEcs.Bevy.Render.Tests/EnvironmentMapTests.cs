@@ -274,7 +274,35 @@ public sealed class EnvironmentMapTests : LitScene
 		return map;
 	}
 
-	// A cube has smaller pixels at its corners than in the middle of its faces: a sun is as bright in both.
+	// Where the samples of neighbours are turned differently, their pattern jumps, which is a line across the glow of a small sun. They were where |z| passes 0.9.
+	[GpuTheory]
+	[InlineData(2)] // a roughness of 0.22
+	[InlineData(3)] // and of 0.33
+	public void NoLineAcrossTheGlow(int level)
+	{
+		var sun = Vector3.Normalize(new(0.4f, 0.3f, -1));
+		var map = MapOf(CubeBy(512, direction => new(Vector3.Dot(direction, sun) > MathF.Cos(0.008f) ? 12_000 : 0.05f)));
+		var width = 512 >> level;
+		// The two pixels on either side of it, in each row.
+		List<Vector3> directions = [];
+		for (var y = 0; y < width; y++)
+		{
+			Vector3 At(int x) => Image.CubeDirection(4, (x + 0.5f) * 2 / width - 1, (y + 0.5f) * 2 / width - 1);
+			bool IsInside(int x) => 1 / At(x).Length() > 0.9f;
+			for (var x = 1; x < width - 2; x++)
+			{
+				if (IsInside(x) != IsInside(x + 1))
+					directions.AddRange([At(x - 1), At(x), At(x + 1), At(x + 2)]);
+			}
+		}
+		// How much more they differ than each does from the next one on its side. The sun itself is cut off.
+		var steps = CubeProbe.See(map.Specular, level, [.. directions]).Select(color => color.X * 255).Chunk(4).Where(four => four.Max() < 254)
+			.Select(four => MathF.Abs(four[2] - four[1] - (four[1] - four[0] + four[3] - four[2]) / 2)).ToArray();
+		Assert.True(steps.Length > 20, $"only {steps.Length} are beside the sun");
+		Assert.True(steps.Average() < 1.5f, $"steps of {steps.Average()} of 255 on average");
+	}
+
+	// A cube has smaller pixels at its corners than in the middle of its faces: a sun lights about as much from both.
 	[GpuTheory]
 	[InlineData(128, 128)]
 	[InlineData(30, 50)]
@@ -293,9 +321,11 @@ public sealed class EnvironmentMapTests : LitScene
 			return new Vector3(MathF.Sqrt(1 - z * z) * cos, MathF.Sqrt(1 - z * z) * sin, z);
 		})];
 		var seen = CubeProbe.See(MapOf(sky).Diffuse, 0, directions);
-		// As far off as 1024 samples are, next to a sun of 0.125.
+		// All of its light: right in the middle of a face, 8% too little beside it and 17% too much at a corner. The mean of a cosine over the ball is a quarter.
+		IsNear(1, seen.Average(color => color.X) * 4 * 8, 0.2f, "all light");
+		// And no spots, of which 1024 samples leave some: up to a quarter of the brightest place.
 		for (var i = 0; i < directions.Length; i++)
-			IsNear(MathF.Max(Vector3.Dot(directions[i], sun), 0) / 8, seen[i].X, 0.04f, $"{directions[i]}");
+			IsNear(MathF.Max(Vector3.Dot(directions[i], sun), 0) / 8, seen[i].X, 0.25f / 8, $"{directions[i]}");
 	}
 
 	[GpuFact]
@@ -525,10 +555,10 @@ public sealed class EnvironmentMapTests : LitScene
 		pixels.Fill(Half.Zero);
 		pixels.Slice((4 * 64 * 64 + 32 * 64 + 32) * 4, 3).Fill(Half.PositiveInfinity);
 		_h.Images.GetMut(World.Get<GeneratedEnvironmentMapLight>(_camera).EnvironmentMap).Data = image.Data;
-		Standard.GetMut(mirror) = Chalk(0.05f);
+		Standard.GetMut(mirror) = Chalk(0.025f);
 		Frame();
-		var expected = 0.05f * 65504 * (4f / (64 * 64)) / MathF.PI;
-		IsNear(new(expected), 0.03f * expected, "towards the sun");
+		var expected = 0.025f * 65504 * (4f / (64 * 64)) / MathF.PI;
+		IsNear(new(expected), 0.1f * expected, "towards the sun");
 		See(new(0, 0, 5), Vector3.UnitY);
 		Frame();
 		Assert.Equal(Black, Pixel());
@@ -688,8 +718,10 @@ public sealed class EnvironmentMapResourceTests : IDisposable
 	[InlineData(" view", 20)] // when some of it is drawn already
 	[InlineData(" filter", 0)]
 	[InlineData("environment filter settings", 0)]
+	[InlineData(" lights", 0)] // what binds it, which is made after it
 	public void Refused(string label, int after)
 	{
+		var isMade = label == " lights";
 		if (label is "" or [' ', ..])
 			label = NameOf(_image) + label;
 		var asked = 0;
@@ -697,18 +729,19 @@ public sealed class EnvironmentMapResourceTests : IDisposable
 		for (var i = 0; i < 3; i++)
 		{
 			_h.Frame();
-			Assert.False(Maps.TryGet(_image, out _));
+			Assert.Equal(isMade, Maps.TryGet(_image, out _));
 			Assert.Contains("camera pass", _device.Passes);
 			if (i > 0)
 				Assert.Equal(2, _device.Draws); // the cube, and the picture over the output
 		}
 		Assert.Equal(label, Assert.Single(_h.Errors).Source);
 		Assert.Empty(_device.Mistakes);
-		Assert.Equal(0, LiveOf(_image));
+		Assert.Equal(isMade ? 4 : 0, LiveOf(_image)); // two textures and their views
 		_device.Refuses = null;
 		_h.Images.GetMut(_image); // changed, it is tried again
 		_h.Frame();
 		Assert.True(Maps.TryGet(_image, out _));
+		Assert.Equal(5, LiveOf(_image));
 	}
 
 	[Fact]

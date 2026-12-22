@@ -423,22 +423,23 @@ internal sealed unsafe class LightUniforms : IDisposable
 			return;
 		_bound = current;
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
-			_ofView.Add(view.Is3d ? GroupOf(_environment.MapOf(view.Camera, out _)) : default);
+			_ofView.Add(view.Is3d ? GroupOf(_environment.MapOf(view.Camera, out var light), light.EnvironmentMap) : default);
 	}
 
-	// One that the GPU refused is kept as none, so it is reported once.
-	private BindGroupId GroupOf(in EnvironmentMap map)
+	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.
+	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source)
 	{
+		var isBlack = map.Version == _environment.Black.Version;
 		foreach (var (version, there) in _groups)
 		{
 			if (version == map.Version)
-				return there;
+				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default) : there;
 		}
 		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
 			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(3, _maps.Cubes?.All ?? default)];
-		var group = _device.CreateBindGroup("lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
+		var group = _device.CreateBindGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
 		_groups.Add((map.Version, group));
-		return group;
+		return GroupOf(map, source);
 	}
 
 	/// <summary>Sets <c>@group(3)</c> to the lights of a view. False when the GPU refused them, which was reported: nothing lit can be drawn.</summary>

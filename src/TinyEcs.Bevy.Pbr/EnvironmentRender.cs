@@ -56,7 +56,9 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 				return vec4f(light_from(N, log2(width / side.width)), 1);
 			}
 
-			let across = normalize(cross(select(vec3f(0, 0, 1), vec3f(1, 0, 0), abs(N.z) > 0.9), N));
+			// Turned little from pixel to pixel everywhere but around straight down: where it jumps, the pattern of the samples does, and a line crosses the glow of a small sun.
+			let pole = 1 / max(1 + N.y, 1e-6);
+			let across = select(vec3f(1 - N.x * N.x * pole, -N.x, -N.x * N.z * pole), vec3f(1, 0, 0), N.y < -0.99999);
 			let up = cross(N, across);
 			let samples = f32(side.samples);
 			var sum = vec4f(0);
@@ -272,7 +274,8 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	// As large as the image, within bounds: a small one has too few levels to tell the roughness by.
 	private static int WidthOf(in GpuImage source) => Math.Clamp(source.Width, 64, 512);
 
-	private static string NameOf(Handle<Image> source) => $"environment map of {GpuImages.NameOf(source)}";
+	/// <summary>What the GPU objects of its map are called.</summary>
+	public static string NameOf(Handle<Image> source) => $"environment map of {GpuImages.NameOf(source)}";
 
 	private Made Get(Handle<Image> source, in GpuImage image)
 	{
