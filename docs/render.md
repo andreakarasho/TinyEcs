@@ -110,7 +110,8 @@ them, and pass over an entity that was there before.
   compile, never end the game: see [Errors](#errors).
 - `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
   `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it.
-  `RenderPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one.
+  `RenderPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
+  `RenderPlugin` threw, add it again with that set.
 - A server without drawing adds `TransformPlugin` alone, and `CameraPlugin` if it needs
   visibility.
 
@@ -345,7 +346,8 @@ Rows go from the top. A decoded file is `Rgba8UnormSrgb`. `Filter` is `Linear` (
 unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge` or
 `Repeat`. A file that cannot be decoded throws `InvalidDataException`.
 
-- A file is read and decoded in the call: load large ones before the game starts.
+- A file is read and decoded in the call: load large ones before the game starts. Load only files you
+  trust; the decoder is not made for malicious ones.
 - There are no mipmaps: an image shown much smaller than it is shimmers.
 - Filtering mixes colours without regard to alpha, as in Bevy: when the invisible pixels of
   an image are black, its edges are darker once it is scaled.
@@ -597,7 +599,9 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
 - The UI follows the scale of the display by itself. Zoom it with `UiZoom`. At a `UiScale`
   other than 1, dragging windows and the carets of text fields are off.
 - `Target` paints it into an image instead of the window, which then also gives the layout its
-  size.
+  size. It is painted after the last camera that draws to the image, or before all cameras when none does,
+  so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI
+  shows is that of the last frame when its camera draws after the UI is painted.
 - For your own hit tests: the mouse times `UiClayContext.MouseToLayout` is a point of the layout.
 
 To set up `UiPlugin` yourself, add it first: one added later is skipped. Give it the measurer that knows
@@ -639,7 +643,8 @@ colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examp
 
 ### Fonts
 
-- A `Font` is a TTF or OTF file.
+- A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
+  so a malicious one can end the process.
 - A size is the height from the font's ascender to its descender, not the em, so the same
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
@@ -802,6 +807,12 @@ sealed class CountPlugin : IPlugin
   items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. The helpers the built-in
   drawers use (pipelines, buffers, bind groups) are not public yet: with a new `IDrawer` you call
   wgpu yourself.
+- In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
+  `struct View { clip_from_world: mat4x4f }`. Your pipeline needs the same layout there: visible to the
+  vertex and the fragment stage, with a dynamic offset and a `minBindingSize` of 64. The other groups are yours.
+- **Not stable yet.** `IDrawer`, `RenderPhases`, `RenderPass`, `Core2dSets`, `FinishSets`, the frame's
+  encoder (`RenderFrame`, still internal) and every signature with a type of `WebGPU` in it can change
+  with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
 
 **How fast.** `samples/TinyEcsRender --stress 100000` moves that many sprites, without vertical
 sync, and prints the time of the frames and the part the CPU takes. On an RTX 4080 they take
@@ -859,6 +870,9 @@ app.RunSchedule(step);    // twice between two frames
   `Parent` and `Children`, with `TransformSystems.Propagate` and `VisibilitySystems.Propagate`.
 - **Colours.** Sprites and meshes blend in linear space, as in Bevy. The UI blends sRGB
   bytes, as browsers do. The same translucent colour looks different in the two.
+- **Translucent images of a camera.** What was drawn into an image is multiplied by its alpha. Sprites and
+  the UI allow for that; `ColorMaterial` and materials of your own do not, so where such an image is
+  translucent it is too dark. Give the camera an opaque clear colour, or divide by the alpha in your shader.
 - **Culling.** `Bounds2d` of a sprite and a mesh is computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
@@ -866,11 +880,13 @@ app.RunSchedule(step);    // twice between two frames
   in one root. An emoji is two characters in the text editor, so Backspace takes half
   of it. A multi-line `UiTextField` does not scroll to its caret. The caret drifts from the letters
   in a field with a CSS `line-height` or `letter-spacing`. Text is laid out every
-  frame: about 1 ms for 10,000 letters. Image files of a page are not watched, and a missing one
-  is not tried again.
+  frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
+  is not tried again, and those that were loaded stay in memory until the app ends.
 - **Lost GPU.** On Vulkan, opening a second device in a process that lost its first in the
   middle of a frame can crash.
 - **Tests.** Those that need a GPU are skipped where there is none, as in the GitHub workflow. Run
   them on your own machine.
+- **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
+  window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
 - One window. No gamepads, no text in the world (`Text2d`), no HDR, no 3D.
 - Linux and macOS: written for, never run.
