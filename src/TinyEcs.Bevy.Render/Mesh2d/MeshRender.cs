@@ -15,6 +15,20 @@ internal struct GpuMesh
 	public int VertexCount, IndexCount;
 	/// <summary>What the buffers have room for.</summary>
 	public int VertexCapacity, IndexCapacity;
+
+	/// <summary>Draws it once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
+	public readonly void Draw(PassState pass, WGPUBuffer instances, int count, int first)
+	{
+		pass.SetVertexBuffer(0, Vertices);
+		pass.SetVertexBuffer(1, instances);
+		if (IndexCount == 0)
+		{
+			pass.Draw(VertexCount, count, first);
+			return;
+		}
+		pass.SetIndexBuffer(Indices);
+		pass.DrawIndexed(IndexCount, count, first);
+	}
 }
 
 /// <summary>Resource of the render app: every mesh that can be drawn, by the index of its handle.</summary>
@@ -123,6 +137,13 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 [StructLayout(LayoutKind.Sequential)]
 internal struct MeshInstance
 {
+	/// <summary>How a shader reads them.</summary>
+	public static readonly VertexBuffer Buffer = new(48, WGPUVertexStepMode.Instance,
+	[
+		new(WGPUVertexFormat.Float32x3, 0, 3), new(WGPUVertexFormat.Float32x3, 12, 4),
+		new(WGPUVertexFormat.Float32x3, 24, 5), new(WGPUVertexFormat.Float32x3, 36, 6),
+	]);
+
 	public Vector3 XAxis, YAxis, ZAxis, Origin;
 
 	public MeshInstance(in Matrix4x4 world)
@@ -173,61 +194,45 @@ internal sealed class ExtractedMeshes<T> where T : struct, IMaterial2d<T>
 		=> Meshes.Add(new() { Mesh = mesh.Mesh, Material = material.Material, World = global.Value, Bounds = bounds, Layers = layers });
 }
 
-/// <summary>Draws the meshes with a material of one type: those with the same mesh and material in one draw.</summary>
-/// <param name="vertexShader">default for the built-in one.</param>
-internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : struct, IMaterial2d<T>
+/// <summary>How <see cref="GpuMaterials{T, TKind}"/> reads a 2D material.</summary>
+internal readonly struct Kind2d<T> : IMaterialKind<T> where T : struct, IMaterial2d<T>
 {
-	private sealed class Material
+	public static MaterialTraits Traits(in T material)
 	{
-		public uint Generation;
-		public T Value;
-		public bool Changed;
-		public AlphaMode2d Alpha;
-		/// <summary>Only for a mask.</summary>
-		public BoundGroup Threshold = new();
-		public BoundGroup Bindings = new();
-
-		public void Dispose()
-		{
-			Threshold.Dispose();
-			Bindings.Dispose();
-		}
+		var alpha = material.AlphaMode;
+		return new() { Alpha = (AlphaKind)alpha.Kind, Threshold = alpha.Threshold };
 	}
 
+	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
+}
+
+/// <summary>Draws the meshes with a material of one type: those with the same mesh and material in one draw.</summary>
+/// <param name="render">The render app.</param>
+/// <param name="vertexShader">default for the built-in one.</param>
+/// <param name="fragmentShader">Gives each pixel.</param>
+internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct, IMaterial2d<T>
+{
 	private readonly RenderDevice _device;
-	private readonly PipelineCache _pipelines;
-	private readonly BindGroups _bindGroups;
-	private readonly GpuImages _images;
 	private readonly GpuMeshes _meshes;
-	private readonly WGPUBindGroupLayout _viewLayout;
+	private readonly GpuMaterials<T, Kind2d<T>> _materials;
 	private readonly Handle<Shader> _vertexShader, _fragmentShader;
-	private readonly int _drawer, _opaque, _mask;
+	private readonly int _drawer;
 	private readonly GpuBuffer<MeshInstance> _instances = new("meshes", WGPUBufferUsage.Vertex);
-	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
-	// Of all that is no mask, so that a pass sets it once.
-	private readonly BoundGroup _noThreshold = new();
-	private readonly Dictionary<uint, Material> _materials = [];
 	private List<ExtractedMesh<T>> _extracted = [];
-	private int _layout = -1;
 
 	public MaterialDrawer(RenderApp render, Handle<Shader> vertexShader, Handle<Shader> fragmentShader)
 	{
 		_device = render.Device;
-		_pipelines = render.App.GetResource<PipelineCache>();
-		_bindGroups = render.App.GetResource<BindGroups>();
-		_images = render.App.GetResource<GpuImages>();
 		_meshes = render.App.GetResource<GpuMeshes>();
-		_viewLayout = render.App.GetResource<ViewUniforms>().Layout;
+		_materials = new(render.App, MeshVertex.Buffer, MeshInstance.Buffer);
 		_vertexShader = vertexShader == default ? _meshes.VertexShader : vertexShader;
 		_fragmentShader = fragmentShader;
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
-		_opaque = _pipelines.AddDefines(MeshShader.Opaque);
-		_mask = _pipelines.AddDefines(MeshShader.Mask);
 	}
 
 	public void Queue(ExtractedAssets<T> materials, List<ExtractedMesh<T>> meshes, List<ExtractedView> views, RenderPhases phases)
 	{
-		PrepareMaterials(materials);
+		_materials.Prepare(materials);
 
 		_extracted = meshes;
 		_instances.Clear();
@@ -236,8 +241,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		for (var i = 0; i < all.Length; i++)
 		{
 			ref readonly var mesh = ref all[i];
-			if (!_materials.TryGetValue(mesh.Material.Index, out var material) || material.Generation != mesh.Material.Generation
-				|| !IsReady(material) || !_meshes.Contains(mesh.Mesh))
+			if (!_materials.TryGet(mesh.Material, out var material) || !_meshes.Contains(mesh.Mesh))
 				continue;
 
 			PhaseItem item = new() { Z = mesh.World.M43, Group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index, Drawer = _drawer, Instance = i };
@@ -245,13 +249,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 			{
 				if (cameras[view].Is3d || !VisibilitySystems.Sees(cameras[view].WorldArea, cameras[view].Layers, mesh.Layers, mesh.Bounds, mesh.World))
 					continue;
-				var phase = material.Alpha.Kind switch
-				{
-					AlphaMode2d.Mode.Opaque => phases[view].Opaque,
-					AlphaMode2d.Mode.Mask => phases[view].AlphaMask,
-					_ => phases[view].Transparent,
-				};
-				phase.Add(item);
+				material.Traits.PhaseOf(phases[view]).Add(item);
 			}
 		}
 	}
@@ -268,118 +266,19 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
 	{
 		var material = _materials[(uint)(batch[0].Group >> 32)];
-		var mesh = _meshes[(uint)batch[0].Group];
-		var defines = material.Alpha.Kind switch
-		{
-			AlphaMode2d.Mode.Opaque => _opaque,
-			AlphaMode2d.Mode.Mask => _mask,
-			_ => 0,
-		};
-		var blend = material.Alpha.Kind == AlphaMode2d.Mode.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
-		var errors = _device.Errors.Count;
-		if (_instances.Buffer.IsNull || !_pipelines.TryGet(new(_vertexShader, _fragmentShader, defines, _layout, pass.Format, pass.Samples, blend), out var pipeline))
-		{
-			NameErrorsSince(errors, "Its pipeline could not be made: nothing with this material is drawn.");
+		var blend = material.Traits.Alpha == AlphaKind.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
+		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
+			new(_vertexShader, _fragmentShader, _materials.DefinesOf(material), _materials.Layout, pass.Format, pass.Samples, blend), out var pipeline))
 			return;
-		}
 
 		pass.State.SetPipeline(pipeline);
-		pass.State.SetBindGroup(1, ThresholdOf(material).Group);
-		pass.State.SetBindGroup(2, material.Bindings.Group);
-		pass.State.SetVertexBuffer(0, mesh.Vertices);
-		pass.State.SetVertexBuffer(1, _instances.Buffer);
-		if (mesh.IndexCount == 0)
-		{
-			pass.State.Draw(mesh.VertexCount, batch.Length, batch[0].Instance);
-			return;
-		}
-		pass.State.SetIndexBuffer(mesh.Indices);
-		pass.State.DrawIndexed(mesh.IndexCount, batch.Length, batch[0].Instance);
+		_materials.Set(pass.State, material);
+		_meshes[(uint)batch[0].Group].Draw(pass.State, _instances.Buffer, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()
 	{
 		_instances.Dispose();
-		foreach (var material in _materials.Values)
-			material.Dispose();
-		_materials.Clear();
-		_noThreshold.Dispose();
-		_thresholdShape.Dispose();
-		_shape.Dispose();
-	}
-
-	private BoundGroup ThresholdOf(Material material) => material.Alpha.Kind == AlphaMode2d.Mode.Mask ? material.Threshold : _noThreshold;
-
-	private bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
-
-	private void PrepareMaterials(ExtractedAssets<T> extracted)
-	{
-		foreach (var handle in extracted.Removed)
-		{
-			if (_materials.Remove(handle.Index, out var material))
-				material.Dispose();
-		}
-		for (var i = 0; i < extracted.Changed.Count; i++)
-		{
-			var handle = extracted.Changed[i];
-			if (!_materials.TryGetValue(handle.Index, out var material))
-				_materials.Add(handle.Index, material = new());
-			(material.Generation, material.Value, material.Changed) = (handle.Generation, extracted.Values[i], true);
-		}
-
-		// The others too: what is bound for an image keeps its old texture alive, and one that was missing may be there now.
-		foreach (var material in _materials.Values)
-		{
-			if (material.Changed || !material.Bindings.IsCurrent(_images))
-				Bind(material);
-		}
-	}
-
-	// Once a frame at most for each: a second write would change what the first one is used for too.
-	private void Bind(Material material)
-	{
-		material.Changed = false;
-		var errors = _device.Errors.Count;
-		try
-		{
-			material.Alpha = material.Value.AlphaMode;
-			var threshold = ThresholdOf(material);
-			if (threshold != _noThreshold || threshold.Group.IsNull)
-			{
-				var builder = _bindGroups.Begin();
-				builder.Uniform(0, material.Alpha.Threshold);
-				_bindGroups.End(_thresholdShape, threshold);
-			}
-
-			var bindings = _bindGroups.Begin();
-			material.Value.Bind(ref bindings);
-			_bindGroups.End(_shape, material.Bindings);
-		}
-		catch (Exception e)
-		{
-			_device.Errors.Add(typeof(T).Name, e);
-			// A new one, with no images: it is not tried again before the material changes.
-			material.Bindings.Dispose();
-			material.Bindings = new();
-			return;
-		}
-		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
-
-		if (_layout < 0 && IsReady(material))
-			_layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout],
-				new VertexBuffer(sizeof(MeshVertex), WGPUVertexStepMode.Vertex,
-					[new(WGPUVertexFormat.Float32x3, 0, 0), new(WGPUVertexFormat.Float32x2, 12, 1), new(WGPUVertexFormat.Float32x4, 20, 2)]),
-				new VertexBuffer(sizeof(MeshInstance), WGPUVertexStepMode.Instance,
-				[
-					new(WGPUVertexFormat.Float32x3, 0, 3), new(WGPUVertexFormat.Float32x3, 12, 4),
-					new(WGPUVertexFormat.Float32x3, 24, 5), new(WGPUVertexFormat.Float32x3, 36, 6),
-				]));
-	}
-
-	// What the GPU refuses is reported under the label of the object. This adds which material it was for.
-	private void NameErrorsSince(int count, string message)
-	{
-		if (_device.Errors.Count != count)
-			_device.Errors.Add(typeof(T).Name, message);
+		_materials.Dispose();
 	}
 }

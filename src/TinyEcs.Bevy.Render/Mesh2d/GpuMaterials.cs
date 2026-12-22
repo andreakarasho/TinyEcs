@@ -1,0 +1,183 @@
+using WebGPU;
+
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>What a material does with alpha.</summary>
+internal enum AlphaKind : byte { Opaque, Mask, Blend }
+
+/// <summary>What the renderer has to know of a material.</summary>
+internal struct MaterialTraits
+{
+	public AlphaKind Alpha;
+	/// <summary>Of a mask.</summary>
+	public float Threshold;
+
+	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
+	{
+		AlphaKind.Opaque => phases.Opaque,
+		AlphaKind.Mask => phases.AlphaMask,
+		_ => phases.Transparent,
+	};
+}
+
+/// <summary>What 2D and 3D materials do each in their own way.</summary>
+internal interface IMaterialKind<T>
+{
+	static abstract MaterialTraits Traits(in T material);
+	static abstract void Bind(in T material, ref BindGroupBuilder builder);
+}
+
+/// <summary>Holds, binds and reports the materials of one type, for what draws with them.</summary>
+internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct where TKind : IMaterialKind<T>
+{
+	public sealed class Material
+	{
+		internal uint Generation;
+		internal T Value;
+		internal bool Changed;
+		public MaterialTraits Traits;
+		/// <summary>Only for a mask.</summary>
+		internal BoundGroup Threshold = new();
+		internal BoundGroup Bindings = new();
+
+		internal void Dispose()
+		{
+			Threshold.Dispose();
+			Bindings.Dispose();
+		}
+	}
+
+	private readonly RenderDevice _device;
+	private readonly PipelineCache _pipelines;
+	private readonly BindGroups _bindGroups;
+	private readonly GpuImages _images;
+	private readonly WGPUBindGroupLayout _viewLayout;
+	private readonly VertexBuffer[] _buffers;
+	// By AlphaKind.
+	private readonly int[] _defines;
+	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
+	// Of all that is no mask, so that a pass sets it once.
+	private readonly BoundGroup _noThreshold = new();
+	private readonly Dictionary<uint, Material> _materials = [];
+
+	/// <param name="render">The render app.</param>
+	/// <param name="buffers">The vertex buffers it is drawn with.</param>
+	public GpuMaterials(App render, params VertexBuffer[] buffers)
+	{
+		_device = render.GetResource<RenderDevice>();
+		_pipelines = render.GetResource<PipelineCache>();
+		_bindGroups = render.GetResource<BindGroups>();
+		_images = render.GetResource<GpuImages>();
+		_viewLayout = render.GetResource<ViewUniforms>().Layout;
+		_buffers = buffers;
+		_defines = [_pipelines.AddDefines(MeshShader.Opaque), _pipelines.AddDefines(MeshShader.Mask), 0];
+	}
+
+	/// <summary>For <see cref="PipelineKey.VertexLayout"/>; known once a material is ready.</summary>
+	public int Layout { get; private set; } = -1;
+
+	/// <summary>By the index of its handle, for one that was ready this frame.</summary>
+	public Material this[uint index] => _materials[index];
+
+	/// <summary>False when the material was removed, was not added yet or cannot be drawn.</summary>
+	public bool TryGet(Handle<T> handle, out Material material)
+		=> _materials.TryGetValue(handle.Index, out material!) && material.Generation == handle.Generation && IsReady(material);
+
+	/// <summary>For <see cref="PipelineKey.Defines"/>.</summary>
+	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
+
+	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
+	public bool TryGetPipeline(in PipelineKey key, out WGPURenderPipeline pipeline)
+	{
+		var errors = _device.Errors.Count;
+		if (_pipelines.TryGet(key, out pipeline))
+			return true;
+		NameErrorsSince(errors, "Its pipeline could not be made: nothing with this material is drawn.");
+		return false;
+	}
+
+	/// <summary>Sets <c>@group(1)</c> and <c>@group(2)</c>.</summary>
+	public void Set(PassState pass, Material material)
+	{
+		pass.SetBindGroup(1, ThresholdOf(material).Group);
+		pass.SetBindGroup(2, material.Bindings.Group);
+	}
+
+	public void Prepare(ExtractedAssets<T> extracted)
+	{
+		foreach (var handle in extracted.Removed)
+		{
+			if (_materials.Remove(handle.Index, out var material))
+				material.Dispose();
+		}
+		for (var i = 0; i < extracted.Changed.Count; i++)
+		{
+			var handle = extracted.Changed[i];
+			if (!_materials.TryGetValue(handle.Index, out var material))
+				_materials.Add(handle.Index, material = new());
+			(material.Generation, material.Value, material.Changed) = (handle.Generation, extracted.Values[i], true);
+		}
+
+		// The others too: what is bound for an image keeps its old texture alive, and one that was missing may be there now.
+		foreach (var material in _materials.Values)
+		{
+			if (material.Changed || !material.Bindings.IsCurrent(_images))
+				Bind(material);
+		}
+	}
+
+	public void Dispose()
+	{
+		foreach (var material in _materials.Values)
+			material.Dispose();
+		_materials.Clear();
+		_noThreshold.Dispose();
+		_thresholdShape.Dispose();
+		_shape.Dispose();
+	}
+
+	private BoundGroup ThresholdOf(Material material) => material.Traits.Alpha == AlphaKind.Mask ? material.Threshold : _noThreshold;
+
+	private bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
+
+	// Once a frame at most for each: a second write would change what the first one is used for too.
+	private void Bind(Material material)
+	{
+		material.Changed = false;
+		var errors = _device.Errors.Count;
+		try
+		{
+			material.Traits = TKind.Traits(material.Value);
+			var threshold = ThresholdOf(material);
+			if (threshold != _noThreshold || threshold.Group.IsNull)
+			{
+				var builder = _bindGroups.Begin();
+				builder.Uniform(0, material.Traits.Threshold);
+				_bindGroups.End(_thresholdShape, threshold);
+			}
+
+			var bindings = _bindGroups.Begin();
+			TKind.Bind(material.Value, ref bindings);
+			_bindGroups.End(_shape, material.Bindings);
+		}
+		catch (Exception e)
+		{
+			_device.Errors.Add(typeof(T).Name, e);
+			// A new one, with no images: it is not tried again before the material changes.
+			material.Bindings.Dispose();
+			material.Bindings = new();
+			return;
+		}
+		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
+
+		if (Layout < 0 && IsReady(material))
+			Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout], _buffers);
+	}
+
+	// What the GPU refuses is reported under the label of the object. This adds which material it was for.
+	private void NameErrorsSince(int count, string message)
+	{
+		if (_device.Errors.Count != count)
+			_device.Errors.Add(typeof(T).Name, message);
+	}
+}
