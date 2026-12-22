@@ -56,6 +56,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanClampDepth { get; }
 
+	/// <inheritdoc/>
+	public override bool CanReadCubeArrays { get; }
+
 	/// <summary>Whether there is a GPU that <see cref="Create"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 
@@ -111,6 +114,23 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 		Device = device;
 		Queue = wgpuDeviceGetQueue(device);
+		CanReadCubeArrays = Compiles("@group(0) @binding(0) var cubes: texture_depth_cube_array;"u8);
+	}
+
+	// wgpu-native does not tell what a GPU lacks of WebGPU, but it refuses a shader with that.
+	private bool Compiles(ReadOnlySpan<byte> source)
+	{
+		wgpuDevicePushErrorScope(Device, WGPUErrorFilter.Validation);
+		fixed (byte* first = source)
+		{
+			WGPUShaderSourceWGSL wgsl = new() { chain = new() { sType = WGPUSType.ShaderSourceWGSL }, code = new(first, source.Length) };
+			WGPUShaderModuleDescriptor descriptor = new() { nextInChain = &wgsl.chain };
+			wgpuShaderModuleRelease(wgpuDeviceCreateShaderModule(Device, &descriptor));
+		}
+		var isGood = false;
+		wgpuDevicePopErrorScope(Device, new WGPUPopErrorScopeCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnScope, userdata1 = &isGood });
+		wgpuInstanceProcessEvents(Instance);
+		return isGood;
 	}
 
 	/// <inheritdoc/>
@@ -311,11 +331,16 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		WGPUTextureViewDescriptor descriptor = new()
 		{
 			format = Native(view.Format),
-			dimension = view.Kind == ViewKind.Array ? WGPUTextureViewDimension._2DArray : WGPUTextureViewDimension._2D,
+			dimension = view.Kind switch
+			{
+				ViewKind.Array => WGPUTextureViewDimension._2DArray,
+				ViewKind.CubeArray => WGPUTextureViewDimension.CubeArray,
+				_ => WGPUTextureViewDimension._2D,
+			},
 			baseMipLevel = (uint)(view.Level ?? 0),
 			mipLevelCount = view.Level is null ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1,
-			baseArrayLayer = view.Kind == ViewKind.Array ? 0 : (uint)view.Layer,
-			arrayLayerCount = view.Kind == ViewKind.Array ? WGPU_ARRAY_LAYER_COUNT_UNDEFINED : 1,
+			baseArrayLayer = view.Kind == ViewKind.Single ? (uint)view.Layer : 0,
+			arrayLayerCount = view.Kind == ViewKind.Single ? 1 : WGPU_ARRAY_LAYER_COUNT_UNDEFINED,
 			aspect = WGPUTextureAspect.All,
 		};
 		var began = Calls.Begin(label);
@@ -383,6 +408,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 					break;
 				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
 				case BindingKind.DepthTextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2DArray }; break;
+				case BindingKind.DepthCubeArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension.CubeArray }; break;
 				case BindingKind.ComparisonSampler: entry.sampler = new() { type = WGPUSamplerBindingType.Comparison }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
@@ -546,6 +572,10 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		TextureFormat.Depth32Float => WGPUTextureFormat.Depth32Float,
 		_ => WGPUTextureFormat.Undefined,
 	};
+
+	[UnmanagedCallersOnly]
+	private static void OnScope(WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* isGood, void* _)
+		=> *(bool*)isGood = status == WGPUPopErrorScopeStatus.Success && type == WGPUErrorType.NoError;
 
 	[UnmanagedCallersOnly]
 	private static void OnMapped(WGPUMapAsyncStatus status, WGPUStringView message, void* mapped, void* _) => *(bool*)mapped = status == WGPUMapAsyncStatus.Success;

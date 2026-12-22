@@ -52,7 +52,7 @@ sealed class ScenePlugin : IPlugin
 				.Insert(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true })
 				.Insert(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY));
 			commands.Spawn()
-				.Insert(new PointLight { Color = Color.FromHex(0xFFD0A0FF), Intensity = 150_000, Radius = 0.1f })
+				.Insert(new PointLight { Color = Color.FromHex(0xFFD0A0FF), Intensity = 150_000, Radius = 0.1f, ShadowMapsEnabled = true })
 				.Insert(Transform.FromXYZ(-1.5f, 2.5f, 2.5f));
 			commands.Spawn()
 				.Insert(new SpotLight { Color = Color.FromHex(0x80B0FFFF), Intensity = 500_000, InnerAngle = 0.3f, OuterAngle = 0.4f, ShadowMapsEnabled = true })

@@ -18,7 +18,7 @@ public struct PointLight
 	public float Range;
 	/// <summary>Of the ball that shines: a larger one has larger highlights. 0, a point.</summary>
 	public float Radius;
-	/// <summary>Whether what it shines on casts a shadow. Those of point lights are not drawn yet. False.</summary>
+	/// <summary>Whether what it shines on casts a shadow, for the 8 such lights nearest to a camera. It takes six maps, more than any other light. False.</summary>
 	public bool ShadowMapsEnabled;
 	/// <summary>Moves shadows away from the light, against stripes on what is lit. 0.08.</summary>
 	public float ShadowDepthBias;

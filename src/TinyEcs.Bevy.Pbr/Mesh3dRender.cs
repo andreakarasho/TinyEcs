@@ -154,6 +154,12 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 			for (var map = 0; map < shadows.Length && mesh.Casts; map++)
 			{
 				ref readonly var shadow = ref shadows[map];
+				// Beyond the reach of a point light: in none of its maps.
+				if (shadow.IsOfCube && shadow.Layer % ShadowMaps.Sides == 0 && mesh.Culled && !mesh.Box.IsWithin(mesh.World, shadow.Position, shadow.Range))
+				{
+					map += ShadowMaps.Sides - 1;
+					continue;
+				}
 				if (!shadow.Layers.Intersects(mesh.Layers) || mesh.Culled && !shadow.Frustum.Intersects(mesh.Box, mesh.World))
 					continue;
 				item.Group = group | (mirrored != shadow.Mirrored ? Mirrored : 0);

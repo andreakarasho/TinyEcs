@@ -58,6 +58,9 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
 	public virtual bool CanClampDepth => false;
 
+	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows.</summary>
+	public virtual bool CanReadCubeArrays => false;
+
 	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="usage">All that it is for.</param>
@@ -104,9 +107,12 @@ public abstract class RenderDevice : IDisposable
 		ThrowIfDisposed();
 		if (texture.IsNull || IsRefused(label))
 			return default;
-		if (view.Layer >= 0)
+		if (view.Layer < 0)
+			Errors.Add(label, $"it is of the layer {view.Layer}");
+		else if (view.Kind == ViewKind.CubeArray && !CanReadCubeArrays)
+			Errors.Add(label, "it shows cubes, which this GPU cannot read");
+		else
 			return MakeView(label, texture, view);
-		Errors.Add(label, $"it is of the layer {view.Layer}");
 		return default;
 	}
 
@@ -127,11 +133,13 @@ public abstract class RenderDevice : IDisposable
 		ThrowIfDisposed();
 		foreach (ref readonly var binding in bindings)
 		{
-			if (binding.Size < 0)
-			{
-				Errors.Add(label, $"its binding {binding.Slot} has the size {binding.Size}");
-				return default;
-			}
+			var mistake = binding.Size < 0 ? $"has the size {binding.Size}"
+				: binding.Kind == BindingKind.DepthCubeArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
+				: null;
+			if (mistake is null)
+				continue;
+			Errors.Add(label, $"its binding {binding.Slot} {mistake}");
+			return default;
 		}
 		return MakeLayout(label, bindings);
 	}
@@ -417,13 +425,13 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateTexture"/> gives. It has a format.</summary>
 	protected abstract TextureId MakeTexture(string label, in TextureDescriptor texture);
 
-	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none, and the layer never negative.</summary>
+	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none, the layer never negative, and the kind one that the GPU can read.</summary>
 	protected abstract TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view);
 
 	/// <summary>Makes what <see cref="CreateSampler"/> gives.</summary>
 	protected abstract SamplerId MakeSampler(string label, in SamplerDescriptor sampler);
 
-	/// <summary>Makes what <see cref="CreateLayout"/> gives.</summary>
+	/// <summary>Makes what <see cref="CreateLayout"/> gives. It has cubes only when the GPU can read them.</summary>
 	protected abstract BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings);
 
 	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>

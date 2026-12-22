@@ -80,4 +80,57 @@ internal static class ShadowShader
 			return mix(shadow, sample_directional_cascade(light_id, cascade + 1, P, world_normal), (depth - next_near) / (far - next_near));
 		}
 		""";
+
+	/// <summary><c>tinyecs::point_shadows</c>: another part of it, on a GPU that can read cube arrays.</summary>
+	public const string PointShadows = """
+		@group(3) @binding(3) var point_shadow_maps: texture_depth_cube_array;
+
+		// `to` is from the light in the space of the cube.
+		fn sample_shadow_cubemap_hardware(to: vec3f, depth: f32, cube: i32) -> f32 {
+			return textureSampleCompareLevel(point_shadow_maps, shadow_sampler, to, cube, depth);
+		}
+
+		// Two axes across a direction, by Duff and others.
+		fn orthonormalize(z_basis: vec3f) -> mat2x3f {
+			let sign = select(-1.0, 1.0, z_basis.z >= 0);
+			let a = -1 / (sign + z_basis.z);
+			let b = z_basis.x * z_basis.y * a;
+			return mat2x3f(1 + sign * z_basis.x * z_basis.x * a, sign * b, -sign * z_basis.x, b, sign + z_basis.y * z_basis.y * a, -z_basis.y);
+		}
+
+		fn fetch_point_shadow(light_id: u32, P: vec3f, world_normal: vec3f) -> f32 {
+			let light = &lights.points[light_id];
+			let cube = (*light).shadow_layer;
+			// Each side of the cube looks along an axis: how far away it is along the longest one is its depth there.
+			let to_light = (*light).position - P;
+			let along = abs(to_light);
+			let distance = max(along.x, max(along.y, along.z));
+			// As for a spot light.
+			let offset = P + (*light).shadow_depth_bias * normalize_or_zero(to_light) + (*light).shadow_normal_bias * distance * world_normal - (*light).position;
+			let far = abs(offset);
+			let depth = lights.point_near_z[cube / 4][cube % 4] / max(far.x, max(far.y, far.z));
+			// Cubes are left-handed: their z goes the other way.
+			let to = offset * vec3f(1, 1, -1);
+			if (lights.shadow_filter == 1) {
+				return sample_shadow_cubemap_hardware(to, depth, cube);
+			}
+			// Around it, where Direct3D has the eight samples of a pixel, each with the weight that a bell has there. On a cube fewer will not do.
+			let axes = orthonormalize(normalize_or_zero(to));
+			let places = array(vec2f(0.125, -0.375), vec2f(-0.125, 0.375), vec2f(0.625, 0.125), vec2f(-0.375, -0.625),
+				vec2f(-0.625, 0.625), vec2f(-0.875, -0.125), vec2f(0.375, 0.875), vec2f(0.875, -0.875));
+			let weights = array(0.157112, 0.157112, 0.138651, 0.130251, 0.114946, 0.114946, 0.107982, 0.079001);
+			var light_there = 0.0;
+			for (var i = 0; i < 8; i++) {
+				light_there += weights[i] * sample_shadow_cubemap_hardware(to + axes * places[i] * 0.003 * distance, depth, cube);
+			}
+			return light_there;
+		}
+		""";
+
+	/// <summary>The same for any other GPU.</summary>
+	public const string NoPointShadows = """
+		fn fetch_point_shadow(light_id: u32, P: vec3f, world_normal: vec3f) -> f32 {
+			return 1;
+		}
+		""";
 }

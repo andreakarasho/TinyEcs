@@ -59,6 +59,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
 
+	/// <summary>What it says of <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
+	public bool HasCubeArrays = true;
+
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
 
@@ -80,6 +83,8 @@ public sealed class BlankDevice : RenderDevice
 	}
 
 	public override bool CanClampDepth => HasDepthClamp;
+
+	public override bool CanReadCubeArrays => HasCubeArrays;
 
 	protected override void Close()
 	{
@@ -130,7 +135,15 @@ public sealed class BlankDevice : RenderDevice
 			return default;
 		if (view.Kind == ViewKind.Single && view.Layer >= of.Layers)
 			Mistakes.Add($"{label}: a view of layer {view.Layer} of a texture that has {of.Layers}");
-		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = view.Kind == ViewKind.Array ? BindingKind.DepthTextureArray : BindingKind.Texture }));
+		if (view.Kind == ViewKind.CubeArray && of.Layers % 6 != 0)
+			Mistakes.Add($"{label}: a view of cubes of a texture that has {of.Layers} layers, not six for each");
+		var kind = view.Kind switch
+		{
+			ViewKind.Array => BindingKind.DepthTextureArray,
+			ViewKind.CubeArray => BindingKind.DepthCubeArray,
+			_ => BindingKind.Texture,
+		};
+		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = kind }));
 	}
 
 	protected override SamplerId MakeSampler(string label, in SamplerDescriptor sampler)
@@ -328,7 +341,7 @@ public sealed class BlankDevice : RenderDevice
 			foreach (var target in _given)
 			{
 				device.Use(target);
-				if (target.Kind == BindingKind.DepthTextureArray)
+				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.DepthCubeArray)
 					Mistake("it draws into all layers of a texture at once");
 			}
 		}

@@ -72,9 +72,19 @@ public sealed class DirectionalLightShadowMap
 {
 	/// <summary>
 	/// Width and height of each map in pixels: 2048. A larger one has sharper shadows, and takes four bytes per pixel: a directional light has up
-	/// to four maps, a spot light one. One that the GPU cannot have is reported, and there are no shadows.
+	/// to four maps, a spot light one. One that the GPU cannot have is reported, and these lights cast no shadows.
 	/// </summary>
 	public int Size = 2048;
+}
+
+/// <summary>Resource: how fine the shadow maps of point lights are.</summary>
+public sealed class PointLightShadowMap
+{
+	/// <summary>
+	/// Width and height of each map in pixels: 1024. A point light has six, one for each direction, which take 24 MB together. One that the GPU cannot have is
+	/// reported, and point lights cast no shadows.
+	/// </summary>
+	public int Size = 1024;
 }
 
 /// <summary>Component: a <see cref="Mesh3d"/> with it casts no shadow.</summary>

@@ -468,6 +468,36 @@ public class DocExamples
 		Assert.True(changes > 8, string.Join(' ', row));
 	}
 
+	[GpuFact]
+	public void ShadowsOfALamp()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		app.GetResource<PointLightShadowMap>().Size = 2048;         // sharper than with 1024
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new PointLight { Range = 8, ShadowMapsEnabled = true })
+				.Insert(Transform.FromXYZ(0, 3, 0));
+
+			commands.Spawn().Insert(new Camera3d()).Insert(new Camera { Target = new() { Image = h.Target } })
+				.Insert(Transform.FromXYZ(0, 10, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			var material = materials.Value.Add(new());
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = material });
+			// To the left and right of it, 1 m high: their shadows are half as far away again.
+			var cube = meshes.Value.Add(Mesh.Cuboid(0.4f, 0.4f, 0.4f));
+			foreach (var x in new[] { -2f, 2 })
+				commands.Spawn().Insert(new Mesh3d { Mesh = cube }).Insert(new MeshMaterial3d<StandardMaterial> { Material = material }).Insert(Transform.FromXYZ(x, 1, 0));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		// 7.7 pixels for a metre.
+		Assert.All([9, 54], x => Assert.True(h.Pixel(x, 32).R + 60 < h.Pixel(x, 55).R, $"{h.Pixel(x, 32)} at {x}, {h.Pixel(x, 55)} beside it"));
+	}
+
 	[Fact]
 	public void Models()
 	{
