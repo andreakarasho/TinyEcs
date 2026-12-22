@@ -74,4 +74,16 @@ internal struct Frustum
 		}
 		return true;
 	}
+
+	/// <summary>The same for a ball in the world.</summary>
+	public readonly bool Intersects(Vector3 center, float radius)
+	{
+		radius = MathF.Min(radius, 1e30f);
+		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
+		{
+			if (!(Vector4.Dot(plane, new(center, 1)) >= -radius * plane.AsVector3().Length()))
+				return false;
+		}
+		return true;
+	}
 }

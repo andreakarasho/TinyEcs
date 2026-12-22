@@ -29,9 +29,10 @@ internal static class Mesh3dShader
 		struct VertexOutput {
 			@builtin(position) position: vec4f,
 			@location(0) world_position: vec4f,
-			@location(1) world_normal: vec3f,
+			// At a point inside the triangle: an edge pixel's middle may lie past the tip of a cone, where the normal turns around.
+			@location(1) @interpolate(perspective, centroid) world_normal: vec3f,
 			@location(2) uv: vec2f,
-			@location(3) world_tangent: vec4f,
+			@location(3) @interpolate(perspective, centroid) world_tangent: vec4f,
 			@location(4) color: vec4f,
 		}
 
@@ -52,8 +53,8 @@ internal static class Mesh3dShader
 
 		@group(1) @binding(0) var<uniform> alpha_threshold: f32;
 
-		// Of a linear colour, the result multiplied by its alpha.
-		fn apply_alpha_mode(color: vec4f) -> vec4f {
+		// The alpha that shows: 1, but for what is blended. Leaves out the holes of a mask.
+		fn alpha_discard(color: vec4f) -> vec4f {
 		#ifdef OPAQUE
 			return vec4f(color.rgb, 1);
 		#else
@@ -63,15 +64,21 @@ internal static class Mesh3dShader
 			}
 			return vec4f(color.rgb, 1);
 		#else
-		#ifdef PREMULTIPLIED
 			return color;
+		#endif
+		#endif
+		}
+
+		// Of a linear colour, the result multiplied by its alpha.
+		fn apply_alpha_mode(color: vec4f) -> vec4f {
+			let shown = alpha_discard(color);
+		#ifdef PREMULTIPLIED
+			return shown;
 		#else
 		#ifdef ADD
-			return vec4f(color.rgb * color.a, 0);
+			return vec4f(shown.rgb * shown.a, 0);
 		#else
-			return vec4f(color.rgb * color.a, color.a);
-		#endif
-		#endif
+			return vec4f(shown.rgb * shown.a, shown.a);
 		#endif
 		#endif
 		}
@@ -82,23 +89,6 @@ internal static class Mesh3dShader
 		#import tinyecs::mesh3d
 		@vertex fn vertex(in: VertexInput) -> VertexOutput {
 			return mesh3d_vertex(in);
-		}
-		""";
-
-	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
-	public const string Standard = """
-		#import tinyecs::mesh3d
-		struct StandardMaterial {
-			base_color: vec4f,
-			uv_transform: mat3x2f,
-		}
-		@group(2) @binding(0) var<uniform> material: StandardMaterial;
-		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
-		@group(2) @binding(2) var base_color_sampler: sampler;
-
-		@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
-			let uv = material.uv_transform * vec3f(in.uv, 1);
-			return apply_alpha_mode(material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv));
 		}
 		""";
 }

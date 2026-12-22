@@ -1,0 +1,315 @@
+namespace TinyEcs.Bevy.Pbr;
+
+internal static class PbrShader
+{
+	/// <summary><c>tinyecs::pbr</c>: what a shader imports to be lit.</summary>
+	public const string Import = """
+		#import tinyecs::mesh3d
+		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
+		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and its tone curves. Written anew, for few lights without cells.
+		// What differs: nothing is divided by zero where Bevy may.
+		struct DirectionalLight {
+			direction_to_light: vec3f,
+			color: vec3f,
+		}
+
+		// A spot light too. A point light has a cone of all directions: scale 0, offset 1.
+		struct PointLight {
+			position: vec3f,
+			radius: f32,
+			color: vec3f,
+			inverse_square_range: f32,
+			direction: vec3f,
+			cone_scale: f32,
+			cone_offset: f32,
+		}
+
+		struct Lights {
+			ambient_color: vec3f,
+			directional_count: u32,
+			point_count: u32,
+			directional: array<DirectionalLight, 4>,
+			points: array<PointLight, 64>,
+		}
+		@group(3) @binding(0) var<uniform> lights: Lights;
+
+		struct StandardMaterial {
+			base_color: vec4f,
+			// Its alpha says how far the exposure applies to it.
+			emissive: vec4f,
+			perceptual_roughness: f32,
+			metallic: f32,
+			reflectance: vec3f,
+		}
+
+		struct PbrInput {
+			material: StandardMaterial,
+			diffuse_occlusion: vec3f,
+			world_position: vec4f,
+			// Of the mesh.
+			world_normal: vec3f,
+			// What is lit, as a normal map may tilt it.
+			N: vec3f,
+			// Towards the camera.
+			V: vec3f,
+		}
+
+		fn pbr_input_new() -> PbrInput {
+			let material = StandardMaterial(vec4f(1), vec4f(0, 0, 0, 1), 0.5, 0, vec3f(0.5));
+			return PbrInput(material, vec3f(1), vec4f(0, 0, 0, 1), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0));
+		}
+
+		fn calculate_view(world_position: vec4f) -> vec3f {
+			let m = view.clip_from_world;
+			if (all(vec3f(m[0].w, m[1].w, m[2].w) == vec3f(0))) {
+				// Orthographic: the same everywhere, to where depth grows.
+				return normalize(vec3f(m[0].z, m[1].z, m[2].z));
+			}
+			return normalize(view.world_position - world_position.xyz);
+		}
+
+		struct LightingInput {
+			N: vec3f,
+			V: vec3f,
+			P: vec3f,
+			// Where V is reflected to.
+			R: vec3f,
+			NdotV: f32,
+			roughness: f32,
+			diffuse_color: vec3f,
+			F0: vec3f,
+			F_ab: vec2f,
+		}
+
+		struct DerivedLightingInput {
+			NdotL: f32,
+			NdotH: f32,
+			LdotH: f32,
+		}
+
+		fn derive_lighting_input(N: vec3f, V: vec3f, L: vec3f) -> DerivedLightingInput {
+			// Zero for a light right behind the surface.
+			let H = normalize_or_zero(L + V);
+			return DerivedLightingInput(saturate(dot(N, L)), saturate(dot(N, H)), saturate(dot(L, H)));
+		}
+
+		fn getDistanceAttenuation(distance_square: f32, inverse_range_squared: f32) -> f32 {
+			let factor = distance_square * inverse_range_squared;
+			let smooth_factor = saturate(1 - factor * factor);
+			return smooth_factor * smooth_factor / max(distance_square, 0.0001);
+		}
+
+		fn D_GGX(roughness: f32, NdotH: f32) -> f32 {
+			let a = NdotH * roughness;
+			let k = roughness / (1 - NdotH * NdotH + a * a);
+			return k * k * 0.31830989;
+		}
+
+		fn V_SmithGGXCorrelated(roughness: f32, NdotV: f32, NdotL: f32) -> f32 {
+			let a2 = roughness * roughness;
+			let lambda_v = NdotL * sqrt((NdotV - a2 * NdotV) * NdotV + a2);
+			let lambda_l = NdotV * sqrt((NdotL - a2 * NdotL) * NdotL + a2);
+			return 0.5 / (lambda_v + lambda_l);
+		}
+
+		fn F_Schlick(f0: f32, f90: f32, VdotH: f32) -> f32 {
+			return f0 + (f90 - f0) * pow(1 - VdotH, 5.0);
+		}
+
+		// No real material reflects less than 0.02: what does fades out, also at its edges.
+		fn F90(F0: vec3f) -> f32 {
+			return saturate(dot(F0, vec3f(50 * 0.33)));
+		}
+
+		fn fresnel(F0: vec3f, LdotH: f32) -> vec3f {
+			return F0 + (F90(F0) - F0) * pow(1 - LdotH, 5.0);
+		}
+
+		fn Fd_Burley(input: LightingInput, derived: DerivedLightingInput) -> f32 {
+			let f90 = 0.5 + 2 * input.roughness * derived.LdotH * derived.LdotH;
+			return F_Schlick(1, f90, derived.NdotL) * F_Schlick(1, f90, input.NdotV) * 0.31830989;
+		}
+
+		// How much a surface reflects of light from everywhere: a factor for F0, and what is added.
+		fn F_AB(perceptual_roughness: f32, NdotV: f32) -> vec2f {
+			let r = perceptual_roughness * vec4f(-1, -0.0275, -0.572, 0.022) + vec4f(1, 0.0425, 1.04, -0.04);
+			let a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+			return max(vec2f(-1.04, 1.04) * a004 + r.zw, vec2f(0.00005));
+		}
+
+		fn EnvBRDFApprox(F0: vec3f, F_ab: vec2f) -> vec3f {
+			return F0 * F_ab.x + F_ab.y;
+		}
+
+		fn perceptualRoughnessToRoughness(perceptual_roughness: f32) -> f32 {
+			let clamped = clamp(perceptual_roughness, 0.089, 1.0);
+			return clamped * clamped;
+		}
+
+		fn specular(input: LightingInput, derived: DerivedLightingInput, roughness: f32, intensity: f32) -> vec3f {
+			let D = D_GGX(roughness, derived.NdotH);
+			let V = V_SmithGGXCorrelated(roughness, input.NdotV, derived.NdotL);
+			// The last factor is for light that is reflected more than once in the rough of the surface.
+			return intensity * D * V * fresnel(input.F0, derived.LdotH) * (1 + input.F0 * (1 / (input.F_ab.x + input.F_ab.y) - 1));
+		}
+
+		fn point_light(light: PointLight, input: LightingInput) -> vec3f {
+			let light_to_frag = light.position - input.P;
+			let distance_square = dot(light_to_frag, light_to_frag);
+			let distance = max(sqrt(distance_square), 0.0001);
+			let L = light_to_frag / distance;
+
+			// The highlight is that of the point of the ball that is nearest to the reflected ray.
+			let center_to_ray = max(dot(light_to_frag, input.R), 0.0001) * input.R - light_to_frag;
+			let closest = light_to_frag + center_to_ray * saturate(light.radius / max(length(center_to_ray), 0.000001));
+			let derived_specular = derive_lighting_input(input.N, input.V, normalize_or_zero(closest));
+			let a = input.roughness;
+			let a_prime = saturate(a + light.radius / (2 * distance));
+			let remap = (1 - a) * (1 - a);
+			var specular_light = specular(input, derived_specular, mix(a, a_prime, 1 - remap * remap), (a / a_prime) * (a / a_prime));
+			if (light.radius > 0) {
+				let solid_angle = light.radius * light.radius / (distance * distance);
+				specular_light *= saturate(derived_specular.NdotL / max(derived_specular.NdotL + solid_angle, 0.0001));
+			}
+
+			let derived = derive_lighting_input(input.N, input.V, L);
+			let diffuse = input.diffuse_color * Fd_Burley(input, derived);
+			let cone = saturate(dot(light.direction, -L) * light.cone_scale + light.cone_offset);
+			return (diffuse * derived.NdotL + specular_light * derived_specular.NdotL) * light.color
+				* getDistanceAttenuation(distance_square, light.inverse_square_range) * cone * cone;
+		}
+
+		fn directional_light(light: DirectionalLight, input: LightingInput) -> vec3f {
+			let derived = derive_lighting_input(input.N, input.V, light.direction_to_light);
+			let diffuse = input.diffuse_color * Fd_Burley(input, derived);
+			return (diffuse + specular(input, derived, input.roughness, 1)) * derived.NdotL * light.color;
+		}
+
+		fn ambient_light(input: LightingInput, occlusion: vec3f) -> vec3f {
+			let diffuse = EnvBRDFApprox(input.diffuse_color, F_AB(1, input.NdotV));
+			return (diffuse + EnvBRDFApprox(input.F0, input.F_ab) * F90(input.F0)) * lights.ambient_color * occlusion;
+		}
+
+		fn apply_pbr_lighting(in: PbrInput) -> vec4f {
+			let base_color = in.material.base_color;
+			let metallic = in.material.metallic;
+			let NdotV = clamp(dot(in.N, in.V), 0.0001, 1.0);
+			var input: LightingInput;
+			input.N = in.N;
+			input.V = in.V;
+			input.P = in.world_position.xyz;
+			input.R = reflect(-in.V, in.N);
+			input.NdotV = NdotV;
+			input.roughness = perceptualRoughnessToRoughness(in.material.perceptual_roughness);
+			input.diffuse_color = base_color.rgb * (1 - metallic);
+			input.F0 = mix(0.16 * in.material.reflectance * in.material.reflectance, base_color.rgb, metallic);
+			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
+
+			var light = ambient_light(input, in.diffuse_occlusion);
+			for (var i = 0u; i < lights.point_count; i++) {
+				light += point_light(lights.points[i], input);
+			}
+			for (var i = 0u; i < lights.directional_count; i++) {
+				light += directional_light(lights.directional[i], input);
+			}
+			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a);
+			return vec4f(view.exposure * light + emissive, base_color.a);
+		}
+
+		fn tone_mapping(in: vec4f) -> vec4f {
+			var color = max(in.rgb, vec3f(0));
+			switch (view.tonemapping) {
+				case 1u: {
+					color /= 1 + color;
+				}
+				case 2u: {
+					color /= 1 + dot(color, vec3f(0.2126, 0.7152, 0.0722));
+				}
+				case 3u: {
+					let rgb_to_rrt = mat3x3f(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777);
+					let odt_to_rgb = mat3x3f(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602);
+					color = color * rgb_to_rrt;
+					color = (color * (color + 0.0245786) - 0.000090537) / (color * (0.983729 * color + 0.4329510) + 0.238081);
+					color = saturate(color * odt_to_rgb);
+				}
+				default: {}
+			}
+			return vec4f(color, in.a);
+		}
+
+		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
+			return apply_alpha_mode(tone_mapping(color));
+		}
+		""";
+
+	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
+	public const string Standard = """
+		#import tinyecs::pbr
+		struct StandardMaterialUniform {
+			base_color: vec4f,
+			emissive: vec4f,
+			reflectance: vec3f,
+			perceptual_roughness: f32,
+			uv_transform: mat3x2f,
+			metallic: f32,
+			flags: u32,
+		}
+		const UNLIT = 1u;
+		const DOUBLE_SIDED = 2u;
+		const NORMAL_MAP = 4u;
+		const FLIP_NORMAL_MAP_Y = 8u;
+
+		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
+		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
+		@group(2) @binding(2) var base_color_sampler: sampler;
+		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
+		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
+		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
+		@group(2) @binding(6) var emissive_sampler: sampler;
+		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
+		@group(2) @binding(8) var occlusion_sampler: sampler;
+		@group(2) @binding(9) var normal_map_texture: texture_2d<f32>;
+		@group(2) @binding(10) var normal_map_sampler: sampler;
+
+		fn is_set(flag: u32) -> bool {
+			return (material.flags & flag) != 0;
+		}
+
+		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+			let uv = material.uv_transform * vec3f(in.uv, 1);
+			let base_color = material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv);
+			var pbr_input = pbr_input_new();
+			if (is_set(UNLIT)) {
+				return main_pass_post_lighting_processing(pbr_input, base_color);
+			}
+
+			let metallic_roughness = textureSample(metallic_roughness_texture, metallic_roughness_sampler, uv);
+			pbr_input.material.perceptual_roughness = material.perceptual_roughness * metallic_roughness.g;
+			pbr_input.material.metallic = material.metallic * metallic_roughness.b;
+			pbr_input.material.reflectance = material.reflectance;
+			pbr_input.material.emissive = material.emissive * vec4f(textureSample(emissive_texture, emissive_sampler, uv).rgb, 1);
+			pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
+			pbr_input.world_position = in.world_position;
+			pbr_input.V = calculate_view(in.world_position);
+
+			// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.
+			var normal = in.world_normal;
+			if (is_set(NORMAL_MAP)) {
+				var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
+				if (is_set(FLIP_NORMAL_MAP_Y)) {
+					tilt.y = -tilt.y;
+				}
+				// The tangents of a mesh without any are zero.
+				if (any(in.world_tangent.xyz != vec3f(0))) {
+					normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
+				}
+			}
+			let side = select(1.0, -1.0, is_set(DOUBLE_SIDED) && !is_front);
+			pbr_input.world_normal = in.world_normal * side;
+			// At the tip of a cone there is none: as if it faced the camera.
+			pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
+			pbr_input.material.base_color = alpha_discard(base_color);
+			return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+		}
+		""";
+}
