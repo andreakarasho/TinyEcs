@@ -211,24 +211,88 @@ public sealed class MipmapTests : IDisposable
 		AllAre(188, 3);
 	}
 
+	// Of a size between two levels: neither the black or white of the first, nor the grey 188 of the second.
 	[GpuFact]
-	public void LevelTheGpuRefusesIsMadeLater()
+	public void LevelsAreMixed()
 	{
-		var image = Add(256, 256, Checker);
-		Show16(image);
-		RenderHarness.Device.Refuses = label => label == "mipmap";
+		_h.Spawn(new Quad { Image = Add(32, 32, Checker, filter: ImageFilter.Nearest), Size = new(32 / MathF.Sqrt(2)), Phase = QuadPhase.Opaque });
+		Frame();
+		var (dark, light) = (0, 0);
+		for (var y = 24; y < 40; y++)
+		for (var x = 24; x < 40; x++)
+		{
+			var red = _h.Pixel(x, y).R;
+			Assert.True(red is > 80 and < 170 or > 205 and < 245, $"{x}, {y}: {red}");
+			_ = red < 188 ? dark++ : light++;
+		}
+		Assert.True(dark > 50 && light > 50);
+	}
+
+	// Asks for a bind group for each level.
+	private int CountTries(Func<int, bool> refuses, int frames)
+	{
+		var tries = 0;
+		RenderHarness.Device.Refuses = label => label == "mipmap" && refuses(++tries);
 		try
 		{
-			_h.Frame();
-			_h.Frame();
+			for (var i = 0; i < frames; i++)
+				_h.Frame();
 		}
 		finally
 		{
 			RenderHarness.Device.Refuses = null;
 		}
-		Assert.Equal("mipmap", Assert.Single(_h.Errors).Source);
+		return tries;
+	}
+
+	private void OnlyIsReported(params string[] sources) => Assert.Equal(sources, _h.Errors.Select(e => e.Source));
+
+	[GpuFact]
+	public void LevelTheGpuRefusesIsMadeLater()
+	{
+		var refused = Add(256, 256, Checker);
+		Add(256, 256, Checker);
+		Show16(refused);
+		// The first level of the first image, then all 8 of the other; in the next frame only those of the first.
+		Assert.Equal(1 + 8, CountTries(n => n == 1, frames: 1));
+		OnlyIsReported("mipmap", GpuImages.NameOf(refused));
+		Assert.Equal(8, CountTries(_ => false, frames: 5));
+		AllAre(188, 3);
+		Assert.Equal(2, _h.Errors.Count);
+	}
+
+	[GpuFact]
+	public void ImageWhoseLevelsAreAlwaysRefusedIsDrawnWithoutThem()
+	{
+		var image = Add(256, 256, (x, y) => Checker(x + 1, y)); // white where it is sampled
+		Show16(image, 0.5f / 16);
+		Assert.Equal(3, CountTries(_ => true, frames: 20));
+		OnlyIsReported("mipmap", GpuImages.NameOf(image));
+		AllAre(255, 40);
+
+		// A change tries again.
+		_h.Images.GetMut(image);
 		_h.Frame();
 		AllAre(188, 3);
+	}
+
+	// The pipeline cache reports a shader that failed only once, and one that is not there never.
+	[GpuFact]
+	public void MissingMipmapShaderIsNotTriedForever()
+	{
+		var app = _h.Render.App;
+		var real = app.GetResource<Mipmaps>();
+		using var broken = new Mipmaps(RenderHarness.Device, app.GetResource<PipelineCache>(), default);
+		app.AddResource(broken);
+		var image = Add(256, 256, (x, y) => Checker(x + 1, y)); // white where it is sampled
+		Show16(image, 0.5f / 16);
+		for (var i = 0; i < 5; i++)
+			_h.Frame();
+		OnlyIsReported(GpuImages.NameOf(image));
+		AllAre(255, 40);
+
+		app.AddResource(real);
+		Assert.Equal(0, CountTries(_ => false, frames: 2));
 	}
 
 	[GpuFact]

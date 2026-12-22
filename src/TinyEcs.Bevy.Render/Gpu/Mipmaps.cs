@@ -14,6 +14,7 @@ internal sealed unsafe class Mipmaps : IDisposable
 		@group(0) @binding(0) var above: texture_2d<f32>;
 		@group(0) @binding(1) var bilinear: sampler;
 		@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+			// shortcut: an odd size loses pixels (of 3 only the middle one counts), weigh three on that axis if it shows.
 			let size = max(textureDimensions(above) / 2u, vec2u(1));
 			return textureSampleLevel(above, bilinear, position.xy / vec2f(size), 0.0);
 		}
@@ -40,11 +41,11 @@ internal sealed unsafe class Mipmaps : IDisposable
 		_layout = pipelines.AddLayout([_group]);
 	}
 
-	/// <summary>Records a pass for each level below the first, which has the pixels. What the GPU refuses is reported, and leaves the rest empty.</summary>
-	public void Make(RenderFrame frame, in GpuImage image)
+	/// <summary>Records a pass for each level below the first, which has the pixels. False when the GPU refused any of it: the rest is empty then.</summary>
+	public bool Make(RenderFrame frame, in GpuImage image)
 	{
 		if (!_pipelines.TryGet(new(_shader, _shader, 0, _layout, image.Format, 1, PipelineCache.Replace), out var pipeline))
-			return;
+			return false;
 		for (var level = 1; level < image.MipLevels; level++)
 		{
 			// Views of an sRGB image decode and encode, so that light is averaged.
@@ -52,7 +53,7 @@ internal sealed unsafe class Mipmaps : IDisposable
 			var group = _device.CreateBindGroup(Label, _group, [new() { binding = 0, textureView = above }, new() { binding = 1, sampler = _sampler }]);
 			wgpuTextureViewRelease(above);
 			if (group.IsNull)
-				return;
+				return false;
 
 			var target = RenderDevice.CreateView(image.Texture, image.Format, level);
 			var pass = frame.BeginPass(target, WGPULoadOp.Clear, default, label: Label);
@@ -64,6 +65,7 @@ internal sealed unsafe class Mipmaps : IDisposable
 			wgpuTextureViewRelease(target);
 			wgpuBindGroupRelease(group);
 		}
+		return true;
 	}
 
 	public void Dispose()

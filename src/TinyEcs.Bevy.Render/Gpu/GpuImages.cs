@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using WebGPU;
 using static WebGPU.WebGPU;
 
@@ -23,19 +24,21 @@ public struct GpuImage
 	/// <summary>What was drawn into it are sRGB values times alpha, as the UI writes them, not linear ones times alpha.</summary>
 	internal bool IsUi;
 	internal WGPUTextureFormat Format;
-	/// <summary>1 without mipmaps.</summary>
+	/// <summary>Those that <see cref="View"/> shows: 1 without mipmaps.</summary>
 	internal int MipLevels;
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
 public sealed unsafe class GpuImages : IDisposable
 {
+	// How often the mipmaps of an image are tried.
+	private const int MipmapTries = 3;
+
 	private readonly RenderDevice _device;
 	private readonly Dictionary<Handle<Image>, GpuImage> _images = [];
 	private readonly Dictionary<(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps), WGPUSampler> _samplers = [];
-	// Images whose mipmaps did not get to the GPU yet, as a frame may be dropped.
-	private readonly HashSet<Handle<Image>> _needMipmaps = [];
-	private bool _madeMipmaps;
+	// Images whose mipmaps did not get to the GPU yet, as a frame may be dropped, and how often in a row they were refused.
+	private readonly Dictionary<Handle<Image>, int> _needMipmaps = [];
 	private uint _version;
 
 	/// <summary>Render targets whose texture was made this frame.</summary>
@@ -74,20 +77,40 @@ public sealed unsafe class GpuImages : IDisposable
 	/// <summary>Records the mipmaps of what was uploaded, after <see cref="Prepare"/>; again each frame until <see cref="Submitted"/>.</summary>
 	internal void MakeMipmaps(Mipmaps mipmaps, RenderFrame frame)
 	{
-		var errors = _device.Errors.Count;
-		foreach (var handle in _needMipmaps)
+		foreach (var handle in _needMipmaps.Keys)
 		{
-			if (_images.TryGetValue(handle, out var image))
-				mipmaps.Make(frame, image);
+			if (!_images.TryGetValue(handle, out var image))
+			{
+				_needMipmaps.Remove(handle);
+				continue;
+			}
+			ref var refused = ref CollectionsMarshal.GetValueRefOrNullRef(_needMipmaps, handle);
+			if (mipmaps.Make(frame, image))
+			{
+				refused = 0;
+				continue;
+			}
+
+			_device.Errors.Add(NameOf(handle), $"its mipmaps could not be made: after {MipmapTries} tries it is drawn without them");
+			if (++refused < MipmapTries)
+				continue;
+			_needMipmaps.Remove(handle);
+			wgpuTextureViewRelease(image.View);
+			image.View = RenderDevice.CreateView(image.Texture, image.Format, 0);
+			image.MipLevels = 1; // so the next change makes a new texture, and tries again
+			image.Version = ++_version;
+			_images[handle] = image;
 		}
-		_madeMipmaps = _device.Errors.Count == errors;
 	}
 
 	/// <summary>The commands of the frame were sent to the GPU, those of <see cref="MakeMipmaps"/> with them.</summary>
 	internal void Submitted()
 	{
-		if (_madeMipmaps)
-			_needMipmaps.Clear();
+		foreach (var (handle, refused) in _needMipmaps)
+		{
+			if (refused == 0)
+				_needMipmaps.Remove(handle);
+		}
 	}
 
 	/// <summary>Releases every image and sampler.</summary>
@@ -160,7 +183,7 @@ public sealed unsafe class GpuImages : IDisposable
 		image.Version = ++_version;
 		_images[handle] = image;
 		if (levels > 1)
-			_needMipmaps.Add(handle);
+			_needMipmaps.TryAdd(handle, 0);
 
 		if (source.Data is not { } data)
 			return;

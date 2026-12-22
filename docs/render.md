@@ -351,6 +351,7 @@ cannot be decoded throws `InvalidDataException`.
   trust; the decoder is not made for malicious ones.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
   copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
+  Best with sides that are powers of two: when an odd size is halved, some pixels count less or not at all.
 - Filtering mixes colours without regard to alpha, as in Bevy: when the invisible pixels of
   an image are black, its edges are darker once it is scaled.
 - `Image.NewRenderTarget` makes the only kind a camera can draw to, an `Rgba8UnormSrgb`. Another
