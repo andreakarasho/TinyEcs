@@ -124,8 +124,8 @@ public class MeshTests
 		{
 			var tangent = mesh.Tangents[i];
 			AssertClose(Vector3.UnitX, tangent.AsVector3());
-			// V grows towards +Z.
-			AssertClose(Vector3.UnitZ, tangent.W * Vector3.Cross(mesh.Normals![i], tangent.AsVector3()));
+			// V grows towards +Z, and the bitangent is up in the image.
+			AssertClose(-Vector3.UnitZ, tangent.W * Vector3.Cross(mesh.Normals![i], tangent.AsVector3()));
 		}
 	}
 
@@ -204,6 +204,12 @@ public class MeshTests
 			Assert.Equal(before, (mesh.Positions, mesh.Normals, mesh.Uvs, mesh.Tangents, mesh.Indices));
 			Assert.Equal(values.Normals, mesh.Normals);
 			Assert.Equal(values.Tangents, mesh.Tangents);
+			if (!normals)
+			{
+				mesh.ComputeNormals();
+				Assert.All(mesh.Normals!, n => AssertClose(Vector3.UnitY, n));
+				Assert.Equal(4, mesh.Normals!.Length);
+			}
 		}
 
 		AssertThrows(m => m.Indices![^1] = 4);

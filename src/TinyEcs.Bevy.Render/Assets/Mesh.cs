@@ -12,8 +12,8 @@ public sealed partial class Mesh
 	/// <summary>Texture coordinates.</summary>
 	public Vector2[]? Uvs;
 	/// <summary>
-	/// Which way the texture lies on the surface, for a normal map: XYZ along +U, and W, 1 or -1, the side of the
-	/// bitangent, W * cross(normal, tangent).
+	/// Which way the texture lies on the surface, for a normal map: XYZ along +U, and W, 1 or -1, the sign of the
+	/// bitangent: B = w * cross(N, T), up in the image (against V), as in Bevy and glTF.
 	/// </summary>
 	public Vector4[]? Tangents;
 	/// <summary>Vertex colours, linear.</summary>
@@ -72,6 +72,35 @@ public sealed partial class Mesh
 		}
 
 		return Flat(positions, uvs, indices);
+	}
+
+	/// <returns>What is wrong with the mesh; null when nothing is.</returns>
+	internal string? Check()
+	{
+		var count = Positions?.Length ?? 0;
+		if (Normals is { } normals && normals.Length != count)
+			return $"The mesh has {count} positions but {normals.Length} normals.";
+		if (Uvs is { } uvs && uvs.Length != count)
+			return $"The mesh has {count} positions but {uvs.Length} UVs.";
+		if (Colors is { } colors && colors.Length != count)
+			return $"The mesh has {count} positions but {colors.Length} colours.";
+		return CheckTriangles();
+	}
+
+	/// <summary>The part of <see cref="Check"/> that concerns the positions and the indices alone.</summary>
+	private string? CheckTriangles()
+	{
+		var count = Positions?.Length ?? 0;
+		if (Indices is not { } indices)
+			return count % 3 == 0 ? null : $"The mesh has {count} positions and no indices: not a multiple of 3.";
+		if (indices.Length % 3 != 0)
+			return $"The mesh has {indices.Length} indices: not a multiple of 3.";
+		foreach (var index in indices)
+		{
+			if (index >= (uint)count)
+				return $"The mesh has an index {index} but {count} positions.";
+		}
+		return null;
 	}
 
 	private static Mesh Flat(Vector3[] positions, Vector2[] uvs, uint[] indices)
