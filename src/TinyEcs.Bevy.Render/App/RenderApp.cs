@@ -30,7 +30,7 @@ public sealed unsafe class RenderApp : IDisposable
 		App = new(ThreadingMode.Single);
 		App.SetErrorHandler(device.Errors.Add);
 		App.AddResource(device);
-		App.AddResource(_frame = new(device));
+		App.AddResource(_frame = new(Wgpu));
 	}
 
 	/// <summary>The app that draws. Its systems run on the thread that updates the game.</summary>
@@ -38,6 +38,9 @@ public sealed unsafe class RenderApp : IDisposable
 
 	/// <summary>The GPU it draws with, also a resource of <see cref="App"/>.</summary>
 	public RenderDevice Device { get; }
+
+	// What records passes, shows them in the window and reads them back calls wgpu itself.
+	internal WgpuDevice Wgpu => (WgpuDevice)Device;
 
 	/// <summary>Adds a resource to <see cref="App"/> that is disposed with it, before those added earlier.</summary>
 	internal T Own<T>(T resource) where T : class, IDisposable
@@ -100,32 +103,32 @@ public sealed unsafe class RenderApp : IDisposable
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!App.GetResource<GpuImages>().TryGet(image, out var source))
 			throw new ArgumentException("The image is not on the GPU: it was removed, or not drawn a frame since it was added.", nameof(image));
-		if (source.Format == WGPUTextureFormat.R8Unorm)
+		if (source.Format == TextureFormat.R8Unorm)
 			throw new ArgumentException("The image is not RGBA8.", nameof(image));
 
 		// wgpu copies rows that start at multiples of 256 bytes.
 		var row = source.Width * 4;
 		var stride = (row + 255) / 256 * 256;
 		var size = (nuint)stride * (nuint)source.Height;
-		var buffer = Device.CreateBuffer("image readback", WGPUBufferUsage.MapRead | WGPUBufferUsage.CopyDst, size);
+		var buffer = Wgpu.MakeBuffer("image readback", WGPUBufferUsage.MapRead | WGPUBufferUsage.CopyDst, size);
 		if (buffer.IsNull)
 			throw new InvalidOperationException("The GPU has no room to give the pixels of the image.");
 		try
 		{
-			var encoder = wgpuDeviceCreateCommandEncoder(Device.Device, (WGPUCommandEncoderDescriptor*)null);
-			WGPUTexelCopyTextureInfo from = new() { texture = source.Texture, aspect = WGPUTextureAspect.All };
+			var encoder = wgpuDeviceCreateCommandEncoder(Wgpu.Device, (WGPUCommandEncoderDescriptor*)null);
+			WGPUTexelCopyTextureInfo from = new() { texture = WgpuDevice.Native(source.Texture), aspect = WGPUTextureAspect.All };
 			WGPUTexelCopyBufferInfo to = new() { buffer = buffer, layout = new() { bytesPerRow = (uint)stride, rowsPerImage = (uint)source.Height } };
 			WGPUExtent3D extent = new((uint)source.Width, (uint)source.Height, 1);
 			wgpuCommandEncoderCopyTextureToBuffer(encoder, &from, &to, &extent);
 
 			var mapped = false;
-			var commands = RenderFrame.Finish(Device, encoder, "image readback");
+			var commands = RenderFrame.Finish(Wgpu, encoder, "image readback");
 			if (commands.IsNotNull)
 			{
-				wgpuQueueSubmit(Device.Queue, 1, &commands);
+				wgpuQueueSubmit(Wgpu.Queue, 1, &commands);
 				wgpuCommandBufferRelease(commands);
 				wgpuBufferMapAsync(buffer, WGPUMapMode.Read, 0, size, new WGPUBufferMapCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnMapped, userdata1 = &mapped });
-				wgpuDevicePoll(Device.Device, true, null);
+				wgpuDevicePoll(Wgpu.Device, true, null);
 			}
 			if (!mapped)
 				throw new InvalidOperationException("The GPU did not give the pixels of the image.");
@@ -181,7 +184,7 @@ public sealed unsafe class RenderApp : IDisposable
 }
 
 /// <summary>Resource of the render app: what the frame records its commands into, sent to the GPU once at its end.</summary>
-internal sealed unsafe class RenderFrame(RenderDevice device)
+internal sealed unsafe class RenderFrame(WgpuDevice device)
 {
 	private readonly List<WGPUCommandBuffer> _commands = [];
 	private string _label = "";
@@ -264,24 +267,24 @@ internal sealed unsafe class RenderFrame(RenderDevice device)
 	/// <param name="resolve">Gets the picture of a target with several samples.</param>
 	/// <param name="depth">A depth buffer, cleared to the farthest.</param>
 	/// <param name="label">The source of the errors in the pass.</param>
-	public WGPURenderPassEncoder BeginPass(WGPUTextureView target, WGPULoadOp load, Vector4 clear, WGPUTextureView resolve = default, WGPUTextureView depth = default, string label = "pass")
+	public WGPURenderPassEncoder BeginPass(TextureViewId target, WGPULoadOp load, Vector4 clear, TextureViewId resolve = default, TextureViewId depth = default, string label = "pass")
 	{
 		if (label != _label)
 			Next(label);
-		var name = stackalloc byte[RenderDevice.LabelSize];
+		var name = stackalloc byte[WgpuDevice.LabelSize];
 		WGPURenderPassColorAttachment color = new()
 		{
-			view = target,
-			resolveTarget = resolve,
+			view = WgpuDevice.Native(target),
+			resolveTarget = WgpuDevice.Native(resolve),
 			loadOp = load,
 			storeOp = resolve.IsNull ? WGPUStoreOp.Store : WGPUStoreOp.Discard,
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(clear.X, clear.Y, clear.Z, clear.W),
 		};
-		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = depth, depthLoadOp = WGPULoadOp.Clear, depthStoreOp = WGPUStoreOp.Discard, depthClearValue = 0 };
+		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = WgpuDevice.Native(depth), depthLoadOp = WGPULoadOp.Clear, depthStoreOp = WGPUStoreOp.Discard, depthClearValue = 0 };
 		WGPURenderPassDescriptor descriptor = new()
 		{
-			label = RenderDevice.Label(label, name),
+			label = WgpuDevice.Label(label, name),
 			colorAttachmentCount = 1,
 			colorAttachments = &color,
 			depthStencilAttachment = depth.IsNull ? null : &depthStencil,
@@ -290,13 +293,13 @@ internal sealed unsafe class RenderFrame(RenderDevice device)
 	}
 
 	/// <summary>Ends an encoder. Null when a command was wrong or the device is lost: wgpu-native ends the process when that is submitted.</summary>
-	internal static WGPUCommandBuffer Finish(RenderDevice device, WGPUCommandEncoder encoder, string label)
+	internal static WGPUCommandBuffer Finish(WgpuDevice device, WGPUCommandEncoder encoder, string label)
 	{
-		var began = device.Errors.Begin(label);
+		var began = device.Calls.Begin(label);
 		var commands = wgpuCommandEncoderFinish(encoder, (WGPUCommandBufferDescriptor*)null);
 		wgpuCommandEncoderRelease(encoder);
 		wgpuDevicePoll(device.Device, false, null);
-		if (device.Errors.End(began) && device.Errors.Lost is null)
+		if (device.Calls.End(began) && device.Errors.Lost is null)
 			return commands;
 		wgpuCommandBufferRelease(commands);
 		return default;

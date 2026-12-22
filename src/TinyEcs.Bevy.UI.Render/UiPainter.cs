@@ -22,7 +22,7 @@ public interface IUiPainter
 /// <summary>What an <see cref="IUiPainter"/> paints with.</summary>
 public ref struct UiPaintContext
 {
-	/// <summary>The GPU, to make buffers and pipelines with. They are the painter's to keep and release.</summary>
+	/// <summary>The GPU, to make buffers and pipelines with. They are the painter's to keep and release. <see cref="WgpuDevice"/> gives the handles that <see cref="Pass"/> takes.</summary>
 	public RenderDevice Device;
 	/// <summary>
 	/// The pass over the output, with a viewport on <see cref="Box"/>, so that clip space -1..1 is the box, and a
@@ -40,7 +40,7 @@ public ref struct UiPaintContext
 internal sealed unsafe class UiPainter : IDisposable
 {
 	/// <summary>Of the view it paints through: the bytes as they are, so that blending is in sRGB space.</summary>
-	public const WGPUTextureFormat Format = WGPUTextureFormat.RGBA8Unorm;
+	public const TextureFormat Format = TextureFormat.Rgba8Unorm;
 
 	// The sources of what wgpu finds wrong in the passes.
 	private const string UiLabel = "ui", PainterLabel = "ui painter";
@@ -53,10 +53,10 @@ internal sealed unsafe class UiPainter : IDisposable
 	private readonly GlyphAtlas _atlas;
 	private readonly UiTextures _textures;
 	private readonly UiPaintList _list;
-	private readonly GpuBuffer<Vector4> _size = new("ui size", WGPUBufferUsage.Uniform);
-	private readonly GpuBuffer<UiQuad> _quads = new("ui quads", WGPUBufferUsage.Storage);
-	private readonly GpuBuffer<UiStop> _stops = new("ui gradient stops", WGPUBufferUsage.Storage);
-	private WGPUBindGroupLayout _layout;
+	private readonly GpuBuffer<Vector4> _size = new("ui size", BufferUsage.Uniform);
+	private readonly GpuBuffer<UiQuad> _quads = new("ui quads", BufferUsage.Storage);
+	private readonly GpuBuffer<UiStop> _stops = new("ui gradient stops", BufferUsage.Storage);
+	private BindGroupLayoutId _layout;
 
 	/// <param name="largestPage">What a page of the glyph atlas grows up to, in texels.</param>
 	public UiPainter(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, FontTextMeasurer measurer, RenderTarget target, int largestPage)
@@ -68,13 +68,13 @@ internal sealed unsafe class UiPainter : IDisposable
 		// With the sizes, a struct that is another one in WGSL fails when the pipeline is made.
 		_layout = device.CreateLayout("ui",
 		[
-			new() { binding = 0, visibility = WGPUShaderStage.Vertex, buffer = new() { type = WGPUBufferBindingType.Uniform, minBindingSize = (ulong)sizeof(Vector4) } },
-			new() { binding = 1, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment, buffer = new() { type = WGPUBufferBindingType.ReadOnlyStorage, minBindingSize = (ulong)sizeof(UiQuad) } },
-			new() { binding = 2, visibility = WGPUShaderStage.Fragment, buffer = new() { type = WGPUBufferBindingType.ReadOnlyStorage, minBindingSize = (ulong)sizeof(UiStop) } },
+			new(0, BindingKind.Uniform, ShaderStages.Vertex, sizeof(Vector4)),
+			new(1, BindingKind.Storage, ShaderStages.Vertex | ShaderStages.Fragment, sizeof(UiQuad)),
+			new(2, BindingKind.Storage, ShaderStages.Fragment, sizeof(UiStop)),
 		]);
 		shaders.Add(new() { ImportName = UiQuadShader.CommonName, Source = UiQuadShader.Common });
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
-		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, PipelineCache.Blend);
+		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, BlendMode.Blend);
 		_backdrop = new(device, pipelines, images, shaders, _layout);
 	}
 
@@ -93,19 +93,14 @@ internal sealed unsafe class UiPainter : IDisposable
 
 		if (!Upload(output))
 			return;
-		var group = _device.CreateBindGroup("ui", _layout,
-		[
-			new() { binding = 0, buffer = _size.Buffer, size = WGPU_WHOLE_SIZE },
-			new() { binding = 1, buffer = _quads.Buffer, size = WGPU_WHOLE_SIZE },
-			new() { binding = 2, buffer = _stops.Buffer, size = WGPU_WHOLE_SIZE },
-		]);
+		var group = _device.CreateBindGroup("ui", _layout, [new(0, _size.Buffer), new(1, _quads.Buffer), new(2, _stops.Buffer)]);
 		if (group.IsNull)
 			return;
 
 		var label = UiLabel;
 		var pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
 		var isSet = false; // the pipeline, its groups and the viewport
-		WGPUBindGroup shown = default;
+		BindGroupId shown = default;
 		var backdrop = _list.Quads.Count;
 		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
 		{
@@ -118,14 +113,14 @@ internal sealed unsafe class UiPainter : IDisposable
 						isSet = true;
 						shown = default;
 						wgpuRenderPassEncoderSetViewport(pass, 0, 0, output.Width, output.Height, 0, 1);
-						wgpuRenderPassEncoderSetPipeline(pass, pipeline);
-						wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, null);
+						wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
+						wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
 					}
 					var texture = _textures.Get(step.Texture);
 					if (texture.IsNull)
 						break;
 					if (texture != shown)
-						wgpuRenderPassEncoderSetBindGroup(pass, 1, shown = texture, 0, null);
+						wgpuRenderPassEncoderSetBindGroup(pass, 1, WgpuDevice.Native(shown = texture), 0, null);
 					Clip(pass, step.Scissor);
 					wgpuRenderPassEncoderDraw(pass, 6, (uint)step.Count, 0, (uint)step.First);
 					break;
@@ -156,7 +151,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			}
 		}
 		End(pass);
-		wgpuBindGroupRelease(group);
+		_device.Release(group);
 
 		void Switch(string to)
 		{
@@ -244,8 +239,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		_size.Dispose();
 		_quads.Dispose();
 		_stops.Dispose();
-		if (_layout.IsNotNull)
-			wgpuBindGroupLayoutRelease(_layout);
+		_device.Release(_layout);
 		_layout = default;
 	}
 }

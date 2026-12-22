@@ -10,13 +10,13 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>Presents to a hidden window. Each test has its own device, as some lose it.</summary>
 public sealed unsafe class WindowSurfaceTests
 {
-	private sealed class Presenter : IDisposable
+	internal sealed class Presenter : IDisposable
 	{
 		private readonly SDL_Window* _window;
 		private readonly ulong _entity;
 
 		public readonly WindowHandle Handle;
-		public readonly RenderDevice Device = RenderDevice.Create();
+		public readonly WgpuDevice Device = WgpuDevice.Create();
 		public readonly App App = new(ThreadingMode.Single);
 		public readonly List<string> Errors = [];
 

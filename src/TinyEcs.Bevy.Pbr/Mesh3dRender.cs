@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
-using WebGPU;
 
 namespace TinyEcs.Bevy.Pbr;
 
@@ -75,7 +74,7 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 	private readonly GpuMaterials<T, Kind3d<T>> _materials;
 	private readonly Handle<Shader> _vertexShader, _fragmentShader;
 	private readonly int _drawer;
-	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", WGPUBufferUsage.Vertex);
+	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", BufferUsage.Vertex);
 	private List<ExtractedMesh3d<T>> _extracted = [];
 
 	/// <param name="render">The render app.</param>
@@ -141,7 +140,7 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 		var material = _materials[(uint)(group >> 32)];
 		var traits = material.Traits;
 		// apply_alpha_mode multiplies by alpha, whatever the mode.
-		var blend = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask ? PipelineCache.Opaque : PipelineCache.BlendWithDepth;
+		var blend = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask ? BlendMode.Opaque : BlendMode.BlendWithDepth;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
 			new(_vertexShader, _fragmentShader, _materials.DefinesOf(material), _materials.Layout, pass.Format, pass.Samples, blend,
 				traits.Cull, (group & Mirrored) != 0, (int)traits.DepthBias), out var pipeline))

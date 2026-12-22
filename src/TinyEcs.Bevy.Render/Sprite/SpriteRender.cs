@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -160,10 +159,10 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	private readonly PipelineCache _pipelines;
 	private readonly BindGroups _bindGroups;
 	private readonly GpuImages _gpuImages;
-	private readonly WGPUBindGroupLayout _viewLayout;
+	private readonly BindGroupLayoutId _viewLayout;
 	private readonly Handle<Shader> _shader;
 	private readonly int _drawer, _opaque, _mask;
-	private readonly GpuBuffer<SpriteInstance> _instances = new("sprites", WGPUBufferUsage.Vertex);
+	private readonly GpuBuffer<SpriteInstance> _instances = new("sprites", BufferUsage.Vertex);
 	private readonly BindGroupShape _shape = new("Sprite", uiAsBytes: true);
 	// By index: a handle that was removed is not extracted, so no two of one index meet.
 	private readonly Dictionary<uint, BoundGroup> _images = [];
@@ -255,7 +254,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 			SpriteAlphaMode.Kind.Mask => _mask,
 			_ => 0,
 		};
-		var blend = alpha == SpriteAlphaMode.Kind.Blend ? PipelineCache.BlendWithDepth : PipelineCache.Opaque;
+		var blend = alpha == SpriteAlphaMode.Kind.Blend ? BlendMode.BlendWithDepth : BlendMode.Opaque;
 		var image = _images[(uint)batch[0].Group].Group;
 		if (image.IsNull || _instances.Buffer.IsNull || !_pipelines.TryGet(new(_shader, _shader, defines, _layout, pass.Format, pass.Samples, blend), out var pipeline))
 			return;
@@ -296,11 +295,11 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		}
 
 		if (_layout < 0)
-			_layout = _pipelines.AddLayout([_viewLayout, _shape.Layout], new VertexBuffer(sizeof(SpriteInstance), WGPUVertexStepMode.Instance,
+			_layout = _pipelines.AddLayout([_viewLayout, _shape.Layout], new VertexBuffer(sizeof(SpriteInstance), PerInstance: true,
 			[
-				new(WGPUVertexFormat.Float32x4, 0, 0), new(WGPUVertexFormat.Float32x4, 16, 1),
-				new(WGPUVertexFormat.Float32x4, 32, 2), new(WGPUVertexFormat.Float32x4, 48, 3),
-				new(WGPUVertexFormat.Float32x2, 64, 4), new(WGPUVertexFormat.Uint32, 72, 5),
+				new(VertexFormat.Float32x4, 0, 0), new(VertexFormat.Float32x4, 16, 1),
+				new(VertexFormat.Float32x4, 32, 2), new(VertexFormat.Float32x4, 48, 3),
+				new(VertexFormat.Float32x2, 64, 4), new(VertexFormat.Uint32, 72, 5),
 			]));
 	}
 }

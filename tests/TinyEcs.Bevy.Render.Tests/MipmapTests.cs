@@ -73,7 +73,7 @@ public sealed class MipmapTests : IDisposable
 	private int LevelsOf(Handle<Image> image)
 	{
 		Assert.True(_h.GpuImages.TryGet(image, out var gpu));
-		return (int)wgpuTextureGetMipLevelCount(gpu.Texture);
+		return (int)wgpuTextureGetMipLevelCount(WgpuDevice.Native(gpu.Texture));
 	}
 
 	[GpuFact]

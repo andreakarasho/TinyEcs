@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -9,17 +7,17 @@ namespace TinyEcs.Bevy.Render;
 internal struct GpuMesh
 {
 	public uint Generation;
-	public WGPUBuffer Vertices;
-	public WGPUBuffer Indices;
+	public BufferId Vertices;
+	public BufferId Indices;
 	/// <summary>A <see cref="MeshSurface"/> for each vertex; null unless <see cref="GpuMeshes.HasSurfaces"/>.</summary>
-	public WGPUBuffer Surfaces;
+	public BufferId Surfaces;
 	/// <summary>What is drawn. Without indices, the vertices are in triangle order.</summary>
 	public int VertexCount, IndexCount;
 	/// <summary>What the buffers have room for.</summary>
 	public int VertexCapacity, IndexCapacity, SurfaceCapacity;
 
 	/// <summary>Draws it once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
-	public readonly void Draw(PassState pass, WGPUBuffer instances, int count, int first)
+	public readonly void Draw(PassState pass, BufferId instances, int count, int first)
 	{
 		pass.SetVertexBuffer(0, Vertices);
 		pass.SetVertexBuffer(1, instances);
@@ -108,37 +106,34 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
 		(mesh.Generation, mesh.VertexCount, mesh.IndexCount) = (handle.Generation, vertexCount, indexCount);
-		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), WGPUBufferUsage.Vertex, handle)
-			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), WGPUBufferUsage.Index, handle)
-			|| HasSurfaces && !Fit(ref mesh.Surfaces, ref mesh.SurfaceCapacity, vertexCount, sizeof(MeshSurface), WGPUBufferUsage.Vertex, handle, " surfaces"))
+		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), BufferUsage.Vertex, handle)
+			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), BufferUsage.Index, handle)
+			|| HasSurfaces && !Fit(ref mesh.Surfaces, ref mesh.SurfaceCapacity, vertexCount, sizeof(MeshSurface), BufferUsage.Vertex, handle, " surfaces"))
 		{
 			Remove(handle.Index);
 			return;
 		}
 
-		fixed (MeshVertex* vertices = CollectionsMarshal.AsSpan(_vertices))
-			wgpuQueueWriteBuffer(device.Queue, mesh.Vertices, 0, vertices, (nuint)vertexCount * (nuint)sizeof(MeshVertex));
+		device.WriteBuffer(mesh.Vertices, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_vertices)));
 		if (HasSurfaces)
-		{
-			fixed (MeshSurface* surfaces = CollectionsMarshal.AsSpan(_surfaces))
-				wgpuQueueWriteBuffer(device.Queue, mesh.Surfaces, 0, surfaces, (nuint)vertexCount * (nuint)sizeof(MeshSurface));
-		}
+			device.WriteBuffer(mesh.Surfaces, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_surfaces)));
 		if (indexCount > 0)
-		{
-			fixed (uint* indices = source.Indices)
-				wgpuQueueWriteBuffer(device.Queue, mesh.Indices, 0, indices, (nuint)indexCount * sizeof(uint));
-		}
+			device.WriteBuffer(mesh.Indices, 0, MemoryMarshal.AsBytes(source.Indices.AsSpan()));
 	}
 
-	// Makes a buffer large enough, twice as large as before if there is room; false when the GPU refused it, which was reported.
-	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle, string part = "")
+	// Makes a buffer large enough, twice as large as before if there is room; false when it is too large, which was reported.
+	private bool Fit(ref BufferId buffer, ref int capacity, int count, int stride, BufferUsage usage, Handle<Mesh> handle, string part = "")
 	{
+		if (!device.CanWrite(count, stride))
+		{
+			device.Errors.Add(NameOf(handle) + part, RenderDevice.TooLarge);
+			return false;
+		}
 		if (count <= capacity)
 			return true;
-		if (buffer.IsNotNull)
-			wgpuBufferRelease(buffer);
+		device.Release(buffer);
 		capacity = Math.Max(count, capacity * 2);
-		buffer = device.CreateBuffer(NameOf(handle) + part, usage | WGPUBufferUsage.CopyDst, stride, count, ref capacity);
+		buffer = device.CreateBuffer(NameOf(handle) + part, usage, stride, count, ref capacity);
 		return buffer.IsNotNull;
 	}
 
@@ -150,14 +145,11 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			Release(mesh);
 	}
 
-	private static void Release(in GpuMesh mesh)
+	private void Release(in GpuMesh mesh)
 	{
-		if (mesh.Vertices.IsNotNull)
-			wgpuBufferRelease(mesh.Vertices);
-		if (mesh.Indices.IsNotNull)
-			wgpuBufferRelease(mesh.Indices);
-		if (mesh.Surfaces.IsNotNull)
-			wgpuBufferRelease(mesh.Surfaces);
+		device.Release(mesh.Vertices);
+		device.Release(mesh.Indices);
+		device.Release(mesh.Surfaces);
 	}
 }
 
@@ -166,10 +158,10 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 internal struct MeshInstance
 {
 	/// <summary>How a shader reads them.</summary>
-	public static readonly VertexBuffer Buffer = new(48, WGPUVertexStepMode.Instance,
+	public static readonly VertexBuffer Buffer = new(48, PerInstance: true,
 	[
-		new(WGPUVertexFormat.Float32x3, 0, 3), new(WGPUVertexFormat.Float32x3, 12, 4),
-		new(WGPUVertexFormat.Float32x3, 24, 5), new(WGPUVertexFormat.Float32x3, 36, 6),
+		new(VertexFormat.Float32x3, 0, 3), new(VertexFormat.Float32x3, 12, 4),
+		new(VertexFormat.Float32x3, 24, 5), new(VertexFormat.Float32x3, 36, 6),
 	]);
 
 	public Vector3 XAxis, YAxis, ZAxis, Origin;
@@ -245,7 +237,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 	private readonly GpuMaterials<T, Kind2d<T>> _materials;
 	private readonly Handle<Shader> _vertexShader, _fragmentShader;
 	private readonly int _drawer;
-	private readonly GpuBuffer<MeshInstance> _instances = new("meshes", WGPUBufferUsage.Vertex);
+	private readonly GpuBuffer<MeshInstance> _instances = new("meshes", BufferUsage.Vertex);
 	private List<ExtractedMesh<T>> _extracted = [];
 
 	public MaterialDrawer(RenderApp render, Handle<Shader> vertexShader, Handle<Shader> fragmentShader)
@@ -294,7 +286,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
 	{
 		var material = _materials[(uint)(batch[0].Group >> 32)];
-		var blend = material.Traits.Alpha == AlphaKind.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
+		var blend = material.Traits.Alpha == AlphaKind.Blend ? BlendMode.BlendStraightWithDepth : BlendMode.Opaque;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
 			new(_vertexShader, _fragmentShader, _materials.DefinesOf(material), _materials.Layout, pass.Format, pass.Samples, blend), out var pipeline))
 			return;

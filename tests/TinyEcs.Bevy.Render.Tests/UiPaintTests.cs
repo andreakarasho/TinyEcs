@@ -576,8 +576,8 @@ public sealed class UiPaintTests : UiScene
 			var pipelines = _render.GetResource<PipelineCache>();
 			if (_layout < 0)
 				_layout = pipelines.AddLayout([]);
-			Assert.True(pipelines.TryGet(new(_shader, _shader, 0, _layout, WGPUTextureFormat.RGBA8Unorm, 1, PipelineCache.Blend), out var pipeline));
-			wgpuRenderPassEncoderSetPipeline(context.Pass, pipeline);
+			Assert.True(pipelines.TryGet(new(_shader, _shader, 0, _layout, TextureFormat.Rgba8Unorm, 1, BlendMode.Blend), out var pipeline));
+			wgpuRenderPassEncoderSetPipeline(context.Pass, WgpuDevice.Native(pipeline));
 			wgpuRenderPassEncoderDraw(context.Pass, 3, 1, 0, 0);
 			// The next thing the UI paints is not to notice.
 			wgpuRenderPassEncoderSetScissorRect(context.Pass, 0, 0, 1, 1);

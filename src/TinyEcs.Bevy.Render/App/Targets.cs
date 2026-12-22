@@ -8,9 +8,9 @@ namespace TinyEcs.Bevy.Render;
 internal struct Output
 {
 	/// <summary>RGBA8, premultiplied alpha. It can be copied from and to, also in the middle of <see cref="FinishSets.Ui"/> between two passes.</summary>
-	public WGPUTexture Texture;
+	public TextureId Texture;
 	/// <summary>To draw into, or sample: blending in linear and in sRGB space.</summary>
-	public WGPUTextureView Srgb, Unorm;
+	public TextureViewId Srgb, Unorm;
 	/// <summary>Size in pixels.</summary>
 	public int Width, Height;
 	/// <summary>As <see cref="GpuImage.IsUi"/>.</summary>
@@ -32,19 +32,18 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 		if (_hasWindow && (_window.Width != window.Width || _window.Height != window.Height))
 		{
 			ReleaseWindow();
-			var texture = device.CreateTexture("window", window.Width, window.Height, WGPUTextureFormat.RGBA8UnormSrgb,
-				WGPUTextureUsage.RenderAttachment | WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopySrc | WGPUTextureUsage.CopyDst);
-			if (texture.IsNotNull)
+			var texture = device.CreateTexture("window", new(window.Width, window.Height, TextureFormat.Rgba8UnormSrgb,
+				TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
+			_window = new()
 			{
-				_window = new()
-				{
-					Texture = texture,
-					Srgb = RenderDevice.CreateView(texture, WGPUTextureFormat.RGBA8UnormSrgb),
-					Unorm = RenderDevice.CreateView(texture, WGPUTextureFormat.RGBA8Unorm),
-					Width = window.Width,
-					Height = window.Height,
-				};
-			}
+				Texture = texture,
+				Srgb = device.CreateView("window view", texture, new(TextureFormat.Rgba8UnormSrgb)),
+				Unorm = device.CreateView("window view", texture, new(TextureFormat.Rgba8Unorm)),
+				Width = window.Width,
+				Height = window.Height,
+			};
+			if (_window.Srgb.IsNull || _window.Unorm.IsNull)
+				ReleaseWindow(); // tried again in the next frame
 		}
 
 		foreach (var image in images.NewTargets)
@@ -98,12 +97,9 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 
 	private void ReleaseWindow()
 	{
-		if (_window.Texture.IsNotNull)
-		{
-			wgpuTextureViewRelease(_window.Srgb);
-			wgpuTextureViewRelease(_window.Unorm);
-			wgpuTextureRelease(_window.Texture);
-		}
+		device.Release(_window.Srgb);
+		device.Release(_window.Unorm);
+		device.Release(_window.Texture);
 		_window = default;
 	}
 
@@ -118,51 +114,44 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 internal sealed class CameraTexture : IDisposable
 {
 	/// <summary>Format of the colours.</summary>
-	public const WGPUTextureFormat Format = WGPUTextureFormat.RGBA8UnormSrgb;
+	public const TextureFormat Format = TextureFormat.Rgba8UnormSrgb;
 
 	public readonly int Width, Height, Samples;
 	public bool Used;
 	/// <summary>One sample per pixel, premultiplied alpha: what the passes after the main one read and write.</summary>
-	public readonly WGPUTexture Texture;
-	public readonly WGPUTextureView View;
+	public readonly TextureId Texture;
+	public readonly TextureViewId View;
 	/// <summary>With <see cref="Samples"/>; the first is null when that is 1.</summary>
-	public readonly WGPUTextureView Multisampled, Depth;
-	private readonly WGPUTexture _multisampled, _depth;
+	public readonly TextureViewId Multisampled, Depth;
+	private readonly RenderDevice _device;
+	private readonly TextureId _multisampled, _depth;
 
-	/// <summary>False when it is too large for the GPU, which was reported.</summary>
-	public bool IsUsable => Texture.IsNotNull && _depth.IsNotNull && (Samples == 1 || _multisampled.IsNotNull);
+	/// <summary>False when the GPU refused any of it, as when it is too large, which was reported.</summary>
+	public bool IsUsable => View.IsNotNull && Depth.IsNotNull && (Samples == 1 || Multisampled.IsNotNull);
 
 	public CameraTexture(RenderDevice device, int width, int height, int samples)
 	{
-		(Width, Height, Samples) = (width, height, samples);
-		Texture = device.CreateTexture("camera", width, height, Format,
-			WGPUTextureUsage.RenderAttachment | WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopySrc | WGPUTextureUsage.CopyDst);
-		if (Texture.IsNotNull)
-			View = RenderDevice.CreateView(Texture, Format);
+		(_device, Width, Height, Samples) = (device, width, height, samples);
+		Texture = device.CreateTexture("camera", new(width, height, Format,
+			TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
+		View = device.CreateView("camera view", Texture, new(Format));
 		if (samples > 1)
 		{
-			_multisampled = device.CreateTexture("camera samples", width, height, Format, WGPUTextureUsage.RenderAttachment, samples);
-			if (_multisampled.IsNotNull)
-				Multisampled = RenderDevice.CreateView(_multisampled, Format);
+			_multisampled = device.CreateTexture("camera samples", new(width, height, Format, TextureUsage.Target, Samples: samples));
+			Multisampled = device.CreateView("camera samples view", _multisampled, new(Format));
 		}
-		_depth = device.CreateTexture("camera depth", width, height, PipelineCache.DepthFormat, WGPUTextureUsage.RenderAttachment, samples);
-		if (_depth.IsNotNull)
-			Depth = RenderDevice.CreateView(_depth, PipelineCache.DepthFormat);
+		_depth = device.CreateTexture("camera depth", new(width, height, PipelineCache.DepthFormat, TextureUsage.Target, Samples: samples));
+		Depth = device.CreateView("camera depth view", _depth, new(PipelineCache.DepthFormat));
 	}
 
 	public void Dispose()
 	{
-		Release(Texture, View);
-		Release(_multisampled, Multisampled);
-		Release(_depth, Depth);
-	}
-
-	private static void Release(WGPUTexture texture, WGPUTextureView view)
-	{
-		if (texture.IsNull)
-			return;
-		wgpuTextureViewRelease(view);
-		wgpuTextureRelease(texture);
+		_device.Release(View);
+		_device.Release(Texture);
+		_device.Release(Multisampled);
+		_device.Release(_multisampled);
+		_device.Release(Depth);
+		_device.Release(_depth);
 	}
 }
 

@@ -1,254 +1,278 @@
-using System.Runtime.InteropServices;
-using System.Text.Unicode;
-using TinyEcs.Bevy.Windowing;
-using WebGPU;
-using static WebGPU.WebGPU;
-
 namespace TinyEcs.Bevy.Render;
 
-/// <summary>A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>.</summary>
-public sealed unsafe class RenderDevice : IDisposable
+/// <summary>
+/// A GPU: what all drawing is made with. A class that derives from it draws with one graphics library.
+/// <para>What it promises: nothing throws for a mistake in what is drawn. That is added to <see cref="Errors"/> under the label of the object,
+/// before the call returns; a lost device sets <see cref="RenderErrors.Lost"/>. A view keeps its texture alive, and a bind group
+/// everything it was made with. What is released while the GPU still uses it is freed when the GPU is done. What was written stays written
+/// when the frame is dropped. After it is warm, a frame allocates nothing.</para>
+/// <para>What it wants: calls from the thread that updates the app, and no write to what a command recorded in the same frame uses.</para>
+/// </summary>
+public abstract class RenderDevice : IDisposable
 {
-	private const string BackendVariable = "WGPU_BACKEND";
-
-	private static readonly Lazy<bool> s_available = new(() =>
-	{
-		var instance = CreateInstance(out _);
-		var adapter = RequestAdapter(instance, false, default);
-		if (adapter.IsNotNull)
-			wgpuAdapterRelease(adapter);
-		wgpuInstanceRelease(instance);
-		return adapter.IsNotNull;
-	});
-
-	/// <summary>The wgpu device.</summary>
-	public readonly WGPUDevice Device;
-	/// <summary>Its queue.</summary>
-	public readonly WGPUQueue Queue;
-
-	internal readonly WGPUInstance Instance;
-	internal readonly WGPUAdapter Adapter;
-	internal readonly WGPUBackendType Backend;
-	internal readonly RenderErrors Errors = new();
-	/// <summary>The largest width or height of a texture.</summary>
-	internal readonly int MaxTextureSize;
-
-	/// <summary>For tests: whether the GPU is to refuse the texture, buffer or bind group with this label.</summary>
+	/// <summary>For tests: whether the GPU is to refuse the buffer, texture, view, sampler or bind group with this label.</summary>
 	internal Func<string, bool>? Refuses;
 
-	private bool _disposed;
+	/// <summary>The most bytes of one write: a span has no more. Less for tests.</summary>
+	internal int MaxWrite = int.MaxValue;
 
-	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
-	public string GraphicsApi => Backend switch
+	/// <summary>What is reported when <see cref="CanWrite"/> says no.</summary>
+	internal const string TooLarge = "its data is larger than 2 GB";
+
+	/// <summary>What went wrong; the game is told after each frame.</summary>
+	public RenderErrors Errors { get; } = new();
+
+	/// <summary>The graphics API in use, such as "Vulkan" or "DX12"; "unknown" when it cannot be told.</summary>
+	public abstract string GraphicsApi { get; }
+
+	/// <summary>The largest width or height of a texture.</summary>
+	public abstract int MaxTextureSize { get; }
+
+	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="usage">All that it is for.</param>
+	/// <param name="size">In bytes.</param>
+	public BufferId CreateBuffer(string label, BufferUsage usage, ulong size) => IsRefused(label) ? default : MakeBuffer(label, usage, size);
+
+	/// <summary>A buffer for <paramref name="count"/> items, or for <paramref name="needed"/> when the GPU refuses that: only a refusal of those is reported.</summary>
+	/// <param name="count">Gets how many there is room for.</param>
+	internal BufferId CreateBuffer(string label, BufferUsage usage, int stride, int needed, ref int count)
 	{
-		WGPUBackendType.Vulkan => "Vulkan",
-		WGPUBackendType.D3D12 => "DX12",
-		WGPUBackendType.Metal => "Metal",
-		WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES => "GL",
-		_ => "unknown",
-	};
-
-	/// <summary>Whether there is a GPU that <see cref="Create(bool)"/> can use.</summary>
-	public static bool IsAvailable => s_available.Value;
-
-	/// <summary>Opens the fastest GPU, or with <paramref name="fallback"/> the software one.</summary>
-	/// <exception cref="InvalidOperationException">There is none.</exception>
-	public static RenderDevice Create(bool fallback = false) => new(fallback, default);
-
-	/// <summary>As <see cref="Create(bool)"/>, but a GPU that can present to a window.</summary>
-	internal static RenderDevice Create(bool fallback, WindowHandle window) => new(fallback, window);
-
-	private RenderDevice(bool fallback, WindowHandle window)
-	{
-		Instance = CreateInstance(out var unknown);
-		if (unknown is not null)
-			Errors.Add(BackendVariable, $"ignored: '{unknown}' is not vulkan, dx12, metal or gl");
-
-		var surface = CreateSurface(window);
-		Adapter = RequestAdapter(Instance, fallback, surface);
-		if (surface.IsNotNull)
-			wgpuSurfaceRelease(surface);
-		if (Adapter.IsNull)
-		{
-			var backend = Environment.GetEnvironmentVariable(BackendVariable);
-			wgpuInstanceRelease(Instance);
-			throw new InvalidOperationException("No GPU adapter was found"
-				+ (string.IsNullOrEmpty(backend) ? "." : $" ({BackendVariable} is '{backend}')."));
-		}
-
-		wgpuAdapterGetInfo(Adapter, out WGPUAdapterInfo info);
-		Backend = info.backendType;
-		wgpuAdapterInfoFreeMembers(info);
-
-		// Without them a device has WebGPU's minimum, textures of 8192 pixels among them.
-		wgpuAdapterGetLimits(Adapter, out WGPULimits limits);
-		MaxTextureSize = (int)limits.maxTextureDimension2D;
-
-		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits };
-		Errors.Attach(ref descriptor);
-		WGPUDevice device = default;
-		wgpuAdapterRequestDevice(Adapter, &descriptor, new WGPURequestDeviceCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnDevice, userdata1 = &device });
-		wgpuInstanceProcessEvents(Instance);
-		if (device.IsNull)
-		{
-			Errors.Detach();
-			wgpuAdapterRelease(Adapter);
-			wgpuInstanceRelease(Instance);
-			throw new InvalidOperationException("The GPU adapter gave no device.");
-		}
-
-		Device = device;
-		Queue = wgpuDeviceGetQueue(device);
+		var began = Errors.Count;
+		var buffer = CreateBuffer(label, usage, (ulong)count * (ulong)stride);
+		if (buffer.IsNotNull || count == needed)
+			return buffer;
+		Errors.Forget(began, label);
+		count = needed;
+		return CreateBuffer(label, usage, (ulong)count * (ulong)stride);
 	}
 
-	/// <summary>Releases the device. What was made with it goes first.</summary>
-	public void Dispose()
-	{
-		if (_disposed)
-			return;
-		_disposed = true;
-		Errors.Detach();
-		wgpuQueueRelease(Queue);
-		wgpuDeviceRelease(Device);
-		wgpuAdapterRelease(Adapter);
-		wgpuInstanceRelease(Instance);
-	}
-
-	private static WGPUInstance CreateInstance(out string? unknown)
-	{
-		unknown = null;
-		var backends = WGPUInstanceBackend.All;
-		switch (Environment.GetEnvironmentVariable(BackendVariable)?.ToLowerInvariant())
-		{
-			case null or "": break;
-			case "vulkan": backends = WGPUInstanceBackend.Vulkan; break;
-			case "dx12": backends = WGPUInstanceBackend.DX12; break;
-			case "metal": backends = WGPUInstanceBackend.Metal; break;
-			case "gl": backends = WGPUInstanceBackend.GL; break;
-			case var other: unknown = other; break;
-		}
-
-		WGPUInstanceExtras extras = new()
-		{
-			chain = new() { sType = (WGPUSType)WGPUNativeSType.InstanceExtras },
-			backends = backends,
-			flags = WGPUInstanceFlag.Default,
-		};
-		WGPUInstanceDescriptor descriptor = new() { nextInChain = &extras.chain };
-		return wgpuCreateInstance(&descriptor);
-	}
-
-	private static WGPUAdapter RequestAdapter(WGPUInstance instance, bool fallback, WGPUSurface surface)
-	{
-		WGPUAdapter adapter = default;
-		WGPURequestAdapterOptions options = new()
-		{
-			powerPreference = WGPUPowerPreference.HighPerformance,
-			forceFallbackAdapter = fallback,
-			compatibleSurface = surface,
-		};
-		wgpuInstanceRequestAdapter(instance, &options, new WGPURequestAdapterCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnAdapter, userdata1 = &adapter });
-		wgpuInstanceProcessEvents(instance);
-		return adapter;
-	}
-
-	/// <summary>The surface of a window; null when there is no window.</summary>
-	internal WGPUSurface CreateSurface(WindowHandle window)
-	{
-		WGPUSurfaceDescriptor descriptor = new();
-		switch (window.System)
-		{
-			case WindowSystem.Win32:
-				WGPUSurfaceSourceWindowsHWND win32 = new()
-				{
-					chain = new() { sType = WGPUSType.SurfaceSourceWindowsHWND },
-					hinstance = (void*)window.Display,
-					hwnd = (void*)window.Window,
-				};
-				descriptor.nextInChain = &win32.chain;
-				return wgpuInstanceCreateSurface(Instance, &descriptor);
-			case WindowSystem.Xlib:
-				WGPUSurfaceSourceXlibWindow xlib = new()
-				{
-					chain = new() { sType = WGPUSType.SurfaceSourceXlibWindow },
-					display = (void*)window.Display,
-					window = (ulong)window.Window,
-				};
-				descriptor.nextInChain = &xlib.chain;
-				return wgpuInstanceCreateSurface(Instance, &descriptor);
-			case WindowSystem.Wayland:
-				WGPUSurfaceSourceWaylandSurface wayland = new()
-				{
-					chain = new() { sType = WGPUSType.SurfaceSourceWaylandSurface },
-					display = (void*)window.Display,
-					surface = (void*)window.Window,
-				};
-				descriptor.nextInChain = &wayland.chain;
-				return wgpuInstanceCreateSurface(Instance, &descriptor);
-			case WindowSystem.Metal:
-				WGPUSurfaceSourceMetalLayer metal = new()
-				{
-					chain = new() { sType = WGPUSType.SurfaceSourceMetalLayer },
-					layer = (void*)window.Window,
-				};
-				descriptor.nextInChain = &metal.chain;
-				return wgpuInstanceCreateSurface(Instance, &descriptor);
-			default:
-				return default;
-		}
-	}
-
-	/// <summary>Bytes that <see cref="Label"/> writes at most.</summary>
-	internal const int LabelSize = 128;
-
-	/// <summary>A label for wgpu, written to <paramref name="utf8"/> and cut to its size. It allocates nothing.</summary>
-	internal static WGPUStringView Label(string label, byte* utf8)
-	{
-		Utf8.FromUtf16(label, new(utf8, LabelSize), out _, out var length);
-		return new(utf8, length);
-	}
-
-	/// <summary>A 2D texture. RGBA8 ones can be viewed as sRGB and not. Null when the GPU refused it, as for all that is made here: that was reported under its label.</summary>
-	internal WGPUTexture CreateTexture(string label, int width, int height, WGPUTextureFormat format, WGPUTextureUsage usage, int samples = 1, int mipLevels = 1)
+	/// <summary>Makes a 2D texture.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="texture">What to make.</param>
+	public TextureId CreateTexture(string label, in TextureDescriptor texture)
 	{
 		if (IsRefused(label))
 			return default;
-		var formats = stackalloc[] { WGPUTextureFormat.RGBA8Unorm, WGPUTextureFormat.RGBA8UnormSrgb };
-		var isColor = format is WGPUTextureFormat.RGBA8Unorm or WGPUTextureFormat.RGBA8UnormSrgb;
-		var name = stackalloc byte[LabelSize];
-		WGPUTextureDescriptor descriptor = new()
-		{
-			label = Label(label, name),
-			usage = usage,
-			dimension = WGPUTextureDimension._2D,
-			size = new WGPUExtent3D((uint)width, (uint)height, 1),
-			format = format,
-			mipLevelCount = (uint)mipLevels,
-			sampleCount = (uint)samples,
-			viewFormatCount = isColor ? 2u : 0,
-			viewFormats = isColor ? formats : null,
-		};
-		var began = Errors.Begin(label);
-		var texture = wgpuDeviceCreateTexture(Device, &descriptor);
-		if (Errors.End(began))
-			return texture;
-		wgpuTextureRelease(texture);
+		if (texture.Format != TextureFormat.None)
+			return MakeTexture(label, texture);
+		Errors.Add(label, "it has no format");
 		return default;
 	}
 
-	/// <summary>A view of one mip level, or of all when <paramref name="level"/> is null.</summary>
-	internal static WGPUTextureView CreateView(WGPUTexture texture, WGPUTextureFormat format, int? level = null)
+	/// <summary>Makes a view of a texture; none, without an error, of none.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="texture">What it shows.</param>
+	/// <param name="view">How it shows it.</param>
+	public TextureViewId CreateView(string label, TextureId texture, in ViewDescriptor view)
+		=> texture.IsNull || IsRefused(label) ? default : MakeView(label, texture, view);
+
+	/// <summary>Makes a sampler.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="sampler">What to make.</param>
+	public SamplerId CreateSampler(string label, in SamplerDescriptor sampler) => IsRefused(label) ? default : MakeSampler(label, sampler);
+
+	/// <summary>Makes the layout of bind groups.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="bindings">What they have.</param>
+	public BindGroupLayoutId CreateLayout(string label, ReadOnlySpan<BindingLayout> bindings)
 	{
-		WGPUTextureViewDescriptor descriptor = new()
+		foreach (ref readonly var binding in bindings)
 		{
-			format = format,
-			dimension = WGPUTextureViewDimension._2D,
-			baseMipLevel = (uint)(level ?? 0),
-			mipLevelCount = level is null ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1,
-			arrayLayerCount = 1,
-			aspect = WGPUTextureAspect.All,
-		};
-		return wgpuTextureCreateView(texture, &descriptor);
+			if (binding.Size < 0)
+			{
+				Errors.Add(label, $"its binding {binding.Slot} has the size {binding.Size}");
+				return default;
+			}
+		}
+		return MakeLayout(label, bindings);
+	}
+
+	/// <summary>Makes a bind group. None as well, with an error, without a layout or with nothing at a binding.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="layout">Its layout.</param>
+	/// <param name="bindings">What is in it, all that the layout has.</param>
+	public BindGroupId CreateBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings)
+	{
+		if (IsRefused(label))
+			return default;
+		if (layout.IsNull)
+		{
+			Errors.Add(label, "its bind group has no layout");
+			return default;
+		}
+		foreach (ref readonly var binding in bindings)
+		{
+			if (binding.Buffer.IsNull && binding.View.IsNull && binding.Sampler.IsNull || binding.Size == 0)
+			{
+				Errors.Add(label, $"its bind group has nothing at binding {binding.Slot}");
+				return default;
+			}
+		}
+		return MakeBindGroup(label, layout, bindings);
+	}
+
+	/// <summary>Makes a pipeline. None as well, with an error, when a layout is none. A shader that does not compile is reported under the label of its stage.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="pipeline">What to make.</param>
+	public PipelineId CreatePipeline(string label, in PipelineDescriptor pipeline)
+	{
+		if (WhatIsWrongWith(pipeline) is not { } wrong)
+			return MakePipeline(label, pipeline);
+		Errors.Add(label, wrong);
+		return default;
+	}
+
+	/// <summary>Lets go of a buffer; of none it does nothing.</summary>
+	public void Release(BufferId buffer)
+	{
+		if (buffer.IsNotNull)
+			Free(buffer);
+	}
+
+	/// <summary>Lets go of a texture; of none it does nothing.</summary>
+	public void Release(TextureId texture)
+	{
+		if (texture.IsNotNull)
+			Free(texture);
+	}
+
+	/// <summary>Lets go of a view; of none it does nothing.</summary>
+	public void Release(TextureViewId view)
+	{
+		if (view.IsNotNull)
+			Free(view);
+	}
+
+	/// <summary>Lets go of a sampler; of none it does nothing.</summary>
+	public void Release(SamplerId sampler)
+	{
+		if (sampler.IsNotNull)
+			Free(sampler);
+	}
+
+	/// <summary>Lets go of a layout; of none it does nothing.</summary>
+	public void Release(BindGroupLayoutId layout)
+	{
+		if (layout.IsNotNull)
+			Free(layout);
+	}
+
+	/// <summary>Lets go of a bind group; of none it does nothing.</summary>
+	public void Release(BindGroupId group)
+	{
+		if (group.IsNotNull)
+			Free(group);
+	}
+
+	/// <summary>Lets go of a pipeline; of none it does nothing.</summary>
+	public void Release(PipelineId pipeline)
+	{
+		if (pipeline.IsNotNull)
+			Free(pipeline);
+	}
+
+	/// <summary>Writes into a buffer; into none it does nothing.</summary>
+	/// <param name="buffer">The buffer.</param>
+	/// <param name="offset">Where, in bytes: a multiple of 4.</param>
+	/// <param name="data">What. Its length is a multiple of 4.</param>
+	public void WriteBuffer(BufferId buffer, ulong offset, ReadOnlySpan<byte> data)
+	{
+		if (buffer.IsNotNull)
+			Write(buffer, offset, data);
+	}
+
+	/// <summary>Writes a rectangle of the first level of a texture; into none, or an empty one, it does nothing.</summary>
+	/// <param name="texture">The texture.</param>
+	/// <param name="x">Left edge.</param>
+	/// <param name="y">Upper edge.</param>
+	/// <param name="width">Width.</param>
+	/// <param name="height">Height.</param>
+	/// <param name="data">The rows, from the top; the last one may end with its last pixel.</param>
+	/// <param name="bytesPerRow">Bytes from one row to the next.</param>
+	public void WriteTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow)
+	{
+		if (texture.IsNull || width == 0 || height == 0)
+			return;
+		if (bytesPerRow == 0)
+			Errors.Add("texture", "it was written with 0 bytes per row");
+		else
+			Write(texture, x, y, width, height, data, bytesPerRow);
+	}
+
+	/// <summary>Closes the device. What was made with it goes first.</summary>
+	public abstract void Dispose();
+
+	/// <summary>Makes what <see cref="CreateBuffer(string, BufferUsage, ulong)"/> gives. None when it is refused, after adding that to <see cref="Errors"/>; the same for all of these.</summary>
+	protected abstract BufferId MakeBuffer(string label, BufferUsage usage, ulong size);
+
+	/// <summary>Makes what <see cref="CreateTexture"/> gives. It has a format.</summary>
+	protected abstract TextureId MakeTexture(string label, in TextureDescriptor texture);
+
+	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none.</summary>
+	protected abstract TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view);
+
+	/// <summary>Makes what <see cref="CreateSampler"/> gives.</summary>
+	protected abstract SamplerId MakeSampler(string label, in SamplerDescriptor sampler);
+
+	/// <summary>Makes what <see cref="CreateLayout"/> gives.</summary>
+	protected abstract BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings);
+
+	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>
+	protected abstract BindGroupId MakeBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings);
+
+	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, and no layout is none.</summary>
+	protected abstract PipelineId MakePipeline(string label, in PipelineDescriptor pipeline);
+
+	/// <summary>Lets go of a buffer, never none; the same for all of these.</summary>
+	protected abstract void Free(BufferId buffer);
+
+	/// <summary>Lets go of a texture.</summary>
+	protected abstract void Free(TextureId texture);
+
+	/// <summary>Lets go of a view.</summary>
+	protected abstract void Free(TextureViewId view);
+
+	/// <summary>Lets go of a sampler.</summary>
+	protected abstract void Free(SamplerId sampler);
+
+	/// <summary>Lets go of a layout.</summary>
+	protected abstract void Free(BindGroupLayoutId layout);
+
+	/// <summary>Lets go of a bind group.</summary>
+	protected abstract void Free(BindGroupId group);
+
+	/// <summary>Lets go of a pipeline.</summary>
+	protected abstract void Free(PipelineId pipeline);
+
+	/// <summary>Does what <see cref="WriteBuffer"/> says. The buffer is never none.</summary>
+	protected abstract void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data);
+
+	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none, and the rectangle never empty.</summary>
+	protected abstract void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow);
+
+	/// <summary>Whether <paramref name="count"/> items can be written at once.</summary>
+	internal bool CanWrite(int count, int stride) => (long)count * stride <= MaxWrite;
+
+	private static string? WhatIsWrongWith(in PipelineDescriptor pipeline)
+	{
+		if (pipeline.Vertex.Source is null || pipeline.Vertex.Label is null)
+			return "it has no vertex shader";
+		if (pipeline.Fragment.Source is null || pipeline.Fragment.Label is null)
+			return "it has no fragment shader";
+		if (pipeline.Groups is null)
+			return "its Groups are null";
+		var none = Array.IndexOf(pipeline.Groups, default);
+		if (none >= 0)
+			return $"its bind group {none} has no layout";
+		if (pipeline.Buffers is null)
+			return "its Buffers are null";
+		foreach (ref readonly var buffer in pipeline.Buffers.AsSpan())
+		{
+			if (buffer.Attributes is null)
+				return "a vertex buffer of it has no Attributes";
+		}
+		return null;
 	}
 
 	private bool IsRefused(string label)
@@ -258,84 +282,4 @@ public sealed unsafe class RenderDevice : IDisposable
 		Errors.Add(label, "refused by a test");
 		return true;
 	}
-
-	internal WGPUBuffer CreateBuffer(string label, WGPUBufferUsage usage, ulong size)
-	{
-		if (IsRefused(label))
-			return default;
-		var name = stackalloc byte[LabelSize];
-		WGPUBufferDescriptor descriptor = new() { label = Label(label, name), usage = usage, size = size };
-		var began = Errors.Begin(label);
-		var buffer = wgpuDeviceCreateBuffer(Device, &descriptor);
-		if (Errors.End(began))
-			return buffer;
-		wgpuBufferRelease(buffer);
-		return default;
-	}
-
-	/// <summary>A buffer for <paramref name="count"/> items, or for <paramref name="needed"/> when the GPU refuses that: only a refusal of those is reported.</summary>
-	/// <param name="count">Gets how many there is room for.</param>
-	internal WGPUBuffer CreateBuffer(string label, WGPUBufferUsage usage, int stride, int needed, ref int count)
-	{
-		var began = Errors.Count;
-		var buffer = CreateBuffer(label, usage, (ulong)count * (ulong)stride);
-		if (buffer.IsNotNull || count == needed)
-			return buffer;
-		Errors.Forget(began);
-		count = needed;
-		return CreateBuffer(label, usage, (ulong)count * (ulong)stride);
-	}
-
-	internal WGPUBindGroupLayout CreateLayout(string label, ReadOnlySpan<WGPUBindGroupLayoutEntry> entries)
-	{
-		var name = stackalloc byte[LabelSize];
-		fixed (WGPUBindGroupLayoutEntry* first = entries)
-		{
-			WGPUBindGroupLayoutDescriptor descriptor = new() { label = Label(label, name), entryCount = (nuint)entries.Length, entries = first };
-			var began = Errors.Begin(label);
-			var layout = wgpuDeviceCreateBindGroupLayout(Device, &descriptor);
-			if (Errors.End(began))
-				return layout;
-			wgpuBindGroupLayoutRelease(layout);
-			return default;
-		}
-	}
-
-	internal WGPUBindGroup CreateBindGroup(string label, WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
-	{
-		if (IsRefused(label))
-			return default;
-		// wgpu-native ends the process on these.
-		if (layout.IsNull)
-		{
-			Errors.Add(label, "its bind group has no layout");
-			return default;
-		}
-		foreach (ref readonly var entry in entries)
-		{
-			if (entry.buffer.IsNull && entry.textureView.IsNull && entry.sampler.IsNull)
-			{
-				Errors.Add(label, $"its bind group has nothing at binding {entry.binding}");
-				return default;
-			}
-		}
-
-		var name = stackalloc byte[LabelSize];
-		fixed (WGPUBindGroupEntry* first = entries)
-		{
-			WGPUBindGroupDescriptor descriptor = new() { label = Label(label, name), layout = layout, entryCount = (nuint)entries.Length, entries = first };
-			var began = Errors.Begin(label);
-			var group = wgpuDeviceCreateBindGroup(Device, &descriptor);
-			if (Errors.End(began))
-				return group;
-			wgpuBindGroupRelease(group);
-			return default;
-		}
-	}
-
-	[UnmanagedCallersOnly]
-	private static void OnAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* result, void* _) => *(WGPUAdapter*)result = adapter;
-
-	[UnmanagedCallersOnly]
-	private static void OnDevice(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* result, void* _) => *(WGPUDevice*)result = device;
 }

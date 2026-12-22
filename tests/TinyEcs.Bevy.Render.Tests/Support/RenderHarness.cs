@@ -3,12 +3,12 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>An app that renders to an image, on the device all tests share.</summary>
 public sealed class RenderHarness : IDisposable
 {
-	private static readonly Lazy<RenderDevice> s_device = new(() => RenderDevice.Create());
+	private static readonly Lazy<WgpuDevice> s_device = new(() => WgpuDevice.Create());
 
 	private readonly int _width;
 	private byte[] _pixels = [];
 
-	public static RenderDevice Device => s_device.Value;
+	public static WgpuDevice Device => s_device.Value;
 
 	public readonly App App = new(ThreadingMode.Single);
 	public readonly List<(string Source, Exception Error)> Errors = [];

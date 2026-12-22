@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -9,34 +7,34 @@ namespace TinyEcs.Bevy.Render;
 public struct GpuImage
 {
 	/// <summary>The texture.</summary>
-	public WGPUTexture Texture;
+	public TextureId Texture;
 	/// <summary>The view to sample.</summary>
-	public WGPUTextureView View;
+	public TextureViewId View;
 	/// <summary>How the image asks to be sampled. Shared by images that ask the same.</summary>
-	public WGPUSampler Sampler;
+	public SamplerId Sampler;
 	/// <summary>Size in pixels.</summary>
 	public int Width, Height;
 	/// <summary>Another number after each upload, never one used before: what was bound with another one is out of date.</summary>
 	public uint Version;
 
 	/// <summary>Views to draw into, blending in linear and in sRGB space; null when it is no render target.</summary>
-	internal WGPUTextureView Srgb, Unorm;
+	internal TextureViewId Srgb, Unorm;
 	/// <summary>What was drawn into it are sRGB values times alpha, as the UI writes them, not linear ones times alpha.</summary>
 	internal bool IsUi;
-	internal WGPUTextureFormat Format;
+	internal TextureFormat Format;
 	/// <summary>Those that <see cref="View"/> shows: 1 without mipmaps.</summary>
 	internal int MipLevels;
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
-public sealed unsafe class GpuImages : IDisposable
+public sealed class GpuImages : IDisposable
 {
 	// How often the mipmaps of an image are tried.
 	private const int MipmapTries = 3;
 
 	private readonly RenderDevice _device;
 	private readonly Dictionary<Handle<Image>, GpuImage> _images = [];
-	private readonly Dictionary<(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps), WGPUSampler> _samplers = [];
+	private readonly Dictionary<SamplerDescriptor, SamplerId> _samplers = [];
 	// Images whose mipmaps did not get to the GPU yet, as a frame may be dropped, and how often in a row they were refused.
 	private readonly Dictionary<Handle<Image>, int> _needMipmaps = [];
 	private uint _version;
@@ -54,6 +52,8 @@ public sealed unsafe class GpuImages : IDisposable
 
 	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
 	internal static string NameOf(Handle<Image> handle) => $"image {handle.Index} (generation {handle.Generation})";
+
+	private static string ViewNameOf(Handle<Image> handle) => NameOf(handle) + " view";
 
 	/// <summary>Sets <see cref="GpuImage.IsUi"/>, after <see cref="Prepare"/>, as a new texture does not have it.</summary>
 	internal void SetIsUi(Handle<Image> handle, bool isUi)
@@ -85,7 +85,7 @@ public sealed unsafe class GpuImages : IDisposable
 				continue;
 			}
 			ref var refused = ref CollectionsMarshal.GetValueRefOrNullRef(_needMipmaps, handle);
-			if (mipmaps.Make(frame, image))
+			if (mipmaps.Make(frame, image, Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge)))
 			{
 				refused = 0;
 				continue;
@@ -95,11 +95,13 @@ public sealed unsafe class GpuImages : IDisposable
 			if (++refused < MipmapTries)
 				continue;
 			_needMipmaps.Remove(handle);
-			wgpuTextureViewRelease(image.View);
-			image.View = RenderDevice.CreateView(image.Texture, image.Format, 0);
+			_device.Release(image.View);
+			image.View = _device.CreateView(ViewNameOf(handle), image.Texture, new(image.Format, 0));
 			image.MipLevels = 1; // so the next change makes a new texture, and tries again
 			image.Version = ++_version;
 			_images[handle] = image;
+			if (image.View.IsNull)
+				Remove(handle);
 		}
 	}
 
@@ -120,7 +122,7 @@ public sealed unsafe class GpuImages : IDisposable
 			Release(image);
 		_images.Clear();
 		foreach (var sampler in _samplers.Values)
-			wgpuSamplerRelease(sampler);
+			_device.Release(sampler);
 		_samplers.Clear();
 	}
 
@@ -130,15 +132,12 @@ public sealed unsafe class GpuImages : IDisposable
 			Release(image);
 	}
 
-	// Never wgpuTextureDestroy: a bind group that still holds the texture would then end the process at the next submit.
-	private static void Release(in GpuImage image)
+	private void Release(in GpuImage image)
 	{
-		wgpuTextureViewRelease(image.View);
-		if (image.Srgb.IsNotNull)
-			wgpuTextureViewRelease(image.Srgb);
-		if (image.Unorm.IsNotNull)
-			wgpuTextureViewRelease(image.Unorm);
-		wgpuTextureRelease(image.Texture);
+		_device.Release(image.View);
+		_device.Release(image.Srgb);
+		_device.Release(image.Unorm);
+		_device.Release(image.Texture);
 	}
 
 	private void Upload(Handle<Image> handle, Image source)
@@ -152,9 +151,9 @@ public sealed unsafe class GpuImages : IDisposable
 
 		var (format, pixel) = source.Format switch
 		{
-			ImageFormat.Rgba8UnormSrgb => (WGPUTextureFormat.RGBA8UnormSrgb, 4),
-			ImageFormat.Rgba8Unorm => (WGPUTextureFormat.RGBA8Unorm, 4),
-			_ => (WGPUTextureFormat.R8Unorm, 1),
+			ImageFormat.Rgba8UnormSrgb => (TextureFormat.Rgba8UnormSrgb, 4),
+			ImageFormat.Rgba8Unorm => (TextureFormat.Rgba8Unorm, 4),
+			_ => (TextureFormat.R8Unorm, 1),
 		};
 
 		if (source.IsRenderTarget && source.Mipmaps)
@@ -165,16 +164,18 @@ public sealed unsafe class GpuImages : IDisposable
 			|| image.Format != format || image.MipLevels != levels || image.Srgb.IsNotNull != source.IsRenderTarget)
 		{
 			Remove(handle);
-			var texture = _device.CreateTexture(NameOf(handle), source.Width, source.Height, format,
-				WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopyDst | WGPUTextureUsage.CopySrc
-				| (source.IsRenderTarget || levels > 1 ? WGPUTextureUsage.RenderAttachment : WGPUTextureUsage.None), mipLevels: levels);
+			var usage = TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget;
+			if (source.IsRenderTarget || levels > 1)
+				usage |= TextureUsage.Target;
+			var texture = _device.CreateTexture(NameOf(handle), new(source.Width, source.Height, format, usage, levels));
 			if (texture.IsNull)
 				return;
-			image = new() { Texture = texture, View = RenderDevice.CreateView(texture, format), Width = source.Width, Height = source.Height, Format = format, MipLevels = levels };
+			var name = ViewNameOf(handle);
+			image = new() { Texture = texture, View = _device.CreateView(name, texture, new(format)), Width = source.Width, Height = source.Height, Format = format, MipLevels = levels };
 			if (source.IsRenderTarget)
 			{
-				image.Srgb = RenderDevice.CreateView(texture, WGPUTextureFormat.RGBA8UnormSrgb);
-				image.Unorm = RenderDevice.CreateView(texture, WGPUTextureFormat.RGBA8Unorm);
+				image.Srgb = _device.CreateView(name, texture, new(TextureFormat.Rgba8UnormSrgb));
+				image.Unorm = _device.CreateView(name, texture, new(TextureFormat.Rgba8Unorm));
 				NewTargets.Add(handle);
 			}
 		}
@@ -182,16 +183,17 @@ public sealed unsafe class GpuImages : IDisposable
 		image.Sampler = Sampler(source.Filter, source.AddressMode, source.AddressModeV, levels > 1);
 		image.Version = ++_version;
 		_images[handle] = image;
+		if (image.View.IsNull || image.Sampler.IsNull || source.IsRenderTarget && (image.Srgb.IsNull || image.Unorm.IsNull))
+		{
+			// As if the texture had been refused.
+			Remove(handle);
+			return;
+		}
 		if (levels > 1)
 			_needMipmaps.TryAdd(handle, 0);
 
-		if (source.Data is not { } data)
-			return;
-		WGPUTexelCopyTextureInfo target = new() { texture = image.Texture, aspect = WGPUTextureAspect.All };
-		WGPUTexelCopyBufferLayout layout = new() { bytesPerRow = (uint)(source.Width * pixel), rowsPerImage = (uint)source.Height };
-		WGPUExtent3D size = new((uint)source.Width, (uint)source.Height, 1);
-		fixed (byte* pixels = data)
-			wgpuQueueWriteTexture(_device.Queue, &target, pixels, (nuint)data.Length, &layout, &size);
+		if (source.Data is { } data)
+			_device.WriteTexture(image.Texture, 0, 0, source.Width, source.Height, data, source.Width * pixel);
 	}
 
 	// Its fields are the user's to write, after the checks of its constructors too.
@@ -210,35 +212,12 @@ public sealed unsafe class GpuImages : IDisposable
 
 	/// <summary>Of these there is one of each. It stays this object's.</summary>
 	/// <param name="v">The same as <paramref name="u"/> when null.</param>
-	internal WGPUSampler Sampler(ImageFilter filter, ImageAddressMode u, ImageAddressMode? v = null, bool mipmaps = false)
+	/// <returns>None when the GPU refused it, which was reported: the next call asks again.</returns>
+	internal SamplerId Sampler(ImageFilter filter, ImageAddressMode u, ImageAddressMode? v = null, bool mipmaps = false)
 	{
-		var key = (filter, u, v ?? u, mipmaps);
-		if (!_samplers.TryGetValue(key, out var sampler))
-			_samplers.Add(key, sampler = CreateSampler(_device, filter, u, v ?? u, mipmaps));
+		SamplerDescriptor wanted = new(filter, u, v ?? u, mipmaps);
+		if (!_samplers.TryGetValue(wanted, out var sampler) && (sampler = _device.CreateSampler("sampler", wanted)).IsNotNull)
+			_samplers.Add(wanted, sampler);
 		return sampler;
-	}
-
-	internal static WGPUSampler CreateSampler(RenderDevice device, ImageFilter filter, ImageAddressMode u, ImageAddressMode v, bool mipmaps)
-	{
-		var sampling = filter == ImageFilter.Nearest ? WGPUFilterMode.Nearest : WGPUFilterMode.Linear;
-		WGPUSamplerDescriptor descriptor = new()
-		{
-			addressModeU = Address(u),
-			addressModeV = Address(v),
-			addressModeW = WGPUAddressMode.ClampToEdge,
-			magFilter = sampling,
-			minFilter = sampling,
-			mipmapFilter = mipmaps ? WGPUMipmapFilterMode.Linear : WGPUMipmapFilterMode.Nearest,
-			lodMaxClamp = 32,
-			maxAnisotropy = 1,
-		};
-		return wgpuDeviceCreateSampler(device.Device, &descriptor);
-
-		static WGPUAddressMode Address(ImageAddressMode mode) => mode switch
-		{
-			ImageAddressMode.Repeat => WGPUAddressMode.Repeat,
-			ImageAddressMode.MirrorRepeat => WGPUAddressMode.MirrorRepeat,
-			_ => WGPUAddressMode.ClampToEdge,
-		};
 	}
 }

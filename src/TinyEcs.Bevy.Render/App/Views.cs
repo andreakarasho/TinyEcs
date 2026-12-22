@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -164,28 +162,20 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	}
 
 	// Of View in the shader: a struct there ends at a multiple of 16.
-	private const ulong ViewSize = 160;
+	private const int ViewSize = 160;
 
 	private readonly RenderDevice _device;
-	private readonly GpuBuffer<Uniform> _uniforms = new("views", WGPUBufferUsage.Uniform);
-	private WGPUBuffer _bound;
-	private WGPUBindGroup _group;
+	private readonly GpuBuffer<Uniform> _uniforms = new("views", BufferUsage.Uniform);
+	private BufferId _bound;
+	private BindGroupId _group;
 
 	/// <summary>The layout of the group, for <see cref="PipelineCache.AddLayout"/>.</summary>
-	public WGPUBindGroupLayout Layout { get; private set; }
+	public BindGroupLayoutId Layout { get; private set; }
 
 	public ViewUniforms(RenderDevice device)
 	{
 		_device = device;
-		Layout = device.CreateLayout("views",
-		[
-			new()
-			{
-				binding = 0,
-				visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment,
-				buffer = new() { type = WGPUBufferBindingType.Uniform, hasDynamicOffset = true, minBindingSize = ViewSize },
-			},
-		]);
+		Layout = device.CreateLayout("views", [new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, ViewSize, HasOffset: true)]);
 	}
 
 	/// <summary>False when the GPU refused it, which was reported: then no view can be drawn.</summary>
@@ -211,7 +201,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 		if (_uniforms.Buffer.IsNull)
 			return false;
 		_bound = _uniforms.Buffer;
-		_group = _device.CreateBindGroup("views", Layout, [new() { binding = 0, buffer = _bound, size = ViewSize }]);
+		_group = _device.CreateBindGroup("views", Layout, [new(0, _bound, size: ViewSize)]);
 		return _group.IsNotNull;
 	}
 
@@ -222,15 +212,13 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	{
 		ReleaseGroup();
 		_uniforms.Dispose();
-		if (Layout.IsNotNull)
-			wgpuBindGroupLayoutRelease(Layout);
+		_device.Release(Layout);
 		Layout = default;
 	}
 
 	private void ReleaseGroup()
 	{
-		if (_group.IsNotNull)
-			wgpuBindGroupRelease(_group);
+		_device.Release(_group);
 		_group = default;
 		_bound = default;
 	}
