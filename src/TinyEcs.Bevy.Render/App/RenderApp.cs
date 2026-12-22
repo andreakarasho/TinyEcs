@@ -96,15 +96,15 @@ public sealed class RenderApp : IDisposable
 	}
 
 	/// <summary>The pixels of an image as they are on the GPU, RGBA8 rows from the top. Waits for the GPU.</summary>
-	/// <exception cref="ArgumentException">The image is not on the GPU, or has another format than RGBA8.</exception>
+	/// <exception cref="ArgumentException">The image is not on the GPU, is a cube, or has another format than RGBA8.</exception>
 	/// <exception cref="InvalidOperationException">The GPU did not give them.</exception>
 	public byte[] ReadImage(Handle<Image> image)
 	{
 		ObjectDisposedException.ThrowIf(IsDisposed, this);
-		if (!App.GetResource<GpuImages>().TryGet(image, out var source))
+		if (!App.GetResource<GpuImages>().TryGetAny(image, out var source))
 			throw new ArgumentException("The image is not on the GPU: it was removed, or not drawn a frame since it was added.", nameof(image));
-		if (source.Format == TextureFormat.R8Unorm)
-			throw new ArgumentException("The image is not RGBA8.", nameof(image));
+		if (source.IsCube || source.Format is not (TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb))
+			throw new ArgumentException("The image is no RGBA8 picture.", nameof(image));
 
 		return Device.ReadTexture(source.Texture, source.Width, source.Height) ?? throw new InvalidOperationException("The GPU did not give the pixels of the image.");
 	}

@@ -1158,6 +1158,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
 - For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
   layers with a sampler that compares.
+- For skies: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader that reads the six as a cube
+  (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1195,7 +1197,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 |---|---|
 | `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays` | Say what the GPU is. The last two are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
-| `Write`, `Read` | Copy bytes to a buffer or texture, and pixels back. |
+| `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
 | `Close` | Closes the device: the last call it gets, once. |
@@ -1218,7 +1220,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **Depth** is 1 near and 0 far: buffers are cleared to 0, and what is greater or equal passes. **Clip space** has y up and z from 0 to 1.
   Textures, viewports and scissors begin at the top left. The front of a triangle goes round counterclockwise,
   or clockwise for a pipeline that is `Mirrored`.
-- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
+- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture and sky, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
   own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
@@ -1265,6 +1267,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::mesh3d_vertex` | those of the material | vertex |
 | `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
+| `tinyecs::skybox` | none | both |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass`, `tinyecs::fxaa` or `tinyecs::bloom` when it is the vertex shader of that | both |

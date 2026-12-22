@@ -234,6 +234,37 @@ public sealed class BloomTests : LitScene
 	}
 
 	[GpuFact]
+	public void SoftThreshold()
+	{
+		Square(0.55f);
+		var without = WithoutBloom();
+		Bloom Below(float softness) => Bloom.OldSchool with { Intensity = 0.15f, Prefilter = new() { Threshold = 0.6f, ThresholdSoftness = softness } };
+		Glow(Below(0));
+		Assert.Equal(without, Picture());
+		Glow(Below(1));
+		Frame();
+		GlowsOutwards();
+	}
+
+	// Only the blurred picture is shown, and blurring changes nothing of an even one but by the weight against flickering.
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(5)]
+	[InlineData(40)]
+	public void BrightLightCountsLess(float light)
+	{
+		Wall(new() { BaseColor = Color.Black, Emissive = new(light) });
+		World.Get<Tonemapping>(_camera) = Tonemapping.Reinhard;
+		Glow(new() { Intensity = 1, LowFrequencyBoost = 0 });
+		Frame();
+		var (corner, middle) = (light / 8, light / 2);
+		var calm = 4 * corner / (1 + corner / 4) + middle / (1 + middle / 4);
+		var shown = calm / (1 + calm);
+		ShowsLinear(shown, shown, shown);
+		ShowsLinear(shown, shown, shown, 5, 50);
+	}
+
+	[GpuFact]
 	public void Additive()
 	{
 		Square(0.4f);

@@ -383,6 +383,46 @@ public sealed class WgpuDeviceTests : UiScene
 		device.Release(texture);
 	}
 
+	// A cube filled by Image.CubeDirection shows each direction where the GPU looks for it.
+	[GpuFact]
+	public void CubeIsSeenByDirection()
+	{
+		RenderDevice device = RenderHarness.Device;
+		const int Size = 32;
+		Vector3[] directions = [new(1, 0.3f, -0.6f), new(-1, 0.5f, 0.2f), new(0.4f, 1, 0.7f), new(-0.3f, -1, 0.6f), new(0.2f, 0.6f, 1), new(0.7f, -0.4f, -1)];
+		var texture = device.CreateTexture("cube", new(Size, Size, TextureFormat.Rgba16Float, TextureUsage.Sampled | TextureUsage.CopyTarget, Layers: 6));
+		var cube = device.CreateView("cube", texture, new(TextureFormat.Rgba16Float, Kind: ViewKind.Cube));
+		Vector4[] shown = [];
+		Assert.Empty(ErrorsOf(() =>
+		{
+			for (var face = 0; face < 6; face++)
+			{
+				var pixels = CubeImageTests.Floats(Size, Size, (x, y) => new(Vector3.Normalize(Image.CubeDirection(face, (x + 0.5f) / Size * 2 - 1, (y + 0.5f) / Size * 2 - 1)) / 2 + new Vector3(0.5f), 1));
+				device.WriteTexture(texture, 0, 0, Size, Size, pixels.Data, Size * 8, face);
+			}
+			shown = CubeProbe.See(cube, 0, directions);
+		}));
+		for (var i = 0; i < directions.Length; i++)
+		{
+			var expected = new Vector4(Vector3.Normalize(directions[i]) / 2 + new Vector3(0.5f), 1);
+			Assert.True(Vector4.Distance(expected, shown[i]) < 2 / 255f, $"{i}: expected {expected}, got {shown[i]}");
+		}
+		device.Release(cube);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void CubeOfFiveLayersIsRefused()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var texture = device.CreateTexture("five", new(4, 4, TextureFormat.Rgba16Float, TextureUsage.Sampled | TextureUsage.CopyTarget, Layers: 5));
+		var view = new TextureViewId(1);
+		Assert.Equal("five view", Assert.Single(ErrorsOf(() => view = device.CreateView("five view", texture, new(TextureFormat.Rgba16Float, Kind: ViewKind.Cube)))).Source);
+		Assert.True(view.IsNull);
+		Assert.NotEmpty(ErrorsOf(() => device.WriteTexture(texture, 0, 0, 1, 1, new byte[8], 8, layer: 5)));
+		device.Release(texture);
+	}
+
 	// Two layers of one texture, each drawn in a pass of its own, and both read in a third.
 	[GpuFact]
 	public void DepthAloneIsKeptByLayer()

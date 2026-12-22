@@ -17,7 +17,7 @@ public readonly ref struct BindGroupBuilder
 	public void Uniform<T>(uint binding, in T value) where T : unmanaged
 		=> _groups.AddUniform(binding, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
 
-	/// <summary>A <c>texture_2d&lt;f32&gt;</c>.</summary>
+	/// <summary>A <c>texture_2d&lt;f32&gt;</c>. A cube is none: it is reported, and what it is for is not drawn.</summary>
 	public void Texture(uint binding, Handle<Image> image) => _groups.Add(binding, BindingKind.Texture, image);
 
 	/// <summary>A <c>sampler</c>, as the image asks to be sampled.</summary>

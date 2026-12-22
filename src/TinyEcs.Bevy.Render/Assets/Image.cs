@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using StbImageSharp;
 
 namespace TinyEcs.Bevy.Render;
@@ -12,6 +13,8 @@ public enum ImageFormat
 	Rgba8Unorm,
 	/// <summary>One byte per pixel.</summary>
 	R8Unorm,
+	/// <summary>Four half floats per pixel, 8 bytes, linear: for light above white. Not for a render target.</summary>
+	Rgba16Float,
 }
 
 /// <summary>How an image is sampled between pixels.</summary>
@@ -35,11 +38,11 @@ public enum ImageAddressMode
 }
 
 /// <summary>An image asset: pixels, and how to sample them.</summary>
-public sealed class Image
+public sealed partial class Image
 {
 	/// <summary>Size in pixels.</summary>
 	public int Width, Height;
-	/// <summary>Pixels, rows from the top; null for a render target.</summary>
+	/// <summary>Pixels, rows from the top; null for a render target. Of a cube the pixels of its six faces, one after the other.</summary>
 	public byte[]? Data;
 	/// <summary>Pixel format.</summary>
 	public ImageFormat Format;
@@ -51,13 +54,18 @@ public sealed class Image
 	public ImageAddressMode? AddressModeV;
 	/// <summary>
 	/// Whether smaller copies are made of it on the GPU, so that it does not shimmer on a mesh that shows it much smaller
-	/// than it is, and a smooth one stays sharp on a floor seen at a flat angle. They take a third more memory. Sprites and the UI do not use them. Render targets have none: that is reported.
+	/// than it is, and a smooth one stays sharp on a floor seen at a flat angle. They take a third more memory. Sprites and the UI do not use them. Render targets have none: that is reported. A cube has them always.
 	/// </summary>
 	public bool Mipmaps;
 	/// <summary>Whether cameras can draw into it.</summary>
 	public bool IsRenderTarget;
+	/// <summary>
+	/// Whether it is a cube, what is seen in every direction from one place: six square faces of <see cref="Width"/> by <see cref="Height"/> pixels, +X, -X, +Y, -Y, +Z and -Z,
+	/// that lie as <see cref="ViewKind.CubeArray"/> says. Its z is that of the world negated. It is no picture: what shows pictures reports it, and is not drawn.
+	/// </summary>
+	public bool IsCube;
 
-	/// <summary>Decodes a PNG, JPEG, BMP or TGA file.</summary>
+	/// <summary>Decodes a PNG, JPEG, BMP, TGA or Radiance HDR file, as <see cref="FromEncoded"/>.</summary>
 	/// <exception cref="InvalidDataException">The file is not an image that can be decoded.</exception>
 	public static Image FromFile(string path)
 	{
@@ -72,11 +80,16 @@ public sealed class Image
 		}
 	}
 
-	/// <summary>Decodes the bytes of a PNG, JPEG, BMP or TGA file.</summary>
+	/// <summary>
+	/// Decodes the bytes of a PNG, JPEG, BMP or TGA file, or those of a Radiance HDR file (.hdr) into <see cref="ImageFormat.Rgba16Float"/>. In that, values are cut off at 65504, the largest
+	/// that fits. It has to be at least 8 pixels wide, and to have less than 134,217,728 of them.
+	/// </summary>
 	/// <exception cref="InvalidDataException">The bytes are not an image that can be decoded.</exception>
 	public static Image FromEncoded(byte[] bytes)
 	{
-		SizeOf(bytes);
+		var (width, height) = SizeOf(bytes);
+		if (IsHdr(bytes))
+			return FromHdr(bytes, width, height);
 		ImageResult? result;
 		try
 		{
@@ -91,6 +104,34 @@ public sealed class Image
 		if (result is null || result.Width <= 0 || result.Height <= 0)
 			throw new InvalidDataException("Could not decode the image: unknown format or no pixels.");
 		return FromPixels(result.Width, result.Height, result.Data);
+	}
+
+	private static bool IsHdr(ReadOnlySpan<byte> bytes) => bytes.StartsWith("#?RADIANCE"u8) || bytes.StartsWith("#?RGBE"u8);
+
+	private static Image FromHdr(byte[] bytes, int width, int height)
+	{
+		if (width < 8)
+			throw new InvalidDataException($"Could not decode the image: an HDR file has to be at least 8 pixels wide, not {width}.");
+		if (height <= 0)
+			throw new InvalidDataException("Could not decode the image: it has no pixels.");
+		// The decoder allocates what the header states. A row takes 4 bytes, and 2 for each 127 pixels of a channel; one that is too wide for that is not compressed.
+		if (bytes.Length < height * (width < 32768 ? 4 + (width + 126L) / 127 * 8 : width * 4L))
+			throw new InvalidDataException($"Could not decode the image: the file is too short for {width}x{height} pixels.");
+		float[] light;
+		try
+		{
+			light = ImageResultFloat.FromStream(new EndingStream(bytes), ColorComponents.RedGreenBlueAlpha).Data;
+		}
+		catch (Exception e) when (e is not OutOfMemoryException)
+		{
+			throw new InvalidDataException($"Could not decode the image: {e.Message}", e);
+		}
+
+		var data = new byte[light.Length * 2];
+		var halves = MemoryMarshal.Cast<byte, Half>(data.AsSpan());
+		for (var i = 0; i < light.Length; i++)
+			halves[i] = (Half)MathF.Min(light[i], MostLight);
+		return FromPixels(width, height, data, ImageFormat.Rgba16Float);
 	}
 
 	/// <summary>
@@ -129,10 +170,12 @@ public sealed class Image
 		}
 	}
 
-	/// <summary>Throws at its end, where the decoder reads zeros: it looks for the header of a cut JPEG without end.</summary>
+	/// <summary>Throws at its end, where the decoder reads zeros, or what it read before: it looks for the header of a cut JPEG without end, and fills up a cut HDR file.</summary>
 	private sealed class EndingStream(ArraySegment<byte> bytes) : MemoryStream(bytes.Array!, bytes.Offset, bytes.Count)
 	{
-		public override int ReadByte() => base.ReadByte() is >= 0 and var value ? value : throw new EndOfStreamException("it ends within its header.");
+		public override int ReadByte() => base.ReadByte() is >= 0 and var value ? value : throw new EndOfStreamException("it ends too early.");
+
+		public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, count) is var read && read == count ? read : throw new EndOfStreamException("it ends too early.");
 	}
 
 	/// <summary>An image over <paramref name="data"/>, which is not copied.</summary>
@@ -141,11 +184,18 @@ public sealed class Image
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-		var expected = (long)width * height * (format == ImageFormat.R8Unorm ? 1 : 4);
+		var expected = (long)width * height * BytesPerPixel(format);
 		if (data.Length != expected)
 			throw new ArgumentException($"A {width}x{height} {format} image takes {expected} bytes, not {data.Length}.", nameof(data));
 		return new() { Width = width, Height = height, Data = data, Format = format };
 	}
+
+	internal static int BytesPerPixel(ImageFormat format) => format switch
+	{
+		ImageFormat.R8Unorm => 1,
+		ImageFormat.Rgba16Float => 8,
+		_ => 4,
+	};
 
 	/// <summary>An empty image for a camera to draw into.</summary>
 	public static Image NewRenderTarget(int width, int height)

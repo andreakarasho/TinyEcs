@@ -240,7 +240,7 @@ public abstract class RenderDevice : IDisposable
 			Write(buffer, offset, data);
 	}
 
-	/// <summary>Writes a rectangle of the first level of a texture; into none, or an empty one, it does nothing.</summary>
+	/// <summary>Writes a rectangle of the first level of one layer of a texture; into none, or an empty one, it does nothing.</summary>
 	/// <param name="texture">The texture.</param>
 	/// <param name="x">Left edge.</param>
 	/// <param name="y">Upper edge.</param>
@@ -248,14 +248,17 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="height">Height.</param>
 	/// <param name="data">The rows, from the top; the last one may end with its last pixel.</param>
 	/// <param name="bytesPerRow">Bytes from one row to the next.</param>
-	public void WriteTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow)
+	/// <param name="layer">The layer.</param>
+	public void WriteTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer = 0)
 	{
 		if (texture.IsNull || width == 0 || height == 0 || _isDisposed)
 			return;
 		if (bytesPerRow == 0)
 			Errors.Add("texture", "it was written with 0 bytes per row");
+		else if (layer < 0)
+			Errors.Add("texture", $"it was written to the layer {layer}");
 		else
-			Write(texture, x, y, width, height, data, bytesPerRow);
+			Write(texture, x, y, width, height, data, bytesPerRow, layer);
 	}
 
 	/// <summary>The pixels of the first level of a texture with four bytes for each: rows from the top, without gaps. Waits for the GPU. Null when it gave none, was lost, or has no room for them.</summary>
@@ -464,8 +467,8 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="WriteBuffer"/> says. The buffer is never none.</summary>
 	protected abstract void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data);
 
-	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none, and the rectangle never empty.</summary>
-	protected abstract void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow);
+	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none, the rectangle never empty, and the layer never negative.</summary>
+	protected abstract void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer);
 
 	/// <summary>Does what <see cref="ReadTexture"/> says. The texture is never none, and the size never empty.</summary>
 	protected abstract byte[]? Read(TextureId texture, int width, int height);
