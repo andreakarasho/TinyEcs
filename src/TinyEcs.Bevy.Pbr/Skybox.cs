@@ -5,8 +5,8 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcs.Bevy.Pbr;
 
 /// <summary>
-/// Component of a <see cref="Camera3d"/>: a picture of all directions, which shows wherever nothing opaque is, and behind all that is transparent. It turns with the camera, but
-/// does not move with it. The camera's <see cref="Tonemapping"/> changes it as it changes the scene. An orthographic camera looks the same way everywhere, so it shows one colour.
+/// Component of a <see cref="Camera3d"/>: a picture of all directions, which shows wherever nothing opaque is, and behind all that is transparent. It is infinitely far away:
+/// turning the camera shows another part of it, and moving the camera changes nothing. The camera's <see cref="Tonemapping"/> changes it as it changes the scene. An orthographic camera looks the same way everywhere, so it shows one colour.
 /// </summary>
 public struct Skybox
 {
@@ -58,9 +58,7 @@ internal sealed unsafe class SkyboxDrawer : IDrawer, IDisposable
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
 			// The space of a cube is left-handed.
 			let light = textureSample(picture, picture_sampler, in.direction * vec3f(1, 1, -1)).rgb * sky.brightness;
-			// As main_pass_post_lighting_processing.
-			let most = select(1e15, tinyecs_most_light, sky.curve == 0);
-			return tinyecs_tone_mapping(sky.curve, vec4f(min(light, vec3f(most)), 1), tone_table, tone_sampler);
+			return tinyecs_tone_mapping(sky.curve, vec4f(tinyecs_limited(light, sky.curve), 1), tone_table, tone_sampler);
 		}
 		""";
 

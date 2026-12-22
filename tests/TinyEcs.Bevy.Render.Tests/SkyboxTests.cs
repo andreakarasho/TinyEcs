@@ -78,7 +78,9 @@ public sealed class SkyboxTests : Scene3d
 	[InlineData(false, 64, 64, 0, 0)]
 	[InlineData(false, 128, 64, 0, 0)] // wider than high
 	[InlineData(true, 128, 96, 40, 20)] // a part of the target
-	public void EdgesAreWhereTheyBelong(bool isPart, int width, int height, int left, int top)
+	[InlineData(false, 64, 64, 0, 0, -1, 1, 1)] // a camera that mirrors
+	[InlineData(false, 64, 64, 0, 0, 2, 1, 4)] // one with an uneven scale: it sees a half of the face, and a quarter
+	public void EdgesAreWhereTheyBelong(bool isPart, int width, int height, int left, int top, float scaleX = 1, float scaleY = 1, float scaleZ = 1)
 	{
 		using var h = new RenderHarness(width, height, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
 		var camera = h.App.GetWorld().Entity().Set(Tonemapping.None).Set(Msaa.Off).Set(Projection.Perspective(MathF.PI / 2)).Set(new Camera3d())
@@ -86,13 +88,15 @@ public sealed class SkyboxTests : Scene3d
 			.Set(new Skybox { Image = h.Images.Add(Places()), Brightness = s_asItIs });
 		if (!isPart)
 			left = (width - 64) / 2;
+		// The pixel of the face that a ray through a pixel of the picture goes to.
+		int Seen(int at, float scale) => (int)MathF.Floor(32 + (at + 0.5f - 32) * scale / scaleZ);
 		for (var face = 0; face < 6; face++)
 		{
-			camera.Set(new Transform().LookingAt(s_looks[face].To, s_looks[face].Up));
+			camera.Set(new Transform().LookingAt(s_looks[face].To, s_looks[face].Up) with { Scale = new(scaleX, scaleY, scaleZ) });
 			h.Frame();
 			Assert.Empty(h.Errors);
 			for (var i = 0; i < 64 * 64; i++)
-				IsAbout(PlaceOn(face, i % 64, i / 64), h.Pixel(left + i % 64, top + i / 64), $"face {face}, ({i % 64}, {i / 64})");
+				IsAbout(PlaceOn(face, Seen(i % 64, scaleX), Seen(i / 64, scaleY)), h.Pixel(left + i % 64, top + i / 64), $"face {face}, ({i % 64}, {i / 64})");
 			if (width == 128 && !isPart && face == 4)
 				Assert.Equal((PlaceOn(1, 0, 0).B, PlaceOn(0, 0, 0).B), (h.Pixel(16, 32).B, h.Pixel(111, 32).B));
 		}

@@ -8,6 +8,11 @@ internal sealed class FinalPass : IDisposable
 		// The most that Rgba16Float holds. More would be infinity, which ends as black.
 		const tinyecs_most_light = 65504.0;
 
+		// Light that a curve is to get: without one what a camera with Hdr can keep. Before a curve only infinity is too much: less would change the hue.
+		fn tinyecs_limited(light: vec3f, curve: u32) -> vec3f {
+			return min(light, vec3f(select(1e15, tinyecs_most_light, curve == 0)));
+		}
+
 		// The number of the curve is that of view.tonemapping. The table has a width of 48 * 48, one slice for each step of blue. The alpha stays as it was.
 		fn tinyecs_tone_mapping(curve: u32, color: vec4f, table: texture_2d<f32>, table_sampler: sampler) -> vec4f {
 			let light = max(color.rgb, vec3f(0));
