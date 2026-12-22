@@ -274,7 +274,48 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public int CopyChars;
     public int CopyLines;
 
-    public string Display() => Masked ? new string(MaskChar, Buffer.Length) : Buffer.ToString();
+    // Kept as strings while the buffer stays the same: the systems read them every frame.
+    private string _value = string.Empty, _mask = string.Empty;
+
+    /// <summary>The buffer as a string.</summary>
+    internal string Value
+    {
+        get
+        {
+            if (!Buffer.Equals(_value.AsSpan())) _value = Buffer.ToString();
+            return _value;
+        }
+    }
+
+    public string Display()
+    {
+        if (!Masked) return Value;
+        if (_mask.Length != Buffer.Length || (_mask.Length > 0 && _mask[0] != MaskChar))
+            _mask = new string(MaskChar, Buffer.Length);
+        return _mask;
+    }
+
+    private readonly Dictionary<(int Start, int Count), string> _slices = new();
+    private string _sliced = string.Empty;
+    private int _sliceChars;
+
+    /// <summary>A part of <paramref name="display"/>, kept for the next frame, which measures the same ones.</summary>
+    internal string Slice(string display, int start, int count)
+    {
+        if (count == display.Length) return display;
+        // What a caret and a selection take is less than four times the text; the rest is from where they were before.
+        if (!ReferenceEquals(display, _sliced) || _sliceChars > display.Length * 4)
+        {
+            _slices.Clear();
+            (_sliced, _sliceChars) = (display, 0);
+        }
+        if (!_slices.TryGetValue((start, count), out var slice))
+        {
+            _slices.Add((start, count), slice = display.Substring(start, count));
+            _sliceChars += count;
+        }
+        return slice;
+    }
 
     // Text width source for all caret / selection / click math. A seam so tests
     // can pin the metrics; defaults to the bound Measurer.
@@ -320,7 +361,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
         if (count <= 0) return 0;
         var s = Display();
         if (count > s.Length) count = s.Length;
-        return MeasureWidth(s.Substring(0, count), FontId);
+        return MeasureWidth(Slice(s, 0, count), FontId);
     }
 
     // ── ITextEditHandler ──────────────────────────────────────────────
@@ -448,7 +489,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
             var rows = Rows;
             var start = rows[row].Start;
             var take = Math.Clamp(column, 0, Math.Max(0, s.Length - start));
-            float cx = take <= 0 ? 0 : MeasureWidth(s.Substring(start, take), FontId);
+            float cx = take <= 0 ? 0 : MeasureWidth(Slice(s, start, take), FontId);
             return (cx, RowTop(row));
         }
         // The host wrap drives index→row + x (buffer char counts) and the row
@@ -469,7 +510,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
             if (cursor < end || (last && !endsWithNewline))
             {
                 int rel = Math.Clamp(cursor - ln.Start, 0, ln.Count);
-                float x = rel <= 0 ? 0 : MeasureWidth(s.Substring(ln.Start, rel), FontId);
+                float x = rel <= 0 ? 0 : MeasureWidth(Slice(s, ln.Start, rel), FontId);
                 return (x, y);
             }
             y += ln.Height > 0 ? ln.Height : LineHeight;

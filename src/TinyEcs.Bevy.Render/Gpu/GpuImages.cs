@@ -107,10 +107,9 @@ public sealed unsafe class GpuImages : IDisposable
 
 	private void Upload(Handle<Image> handle, Image source)
 	{
-		var name = NameOf(handle);
 		if (Problem(source) is { } problem)
 		{
-			_device.Errors.Add(name, problem);
+			_device.Errors.Add(NameOf(handle), problem);
 			Remove(handle);
 			return;
 		}
@@ -126,7 +125,7 @@ public sealed unsafe class GpuImages : IDisposable
 			|| image.Format != format || image.Srgb.IsNotNull != source.IsRenderTarget)
 		{
 			Remove(handle);
-			var texture = _device.CreateTexture(name, source.Width, source.Height, format,
+			var texture = _device.CreateTexture(NameOf(handle), source.Width, source.Height, format,
 				WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopyDst | WGPUTextureUsage.CopySrc
 				| (source.IsRenderTarget ? WGPUTextureUsage.RenderAttachment : WGPUTextureUsage.None));
 			if (texture.IsNull)
