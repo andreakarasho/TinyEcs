@@ -102,6 +102,7 @@ public struct RenderPlugin : IPlugin
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		render.Own(new Blitter(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource })));
+		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
 	private static void AddRenderSystems(App render)
@@ -117,7 +118,9 @@ public struct RenderPlugin : IPlugin
 		render.AddSystem((Res<ExtractedAssets<Image>> extracted, Res<GpuImages> images) => images.Value.Prepare(extracted.Value))
 			.InStage(RenderSteps.PrepareAssets).Build();
 		render.AddSystem((Res<ExtractedAssets<Shader>> extracted, Res<PipelineCache> pipelines) => pipelines.Value.Prepare(extracted.Value))
-			.InStage(RenderSteps.PrepareAssets).Build();
+			.InStage(RenderSteps.PrepareAssets).Chain().Build();
+		render.AddSystem((Res<GpuImages> images, Res<Mipmaps> mipmaps, Res<RenderFrame> frame) => images.Value.MakeMipmaps(mipmaps.Value, frame.Value))
+			.InStage(RenderSteps.PrepareAssets).Chain().Build();
 		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<Outputs> outputs, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
 				=> PrepareViews(window.Value, views.Value.Views, outputs.Value, uniforms.Value, phases.Value))
 			.InStage(RenderSteps.PrepareViews).Build();
@@ -128,8 +131,8 @@ public struct RenderPlugin : IPlugin
 
 		Render.Core2d.Build(render);
 
-		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<BindGroups> groups)
-				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, groups.Value))
+		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<BindGroups> groups, Res<GpuImages> images)
+				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, groups.Value, images.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
@@ -153,11 +156,13 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count);
 	}
 
-	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, BindGroups groups)
+	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, BindGroups groups, GpuImages images)
 	{
 		groups.Upload();
 		var shown = surface.Draw(window, outputs, blitter, frame);
 		var submitted = frame.Submit();
+		if (submitted)
+			images.Submitted();
 		if (shown)
 			surface.Finish(submitted);
 		textures.FreeUnused();

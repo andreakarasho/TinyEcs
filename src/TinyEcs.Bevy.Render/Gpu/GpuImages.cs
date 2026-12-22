@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using WebGPU;
 using static WebGPU.WebGPU;
 
@@ -22,14 +24,21 @@ public struct GpuImage
 	/// <summary>What was drawn into it are sRGB values times alpha, as the UI writes them, not linear ones times alpha.</summary>
 	internal bool IsUi;
 	internal WGPUTextureFormat Format;
+	/// <summary>Those that <see cref="View"/> shows: 1 without mipmaps.</summary>
+	internal int MipLevels;
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
 public sealed unsafe class GpuImages : IDisposable
 {
+	// How often the mipmaps of an image are tried.
+	private const int MipmapTries = 3;
+
 	private readonly RenderDevice _device;
 	private readonly Dictionary<Handle<Image>, GpuImage> _images = [];
-	private readonly WGPUSampler[] _samplers = new WGPUSampler[4];
+	private readonly Dictionary<(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps), WGPUSampler> _samplers = [];
+	// Images whose mipmaps did not get to the GPU yet, as a frame may be dropped, and how often in a row they were refused.
+	private readonly Dictionary<Handle<Image>, int> _needMipmaps = [];
 	private uint _version;
 
 	/// <summary>Render targets whose texture was made this frame.</summary>
@@ -65,18 +74,54 @@ public sealed unsafe class GpuImages : IDisposable
 			Upload(extracted.Changed[i], extracted.Values[i]);
 	}
 
+	/// <summary>Records the mipmaps of what was uploaded, after <see cref="Prepare"/>; again each frame until <see cref="Submitted"/>.</summary>
+	internal void MakeMipmaps(Mipmaps mipmaps, RenderFrame frame)
+	{
+		foreach (var handle in _needMipmaps.Keys)
+		{
+			if (!_images.TryGetValue(handle, out var image))
+			{
+				_needMipmaps.Remove(handle);
+				continue;
+			}
+			ref var refused = ref CollectionsMarshal.GetValueRefOrNullRef(_needMipmaps, handle);
+			if (mipmaps.Make(frame, image))
+			{
+				refused = 0;
+				continue;
+			}
+
+			_device.Errors.Add(NameOf(handle), $"its mipmaps could not be made: after {MipmapTries} tries it is drawn without them");
+			if (++refused < MipmapTries)
+				continue;
+			_needMipmaps.Remove(handle);
+			wgpuTextureViewRelease(image.View);
+			image.View = RenderDevice.CreateView(image.Texture, image.Format, 0);
+			image.MipLevels = 1; // so the next change makes a new texture, and tries again
+			image.Version = ++_version;
+			_images[handle] = image;
+		}
+	}
+
+	/// <summary>The commands of the frame were sent to the GPU, those of <see cref="MakeMipmaps"/> with them.</summary>
+	internal void Submitted()
+	{
+		foreach (var (handle, refused) in _needMipmaps)
+		{
+			if (refused == 0)
+				_needMipmaps.Remove(handle);
+		}
+	}
+
 	/// <summary>Releases every image and sampler.</summary>
 	public void Dispose()
 	{
 		foreach (var image in _images.Values)
 			Release(image);
 		_images.Clear();
-		foreach (ref var sampler in _samplers.AsSpan())
-		{
-			if (sampler.IsNotNull)
-				wgpuSamplerRelease(sampler);
-			sampler = default;
-		}
+		foreach (var sampler in _samplers.Values)
+			wgpuSamplerRelease(sampler);
+		_samplers.Clear();
 	}
 
 	private void Remove(Handle<Image> handle)
@@ -112,16 +157,20 @@ public sealed unsafe class GpuImages : IDisposable
 			_ => (WGPUTextureFormat.R8Unorm, 1),
 		};
 
+		if (source.IsRenderTarget && source.Mipmaps)
+			_device.Errors.Add(NameOf(handle), "its Mipmaps are ignored: a render target has none");
+		var levels = source.Mipmaps && !source.IsRenderTarget ? BitOperations.Log2((uint)Math.Max(source.Width, source.Height)) + 1 : 1;
+
 		if (!_images.TryGetValue(handle, out var image) || image.Width != source.Width || image.Height != source.Height
-			|| image.Format != format || image.Srgb.IsNotNull != source.IsRenderTarget)
+			|| image.Format != format || image.MipLevels != levels || image.Srgb.IsNotNull != source.IsRenderTarget)
 		{
 			Remove(handle);
 			var texture = _device.CreateTexture(NameOf(handle), source.Width, source.Height, format,
 				WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopyDst | WGPUTextureUsage.CopySrc
-				| (source.IsRenderTarget ? WGPUTextureUsage.RenderAttachment : WGPUTextureUsage.None));
+				| (source.IsRenderTarget || levels > 1 ? WGPUTextureUsage.RenderAttachment : WGPUTextureUsage.None), mipLevels: levels);
 			if (texture.IsNull)
 				return;
-			image = new() { Texture = texture, View = RenderDevice.CreateView(texture, format), Width = source.Width, Height = source.Height, Format = format };
+			image = new() { Texture = texture, View = RenderDevice.CreateView(texture, format), Width = source.Width, Height = source.Height, Format = format, MipLevels = levels };
 			if (source.IsRenderTarget)
 			{
 				image.Srgb = RenderDevice.CreateView(texture, WGPUTextureFormat.RGBA8UnormSrgb);
@@ -130,9 +179,11 @@ public sealed unsafe class GpuImages : IDisposable
 			}
 		}
 
-		image.Sampler = Sampler(source.Filter, source.AddressMode);
+		image.Sampler = Sampler(source.Filter, source.AddressMode, source.AddressModeV, levels > 1);
 		image.Version = ++_version;
 		_images[handle] = image;
+		if (levels > 1)
+			_needMipmaps.TryAdd(handle, 0);
 
 		if (source.Data is not { } data)
 			return;
@@ -158,26 +209,36 @@ public sealed unsafe class GpuImages : IDisposable
 	}
 
 	/// <summary>Of these there is one of each. It stays this object's.</summary>
-	internal WGPUSampler Sampler(ImageFilter filter, ImageAddressMode mode)
+	/// <param name="v">The same as <paramref name="u"/> when null.</param>
+	internal WGPUSampler Sampler(ImageFilter filter, ImageAddressMode u, ImageAddressMode? v = null, bool mipmaps = false)
 	{
-		ref var sampler = ref _samplers[(filter == ImageFilter.Nearest ? 1 : 0) + (mode == ImageAddressMode.Repeat ? 2 : 0)];
-		if (sampler.IsNull)
-		{
-			var address = mode == ImageAddressMode.Repeat ? WGPUAddressMode.Repeat : WGPUAddressMode.ClampToEdge;
-			var sampling = filter == ImageFilter.Nearest ? WGPUFilterMode.Nearest : WGPUFilterMode.Linear;
-			WGPUSamplerDescriptor descriptor = new()
-			{
-				addressModeU = address,
-				addressModeV = address,
-				addressModeW = address,
-				magFilter = sampling,
-				minFilter = sampling,
-				mipmapFilter = WGPUMipmapFilterMode.Nearest,
-				lodMaxClamp = 32,
-				maxAnisotropy = 1,
-			};
-			sampler = wgpuDeviceCreateSampler(_device.Device, &descriptor);
-		}
+		var key = (filter, u, v ?? u, mipmaps);
+		if (!_samplers.TryGetValue(key, out var sampler))
+			_samplers.Add(key, sampler = CreateSampler(_device, filter, u, v ?? u, mipmaps));
 		return sampler;
+	}
+
+	internal static WGPUSampler CreateSampler(RenderDevice device, ImageFilter filter, ImageAddressMode u, ImageAddressMode v, bool mipmaps)
+	{
+		var sampling = filter == ImageFilter.Nearest ? WGPUFilterMode.Nearest : WGPUFilterMode.Linear;
+		WGPUSamplerDescriptor descriptor = new()
+		{
+			addressModeU = Address(u),
+			addressModeV = Address(v),
+			addressModeW = WGPUAddressMode.ClampToEdge,
+			magFilter = sampling,
+			minFilter = sampling,
+			mipmapFilter = mipmaps ? WGPUMipmapFilterMode.Linear : WGPUMipmapFilterMode.Nearest,
+			lodMaxClamp = 32,
+			maxAnisotropy = 1,
+		};
+		return wgpuDeviceCreateSampler(device.Device, &descriptor);
+
+		static WGPUAddressMode Address(ImageAddressMode mode) => mode switch
+		{
+			ImageAddressMode.Repeat => WGPUAddressMode.Repeat,
+			ImageAddressMode.MirrorRepeat => WGPUAddressMode.MirrorRepeat,
+			_ => WGPUAddressMode.ClampToEdge,
+		};
 	}
 }

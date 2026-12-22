@@ -207,8 +207,8 @@ public sealed unsafe class RenderDevice : IDisposable
 		return new(utf8, length);
 	}
 
-	/// <summary>A 2D texture without mipmaps. RGBA8 ones can be viewed as sRGB and not. Null when the GPU refused it, as for all that is made here: that was reported under its label.</summary>
-	internal WGPUTexture CreateTexture(string label, int width, int height, WGPUTextureFormat format, WGPUTextureUsage usage, int samples = 1)
+	/// <summary>A 2D texture. RGBA8 ones can be viewed as sRGB and not. Null when the GPU refused it, as for all that is made here: that was reported under its label.</summary>
+	internal WGPUTexture CreateTexture(string label, int width, int height, WGPUTextureFormat format, WGPUTextureUsage usage, int samples = 1, int mipLevels = 1)
 	{
 		if (IsRefused(label))
 			return default;
@@ -222,7 +222,7 @@ public sealed unsafe class RenderDevice : IDisposable
 			dimension = WGPUTextureDimension._2D,
 			size = new WGPUExtent3D((uint)width, (uint)height, 1),
 			format = format,
-			mipLevelCount = 1,
+			mipLevelCount = (uint)mipLevels,
 			sampleCount = (uint)samples,
 			viewFormatCount = isColor ? 2u : 0,
 			viewFormats = isColor ? formats : null,
@@ -235,13 +235,15 @@ public sealed unsafe class RenderDevice : IDisposable
 		return default;
 	}
 
-	internal static WGPUTextureView CreateView(WGPUTexture texture, WGPUTextureFormat format)
+	/// <summary>A view of one mip level, or of all when <paramref name="level"/> is null.</summary>
+	internal static WGPUTextureView CreateView(WGPUTexture texture, WGPUTextureFormat format, int? level = null)
 	{
 		WGPUTextureViewDescriptor descriptor = new()
 		{
 			format = format,
 			dimension = WGPUTextureViewDimension._2D,
-			mipLevelCount = 1,
+			baseMipLevel = (uint)(level ?? 0),
+			mipLevelCount = level is null ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1,
 			arrayLayerCount = 1,
 			aspect = WGPUTextureAspect.All,
 		};
