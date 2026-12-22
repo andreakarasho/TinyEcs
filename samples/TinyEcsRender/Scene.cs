@@ -188,7 +188,7 @@ sealed class ScenePlugin : IPlugin
 				.Insert(new Chomp());
 	}
 
-	private static Image Pepe() => Image.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png"));
+	internal static Image Pepe() => Image.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png"));
 
 	private const int ChompSize = 32;
 

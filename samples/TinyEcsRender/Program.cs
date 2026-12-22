@@ -16,6 +16,8 @@ if (Options.Parse(args, out var wrong) is not { } options)
 }
 var (maxFrames, count, screenshot, scale) = options;
 var size = new Vector2(1280, 720);
+if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+	return 1;
 
 var app = new App();
 app.AddPlugin(new SdlWindowPlugin
@@ -48,7 +50,8 @@ else
 }
 
 var events = app.GetResource<WindowEvents>();
-for (var frame = 0; frame < maxFrames && !events.CloseRequested; frame++)
+var done = 0;
+for (; done < maxFrames && !events.CloseRequested; done++)
 {
 	var start = Stopwatch.GetTimestamp();
 	app.Update();
@@ -57,11 +60,31 @@ for (var frame = 0; frame < maxFrames && !events.CloseRequested; frame++)
 stress?.Print();
 
 var render = app.GetResource<RenderApp>();
-if (screenshot is not null)
-	Png.Write(screenshot, render.ReadImage(target.Image), (int)(size.X * scale));
+var complete = maxFrames == int.MaxValue || done == maxFrames;
+if (!complete)
+	Console.Error.WriteLine($"The window was closed after {done} of {maxFrames} frames{(screenshot is null ? "" : ", so there is no screenshot")}.");
+else if (screenshot is not null)
+{
+	var pixels = render.ReadImage(target.Image);
+	complete = TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+}
 render.Dispose();
 app.GetResource<SdlWindow>().Dispose();
-return 0;
+return complete ? 0 : 1;
+
+static bool TryWrite(string path, Action write)
+{
+	try
+	{
+		write();
+		return true;
+	}
+	catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+	{
+		Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
+		return false;
+	}
+}
 
 static string ContentFile(string name) => Path.Combine(AppContext.BaseDirectory, "Content", name);
 

@@ -43,8 +43,8 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 
 	internal float MeasureWidth(ReadOnlySpan<char> run, ushort fontId, ushort fontSize)
 	{
-		// The editor measures every prefix: one may end inside a surrogate pair or a "\r\n".
-		if (run.Length > 0 && (char.IsHighSurrogate(run[^1]) || run[^1] == '\r'))
+		// The editor measures every prefix: one may end inside a "\r\n".
+		if (run.Length > 0 && run[^1] == '\r')
 			run = run[..^1];
 		return MeasureText(run, fontId, fontSize, 0).Width;
 	}

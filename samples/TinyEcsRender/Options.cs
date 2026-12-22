@@ -7,7 +7,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 {
 	public const string Usage = """
 		Usage: TinyEcsRender [--frames N] [--stress N] [--screenshot PATH [--scale S]]
-		  --frames N         stops after N frames; 120 with --screenshot unless given
+		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N moving sprites instead of the scene, without vertical sync; prints how long the frames took
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4

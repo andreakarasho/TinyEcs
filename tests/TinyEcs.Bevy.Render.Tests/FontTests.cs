@@ -7,7 +7,8 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 public class FontTests
 {
-	internal static readonly Font Roboto = Font.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+	private static readonly string RobotoPath = Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf");
+	internal static readonly Font Roboto = Font.FromFile(RobotoPath);
 
 	private static UiFontRegistry Registry()
 	{
@@ -27,20 +28,36 @@ public class FontTests
 	[Fact]
 	public void BytesThatAreNoFontThrow()
 	{
-		var cut = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"))[..50_000];
+		var cut = File.ReadAllBytes(RobotoPath)[..50_000];
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(cut));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes([]));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(new byte[64]));
 	}
 
+	private static Span<byte> Table(byte[] font, ReadOnlySpan<byte> name)
+	{
+		var entry = 12;
+		while (!font.AsSpan(entry, 4).SequenceEqual(name))
+			entry += 16;
+		return font.AsSpan((int)BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(entry + 8)));
+	}
+
+	// As the symbol fonts of Windows: no table maps from Unicode.
+	[Fact]
+	public void FontWithoutAUnicodeTableThrows()
+	{
+		var bytes = File.ReadAllBytes(RobotoPath);
+		var cmap = Table(bytes, "cmap"u8);
+		for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(cmap[2..]); i++)
+			BinaryPrimitives.WriteUInt32BigEndian(cmap[(4 + i * 8)..], 3 << 16); // Windows, symbol
+		Assert.NotNull(Assert.Throws<InvalidDataException>(() => Font.FromBytes(bytes)).InnerException);
+	}
+
 	// Roboto with another ascender and descender: a size is divided by their distance.
 	private static byte[] WithLine(short ascender, short descender)
 	{
-		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
-		var entry = 12;
-		while (!bytes.AsSpan(entry, 4).SequenceEqual("hhea"u8))
-			entry += 16;
-		var table = bytes.AsSpan((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(entry + 8)));
+		var bytes = File.ReadAllBytes(RobotoPath);
+		var table = Table(bytes, "hhea"u8);
 		BinaryPrimitives.WriteInt16BigEndian(table[4..], ascender);
 		BinaryPrimitives.WriteInt16BigEndian(table[6..], descender);
 		return bytes;
@@ -75,7 +92,7 @@ public class FontTests
 	[Fact]
 	public void FontKeepsItsOwnBytes()
 	{
-		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var bytes = File.ReadAllBytes(RobotoPath);
 		var font = Font.FromBytes(bytes);
 		Array.Clear(bytes);
 		Assert.Equal(Roboto.Glyph('A'), font.Glyph('A'));
@@ -173,6 +190,12 @@ public class FontTests
 		Assert.Equal(a, measurer.MeasureWidth("a\uD83D", 0, 40));
 		Assert.Equal(a, measurer.MeasureWidth("a\r", 0, 40));
 		Assert.Equal(0f, measurer.MeasureWidth("\uD83D", 0, 40));
+		// The layout measures what the editor does.
+		Assert.Equal(a, measurer.MeasureText("a\uD83D", 0, 40, 3).Width);
+		Assert.Equal((0f, 40f), (measurer.MeasureText("\uD83D", 0, 40, 0).Width, measurer.MeasureText("\uD83D", 0, 40, 0).Height));
+		var rows = new List<TextRow>();
+		measurer.WrapRows("a\n\uD83D", 0, 40, 100, null, rows);
+		Assert.Equal(new[] { (0, 2, a), (2, 1, 0f) }, rows.Select(r => (r.Start, r.Count, r.Width)));
 
 		const string text = "a😀b";
 		var last = 0f;

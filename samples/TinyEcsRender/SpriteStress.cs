@@ -62,7 +62,7 @@ sealed class SpriteStress : IPlugin
 		_output = Describe(app);
 		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
 		{
-			var pepe = images.Value.Add(Image.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png")));
+			var pepe = images.Value.Add(ScenePlugin.Pepe());
 			commands.Spawn().Insert(new Camera2d()).Insert(new Camera { Target = Target }).Insert(new Projection { Scale = 1 / Scale });
 			var random = new Random(1);
 			for (var i = 0; i < Count; i++)

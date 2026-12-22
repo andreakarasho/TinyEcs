@@ -53,5 +53,36 @@ namespace TinyEcs.Tests
             for (var i = 0; i < 5; i++)
                 app.Update();
         }
+
+        // What a schedule between two frames spends is not part of either frame, nor is what was spent before
+        // the profiler was on.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Spike_line_counts_only_the_merges_and_observers_of_its_frame(bool enabledFromTheStart)
+        {
+            using var world = new World();
+            var app = new App(world, ThreadingMode.Single);
+            var schedule = Stage.Custom("Schedule");
+            var profiler = app.GetResource<SystemProfiler>();
+            profiler.SpikeThresholdMs = 1e-9; // every frame
+            profiler.Enabled = enabledFromTheStart;
+            var report = new SystemProfileReport();
+            app.AddResource(report);
+            app.AddSchedule(schedule);
+            app.AddObserver<OnDespawn>(static _ => System.Threading.Thread.Sleep(200));
+            app.AddSystem(static (Commands commands) => commands.Entity(commands.Spawn().Id).Despawn()).InStage(schedule).Build();
+            app.Update();
+            while (report.TryRead(out _)) { }
+
+            app.RunSchedule(schedule);
+            profiler.Enabled = true;
+            app.Update();
+
+            Assert.True(report.TryRead(out var line));
+            var parts = System.Text.RegularExpressions.Regex.Match(line, "merge=(.+?) observers=(.+?) ");
+            Assert.True(parts.Success, line);
+            Assert.True(double.Parse(parts.Groups[1].Value) + double.Parse(parts.Groups[2].Value) < 100, line);
+        }
     }
 }

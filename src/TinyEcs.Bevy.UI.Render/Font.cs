@@ -27,14 +27,22 @@ public sealed unsafe class Font
 
 	/// <summary>
 	/// Makes a font of the bytes of a TTF or OTF file, which are copied. Take them from a source you trust: the glyphs
-	/// inside are read without a check, so a malicious file can end the process.
+	/// inside are read without a check, so a damaged or malicious file can end the process.
 	/// </summary>
-	/// <exception cref="InvalidDataException">The bytes are no font, are cut short, or its lines have no height.</exception>
+	/// <exception cref="InvalidDataException">The bytes are no font, are cut short, have no table for Unicode, as some symbol fonts, or its lines have no height.</exception>
 	public static Font FromBytes(byte[] data)
 	{
-		if (!TablesFit(data) || CreateFont(data, 0) is not { } info)
-			throw new InvalidDataException("Not a TrueType or OpenType font.");
-		var font = new Font(info);
+		Font font;
+		try
+		{
+			if (!TablesFit(data) || CreateFont(data, 0) is not { } info)
+				throw new InvalidDataException("Not a TrueType or OpenType font.");
+			font = new Font(info);
+		}
+		catch (Exception e) when (e is not InvalidDataException)
+		{
+			throw new InvalidDataException($"The font cannot be used: {e.Message}", e);
+		}
 		// A size is divided by their distance.
 		if (font._ascent <= font._descent)
 			throw new InvalidDataException("The font's ascender is not above its descender.");

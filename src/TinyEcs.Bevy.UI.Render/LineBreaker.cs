@@ -15,10 +15,13 @@ internal static class LineBreaker
 {
 	/// <summary>Replaces <paramref name="lines"/> with the lines of <paramref name="text"/>, at least one. Only
 	/// <see cref="TextWrapMode.Words"/> looks at <paramref name="maxWidth"/>, and 0 or less is no limit. A word wider
-	/// than it breaks between letters.</summary>
+	/// than it breaks between letters. A high surrogate that ends the text is left out.</summary>
 	public static void Break(Font font, ReadOnlySpan<char> text, float px, float letterSpacing, float maxWidth, TextWrapMode wrap, List<TextLine> lines)
 	{
 		lines.Clear();
+		// The first half of a character that is not whole yet: the editor measures every prefix.
+		if (text.Length > 0 && char.IsHighSurrogate(text[^1]))
+			text = text[..^1];
 		if (wrap != TextWrapMode.Words || maxWidth <= 0)
 			maxWidth = float.PositiveInfinity;
 
