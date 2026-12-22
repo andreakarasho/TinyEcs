@@ -116,6 +116,12 @@ internal sealed class CameraTexture : IDisposable
 	public readonly TextureViewId Multisampled, Depth;
 	private readonly RenderDevice _device;
 	private readonly TextureId _multisampled, _depth;
+	private TextureId _finished;
+	private TextureViewId _finishedView;
+	private bool _hasFinished, _usedFinished;
+
+	/// <summary>Format of <see cref="Finished"/>.</summary>
+	public const TextureFormat FinishedFormat = TextureFormat.Rgba8UnormSrgb;
 
 	/// <summary>False when the GPU refused any of it, as when it is too large, which was reported.</summary>
 	public bool IsUsable => View.IsNotNull && Depth.IsNotNull && (Samples == 1 || Multisampled.IsNotNull);
@@ -135,8 +141,38 @@ internal sealed class CameraTexture : IDisposable
 		Depth = device.CreateView("camera depth view", _depth, new(PipelineCache.DepthFormat));
 	}
 
+	/// <summary>For the picture after the tone curve, which <see cref="Fxaa"/> reads. Made when first asked for. Null when the GPU refused it, which was reported.</summary>
+	public TextureViewId Finished()
+	{
+		_usedFinished = true;
+		if (!_hasFinished)
+		{
+			_hasFinished = true;
+			_finished = _device.CreateTexture("camera finished", new(Width, Height, FinishedFormat, TextureUsage.Target | TextureUsage.Sampled));
+			_finishedView = _device.CreateView("camera finished view", _finished, new(FinishedFormat));
+		}
+		return _finishedView;
+	}
+
+	/// <summary>Ends a frame: frees <see cref="Finished"/> when no camera asked for it.</summary>
+	public void EndFrame()
+	{
+		Used = false;
+		if (!_usedFinished)
+			ReleaseFinished();
+		_usedFinished = false;
+	}
+
+	private void ReleaseFinished()
+	{
+		_device.Release(_finishedView);
+		_device.Release(_finished);
+		(_finishedView, _finished, _hasFinished) = (default, default, false);
+	}
+
 	public void Dispose()
 	{
+		ReleaseFinished();
 		_device.Release(View);
 		_device.Release(Texture);
 		_device.Release(Multisampled);
@@ -181,7 +217,7 @@ internal sealed class CameraTextures(RenderDevice device) : IDisposable
 				_textures.RemoveAt(i);
 				continue;
 			}
-			_textures[i].Used = false;
+			_textures[i].EndFrame();
 		}
 	}
 

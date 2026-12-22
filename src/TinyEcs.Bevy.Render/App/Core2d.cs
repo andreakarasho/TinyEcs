@@ -66,7 +66,7 @@ internal static class Core2d
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			final.Draw(view, texture, glow, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, view.Viewport);
+			final.Draw(view, texture, glow, output.Srgb, TextureFormat.Rgba8UnormSrgb, view.Viewport);
 	}
 }
 
