@@ -209,7 +209,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
                 _textRows.Add(new TextRow(covered, end - covered, XOf(covered, nl < 0 ? end : nl), lineHeight));
                 covered = end;
             }
-            if (_textRows.Count == 0 || (s.Length > 0 && s[^1] == '\n'))
+            if (_textRows.Count == 0 || (s.Length > 0 && s[^1] == '\n' && _textRows[^1].Count > 0))
                 _textRows.Add(new TextRow(s.Length, 0, 0, lineHeight));
             return _textRows;
         }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Linq;
 using TinyEcs.Bevy.UI.Paint;
 using TinyEcs;
 using TinyEcs.Bevy;
@@ -786,6 +787,132 @@ public class UiTextFieldTests
 		SetCaret(edit, 13);
 		PressKey(app, KeyCode.Up);
 		Assert.Equal(6, edit.State.Cursor);
+	}
+
+	// ── a wrapped field follows its caret ───────────────────────────────────
+
+	private const string Lines = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11";
+
+	// The caret's band, as the host is told to paint it, inside the frame.
+	private static void CaretIsInView(App app, (ulong Frame, ulong Glyph) field, string when)
+	{
+		for (var i = 0; i < 4; i++) app.Update();
+		var world = app.GetWorld();
+		var (frame, glyph, multi) = (world.Get<ComputedNode>(field.Frame), world.Get<ComputedNode>(field.Glyph), world.Get<MultilineText>(field.Glyph));
+		var top = glyph.Position.Y + multi.CaretY - frame.Position.Y;
+		Assert.True(multi.CaretH > 0 && top >= 0 && top + multi.CaretH <= frame.Size.Y + 0.01f, $"{when}: the caret is at {top}..{top + multi.CaretH} of {frame.Size.Y}");
+	}
+
+	[Theory]
+	[InlineData(Overflow.Scroll)]
+	[InlineData(Overflow.Clip)]
+	public void A_wrapped_field_keeps_its_caret_in_view(Overflow overflow)
+	{
+		var app = MakeApp();
+		app.GetResource<UiClipboard>().Backend = new FakeClipboard { Text = "x\ny\nz\nx\ny\nz\nw" };
+		var field = SpawnWrapped(app, Lines, 180, overflow: overflow);
+		CaretIsInView(app, field, "focused at the end");
+		for (var i = 0; i < 6; i++) PressKey(app, KeyCode.Enter);
+		CaretIsInView(app, field, "Enter");
+		Type(app, "some words that are wrapped to several rows of the field, more than fit in it at once, so that the last is far below");
+		CaretIsInView(app, field, "typed");
+		for (var i = 0; i < 12; i++) { PressKey(app, KeyCode.Up); CaretIsInView(app, field, "Up " + i); }
+		for (var i = 0; i < 12; i++) { PressKey(app, KeyCode.Down); CaretIsInView(app, field, "Down " + i); }
+		PressKey(app, KeyCode.Home, KeyCode.LeftControl);
+		Assert.Equal(0, app.GetResource<ActiveTextEdit>().State.Cursor);
+		CaretIsInView(app, field, "Ctrl+Home");
+		PressKey(app, KeyCode.V, KeyCode.LeftControl);
+		CaretIsInView(app, field, "pasted");
+		PressKey(app, KeyCode.End, KeyCode.LeftControl);
+		CaretIsInView(app, field, "Ctrl+End");
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		CaretIsInView(app, field, "undone");
+		PressKey(app, KeyCode.End, KeyCode.LeftControl);
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		CaretIsInView(app, field, "redone");
+	}
+
+	[Theory]
+	[InlineData(Overflow.Scroll)]
+	[InlineData(Overflow.Clip)]
+	public void Clicks_and_drags_are_right_in_a_scrolled_wrapped_field(Overflow overflow)
+	{
+		var app = MakeApp();
+		var field = SpawnWrapped(app, Lines, 180, overflow: overflow);
+		CaretIsInView(app, field, "focused at the end");
+		var edit = app.GetResource<ActiveTextEdit>();
+		var world = app.GetWorld();
+		var time = 0f;
+		int LineOf(int at) => edit.Display()[..at].Count(c => c == '\n');
+		void Mouse(float x, float y, bool down)
+		{
+			app.GetResource<UiPointer>().Position = new(x, y);
+			app.GetResource<UiPointer>().Down = down;
+			var mouse = app.GetResource<MouseInput>();
+			mouse.SetSnapshot(new(x, y), down ? MouseButtons.Left : MouseButtons.None);
+			mouse.Update(time += 16);
+			app.Update();
+		}
+
+		// The middle of the frame shows some line; that is the one clicked.
+		var glyph = world.Get<ComputedNode>(field.Glyph);
+		Assert.True(glyph.Position.Y < 60);
+		var line = (int)((130 - glyph.Position.Y) / edit.LineHeight);
+		app.GetResource<Time>().Total += 1000;
+		foreach (var down in new[] { false, true, true, true }) Mouse(101, 130, down);
+		Assert.Equal(line, LineOf(edit.State.Cursor));
+
+		// Held above the frame it walks to the first line, below it to the last.
+		for (var i = 0; i < 60; i++) Mouse(101, 60, true);
+		Assert.Equal((0, line), (edit.State.Cursor, LineOf(edit.State.SelectStart)));
+		CaretIsInView(app, field, "dragged up");
+		for (var i = 0; i < 60; i++) Mouse(150, 200, true);
+		Assert.Equal((edit.Length, line), (edit.State.Cursor, LineOf(edit.State.SelectStart)));
+		CaretIsInView(app, field, "dragged down");
+		Mouse(150, 200, false);
+	}
+
+	[Fact]
+	public void A_wrapped_field_scrolled_by_the_wheel_stays_until_the_caret_moves()
+	{
+		var app = MakeApp();
+		var field = SpawnWrapped(app, Lines, 180);
+		CaretIsInView(app, field, "focused at the end");
+		var world = app.GetWorld();
+		Assert.True(world.Get<ScrollPosition>(field.Frame).OffsetY > 50);
+		world.Get<ScrollPosition>(field.Frame).OffsetY = 0;
+		for (var i = 0; i < 10; i++) app.Update();
+		Assert.Equal(0, world.Get<ScrollPosition>(field.Frame).OffsetY);
+		PressKey(app, KeyCode.Left);
+		CaretIsInView(app, field, "Left");
+	}
+
+	// A host's wrap may have a row for the empty line after a last '\n', or none.
+	private sealed class WithLastRow : ITextEditMeasurer
+	{
+		private readonly ITextEditMeasurer _m = TextEditMeasurer.For(new SimpleTextMeasurer());
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0) => _m.MeasureText(text, fontId, fontSize, letterSpacing, maxWidth);
+		public float MeasureWidth(string text, ushort fontId, ushort fontSize) => _m.MeasureWidth(text, fontId, fontSize);
+		public float LineHeight(ushort fontId, ushort fontSize) => _m.LineHeight(fontId, fontSize);
+		public (float Top, float Height, float Cell) CaretMetrics(ushort fontId, ushort fontSize) => _m.CaretMetrics(fontId, fontSize);
+		public void WrapRows(string text, ushort fontId, ushort fontSize, int wrapWidth, object? style, System.Collections.Generic.List<TextRow> rows)
+		{
+			_m.WrapRows(text, fontId, fontSize, wrapWidth, style, rows);
+			if (text.EndsWith('\n')) rows.Add(new TextRow(text.Length, 0, 0, LineHeight(fontId, fontSize)));
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void The_empty_last_line_of_a_wrapped_field_is_one_row(bool measured)
+	{
+		var app = MakeApp();
+		var edit = app.GetResource<ActiveTextEdit>();
+		if (measured) edit.Bind(new WithLastRow());
+		var field = SpawnWrapped(app, "a\n", 180);
+		Assert.Equal(edit.LineHeight, edit.CaretXY(2).Y);
+		Assert.Equal(2 * edit.LineHeight, app.GetWorld().Get<UiNode>(field.Glyph).Height.Value);
 	}
 
 	private static (ulong Frame, ulong Glyph) SpawnWrapped(App app, string text, int wrap, float height = 60, Overflow overflow = Overflow.Scroll, ushort size = 16)

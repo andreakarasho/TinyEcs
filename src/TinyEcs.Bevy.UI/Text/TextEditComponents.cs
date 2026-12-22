@@ -109,7 +109,8 @@ public struct TextCaret { public ulong Target; }
 /// <summary>On a spawned field's glyph: where its text origin is for mouse caret
 /// mapping — the frame's ComputedNode x + OffsetX - Scroll. Single-line: Row is
 /// the absolute text row, RowLeft its unscrolled Left, Scroll how far the editor
-/// slid it to keep the caret inside a clipping frame.</summary>
+/// slid it to keep the caret inside a clipping frame. Wrapped: Scroll is how far
+/// up it moved the row, and the text origin is the glyph's own box.</summary>
 public struct TextFieldGeom { public ulong Frame; public float OffsetX; public ulong Row; public float RowLeft, Scroll; }
 
 /// <summary>The caret bar overlay of a spawned field. Offset* shift it from the

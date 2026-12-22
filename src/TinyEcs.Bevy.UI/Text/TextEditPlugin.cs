@@ -1428,8 +1428,11 @@ public sealed class UiTextEditPlugin : IPlugin
                 continue;
             var (_, rowNode) = rowRow;
 
+            // The row of a wrapped field, the one that keeps its place in the flow, moves up. In a frame that
+            // scrolls it stays: SelfEditCaretScroll scrolls the frame.
+            bool wrapped = rowNode.Ref.RelativeInsets;
             float want = 0f;
-            if (ent.Ref == a.Entity && !a.CustomMultiline && !rowNode.Ref.Clips
+            if (ent.Ref == a.Entity && a.CustomMultiline == wrapped && !rowNode.Ref.Clips
                 && nodes.TryGet(g.Frame, out var frameRow) && computed.TryGet(g.Frame, out var frameCnRow))
             {
                 var (_, frameNode) = frameRow;
@@ -1437,7 +1440,24 @@ public sealed class UiTextEditPlugin : IPlugin
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
                 var border = frameNode.Ref.BorderInsets();
                 float visible = frameCn.Ref.Size.X - border.Left - border.Right - 2f * g.RowLeft;
-                if (frameNode.Ref.Clips && visible > 0f)
+                if (wrapped)
+                {
+                    var (_, caretY) = a.CaretXY(a.State.Cursor);
+                    var (inkTop, inkHeight, _) = a.CaretMetrics();
+                    caretY += inkTop;
+                    var pad = frameNode.Ref.Padding;
+                    visible = frameCn.Ref.Size.Y - border.Top - border.Bottom - Px(pad.Top) - Px(pad.Bottom);
+                    if (frameNode.Ref.Clips && !frameNode.Ref.ScrollsY && visible >= inkHeight)
+                    {
+                        want = g.Scroll;
+                        if (caretY + inkHeight - want > visible - FollowMargin)
+                            want = caretY + inkHeight - visible + FollowMargin;
+                        if (caretY - want < FollowMargin)
+                            want = caretY - FollowMargin;
+                        want = Math.Clamp(want, 0f, MathF.Max(0f, a.RowTop(a.TextRows.Count) - visible));
+                    }
+                }
+                else if (frameNode.Ref.Clips && visible > 0f)
                 {
                     float caretX = a.CaretXY(a.State.Cursor).X;
                     float textW = a.CaretXY(a.Buffer.Length).X;
@@ -1452,9 +1472,12 @@ public sealed class UiTextEditPlugin : IPlugin
             if (want == g.Scroll)
                 continue;
             g.Scroll = want;
-            rowNode.Ref.Left = Val.Px(g.RowLeft - want);
+            if (wrapped) rowNode.Ref.Top = Val.Px(-want);
+            else rowNode.Ref.Left = Val.Px(g.RowLeft - want);
             nodes.SetChanged<Node>(g.Row);
         }
+
+        static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;
     }
 
     public static void PositionOverlays(
@@ -1608,10 +1631,13 @@ public sealed class UiTextEditPlugin : IPlugin
         foreach (var (ent, node, font, multi) in q)
         {
             s_sizeRows.Clear();
-            measurer.WrapRows(multi.Ref.Value ?? string.Empty, font.Ref.FontId, font.Ref.Size, multi.Ref.WrapWidth, multi.Ref.Style, s_sizeRows);
+            var value = multi.Ref.Value ?? string.Empty;
+            measurer.WrapRows(value, font.Ref.FontId, font.Ref.Size, multi.Ref.WrapWidth, multi.Ref.Style, s_sizeRows);
             float total = 0;
             foreach (var ln in s_sizeRows)
                 total += ln.Height > 0 ? ln.Height : font.Ref.Size;
+            // The wrap may have no row for the empty line after a last '\n'; the caret does.
+            if (value.EndsWith('\n') && s_sizeRows is not [.., { Count: 0 }]) total += measurer.LineHeight(font.Ref.FontId, font.Ref.Size);
             float wantH = Math.Max(total, font.Ref.Size);
             float wantW = multi.Ref.WrapWidth;
             if (node.Ref.Height.Type != ValType.Px || node.Ref.Height.Value != wantH

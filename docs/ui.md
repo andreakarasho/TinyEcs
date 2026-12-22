@@ -745,6 +745,10 @@ a flag, a letter with a combining accent) is several characters.
   (`SelPaintId` under the glyphs, `CaretPaintId` over them).
   `SelfEditCaretScroll` keeps a multiline caret inside its scroll container.
 
+A wrapped `UiTextField` keeps its caret in view too: give the frame `Overflow.Scroll` and a
+`ScrollPosition` and it is scrolled when the caret moves (the wheel scrolls it freely in
+between); in a frame with `Overflow.Clip` the text moves up, as a single line moves left.
+
 **Metrics.** `ITextEditMeasurer : ITextMeasurer` adds `MeasureWidth`,
 `LineHeight`, `CaretMetrics` (the ink band: Top / Height / Cell) and
 `WrapRows(text, font, size, wrapWidth, style, rows)`. Implement its overload with

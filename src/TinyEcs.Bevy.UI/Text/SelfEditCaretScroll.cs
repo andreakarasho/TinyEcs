@@ -1,5 +1,5 @@
-// Keep the caret line of a focused MULTI-LINE self-editable field inside its
-// scroll viewport.
+// Keep the caret line of a focused MULTI-LINE field, self-editable or a wrapped
+// UiTextField, inside its scroll viewport.
 //
 // A code editor is typically a tall Text node inside an Overflow.Scroll container
 // (a scroll body). Clay owns the glyph draw, so the field itself cannot scroll
@@ -8,9 +8,9 @@
 // blind; the same on Up/PageUp/Ctrl+Home.
 //
 // SelfEditOverlay already publishes the caret band in layout space (unclipped:
-// where the caret WANTS to be), so this only has to find the nearest scrolling
-// ancestor and nudge its ScrollPosition until the band is inside. Writing
-// ScrollPosition in place is enough — LayoutSystem diffs it against
+// where the caret WANTS to be), and a UiTextField's band is where its glyph's box
+// is, so this only has to find the nearest scrolling ancestor and nudge its
+// ScrollPosition until the band is inside. Writing ScrollPosition in place is enough — LayoutSystem diffs it against
 // LastSyncedScroll and pushes the change into Clay before the next layout, and
 // Clay clamps the far end to the content size (writing the clamped value back
 // into the component).
@@ -62,17 +62,31 @@ public static class SelfEditCaretScroll
     {
         ref var st = ref follow.Value;
         var o = overlay.Value;
-        // Cleared, not kept: the next bind of a field must scroll its caret into
-        // view once (focus gain), which the entity compare below only sees if the
-        // remembered identity died with the focus.
-        if (!o.Active || !o.Multiline || o.CaretH <= 0) { st = default; return; }
-
         var a = edit.Value;
+        ulong entity;
+        float caretX, caretY, caretH;
+        if (a.CustomMultiline && ctx.Value.TryGetElementBoundingBox(a.Entity, out var glyph))
+        {
+            var (x, y) = a.CaretXY(a.State.Cursor);
+            var (inkTop, inkHeight, _) = a.CaretMetrics();
+            (entity, caretX, caretY, caretH) = (a.Entity, glyph.X + x, glyph.Y + y + inkTop, inkHeight);
+        }
+        else if (o.Active && o.Multiline && o.CaretH > 0)
+            (entity, caretX, caretY, caretH) = (o.Entity, o.CaretWantX, o.CaretY, o.CaretH);
+        else
+        {
+            // Cleared, not kept: the next bind of a field must scroll its caret into
+            // view once (focus gain), which the entity compare below only sees if the
+            // remembered identity died with the focus.
+            st = default;
+            return;
+        }
+
         // The press that focused this field is turned into a caret index later
         // this frame (UiTextEditPlugin.RouteMouse, Stage.Update) — right now the
         // cursor is still at the buffer end where the bind parked it. Following
         // that would jump the container to the bottom for a frame and back.
-        if (a.PendingClickEntity == o.Entity) return;
+        if (a.PendingClickEntity == entity) return;
         // The SEED twin of the gate above: a press on the coloured view spawned
         // this field (the owner opens it focused, cursor parked at the buffer end)
         // and will be turned into a caret index as soon as the geometry binds.
@@ -85,10 +99,10 @@ public static class SelfEditCaretScroll
         // mouse is up), after which the follow chases the parked cursor as usual.
         if (a.SeedClickFrames > 0) { st.Pending = false; return; }
 
-        if (st.Entity != o.Entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
+        if (st.Entity != entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
             || st.SelStart != a.State.SelectStart || st.SelEnd != a.State.SelectEnd)
             st.Pending = true;
-        st.Entity = o.Entity;
+        st.Entity = entity;
         st.Cursor = a.State.Cursor;
         st.Length = a.Buffer.Length;
         st.SelStart = a.State.SelectStart;
@@ -97,7 +111,7 @@ public static class SelfEditCaretScroll
 
         // Nearest scrolling ancestor. The field is a child of its owner's own
         // padding/row nodes, so the container is never the parent itself.
-        var walk = o.Entity;
+        var walk = entity;
         for (var depth = 0; depth < 64; depth++)
         {
             if (!parents.TryGet(walk, out var parentRow)) break;
@@ -113,10 +127,10 @@ public static class SelfEditCaretScroll
             var pad = node.Ref.Padding;
             // A bar in the layout covers the box's far edge.
             var strip = node.Ref.ScrollbarWidth;
-            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, o.CaretY, o.CaretH, box.Y + Px(pad.Top),
+            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, caretY, caretH, box.Y + Px(pad.Top),
                 box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
             if (node.Ref.ScrollsX)
-                moved |= Follow(ref scroll.Ref.OffsetX, o.CaretWantX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
+                moved |= Follow(ref scroll.Ref.OffsetX, caretX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
                     box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
             if (!moved) break;
             scrollers.SetChanged<ScrollPosition>(walk);

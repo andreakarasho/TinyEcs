@@ -878,7 +878,7 @@ app.RunSchedule(step);    // twice between two frames
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
 - **UI.** Two root nodes that touch can part or overlap by a pixel at fractional scales: put them
   in one root. In the text editor an emoji is one character, but what is made of several (a family, a flag,
-  a letter with a separate accent) takes several steps to cross or delete. A multi-line `UiTextField` does not scroll to its caret. The CSS `line-height` and
+  a letter with a separate accent) takes several steps to cross or delete. The CSS `line-height` and
   `letter-spacing` of an `input` or a `textarea` do nothing. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
