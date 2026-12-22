@@ -336,6 +336,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     internal (int Cursor, int Start, int End, int Length) Caret => (State.Cursor, State.SelectStart, State.SelectEnd, Buffer.Length);
 
     // The caret the scrolling followed last, and the one a text of the program left: that is not followed.
+    // Followed is null when it is to be followed again though it did not move.
     internal (int Cursor, int Start, int End, int Length)? Followed, Held;
 
     // FollowCaret moved the row of the wrapped field: its box in the last layout is not where it will be.

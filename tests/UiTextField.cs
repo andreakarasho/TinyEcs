@@ -1182,6 +1182,61 @@ public class UiTextFieldTests
 		CaretIsInView(app, (frame, glyph), "changed as it was typed");
 	}
 
+	// The caret goes away from where a text of the program left it, and back.
+	[Theory]
+	[InlineData(Overflow.Clip)]
+	[InlineData(Overflow.Scroll)]
+	[InlineData(Overflow.Visible)]
+	public void The_caret_is_followed_back_to_where_the_program_left_it(Overflow overflow)
+	{
+		var app = MakeApp();
+		var (page, frame, glyph) = SpawnInPage(app, overflow, Lines + "\n" + Lines);
+		CaretIsInPage(app, page, glyph, "focused");
+		app.GetWorld().Get<MultilineText>(glyph).Value += "\nmore";
+		for (var i = 0; i < 4; i++) app.Update();
+		PressKey(app, KeyCode.Home, KeyCode.LeftControl);
+		CaretIsInPage(app, page, glyph, "Ctrl+Home");
+		PressKey(app, KeyCode.End, KeyCode.LeftControl);
+		CaretIsInPage(app, page, glyph, "Ctrl+End");
+		if (overflow != Overflow.Visible) CaretIsInView(app, (frame, glyph), "Ctrl+End");
+	}
+
+	// A key that leaves the caret where it is shows it all the same.
+	[Theory]
+	[InlineData(KeyCode.End, true, true)]
+	[InlineData(KeyCode.End, true, false)]
+	[InlineData(KeyCode.Home, true, false)]
+	[InlineData(KeyCode.End, false, true)]
+	[InlineData(KeyCode.Home, false, false)]
+	[InlineData(KeyCode.Right, false, true)]
+	[InlineData(KeyCode.Left, false, false)]
+	[InlineData(KeyCode.Down, false, false)]
+	[InlineData(KeyCode.PageUp, false, false)]
+	public void A_caret_key_scrolls_to_a_caret_that_cannot_move(KeyCode key, bool ctrl, bool appended)
+	{
+		foreach (var overflow in new[] { Overflow.Clip, Overflow.Scroll, Overflow.Visible })
+		{
+			var app = MakeApp();
+			var (page, frame, glyph) = SpawnInPage(app, overflow, Lines);
+			CaretIsInPage(app, page, glyph, "focused");
+			if (key is KeyCode.Home or KeyCode.Left or KeyCode.PageUp) PressKey(app, KeyCode.Home, KeyCode.LeftControl);
+			if (appended) app.GetWorld().Get<MultilineText>(glyph).Value += "\nmore";
+			for (var i = 0; i < 4; i++) app.Update();
+			if (overflow == Overflow.Scroll) ScrollTo(app, frame, 60);
+			ScrollTo(app, page, 600);
+			Assert.Equal(600, app.GetWorld().Get<ScrollPosition>(page).OffsetY);
+			var caret = app.GetResource<ActiveTextEdit>().State.Cursor;
+			PressKey(app, key, ctrl ? [KeyCode.LeftControl] : []);
+			Assert.Equal(caret, app.GetResource<ActiveTextEdit>().State.Cursor);
+			CaretIsInPage(app, page, glyph, $"{overflow}");
+			if (overflow != Overflow.Visible) CaretIsInView(app, (frame, glyph), $"{overflow}");
+			ScrollTo(app, page, 600);
+			Assert.Equal(600, app.GetWorld().Get<ScrollPosition>(page).OffsetY);
+		}
+	}
+
+	private static void CaretIsInPage(App app, ulong page, ulong glyph, string when) => CaretIsInView(app, (page, glyph), when);
+
 	// A self-editable log shows its end, as it always did; the page around its scroller stays.
 	[Fact]
 	public void A_self_editable_log_follows_its_end_in_its_own_scroller_only()

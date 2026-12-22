@@ -604,6 +604,10 @@ public sealed class UiTextEditPlugin : IPlugin
         // per press and a held Enter / arrow / Delete does nothing.
         bool Edge(KeyCode k) => rep.Edge(kb.Value, time.Value.Total, k);
 
+        // They show the caret, also when it is at the end they go to.
+        foreach (var key in s_caretKeys)
+            if (kb.Value.IsPressedOnceRaw(key)) a.Held = a.Followed = null;
+
         bool shift = Modifier(kb.Value, KeyCode.LeftShift, KeyCode.RightShift);
         bool ctrl = !AltGr(kb.Value) && Modifier(kb.Value, KeyCode.LeftControl, KeyCode.RightControl);
 
@@ -1241,6 +1245,11 @@ public sealed class UiTextEditPlugin : IPlugin
     // stranded that way, and this is the second guard: left Alt is never AltGr.
     private static bool AltGr(KeyboardInput kb) => Down(kb, KeyCode.RightAlt);
 
+    private static readonly KeyCode[] s_caretKeys =
+    {
+        KeyCode.Left, KeyCode.Right, KeyCode.Up, KeyCode.Down, KeyCode.Home, KeyCode.End, KeyCode.PageUp, KeyCode.PageDown,
+    };
+
     // Keys RouteKeys claims as Ctrl chords. Latched in ActiveTextEdit.ChordKey so
     // RouteChars can drop the chord's composed text for as long as the letter is
     // physically down.
@@ -1429,6 +1438,7 @@ public sealed class UiTextEditPlugin : IPlugin
     {
         var a = edit.Value;
         a.RowMoves = false;
+        if (a.Held != a.Caret) a.Held = null;
         foreach (var (ent, geom) in geoms)
         {
             ref var g = ref geom.Ref;

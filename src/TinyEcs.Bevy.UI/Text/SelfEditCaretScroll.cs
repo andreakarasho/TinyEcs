@@ -100,7 +100,7 @@ public static class SelfEditCaretScroll
         // mouse is up), after which the follow chases the parked cursor as usual.
         if (a.SeedClickFrames > 0) { st.Pending = false; return; }
 
-        if (st.Entity != entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
+        if (a.Followed == null || st.Entity != entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
             || st.SelStart != a.State.SelectStart || st.SelEnd != a.State.SelectEnd)
             st.Pending = true;
         st.Entity = entity;
