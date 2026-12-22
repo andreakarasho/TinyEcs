@@ -338,8 +338,7 @@ f hp 15
 		[InlineData(0)]
 		[InlineData(1)]
 		[InlineData(2)]
-		[InlineData(3)]
-		public void AHandlerSpawnsAChildInTheDyingTree(int parent)
+		public void AChildLinkedToTheDyingIsOnlyUnlinked(int parent)
 		{
 			ulong late = 0, below = 0;
 			var (r, _) = DespawnWith((w, ids) =>
@@ -349,8 +348,68 @@ f hp 15
 				w.AddChild(ids[parent], late);
 				w.AddChild(late, below);
 			});
+			Assert.True(r.World.Exists(late));
+			Assert.Equal(0ul, (ulong)r.World.GetParent(late));
+			Assert.False(r.World.Has<Parent>(late));
+			Assert.Equal(late, (ulong)r.World.GetParent(below));
+		}
+
+		[Fact]
+		public void AHandlerSpawnsAChildUnderASiblingThatWaits()
+		{
+			ulong late = 0, below = 0;
+			var (r, _) = DespawnWith((w, ids) =>
+			{
+				late = w.Entity();
+				below = w.Entity();
+				w.AddChild(ids[3], late);
+				w.AddChild(late, below);
+			});
 			Assert.False(r.World.Exists(late));
 			Assert.False(r.World.Exists(below));
+		}
+
+		[Fact]
+		public void AHandlerThatAnswersEachDespawnWithAChildOfTheDyingEnds()
+		{
+			using var world = new World();
+			ulong root = world.Entity(), child = world.Entity();
+			world.AddChild(root, child);
+			var calls = 0;
+			world.OnEntityDeleted += (_, id) =>
+			{
+				Assert.True(++calls < 100);
+				world.AddChild(id, world.Entity());
+			};
+
+			world.Delete(root);
+			Assert.Equal(2, calls);
+			Assert.Equal(2, world.EntityCount);
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void AChildLinkedToTheDyingCanBeTakenAwayAgain(bool delete)
+		{
+			var r = new Recorder(CleanupPolicy.UnlinkDescendants);
+			var root = r.Spawn("root");
+			var a = r.Spawn("a", root);
+			var other = r.Spawn("other");
+			r.World.OnEntityDeleted += (_, id) =>
+			{
+				if (id == a)
+					r.World.AddChild(root, other);
+				else if (id == root && delete)
+					r.World.Delete(other);
+				else if (id == root)
+					r.World.RemoveChild(other);
+			};
+
+			r.World.Delete(root);
+			Assert.False(r.World.Exists(root));
+			Assert.Equal(!delete, r.World.Exists(other));
+			Assert.Equal(0ul, (ulong)r.World.GetParent(other));
 		}
 
 		[Fact]
@@ -391,12 +450,107 @@ f hp 15
 			Assert.True(r.World.Exists(ids[3]));
 			Assert.Equal(0ul, (ulong)r.World.GetParent(ids[3]));
 			Assert.False(r.World.Has<Parent>(ids[3]));
+			Assert.Equal(ids[3], (ulong)r.World.GetParent(ids[4]));
+			Assert.Equal(ids[3], (ulong)r.World.Get<Parent>(ids[4]).Id);
+		}
+
+		[Fact]
+		public void AHandlerMovesASiblingThatWaitsOut()
+		{
+			var (r, ids) = DespawnWith((w, ids) => w.AddChild(ids[6], ids[3]));
+			Assert.Equal(["a1", "a", "c", "root"], Order(r));
+			Assert.Equal("other hp 6 Children[b]\nb hp 2 in other Parent other Children[b1]\nb1 hp 4 in b Parent b", r.State(ids[6], ids[3], ids[4]));
+		}
+
+		[Fact]
+		public void AHandlerLinksASiblingThatWaitsAnew()
+		{
+			var (r, ids) = DespawnWith((w, ids) =>
+			{
+				w.RemoveChild(ids[3]);
+				w.AddChild(ids[0], ids[3]);
+			});
+			Assert.Equal(["a1", "a", "c", "root"], Order(r));
+			Assert.Equal("b hp 2 Children[b1]\nb1 hp 4 in b Parent b", r.State(ids[3], ids[4]));
+		}
+
+		[Fact]
+		public void AHandlerMovesASiblingThatWaitsToBeUnlinked()
+		{
+			var r = new Recorder(CleanupPolicy.UnlinkDescendants);
+			var root = r.Spawn("root");
+			var a = r.Spawn("a", owner: root);
+			var b = r.Spawn("b", owner: root);
+			var x = r.Spawn("x");
+			var y = r.Spawn("y");
+			r.App.AddObserver<OnRemove<Parent<Owns>>>(t =>
+			{
+				if (t.EntityId == a)
+					r.World.AddChild<Owns>(x, b);
+			});
+
+			r.World.Delete(root);
+			Assert.Equal("a hp 1\nb hp 2 of x Owner x\nx hp 3 Owned[b]", r.State(a, b, x));
+			r.World.AddChild<Owns>(y, b);
+			r.World.Delete(x);
+			Assert.Equal("b hp 2 of y Owner y\ny hp 4 Owned[b]", r.State(b, y));
+		}
+
+		[Fact]
+		public void AHandlerSpawnsWithTheIdsOfTheDeleted()
+		{
+			using var world = new World();
+			ulong root = world.Entity(), a = world.Entity(), b = world.Entity(), b1 = world.Entity(), late = 0, below = 0;
+			world.AddChild(root, a);
+			world.AddChild(root, b);
+			world.AddChild(b, b1);
+			world.OnEntityDeleted += (_, id) =>
+			{
+				if (id != a)
+					return;
+				world.Delete(b);
+				(late, below) = (world.Entity(), world.Entity());
+				world.AddChild(late, below);
+			};
+
+			world.Delete(root);
+			Assert.Equal(new[] { (uint)b, (uint)b1 }.Order(), new[] { (uint)late, (uint)below }.Order());
+			Assert.Equal(2, world.EntityCount);
+			Assert.Equal(late, (ulong)world.GetParent(below));
+			world.Delete(late);
+			Assert.Equal(0, world.EntityCount);
+		}
+
+		[Fact]
+		public void AHandlerDeletesInASecondWorldThatDeletesInTheFirst()
+		{
+			using var second = new World();
+			ulong top = second.Entity(), first = second.Entity(), last = second.Entity();
+			second.AddChild(top, first);
+			second.AddChild(top, last);
+			World? one = null;
+			ulong b = 0;
+			second.OnEntityDeleted += (_, id) =>
+			{
+				if (id == first)
+					one!.Delete(b);
+			};
+
+			var (r, _) = DespawnWith((w, ids) =>
+			{
+				(one, b) = (w, ids[3]);
+				second.Delete(top);
+			});
+			Assert.Equal(["a1", "b1", "b", "a", "c", "root"], Order(r));
+			Assert.False(second.Exists(top) || second.Exists(first) || second.Exists(last));
 		}
 
 		[Fact]
 		public void AHandlerLinksTheDyingToAnotherParent()
 		{
 			var (r, ids) = DespawnWith((w, ids) => w.AddChild(ids[6], ids[2]));
+			Assert.Equal("other hp 6", r.State(ids[6]));
+			Assert.Equal(0ul, (ulong)r.World.GetParent(ids[2]));
 			r.World.Delete(ids[6]);
 			Assert.False(r.World.Exists(ids[6]));
 		}

@@ -7,65 +7,119 @@ public sealed partial class World
 	{
 		public EcsID Entity;
 		public int Next;
-		public Action<World, EcsID>[]? Handlers;
+		public Action<World, EcsID>[] Handlers;
 		public IEntityMapper? Mapper;
 		public List<EcsID>? Children;
 	}
 
 	// What Delete still has to do, the last one first. Not the call stack: a hierarchy may be of any depth.
-	private readonly List<DeletionStep> _deletion = new();
+	private DeletionStep[] _deletion = new DeletionStep[8];
+	private int _deletionCount;
+	// A mapper linked something since the innermost running Delete began: what is dying may have new links.
+	internal bool LinkedSinceDelete;
 	private Action<World, EcsID>? _deletedEvent;
 	private Action<World, EcsID>[] _deletedHandlers = [];
 
 	internal void QueueDelete(EcsID entity)
 	{
+		if (BeginDeletion(entity))
+			AddStep(entity).Handlers = DeletedHandlers();
+	}
+
+	internal void QueueUnlink(IEntityMapper mapper, EcsID parent, List<EcsID> children)
+	{
+		ref var step = ref AddStep(parent);
+		step.Mapper = mapper;
+		step.Children = children;
+	}
+
+	private ref DeletionStep AddStep(EcsID entity)
+	{
+		if (_deletionCount == _deletion.Length)
+			Array.Resize(ref _deletion, _deletionCount * 2);
+
+		ref var step = ref _deletion[_deletionCount++];
+		step.Entity = entity;
+		step.Next = 0;
+		return ref step;
+	}
+
+	private void RemoveStep()
+	{
+		ref var step = ref _deletion[--_deletionCount];
+		if (step.Mapper != null)
+			(step.Mapper, step.Children) = (null, null);
+	}
+
+	// False when it is being deleted already.
+	private bool BeginDeletion(EcsID entity)
+	{
 		ref var record = ref TryGetRecord(entity);
-		if (!Unsafe.IsNullRef(ref record))
+		if (Unsafe.IsNullRef(ref record))
+			return true; // the handlers are called for a dead one too, then it throws
+		if (record.Deleting)
+			return false;
+		return record.Deleting = true;
+	}
+
+	// A handler threw: what is still alive can be deleted again.
+	private void CancelDeletion(EcsID entity, int bottom)
+	{
+		LinkedSinceDelete = true;
+		Cancel(entity);
+		for (; _deletionCount > bottom; RemoveStep())
 		{
-			if (record.Deleting)
-				return;
-			record.Deleting = true;
+			ref var step = ref _deletion[_deletionCount - 1];
+			if (step.Mapper == null)
+				Cancel(step.Entity);
 		}
 
+		void Cancel(EcsID id)
+		{
+			ref var record = ref TryGetRecord(id);
+			if (!Unsafe.IsNullRef(ref record))
+				record.Deleting = false;
+		}
+	}
+
+	private Action<World, EcsID>[] DeletedHandlers()
+	{
 		if (!ReferenceEquals(_deletedEvent, OnEntityDeleted))
 		{
 			_deletedEvent = OnEntityDeleted;
 			_deletedHandlers = Array.ConvertAll(_deletedEvent?.GetInvocationList() ?? [], h => (Action<World, EcsID>)h);
 		}
-		_deletion.Add(new() { Entity = entity, Handlers = _deletedHandlers });
+		return _deletedHandlers;
 	}
-
-	internal void QueueUnlink(IEntityMapper mapper, EcsID parent, List<EcsID> children)
-		=> _deletion.Add(new() { Entity = parent, Mapper = mapper, Children = children });
 
 	// Goes on with the last step. What it calls may add steps: they are done before it goes on.
 	private void DeleteNext()
 	{
-		var depth = _deletion.Count;
-		var step = _deletion[^1];
+		var depth = _deletionCount;
+		ref var step = ref _deletion[depth - 1];
+		var entity = step.Entity;
 
-		if (step.Mapper != null)
+		if (step.Mapper is { } mapper)
 		{
-			CollectionsMarshal.AsSpan(_deletion)[^1].Next++;
-			if (step.Next == step.Children!.Count)
-				_deletion.RemoveAt(depth - 1);
-			step.Mapper.UnlinkNext(step.Entity, step.Children, step.Next);
+			var children = step.Children!;
+			var index = step.Next++;
+			if (index == children.Count)
+				RemoveStep();
+			mapper.UnlinkNext(entity, children, index);
 			return;
 		}
 
-		for (var i = step.Next; i < step.Handlers!.Length; i++)
+		var handlers = step.Handlers;
+		for (var i = step.Next; i < handlers.Length; i++)
 		{
-			CollectionsMarshal.AsSpan(_deletion)[^1].Next = i + 1;
-			step.Handlers[i](this, step.Entity);
-			if (_deletion.Count > depth)
+			// Not through step: the array may have been replaced.
+			_deletion[depth - 1].Next = i + 1;
+			handlers[i](this, entity);
+			if (_deletionCount > depth)
 				return;
 		}
 
-		RemoveDeleted(step.Entity);
-		_deletion.RemoveAt(depth - 1);
-
-		// A handler may have linked children to it after its mapper was through.
-		foreach (var mapper in EntityMappers)
-			mapper.RemoveParent(step.Entity);
+		RemoveDeleted(entity);
+		RemoveStep();
 	}
 }

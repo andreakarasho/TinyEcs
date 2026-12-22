@@ -283,24 +283,28 @@ public sealed partial class World
 
 		lock (_newEntLock)
 		{
+			if (!BeginDeletion(entity))
+				return;
+
 			// A handler may delete too: what it adds is done when its call returns.
-			var bottom = _deletion.Count;
+			var bottom = _deletionCount;
+			var linkedBefore = LinkedSinceDelete;
+			LinkedSinceDelete = false;
 			try
 			{
-				QueueDelete(entity);
-				while (_deletion.Count > bottom)
-					DeleteNext();
-			}
-			finally
-			{
-				// Something is left only if a handler threw: what is alive can be deleted again.
-				while (_deletion.Count > bottom)
+				foreach (var handler in DeletedHandlers())
 				{
-					ref var record = ref TryGetRecord(_deletion[^1].Entity);
-					if (_deletion[^1].Mapper == null && !Unsafe.IsNullRef(ref record))
-						record.Deleting = false;
-					_deletion.RemoveAt(_deletion.Count - 1);
+					handler(this, entity);
+					while (_deletionCount > bottom)
+						DeleteNext();
 				}
+				RemoveDeleted(entity);
+				LinkedSinceDelete |= linkedBefore;
+			}
+			catch
+			{
+				CancelDeletion(entity, bottom);
+				throw;
 			}
 		}
 	}
@@ -362,6 +366,12 @@ public sealed partial class World
 		var removedId = record.Archetype.Remove(ref record);
 		EcsAssert.Assert(removedId == entity);
 		_entities.Remove(removedId);
+
+		if (LinkedSinceDelete)
+		{
+			foreach (var mapper in EntityMappers)
+				mapper.Forget(entity);
+		}
 	}
 
 	/// <summary>
