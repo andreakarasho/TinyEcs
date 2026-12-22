@@ -62,36 +62,48 @@ internal struct Mesh2dPlugin : IPlugin
 		app.AddSystem((
 			QueryWriting<Bounds2d, Data<Mesh2d, Bounds2d>, Empty> entities,
 			Res<Assets<Mesh>> meshes,
-			Local<List<(ulong, Bounds2d)>> computed) => CalculateBounds(entities.Query, meshes.Value, computed.Value))
+			Local<MeshBounds> computed) => CalculateBounds(entities.Query, meshes.Value, computed.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			// After its own set too: the last in it, as sprites write their bounds there.
 			.After(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 
-	// computed holds the bounds of each mesh by its index, with the version they are of.
-	private static void CalculateBounds(Query<Data<Mesh2d, Bounds2d>, Empty> entities, Assets<Mesh> meshes, List<(ulong Version, Bounds2d Bounds)> computed)
+	private static void CalculateBounds(Query<Data<Mesh2d, Bounds2d>, Empty> entities, Assets<Mesh> meshes, MeshBounds computed)
 	{
 		foreach (var (mesh, bounds) in entities)
 		{
-			var handle = mesh.Ref.Mesh;
-			if (!meshes.TryGet(handle, out var asset))
-			{
-				bounds.Ref = default;
-				continue;
-			}
-
-			var index = (int)handle.Index;
-			while (computed.Count <= index)
-				computed.Add(default);
-			var version = meshes.Version(handle);
-			if (computed[index].Version != version)
-				computed[index] = (version, BoundsOf(asset));
-			bounds.Ref = computed[index].Bounds;
+			var (min, max) = computed.Of(mesh.Ref.Mesh, meshes);
+			bounds.Ref = new() { Min = new(min.X, min.Y), Max = new(max.X, max.Y) };
 		}
 	}
+}
 
-	private static Bounds2d BoundsOf(Mesh mesh)
+/// <summary>The corners of the box around each mesh, computed again when the mesh changes.</summary>
+internal sealed class MeshBounds
+{
+	// By the index of the mesh, with the version they are of.
+	private readonly List<(ulong Version, Vector3 Min, Vector3 Max)> _computed = [];
+
+	/// <summary>Zero for a mesh that is not there or has no positions.</summary>
+	public (Vector3 Min, Vector3 Max) Of(Handle<Mesh> handle, Assets<Mesh> meshes)
+	{
+		if (!meshes.TryGet(handle, out var mesh))
+			return default;
+
+		var index = (int)handle.Index;
+		while (_computed.Count <= index)
+			_computed.Add(default);
+		var version = meshes.Version(handle);
+		if (_computed[index].Version != version)
+		{
+			var (min, max) = Around(mesh);
+			_computed[index] = (version, min, max);
+		}
+		return (_computed[index].Min, _computed[index].Max);
+	}
+
+	private static (Vector3 Min, Vector3 Max) Around(Mesh mesh)
 	{
 		if (mesh.Positions is not { } positions)
 			return default;
@@ -103,6 +115,6 @@ internal struct Mesh2dPlugin : IPlugin
 			if (float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z))
 				(min, max) = (Vector3.Min(min, position), Vector3.Max(max, position));
 		}
-		return min.X <= max.X ? new() { Min = new(min.X, min.Y), Max = new(max.X, max.Y) } : default;
+		return min.X <= max.X ? (min, max) : default;
 	}
 }

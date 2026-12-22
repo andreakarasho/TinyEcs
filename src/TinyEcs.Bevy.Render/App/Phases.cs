@@ -5,7 +5,7 @@ namespace TinyEcs.Bevy.Render;
 /// <summary>One thing to draw in one view.</summary>
 public struct PhaseItem
 {
-	/// <summary>Its depth in the world; higher is in front.</summary>
+	/// <summary>Its depth, higher is in front: in the world for 2D, in the space of the camera for 3D.</summary>
 	public float Z;
 	/// <summary>Neighbours of the same drawer with an equal group go into one <see cref="IDrawer.Draw"/>.</summary>
 	public ulong Group;

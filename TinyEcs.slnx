@@ -3,6 +3,7 @@
     <Project Path="samples/MyBattleground/MyBattleground.csproj" />
     <Project Path="samples/TinyEcsGame/TinyEcsGame.csproj" />
     <Project Path="samples/TinyEcsRender/TinyEcsRender.csproj" />
+    <Project Path="samples/TinyEcsRender3d/TinyEcsRender3d.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/TinyEcs/TinyEcs.csproj" />
@@ -11,6 +12,7 @@
     <Project Path="src/TinyEcs.Bevy.Input/TinyEcs.Bevy.Input.csproj" />
     <Project Path="src/TinyEcs.Bevy.Modding/TinyEcs.Bevy.Modding.csproj" />
     <Project Path="src/TinyEcs.Bevy.Render/TinyEcs.Bevy.Render.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Pbr/TinyEcs.Bevy.Pbr.csproj" />
     <Project Path="src/TinyEcs.Bevy.Gltf/TinyEcs.Bevy.Gltf.csproj" />
     <Project Path="src/TinyEcs.Bevy.UI.Render/TinyEcs.Bevy.UI.Render.csproj" />
     <Project Path="src/TinyEcs.Bevy.Sdl/TinyEcs.Bevy.Sdl.csproj" />
