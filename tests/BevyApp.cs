@@ -1645,6 +1645,70 @@ namespace TinyEcs.Tests
 			Assert.Equal("grandparent observer", triggerLog[2].Source);
 		}
 
+		// grandparent { parent { child } }, the event is sent to the child. Between two frames the observer's deletion
+		// is done when it returns; sent by a system's commands, after the event went all the way.
+		[Theory]
+		[InlineData("child", "child", false)]
+		[InlineData("child", "parent", false)]
+		[InlineData("child", "grandparent", false)]
+		[InlineData("parent", "child", true)]
+		[InlineData("parent", "parent", false)]
+		[InlineData("parent", "grandparent", false)]
+		[InlineData("grandparent", "grandparent", true)]
+		public void ObserverPropagation_StopsAtWhatAnObserverDeleted(string observer, string deleted, bool reachesTheTop)
+		{
+			foreach (var (bySystem, byCommands) in new[] { (false, false), (false, true), (true, false), (true, true) })
+			{
+				var app = new App(new World(), ThreadingMode.Single);
+				var world = app.GetWorld();
+				var ids = new Dictionary<string, ulong>();
+				foreach (var name in new[] { "child", "parent", "grandparent" })
+					ids[name] = world.Entity();
+				world.AddChild(ids["parent"], ids["child"]);
+				world.AddChild(ids["grandparent"], ids["parent"]);
+
+				var called = new List<string>();
+				app.AddSystem((Commands commands) =>
+				{
+					foreach (var (name, id) in ids)
+					{
+						if (byCommands)
+							commands.Entity(id).Observe<On<HealthChanged>, Commands>((_, c) =>
+							{
+								called.Add(name);
+								if (name == observer)
+									c.Entity(ids[deleted]).Despawn();
+							});
+						else
+							commands.Entity(id).Observe<On<HealthChanged>>(_ =>
+							{
+								called.Add(name);
+								if (name == observer)
+									world.Delete(ids[deleted]);
+							});
+					}
+				}).InStage(Stage.Startup).Build();
+				var send = false;
+				app.AddSystem((Commands commands) =>
+				{
+					if (send)
+						commands.Entity(ids["child"]).EmitTrigger(new HealthChanged(), true);
+					send = false;
+				}).InStage(Stage.Update).Build();
+				app.Update();
+
+				if (bySystem)
+					send = true;
+				else
+					world.EmitTrigger(ids["child"], new HealthChanged());
+				app.Update();
+
+				string[] expected = reachesTheTop || bySystem ? ["child", "parent", "grandparent"] : observer == "child" ? ["child"] : ["child", "parent"];
+				Assert.Equal(expected, called);
+				Assert.False(world.Exists(ids[deleted]));
+			}
+		}
+
 		[Fact]
 		public void ObserverPropagation_StopsAtRoot()
 		{

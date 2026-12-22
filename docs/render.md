@@ -1289,6 +1289,4 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
 - One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no reflections of the surroundings.
-- **Deep hierarchies.** Despawning an entity with more than about 1,000 levels of children below it overflows the stack, which ends the
-  process. Spawning and drawing them works. No honest model is that deep.
 - Linux and macOS: written for, never run.

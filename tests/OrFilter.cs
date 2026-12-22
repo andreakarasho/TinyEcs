@@ -21,7 +21,6 @@ namespace TinyEcs.Tests
 		{
 			var app = new App(new World(), ThreadingMode.Single);
 			var w = app.GetWorld();
-			w.Update();	// tick 0 is before every system's first window
 			w.Entity().Set(new Id { Value = 1 }).Set(new A());
 			w.Entity().Set(new Id { Value = 2 }).Set(new B());
 			w.Entity().Set(new Id { Value = 3 }).Set(new A()).Set(new B());
