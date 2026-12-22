@@ -863,10 +863,6 @@ app.RunSchedule(step);    // twice between two frames
 
 - `Changed<GlobalTransform>` is not maintained: it does not see an entity move. Compare
   with the last value if you need it.
-- `TransformSystems.Propagate` declares that it writes `Parent` and `Children`, which it only
-  reads. A system of `Stage.PostUpdate` that reads one of them therefore never runs beside it, and
-  `app.FindAmbiguities()` reports the two until you order them, for example with
-  `.After(TransformSystems.Propagate)`.
 - **Colours.** Sprites and meshes blend in linear space, as in Bevy. The UI blends sRGB
   bytes, as browsers do. The same translucent colour looks different in the two.
 - **Translucent images of a camera.** What was drawn into an image is multiplied by its alpha. Sprites and

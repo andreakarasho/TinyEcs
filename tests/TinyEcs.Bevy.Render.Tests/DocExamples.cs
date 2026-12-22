@@ -934,24 +934,6 @@ public class DocExamples
 
 	// The limits the page names.
 	[Fact]
-	public void ReadersOfTheHierarchyInPostUpdateAreReportedUntilOrdered()
-	{
-		string[] Found(bool ordered)
-		{
-			var app = NewApp();
-			var reader = app.AddSystem((Query<View<Parent, Children>> _) => { }).InStage(Stage.PostUpdate);
-			if (ordered)
-				reader = reader.After(TransformSystems.Propagate);
-			reader.Build();
-			return app.FindAmbiguities().Select(a => a.ToString()!).ToArray();
-		}
-		var found = Assert.Single(Found(false));
-		Assert.Contains(nameof(Parent), found);
-		Assert.Contains(nameof(Children), found);
-		Assert.Empty(Found(true));
-	}
-
-	[Fact]
 	public void ChangedDoesNotSeeGlobalTransform()
 	{
 		var app = NewApp();

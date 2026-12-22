@@ -1,4 +1,4 @@
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy;
 
 /// <summary>A query over <c>Data</c> that writes only <typeparamref name="TWritten"/>, and says so: its other columns count as read, as those of a <c>View</c> do.</summary>
 internal sealed class QueryWriting<TWritten, TData, TFilter> : ISystemParam

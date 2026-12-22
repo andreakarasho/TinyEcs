@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Internal in both. -->
+    <Compile Include="..\TinyEcs.Bevy\QueryWriting.cs" Link="Camera\QueryWriting.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Alimer.Bindings.WebGPU" Version="1.8.0" />
     <PackageReference Include="Alimer.WebGPU.Native" Version="1.0.6" />
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
