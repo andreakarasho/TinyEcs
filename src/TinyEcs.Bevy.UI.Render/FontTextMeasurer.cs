@@ -16,7 +16,8 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	/// <inheritdoc/>
 	public int Version => fonts.Version;
 
-	private Font? Find(ushort fontId)
+	/// <summary>The font of an id; null, and reported, when there is none.</summary>
+	internal Font? Find(ushort fontId)
 	{
 		if (fonts.TryGet(fontId, out var found) && found is Font font)
 			return font;
@@ -38,9 +39,10 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	}
 
 	/// <inheritdoc/>
-	public float MeasureWidth(string text, ushort fontId, ushort fontSize)
+	public float MeasureWidth(string text, ushort fontId, ushort fontSize) => MeasureWidth(text.AsSpan(), fontId, fontSize);
+
+	internal float MeasureWidth(ReadOnlySpan<char> run, ushort fontId, ushort fontSize)
 	{
-		var run = text.AsSpan();
 		// The editor measures every prefix: one may end inside a surrogate pair or a "\r\n".
 		if (run.Length > 0 && (char.IsHighSurrogate(run[^1]) || run[^1] == '\r'))
 			run = run[..^1];

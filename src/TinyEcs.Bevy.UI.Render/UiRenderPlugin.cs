@@ -1,6 +1,7 @@
 using System.Numerics;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.UI.Markup;
 
 namespace TinyEcs.Bevy.UI.Render;
 
@@ -9,6 +10,9 @@ namespace TinyEcs.Bevy.UI.Render;
 /// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not.
 /// Add it after <see cref="RenderPlugin"/>, without which nothing is painted, and before
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
+/// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>; an image is a <see cref="Handle{T}"/> or
+/// a <see cref="UiImageDraw"/> in <see cref="UiImage.ImageData"/>. Pages of markup show their images from files, unless
+/// <see cref="MarkupHooks.Image"/> is set.
 /// Root nodes that touch can part or overlap by a pixel at fractional scales: put them in one root.
 /// </summary>
 public sealed class UiRenderPlugin : IPlugin
@@ -19,6 +23,9 @@ public sealed class UiRenderPlugin : IPlugin
 	/// <summary>Where the UI is painted, the primary window by default. An image also gives the layout its size,
 	/// one unit per pixel, and the position of the mouse in the window is then taken as pixels of the image.</summary>
 	public RenderTarget Target;
+
+	/// <summary>What a page of the glyph atlas grows up to, in texels: 16 MB. A frame with more goes on in further pages.</summary>
+	internal int LargestGlyphPage = 4096;
 
 	/// <inheritdoc/>
 	public void Build(App app)
@@ -32,6 +39,10 @@ public sealed class UiRenderPlugin : IPlugin
 		}
 		if (DefaultFont is not null)
 			app.GetResource<UiFontRegistry>().Register(0, DefaultFont);
+		// An app's own measurer may know no Font: it then measures, and this one only paints.
+		var measurer = app.GetResource<UiTextMeasure>().Measurer as FontTextMeasurer ?? new FontTextMeasurer(app.GetResource<UiFontRegistry>());
+		measurer.MissingFont ??= id => app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException($"No Font is registered in UiFontRegistry with the id {id}: its text is not drawn."));
+		UiText.RequireMultilineCommand(app);
 
 		app.AddPlugin(new InputPlugin());
 		if (!app.HasResource<Assets<Image>>())
@@ -63,8 +74,17 @@ public sealed class UiRenderPlugin : IPlugin
 			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 
+		// Each frame, as pages and hooks may come later than this plugin.
+		MarkupImages? markup = null;
+		app.AddSystem((ResMut<Assets<Image>> images) =>
+		{
+			if (app.HasResource<MarkupDocuments>())
+				(markup ??= new(app.GetResource<MarkupDocuments>(), images.Value,
+					app.HasResource<RenderApp>() ? app.GetResource<RenderApp>().Device.MaxTextureSize : int.MaxValue, app.ReportError)).SetHooks();
+		}).InStage(InputPlugin.FeedStage).SingleThreaded().Build();
+
 		if (app.HasResource<RenderApp>())
-			AddPainting(app, target);
+			AddPainting(app, target, measurer, LargestGlyphPage);
 		else
 			app.AddSystem(() =>
 			{
@@ -73,11 +93,12 @@ public sealed class UiRenderPlugin : IPlugin
 			}).InStage(Stage.Startup).Build();
 	}
 
-	private static void AddPainting(App app, RenderTarget target)
+	private static void AddPainting(App app, RenderTarget target, FontTextMeasurer measurer, int largestGlyphPage)
 	{
 		var render = app.GetResource<RenderApp>();
 		render.App.AddResource(new ExtractedUi());
-		var painter = render.Own(new UiPainter(render.Device, render.App.GetResource<PipelineCache>(), app.GetResource<Assets<Shader>>(), target));
+		var painter = render.Own(new UiPainter(render.Device, render.App.GetResource<PipelineCache>(), render.App.GetResource<GpuImages>(),
+			app.GetResource<Assets<Shader>>(), measurer, target, largestGlyphPage));
 
 		app.AddSystem((
 			Res<UiRenderCommands> commands,
@@ -86,7 +107,9 @@ public sealed class UiRenderPlugin : IPlugin
 			Res<ScrollbarOverlays> bars,
 			Res<SelfEditOverlay> edit,
 			Query<Data<BorderSideColors>> sides,
-			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides))
+			Query<Data<TextSpans>> spans,
+			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
 			.InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs, Res<RenderFrame> frame) => painter.Paint(ui.Value, outputs.Value, frame.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();

@@ -8,6 +8,10 @@ namespace TinyEcs.Bevy.UI.Render;
 internal struct UiSpace
 {
 	public Vector2 PixelsPerUnit;
+	/// <summary>What a window is moved by to have its corner on a whole pixel.</summary>
+	public Vector2 Offset;
+
+	public readonly Vector2 ToPixels(Vector2 point) => point * PixelsPerUnit + Offset;
 
 	public static UiSpace From(Vector2 logical, Vector2 physical, float uiScale)
 		=> new() { PixelsPerUnit = physical / (logical * Usable(uiScale)) };
@@ -30,16 +34,16 @@ internal sealed class ExtractedUi
 	/// <summary>By the id of the element's border command.</summary>
 	public readonly Dictionary<uint, BorderSideColors> BorderSides = new();
 
-	/// <summary>The caret and the selection of the focused self-editable field go over and under the command with
-	/// this id. See <see cref="SelfEditOverlay"/>. No caret: the id is 0.</summary>
-	public uint CaretId, SelectionId;
-	public BoundingBox CaretBox;
-	public UiColor CaretColor;
-	public SelfEditSelRect[] Selection = [];
-	public int SelectionCount;
+	/// <summary>The caret and the selection of the focused self-editable field; only what is painted is copied.</summary>
+	public readonly SelfEditOverlay Edit = new();
+	/// <summary>The colours of texts, by the id of their command.</summary>
+	public readonly TextSpanTable Spans = new();
+	/// <summary>The wrapped fields, by the id of their custom command.</summary>
+	public readonly Dictionary<uint, (MultilineText Field, TextFont Font, UiColor Color)> Multiline = new();
 
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
-		Query<Data<BorderSideColors>> sides)
+		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans,
+		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields)
 	{
 		Copy(commands.Span, ref Commands, ref Count);
 		LogicalSize = surface.LogicalSize;
@@ -52,11 +56,18 @@ internal sealed class ExtractedUi
 		foreach (var (entity, colors) in sides)
 			BorderSides[SelfEditGeometry.NodeClayId(entity.Ref)] = colors.Ref;
 
-		CaretId = edit.Active && edit.CaretOn ? edit.CaretPaintId : 0;
-		CaretBox = new(edit.CaretX, edit.CaretY, edit.CaretW, edit.CaretH);
-		CaretColor = edit.CaretColor;
-		SelectionId = edit.SelPaintId;
-		Copy(edit.SelRects.AsSpan(0, edit.Active && edit.SelOn ? edit.SelRectCount : 0), ref Selection, ref SelectionCount);
+		(Edit.Active, Edit.CaretOn, Edit.SelOn) = (edit.Active, edit.CaretOn, edit.SelOn);
+		(Edit.CaretPaintId, Edit.SelPaintId) = (edit.CaretPaintId, edit.SelPaintId);
+		(Edit.CaretX, Edit.CaretY, Edit.CaretW, Edit.CaretH, Edit.CaretColor) = (edit.CaretX, edit.CaretY, edit.CaretW, edit.CaretH, edit.CaretColor);
+		Copy(edit.SelRects.AsSpan(0, edit.SelRectCount), ref Edit.SelRects, ref Edit.SelRectCount);
+
+		Spans.Clear();
+		foreach (var (entity, own) in spans)
+			Spans.Add(entity.Ref, own.Ref.Spans);
+
+		Multiline.Clear();
+		foreach (var (entity, field, font, color) in fields)
+			Multiline[SelfEditGeometry.NodeClayId(entity.Ref)] = (field.Ref, font.Ref, color.IsValid() ? color.Ref.Value : TextConfig.Default.TextColor);
 	}
 
 	private static void Copy<T>(ReadOnlySpan<T> from, ref T[] to, ref int count)
