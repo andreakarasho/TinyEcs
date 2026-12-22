@@ -24,6 +24,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Audio\TinyEcs.Bevy.Audio.csproj" />
+    <ProjectReference Include="..\..\src\TinyEcs.Bevy.Audio.Sdl\TinyEcs.Bevy.Audio.Sdl.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Content\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
