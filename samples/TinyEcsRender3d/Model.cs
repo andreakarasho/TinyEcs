@@ -6,7 +6,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>A glTF model that stands in the middle of the floor, before the balls, 2 metres large.</summary>
+/// <summary>A glTF model that stands in front of the shapes, 2 metres large.</summary>
 static class Model
 {
 	private const float Size = 2;

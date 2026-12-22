@@ -16,11 +16,14 @@
 		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Render.Wgpu\TinyEcs.Bevy.Render.Wgpu.csproj" />
 		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Pbr\TinyEcs.Bevy.Pbr.csproj" />
 		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Gltf\TinyEcs.Bevy.Gltf.csproj" />
+		<ProjectReference Include="..\..\src\TinyEcs.Bevy.UI.Render\TinyEcs.Bevy.UI.Render.csproj" />
 		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Sdl\TinyEcs.Bevy.Sdl.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<Compile Include="..\TinyEcsRender\Png.cs" Link="Png.cs" />
+		<Compile Include="..\TinyEcsRender\FrameTimes.cs" Link="FrameTimes.cs" />
+		<Content Include="..\TinyEcsGame\Content\fonts\**\*.*" LinkBase="Content\fonts" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 </Project>

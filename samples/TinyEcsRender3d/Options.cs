@@ -3,12 +3,13 @@ using System.Globalization;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, string? Screenshot, float Scale, string? Model)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model)
 {
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--screenshot PATH [--scale S]] [--model PATH]
+		Usage: TinyEcsRender3d [--frames N] [--stress N] [--screenshot PATH [--scale S]] [--model PATH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
-		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG
+		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames took
+		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
 		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around
@@ -17,7 +18,7 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale, stri
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
-		int? frames = null;
+		int? frames = null, stress = null;
 		string? screenshot = null, model = null;
 		float? scale = null;
 		for (var i = 0; i < args.Length; i += 2)
@@ -29,6 +30,12 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale, stri
 				case "--frames":
 					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0)
 						frames = count;
+					else
+						needs = "a whole number above 0";
+					break;
+				case "--stress":
+					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var cubes) && cubes > 0)
+						stress = cubes;
 					else
 						needs = "a whole number above 0";
 					break;
@@ -61,7 +68,7 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale, stri
 			}
 		}
 
-		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), screenshot, scale ?? 1, model) : null;
+		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model" : "";
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model) : null;
 	}
 }

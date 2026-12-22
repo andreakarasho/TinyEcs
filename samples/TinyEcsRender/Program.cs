@@ -34,11 +34,11 @@ RenderTarget target = default;
 if (screenshot is not null)
 	target.Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget((int)(size.X * scale), (int)(size.Y * scale)));
 
-SpriteStress? stress = null;
+FrameTimes? times = null;
 if (count is not null)
 {
-	stress = new() { Count = count.Value, Target = target, Size = size, Scale = scale };
-	app.AddPlugin(stress);
+	app.AddPlugin(new SpriteStress { Count = count.Value, Target = target, Size = size, Scale = scale });
+	times = new(app, $"{count} sprites", screenshot is null ? null : size * scale);
 }
 else
 {
@@ -57,9 +57,9 @@ for (; done < maxFrames && !events.CloseRequested; done++)
 {
 	var start = Stopwatch.GetTimestamp();
 	app.Update();
-	stress?.FrameDone(start);
+	times?.FrameDone(start);
 }
-stress?.Print();
+times?.Print();
 
 var render = app.GetResource<RenderApp>();
 var complete = maxFrames == int.MaxValue || done == maxFrames;

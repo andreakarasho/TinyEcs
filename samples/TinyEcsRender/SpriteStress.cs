@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
-using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcsRender;
 
@@ -38,12 +36,9 @@ sealed class DriftPlugin : IPlugin
 	}
 }
 
-/// <summary>Many moving sprites, and how long their frames take.</summary>
+/// <summary>Many moving sprites.</summary>
 sealed class SpriteStress : IPlugin
 {
-	// Pipelines are built and buffers grow in the first frames.
-	private const int WarmUp = 60;
-
 	public int Count;
 	public RenderTarget Target;
 	/// <summary>Where they move, in logical pixels.</summary>
@@ -51,16 +46,10 @@ sealed class SpriteStress : IPlugin
 	/// <summary>Pixels per logical one of an image as <see cref="Target"/>.</summary>
 	public float Scale = 1;
 
-	private readonly List<double> _frames = new(100_000), _cpu = new(100_000);
-	private long _recorded;
-	private int _done, _undrawn;
-	private string _output = "";
-
 	public void Build(App app)
 	{
 		var area = Size;
 		app.AddPlugin(new DriftPlugin { Area = area });
-		_output = Describe(app);
 		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
 		{
 			var pepe = images.Value.Add(ScenePlugin.Pepe());
@@ -74,56 +63,5 @@ sealed class SpriteStress : IPlugin
 					.Insert(new Drift { Velocity = new Vector2(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f) * 400 });
 			}
 		}).InStage(Stage.Startup).Build();
-
-		// What comes after this waits for the GPU and the window.
-		app.GetResource<RenderApp>().App.AddSystem(() => _recorded = Stopwatch.GetTimestamp())
-			.InStage(RenderSteps.Finish).After(FinishSets.Ui).Before(FinishSets.Present).Build();
-	}
-
-	/// <summary>Counts the frame that <paramref name="start"/> was the beginning of.</summary>
-	public void FrameDone(long start)
-	{
-		if (++_done <= WarmUp)
-			return;
-		// No frame is drawn after the GPU was lost.
-		if (_recorded < start)
-		{
-			_undrawn++;
-			return;
-		}
-		_frames.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-		_cpu.Add(Stopwatch.GetElapsedTime(start, _recorded).TotalMilliseconds);
-	}
-
-	public void Print()
-	{
-		Console.WriteLine(_output);
-		if (_undrawn > 0)
-			Console.WriteLine($"{_undrawn} frames were not drawn, and are not counted.");
-		if (_frames.Count == 0)
-		{
-			Console.WriteLine($"No numbers: the first {WarmUp} frames are not counted.");
-			return;
-		}
-		Console.WriteLine($"{Count} sprites, {_frames.Count} frames after the first {WarmUp}");
-		Print("frame", _frames);
-		Print("CPU until the frame is recorded", _cpu);
-	}
-
-	private string Describe(App app)
-	{
-		var size = Size * Scale;
-		if (Target.Image == default)
-			foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
-				size = new(window.Ref.PhysicalSize.Width, window.Ref.PhysicalSize.Height);
-		return $"{size.X}x{size.Y} pixels, {app.GetResource<RenderApp>().Device.GraphicsApi}";
-	}
-
-	private static void Print(string what, List<double> times)
-	{
-		var average = times.Average();
-		times.Sort();
-		var slowest = Math.Max(1, times.Count / 100);
-		Console.WriteLine($"{what}: average {average:F2} ms ({1000 / average:F0} per second), slowest 1% {times.TakeLast(slowest).Average():F2} ms, worst {times[^1]:F2} ms");
 	}
 }

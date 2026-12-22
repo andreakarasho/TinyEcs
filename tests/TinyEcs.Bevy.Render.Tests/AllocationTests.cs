@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
@@ -72,6 +73,37 @@ public sealed class AllocationTests : UiScene
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++)
 			Frame();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Empty(_h.Errors);
+	}
+
+	[GpuFact]
+	public void WarmFrameWith3dAllocatesNothing()
+	{
+		_h = WholeScene.Create();
+		var frame = 0;
+		_h.App.AddSystem((Query<Data<Transform>> moving) =>
+		{
+			// Cameras and lights too, so that cascades and what is in view change.
+			var step = frame++ % 40 < 20 ? 0.02f : -0.02f;
+			foreach (var (_, transform) in moving)
+				transform.Ref.Translation.X += step;
+		}).InStage(Stage.Update).Build();
+		_h.App.AddSystem((ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			for (var i = 0u; i < 3; i++)
+				materials.Value.GetMut(new(i, 1)).PerceptualRoughness = 0.3f + frame % 40 * 0.01f;
+		}).InStage(Stage.Update).Build();
+		for (var i = 0; i < 60; i++)
+			_h.App.Update();
+		var render = _h.Render.App;
+		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
+		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
+		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: > 3, AlphaMask.Count: 1, Transparent.Count: 2 });
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			_h.App.Update();
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 		Assert.Empty(_h.Errors);
 	}

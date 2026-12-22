@@ -12,7 +12,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
--   **Rendering**: Sprites, 2D meshes, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Render.Wgpu`)
+-   **Rendering**: Sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -702,12 +702,14 @@ native host, which runs the component mods.
 ## Rendering
 
 `TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, 2D
-meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. The graphics library, wgpu, is only in
+meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
+shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, is only in
 `TinyEcs.Bevy.Render.Wgpu`. Start with
-[docs/render.md](docs/render.md), or run the sample:
+[docs/render.md](docs/render.md), or run the samples:
 
 ```bash
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender      # 2D
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d    # 3D
 ```
 
 > Requires `net10.0` or `net11.0`. Checked on Windows only so far.

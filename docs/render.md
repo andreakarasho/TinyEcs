@@ -1,8 +1,8 @@
 # Rendering
 
-A window with sprites, 2D meshes, your own materials and the UI, drawn through wgpu. Names
-and defaults follow Bevy 0.20: if you know Bevy, start at the quick start and look up the
-rest. The whole of it in one program is `samples/TinyEcsRender`.
+A window with sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI, drawn through wgpu.
+Names and defaults follow Bevy 0.20: if you know Bevy, start at the quick start and look up the
+rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/TinyEcsRender3d` in 3D.
 
 ## Project requirements
 
@@ -22,7 +22,7 @@ Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 ## Quick start
 
 Reference `TinyEcs.Bevy.Render.Wgpu`, `TinyEcs.Bevy.Sdl` and `TinyEcs.Bevy.UI.Render`. A plain clone has all they need: the git submodule is only for
-modding. An image, a TTF file, and this program make a window with a sprite, a mesh with a
+modding. For 3D add `TinyEcs.Bevy.Pbr`: see [3D and light](#3d-and-light). An image, a TTF file, and this program make a window with a sprite, a mesh with a
 material of its own, and a label of the UI:
 
 ```csharp
@@ -102,7 +102,7 @@ struct StripeMaterial : IMaterial2d<StripeMaterial>
 
 Add the plugins in this order: the window, `WgpuPlugin`, then `UiRenderPlugin`, then
 `UiTextEditPlugin` if you want text fields. Do it before you spawn anything: the
-plugins add the components a `Transform`, a `Sprite` or a `Camera2d` needs as the entities get
+plugins add the components a `Transform`, a `Sprite` or a camera needs as the entities get
 them, and pass over an entity that was there before.
 
 - A path such as `Content/pepe.png` starts at the current directory. Copy the files to the output, with
@@ -110,7 +110,7 @@ them, and pass over an entity that was there before.
   `AppContext.BaseDirectory` before the path to find them from everywhere.
 - A `Color` is sRGB, as in a paint program. Shaders, and the colours of a mesh, want linear ones:
   `color.ToLinear()`. The UI has a `Color` type of its own, hence the `using`.
-- World units are logical pixels, Y is up, the origin is the centre of the window, and a
+- In 2D, world units are logical pixels, Y is up, the origin is the centre of the window, and a
   higher Z is in front. The UI counts from the top left, Y down.
 - `WgpuPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
   compile, never end the game: see [Errors](#errors).
@@ -128,8 +128,8 @@ them, and pass over an entity that was there before.
 ## Transforms
 
 `Transform` is where an entity is: translation, rotation and scale, relative to its
-parent. Y is up, a higher Z is in front, and one unit is one logical pixel unless the
-camera says otherwise.
+parent. Y is up. For a 2D camera a higher Z is in front, and one unit is one logical pixel unless
+the camera says otherwise.
 
 ```csharp
 app.AddSystem((Commands commands) =>
@@ -341,7 +341,17 @@ commands.Spawn()
 ```
 
 +Y is up, and a camera and a light look along their -Z: `LookingAt` turns them. The unit is a metre.
-`samples/TinyEcsRender3d` has a light of each kind, all of which cast shadows, and materials from smooth to rough.
+
+- The shapes are `Mesh.Cuboid`, `Sphere`, `UvSphere`, `Plane3d`, `Cylinder`, `Capsule3d`, `Cone` and `Torus`. A mesh of your own without
+  `Normals` gets those of `Mesh.ComputeNormals`: smooth with `Indices`, flat without.
+- A `Camera3d` has a perspective of 45 degrees, from 0.1 to 1000 metres: `Projection.Perspective(fov, near, far)` makes another, with the angle in
+  radians. The rest of [Cameras](#cameras) holds for it too. A camera draws either `Sprite` and `Mesh2d` or `Mesh3d`: for both, put a `Camera2d` of a
+  higher `Order` with `ClearColorConfig.None` over it.
+- What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
+  a small one, can come out in the wrong order.
+
+The sample has all eight shapes and a light of each kind to fly around. `--model tree.glb` shows a model of yours in it, `--screenshot out.png` writes a
+picture, and `--stress 10000` measures.
 
 ### Lights
 
@@ -360,7 +370,8 @@ commands.Spawn()
   its view do, and that is reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
-- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `ReinhardLuminance`, and
+  will be Bevy's `TonyMcMapface` once that is there: set the one you want if your colours are to stay as they are.
 
 ### Shadows
 
@@ -415,11 +426,13 @@ commands.Spawn()
 - Each texture multiplies its value: `BaseColorTexture`, `EmissiveTexture`, `MetallicRoughnessTexture` (green is the roughness,
   blue the metal), `OcclusionTexture` (red, for ambient light only). While one is missing, nothing is drawn.
 - `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
+  Bevy's own (MikkTSpace) may split vertices, this does not: where a texture meets its mirror image the two differ a little. For a map that was made for
+  MikkTSpace, export the tangents with the model.
 - Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion and normal maps.
 - `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else.
 - `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
 - `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
-- A metal in ambient light alone looks dull: there are no reflections of the surroundings.
+- A metal looks dull and dark but for its highlights: it lives from the reflections of its surroundings, and there are no environment maps yet.
 
 ### A 3D material of your own
 
@@ -552,11 +565,11 @@ var arrow = meshes.Add(new Mesh
 ```
 
 There are `Triangle` and `RegularPolygon` too, all centred on the origin but the
-triangle. Front faces are counter-clockwise, UV (0, 0) is the top left, and vertex
+triangle, and the shapes of [3D](#3d-and-light). Front faces are counter-clockwise, UV (0, 0) is the top left, and vertex
 colours are linear. Without `Indices`, every three positions are a triangle.
 
-A malformed mesh, such as one with fewer UVs than positions, is reported and not drawn. Its
-bounds are a rectangle in X and Y, so a mesh with depth that is tilted can be culled too
+A malformed mesh, such as one with fewer UVs than positions, is reported and not drawn. The
+bounds of a `Mesh2d` are a rectangle in X and Y, so one with depth that is tilted can be culled too
 early; `NoFrustumCulling` stops that. A mesh that shrank keeps its GPU memory until it is
 removed.
 
@@ -611,7 +624,7 @@ yourself, in pixels from the image's top left.
 
 ## Cameras
 
-An entity with `Camera2d` is a camera. It gets a `Camera`, a `Projection`, `Msaa` (4
+An entity with `Camera2d` is a camera, and so is one with [`Camera3d`](#3d-and-light). It gets a `Camera`, a `Projection`, `Msaa` (4
 samples) and a `Transform` when it has none; move the camera by its `Transform`.
 
 ```csharp
@@ -623,7 +636,7 @@ commands.Spawn()
 
 ### Projection
 
-`ScalingMode` says how much of the world the viewport shows. In a viewport of 1280x720:
+`ScalingMode` says how much of the world a 2D camera, or a 3D one without perspective, shows. In a viewport of 1280x720:
 
 | Mode | Shows | |
 |---|---|---|
@@ -714,6 +727,21 @@ app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera2d>> cameras, Res
 - The camera's side is computed in `Stage.PostUpdate`. Before that you read the last
   frame's; after `VisibilitySystems.UpdateCameras`, this one's.
 
+In 3D there is a whole line of the world under the cursor, which `ViewportToWorld` gives. Here is where it meets the floor:
+
+```csharp
+app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera3d>> cameras, Res<MouseInput> mouse) =>
+{
+    foreach (var (camera, placed) in cameras)
+    {
+        if (camera.Ref.ViewportToWorld(placed.Ref, mouse.Value.Position) is not { } ray || ray.Direction.Y >= 0)
+            continue;   // nothing to draw to, or the sky
+        floor = ray.At(-ray.Origin.Y / ray.Direction.Y);
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
 ## Visibility
 
 An entity with a `Visibility` is computed as seen or not, every frame:
@@ -747,7 +775,7 @@ app.AddSystem((Query<View<ViewVisibility>> entities) =>
 
 **Culling.** `Bounds2d` is the rectangle the entity fills, in its own space. Outside of
 every camera's view the entity is not seen; rotation and scale are counted. Without a
-`Bounds2d`, or with `NoFrustumCulling`, it is never culled.
+`Bounds2d`, or with `NoFrustumCulling`, it is never culled. For 3D cameras it is the `Aabb`, a box, which a `Mesh3d` gets by itself.
 
 **Layers.** A camera sees the entities it shares a layer with. There are 32, and without
 the component both are on layer 0:
@@ -1039,9 +1067,13 @@ sealed class CountPlugin : IPlugin
 - **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
   `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
 
-**How fast.** `samples/TinyEcsRender --stress 100000` moves that many sprites, without vertical
-sync, and prints the time of the frames and the part the CPU takes. On an RTX 4080 they take
-between 7 and 12 ms on average.
+**How fast.** `--stress N` of both samples draws without vertical sync, and prints the time of the frames and the part the CPU takes.
+On an RTX 4080, in 1600x900:
+
+| | Vulkan | DirectX 12 |
+|---|---|---|
+| `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
+| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 3 to 4 ms | 8 to 9 ms |
 
 ## Another implementation
 
@@ -1124,7 +1156,6 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   or clockwise for a pipeline that is `Mirrored`.
 - **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
-
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
   own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
@@ -1288,7 +1319,9 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no reflections of the surroundings.
+- One window. No gamepads, no text in the world (`Text2d`), no HDR.
+- **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, metals and
+  models are named where [these are](#3d-and-light).
 - **Deep hierarchies.** Despawning an entity with more than about 1,000 levels of children below it overflows the stack, which ends the
   process. Spawning and drawing them works. No honest model is that deep.
 - Linux and macOS: written for, never run.
