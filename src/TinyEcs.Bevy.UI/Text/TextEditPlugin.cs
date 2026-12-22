@@ -537,6 +537,7 @@ public sealed class UiTextEditPlugin : IPlugin
                 // previous field as a double — restart the click streak.
                 a.LastClickTime = float.NegativeInfinity;
                 a.ClickStreak = 0;
+                a.HighSurrogate = '\0';
                 // No press was routed to this field, yet one just happened: the caller
                 // swapped the node under the cursor and focused the replacement by
                 // resource. RouteMouse seats the caret from that press once the box
@@ -1284,6 +1285,14 @@ public sealed class UiTextEditPlugin : IPlugin
         foreach (var ev in reader.Read())
         {
             var ch = ev.Value;
+            // An emoji is two chars and one undo step. A half without the other is no character.
+            var high = a.HighSurrogate;
+            a.HighSurrogate = char.IsHighSurrogate(ch) ? ch : '\0';
+            if (char.IsSurrogate(ch))
+            {
+                if (high != '\0' && char.IsLowSurrogate(ch)) TextEdit.Paste(a, a.State, [high, ch]);
+                continue;
+            }
             switch (ClassifyChar(ch, a.Multiline))
             {
                 case TextCharAction.Backspace: TextEdit.Key(a, a.State, TextEditKey.Backspace); break;
@@ -1345,7 +1354,7 @@ public sealed class UiTextEditPlugin : IPlugin
             var (kept, caret) = limit.Ref.ApplyAt(value, a.State.Cursor);
             if (!string.Equals(kept, value, StringComparison.Ordinal))
             {
-                a.SetBuffer(kept);
+                a.Revert(kept);
                 a.State.Cursor = a.State.SelectStart = a.State.SelectEnd = caret;
                 value = kept;
             }
@@ -1356,12 +1365,7 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, rt) = roRow;
             var text = rt.Ref.Value ?? string.Empty;
             if (!string.Equals(text, value, StringComparison.Ordinal))
-            {
-                a.SetBuffer(text);
-                a.State.Cursor = Math.Min(a.State.Cursor, text.Length);
-                a.State.SelectStart = Math.Min(a.State.SelectStart, text.Length);
-                a.State.SelectEnd = Math.Min(a.State.SelectEnd, text.Length);
-            }
+                a.Revert(text);
             return;
         }
         if (a.CustomMultiline)

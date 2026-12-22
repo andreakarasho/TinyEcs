@@ -63,7 +63,7 @@ public static class TextEdit
             {
                 float w = handler.GetCharWidth(i, k);
                 if (x < prevX + w)
-                    return x < prevX + w / 2 ? k + i : k + i + 1;
+                    return x < prevX + w / 2 ? k + i : NextChar(handler, k + i);
                 prevX += w;
             }
         }
@@ -175,6 +175,14 @@ public static class TextEdit
     //
     //  Selection and cursor helpers
     //
+
+    // TinyEcs, a local change: the two halves of a surrogate pair are one character. The cursor steps over both, and
+    // both are deleted.
+    private static int NextChar(ITextEditHandler handler, int i)
+        => i + 1 < handler.Length && char.IsSurrogatePair(handler.GetChar(i), handler.GetChar(i + 1)) ? i + 2 : i + 1;
+
+    private static int PreviousChar(ITextEditHandler handler, int i)
+        => i > 1 && i <= handler.Length && char.IsSurrogatePair(handler.GetChar(i - 2), handler.GetChar(i - 1)) ? i - 2 : i - 1;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Clamp(ITextEditHandler handler, TextEditState state)
@@ -383,8 +391,9 @@ public static class TextEdit
 
         if (state.InsertMode && !state.HasSelection && state.Cursor < handler.Length)
         {
-            MakeUndoReplace(handler, state, state.Cursor, 1, 1);
-            handler.DeleteChars(state.Cursor, 1);
+            int replaced = NextChar(handler, state.Cursor) - state.Cursor;
+            MakeUndoReplace(handler, state, state.Cursor, replaced, 1);
+            handler.DeleteChars(state.Cursor, replaced);
             if (handler.InsertChars(state.Cursor, span))
             {
                 ++state.Cursor;
@@ -436,7 +445,7 @@ public static class TextEdit
                     Clamp(handler, state);
                     PrepSelectionAtCursor(state);
                     if (state.SelectEnd > 0)
-                        --state.SelectEnd;
+                        state.SelectEnd = PreviousChar(handler, state.SelectEnd);
                     state.Cursor = state.SelectEnd;
                     state.HasPreferredX = false;
                 }
@@ -445,7 +454,7 @@ public static class TextEdit
                     if (state.HasSelection)
                         MoveToFirst(state);
                     else if (state.Cursor > 0)
-                        --state.Cursor;
+                        state.Cursor = PreviousChar(handler, state.Cursor);
                     state.HasPreferredX = false;
                 }
                 break;
@@ -454,7 +463,7 @@ public static class TextEdit
                 if (shift)
                 {
                     PrepSelectionAtCursor(state);
-                    ++state.SelectEnd;
+                    state.SelectEnd = NextChar(handler, state.SelectEnd);
                     Clamp(handler, state);
                     state.Cursor = state.SelectEnd;
                     state.HasPreferredX = false;
@@ -464,7 +473,7 @@ public static class TextEdit
                     if (state.HasSelection)
                         MoveToLast(handler, state);
                     else
-                        ++state.Cursor;
+                        state.Cursor = NextChar(handler, state.Cursor);
                     Clamp(handler, state);
                     state.HasPreferredX = false;
                 }
@@ -529,7 +538,7 @@ public static class TextEdit
                 {
                     int n = handler.Length;
                     if (state.Cursor < n)
-                        DeleteInternal(handler, state, state.Cursor, 1);
+                        DeleteInternal(handler, state, state.Cursor, NextChar(handler, state.Cursor) - state.Cursor);
                 }
                 state.HasPreferredX = false;
                 break;
@@ -542,8 +551,9 @@ public static class TextEdit
                     Clamp(handler, state);
                     if (state.Cursor > 0)
                     {
-                        DeleteInternal(handler, state, state.Cursor - 1, 1);
-                        --state.Cursor;
+                        int previous = PreviousChar(handler, state.Cursor);
+                        DeleteInternal(handler, state, previous, state.Cursor - previous);
+                        state.Cursor = previous;
                     }
                 }
                 state.HasPreferredX = false;
@@ -814,7 +824,8 @@ public static class TextEdit
             state.UndoCharPoint -= u.InsertLength;
         }
 
-        state.Cursor = u.Where + u.InsertLength;
+        // TinyEcs, a local change: no selection, one from before lies elsewhere in the text now. As in Redo.
+        state.Cursor = state.SelectStart = state.SelectEnd = u.Where + u.InsertLength;
         state.UndoPoint--;
         state.RedoPoint--;
     }
@@ -857,7 +868,7 @@ public static class TextEdit
             state.RedoCharPoint += r.InsertLength;
         }
 
-        state.Cursor = r.Where + r.InsertLength;
+        state.Cursor = state.SelectStart = state.SelectEnd = r.Where + r.InsertLength;
         state.UndoPoint++;
         state.RedoPoint++;
     }

@@ -26,7 +26,7 @@ public struct EditableText
 /// trimmed at write-back (<c>&lt;input maxlength&gt;</c>, <c>type=number</c>).</summary>
 public struct TextLimit
 {
-	/// <summary>0: no limit.</summary>
+	/// <summary>0: no limit. Counts UTF-16 units, as browsers do: an emoji is two, and is kept or left out whole.</summary>
 	public int MaxChars;
 	public bool DigitsOnly;
 
@@ -48,9 +48,12 @@ public struct TextLimit
 		}
 		int excess = MaxChars > 0 ? Math.Max(0, sb.Length - MaxChars) : 0;
 		int cut = Math.Min(excess, kept);
+		if (InPair(sb, kept - cut)) cut++;
 		sb.Remove(kept - cut, cut);
-		if (MaxChars > 0 && sb.Length > MaxChars) sb.Length = MaxChars;
+		if (MaxChars > 0 && sb.Length > MaxChars) sb.Length = InPair(sb, MaxChars) ? MaxChars - 1 : MaxChars;
 		return (sb.ToString(), kept - cut);
+
+		static bool InPair(System.Text.StringBuilder s, int i) => i > 0 && i < s.Length && char.IsSurrogatePair(s[i - 1], s[i]);
 	}
 }
 

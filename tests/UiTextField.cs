@@ -5,6 +5,7 @@ using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using Xunit;
+using StbTextEdit;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 using UiText = TinyEcs.Bevy.UI.Text;
@@ -513,6 +514,261 @@ public class UiTextFieldTests
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++) app.Update();
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+	}
+
+	// ── characters of two UTF-16 units ──────────────────────────────────────
+
+	private const string Emoji = "\U0001F600";
+
+	private static void SetCaret(ActiveTextEdit edit, int at) => (edit.State.Cursor, edit.State.SelectStart, edit.State.SelectEnd) = (at, at, at);
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Arrows_step_over_a_whole_emoji(bool code)
+	{
+		var app = MakeApp();
+		SpawnField(app, "a" + Emoji + Emoji + "b", code: code);
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, 290, 110);
+		var stops = new List<int> { edit.State.Cursor };
+		for (var i = 0; i < 4; i++) { PressKey(app, KeyCode.Left); stops.Add(edit.State.Cursor); }
+		for (var i = 0; i < 5; i++) { PressKey(app, KeyCode.Right); stops.Add(edit.State.Cursor); }
+		Assert.Equal([6, 5, 3, 1, 0, 1, 3, 5, 6, 6], stops);
+
+		SetCaret(edit, 3);
+		PressKey(app, KeyCode.Right, KeyCode.LeftShift);
+		Assert.Equal((3, 5), (edit.State.SelectStart, edit.State.SelectEnd));
+		SetCaret(edit, 3);
+		PressKey(app, KeyCode.Left, KeyCode.LeftShift);
+		Assert.Equal((3, 1), (edit.State.SelectStart, edit.State.SelectEnd));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Deleting_takes_a_whole_emoji_and_undo_brings_it_back(bool masked)
+	{
+		var app = MakeApp();
+		var text = "a" + Emoji + "b" + Emoji;
+		var field = SpawnField(app, text, masked: masked);
+		var edit = app.GetResource<ActiveTextEdit>();
+		string Now() => masked ? app.GetWorld().Entity(field).Get<MaskedText>().Value : Value(app, field);
+		Click(app, 290, 110);
+
+		SetCaret(edit, 6);
+		Type(app, "\b");
+		Assert.Equal("a" + Emoji + "b", Now());
+		SetCaret(edit, 1);
+		PressKey(app, KeyCode.Delete);
+		Assert.Equal("ab", Now());
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("a" + Emoji + "b", Now());
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal(text, Now());
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		Assert.Equal("ab", Now());
+	}
+
+	[Fact]
+	public void A_typed_emoji_is_one_undo_step_and_replaces_a_selection()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "abc");
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, 290, 110);
+		(edit.State.SelectStart, edit.State.SelectEnd, edit.State.Cursor) = (1, 3, 3);
+		Type(app, Emoji);
+		Assert.Equal(("a" + Emoji, 3), (Value(app, field), edit.State.Cursor));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("a", Value(app, field));
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		Assert.Equal("a" + Emoji, Value(app, field));
+
+		// Its halves in two frames; one that never finds the other is no character.
+		app.SendEvent(new CharInput { Value = Emoji[0] });
+		app.Update();
+		Assert.Equal("a" + Emoji, Value(app, field));
+		app.SendEvent(new CharInput { Value = Emoji[1] });
+		app.Update();
+		Assert.Equal("a" + Emoji + Emoji, Value(app, field));
+		Type(app, Emoji[0] + "x" + Emoji[1] + "y");
+		Assert.Equal("a" + Emoji + Emoji + "xy", Value(app, field));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void A_click_and_a_drag_stop_beside_an_emoji(bool code)
+	{
+		var app = MakeApp();
+		SpawnField(app, "a" + Emoji + "b", code: code);
+		Click(app, 110, 110);
+		var edit = app.GetResource<ActiveTextEdit>();
+		var (left, right) = (edit.WidthUpTo(1), edit.WidthUpTo(3));
+		for (var x = 0f; x <= edit.WidthUpTo(4) + 4; x += 0.5f)
+		{
+			TextEdit.Click(edit, edit.State, x, 1);
+			var at = edit.State.Cursor;
+			Assert.NotEqual(2, at);
+			if (x > left && x < right)
+				Assert.Equal(x < (left + right) / 2 ? 1 : 3, at);
+			SetCaret(edit, 0);
+			TextEdit.Drag(edit, edit.State, x, 1);
+			Assert.Equal((0, at), (edit.State.SelectStart, edit.State.SelectEnd));
+		}
+	}
+
+	// From every column of the line above and below, in both kinds of field with lines.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Up_and_down_stop_beside_an_emoji(bool wrapped)
+	{
+		var app = MakeApp();
+		var text = "abcdefgh\n" + Emoji + "a" + Emoji + Emoji + "\nabcdefgh\n";
+		if (wrapped) SpawnWrapped(app, text, 180);
+		else SpawnField(app, text, code: true);
+		var edit = app.GetResource<ActiveTextEdit>();
+		if (!wrapped) Click(app, 110, 110);
+		for (var column = 0; column <= 8; column++)
+			foreach (var (from, delta) in new[] { (column, 1), (17 + column, -1) })
+			{
+				SetCaret(edit, from);
+				edit.RowGoalX = null;
+				edit.State.SelectStart = edit.State.SelectEnd = from;
+				UiTextEditPlugin.MoveRows(edit, delta, false);
+				Assert.InRange(edit.State.Cursor, 9, 16);
+				Assert.False(char.IsLowSurrogate(edit.Buffer[edit.State.Cursor]), $"from {from}");
+			}
+	}
+
+	[Fact]
+	public void Word_keys_keep_an_emoji_whole()
+	{
+		var b = new System.Text.StringBuilder("ab " + Emoji + Emoji + " cd");
+		Assert.Equal((3, 0), (UiTextEditPlugin.WordLeft(b, 7, false), UiTextEditPlugin.WordLeft(b, 3, false)));
+		Assert.Equal((7, 10), (UiTextEditPlugin.WordRight(b, 2, false), UiTextEditPlugin.WordRight(b, 7, false)));
+		var app = MakeApp();
+		var field = SpawnField(app, "ab " + Emoji);
+		Click(app, 290, 110);
+		PressKey(app, KeyCode.Back, KeyCode.LeftControl);
+		Assert.Equal("ab ", Value(app, field));
+	}
+
+	[Fact]
+	public void A_text_limit_keeps_an_emoji_whole_or_leaves_it_out()
+	{
+		var two = Emoji + Emoji;
+		Assert.Equal((Emoji, 2), new TextLimit { MaxChars = 3 }.ApplyAt(two, 4));
+		Assert.Equal(("b" + Emoji, 0), new TextLimit { MaxChars = 3 }.ApplyAt("ab" + Emoji, 1));
+		Assert.Equal(("ab", 0), new TextLimit { MaxChars = 3 }.ApplyAt("ab" + Emoji, 0));
+		Assert.Equal((Emoji, 0), new TextLimit { MaxChars = 3 }.ApplyAt(two, 0));
+
+		var app = MakeApp();
+		var field = SpawnField(app, "ab");
+		app.GetWorld().Set(field, new TextLimit { MaxChars = 3 });
+		Click(app, 290, 110);
+		Type(app, Emoji);
+		Assert.Equal("ab", Value(app, field));
+	}
+
+	// The limit and a read-only field put back a text of their own: the undo steps were of another.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Undo_after_a_refused_edit_leaves_whole_text(bool readOnly)
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, Emoji);
+		if (readOnly) app.GetWorld().Set(field, new ReadOnlyText());
+		else app.GetWorld().Set(field, new TextLimit { MaxChars = 2 });
+		Click(app, 110, 110);
+		var edit = app.GetResource<ActiveTextEdit>();
+		foreach (var at in new[] { 0, 2 })
+		{
+			SetCaret(edit, at);
+			Type(app, "xy");
+			Assert.NotEqual(1, edit.State.Cursor);
+			PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+			PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+			Assert.Equal(Emoji, Value(app, field));
+			Assert.NotEqual(1, edit.State.Cursor);
+		}
+	}
+
+	[Fact]
+	public void Undo_and_redo_drop_a_selection_of_the_text_before_them()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "a" + Emoji + "b");
+		Click(app, 110, 110);
+		var edit = app.GetResource<ActiveTextEdit>();
+		SetCaret(edit, 0);
+		Type(app, "x");
+		(edit.State.SelectStart, edit.State.SelectEnd, edit.State.Cursor) = (2, 4, 4);
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Type(app, "\b"); // nothing before the caret
+		Assert.Equal("a" + Emoji + "b", Value(app, field));
+		(edit.State.SelectStart, edit.State.SelectEnd, edit.State.Cursor) = (1, 3, 3);
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		Type(app, "\b");
+		Assert.Equal("a" + Emoji + "b", Value(app, field));
+	}
+
+	[Fact]
+	public void Lone_halves_are_edited_like_letters()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "a" + Emoji[1] + Emoji[0] + "b" + Emoji[0]);
+		Click(app, 290, 110);
+		var edit = app.GetResource<ActiveTextEdit>();
+		SetCaret(edit, 5);
+		var stops = new List<int>();
+		for (var i = 0; i < 6; i++) { PressKey(app, KeyCode.Left); stops.Add(edit.State.Cursor); }
+		Assert.Equal([4, 3, 2, 1, 0, 0], stops);
+		for (var i = 0; i < 5; i++) PressKey(app, KeyCode.Delete);
+		Assert.Equal("", Value(app, field));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal(Emoji[0].ToString(), Value(app, field));
+	}
+
+	// A word too long for the row breaks between characters.
+	[Fact]
+	public void Rows_never_break_inside_an_emoji()
+	{
+		var text = "a" + string.Concat(Enumerable.Repeat(Emoji, 20));
+		var measurer = TextEditMeasurer.For(new SimpleTextMeasurer());
+		foreach (var width in new[] { 1, 25, 30, 35, 40, 45 })
+		{
+			var rows = new List<TextRow>();
+			measurer.WrapRows(text, 0, 16, width, null, rows);
+			Assert.Equal(text.Length, rows[^1].Start + rows[^1].Count);
+			Assert.All(rows, r => Assert.False(char.IsLowSurrogate(text[r.Start])));
+		}
+	}
+
+	// A wrapped field of UiTextField, focused, its caret at the end of the text.
+	private static (ulong Frame, ulong Glyph) SpawnWrapped(App app, string text, int wrap, float height = 60, Overflow overflow = Overflow.Scroll, ushort size = 16)
+	{
+		(ulong Frame, ulong Glyph) ids = default;
+		app.AddSystem((Commands c, Res<ActiveTextEdit> edit) =>
+		{
+			var frame = c.Spawn()
+				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(100), Top = Val.Px(100), Width = Val.Px(200), Height = Val.Px(height), Overflow = overflow })
+				.Insert(new BackgroundColor(UiColor.White)).Insert(new ScrollPosition());
+			ids = (frame.Id, UiTextField.Spawn(c, edit.Value.Measurer, frame, new UiTextFieldOptions
+			{
+				Font = new TextFont { Size = size }, Color = UiColor.Black, Initial = text, Multiline = true, WrapWidth = wrap,
+			}));
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = ids.Glyph;
+		app.Update();
+		app.Update();
+		return ids;
 	}
 
 	private sealed class FakeClipboard : IClipboardBackend

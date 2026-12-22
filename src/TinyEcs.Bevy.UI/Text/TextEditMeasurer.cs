@@ -94,14 +94,15 @@ public static class TextEditMeasurer
 						// Break after the last space that keeps the row inside the width;
 						// a single over-long word breaks at the last fitting char.
 						fit = rowStart;
-						for (var i = rowStart; i < lineEnd; i++)
+						for (var i = rowStart; i < lineEnd; i = fit)
 						{
-							if (MeasureWidth(text.AsSpan(rowStart, i - rowStart + 1), fontId, fontSize) > wrapWidth) break;
-							fit = i + 1;
+							var next = i + CharLength(text, i);
+							if (MeasureWidth(text.AsSpan(rowStart, next - rowStart), fontId, fontSize) > wrapWidth) break;
+							fit = next;
 						}
 						var space = text.LastIndexOf(' ', Math.Max(rowStart, fit - 1), Math.Max(0, fit - rowStart));
 						if (space >= rowStart && space + 1 < lineEnd) fit = space + 1;
-						if (fit == rowStart) fit = rowStart + 1;
+						if (fit == rowStart) fit = rowStart + CharLength(text, rowStart);
 					}
 					var last = fit >= lineEnd;
 					var count = (last && nl >= 0 ? lineEnd + 1 : fit) - rowStart;
@@ -113,5 +114,8 @@ public static class TextEditMeasurer
 				lineStart = nl < 0 ? text.Length : nl + 1;
 			}
 		}
+
+		private static int CharLength(string text, int i)
+			=> i + 1 < text.Length && char.IsSurrogatePair(text[i], text[i + 1]) ? 2 : 1;
 	}
 }

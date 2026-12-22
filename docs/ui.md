@@ -726,7 +726,10 @@ Delete by word, typematic repeat on `Res<Time>` (`KeyRepeat`), multiline Enter /
 Tab-indent / Shift+Tab-outdent / column-preserving Up/Down, completion offers
 (`TextCompletion { Entity, Prefix, Items }`: Up/Down walk, Tab inserts), and
 horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
-`CharInput`.
+`CharInput`. An emoji, two UTF-16 units and two `CharInput`s, is one character: the
+caret steps over it and it is typed, deleted and undone whole. A typed half without
+the other is dropped. What is made of several code points (a family joined by ZWJ,
+a flag, a letter with a combining accent) is several characters.
 
 **Two field shapes.**
 - `UiTextField.Spawn(commands, measurer, frame, options)` builds a field on a

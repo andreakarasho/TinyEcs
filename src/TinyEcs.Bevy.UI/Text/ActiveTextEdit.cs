@@ -231,14 +231,19 @@ public sealed class ActiveTextEdit : ITextEditHandler
         var end = Math.Min(start + rows[row].Count, s.Length);
         if (end > start && s[end - 1] == '\n') end--;
         float prev = 0;
-        for (var i = start; i < end; i++)
+        for (int i = start, next; i < end; i = next)
         {
-            var w = MeasureWidth(s.Substring(start, i - start + 1), FontId);
+            next = Whole(i + 1);
+            var w = MeasureWidth(s.Substring(start, next - start), FontId);
             if (goalX < prev + (w - prev) * 0.5f) return i;
             prev = w;
         }
         return end;
     }
+
+    // An index between the halves of a surrogate pair, moved behind it.
+    private int Whole(int index)
+        => index > 0 && index < Buffer.Length && char.IsSurrogatePair(Buffer[index - 1], Buffer[index]) ? index + 1 : index;
 
     // Replace the whole buffer (focus arrival / external write). Goes through
     // here rather than Buffer directly so the line index invalidates.
@@ -248,6 +253,21 @@ public sealed class ActiveTextEdit : ITextEditHandler
         Buffer.Append(value);
         _version++;
     }
+
+    // Puts back a text the field allows; the caret and the selection stay where that has them. The undo steps are of
+    // the text it replaces: one taken back would cut into this one, or past its end.
+    internal void Revert(string value)
+    {
+        var (cursor, start, end) = (State.Cursor, State.SelectStart, State.SelectEnd);
+        SetBuffer(value);
+        State.Initialize(State.SingleLine);
+        State.RowCountPerPage = RowsPerPage;
+        int At(int index) => Whole(Math.Min(index, value.Length));
+        (State.Cursor, State.SelectStart, State.SelectEnd) = (At(cursor), At(start), At(end));
+    }
+
+    // The first half of a typed surrogate pair, which waits for the second: they come as two events.
+    internal char HighSurrogate;
 
     // Clipboard for Ctrl+C/X/V: the app's UiClipboard (OS clipboard through the
     // host backend, in-app fallback). Bound by UiTextEditPlugin.
@@ -366,7 +386,8 @@ public sealed class ActiveTextEdit : ITextEditHandler
 
     // ── ITextEditHandler ──────────────────────────────────────────────
     public int Length => Buffer.Length;
-    public char GetChar(int index) => Masked ? MaskChar : Buffer[index];
+    // The real char of a masked field too: undo keeps what it gets here.
+    public char GetChar(int index) => Buffer[index];
 
     // stb's row-break width sentinel. The upstream stb_textedit breaks its
     // column walk on STB_TEXTEDIT_GETWIDTH_NEWLINE; this port dropped that check,
@@ -388,9 +409,9 @@ public sealed class ActiveTextEdit : ITextEditHandler
         int abs = start + charIndex;
         if (charIndex < 0 || abs >= s.Length) return 0;
         if (s[abs] == '\n') return NewlineBreakWidth;
-        int rel = abs - start;
-        float a = rel <= 0 ? 0 : MeasureWidth(s.Substring(start, rel), FontId);
-        float b = MeasureWidth(s.Substring(start, rel + 1), FontId);
+        int from = Whole(abs), to = Whole(abs + 1);
+        float a = from <= start ? 0 : MeasureWidth(s.Substring(start, from - start), FontId);
+        float b = MeasureWidth(s.Substring(start, to - start), FontId);
         return b - a;
     }
 
@@ -554,6 +575,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
         CustomMultiline = false;
         State.Initialize(singleLine: true);
         PendingClickEntity = 0;
+        HighSurrogate = '\0';
         MouseSelecting = false;
         LastClickTime = float.NegativeInfinity;
         ClickStreak = 0;
