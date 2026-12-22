@@ -3,7 +3,7 @@ using System.Numerics;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>A triangle mesh asset. Front faces are counter-clockwise with Y up; UV (0,0) is the top left.</summary>
-public sealed class Mesh
+public sealed partial class Mesh
 {
 	/// <summary>Vertex positions.</summary>
 	public Vector3[] Positions = [];
@@ -11,6 +11,11 @@ public sealed class Mesh
 	public Vector3[]? Normals;
 	/// <summary>Texture coordinates.</summary>
 	public Vector2[]? Uvs;
+	/// <summary>
+	/// Which way the texture lies on the surface, for a normal map: XYZ along +U, and W, 1 or -1, the side of the
+	/// bitangent, W * cross(normal, tangent).
+	/// </summary>
+	public Vector4[]? Tangents;
 	/// <summary>Vertex colours, linear.</summary>
 	public Vector4[]? Colors;
 	/// <summary>Three per triangle; null when the positions are already in triangle order.</summary>
