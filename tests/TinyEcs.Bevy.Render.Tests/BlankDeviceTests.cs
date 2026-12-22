@@ -247,6 +247,34 @@ public sealed class BlankDeviceTests
 	}
 
 	[Fact]
+	public void WrongFrameIsDroppedWithoutFinishingIt()
+	{
+		var b = new Bench();
+		b.Device.Calls.Clear();
+		b.Begin().SetPipeline(default);
+		Assert.False(b.Device.CheckFrame());
+		Assert.False(b.Device.SubmitFrame());
+		Assert.Equal(["StartFrame", "StartPass", "Drop"], b.Device.Calls);
+
+		b.Draw();
+		Assert.True(b.Device.CheckFrame());
+		Assert.True(b.Device.SubmitFrame());
+	}
+
+	[Fact]
+	public void FrameThatTheDeviceRefusedIsNotSubmitted()
+	{
+		var device = new BlankDevice();
+		device.BeginFrame();
+		device.Errors.Lost = "refused"; // all that Check looks at
+		Assert.False(device.CheckFrame());
+		device.Errors.Lost = null;
+		Assert.False(device.CheckFrame());
+		Assert.False(device.SubmitFrame());
+		Assert.Equal(["StartFrame", "Check", "Drop"], device.Calls);
+	}
+
+	[Fact]
 	public void AppWithoutAWindowLeavesThatOfAnotherAlone()
 	{
 		var device = new BlankDevice();

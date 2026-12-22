@@ -7,73 +7,105 @@ namespace TinyEcs.Bevy.Render.Wgpu;
 /// <summary>What the frame of a <see cref="WgpuDevice"/> records its commands into, sent to the GPU once at its end.</summary>
 internal sealed unsafe class WgpuFrame(WgpuDevice device)
 {
+	// Null once finished, and what each gave. They stay open until Check or Submit: wgpu-native never frees commands that were finished and not
+	// sent, a megabyte or more in each frame, but it does free an encoder that was not finished.
+	private readonly List<(WGPUCommandEncoder Encoder, string Label)> _encoders = [];
 	private readonly List<WGPUCommandBuffer> _commands = [];
 	private readonly WgpuPass _pass = new();
 	private WGPUCommandEncoder _encoder;
 	private string _label = "";
-	private bool _good;
+	// The last encoder that was wrong, by its place in the frame.
+	private int _wrong = int.MaxValue;
 
-	public void Begin()
-	{
-		_good = true;
-		Next("frame");
-	}
+	public void Begin() => Next("frame");
 
 	/// <summary>
-	/// Whether all commands so far are good and the device is there; else nothing of the frame is drawn. What comes
+	/// Whether all commands so far are good and the device is there; else the frame is only good for <see cref="Drop"/>. What comes
 	/// after it is sent with them.
 	/// </summary>
 	public bool Check()
 	{
+		var isGood = Finish();
 		Next("window");
-		return _good &= device.Errors.Lost is null;
+		return isGood && device.Errors.Lost is null;
 	}
 
 	/// <summary>Sends the commands to the GPU, all at once. False when one was wrong, which was reported: then none is sent.</summary>
 	public bool Submit()
 	{
-		End();
-		if (_good)
+		if (!Finish())
 		{
-			fixed (WGPUCommandBuffer* commands = CollectionsMarshal.AsSpan(_commands))
-				wgpuQueueSubmit(device.Queue, (nuint)_commands.Count, commands);
+			Drop();
+			return false;
 		}
-		else
-			Next(""); // makes a lost device say so, which tells the caller why it failed
+		fixed (WGPUCommandBuffer* commands = CollectionsMarshal.AsSpan(_commands))
+			wgpuQueueSubmit(device.Queue, (nuint)_commands.Count, commands);
 		Release();
-		return _good;
+		return true;
 	}
 
-	/// <summary>Drops the commands, when they were not submitted.</summary>
-	public void Release()
+	/// <summary>Drops the commands, but not what was written.</summary>
+	public void Drop()
 	{
+		Release();
+		wgpuCommandEncoderRelease(wgpuDeviceCreateCommandEncoder(device.Device, (WGPUCommandEncoderDescriptor*)null)); // makes a lost device say so
+		// What was written waits for the next submit, and there is none while every frame is wrong.
+		if (device.Errors.Lost is null)
+			wgpuQueueSubmit(device.Queue, 0, null);
+	}
+
+	private void Release()
+	{
+		foreach (var (encoder, _) in _encoders)
+		{
+			if (encoder.IsNotNull)
+				wgpuCommandEncoderRelease(encoder);
+		}
 		foreach (var commands in _commands)
-			wgpuCommandBufferRelease(commands);
+		{
+			if (commands.IsNotNull)
+				wgpuCommandBufferRelease(commands);
+		}
+		_encoders.Clear();
 		_commands.Clear();
-		if (_encoder.IsNotNull)
-			wgpuCommandEncoderRelease(_encoder);
-		_encoder = default;
 	}
 
 	// wgpu tells of a wrong command only when its encoder ends, and not in which pass it was: hence an encoder for each label.
 	// Making one also makes a lost device say so.
 	private void Next(string label)
 	{
-		End();
 		_label = label;
 		_encoder = wgpuDeviceCreateCommandEncoder(device.Device, (WGPUCommandEncoderDescriptor*)null);
+		_encoders.Add((_encoder, label));
+		_commands.Add(default);
 	}
 
-	private void End()
+	// Whether all encoders so far are good. First the one that was wrong the last time: when it is again, the others are not finished, and
+	// what is wrong in them is reported once that one is good.
+	// shortcut: a mistake after a Check that was true keeps what that finished, in each frame; only the pass that draws to the window comes there.
+	private bool Finish()
 	{
-		if (_encoder.IsNull)
-			return;
-		var commands = Finish(device, _encoder, _label);
-		_encoder = default;
-		if (commands.IsNotNull)
-			_commands.Add(commands);
-		else
-			_good = false;
+		if (_wrong < _encoders.Count && !Finish(_wrong))
+			return false;
+		var isGood = true;
+		for (var i = 0; i < _encoders.Count; i++)
+		{
+			if (Finish(i))
+				continue;
+			isGood = false;
+			_wrong = i;
+		}
+		return isGood;
+	}
+
+	private bool Finish(int index)
+	{
+		var (encoder, label) = _encoders[index];
+		if (encoder.IsNull)
+			return true;
+		_encoders[index] = default;
+		_commands[index] = Finish(device, encoder, label);
+		return _commands[index].IsNotNull;
 	}
 
 	public PassEncoder BeginPass(string label, in PassDescriptor pass)
