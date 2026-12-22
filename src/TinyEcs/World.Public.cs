@@ -363,8 +363,8 @@ public sealed partial class World
 			}
 		}
 #endif
-		foreach (var type in record.Archetype.All.AsSpan())
-			OnComponentUnset?.Invoke(this, entity, type);
+		if (OnComponentUnset != null)
+			TellComponentsRemoved(entity, ref record);
 
 		var removedId = record.Archetype.Remove(ref record);
 		EcsAssert.Assert(removedId == entity);
@@ -372,8 +372,9 @@ public sealed partial class World
 
 		if (LinkedSinceDelete)
 		{
-			foreach (var mapper in EntityMappers)
-				mapper.Forget(entity);
+			// Not foreach: a handler may make another mapper.
+			for (var i = 0; i < EntityMappers.Count; i++)
+				EntityMappers[i].Forget(entity);
 		}
 	}
 
@@ -502,9 +503,8 @@ public sealed partial class World
 		}
 
 		(var col, var row) = Attach(entity, cmp.ID, cmp.Size);
-		if (cmp.Size <= 0)
-			return;
-		((Column<T>)col!).GetRef(row) = component;
+		if (col != null)
+			((Column<T>)col).GetRef(row) = component;
 	}
 
 #if USE_PAIR

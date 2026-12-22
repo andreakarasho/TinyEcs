@@ -20,10 +20,15 @@ public sealed partial class World
 	private Action<World, EcsID>? _deletedEvent;
 	private Action<World, EcsID>[] _deletedHandlers = [];
 
+	/// <summary>Deletes it before the running <see cref="Delete"/> goes on, unless it is dead or being deleted.</summary>
 	internal void QueueDelete(EcsID entity)
 	{
-		if (BeginDeletion(entity))
-			AddStep(entity).Handlers = DeletedHandlers();
+		ref var record = ref TryGetRecord(entity);
+		if (Unsafe.IsNullRef(ref record) || record.Deleting)
+			return;
+
+		record.Deleting = true;
+		AddStep(entity).Handlers = DeletedHandlers();
 	}
 
 	internal void QueueUnlink(IEntityMapper mapper, EcsID parent, List<EcsID> children)
@@ -79,6 +84,32 @@ public sealed partial class World
 			ref var record = ref TryGetRecord(id);
 			if (!Unsafe.IsNullRef(ref record))
 				record.Deleting = false;
+		}
+	}
+
+	// Each once, those too that a handler adds meanwhile. The record stays: what is being deleted is not deleted by a handler.
+	private void TellComponentsRemoved(EcsID entity, ref EcsRecord record)
+	{
+		var types = record.Archetype.All;
+		var bottom = _unsetting.Count;
+		var told = bottom > 0;
+		try
+		{
+			for (var i = 0; i < types.Length; i++)
+			{
+				if (told && _unsetting.Contains((entity, types[i].ID)))
+					continue;
+
+				_unsetting.Add((entity, types[i].ID));
+				OnComponentUnset?.Invoke(this, entity, types[i]);
+
+				if (record.Archetype.All != types)
+					(types, i, told) = (record.Archetype.All, -1, true);
+			}
+		}
+		finally
+		{
+			_unsetting.RemoveRange(bottom, _unsetting.Count - bottom);
 		}
 	}
 

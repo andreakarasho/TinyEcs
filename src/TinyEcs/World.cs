@@ -243,15 +243,42 @@ public sealed partial class World : IDisposable
 		return ref record;
 	}
 
+	// The removals that are being told and are done after it: a handler that asks for one again has nothing to do.
+	private readonly List<(EcsID Entity, EcsID Component)> _unsetting = new();
+
+	// False for the record of a dead entity too.
+	private static bool HasAny(ref EcsRecord record, EcsID id)
+		=> !Unsafe.IsNullRef(ref record) && record.Archetype.GetAnyIndex(id) >= 0;
+
 	private void Detach(EcsID entity, EcsID id)
 	{
 		ref var record = ref GetRecord(entity);
-		var oldArch = record.Archetype;
 
-		if (oldArch.GetAnyIndex(id) < 0)
+		if (record.Archetype.GetAnyIndex(id) < 0)
 			return;
 
-		OnComponentUnset?.Invoke(this, entity, new ComponentInfo(id, -1));
+		if (OnComponentUnset != null)
+		{
+			if (_unsetting.Count > 0 && _unsetting.Contains((entity, id)))
+				return;
+
+			_unsetting.Add((entity, id));
+			try
+			{
+				OnComponentUnset(this, entity, new ComponentInfo(id, -1));
+			}
+			finally
+			{
+				_unsetting.RemoveAt(_unsetting.Count - 1);
+			}
+
+			// A handler may have moved it to another archetype or deleted it.
+			record = ref TryGetRecord(entity);
+			if (!HasAny(ref record, id))
+				return;
+		}
+
+		var oldArch = record.Archetype;
 
 		BeginDeferred();
 
@@ -306,6 +333,7 @@ public sealed partial class World : IDisposable
 #endif
 	}
 
+	// Where to write the value; no column for a tag, or when a handler took the component away again.
 	private (Column?, int) Attach(EcsID entity, EcsID id, int size)
 	{
 		ref var record = ref GetRecord(entity);
@@ -315,8 +343,18 @@ public sealed partial class World : IDisposable
 		if (column >= 0)
 		{
 			// Component already exists - this is an update, not an add
-			OnComponentReplaced?.Invoke(this, entity, new ComponentInfo(id, size));
-			OnComponentSet?.Invoke(this, entity, new ComponentInfo(id, size));
+			if (OnComponentReplaced != null || OnComponentSet != null)
+			{
+				OnComponentReplaced?.Invoke(this, entity, new ComponentInfo(id, size));
+				if (OnComponentSet != null && HasAny(ref TryGetRecord(entity), id))
+					OnComponentSet(this, entity, new ComponentInfo(id, size));
+
+				// A handler may have moved it to another archetype or deleted it.
+				record = ref TryGetRecord(entity);
+				if (!HasAny(ref record, id))
+					return (null, 0);
+				column = record.Archetype.GetComponentIndex(id);
+			}
 
 			if (size > 0)
 			{
@@ -370,8 +408,17 @@ public sealed partial class World : IDisposable
 		EndDeferred();
 
 		// Fire both OnComponentAdded (first time) and OnComponentSet (all times)
-		OnComponentAdded?.Invoke(this, entity, new ComponentInfo(id, size));
-		OnComponentSet?.Invoke(this, entity, new ComponentInfo(id, size));
+		if (OnComponentAdded != null || OnComponentSet != null)
+		{
+			OnComponentAdded?.Invoke(this, entity, new ComponentInfo(id, size));
+			if (OnComponentSet != null && HasAny(ref TryGetRecord(entity), id))
+				OnComponentSet(this, entity, new ComponentInfo(id, size));
+
+			// A handler may have moved it to another archetype or deleted it.
+			record = ref TryGetRecord(entity);
+			if (!HasAny(ref record, id))
+				return (null, 0);
+		}
 
 #if USE_PAIR
 		if (id.IsPair())
@@ -395,7 +442,7 @@ public sealed partial class World : IDisposable
 		}
 #endif
 
-		column = size > 0 ? foundArch.GetComponentIndex(id) : foundArch.GetAnyIndex(id);
+		column = record.Archetype.GetComponentIndex(id);
 		if (size > 0)
 		{
 			record.Archetype.MarkAdded(column, record.Row, _ticks);

@@ -47,9 +47,22 @@ namespace TinyEcs.Tests
 			private readonly Random _random;
 			private readonly List<(int With, int Without, Query Query)> _queries = new();
 
-			public Model(int seed)
+			// How often each component of each entity was told added, less how often it was told removed.
+			private readonly Dictionary<(ulong, ulong), int> _told = new();
+			private int _depth;
+
+			/// <param name="handlers">Changes come from handlers too, while others are being made.</param>
+			public Model(int seed, bool handlers = false)
 			{
 				_random = new Random(seed);
+				if (handlers)
+				{
+					World.OnComponentAdded += (_, id, component) => Tell(id, component.ID, 1);
+					World.OnComponentUnset += (_, id, component) => Tell(id, component.ID, -1);
+					World.OnComponentSet += (_, id, _) => Answer(id);
+					World.OnComponentReplaced += (_, id, _) => Answer(id);
+					World.OnEntityDeleted += (_, id) => Answer(id);
+				}
 				// The ids of the components are in the order of their first use.
 				foreach (var kind in Kinds.OrderBy(_ => _random.Next()))
 					kind.Id(World);
@@ -72,35 +85,64 @@ namespace TinyEcs.Tests
 				_queries.Add((with, without, builder.Build()));
 			}
 
+			private void Tell(ulong id, ulong component, int change)
+			{
+				_told[(id, component)] = _told.GetValueOrDefault((id, component)) + change;
+				Answer(id);
+			}
+
+			private void Answer(ulong id)
+			{
+				if (_depth >= 3 || _random.Next(3) != 0)
+					return;
+				_depth++;
+				Change(_random.Next(3) == 0 ? Any() : id, _random.Next(20));
+				_depth--;
+			}
+
+			private ulong Any() => Entities.Count == 0 ? 0 : Entities.Keys.ElementAt(_random.Next(Entities.Count));
+
 			public void Step()
 			{
-				var alive = Entities.Keys.ToArray();
-				var id = alive.Length == 0 ? 0 : alive[_random.Next(alive.Length)];
+				var what = _random.Next(22);
+				if (what == 20)
+					World.RemoveEmptyArchetypes();
+				else if (what == 21)
+					Compare();
+				else
+					Change(Any(), what);
+			}
+
+			// The world first, then the model: what a handler did to the same component meanwhile is over.
+			private void Change(ulong id, int what)
+			{
 				var k = _random.Next(Kinds.Length);
-				switch (_random.Next(20))
+				if (what < 2)
 				{
-					case 0 or 1:
-						Entities[World.Entity()] = new int?[Kinds.Length];
-						break;
-					case 2 when id != 0:
-						Entities.Remove(id);
-						World.Delete(id);
-						break;
-					case 3:
-						World.RemoveEmptyArchetypes();
-						break;
-					case 4:
-						Compare();
-						break;
-					case < 13 when id != 0:
-						var value = _random.Next(1, 1000);
-						Entities[id][k] = k < Tags ? value : 0;
-						Kinds[k].Set(World, id, value);
-						break;
-					case >= 13 when id != 0:
-						Entities[id][k] = null;
-						Kinds[k].Unset(World, id);
-						break;
+					Entities[World.Entity()] = new int?[Kinds.Length];
+					return;
+				}
+				if (!Entities.TryGetValue(id, out var components))
+					return;
+
+				if (what == 2)
+				{
+					World.Delete(id);
+					Entities.Remove(id);
+				}
+				else if (what < 12)
+				{
+					var value = _random.Next(1, 1000);
+					components[k] = 0;
+					Kinds[k].Set(World, id, value);
+					// Unless a handler removed it.
+					if (components[k] != null)
+						components[k] = k < Tags ? value : 0;
+				}
+				else
+				{
+					Kinds[k].Unset(World, id);
+					components[k] = null;
 				}
 			}
 
@@ -112,6 +154,7 @@ namespace TinyEcs.Tests
 					Assert.Equal(components, Kinds.Select(kind => kind.Read(World, id)));
 				}
 				Assert.Equal(Entities.Count, World.EntityCount);
+				Assert.All(_told, t => Assert.Equal(World.Exists(t.Key.Item1) && World.Has(t.Key.Item1, t.Key.Item2) ? 1 : 0, t.Value));
 
 				AddQuery(); // one that was never asked, beside those that remember
 				foreach (var (with, without, query) in _queries)
@@ -152,12 +195,14 @@ namespace TinyEcs.Tests
 				=> Enumerable.Range(0, Kinds.Length).All(k => components[k] == null ? (with >> k & 1) == 0 : (without >> k & 1) == 0);
 		}
 
-		[Fact]
-		public void RandomSetsAndUnsetsFollowTheModel()
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void RandomSetsAndUnsetsFollowTheModel(bool handlers)
 		{
 			for (var seed = 0; seed < 150; seed++)
 			{
-				var model = new Model(seed);
+				var model = new Model(seed, handlers);
 				for (var step = 0; step < 300; step++)
 					model.Step();
 				model.Compare();

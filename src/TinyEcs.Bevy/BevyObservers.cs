@@ -282,12 +282,19 @@ internal class ComponentHandler<T> : IComponentHandler where T : struct
 
 	public void HandleUnset(TinyEcs.World world, ulong entityId)
 	{
-		if (!world.Has<T>(entityId))
+		// A handler before this one may have deleted it.
+		if (!world.Exists(entityId) || !world.Has<T>(entityId))
 			return;
 
+		var value = Read(world, entityId);
 		if (WatchesReplace)
-			world.EmitTriggerInner(new OnReplace<T>(entityId, Read(world, entityId)));
-		world.EmitTriggerInner(new OnRemove<T>(entityId, Read(world, entityId)));
+		{
+			world.EmitTriggerInner(new OnReplace<T>(entityId, value));
+			// An observer may have written it, or deleted the entity.
+			if (world.Exists(entityId))
+				value = Read(world, entityId);
+		}
+		world.EmitTriggerInner(new OnRemove<T>(entityId, value));
 	}
 
 	public object ReadBoxed(TinyEcs.World world, ulong entityId) => Read(world, entityId);
@@ -466,7 +473,9 @@ public static class ObserverExtensions
 		{
 			if (!state.HooksEnabled || IsComponentEntity(state, entityId)) return;
 
-			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler) && handler.WatchesReplace)
+			// A handler before this one may have deleted it or removed the component.
+			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler) && handler.WatchesReplace
+				&& w.Exists(entityId) && w.Has(entityId, componentInfo.ID))
 				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Replace, handler.ReadBoxed(w, entityId)));
 		};
 	}
