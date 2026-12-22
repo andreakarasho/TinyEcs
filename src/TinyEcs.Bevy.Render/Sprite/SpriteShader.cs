@@ -11,13 +11,17 @@ internal static class SpriteShader
 	// tile of an atlas.
 	public const string Source = """
 		#import tinyecs::view
+		// SpriteFlags
+		const SMOOTH = 1u;
+		const PREMULTIPLIED = 2u;
 		struct Varyings {
 			@builtin(position) position: vec4f,
 			@location(0) @interpolate(perspective, centroid) place: vec2f,
 			@location(1) @interpolate(flat) color: vec4f,
 			@location(2) @interpolate(flat) threshold: f32,
 			@location(3) @interpolate(flat) source: vec4f, // where it starts in the image, and its size
-			@location(4) @interpolate(flat) tiles_smooth: vec3f,
+			@location(4) @interpolate(flat) tiles: vec2f,
+			@location(5) @interpolate(flat) flags: u32,
 		}
 
 		fn linear_from_srgb(c: vec3f) -> vec3f {
@@ -30,13 +34,13 @@ internal static class SpriteShader
 			@location(1) origin_threshold: vec4f,
 			@location(2) uv: vec4f,
 			@location(3) color: vec4f,
-			@location(4) tiles_smooth: vec3f,
+			@location(4) tiles: vec2f,
+			@location(5) flags: u32,
 		) -> Varyings {
 			var corners = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1));
 			let corner = corners[i];
 			let across = vec2f(corner.x, 1 - corner.y);
 			let start = min(uv.xy, uv.zw);
-			let tiles = tiles_smooth.xy;
 			let position = origin_threshold.xy + axes.xy * corner.x + axes.zw * corner.y;
 			return Varyings(
 				view.clip_from_world * vec4f(position, origin_threshold.z, 1),
@@ -44,7 +48,8 @@ internal static class SpriteShader
 				vec4f(linear_from_srgb(color.rgb), color.a),
 				origin_threshold.w,
 				vec4f(start, max(uv.xy, uv.zw) - start),
-				tiles_smooth,
+				tiles,
+				flags,
 			);
 		}
 
@@ -57,7 +62,7 @@ internal static class SpriteShader
 
 		fn sample_sprite(in: Varyings) -> vec4f {
 			let start = in.source.xy;
-			let tiles = in.tiles_smooth.xy;
+			let tiles = in.tiles;
 			if (all(tiles == vec2f(0))) {
 				return texel(start + in.place * in.source.zw);
 			}
@@ -70,7 +75,7 @@ internal static class SpriteShader
 			// the other must not be rounded over it.
 			let pixels = vec2f(textureDimensions(image));
 			let size = in.source.zw * pixels;
-			let smooth_tiles = in.tiles_smooth.z != 0;
+			let smooth_tiles = (in.flags & SMOOTH) != 0;
 			let edge = min(vec2f(select(1.0 / 256.0, 0.5, smooth_tiles)), size / 2);
 			let at = (in.place - tile) * size;
 			let near = select(at, clamp(at, edge, size - edge), repeats);
@@ -94,7 +99,11 @@ internal static class SpriteShader
 		}
 
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
-			let color = in.color * sample_sprite(in);
+			var shown = sample_sprite(in);
+			if ((in.flags & PREMULTIPLIED) != 0) {
+				shown = vec4f(shown.rgb / max(shown.a, 1e-4), shown.a);
+			}
+			let color = in.color * shown;
 		#ifdef OPAQUE
 			return vec4f(color.rgb, 1);
 		#else

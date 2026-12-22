@@ -79,8 +79,16 @@ internal struct SpriteInstance
 	public Color Color;
 	/// <summary>As <see cref="SpriteQuad.Tiles"/>.</summary>
 	public Vector2 Tiles;
-	/// <summary>1 when tiles blend into each other, as the image is smooth; else 0.</summary>
-	public float Smooth;
+	public SpriteFlags Flags;
+}
+
+[Flags]
+internal enum SpriteFlags : uint
+{
+	/// <summary>Tiles blend into each other, as the image is smooth.</summary>
+	Smooth = 1,
+	/// <summary>The image was drawn into, and its colours are multiplied by their alpha already.</summary>
+	Premultiplied = 2,
 }
 
 internal struct ExtractedSpriteQuad
@@ -132,7 +140,7 @@ internal sealed class ExtractedSprites(Handle<Image> white)
 				to.Instance.Uv = quad.Uv;
 				to.Instance.Color = sprite.Color;
 				to.Instance.Tiles = quad.Tiles;
-				to.Instance.Smooth = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? 1 : 0;
+				to.Instance.Flags = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? SpriteFlags.Smooth : 0;
 				to.Image = sprite.Image == default ? white : sprite.Image;
 				to.Layers = layers.IsValid() ? layers.Ref : new();
 				to.Alpha = sprite.AlphaMode.Mode;
@@ -147,6 +155,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly BindGroups _bindGroups;
+	private readonly GpuImages _gpuImages;
 	private readonly WGPUBindGroupLayout _viewLayout;
 	private readonly Handle<Shader> _shader;
 	private readonly int _drawer, _opaque, _mask;
@@ -162,6 +171,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		_device = render.Device;
 		_pipelines = render.App.GetResource<PipelineCache>();
 		_bindGroups = render.App.GetResource<BindGroups>();
+		_gpuImages = render.App.GetResource<GpuImages>();
 		_viewLayout = render.App.GetResource<ViewUniforms>().Layout;
 		_shader = shader;
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
@@ -211,14 +221,18 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	{
 		var quads = CollectionsMarshal.AsSpan(_quads);
 		var bound = ulong.MaxValue;
+		var premultiplied = false;
 		foreach (ref var item in run)
 		{
-			ref readonly var quad = ref quads[item.Instance];
+			ref var quad = ref quads[item.Instance];
 			if (item.Group != bound)
 			{
 				bound = item.Group;
 				Bind(quad.Image);
+				premultiplied = _gpuImages.TryGet(quad.Image, out var image) && image.Srgb.IsNotNull;
 			}
+			if (premultiplied)
+				quad.Instance.Flags |= SpriteFlags.Premultiplied;
 			item.Instance = _instances.Add(quad.Instance);
 		}
 	}
@@ -279,7 +293,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 			[
 				new(WGPUVertexFormat.Float32x4, 0, 0), new(WGPUVertexFormat.Float32x4, 16, 1),
 				new(WGPUVertexFormat.Float32x4, 32, 2), new(WGPUVertexFormat.Float32x4, 48, 3),
-				new(WGPUVertexFormat.Float32x3, 64, 4),
+				new(WGPUVertexFormat.Float32x2, 64, 4), new(WGPUVertexFormat.Uint32, 72, 5),
 			]));
 	}
 }
