@@ -104,16 +104,70 @@ public class Camera3dTests
 		Assert.True(Vector2.Distance(new(100, 50), point) < 1e-2f, $"{point}");
 	}
 
+	// What is reported in three frames.
+	private static List<string> Reported(Action<EntityView> camera, out bool draws)
+	{
+		var app = NewApp(out _);
+		var messages = new List<string>();
+		app.SetErrorHandler((_, error) => messages.Add(error.Message));
+		var entity = app.GetWorld().Entity();
+		camera(entity);
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.All(messages, message => Assert.Contains($"{entity.ID}", message));
+		draws = app.GetWorld().Get<Camera>(entity.ID).Draws;
+		return messages;
+	}
+
 	[Theory]
-	[InlineData(0f, 0.1f)]
-	[InlineData(-1f, 0.1f)]
-	[InlineData(MathF.PI, 0.1f)]
-	[InlineData(4f, 0.1f)]
-	[InlineData(float.NaN, 0.1f)]
-	[InlineData(1f, 0f)]
-	[InlineData(1f, -1f)]
-	public void PerspectiveThatIsNoneSeesNothing(float fov, float near)
-		=> Assert.False(Updated(AtFive, out _, Projection.Perspective(fov, near)).Draws);
+	[InlineData(0f, 0.1f, "radians")]
+	[InlineData(-1f, 0.1f, "radians")]
+	[InlineData(MathF.PI, 0.1f, "radians")]
+	[InlineData(4f, 0.1f, "radians")]
+	[InlineData(60f, 0.1f, "radians")]
+	[InlineData(float.NaN, 0.1f, "radians")]
+	[InlineData(float.PositiveInfinity, 0.1f, "radians")]
+	[InlineData(1f, 0f, "Near")]
+	[InlineData(1f, -1f, "Near")]
+	[InlineData(1f, float.NaN, "Near")]
+	[InlineData(60f, 0f, "radians")]
+	public void PerspectiveThatIsNoneSeesNothing(float fov, float near, string expected)
+	{
+		Assert.Contains(expected, Assert.Single(Reported(e => e.Set(Projection.Perspective(fov, near)).Set(new Camera3d()), out var draws)));
+		Assert.False(draws);
+		Assert.Contains(expected, Assert.Single(Reported(e => e.Set(Projection.Perspective(fov, near)).Set(new Camera2d()), out draws)));
+		Assert.False(draws);
+	}
+
+	[Fact]
+	public void BadPerspectiveAndBothMarkersAreBothReported()
+	{
+		var messages = Reported(e => e.Set(Projection.Perspective(60)).Set(new Camera2d()).Set(new Camera3d()), out _);
+		Assert.Equal(2, messages.Count);
+		Assert.Single(messages, m => m.Contains("radians"));
+		Assert.Single(messages, m => m.Contains(nameof(Camera2d)));
+	}
+
+	// A 2D camera shows nothing, or its depth the other way round, without a report: as before there were 3D ones.
+	[Fact]
+	public void ProjectionWithoutASizeIsReportedForA3dCameraOnly()
+	{
+		foreach (var (projection, expected) in new[]
+		{
+			(new Projection { Near = 10, Far = 10 }, "Far"),
+			(new Projection { Near = 10, Far = 1 }, "Far"),
+			(new Projection { Scale = 0 }, "size"),
+			(new Projection { ScalingMode = ScalingMode.Fixed(0, 0) }, "size"),
+		})
+		{
+			Assert.Contains(expected, Assert.Single(Reported(e => e.Set(projection).Set(new Camera3d()), out var draws)));
+			Assert.False(draws);
+			Assert.Empty(Reported(e => e.Set(projection).Set(new Camera2d()), out _));
+		}
+		Assert.Contains("Far", Assert.Single(Reported(e => e.Set(Projection.Perspective(1, 10, 10)).Set(new Camera3d()), out _)));
+		Assert.Empty(Reported(e => e.Set(Projection.Perspective(far: float.PositiveInfinity)).Set(new Camera3d()), out var sees));
+		Assert.True(sees);
+	}
 
 	private static ulong Spawn3d(RenderHarness h, ClearColorConfig clear, int order = 0, Viewport? viewport = null, Transform? at = null)
 	{
@@ -247,7 +301,7 @@ public class Camera3dTests
 		Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
 	}
 
-	// As a shadow map will: a view that is no camera, drawn by its own pass.
+	// As shadow maps will: views that are no cameras, another number each frame, drawn by a pass of their own.
 	[GpuFact]
 	public void ExtraViewsFollowTheCameras()
 	{
@@ -256,35 +310,50 @@ public class Camera3dTests
 		h.SpawnCamera(1, ClearColorConfig.None);
 		h.Spawn(new Quad { Size = new(8), Color = new(1, 0, 0, 1) });
 		var render = h.Render.App;
-		var frames = 0;
+		int count = 0, drawn = 0;
+		int Last() => 2 + count - 1;
 		render.AddSystem((Res<ExtraViews> extra, Res<ExtractedViews> views) =>
 		{
 			Assert.Empty(extra.Value.Views);
 			Assert.Equal(2, views.Value.Views.Count);
-			// Twice as large, and 16 pixels to the right.
-			extra.Value.Views.Add(new() { ClipFromWorld = Matrix4x4.CreateScale(2) * Matrix4x4.CreateTranslation(16, 0, 0) * views.Value.Views[0].ClipFromWorld });
+			var camera = views.Value.Views[0].ClipFromWorld;
+			for (var i = 1; i < count; i++)
+				extra.Value.Views.Add(new() { ClipFromWorld = Matrix4x4.CreateTranslation(1000, 0, 0) * camera });
+			// The last one: twice as large, and 16 pixels to the right.
+			if (count > 0)
+				extra.Value.Views.Add(new() { ClipFromWorld = Matrix4x4.CreateScale(2) * Matrix4x4.CreateTranslation(16, 0, 0) * camera });
 		}).InStage(RenderSteps.PrepareViews).InSet(ViewSets.Extra).Build();
-		render.AddSystem((Res<RenderPhases> phases) => { phases.Value[2].Transparent.AddRange(phases.Value[0].Transparent); }).InStage(RenderSteps.PhaseSort).Build();
+		render.AddSystem((Res<RenderPhases> phases) =>
+		{
+			if (count == 0)
+				return;
+			Assert.Empty(phases.Value[Last()].Transparent);
+			phases.Value[Last()].Transparent.AddRange(phases.Value[0].Transparent);
+		}).InStage(RenderSteps.PhaseSort).Build();
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<RenderFrame> frame, Res<ViewUniforms> uniforms, Res<RenderPhases> phases) =>
 		{
-			if (current.Value.Index != 0)
+			if (current.Value.Index != 0 || count == 0)
 				return;
 			var texture = textures.Value.Get(views.Value.Views[0]);
 			var pass = frame.Value.BeginPass(texture.View, WGPULoadOp.Load, default, depth: texture.Depth, label: "extra");
 			frame.Value.Pass.Begin(pass);
-			uniforms.Value.Bind(frame.Value.Pass, 2);
+			uniforms.Value.Bind(frame.Value.Pass, Last());
 			var renderPass = new RenderPass(frame.Value.Pass, CameraTexture.Format, 1);
-			phases.Value.Draw(ref renderPass, 2, h.Render.Device.Errors);
+			phases.Value.Draw(ref renderPass, Last(), h.Render.Device.Errors);
 			WebGPU.WebGPU.wgpuRenderPassEncoderEnd(pass);
 			WebGPU.WebGPU.wgpuRenderPassEncoderRelease(pass);
-			frames++;
+			drawn++;
 		}).InStage(RenderSteps.Core2d).InSet(Core2dSets.PostProcess).Build();
 
-		h.Frame();
-		h.Frame();
-		Assert.Empty(h.Errors);
-		Assert.Equal(2, frames);
-		Assert.Equal((Red, Red, Black), (h.Pixel(32, 32), h.Pixel(48 + 6, 32), h.Pixel(48 + 10, 32)));
+		foreach (var number in new[] { 1, 40, 0, 2 })
+		{
+			count = number;
+			h.Frame();
+			Assert.Empty(h.Errors);
+			Assert.Equal(count, render.GetResource<ExtraViews>().Views.Count);
+			Assert.Equal((Red, count > 0 ? Red : Black, Black), (h.Pixel(32, 32), h.Pixel(48 + 6, 32), h.Pixel(48 + 10, 32)));
+		}
+		Assert.Equal(3, drawn);
 	}
 
 	[GpuFact]

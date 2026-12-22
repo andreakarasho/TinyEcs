@@ -46,6 +46,19 @@ public struct Projection
 	public static Projection Perspective(float fov = MathF.PI / 4, float near = 0.1f, float far = 1000)
 		=> new() { Kind = ProjectionKind.Perspective, Fov = fov, Near = near, Far = far };
 
+	/// <summary>Why a camera sees nothing with it; null when it does. For a 2D camera, only what is wrong with a perspective.</summary>
+	internal readonly string? ProblemOf(bool is3d)
+	{
+		if (Kind == ProjectionKind.Perspective)
+		{
+			if (!(Fov is > 0 and < MathF.PI))
+				return "it sees nothing, as the Fov of its Projection is not between 0 and pi: it is in radians, not in degrees";
+			if (!(Near > 0))
+				return "it sees nothing, as the Near of its Projection is not above 0, which a perspective needs";
+		}
+		return is3d && !(Far > Near) ? "it sees nothing, as the Far of its Projection is not above its Near" : null;
+	}
+
 	/// <summary>What an orthographic one shows, relative to the camera, in a viewport of a size in logical pixels.</summary>
 	public readonly Rect Area(Vector2 logicalSize)
 	{
@@ -63,13 +76,12 @@ public struct Projection
 	{
 		if (Kind == ProjectionKind.Perspective)
 		{
-			// Of an angle or a near plane that is none, a matrix without an inverse: the camera then sees nothing.
-			var height = MathF.Max(1 / MathF.Tan(Fov / 2), 0);
+			var height = 1 / MathF.Tan(Fov / 2);
 			return new(
 				height * logicalSize.Y / logicalSize.X, 0, 0, 0,
 				0, height, 0, 0,
 				0, 0, 0, -1,
-				0, 0, MathF.Max(Near, 0), 0);
+				0, 0, Near, 0);
 		}
 
 		var area = Area(logicalSize);

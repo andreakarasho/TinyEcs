@@ -61,7 +61,9 @@ public struct Transform
 
 		var right = Vector3.Cross(up, back);
 		// Nearly along it, what is left is mostly a rounding error.
-		right = right.LengthSquared() > 1e-6f ? Vector3.Normalize(right) : AnyPerpendicular(up);
+		if (right.LengthSquared() < 1e-6f)
+			right = AnyPerpendicular(up);
+		right = Vector3.Normalize(right - back * Vector3.Dot(right, back));
 		up = Vector3.Cross(back, right);
 		Rotation = Quaternion.CreateFromRotationMatrix(new(
 			right.X, right.Y, right.Z, 0,

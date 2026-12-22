@@ -245,6 +245,35 @@ public class VisibilityTests
 	}
 
 	[Fact]
+	public void InfiniteFarCutsNothingInFront()
+	{
+		var camera = Camera3d().Set(Projection.Perspective(far: float.PositiveInfinity));
+		Assert.True(Seen(Box(0, 0, -10)));
+		Assert.True(Seen(Box(0, 0, -1e6f)));
+		Assert.False(Seen(Box(0, 0, 10)));
+		Assert.False(Seen(Box(20, 0, -10)));
+
+		camera.Set(Transform.FromXYZ(1, 2, 3).LookingAt(new(11, 7, -4), Vector3.UnitY));
+		Assert.True(Seen(Box(11, 7, -4)));
+		Assert.True(Seen(Box(100001, 50002, -69997)));
+		Assert.False(Seen(Box(-9, -3, 10)));
+	}
+
+	[Fact]
+	public void InfiniteBoxIsSeen()
+	{
+		const float Infinity = float.PositiveInfinity;
+		var camera = Camera3d();
+		Assert.True(Seen(Box(0, 0, -10, Infinity)));
+		Assert.True(Seen(Box(Transform.FromXYZ(100, 0, -10), new(Infinity, 1, 1))));
+		Assert.False(Seen(Box(Transform.FromXYZ(0, 0, 10), new(Infinity, 1, 1))));
+
+		camera.Set(Transform.FromXYZ(1, 2, 3).LookingAt(new(11, 7, -4), Vector3.UnitY));
+		Assert.True(Seen(Box(0, 0, -10, Infinity)));
+		Assert.True(Seen(Box(new Transform { Rotation = Quaternion.CreateFromYawPitchRoll(1, 2, 3), Scale = new(-2, 1, 3) }, new(Infinity))));
+	}
+
+	[Fact]
 	public void FrustumFollowsTheCamera()
 	{
 		// Mirrored and stretched too: Far is 1,000 units of its own.

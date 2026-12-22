@@ -42,7 +42,7 @@ public struct CameraPlugin : IPlugin
 			Query<View<Projection, GlobalTransform>> lenses,
 			Query<View<Window>, With<PrimaryWindow>> windows,
 			Res<Assets<Image>> images,
-			Local<HashSet<ulong>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, images.Value, reported.Value))
+			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, images.Value, reported.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
@@ -69,7 +69,7 @@ public struct CameraPlugin : IPlugin
 		Query<View<Projection, GlobalTransform>> lenses,
 		Query<View<Window>, With<PrimaryWindow>> windows,
 		Assets<Image> images,
-		HashSet<ulong> reported)
+		HashSet<(ulong Entity, string Problem)> reported)
 	{
 		foreach (var (entity, cameraPtr) in cameras)
 		{
@@ -79,12 +79,17 @@ public struct CameraPlugin : IPlugin
 
 			bool is2d = with2d.Contains(entity.Ref), is3d = with3d.Contains(entity.Ref);
 			camera.Kind = is3d ? Camera.Marker.Camera3d : is2d ? Camera.Marker.Camera2d : Camera.Marker.None;
-			if (is2d && is3d && reported.Add(entity.Ref))
-				app.ReportError(nameof(Camera3d), new InvalidOperationException($"Entity {entity.Ref} has both Camera2d and Camera3d: it is drawn as a Camera3d. Remove one of them."));
+			if (is2d && is3d)
+				Report(entity.Ref, "it has both Camera2d and Camera3d, and is drawn as a Camera3d: remove one of them");
 
 			if (!lenses.TryGet(entity.Ref, out var lens))
 				continue;
 			var (projection, global) = lens;
+			if (projection.Ref.ProblemOf(is3d) is { } problem)
+			{
+				Report(entity.Ref, problem);
+				continue;
+			}
 
 			var (shown, size, scale) = Target(camera.Target, windows, images);
 			if (camera.Viewport is { } viewport)
@@ -100,7 +105,11 @@ public struct CameraPlugin : IPlugin
 			var clipFromWorld = viewFromWorld * clipFromView;
 			// A scale of 0, of the camera or its projection: 0, infinite or not a number.
 			if (!float.IsNormal(clipFromWorld.GetDeterminant()))
+			{
+				if (is3d)
+					Report(entity.Ref, "it sees nothing, as the scale of its Transform or the size of its Projection is 0 or not finite");
 				continue;
+			}
 
 			camera.ViewFromWorld = viewFromWorld;
 			camera.ClipFromView = clipFromView;
@@ -115,6 +124,13 @@ public struct CameraPlugin : IPlugin
 			}
 			var area = projection.Ref.Area(size);
 			camera.WorldArea = VisibilitySystems.WorldRect(area.Min, area.Max, global.Ref.Value);
+		}
+
+		// Each problem once per camera. The problem is a constant: its text must cost nothing in the frames after.
+		void Report(ulong entity, string problem)
+		{
+			if (reported.Add((entity, problem)))
+				app.ReportError(nameof(Camera), new InvalidOperationException($"Camera entity {entity}: {problem}."));
 		}
 	}
 

@@ -93,6 +93,7 @@ namespace TinyEcs.Tests
 		[InlineData(1e-7f, 5, 1e-7f, 0, 1, 0)]
 		[InlineData(3, 5, 7, 3.0000002f, 5, 7)]
 		[InlineData(0.1f, 0.2f, 0.3f, 1, 2, 3)]
+		[InlineData(0, 1000, 0.5f, 0, 1, 0)]
 		[InlineData(0, 5, 0, 0, 0, 0)]
 		public void LookingAlongUpIsNotNaN(float x, float y, float z, float upX, float upY, float upZ)
 		{

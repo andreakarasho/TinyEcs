@@ -29,7 +29,7 @@ internal struct Frustum
 
 	/// <param name="clipFromWorld">For row vectors, depth 1 at the near plane.</param>
 	/// <param name="worldFromView">Where the camera is.</param>
-	/// <param name="far">Distance of the far plane, which a perspective does not have in its matrix.</param>
+	/// <param name="far">Distance of the far plane, which a perspective does not have in its matrix. It may be infinite.</param>
 	public static Frustum From(in Matrix4x4 clipFromWorld, in Matrix4x4 worldFromView, float far)
 	{
 		var columns = Matrix4x4.Transpose(clipFromWorld);
@@ -37,8 +37,9 @@ internal struct Frustum
 
 		// By its axes along the plane: they lie in it also when the camera is stretched or mirrored.
 		var normal = Vector3.Cross(Row(worldFromView, 0).AsVector3(), Row(worldFromView, 1).AsVector3());
-		if (Vector3.Dot(normal, Row(worldFromView, 2).AsVector3()) < 0)
-			normal = -normal;
+		var depth = Vector3.Dot(normal, Row(worldFromView, 2).AsVector3());
+		if (depth < 0)
+			(normal, depth) = (-normal, -depth);
 
 		Frustum frustum = default;
 		frustum._planes[0] = w + x;
@@ -46,7 +47,8 @@ internal struct Frustum
 		frustum._planes[2] = w + y;
 		frustum._planes[3] = w - y;
 		frustum._planes[4] = w - z;
-		frustum._planes[5] = new(normal, -Vector3.Dot(normal, Vector3.Transform(new(0, 0, -far), worldFromView)));
+		// Not infinite: Intersects multiplies it by 0.
+		frustum._planes[5] = new(normal, MathF.Min(far * depth - Vector3.Dot(normal, worldFromView.Translation), float.MaxValue));
 		return frustum;
 
 		static Vector4 Row(in Matrix4x4 m, int row) => new(m[row, 0], m[row, 1], m[row, 2], m[row, 3]);
@@ -58,9 +60,11 @@ internal struct Frustum
 	public readonly bool Intersects(in Aabb box, in Matrix4x4 world)
 	{
 		var center = new Vector4(Vector3.Transform(box.Center, world), 1);
-		var x = new Vector4(world.M11, world.M12, world.M13, 0) * box.HalfExtents.X;
-		var y = new Vector4(world.M21, world.M22, world.M23, 0) * box.HalfExtents.Y;
-		var z = new Vector4(world.M31, world.M32, world.M33, 0) * box.HalfExtents.Z;
+		// An infinite side would be multiplied by 0.
+		var half = Vector3.Min(box.HalfExtents, new(1e30f));
+		var x = new Vector4(world.M11, world.M12, world.M13, 0) * half.X;
+		var y = new Vector4(world.M21, world.M22, world.M23, 0) * half.Y;
+		var z = new Vector4(world.M31, world.M32, world.M33, 0) * half.Z;
 		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
 		{
 			var reach = MathF.Abs(Vector4.Dot(plane, x)) + MathF.Abs(Vector4.Dot(plane, y)) + MathF.Abs(Vector4.Dot(plane, z));
