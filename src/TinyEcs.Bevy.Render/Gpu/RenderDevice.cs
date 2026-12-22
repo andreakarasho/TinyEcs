@@ -23,7 +23,8 @@ namespace TinyEcs.Bevy.Render;
 /// </list>
 /// <para>What callers promise:</para>
 /// <list type="number">
-/// <item>No call with an object that is none, but for a release or a write, which do nothing then. Others are reported.</item>
+/// <item>No call with an object that is none, but for a release or a write, which do nothing then, <see cref="CreateView"/>, which gives none, and
+/// <see cref="ReadTexture"/>, which gives null. Others are reported.</item>
 /// <item>Nothing that was set in a pass is released before the pass ends.</item>
 /// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
 /// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>

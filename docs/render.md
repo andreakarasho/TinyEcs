@@ -653,6 +653,11 @@ no other.
 Set your own pipeline first: none is set. It needs one `Rgba8Unorm` target, one sample and no depth;
 colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examples.
 
+Do not write to a buffer or texture after a command of the same frame that uses it, in a painter or in an `IDrawer`:
+with wgpu all writes come before all commands of the frame, so the last one counts for every draw. A painter that is the `Data`
+of two elements and writes its buffer in each `Paint` does that, and both elements show what it wrote for the second. Give each element a
+painter with a buffer of its own.
+
 ### Fonts
 
 - A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
@@ -952,7 +957,7 @@ Three things decide how you build it:
 - Writes also come outside of a frame, and while a pass is open, from an `IUiPainter`. No command of the frame has used the target of a write yet, so all writes can go into a
   list of commands of their own that runs before the frame, and that is sent when the frame is dropped as well.
 - `Free` puts what it gets on a list with the number of the frame, which you empty when the GPU has finished that frame.
-- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the copy to the window and
+- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the pass that draws to the window and
   `Submit` come after it. `Present` follows each `Acquire` that was true, also when `Submit` was false or the frame was dropped.
 
 ### What you are promised
@@ -1059,6 +1064,12 @@ wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in p
 | `RenderPass.Encoder`, `UiPaintContext.Pass`: wgpu's encoder | A `PassEncoder`; `WgpuDevice.Native` gives wgpu's |
 | `GpuImage.Texture`, `View`, `Sampler`: wgpu's handles | Ids; `WgpuDevice.Native` gives wgpu's |
 | `RenderPass.Format`: wgpu's format | A `TextureFormat`; `WgpuDevice.Native` gives wgpu's |
+
+Two things changed that the compiler does not find, in a drawer that calls wgpu itself:
+
+- **Depth** goes the other way: it is 1 at the near plane and 0 at the far one, and is cleared to 0. A pipeline that compared with
+  `LessEqual` compares with `GreaterEqual`.
+- **The view's uniform** at `@group(0)` is larger: the `minBindingSize` of your layout goes from 64 to 160.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
