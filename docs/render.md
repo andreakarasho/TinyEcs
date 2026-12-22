@@ -118,7 +118,8 @@ them, and pass over an entity that was there before.
   `WgpuPlugin` threw, add it again with that set.
 - `WgpuPlugin` opens the GPU and adds `RenderPlugin` with it, which does the drawing. To choose the device yourself, add
   `new RenderPlugin { Device = device }` instead, and dispose the device after the `RenderApp`. With `OwnsDevice = true`
-  the `RenderApp` does that. An app has one `RenderPlugin`: when it is there, `WgpuPlugin` opens nothing.
+  the `RenderApp` does that. An app has one `RenderPlugin`: when it is there, `WgpuPlugin` opens nothing, and a second
+  `RenderPlugin` is skipped, so its device stays yours to dispose.
 - A server without drawing adds `TransformPlugin` alone, and `CameraPlugin` if it needs
   visibility.
 
@@ -914,12 +915,13 @@ wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in p
 | `RenderPlugin.ForceFallbackAdapter` | `WgpuPlugin.ForceFallbackAdapter` |
 | `RenderDevice.Create`, `RenderDevice.IsAvailable` | `WgpuDevice.Create`, `WgpuDevice.IsAvailable` |
 | `Window`, `PrimaryWindow`, `PresentMode`, `WindowSystem`, `WindowHandle`, `WindowEvents` | The same names in `TinyEcs.Bevy.Windowing` |
-| `RenderDevice.Device`, `RenderDevice.Queue` | The same of `WgpuDevice`, which `RenderApp.Device` is |
+| `RenderApp.Device.Device`, `.Queue`; the same of `UiPaintContext.Device`: wgpu's own | `((WgpuDevice)renderApp.Device).Device`, `.Queue`; `((WgpuDevice)context.Device).Device` |
 | `RenderPass.Encoder`, `UiPaintContext.Pass`: wgpu's encoder | A `PassEncoder`; `WgpuDevice.Native` gives wgpu's |
 | `GpuImage.Texture`, `View`, `Sampler`: wgpu's handles | Ids; `WgpuDevice.Native` gives wgpu's |
-| `RenderPass.Format`: wgpu's format | A `TextureFormat` |
+| `RenderPass.Format`: wgpu's format | A `TextureFormat`; `WgpuDevice.Native` gives wgpu's |
 
-`RenderPlugin` without a `Device` throws, and names `WgpuPlugin`.
+`RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
+`RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
 ## Known limits
 

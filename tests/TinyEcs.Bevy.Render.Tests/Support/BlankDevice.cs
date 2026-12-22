@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -14,8 +15,11 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>For each time it was disposed, how many objects were live.</summary>
 	public readonly List<int> Disposals = [];
 
+	/// <summary>What was asked of it after it was disposed.</summary>
+	public readonly List<string> LateCalls = [];
+
 	public override string GraphicsApi => "unknown";
-	public override int MaxTextureSize => 8192;
+	public override int MaxTextureSize => Called(8192);
 
 	public override void Dispose()
 	{
@@ -24,13 +28,21 @@ public sealed class BlankDevice : RenderDevice
 		Disposals.Add(Live.Count);
 	}
 
+	private T Called<T>(T result, [CallerMemberName] string call = "")
+	{
+		if (Disposals.Count > 0)
+			LateCalls.Add(call);
+		return result;
+	}
+
 	private nint Make(string label)
 	{
+		Called(label);
 		Live.Add(++_last, label);
 		return _last;
 	}
 
-	private void Free(nint id) => Assert.True(Live.Remove(id));
+	private void Free(nint id) => Assert.True(Live.Remove(Called(id)));
 
 	protected override BufferId MakeBuffer(string label, BufferUsage usage, ulong size) => new(Make(label));
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture) => new(Make(label));
@@ -48,31 +60,31 @@ public sealed class BlankDevice : RenderDevice
 	protected override void Free(BindGroupId group) => Free(group.Value);
 	protected override void Free(PipelineId pipeline) => Free(pipeline.Value);
 
-	protected override void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data) { }
-	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow) { }
-	protected override byte[]? Read(TextureId texture, int width, int height) => new byte[width * height * 4];
+	protected override void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data) => Called(0);
+	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow) => Called(0);
+	protected override byte[]? Read(TextureId texture, int width, int height) => Called(new byte[width * height * 4]);
 
-	protected override void StartFrame() { }
-	protected override PassEncoder StartPass(string label, in PassDescriptor pass) => _pass;
-	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height) { }
-	protected override bool Check() => true;
-	protected override bool Submit() => true;
-	protected override void Drop() { }
+	protected override void StartFrame() => Called(0);
+	protected override PassEncoder StartPass(string label, in PassDescriptor pass) => Called(_pass);
+	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height) => Called(0);
+	protected override bool Check() => Called(true);
+	protected override bool Submit() => Called(true);
+	protected override void Drop() => Called(0);
 
 	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format)
 	{
 		format = TextureFormat.None;
-		return false;
+		return Called(false);
 	}
 
 	protected override bool Acquire(out TextureViewId view)
 	{
 		view = default;
-		return false;
+		return Called(false);
 	}
 
-	protected override void Present() { }
-	protected override void FreeWindow() { }
+	protected override void Present() => Called(0);
+	protected override void FreeWindow() => Called(0);
 
 	private sealed class Pass : PassEncoder
 	{

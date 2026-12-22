@@ -47,7 +47,7 @@ public class DocExamples
 	private static unsafe void UseDummyVideo()
 		=> Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
 
-	private struct StripeMaterial : IMaterial2d<StripeMaterial>
+	internal struct StripeMaterial : IMaterial2d<StripeMaterial>
 	{
 		public Color Color;
 		public float Stripes;

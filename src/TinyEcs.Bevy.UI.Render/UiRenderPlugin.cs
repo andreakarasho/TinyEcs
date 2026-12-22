@@ -95,22 +95,25 @@ public sealed class UiRenderPlugin : IPlugin
 		{
 			if (app.HasResource<MarkupDocuments>())
 				(markup ??= new(app.GetResource<MarkupDocuments>(), images.Value,
-					app.HasResource<RenderApp>() ? app.GetResource<RenderApp>().Device.MaxTextureSize : int.MaxValue, app.ReportError)).SetHooks();
+					RenderAppOf(app)?.Device.MaxTextureSize ?? int.MaxValue, app.ReportError)).SetHooks();
 		}).InStage(InputPlugin.FeedStage).SingleThreaded().Build();
 
-		if (app.HasResource<RenderApp>())
-			AddPainting(app, target, measurer, LargestGlyphPage);
+		if (RenderAppOf(app) is { } render)
+			AddPainting(app, render, target, measurer, LargestGlyphPage);
 		else
 			app.AddSystem(() =>
 			{
-				if (app.HasResource<RenderApp>())
+				if (RenderAppOf(app) is not null)
 					app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException("The UI is not painted: add UiRenderPlugin after RenderPlugin."));
 			}).InStage(Stage.Startup).Build();
 	}
 
-	private static void AddPainting(App app, RenderTarget target, FontTextMeasurer measurer, int largestGlyphPage)
+	// One that is disposed is none: RenderPlugin leaves it so when it throws, and a game that has stopped drawing.
+	private static RenderApp? RenderAppOf(App app)
+		=> app.HasResource<RenderApp>() && app.GetResource<RenderApp>() is { IsDisposed: false } render ? render : null;
+
+	private static void AddPainting(App app, RenderApp render, RenderTarget target, FontTextMeasurer measurer, int largestGlyphPage)
 	{
-		var render = app.GetResource<RenderApp>();
 		render.App.AddResource(new ExtractedUi());
 		var painter = render.Own(new UiPainter(render.Device, render.App.GetResource<PipelineCache>(), render.App.GetResource<GpuImages>(),
 			app.GetResource<Assets<Shader>>(), measurer, target, largestGlyphPage));

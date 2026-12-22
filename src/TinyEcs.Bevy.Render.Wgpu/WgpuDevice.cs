@@ -532,7 +532,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	protected override void Free(PipelineId pipeline) => wgpuRenderPipelineRelease(Native(pipeline));
 
-	internal static WGPUTextureFormat Native(TextureFormat format) => format switch
+	/// <summary>The format as wgpu names it, as for a pipeline of your own that draws into a <see cref="RenderPass"/> of that format.</summary>
+	public static WGPUTextureFormat Native(TextureFormat format) => format switch
 	{
 		TextureFormat.R8Unorm => WGPUTextureFormat.R8Unorm,
 		TextureFormat.Rgba8Unorm => WGPUTextureFormat.RGBA8Unorm,
