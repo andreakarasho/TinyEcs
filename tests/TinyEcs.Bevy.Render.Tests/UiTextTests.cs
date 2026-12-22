@@ -507,6 +507,9 @@ public class UiTextTests
 		Assert.Equal(20, crlf[1].Rect.Min.Y - crlf[0].Rect.Min.Y);
 		Assert.Equal(3, p.Paint(p.Measured("H\uD83DH")).Length);
 		Assert.Equal(2, p.Paint(p.Measured("H\uDE00")).Length);
+		// Half a character at the end: not there yet, as measured.
+		Assert.Single(p.Paint(p.Measured("H\uD83D")));
+		Assert.Single(p.Paint(p.Measured("H \uD83D", Width("H"))));
 	}
 
 	[Fact]

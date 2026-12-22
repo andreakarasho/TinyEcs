@@ -189,6 +189,12 @@ public class FontTests
 		Assert.Equal(a, measurer.MeasureWidth("a\uD83D", 0, 40));
 		Assert.Equal(a, measurer.MeasureWidth("a\r", 0, 40));
 		Assert.Equal(0f, measurer.MeasureWidth("\uD83D", 0, 40));
+		// The layout measures what the editor does.
+		Assert.Equal(a, measurer.MeasureText("a\uD83D", 0, 40, 3).Width);
+		Assert.Equal((0f, 40f), (measurer.MeasureText("\uD83D", 0, 40, 0).Width, measurer.MeasureText("\uD83D", 0, 40, 0).Height));
+		var rows = new List<TextRow>();
+		measurer.WrapRows("a\n\uD83D", 0, 40, 100, null, rows);
+		Assert.Equal(new[] { (0, 2, a), (2, 1, 0f) }, rows.Select(r => (r.Start, r.Count, r.Width)));
 
 		const string text = "a😀b";
 		var last = 0f;
