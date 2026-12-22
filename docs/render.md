@@ -108,8 +108,9 @@ them, and pass over an entity that was there before.
   higher Z is in front. The UI counts from the top left, Y down.
 - `RenderPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
   compile, never end the game: see [Errors](#errors).
-- `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses the graphics API;
-  `RenderPlugin.ForceFallbackAdapter` a software one, where the system has it.
+- `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
+  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it.
+  `RenderPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one.
 - A server without drawing adds `TransformPlugin` alone, and `CameraPlugin` if it needs
   visibility.
 
@@ -669,7 +670,9 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
   keeps `LogicalSize`, `ScaleFactor` and `Handle` as the real window has them.
 - `WindowEvents` says what happened: `CloseRequested`, and `Resized` with the last new
   size. Both stay until you reset them. Closing is up to you: the plugin only tells.
-- `PresentMode` is `AutoVsync` unless you set `AutoNoVsync`, on the plugin or in place.
+- `PresentMode` is `AutoVsync` unless you set `AutoNoVsync`, on the plugin or in place. Where a display
+  offers no mode without vertical sync, `AutoNoVsync` keeps it, and `--stress` of the sample then
+  measures the display.
 - Add the plugin on the thread that calls `App.Update`, and dispose `SdlWindow` on it
   after the last one, once the `RenderApp` is disposed.
 - With a window from another library, spawn an entity with `Window` and `PrimaryWindow` yourself

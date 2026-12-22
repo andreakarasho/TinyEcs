@@ -21,7 +21,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 
 ## Getting Started
 
-Clone with submodules (the UI and WASM-modding layers depend on `external/`):
+Clone with submodules. Only the WASM-modding layer needs them, and with it `TinyEcs.slnx`; for the other projects a plain clone is enough.
 
 ```bash
 # either clone recursively...

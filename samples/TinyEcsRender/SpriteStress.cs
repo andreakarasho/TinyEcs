@@ -1,10 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcsRender;
 
@@ -112,36 +109,14 @@ sealed class SpriteStress : IPlugin
 		Print("CPU until the frame is recorded", _cpu);
 	}
 
-	// The size and backend it draws with, and whether the window can do without vertical sync.
-	private unsafe string Describe(App app)
+	private string Describe(App app)
 	{
-		var device = app.GetResource<RenderApp>().Device;
 		var size = Size * Scale;
-		var vsync = "";
-		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
-		{
-			if (Target.Image == default)
+		if (Target.Image == default)
+			foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
 				size = new(window.Ref.PhysicalSize.Width, window.Ref.PhysicalSize.Height);
-			var surface = CreateSurface(device, window.Ref.Handle);
-			if (surface.IsNull)
-				continue;
-			wgpuSurfaceGetCapabilities(surface, Adapter(device), out WGPUSurfaceCapabilities can);
-			var modes = new ReadOnlySpan<WGPUPresentMode>(can.presentModes, (int)can.presentModeCount);
-			if (!modes.Contains(WGPUPresentMode.Immediate) && !modes.Contains(WGPUPresentMode.Mailbox))
-				vsync = ". Vertical sync stays ON, this window has no mode without it: the frame times are those of the display";
-			wgpuSurfaceCapabilitiesFreeMembers(can);
-			wgpuSurfaceRelease(surface);
-		}
-		return $"{size.X}x{size.Y} pixels, {Backend(device)}{vsync}";
+		return $"{size.X}x{size.Y} pixels, {app.GetResource<RenderApp>().Device.GraphicsApi}";
 	}
-
-	// shortcut: internals of the renderer, until RenderDevice tells its backend and the window its present mode.
-	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "Backend")]
-	private static extern ref readonly WGPUBackendType Backend(RenderDevice device);
-	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "Adapter")]
-	private static extern ref readonly WGPUAdapter Adapter(RenderDevice device);
-	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "CreateSurface")]
-	private static extern WGPUSurface CreateSurface(RenderDevice device, WindowHandle window);
 
 	private static void Print(string what, List<double> times)
 	{
