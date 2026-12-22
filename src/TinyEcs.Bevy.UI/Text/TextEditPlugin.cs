@@ -604,12 +604,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // per press and a held Enter / arrow / Delete does nothing.
         bool Edge(KeyCode k) => rep.Edge(kb.Value, time.Value.Total, k);
 
-        // They show the caret, also when it is at the end they go to.
-        foreach (var key in s_caretKeys)
-            if (kb.Value.IsPressedOnceRaw(key)) a.Held = a.Followed = null;
-
         bool shift = Modifier(kb.Value, KeyCode.LeftShift, KeyCode.RightShift);
         bool ctrl = !AltGr(kb.Value) && Modifier(kb.Value, KeyCode.LeftControl, KeyCode.RightControl);
+
+        // They show the caret, also when it is at the end they go to. With Ctrl the last four do nothing.
+        foreach (var key in ctrl ? s_caretKeys.AsSpan(0, 4) : s_caretKeys)
+            if (kb.Value.IsPressedOnceRaw(key)) a.Held = a.Followed = null;
 
         if (ctrl)
         {
@@ -1247,7 +1247,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     private static readonly KeyCode[] s_caretKeys =
     {
-        KeyCode.Left, KeyCode.Right, KeyCode.Up, KeyCode.Down, KeyCode.Home, KeyCode.End, KeyCode.PageUp, KeyCode.PageDown,
+        KeyCode.Left, KeyCode.Right, KeyCode.Home, KeyCode.End, KeyCode.Up, KeyCode.Down, KeyCode.PageUp, KeyCode.PageDown,
     };
 
     // Keys RouteKeys claims as Ctrl chords. Latched in ActiveTextEdit.ChordKey so

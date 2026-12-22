@@ -1235,6 +1235,23 @@ public class UiTextFieldTests
 		}
 	}
 
+	// The editor does nothing with these: a host may scroll or switch tabs with them.
+	[Theory]
+	[InlineData(KeyCode.Up)]
+	[InlineData(KeyCode.Down)]
+	[InlineData(KeyCode.PageUp)]
+	[InlineData(KeyCode.PageDown)]
+	public void Ctrl_with_a_key_the_editor_does_not_use_scrolls_nothing(KeyCode key)
+	{
+		var app = MakeApp();
+		var (page, _, _) = SpawnInPage(app, Overflow.Clip, Lines);
+		for (var i = 0; i < 4; i++) app.Update();
+		ScrollTo(app, page, 600);
+		PressKey(app, key, KeyCode.LeftControl);
+		for (var i = 0; i < 4; i++) app.Update();
+		Assert.Equal(600, app.GetWorld().Get<ScrollPosition>(page).OffsetY);
+	}
+
 	private static void CaretIsInPage(App app, ulong page, ulong glyph, string when) => CaretIsInView(app, (page, glyph), when);
 
 	// A self-editable log shows its end, as it always did; the page around its scroller stays.
