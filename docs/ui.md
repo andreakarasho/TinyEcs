@@ -215,6 +215,9 @@ new Node
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
 
+`TextWrap` says where text breaks: `Words` (the default), `Newlines` (at newlines only, CSS `pre`: a
+line too long for its box sticks out of it) or `None`.
+
 ### `ZIndex` and `GlobalZIndex`
 
 - `ZIndex { Value }` — local layer. Higher wins over siblings.
@@ -479,6 +482,27 @@ Register textures / fonts:
 var texId  = app.GetResource<UiTextureRegistry>().Register(myTexture);
 app.GetResource<UiFontRegistry>().Register(fontId: 1, myFont);
 ```
+
+### Painted by `UiRenderPlugin`
+
+`TinyEcs.Bevy.UI.Render` is such a renderer, with wgpu: see [render.md](render.md#the-ui). It has
+two things for images.
+
+`UiImage.ImageData` is a `Handle<Image>`, or a `UiImageDraw` to say how the image lies in the
+element. Other objects are skipped.
+
+| `UiImageDraw` | |
+|---|---|
+| `Image` | The `Handle<Image>`. |
+| `Fit` | An `ImageFit`: size (`Contain`, `Cover` or lengths), position, rotation, slices. Stretched unless set. |
+| `Repeat`, `OneRow`, `OneColumn` | Tiles the element with the image, or a single row or column of it. |
+| `Opacity` | Multiplies the image's alpha; 1 unless set. |
+
+Images of markup pages are loaded from files, relative to the page, by the hooks the plugin sets when
+`MarkupHooks.Image` and `ClearImage` are null. A hook of your own that reads files too gets
+the path from `MarkupDocuments.ImageFile(request)`, which resolves the page's folder, the theme
+and `theme:/` addresses. It does not keep the path inside a folder: check it for pages you do not trust.
+The files are decoded in the call, so a large one makes a frame late.
 
 ## `ComputedNode`
 
@@ -773,5 +797,5 @@ Companions:
 ## Sample
 
 `samples/TinyEcsGame/UiDemoPlugin.cs` exercises the entire surface against
-a Raylib renderer: layout, scroll + overlay scrollbar, ZIndex layering,
+a Raylib renderer, and in `samples/TinyEcsRender` against `UiRenderPlugin`: layout, scroll + overlay scrollbar, ZIndex layering,
 sliders, checkboxes, a popover menu, hover styling, and pointer event observers.

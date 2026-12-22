@@ -12,6 +12,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
+-   **Rendering**: Sprites, 2D meshes, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -697,6 +698,18 @@ native host, which runs the component mods.
 
 > Requires `net10.0` or `net11.0` and the `external/wasmtime-dotnet` submodule
 > (`git submodule update --init --recursive`).
+
+## Rendering
+
+`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, 2D
+meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. Start with
+[docs/render.md](docs/render.md), or run the sample:
+
+```bash
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender
+```
+
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
 
 ## Run the pepe game!
 

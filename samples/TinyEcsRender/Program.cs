@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
@@ -15,7 +16,7 @@ using TinyEcsRender;
 var maxFrames = Option("--frames") is { } n ? int.Parse(n) : int.MaxValue;
 var stress = Option("--stress") is { } count ? new SpriteStress { Count = int.Parse(count) } : null;
 var screenshot = Option("--screenshot");
-var scale = Option("--scale") is { } s ? float.Parse(s) : 1;
+var scale = Option("--scale") is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : 1;
 var size = new Vector2(1280, 720);
 
 var app = new App();
