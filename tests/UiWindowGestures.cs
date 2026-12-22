@@ -84,6 +84,58 @@ public class UiWindowGestureTests
 		Assert.Equal(120f, rig.World.Get<UiNode>(win).Left.Value);
 	}
 
+	// The host feeds the mouse in its own space, half as large as the layout's.
+	[Fact]
+	public void Drag_follows_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 50, 80, 80);
+
+		rig.Press(70, 45);
+		rig.Step(80, 50, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(120f, node.Left.Value);
+		Assert.Equal(60f, node.Top.Value);
+	}
+
+	[Fact]
+	public void A_window_spawned_under_the_cursor_is_centred_on_it_in_the_layout()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(500, 500, 80, 80);
+		rig.App.GetResource<ForcedWindowDrag>().Owner = win;
+
+		rig.Step(70, 45, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(100f, node.Left.Value);
+		Assert.Equal(50f, node.Top.Value);
+	}
+
+	[Fact]
+	public void Close_and_popup_dismissal_follow_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 50, 80, 80);
+		var popup = rig.Element(300, 300, 50, 50, paintOrder: 5);
+		rig.World.Set<UiPopup>(popup);
+
+		rig.Press(160, 160); // inside the popup
+		Assert.True(rig.Alive(popup));
+
+		rig.Press(70, 45, MouseButtons.Right);
+		rig.Step(200, 200); // dragged off: no close
+		Assert.True(rig.Alive(win));
+		rig.Press(70, 45, MouseButtons.Right);
+		rig.Step(70, 45);
+		rig.Step(70, 45);
+		Assert.False(rig.Alive(win));
+	}
+
 	[Fact]
 	public void Drag_does_not_start_on_a_press_outside_the_window()
 	{
@@ -436,6 +488,24 @@ public class UiResizableTests
 
 		rig.Step(395, 225);
 		Assert.True(rig.App.GetResource<UiGestureGate>().IsFree);
+	}
+
+	// The host feeds the mouse in its own space, half as large as the layout's.
+	[Fact]
+	public void The_grip_follows_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig(new UiResizablePlugin());
+		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 100, 200, 150);
+		rig.World.Set(win, new UiResizable());
+
+		rig.Press(147.5f, 122.5f); // the grip, at (295, 245)
+		rig.Step(157.5f, 117.5f, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(220f, node.Width.Value);
+		Assert.Equal(140f, node.Height.Value);
+		Assert.Equal(100f, node.Left.Value);
 	}
 
 	[Fact]

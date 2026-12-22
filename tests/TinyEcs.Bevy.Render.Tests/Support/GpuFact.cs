@@ -10,6 +10,16 @@ public class GpuFactAttribute : FactAttribute
 	}
 }
 
+/// <summary>As <see cref="GpuFactAttribute"/>, for a theory.</summary>
+public sealed class GpuTheoryAttribute : TheoryAttribute
+{
+	public GpuTheoryAttribute()
+	{
+		if (!RenderDevice.IsAvailable)
+			Skip = "no GPU adapter";
+	}
+}
+
 /// <summary>A test that needs a GPU and Windows: skipped elsewhere.</summary>
 public sealed class WindowsGpuFactAttribute : GpuFactAttribute
 {

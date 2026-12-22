@@ -62,6 +62,7 @@ public sealed class UiWindowPlugin : IPlugin
 	private static void DismissPopups(
 		Commands commands,
 		Res<MouseInput> mouse,
+		Res<UiClayContext> clay,
 		UiGesturePick pick,
 		Query<Data<UiPopup>> popups,
 		Query<Data<Widgets.Popover>> popovers,
@@ -83,7 +84,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ulong hitEntity = 0;
 		if (left)
 		{
-			var hit = pick.Topmost(mouse.Value.Position);
+			var hit = pick.Topmost(mouse.Value.Position * clay.Value.MouseToLayout);
 			hitEntity = hit.Found ? hit.Entity : 0UL;
 		}
 
@@ -126,6 +127,7 @@ public sealed class UiWindowPlugin : IPlugin
 		Commands commands,
 		ResMut<MouseInput> mouse,
 		Res<UiWindowModifiers> mods,
+		Res<UiClayContext> clay,
 		Local<ulong> pressTarget,
 		UiGesturePick pick,
 		Query<Data<UiNoRightClickClose>> noCloseQ,
@@ -137,6 +139,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		if (!once && !held && !released && pressTarget.Value == 0)
 			return;
+		var pos = mouse.Value.Position * clay.Value.MouseToLayout;
 
 		// Press: latch the window under the cursor (don't close yet) and consume so
 		// world systems don't see the right press — EXCEPT for windows that own a
@@ -144,7 +147,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// this same press: consuming their edge would starve it.
 		if (once)
 		{
-			pressTarget.Value = pick.Topmost(mouse.Value.Position).ModalBlock ? 0 : pick.TopmostMovable(mouse.Value.Position);
+			pressTarget.Value = pick.Topmost(pos).ModalBlock ? 0 : pick.TopmostMovable(pos);
 			if (pressTarget.Value != 0 && !noCloseQ.Contains(pressTarget.Value))
 				mouse.Value.Consume(MouseButton.Right);
 			return;
@@ -173,7 +176,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		mouse.Value.Consume(MouseButton.Right);
 
-		if (pick.TopmostMovable(mouse.Value.Position) != target)
+		if (pick.TopmostMovable(pos) != target)
 			return; // dragged off: cancel, like UiClick
 
 		if (anchorQ.TryGet(target, out var anchorRow))
@@ -247,6 +250,8 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
+		var pos = mouse.Value.Position * clay.Value.MouseToLayout;
+
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is
 		// deferred), re-centered under the cursor. Exempt from the modifier rule.
@@ -254,7 +259,6 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			var ownerF = forced.Value.Owner;
 			var (_, nodeF, _) = forcedRow;
-			var pos = mouse.Value.Position;
 			float wF = nodeF.Ref.Width.Type == ValType.Px ? nodeF.Ref.Width.Value : 0f;
 			float hF = nodeF.Ref.Height.Type == ValType.Px ? nodeF.Ref.Height.Value : 0f;
 			anchor.Value = new DragAnchor
@@ -272,7 +276,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position, gate.Value, zCounter.Value, mods.Value, clay.Value,
+			TryLatch(pos, gate.Value, zCounter.Value, mods.Value, clay.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -285,7 +289,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var delta = mouse.Value.Position - anchor.Value.Mouse;
+		var delta = pos - anchor.Value.Mouse;
 		var (_, ownerNode, _) = anchorRow;
 		// Snap to integer: descendants floor their own absolute box independently
 		// at render. A fractional window origin makes each child cross the integer
