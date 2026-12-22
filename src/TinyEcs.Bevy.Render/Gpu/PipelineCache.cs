@@ -17,7 +17,6 @@ internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader
 /// <summary>One vertex buffer of a pipeline.</summary>
 internal readonly record struct VertexBuffer(int Stride, WGPUVertexStepMode Step, WGPUVertexAttribute[] Attributes);
 
-
 /// <summary>Resource of the render app: builds each pipeline when it is first asked for, and again when a shader of it changes.</summary>
 internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 {

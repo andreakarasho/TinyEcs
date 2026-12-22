@@ -5,7 +5,6 @@ using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
-
 /// <summary>A <see cref="Mesh"/> on the GPU.</summary>
 internal struct GpuMesh
 {

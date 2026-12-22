@@ -24,7 +24,6 @@ public struct GpuImage
 	internal WGPUTextureFormat Format;
 }
 
-
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
 public sealed unsafe class GpuImages : IDisposable
 {
