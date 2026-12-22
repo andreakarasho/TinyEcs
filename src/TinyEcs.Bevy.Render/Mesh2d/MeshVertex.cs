@@ -21,7 +21,7 @@ internal struct MeshVertex
 	{
 		vertices.Clear();
 		var positions = mesh.Positions ?? [];
-		if (Check(mesh, positions.Length) is { } error)
+		if (mesh.Check() is { } error)
 			return error;
 
 		CollectionsMarshal.SetCount(vertices, positions.Length);
@@ -34,27 +34,6 @@ internal struct MeshVertex
 				Uv = mesh.Uvs is { } uvs ? uvs[i] : Vector2.Zero,
 				Color = mesh.Colors is { } colors ? colors[i] : Vector4.One,
 			};
-		}
-		return null;
-	}
-
-	private static string? Check(Mesh mesh, int count)
-	{
-		if (mesh.Normals is { } normals && normals.Length != count)
-			return $"The mesh has {count} positions but {normals.Length} normals.";
-		if (mesh.Uvs is { } uvs && uvs.Length != count)
-			return $"The mesh has {count} positions but {uvs.Length} UVs.";
-		if (mesh.Colors is { } colors && colors.Length != count)
-			return $"The mesh has {count} positions but {colors.Length} colours.";
-
-		if (mesh.Indices is not { } indices)
-			return count % 3 == 0 ? null : $"The mesh has {count} positions and no indices: not a multiple of 3.";
-		if (indices.Length % 3 != 0)
-			return $"The mesh has {indices.Length} indices: not a multiple of 3.";
-		foreach (var index in indices)
-		{
-			if (index >= (uint)count)
-				return $"The mesh has an index {index} but {count} positions.";
 		}
 		return null;
 	}
