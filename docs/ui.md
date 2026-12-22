@@ -488,7 +488,7 @@ app.GetResource<UiFontRegistry>().Register(fontId: 1, myFont);
 
 ### Painted by `UiRenderPlugin`
 
-`TinyEcs.Bevy.UI.Render` is such a renderer, with wgpu: see [render.md](render.md#the-ui). It has
+`TinyEcs.Bevy.UI.Render` is such a renderer, on the device of `TinyEcs.Bevy.Render`: see [render.md](render.md#the-ui). It has
 two things for images.
 
 `UiImage.ImageData` is a `Handle<Image>`, or a `UiImageDraw` to say how the image lies in the

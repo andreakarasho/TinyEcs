@@ -13,7 +13,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 ## Repository Layout
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
-- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — wgpu renderer, UI painting, SDL 3 window, window types (see "Rendering")
+- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, UI painting, SDL 3 window, window types (see "Rendering")
 - `samples/` — Example programs (TinyEcsGame with Raylib, TinyEcsRender with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites (115+ tests covering all features)
 - `benchmarks/` — Performance evaluation scenarios
@@ -366,14 +366,15 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
 
-- `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no window library and no UI.
+- `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
+- `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
 - `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
 
 ```csharp
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
-app.AddPlugin(new RenderPlugin());                          // before entities are spawned
+app.AddPlugin(new WgpuPlugin());                            // before entities are spawned
 app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEditPlugin
 // ... at the end: RenderApp.Dispose(), then SdlWindow.Dispose()
 ```
