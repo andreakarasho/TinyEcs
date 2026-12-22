@@ -1434,6 +1434,8 @@ public partial class App
 		}
 
 		ProfFrameId++;
+		// Not after the frame: schedules run between two of them, and frames run while the profiler is off.
+		ProfDeferredTicks = ProfObserverTicks = ProfEventTicks = 0;
 		var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2);
 		var pause = GC.GetTotalPauseDuration();
 		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1444,7 +1446,7 @@ public partial class App
 
 	internal long ProfFrameId;
 	// Frame time spent OUTSIDE systems: deferred-command merge (EndDeferred), observer
-	// flush, state/event processing. Reset per frame by RecordFrame.
+	// flush, state/event processing. Reset before each profiled frame.
 	internal long ProfDeferredTicks, ProfObserverTicks, ProfEventTicks;
 
 	private void RecordFrame(SystemProfiler profiler, double ms, int gc0, int gc1, int gc2, double gcPauseMs)
@@ -1459,7 +1461,6 @@ public partial class App
 		var deferredMs = ProfDeferredTicks * msPerTick;
 		var observerMs = ProfObserverTicks * msPerTick;
 		var eventMs = ProfEventTicks * msPerTick;
-		ProfDeferredTicks = ProfObserverTicks = ProfEventTicks = 0;
 
 		if (profiler.SpikeThresholdMs <= 0 || ms <= profiler.SpikeThresholdMs)
 			return;
