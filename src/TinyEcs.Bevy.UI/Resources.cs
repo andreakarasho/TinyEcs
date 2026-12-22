@@ -103,6 +103,11 @@ public sealed class UiClayContext
 	/// and close, text selection) go by it. Host-fed, with the pointer.</summary>
 	public Vector2 MouseToLayout = Vector2.One;
 
+	// The scale the mouse and the pointer of this frame were fed at, and the factor then (LatchPointerScale).
+	// 0: never fed through UiPlugin's stages.
+	internal float PointerScale;
+	internal Vector2 PointerFactor;
+
 	// Surface size + UiScale of the last laid-out frame. These are host
 	// RESOURCES, not components, so the Changed<T> relayout gate can't see
 	// them — they get a stored-last compare instead.

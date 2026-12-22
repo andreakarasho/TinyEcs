@@ -435,11 +435,14 @@ ctx.MouseToLayout = new Vector2(uiScale.Value);
 pointer.Position  = mouse.Position * ctx.MouseToLayout;
 ```
 
-`UiRenderPlugin` does this, for `UiScale` and `UiZoom`.
+`UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it
+in `InputPlugin.FeedStage`; if it feeds in `Stage.First`, set `UiScale` before that, not after it.
 
-Known limit: `Node` values are not scaled, but window drag and resize use them as
-if they were in the layout's space. At a `UiScale` of 2 a dragged window moves
-twice as far as the mouse, and the resize grip is not where the corner is.
+What a component declares is in px before the scale: `Node` values, a resize grip,
+a scrollbar's width, a wheel step. The gestures convert. What the layout reports is
+in its own space: `ComputedNode`, `ScrollPosition`, `UiPointer` and the positions
+of pointer events. Divide those by `UiScale` before you write them to a `Node`,
+for example to open a menu at the mouse.
 
 ## Entity lifecycle
 
@@ -773,7 +776,7 @@ with `PixelHitTest` — counts; windows need no `Interaction`.
 
 | Gesture | Stage | Behaviour |
 |---------|-------|-----------|
-| Drag (`DragLabel`) | Update | Left press over a `UiMovable` root's subtree brings the root to front (`BringToFront`, z bump that never demotes a declared floor) and latches a move; `Node.Left/Top` follow in whole pixels. `ForcedWindowDrag.Owner` hands a just-spawned window to the held cursor. |
+| Drag (`DragLabel`) | Update | Left press over a `UiMovable` root's subtree brings the root to front (`BringToFront`, z bump that never demotes a declared floor) and latches a move; `Node.Left/Top` follow in whole px (before `UiScale`). `ForcedWindowDrag.Owner` hands a just-spawned window to the held cursor. |
 | Right-click close | PreUpdate | Press + release over the same window emits `UiCloseRequested` on it (drag-off cancels). The right button is consumed while parked over a window. |
 | Popup dismissal | PreUpdate | A left press outside a `UiPopup` subtree, or any right press, despawns it. |
 

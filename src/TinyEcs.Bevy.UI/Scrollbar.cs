@@ -65,7 +65,7 @@ public struct UiScrollbarArt
 }
 
 /// <summary>
-/// The host skin's metrics, read post-layout for every bar. Unset hooks mean the
+/// The host skin's metrics, in px of a <see cref="Node"/>, read post-layout for every bar. Unset hooks mean the
 /// flat geometry. Keeps the library asset-agnostic: the host knows how tall its
 /// arrow / thumb art is, the bar only needs the numbers.
 /// </summary>
@@ -245,10 +245,9 @@ public sealed class UiScrollbarPlugin : IPlugin
 		UiGesturePick pick,
 		Query<Data<ScrollPosition, UiScrollbar, UiScrollbarLane>, Filter<Optional<UiScrollbarLane>>> barsQ,
 		Query<Data<GlobalZIndex>> zQ,
-		Query<Data<UiScrollbarColors>> colorsQ,
-		Res<UiScale> uiScale)
+		Query<Data<UiScrollbarColors>> colorsQ)
 	{
-		var scale = MathF.Max(0.01f, uiScale.Value.Value);
+		var scale = pick.Scale.Boxes;
 		var store = overlays.Value;
 		store.Clear();
 
@@ -270,12 +269,12 @@ public sealed class UiScrollbarPlugin : IPlugin
 			float Edge(in Val v) => node.BorderInLayout && v.Type == ValType.Px ? v.Value * scale : 0f;
 
 			var outside = lane.IsValid();
-			var gap = outside ? lane.Ref.Gap : 0f;
-			var extendTop = outside ? lane.Ref.ExtendTop : 0f;
-			var extendBottom = outside ? lane.Ref.ExtendBottom : 0f;
+			var gap = outside ? lane.Ref.Gap * scale : 0f;
+			var extendTop = outside ? lane.Ref.ExtendTop * scale : 0f;
+			var extendBottom = outside ? lane.Ref.ExtendBottom * scale : 0f;
 			var art = outside ? lane.Ref.ThumbArt : (ushort)0;
 
-			var width = node.ScrollbarWidth > 0 ? node.ScrollbarWidth * scale : ScrollbarGeometry.ResolveWidth(bar.Ref.Width, bar.Ref.Style);
+			var width = (node.ScrollbarWidth > 0 ? node.ScrollbarWidth : ScrollbarGeometry.ResolveWidth(bar.Ref.Width, bar.Ref.Style)) * scale;
 			var windowZ = UiHierarchy.ResolveWindowZ(ent.Ref, pick.Parents, zQ);
 			UiScrollbarColors? barColors = null;
 			if (colorsQ.TryGet(ent.Ref, out var colorRow))
@@ -290,7 +289,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				var trackLeft = box.X + Edge(node.Border.Left);
 				var trackLength = box.Width - Edge(node.Border.Left) - Edge(node.Border.Right) - (yBar ? width : 0f);
 				if (ScrollbarGeometry.Compute(trackLength, data.ScrollContainerDimensions.Width, data.ContentDimensions.Width, scroll.Ref.OffsetX,
-						out var thumbLeft, out var thumbLength, ScrollbarGeometry.FlatMinThumbHeight))
+						out var thumbLeft, out var thumbLength, ScrollbarGeometry.FlatMinThumbHeight * scale))
 				{
 					var flat = new ScrollbarBar
 					{
@@ -311,6 +310,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				metrics.Thumb = skin.Value.ThumbArtHeight?.Invoke(art) ?? 0f;
 			else if (bar.Ref.Style == UiScrollbarStyle.Skinned && skin.Value.Skinned != null)
 				metrics = skin.Value.Skinned();
+			(metrics.ArrowUp, metrics.ArrowDown, metrics.Thumb) = (metrics.ArrowUp * scale, metrics.ArrowDown * scale, metrics.Thumb * scale);
 			// The track (thumb travel, track clicks, drag) is the span BETWEEN the
 			// arrows; the renderer draws the arrows just outside it.
 			var laneY = box.Y + Edge(node.Border.Top) - extendTop;
@@ -324,7 +324,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 					scroll.Ref.OffsetY,
 					out var thumbTop,
 					out var thumbHeight,
-					ScrollbarGeometry.MinThumb(bar.Ref.Style),
+					ScrollbarGeometry.MinThumb(bar.Ref.Style) * scale,
 					metrics.Thumb))
 			{
 				// Content fits. A track bar hides; a thumb-only flag stays parked at
@@ -370,8 +370,10 @@ public sealed class UiScrollbarPlugin : IPlugin
 		public bool ClaimedGate;
 		public ulong ScrollEntity;
 		public bool Horizontal;
-		/// The pointer and the offset at the press, along the bar.
+		/// The pointer at the press, along the bar, in px of a Node.
 		public float Mouse0;
+		/// The bar at the press, in units of the layout at Scale.
+		public float Scale;
 		public float Offset0;
 		public float Travel;
 		public float MaxScroll;
@@ -412,8 +414,15 @@ public sealed class UiScrollbarPlugin : IPlugin
 		if (anchor.Value.Active && anchor.Value.Travel > 0f)
 		{
 			var a = anchor.Value;
-			var along = a.Horizontal ? pos.X : pos.Y;
-			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, Math.Clamp(a.Offset0 + (along - a.Mouse0) * (a.MaxScroll / a.Travel), 0f, a.MaxScroll));
+			var node = mouse.Value.Position * pick.MouseToNode;
+			var moved = ((a.Horizontal ? node.X : node.Y) - a.Mouse0) * a.Scale;
+			var want = Math.Clamp(a.Offset0 + moved * (a.MaxScroll / a.Travel), 0f, a.MaxScroll);
+			// A new scale: as far along the range there is now, in units of the layout to come.
+			var (now, boxes) = (pick.Scale.Mouse, pick.Scale.Boxes);
+			if ((now != a.Scale || boxes != a.Scale) && a.MaxScroll > 0f
+				&& (a.Horizontal ? overlays.Value.HorizontalByClayId : overlays.Value.ByClayId).TryGetValue(UiClayId.Of(a.ScrollEntity).Id, out var bar))
+				want = want / a.MaxScroll * bar.MaxScroll * (now / boxes);
+			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, want);
 		}
 	}
 
@@ -470,7 +479,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 		{
 			// Arrow: one step per press.
 			sbyte dir = along < start ? (sbyte)-1 : (sbyte)1;
-			SetOffset(scrollQ, bar.Entity, bar.Horizontal, Math.Clamp(offset + dir * ScrollbarGeometry.ArrowStep, 0f, bar.MaxScroll));
+			SetOffset(scrollQ, bar.Entity, bar.Horizontal, Math.Clamp(offset + dir * ScrollbarGeometry.ArrowStep * pick.Scale.Boxes, 0f, bar.MaxScroll));
 			overlays.PressedArrowEntity = bar.Entity;
 			overlays.PressedArrowDir = dir;
 			anchor = new BarDragAnchor { ClaimedGate = true };
@@ -493,7 +502,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 			ClaimedGate = true,
 			ScrollEntity = bar.Entity,
 			Horizontal = bar.Horizontal,
-			Mouse0 = along,
+			Mouse0 = along / pick.Scale.Mouse,
+			Scale = pick.Scale.Boxes,
 			Offset0 = offset,
 			Travel = Math.Max(0f, length - bar.ThumbHeight),
 			MaxScroll = bar.MaxScroll,

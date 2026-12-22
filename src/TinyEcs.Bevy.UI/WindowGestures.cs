@@ -199,6 +199,7 @@ public sealed class UiWindowPlugin : IPlugin
 	{
 		public bool Active;
 		public ulong Owner;
+		// In px of a Node, like the origin.
 		public Vector2 Mouse;
 		public float OriginX;
 		public float OriginY;
@@ -248,7 +249,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * pick.MouseToLayout;
+		var pos = mouse.Value.Position * pick.MouseToNode;
 
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is
@@ -274,7 +275,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(pos, gate.Value, zCounter.Value, mods.Value, clay.Value,
+			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, gate.Value, zCounter.Value, mods.Value, clay.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -317,6 +318,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 	private static void TryLatch(
 		Vector2 pos,
+		Vector2 nodePos,
 		UiGestureGate gate,
 		UiZCounter zCounter,
 		UiWindowModifiers mods,
@@ -372,7 +374,7 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			Active = true,
 			Owner = owner,
-			Mouse = pos,
+			Mouse = nodePos,
 			OriginX = node.Ref.Left.Type == ValType.Px ? node.Ref.Left.Value : 0f,
 			OriginY = node.Ref.Top.Type == ValType.Px ? node.Ref.Top.Value : 0f,
 		};
