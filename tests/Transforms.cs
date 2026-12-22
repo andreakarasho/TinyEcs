@@ -175,6 +175,17 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
+		public void ReadersOfTheHierarchyNeedNoOrder()
+		{
+			var app = NewApp();
+			app.AddSystem((Query<View<Transform, Parent, Children>> _) => { }).InStage(Stage.PostUpdate).Build();
+			Assert.Empty(app.FindAmbiguities());
+
+			app.AddSystem((Query<View<GlobalTransform>> _) => { }).InStage(Stage.PostUpdate).Build();
+			Assert.Equal(new[] { typeof(GlobalTransform) }, Assert.Single(app.FindAmbiguities()).Conflicts);
+		}
+
+		[Fact]
 		public void NoAllocationWhenWarm()
 		{
 			var app = NewApp();

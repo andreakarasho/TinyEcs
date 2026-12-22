@@ -30,11 +30,14 @@ internal enum BindingKind { Uniform, Texture, Sampler }
 
 /// <summary>The layout of a kind of bind group: that of the first one that the GPU took.</summary>
 /// <param name="name">Names it in errors.</param>
-internal sealed class BindGroupShape(string name) : IDisposable
+/// <param name="uiAsBytes">Its shader takes images with <see cref="GpuImage.IsUi"/> as they are, not converted to linear.</param>
+internal sealed class BindGroupShape(string name, bool uiAsBytes = false) : IDisposable
 {
 	internal (uint Binding, BindingKind Kind)[]? Bindings;
 
 	public string Name => name;
+
+	public bool UiAsBytes => uiAsBytes;
 
 	/// <summary>Null before the first bind group, and when the GPU refused its bindings, which was reported.</summary>
 	public WGPUBindGroupLayout Layout { get; internal set; }
@@ -171,7 +174,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 			ready &= images.TryGet(handle, out var image);
 			group.Images.Add((handle, image.Version));
 			if (kind == BindingKind.Texture)
-				entry.textureView = image.View;
+				entry.textureView = image.IsUi && shape.UiAsBytes ? image.Unorm : image.View;
 			else
 				entry.sampler = image.Sampler;
 		}

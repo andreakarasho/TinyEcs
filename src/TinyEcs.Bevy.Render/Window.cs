@@ -17,7 +17,7 @@ public struct Window
 	public bool CursorVisible;
 	/// <summary>
 	/// The native window, filled in by the host that opens it. The host sets it to its default before it destroys the
-	/// window: presenting to one that is gone can end the process.
+	/// window: presenting to one that is gone can end the process. The second frame without one lets go of the window.
 	/// </summary>
 	public WindowHandle Handle;
 

@@ -32,6 +32,9 @@ public sealed unsafe class RenderDevice : IDisposable
 	/// <summary>The largest width or height of a texture.</summary>
 	internal readonly int MaxTextureSize;
 
+	/// <summary>For tests: whether the GPU is to refuse the texture, buffer or bind group with this label.</summary>
+	internal Func<string, bool>? Refuses;
+
 	private bool _disposed;
 
 	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
@@ -207,6 +210,8 @@ public sealed unsafe class RenderDevice : IDisposable
 	/// <summary>A 2D texture without mipmaps. RGBA8 ones can be viewed as sRGB and not. Null when the GPU refused it, as for all that is made here: that was reported under its label.</summary>
 	internal WGPUTexture CreateTexture(string label, int width, int height, WGPUTextureFormat format, WGPUTextureUsage usage, int samples = 1)
 	{
+		if (IsRefused(label))
+			return default;
 		var formats = stackalloc[] { WGPUTextureFormat.RGBA8Unorm, WGPUTextureFormat.RGBA8UnormSrgb };
 		var isColor = format is WGPUTextureFormat.RGBA8Unorm or WGPUTextureFormat.RGBA8UnormSrgb;
 		var name = stackalloc byte[LabelSize];
@@ -243,8 +248,18 @@ public sealed unsafe class RenderDevice : IDisposable
 		return wgpuTextureCreateView(texture, &descriptor);
 	}
 
+	private bool IsRefused(string label)
+	{
+		if (Refuses is null || !Refuses(label))
+			return false;
+		Errors.Add(label, "refused by a test");
+		return true;
+	}
+
 	internal WGPUBuffer CreateBuffer(string label, WGPUBufferUsage usage, ulong size)
 	{
+		if (IsRefused(label))
+			return default;
 		var name = stackalloc byte[LabelSize];
 		WGPUBufferDescriptor descriptor = new() { label = Label(label, name), usage = usage, size = size };
 		var began = Errors.Begin(label);
@@ -285,6 +300,8 @@ public sealed unsafe class RenderDevice : IDisposable
 
 	internal WGPUBindGroup CreateBindGroup(string label, WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
 	{
+		if (IsRefused(label))
+			return default;
 		// wgpu-native ends the process on these.
 		if (layout.IsNull)
 		{

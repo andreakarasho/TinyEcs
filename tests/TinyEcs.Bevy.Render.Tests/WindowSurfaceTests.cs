@@ -19,12 +19,20 @@ public sealed unsafe class WindowSurfaceTests
 		public readonly App App = new(ThreadingMode.Single);
 		public readonly List<string> Errors = [];
 
-		public Presenter()
+		/// <param name="shown">Not hidden, which has no picture, but off the screen, and without taking the focus.</param>
+		public Presenter(bool shown = false)
 		{
 			// SdlWindowTests chooses the dummy driver.
 			Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "windows"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
 			Assert.True(SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO));
-			_window = SDL_CreateWindow("test", 320, 200, SDL_WindowFlags.SDL_WINDOW_HIDDEN | SDL_WindowFlags.SDL_WINDOW_RESIZABLE);
+			_window = SDL_CreateWindow("test", 320, 200, SDL_WindowFlags.SDL_WINDOW_HIDDEN
+				| (shown ? SDL_WindowFlags.SDL_WINDOW_NOT_FOCUSABLE | SDL_WindowFlags.SDL_WINDOW_UTILITY | SDL_WindowFlags.SDL_WINDOW_BORDERLESS : SDL_WindowFlags.SDL_WINDOW_RESIZABLE));
+			if (shown)
+			{
+				SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN"u8, "0"u8);
+				SDL_SetWindowPosition(_window, -5000, -5000);
+				SDL_ShowWindow(_window);
+			}
 			var props = SDL_GetWindowProperties(_window);
 			Handle = new(WindowSystem.Win32, SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0),
 				SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, 0));
@@ -93,6 +101,29 @@ public sealed unsafe class WindowSurfaceTests
 
 		p.Window.Handle = default;
 		Assert.Equal(0, p.Frames());
+		p.Window.Handle = p.Handle;
+		Assert.Equal(6, p.Frames());
+		Assert.Empty(p.Errors);
+	}
+
+	// A frame later, as a game that inserts a new Window has none for one.
+	[WindowsGpuFact]
+	public void SurfaceIsFreedInTheSecondFrameWithoutAHandle()
+	{
+		using var p = new Presenter();
+		var surface = p.Resource<WindowSurface>();
+		p.Frames();
+		p.Window = new() { LogicalSize = new(320, 200) };
+		p.Frames(1);
+		Assert.True(surface.HasSurface);
+		p.Window.Handle = p.Handle;
+		Assert.Equal(1, p.Frames(1));
+
+		p.Window.Handle = default;
+		p.Frames(1);
+		Assert.True(surface.HasSurface);
+		p.Frames(1);
+		Assert.False(surface.HasSurface);
 		p.Window.Handle = p.Handle;
 		Assert.Equal(6, p.Frames());
 		Assert.Empty(p.Errors);
@@ -184,7 +215,7 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Contains("lost", Assert.Single(p.Errors));
 	}
 
-	// In its own process: after it, Vulkan crashes when another device presents.
+	// In its own process: the lost device cannot be freed, and next to it another one can crash an NVIDIA driver on Vulkan.
 	[WindowsGpuFact]
 	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
@@ -219,6 +250,31 @@ public sealed unsafe class WindowSurfaceTests
 		}
 		Assert.InRange(p.Frames(), 5, 6);
 		Assert.StartsWith("bad copy", Assert.Single(p.Errors));
+	}
+
+	// Refused before the window is asked for a texture: DirectX 12 has older frames in those it gives.
+	[WindowsGpuFact]
+	public void WindowKeepsItsPictureWhenTheCopyIsRefused()
+	{
+		using var p = new Presenter(shown: true);
+		(int, int, int) Shown((int, int, int)? awaited = null) => WindowPicture.Middle(p.Handle.Window, 320, 200, awaited);
+		void Good(Color color)
+		{
+			p.App.GetResource<ClearColor>().Value = color;
+			Assert.Equal(1, p.Frames(1));
+		}
+		foreach (var color in new[] { Color.Red, Color.Blue, Color.Red, Color.Green })
+			Good(color);
+		Assert.Equal((0, 255, 0), Shown((0, 255, 0)));
+
+		p.App.GetResource<ClearColor>().Value = Color.Blue;
+		p.Device.Refuses = label => label == "blit";
+		Assert.Equal(0, p.Frames(4));
+		p.Device.Refuses = null;
+		Assert.Equal((0, 255, 0), Shown());
+		Assert.StartsWith("blit", Assert.Single(p.Errors));
+		Good(Color.Blue);
+		Assert.Equal((0, 0, 255), Shown((0, 0, 255)));
 	}
 
 	// The steps of the Present system, with something between the acquire and the submit.

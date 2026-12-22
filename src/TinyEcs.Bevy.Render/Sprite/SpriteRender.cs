@@ -27,7 +27,7 @@ public struct SpritePlugin : IPlugin
 			RenderRes<ExtractedSprites> extracted) => extracted.Value.Extract(sprites, images.Value, layouts.Value))
 			.InStage(RenderStages.Extract).Build();
 
-		render.App.AddSystem((Res<ExtractedSprites> sprites, Res<ExtractedImages> images, Res<ExtractedViews> views, Res<RenderPhases> phases)
+		render.App.AddSystem((Res<ExtractedSprites> sprites, Res<ExtractedAssets<Image>> images, Res<ExtractedViews> views, Res<RenderPhases> phases)
 				=> drawer.Queue(sprites.Value.Quads, images.Value, views.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
@@ -46,15 +46,15 @@ public struct SpritePlugin : IPlugin
 		app.RequireComponent<Sprite, Bounds2d>();
 
 		app.AddSystem((
-			Query<Data<Sprite, Anchor, Bounds2d>> sprites,
+			QueryWriting<Bounds2d, Data<Sprite, Anchor, Bounds2d>, Empty> sprites,
 			Res<Assets<Image>> images,
-			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites, images.Value, layouts.Value))
+			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites.Query, images.Value, layouts.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 
 	// Every sprite every frame: a write through .Ref, or to its image, leaves no tick to skip the others by.
-	private static void CalculateBounds(Query<Data<Sprite, Anchor, Bounds2d>> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
+	private static void CalculateBounds(Query<Data<Sprite, Anchor, Bounds2d>, Empty> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
 	{
 		foreach (var (sprite, anchor, bounds) in sprites)
 		{
@@ -89,6 +89,10 @@ internal enum SpriteFlags : uint
 	Smooth = 1,
 	/// <summary>The image was drawn into, and its colours are multiplied by their alpha already.</summary>
 	Premultiplied = 2,
+	/// <summary>Past this end of a tiled part, as it is in the image, another part shows what follows there.</summary>
+	GoesOnLeft = 4, GoesOnTop = 8, GoesOnRight = 16, GoesOnBottom = 32,
+	/// <summary>With <see cref="Premultiplied"/>, as <see cref="GpuImage.IsUi"/>: the shader gets sRGB values.</summary>
+	Ui = 64,
 }
 
 internal struct ExtractedSpriteQuad
@@ -140,7 +144,7 @@ internal sealed class ExtractedSprites(Handle<Image> white)
 				to.Instance.Uv = quad.Uv;
 				to.Instance.Color = sprite.Color;
 				to.Instance.Tiles = quad.Tiles;
-				to.Instance.Flags = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? SpriteFlags.Smooth : 0;
+				to.Instance.Flags = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? SpriteFlags.Smooth | quad.GoesOn : 0;
 				to.Image = sprite.Image == default ? white : sprite.Image;
 				to.Layers = layers.IsValid() ? layers.Ref : new();
 				to.Alpha = sprite.AlphaMode.Mode;
@@ -160,7 +164,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	private readonly Handle<Shader> _shader;
 	private readonly int _drawer, _opaque, _mask;
 	private readonly GpuBuffer<SpriteInstance> _instances = new("sprites", WGPUBufferUsage.Vertex);
-	private readonly BindGroupShape _shape = new("Sprite");
+	private readonly BindGroupShape _shape = new("Sprite", uiAsBytes: true);
 	// By index: a handle that was removed is not extracted, so no two of one index meet.
 	private readonly Dictionary<uint, BoundGroup> _images = [];
 	private List<ExtractedSpriteQuad> _quads = [];
@@ -179,7 +183,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		_mask = _pipelines.AddDefines(SpriteShader.Mask);
 	}
 
-	public void Queue(List<ExtractedSpriteQuad> quads, ExtractedImages images, List<ExtractedView> views, RenderPhases phases)
+	public void Queue(List<ExtractedSpriteQuad> quads, ExtractedAssets<Image> images, List<ExtractedView> views, RenderPhases phases)
 	{
 		// What is bound for an image keeps its texture alive, also when no sprite shows it any more.
 		foreach (var image in images.Removed)
@@ -221,7 +225,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	{
 		var quads = CollectionsMarshal.AsSpan(_quads);
 		var bound = ulong.MaxValue;
-		var premultiplied = false;
+		SpriteFlags drawnInto = 0;
 		foreach (ref var item in run)
 		{
 			ref var quad = ref quads[item.Instance];
@@ -229,10 +233,11 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 			{
 				bound = item.Group;
 				Bind(quad.Image);
-				premultiplied = _gpuImages.TryGet(quad.Image, out var image) && image.Srgb.IsNotNull;
+				drawnInto = !_gpuImages.TryGet(quad.Image, out var image) || image.Srgb.IsNull ? 0
+					: image.IsUi ? SpriteFlags.Premultiplied | SpriteFlags.Ui : SpriteFlags.Premultiplied;
 			}
-			if (premultiplied)
-				quad.Instance.Flags |= SpriteFlags.Premultiplied;
+			if (drawnInto != 0)
+				quad.Instance.Flags |= drawnInto;
 			item.Instance = _instances.Add(quad.Instance);
 		}
 	}

@@ -38,6 +38,10 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	private PresentMode _presentMode;
 	private WGPUPresentMode _withoutVsync;
 	private WGPUTexture _texture;
+	private bool _hadNoHandle;
+
+	/// <summary>Whether it holds on to a native window.</summary>
+	public bool HasSurface => _surface.IsNotNull;
 
 	/// <summary>Frames shown so far.</summary>
 	public int Presented { get; private set; }
@@ -48,9 +52,19 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	/// </summary>
 	public bool Draw(ExtractedWindow window, Outputs outputs, Blitter blitter, RenderFrame frame)
 	{
+		// Not in the first frame without one: that may be a new Window, whose host puts the handle back.
+		var hasNoHandle = window.Handle.System == WindowSystem.None;
+		if (hasNoHandle && _hadNoHandle)
+			Dispose();
+		_hadNoHandle = hasNoHandle;
+
 		// First what can fail. A texture that is not shown is not given back by Vulkan, makes DirectX 12 wait, and
 		// asking a lost device for one ends the process.
 		if (!outputs.TryGet(default, out var output) || !frame.Check() || !Configure(window))
+			return false;
+		// An sRGB window encodes what it gets, another one takes the bytes as they are.
+		var source = _configuration.format is WGPUTextureFormat.BGRA8UnormSrgb or WGPUTextureFormat.RGBA8UnormSrgb ? output.Srgb : output.Unorm;
+		if (!blitter.TryBind(source, _configuration.format, PipelineCache.Replace, out var pipeline, out var group))
 			return false;
 
 		wgpuSurfaceGetCurrentTexture(_surface, out WGPUSurfaceTexture current);
@@ -58,6 +72,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		{
 			if (current.texture.IsNotNull)
 				wgpuTextureRelease(current.texture);
+			wgpuBindGroupRelease(group);
 			if (current.status == WGPUSurfaceGetCurrentTextureStatus.Outdated)
 				_configuration.width = 0; // configured again in the next frame
 			else if (current.status == WGPUSurfaceGetCurrentTextureStatus.Lost)
@@ -67,14 +82,13 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 
 		_texture = current.texture;
 		var view = wgpuTextureCreateView(_texture, null);
-		// An sRGB window encodes what it gets, another one takes the bytes as they are.
-		var source = _configuration.format is WGPUTextureFormat.BGRA8UnormSrgb or WGPUTextureFormat.RGBA8UnormSrgb ? output.Srgb : output.Unorm;
-		blitter.Draw(frame, source, view, _configuration.format, PipelineCache.Replace, WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
+		Blitter.Draw(frame, pipeline, group, view, WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
 		wgpuTextureViewRelease(view);
+		wgpuBindGroupRelease(group);
 		return true;
 	}
 
-	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or an empty one when it was not sent to the GPU.</summary>
+	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or what the window's texture had before when it was not sent to the GPU.</summary>
 	public void Finish(bool submitted)
 	{
 		if (device.Errors.Lost is null)
@@ -86,15 +100,14 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 				Presented++;
 		}
 		// Else the device was lost since Draw, and the texture is let go: to release it then ends the process.
-		// shortcut: a later Vulkan device then crashes when it presents, until wgpu-native can drop such a texture.
+		// shortcut: that keeps the device open, next to which another one can crash an NVIDIA driver on Vulkan, until wgpu-native can drop such a texture.
 		_texture = default;
 	}
 
 	public void Dispose()
 	{
-		if (_surface.IsNull)
-			return;
-		wgpuSurfaceRelease(_surface);
+		if (_surface.IsNotNull)
+			wgpuSurfaceRelease(_surface);
 		_surface = default;
 		_handle = default;
 		_configuration = default;

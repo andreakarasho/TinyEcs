@@ -681,7 +681,7 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
   after the last one, once the `RenderApp` is disposed.
 - With a window from another library, spawn an entity with `Window` and `PrimaryWindow` yourself
   and keep its size, scale and `Handle` right. Set `Handle` to `default` before you destroy the
-  window.
+  window; the second `App.Update` after that lets go of it, and so does `RenderApp.Dispose`.
 
 ### Input, text and time
 
@@ -862,16 +862,18 @@ app.RunSchedule(step);    // twice between two frames
 
 - `Changed<GlobalTransform>` is not maintained: it does not see an entity move. Compare
   with the last value if you need it.
-- `VisibilitySystems.Check` declares that it writes `GlobalTransform`, `Bounds2d` and
-  `RenderLayers`, which it only reads. A system of `Stage.PostUpdate` that reads one of
-  them therefore never runs beside it, and `app.FindAmbiguities()` reports the two until
-  you order them, for example with `.After(VisibilitySystems.Check)`. The same goes for
-  `Parent` and `Children`, with `TransformSystems.Propagate` and `VisibilitySystems.Propagate`.
 - **Colours.** Sprites and meshes blend in linear space, as in Bevy. The UI blends sRGB
   bytes, as browsers do. The same translucent colour looks different in the two.
 - **Translucent images of a camera.** What was drawn into an image is multiplied by its alpha. Sprites and
   the UI allow for that; `ColorMaterial` and materials of your own do not, so where such an image is
   translucent it is too dark. Give the camera an opaque clear colour, or divide by the alpha in your shader.
+- **Translucent UI in an image.** On a sprite it looks right, unless a camera draws to the same image: where
+  that leaves the image translucent, the UI over it is too dark. The two multiply by alpha in different spaces, and
+  a pixel does not say which it was. Give the camera an opaque clear colour.
+- **Images that only the UI draws to** hold sRGB values times alpha, the clear colour too. Sprites allow for that, and
+  smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
+  begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
+  has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
 - **Culling.** `Bounds2d` of a sprite and a mesh is computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
@@ -881,8 +883,9 @@ app.RunSchedule(step);    // twice between two frames
   `letter-spacing` of an `input` or a `textarea` do nothing. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
-- **Lost GPU.** On Vulkan, opening a second device in a process that lost its first in the
-  middle of a frame can crash.
+- **Two devices.** On Vulkan, an NVIDIA driver can crash when a device draws to a window while another
+  device of the same process that did so is still open. Dispose the first one before that. One that was lost in the middle
+  of a frame stays open whatever you do, as wgpu-native cannot free it: restart the game then.
 - **Tests.** Those that need a GPU are skipped where there is none, as in the GitHub workflow. Run
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no

@@ -250,6 +250,28 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		Assert.Equal(1, Primary().Window.ScaleFactor); // the scale is the real window's, not the inserted one
 	}
 
+	// The dummy driver has no native handle to lose.
+	[WindowsGpuFact]
+	public void NewWindowGetsTheNativeHandleBack()
+	{
+		UseDriver("windows"u8);
+		_app.SetErrorHandler((source, error) => Assert.Fail($"{source}: {error.Message}"));
+		using var device = RenderDevice.Create();
+		_app.AddPlugin(new SdlWindowPlugin { Hidden = true });
+		_app.AddPlugin(new RenderPlugin { Device = device });
+		using var render = _app.GetResource<RenderApp>();
+		var surface = render.App.GetResource<WindowSurface>();
+		_app.Update();
+		var handle = Primary().Window.Handle;
+		Assert.Equal((WindowSystem.Win32, 1), (handle.System, surface.Presented));
+
+		Change(new Window { Title = "another" });
+		Assert.Equal(handle, Primary().Window.Handle);
+		Assert.Equal("another", SDL_GetWindowTitle(Native));
+		// The frame in which it had none is not shown, and the next one is.
+		Assert.Equal(2, surface.Presented);
+	}
+
 	[Fact]
 	public void SizeAndCursorChangesReachSdl()
 	{

@@ -165,6 +165,10 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		for (var i = 0; i < ui.Count; i++)
 		{
 			ref readonly var command = ref ui.Commands[i];
+			// Nothing shows under an empty clip.
+			if ((_clip.Width <= 0 || _clip.Height <= 0) && command.CommandType is not (RenderCommandType.ScissorStart or RenderCommandType.ScissorEnd))
+				continue;
+
 			var window = command.Window * PixelsPerUnit;
 			_windowOffset = Whole(window) - window;
 			if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))

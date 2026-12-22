@@ -222,6 +222,13 @@ public class Mesh2dTests
 	[Fact]
 	public void BoundsAreOrdered() => Assert.Empty(_app.FindAmbiguities());
 
+	[Fact]
+	public void ReadersOfMeshesNeedNoOrder()
+	{
+		_app.AddSystem((Query<View<Mesh2d>> _) => { }).InStage(Stage.PostUpdate).Build();
+		Assert.Empty(_app.FindAmbiguities());
+	}
+
 	private static Mesh Triangle() => new() { Positions = [new(1, 2, 3), new(4, 5, 6), new(7, 8, 9)] };
 
 	[Fact]

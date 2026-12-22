@@ -22,29 +22,17 @@ internal sealed unsafe class UiTextures : IDisposable
 	private readonly GpuImages _images;
 	private readonly List<Page> _pages = new();
 	private readonly Dictionary<Handle<Image>, (WGPUBindGroup Group, uint Version, int Frame)> _groups = new();
-	private WGPUSampler _sampler;
+	private readonly WGPUSampler _sampler;
 	private int _frame;
 
 	public UiTextures(RenderDevice device, GpuImages images)
 	{
-		(_device, _images) = (device, images);
+		(_device, _images, _sampler) = (device, images, images.Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge));
 		Layout = device.CreateLayout(Label,
 		[
 			new() { binding = 0, visibility = WGPUShaderStage.Fragment, texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D } },
 			new() { binding = 1, visibility = WGPUShaderStage.Fragment, sampler = new() { type = WGPUSamplerBindingType.Filtering } },
 		]);
-		WGPUSamplerDescriptor sampler = new()
-		{
-			addressModeU = WGPUAddressMode.ClampToEdge,
-			addressModeV = WGPUAddressMode.ClampToEdge,
-			addressModeW = WGPUAddressMode.ClampToEdge,
-			magFilter = WGPUFilterMode.Linear,
-			minFilter = WGPUFilterMode.Linear,
-			mipmapFilter = WGPUMipmapFilterMode.Nearest,
-			lodMaxClamp = 32,
-			maxAnisotropy = 1,
-		};
-		_sampler = wgpuDeviceCreateSampler(device.Device, &sampler);
 	}
 
 	/// <summary>Null when the GPU refused it.</summary>
@@ -123,11 +111,9 @@ internal sealed unsafe class UiTextures : IDisposable
 		foreach (var page in _pages)
 			Release(page);
 		_pages.Clear();
-		if (_sampler.IsNotNull)
-			wgpuSamplerRelease(_sampler);
 		if (Layout.IsNotNull)
 			wgpuBindGroupLayoutRelease(Layout);
-		(_sampler, Layout) = (default, default);
+		Layout = default;
 	}
 
 	private Page Create(GlyphPage source)

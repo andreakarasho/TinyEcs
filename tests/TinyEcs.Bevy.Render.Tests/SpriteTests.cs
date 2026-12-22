@@ -150,6 +150,13 @@ public class SpriteTests
 	public void SystemsAreOrdered() => Assert.Empty(_app.FindAmbiguities());
 
 	[Fact]
+	public void ReadersOfSpritesNeedNoOrder()
+	{
+		_app.AddSystem((Query<View<Sprite, Anchor>> _) => { }).InStage(Stage.PostUpdate).Build();
+		Assert.Empty(_app.FindAmbiguities());
+	}
+
+	[Fact]
 	public void NoAllocationWhenWarm()
 	{
 		var layout = _app.GetResource<Assets<TextureAtlasLayout>>().Add(TextureAtlasLayout.FromGrid(new(8, 8), 2, 2));

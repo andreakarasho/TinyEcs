@@ -76,9 +76,9 @@ public struct TransformPlugin : IPlugin
 	{
 		app.RequireComponent<Transform, GlobalTransform>(() => new GlobalTransform());
 		app.AddSystem((
-			Query<Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
+			QueryWriting<GlobalTransform, Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
 			Query<View<Transform, GlobalTransform>> placed,
-			Local<Stack<(Children, Matrix4x4)>> pending) => Propagate(transforms, placed, pending.Value))
+			Local<Stack<(Children, Matrix4x4)>> pending) => Propagate(transforms.Query, placed, pending.Value))
 			.InStage(Stage.PostUpdate).InSet(TransformSystems.Propagate).Build();
 	}
 

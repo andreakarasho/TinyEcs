@@ -59,20 +59,23 @@ internal sealed unsafe class UiBackdrop : IDisposable
 		}
 		""";
 
+	// Frames until what the GPU refused is asked for again.
+	private const int Patience = 60;
+
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly PipelineKey _alongX, _alongY;
+	private readonly WGPUSampler _sampler;
 	private WGPUBindGroupLayout _layout;
-	private WGPUSampler _sampler;
 	private WGPUTexture _copy, _blurred;
 	private WGPUTextureView _copyView, _blurredView;
 	private WGPUBindGroup _fromCopy, _fromBlurred;
-	private int _width, _height;
+	private int _width, _height, _wait;
 
 	/// <param name="quads">Layout of the group with the quads.</param>
-	public UiBackdrop(RenderDevice device, PipelineCache pipelines, Assets<Shader> shaders, WGPUBindGroupLayout quads)
+	public UiBackdrop(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, WGPUBindGroupLayout quads)
 	{
-		(_device, _pipelines) = (device, pipelines);
+		(_device, _pipelines, _sampler) = (device, pipelines, images.Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge));
 		WGPUTextureBindingLayout texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D };
 		_layout = device.CreateLayout("ui backdrop",
 		[
@@ -80,17 +83,6 @@ internal sealed unsafe class UiBackdrop : IDisposable
 			new() { binding = 1, visibility = WGPUShaderStage.Fragment, texture = texture },
 			new() { binding = 2, visibility = WGPUShaderStage.Fragment, sampler = new() { type = WGPUSamplerBindingType.Filtering } },
 		]);
-		WGPUSamplerDescriptor sampler = new()
-		{
-			addressModeU = WGPUAddressMode.ClampToEdge,
-			addressModeV = WGPUAddressMode.ClampToEdge,
-			addressModeW = WGPUAddressMode.ClampToEdge,
-			magFilter = WGPUFilterMode.Linear,
-			minFilter = WGPUFilterMode.Linear,
-			mipmapFilter = WGPUMipmapFilterMode.Nearest,
-			maxAnisotropy = 1,
-		};
-		_sampler = wgpuDeviceCreateSampler(device.Device, &sampler);
 
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_backdrop", Source = ShaderSource });
 		// Replace: what is transparent has to stay so.
@@ -101,25 +93,40 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	/// <summary>Makes room for the largest region of the frame.</summary>
 	public void Fit(int width, int height)
 	{
-		if (width <= _width && height <= _height)
+		if (_layout.IsNull || (width <= _width && height <= _height) || --_wait > 0)
 			return;
+		(width, height) = (Math.Max(width, _width), Math.Max(height, _height));
 		Release();
-		(_width, _height) = (Math.Max(width, _width), Math.Max(height, _height));
-		_copy = _device.CreateTexture("ui backdrop", _width, _height, UiPainter.Format, WGPUTextureUsage.CopyDst | WGPUTextureUsage.TextureBinding);
-		_blurred = _device.CreateTexture("ui backdrop blur", _width, _height, UiPainter.Format, WGPUTextureUsage.RenderAttachment | WGPUTextureUsage.TextureBinding);
-		if (_copy.IsNull || _blurred.IsNull || _layout.IsNull)
-			return;
+		if (Make(width, height))
+			(_width, _height) = (width, height);
+		else
+		{
+			Release();
+			_wait = Patience;
+		}
+	}
+
+	// False when the GPU refused any of it, which was reported.
+	private bool Make(int width, int height)
+	{
+		_copy = _device.CreateTexture("ui backdrop", width, height, UiPainter.Format, WGPUTextureUsage.CopyDst | WGPUTextureUsage.TextureBinding);
+		if (_copy.IsNull)
+			return false;
+		_blurred = _device.CreateTexture("ui backdrop blur", width, height, UiPainter.Format, WGPUTextureUsage.RenderAttachment | WGPUTextureUsage.TextureBinding);
+		if (_blurred.IsNull)
+			return false;
 		_copyView = RenderDevice.CreateView(_copy, UiPainter.Format);
 		_blurredView = RenderDevice.CreateView(_blurred, UiPainter.Format);
 		_fromCopy = Group(_copyView);
 		_fromBlurred = Group(_blurredView);
+		return _fromCopy.IsNotNull && _fromBlurred.IsNotNull;
 	}
 
 	/// <summary>Copies the region and blurs it along x, between two passes. False when nothing is to be drawn.</summary>
 	/// <param name="region">Not empty and inside the output; quad <paramref name="index"/> has it as its gradient.</param>
 	public bool Begin(RenderFrame frame, in Output output, in UiScissor region, WGPUBindGroup quads, int index)
 	{
-		if (_fromCopy.IsNull || _fromBlurred.IsNull || !_pipelines.TryGet(_alongX, out var pipeline) || !_pipelines.TryGet(_alongY, out _))
+		if (_width == 0 || !_pipelines.TryGet(_alongX, out var pipeline) || !_pipelines.TryGet(_alongY, out _))
 			return false;
 
 		WGPUTexelCopyTextureInfo from = new() { texture = output.Texture, origin = new((uint)region.X, (uint)region.Y, 0), aspect = WGPUTextureAspect.All };
@@ -175,15 +182,14 @@ internal sealed unsafe class UiBackdrop : IDisposable
 		if (_blurred.IsNotNull)
 			wgpuTextureRelease(_blurred);
 		(_copy, _blurred, _copyView, _blurredView, _fromCopy, _fromBlurred) = (default, default, default, default, default, default);
+		(_width, _height) = (0, 0);
 	}
 
 	public void Dispose()
 	{
 		Release();
-		if (_sampler.IsNotNull)
-			wgpuSamplerRelease(_sampler);
 		if (_layout.IsNotNull)
 			wgpuBindGroupLayoutRelease(_layout);
-		(_sampler, _layout) = (default, default);
+		_layout = default;
 	}
 }

@@ -19,33 +19,9 @@ public struct GpuImage
 
 	/// <summary>Views to draw into, blending in linear and in sRGB space; null when it is no render target.</summary>
 	internal WGPUTextureView Srgb, Unorm;
+	/// <summary>What was drawn into it are sRGB values times alpha, as the UI writes them, not linear ones times alpha.</summary>
+	internal bool IsUi;
 	internal WGPUTextureFormat Format;
-}
-
-/// <summary>Images added, changed or removed in the game since the last frame that got to be drawn.</summary>
-internal sealed class ExtractedImages
-{
-	public readonly List<Handle<Image>> Changed = [], Removed = [];
-	/// <summary>One for each of <see cref="Changed"/>.</summary>
-	public readonly List<Image> Images = [];
-
-	public void Extract(Assets<Image> images)
-	{
-		Images.Clear();
-		images.DrainChanges(Changed, Removed);
-		foreach (var handle in Changed)
-		{
-			images.TryGet(handle, out var image);
-			Images.Add(image);
-		}
-	}
-
-	public void Clear()
-	{
-		Changed.Clear();
-		Removed.Clear();
-		Images.Clear();
-	}
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
@@ -70,13 +46,23 @@ public sealed unsafe class GpuImages : IDisposable
 	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
 	internal static string NameOf(Handle<Image> handle) => $"image {handle.Index} (generation {handle.Generation})";
 
-	internal void Prepare(ExtractedImages extracted)
+	/// <summary>Sets <see cref="GpuImage.IsUi"/>, after <see cref="Prepare"/>, as a new texture does not have it.</summary>
+	internal void SetIsUi(Handle<Image> handle, bool isUi)
+	{
+		if (!_images.TryGetValue(handle, out var image) || image.IsUi == isUi || image.Srgb.IsNull)
+			return;
+		image.IsUi = isUi;
+		image.Version = ++_version; // it is bound with another view
+		_images[handle] = image;
+	}
+
+	internal void Prepare(ExtractedAssets<Image> extracted)
 	{
 		NewTargets.Clear();
 		foreach (var handle in extracted.Removed)
 			Remove(handle);
 		for (var i = 0; i < extracted.Changed.Count; i++)
-			Upload(extracted.Changed[i], extracted.Images[i]);
+			Upload(extracted.Changed[i], extracted.Values[i]);
 	}
 
 	/// <summary>Releases every image and sampler.</summary>
@@ -171,7 +157,8 @@ public sealed unsafe class GpuImages : IDisposable
 		return null;
 	}
 
-	private WGPUSampler Sampler(ImageFilter filter, ImageAddressMode mode)
+	/// <summary>Of these there is one of each. It stays this object's.</summary>
+	internal WGPUSampler Sampler(ImageFilter filter, ImageAddressMode mode)
 	{
 		ref var sampler = ref _samplers[(filter == ImageFilter.Nearest ? 1 : 0) + (mode == ImageAddressMode.Repeat ? 2 : 0)];
 		if (sampler.IsNull)
