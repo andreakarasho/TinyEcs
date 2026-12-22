@@ -129,12 +129,12 @@ public struct CameraPlugin : IPlugin
 		Query<View<Visibility, InheritedVisibility>> placed,
 		Stack<(Children Children, bool Shown)> pending)
 	{
-		foreach (var (visibility, inherited, parent, children) in visibilities)
+		foreach (var (own, inherited, parent, children) in visibilities)
 		{
 			if (parent.IsValid() && placed.Contains(parent.Ref.Id))
 				continue; // reached from its root
 
-			var shown = inherited.Ref.Value = visibility.Ref != Visibility.Hidden;
+			var shown = inherited.Ref.Value = own.Ref != Visibility.Hidden;
 			if (children.IsValid())
 				pending.Push((children.Ref, shown));
 
@@ -142,11 +142,14 @@ public struct CameraPlugin : IPlugin
 			{
 				foreach (var child in node.Children)
 				{
-					if (!visibilities.TryGet(child, out var row))
+					// Not TryGet, as in TransformPlugin: its row and filter took most of the time. Columns are numbered as in Data.
+					var row = visibilities.Inner.Iter(child);
+					if (!row.Next())
 						continue;
-					var (childVisibility, childInherited, _, grandchildren) = row;
-					var childShown = childInherited.Ref.Value = childVisibility.Ref == Visibility.Visible
-						|| (childVisibility.Ref == Visibility.Inherited && node.Shown);
+					var visibility = row.GetColumn<Visibility>(0).Value.Ref;
+					var childShown = row.GetColumn<InheritedVisibility>(1).Value.Ref.Value = visibility == Visibility.Visible
+						|| (visibility == Visibility.Inherited && node.Shown);
+					var grandchildren = row.GetColumn<Children>(3).Value;
 					if (grandchildren.IsValid())
 						pending.Push((grandchildren.Ref, childShown));
 				}
