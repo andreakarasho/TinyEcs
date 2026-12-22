@@ -100,7 +100,7 @@ public sealed class UiTextEditPlugin : IPlugin
         // installed; a UI-less app keeps the fallback (or a test's seams).
         if (app.HasResource<UiTextMeasure>())
             edit.Bind(TextEditMeasurer.For(app.GetResource<UiTextMeasure>().Measurer));
-        // The geometry SYSTEM needs the Clay layout (RunIf below); the resource is
+        // The geometry SYSTEM needs the layout (RunIf below); the resource is
         // registered unconditionally so RouteMouse resolves in UI-less apps.
         if (!app.HasResource<SelfEditOverlay>()) app.AddResource(new SelfEditOverlay());
         if (!app.HasResource<TextCompletion>()) app.AddResource(new TextCompletion());
@@ -149,23 +149,23 @@ public sealed class UiTextEditPlugin : IPlugin
         app.AddSystem(overlayFn).InStage(Stage.PreUpdate).Chain().Build();
 
         // Caret + selection geometry for SELF-EDITABLE nodes (no caret/selection
-        // children). Reads the Clay layout, so only where a UI is installed.
-        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time>, Res<UiClayContext>,
+        // children). Reads the layout, so only where a UI is installed.
+        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time>, Res<UiLayoutContext>,
             ResMut<SelfEditOverlay>,
             Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>>,
             Query<Data<TextFont>>,
             Query<Data<TextColor>>> selfEditGeomFn = SelfEditOverlaySystem.Build;
-        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
+        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiLayoutContext>().Chain().Build();
 
         // A multiline self-editable field lives inside a scroll body; the field
         // can't scroll its own glyphs, so keep the caret line in the container's
         // viewport. After the geometry pass (it reads the caret band), before
         // layout consumes ScrollPosition.
-        Action<Res<SelfEditOverlay>, Res<ActiveTextEdit>, Res<UiClayContext>,
+        Action<Res<SelfEditOverlay>, Res<ActiveTextEdit>, Res<UiLayoutContext>,
             Local<SelfEditCaretScroll.FollowState>,
             Query<Data<TinyEcs.Parent>>,
             Query<Data<Node, ScrollPosition>>> caretScrollFn = SelfEditCaretScroll.Run;
-        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
+        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiLayoutContext>().Chain().Build();
 
         // Update: route mouse, keys, chars, write the buffer back.
         app.AddSystem(mouseFn).InStage(Stage.Update).Build();
@@ -217,7 +217,7 @@ public sealed class UiTextEditPlugin : IPlugin
             });
 
         // ...and a press on no element at all (bare canvas) blurs it the same way.
-        app.AddSystem((Res<UiPointer> pointer, Res<UiClayContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
+        app.AddSystem((Res<UiPointer> pointer, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
                 Query<Data<EditableText>> editableQ, Query<Data<TextFieldGeom>> geomQ, Query<Data<UiKeepFocusOnClickAway>> stickyQ) =>
             {
                 var down = pointer.Value.Down;
@@ -227,7 +227,7 @@ public sealed class UiTextEditPlugin : IPlugin
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
-            .RunIfResourceExists<UiClayContext>()
+            .RunIfResourceExists<UiLayoutContext>()
             .Build();
     }
 
@@ -293,7 +293,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     // The pressed element, or any ancestor of it, carries UiNoBlur. Walks Parent
     // upward because the owner tags the suggestion ROW, while the press lands on
-    // whatever child (the label, a hover tint) Clay hit-tested. Bounded so a
+    // whatever child (the label, a hover tint) the pointer hit. Bounded so a
     // malformed parent cycle can't hang the observer.
     private static bool PressKeepsFocus(ulong entity, Query<Data<UiNoBlur>> noBlur, Query<Data<TinyEcs.Parent>> parents)
     {
@@ -372,7 +372,7 @@ public sealed class UiTextEditPlugin : IPlugin
         else if (selfEdit.Value.Active && selfEdit.Value.Entity == a.Entity)
         {
             // Self-editable node: no frame + content-row indirection to walk —
-            // SelfEditOverlaySystem already resolved where Clay drew the
+            // SelfEditOverlaySystem already resolved where the renderer draws the
             // glyphs, padding and cross-axis centring included.
             var so = selfEdit.Value;
             glyphLogicalX = so.TextX;
@@ -1685,18 +1685,17 @@ public sealed class UiTextEditPlugin : IPlugin
 
     // A self-editable MULTILINE field (the code-field shape) clips its own box.
     //
-    // Clay sizes a TEXT command to the text's own measured extent and the
-    // renderer paints the whole run at that box, so a code field
+    // The renderer paints the whole run of a text command, past the node's box, so a code field
     // whose buffer is taller than its node — or whose lines are longer than it, which
     // TextWrap.None makes the normal case, and TextWrap.None is mandatory for the
     // caret maths — paints its overflow straight over whatever is drawn after it: the
     // rows past the pane land on the window underneath and a long line runs out the side
-    // of the window. Nothing else stops it. Clay only emits a scissor for a node that
+    // of the window. Nothing else stops it. The layout only emits a scissor for a node that
     // asks for one, and a field's ancestors are ordinary flow boxes; the editors
     // that look right are the ones that happen to sit in an Overflow.Scroll body.
     //
     // Only when the owner left Overflow at its default: a field that asked for Scroll
-    // keeps it (that is a container, and Clay clips those already).
+    // keeps it (that is a container, and the engine clips those already).
     public static void ClipEditorContent(
         Query<Data<Node, EditableText>,
             Filter<With<Text>, Without<MultilineText>, Without<TextFieldGeom>>> q)

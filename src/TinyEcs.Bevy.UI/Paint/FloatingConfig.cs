@@ -62,7 +62,7 @@ public enum FloatingAttachTo : byte
 }
 
 /// <summary>
-/// Whether a floating element is clipped (upstream Clay's clipTo).
+/// Whether a floating element is clipped.
 /// </summary>
 public enum FloatingClipTo : byte
 {

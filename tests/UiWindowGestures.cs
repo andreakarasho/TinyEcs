@@ -22,7 +22,7 @@ internal sealed class GestureRig
 		App = new App(ThreadingMode.Single);
 		Mouse = new MouseInput();
 		App.AddResource(Mouse);
-		App.AddResource(new UiClayContext());
+		App.AddResource(new UiLayoutContext());
 		App.AddPlugin(new UiWindowPlugin());
 		foreach (var p in plugins) App.AddPlugin(p);
 	}
@@ -133,7 +133,7 @@ public class UiWindowGestureTests
 	public void Drag_follows_a_mouse_fed_in_another_space()
 	{
 		var rig = new GestureRig();
-		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
 		var win = rig.Window(100, 50, 80, 80);
 
 		rig.Press(70, 45);
@@ -148,7 +148,7 @@ public class UiWindowGestureTests
 	public void A_window_spawned_under_the_cursor_is_centred_on_it_in_the_layout()
 	{
 		var rig = new GestureRig();
-		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
 		var win = rig.Window(500, 500, 80, 80);
 		rig.App.GetResource<ForcedWindowDrag>().Owner = win;
 
@@ -163,7 +163,7 @@ public class UiWindowGestureTests
 	public void Close_and_popup_dismissal_follow_a_mouse_fed_in_another_space()
 	{
 		var rig = new GestureRig();
-		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
 		var win = rig.Window(100, 50, 80, 80);
 		var popup = rig.Element(300, 300, 50, 50, paintOrder: 5);
 		rig.World.Set<UiPopup>(popup);
@@ -539,7 +539,7 @@ public class UiResizableTests
 	public void The_grip_follows_a_mouse_fed_in_another_space()
 	{
 		var rig = new GestureRig(new UiResizablePlugin());
-		rig.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
 		var win = rig.Window(100, 100, 200, 150);
 		rig.World.Set(win, new UiResizable());
 

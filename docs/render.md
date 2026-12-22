@@ -604,7 +604,7 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
   size. It is painted after the last camera that draws to the image, or before all cameras when none does,
   so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI
   shows is that of the last frame when its camera draws after the UI is painted.
-- For your own hit tests: the mouse times `UiClayContext.MouseToLayout` is a point of the layout.
+- For your own hit tests: the mouse times `UiLayoutContext.MouseToLayout` is a point of the layout.
 
 To set up `UiPlugin` yourself, add it first: one added later is skipped. Give it the measurer that knows
 the fonts. Without one it guesses the widths, so text does not fit and carets are off;

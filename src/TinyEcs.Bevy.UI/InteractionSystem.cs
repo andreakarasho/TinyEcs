@@ -7,7 +7,7 @@ internal static class InteractionSystem
 {
 	public static void PreLayout(
 		Res<UiPointer> pointer,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Query<Data<Interaction>> interactions)
 	{
 		ref readonly var p = ref pointer.Value;
@@ -25,7 +25,7 @@ internal static class InteractionSystem
 	public static void PostLayout(
 		Commands commands,
 		ResMut<UiPointer> pointer,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Res<Time> time,
 		Query<Data<Interaction>> interactives,
 		Query<Data<RelativeCursorPosition>> relCursor,
@@ -202,14 +202,14 @@ internal static class InteractionSystem
 	// the depth they would paint at.
 	public static void WriteComputedNodes(
 		Commands commands,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Query<Data<ComputedNode>> computed,
 		Query<Data<UiContainsByBounds>> bounds,
 		Query<Data<TinyEcs.Parent>> parents,
 		Local<ComputedScratch> scratch)
 	{
 		var cmds = ctx.Value.LastCommands;
-		var map = ctx.Value.ClayToEntity;
+		var map = ctx.Value.ElementToEntity;
 
 		// Only when the tree was actually re-solved: on a gated-out frame the
 		// commands (and therefore every box) are byte-identical to the ones
@@ -253,7 +253,7 @@ internal static class InteractionSystem
 				// A text run carries its own child id: credit it to the element,
 				// with the element's box (the run is only the glyph extent).
 				if (cmd.CommandType != RenderCommandType.Text
-				    || !ctx.Value.TextClayToEntity.TryGetValue(cmd.Id, out entityId)
+				    || !ctx.Value.TextElementToEntity.TryGetValue(cmd.Id, out entityId)
 				    || !ctx.Value.TryGetElementBoundingBox(entityId, out box))
 					continue;
 			}
@@ -290,7 +290,7 @@ internal static class InteractionSystem
 		for (var i = 0; i < cmds.Length; i++)
 		{
 			if (!map.TryGetValue(cmds[i].Id, out var cur)
-			    && !ctx.Value.TextClayToEntity.TryGetValue(cmds[i].Id, out cur))
+			    && !ctx.Value.TextElementToEntity.TryGetValue(cmds[i].Id, out cur))
 				continue;
 			for (var depth = 0; depth < 32 && parents.TryGet(cur, out var parentRow); depth++)
 			{
@@ -327,17 +327,17 @@ internal static class InteractionSystem
 					}
 				}
 			}
-			Write(commands, ctx, computed, entityId, box, UiClayId.Of(entityId).Id, paintOrder);
+			Write(commands, ctx, computed, entityId, box, UiElementId.Of(entityId).Id, paintOrder);
 		}
 	}
 
 	private static void Write(
 		Commands commands,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Query<Data<ComputedNode>> computed,
 		ulong entityId,
 		BoundingBox box,
-		uint clayId,
+		uint elementId,
 		int paintOrder)
 	{
 		var size = new Vector2(box.Width, box.Height);
@@ -346,12 +346,12 @@ internal static class InteractionSystem
 		{
 			var (_, cn) = computedData;
 			if (cn.Ref.Size != size || cn.Ref.Position != pos
-				|| cn.Ref.ClayId != clayId || cn.Ref.PaintOrder != paintOrder)
+				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder)
 			{
 				var resized = cn.Ref.Size != size;
 				cn.Ref.Size = size;
 				cn.Ref.Position = pos;
-				cn.Ref.ClayId = clayId;
+				cn.Ref.ElementId = elementId;
 				cn.Ref.PaintOrder = paintOrder;
 				computed.SetChanged<ComputedNode>(entityId);
 				// ComputedNode is layout OUTPUT, but BuildDecl reads the
@@ -368,7 +368,7 @@ internal static class InteractionSystem
 			{
 				Size = size,
 				Position = pos,
-				ClayId = clayId,
+				ElementId = elementId,
 				PaintOrder = paintOrder,
 			});
 			// Same feedback loop: an anchored child laid out before its
@@ -390,7 +390,7 @@ internal static class InteractionSystem
 	public static void HoverIntent(
 		Commands commands,
 		Res<UiPointer> pointer,
-		Res<UiClayContext> ctx,
+		Res<UiLayoutContext> ctx,
 		Res<Time> time,
 		Local<HoverIntentState> state,
 		Query<Data<UiHoverIntent>> intents)

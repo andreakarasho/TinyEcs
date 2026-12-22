@@ -2,7 +2,7 @@
 // UiTextField, inside its scroll viewport.
 //
 // A code editor is typically a tall Text node inside an Overflow.Scroll container
-// (a scroll body). Clay owns the glyph draw, so the field itself cannot scroll
+// (a scroll body). The renderer owns the glyph draw, so the field itself cannot scroll
 // its text — the ancestor container does. Typing past the bottom of the viewport
 // therefore moves the caret out of the visible band and the operator types
 // blind; the same on Up/PageUp/Ctrl+Home.
@@ -11,8 +11,8 @@
 // where the caret WANTS to be), and a UiTextField's band is where its glyph's box
 // is, so this only has to nudge the ScrollPosition of the scrolling ancestors, the
 // nearest first, until the band is inside. Writing ScrollPosition in place is enough — LayoutSystem diffs it against
-// LastSyncedScroll and pushes the change into Clay before the next layout, and
-// Clay clamps the far end to the content size (writing the clamped value back
+// LastSyncedScroll and pushes the change into the engine before the next layout, and
+// the engine clamps the far end to the content size (writing the clamped value back
 // into the component).
 //
 // It follows the caret only on the frames the caret MOVED. Adjusting every frame
@@ -55,7 +55,7 @@ public static class SelfEditCaretScroll
     public static void Run(
         Res<SelfEditOverlay> overlay,
         Res<ActiveTextEdit> edit,
-        Res<UiClayContext> ctx,
+        Res<UiLayoutContext> ctx,
         Local<FollowState> follow,
         Query<Data<TinyEcs.Parent>> parents,
         Query<Data<Node, ScrollPosition>> scrollers)
@@ -129,7 +129,7 @@ public static class SelfEditCaretScroll
             if (!node.Ref.ScrollsX && !node.Ref.ScrollsY) continue;
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
-            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeClayId(walk));
+            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeElementId(walk));
             var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
             // A bar in the layout covers the box's far edge.
             var strip = node.Ref.ScrollbarWidth * a.Scale;

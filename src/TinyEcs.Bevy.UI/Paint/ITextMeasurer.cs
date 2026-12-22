@@ -2,7 +2,7 @@ namespace TinyEcs.Bevy.UI.Paint;
 
 /// <summary>
 /// Interface for measuring text dimensions.
-/// Implement this interface to integrate your font rendering system with Clay.
+/// Implement this interface to integrate your font rendering system with the layout engine.
 /// </summary>
 public interface ITextMeasurer
 {

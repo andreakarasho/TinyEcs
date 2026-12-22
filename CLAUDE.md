@@ -655,7 +655,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 - Added `app.IsPluginAdded<T>()` — public check enabling conditional plugin installs (`BevyApp.cs`).
 - Added `UiMove` and `UiScroll` pointer events to `TinyEcs.Bevy.UI` (`Events.cs`, `InteractionSystem.cs`).
   - `UiMove` fires on cursor displacement over the hovered entity (carries `Delta`); skips the Over frame and stationary frames.
-  - `UiScroll` dispatches host-fed `UiClayContext.ScrollDelta` to the hovered entity (Bevy Y-up convention).
+  - `UiScroll` dispatches host-fed `UiLayoutContext.ScrollDelta` to the hovered entity (Bevy Y-up convention).
   - Both bubble via `propagate: true`. `UiPointer.LastPosition` latches per frame for move delta.
 - See `docs/ui.md` Pointer events table. Tests in `tests/UiBevy.cs`.
 

@@ -3,7 +3,7 @@ using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI;
 
-internal static class ClayMap
+internal static class LayoutMap
 {
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public static SizingAxis ToSizing(in Val val, in Val min, in Val max, float scale)

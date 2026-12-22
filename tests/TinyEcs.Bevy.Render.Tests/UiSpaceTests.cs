@@ -94,7 +94,7 @@ public class UiSpaceTests
 		_app.GetResource<UiZoom>().Value = zoom;
 		_mouse.Position = new(100, 50);
 		_app.Update();
-		var factor = _app.GetResource<UiClayContext>().MouseToLayout;
+		var factor = _app.GetResource<UiLayoutContext>().MouseToLayout;
 		Assert.Equal(new Vector2(expected), factor);
 		Assert.Equal(_mouse.Position * factor, Pointer.Position);
 	}
@@ -228,7 +228,7 @@ public class UiSpaceTests
 			var test = new UiSpaceTests { _mouse = (new(30, 40), MouseButtons.Left | MouseButtons.Right, -2, true) };
 			var seen = default((Vector2 Position, bool Down, bool RightDown, Vector2 Scroll, Vector2 Surface));
 			test.Start(new Window { LogicalSize = new(640, 360), Handle = Open }, seed);
-			test._app.AddSystem((Res<UiPointer> pointer, Res<UiClayContext> context, Res<UiSurface> surface) =>
+			test._app.AddSystem((Res<UiPointer> pointer, Res<UiLayoutContext> context, Res<UiSurface> surface) =>
 			{
 				seen = (pointer.Value.Position, pointer.Value.Down, pointer.Value.RightDown, context.Value.ScrollDelta, surface.Value.LogicalSize);
 			}).InStage(Stage.First).Build();

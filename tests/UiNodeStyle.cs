@@ -13,7 +13,7 @@ namespace TinyEcs.Tests;
 
 // The Node fields beyond sizing: margins, flex grow / shrink / basis, wrap, align-self, distributed
 // justification, stretch, reverse directions, block, grid, absolute insets, box sizing, floats, rtl.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiNodeStyleTests
 {
 	private sealed class Ui
@@ -204,7 +204,7 @@ public class UiNodeStyleTests
 		ui.Set(e, new BorderColor(UiColor.Red));
 		ui.Spawn(Px(100, 10), e);
 		ui.App.Update();
-		var cmds = ui.App.GetResource<UiClayContext>().LastCommands.ToArray();
+		var cmds = ui.App.GetResource<UiLayoutContext>().LastCommands.ToArray();
 		var border = cmds.Single(c => c.CommandType == RenderCommandType.Border).BoundingBox;
 		Assert.Equal((0, 50), (border.X, border.Width));
 		var s = cmds.Single(c => c.CommandType == RenderCommandType.ScissorStart).BoundingBox;
@@ -407,7 +407,7 @@ public class UiNodeStyleTests
 		var (a, b) = (new Gradient { Degrees = 90, Stops = [(0, UiColor.Red), (1, UiColor.Blue)] }, new Gradient { Degrees = 0, Stops = [(0, UiColor.White), (1, UiColor.Black)] });
 		ui.Set(e, new UiGradient([a, b]));
 		ui.App.Update();
-		var cmds = ui.App.GetResource<UiClayContext>().LastCommands.ToArray();
+		var cmds = ui.App.GetResource<UiLayoutContext>().LastCommands.ToArray();
 		Assert.Equal([RenderCommandType.Rectangle, RenderCommandType.Gradient, RenderCommandType.Gradient], cmds.Select(c => c.CommandType));
 		Assert.Same(a, cmds[2].Gradient.Gradient);
 		Assert.Equal((127.5f, 127.5f), (a.ColorAt(25, 10, 50, 30).R, a.ColorAt(25, 10, 50, 30).B));

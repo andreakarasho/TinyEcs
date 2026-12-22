@@ -13,7 +13,7 @@ namespace TinyEcs.Tests;
 // The gestures at a UiScale: Node values are UiScale times smaller than the layout, which the pick and the boxes are in.
 // The layout is laid out for real. The mouse is fed as UiRenderPlugin does, in px of the surface (the same as a Node's),
 // or by a host that draws the layout pixel by pixel, in the layout's.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiScaleGestureTests
 {
 	private sealed class Rig
@@ -33,7 +33,7 @@ public class UiScaleGestureTests
 		}
 
 		public World World => App.GetWorld();
-		public UiClayContext Layout => App.GetResource<UiClayContext>();
+		public UiLayoutContext Layout => App.GetResource<UiLayoutContext>();
 
 		public void Step(float x, float y, bool down = false, float wheel = 0)
 		{
@@ -108,7 +108,7 @@ public class UiScaleGestureTests
 		SetScaleIn(rig, stage, () => next);
 		// A host of its own system in First, which already sees the new scale.
 		if (hostFeedsAgain)
-			rig.App.AddSystem((ResMut<UiClayContext> c, Res<UiScale> s) => { c.Value.MouseToLayout = new Vector2(s.Value.Value); }).InStage(Stage.First).Build();
+			rig.App.AddSystem((ResMut<UiLayoutContext> c, Res<UiScale> s) => { c.Value.MouseToLayout = new Vector2(s.Value.Value); }).InStage(Stage.First).Build();
 		var win = rig.Window(100, 50, 80, 80);
 		rig.Step(140, 90);
 		rig.Step(140, 90, down: true);

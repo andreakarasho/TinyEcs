@@ -33,7 +33,7 @@ public sealed class PopoverPlugin : IPlugin
 	{
 		app.AddSystem((Res<UiSurface> surface, UiNodeScale scale,
 				Query<Data<Popover, Node>> popovers,
-				Res<UiClayContext> layout,
+				Res<UiLayoutContext> layout,
 				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale.Boxes, popovers, layout.Value, parents, nodes))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 	}
@@ -42,7 +42,7 @@ public sealed class PopoverPlugin : IPlugin
 		Res<UiSurface> surface,
 		float scale,
 		Query<Data<Popover, Node>> popovers,
-		UiClayContext layout,
+		UiLayoutContext layout,
 		Query<Data<TinyEcs.Parent>> parents,
 		Query<Data<Node>> nodes)
 	{
