@@ -63,10 +63,14 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 
 	/// <inheritdoc/>
 	public void WrapRows(string text, ushort fontId, ushort fontSize, int wrapWidth, object? style, List<TextRow> rows)
+		=> WrapRows(text, fontId, fontSize, 0, wrapWidth, style, rows);
+
+	/// <inheritdoc/>
+	public void WrapRows(string text, ushort fontId, ushort fontSize, float letterSpacing, float wrapWidth, object? style, List<TextRow> rows)
 	{
 		if (Find(fontId) is not { } font)
 			return;
-		LineBreaker.Break(font, text, fontSize, 0, wrapWidth, TextWrapMode.Words, _lines);
+		LineBreaker.Break(font, text, fontSize, letterSpacing, wrapWidth, TextWrapMode.Words, _lines);
 		for (var i = 0; i < _lines.Count; i++)
 		{
 			var line = _lines[i];

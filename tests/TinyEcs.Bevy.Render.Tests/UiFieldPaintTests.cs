@@ -1,0 +1,194 @@
+using System.Numerics;
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Paint;
+using TinyEcs.Bevy.UI.Render;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>Carets, selections and clicks of text fields, against the letters in the picture.</summary>
+public sealed class UiFieldPaintTests : UiScene
+{
+	private const int Size = 200;
+
+	private readonly record struct Letter(int Index, int Left, int Top, int Right, int Bottom)
+	{
+		public int Middle => (Left + Right) / 2;
+	}
+
+	private ulong _field;
+	private float _time;
+
+	private ActiveTextEdit Edit => _h.App.GetResource<ActiveTextEdit>();
+
+	/// <param name="kind">One entity: "node", "code" (its lines break at \n) or "wrapped" (at the width too).
+	/// UiTextField: "field", "password" or "lines".</param>
+	private void Spawn(string kind, string text, ushort fontSize, float width, TextSpacing? spacing, float x = 10, float y = 10)
+	{
+		_h.App.AddPlugin(new UiTextEditPlugin());
+		if (kind is "node" or "code" or "wrapped")
+		{
+			var node = Node(x, y, width, 150).Set(new Text(text)).Set(new TextFont { Size = fontSize }).Set(new TextColor(White))
+				.Set(new TextWrap(kind == "wrapped" ? TextWrapKind.Words : TextWrapKind.None))
+				.Set(new TextInput()).Set(new EditableText { Multiline = kind != "node" }).Set(new Interaction());
+			node.Get<UiNode>().Padding = UiRect.All(3);
+			_field = node.ID;
+		}
+		else
+		{
+			var frame = Node(x, y, width, 150);
+			_h.App.AddSystem((Commands c, Res<ActiveTextEdit> edit) => _field = UiTextField.Spawn(c, edit.Value.Measurer, c.Entity(frame.ID), new UiTextFieldOptions
+			{
+				ContentOffset = new(3, 3), Font = new TextFont { Size = fontSize }, Color = White, Initial = text,
+				Masked = kind == "password", MaskChar = 'H', Multiline = kind == "lines", WrapWidth = (int)width,
+			})).InStage(Stage.Startup).Build();
+			Frames();
+		}
+		if (spacing is { } s)
+			_h.App.GetWorld().Set(_field, s);
+		Frames(3);
+	}
+
+	private Vector4[] Picture() => [.. Enumerable.Range(0, Size * Size).Select(i => At(i % Size, i / Size))];
+
+	// The letters are all H: a line is a run of rows with ink, a letter a run of columns in the row of its crossbar.
+	private static List<Letter> Letters(Vector4[] picture, string text)
+	{
+		bool Ink(int x, int y) => picture[y * Size + x].X > 100;
+		var letters = new List<Letter>();
+		for (var top = 0; top < Size; top++)
+		{
+			var bottom = top;
+			while (bottom < Size && Enumerable.Range(0, Size).Any(x => Ink(x, bottom)))
+				bottom++;
+			if (bottom == top)
+				continue;
+			var bar = Enumerable.Range(top, bottom - top).MaxBy(y => Enumerable.Range(0, Size).Count(x => Ink(x, y)));
+			for (var x = 0; x < Size; x++)
+			{
+				var left = x;
+				while (Ink(x, bar))
+					x++;
+				if (x > left)
+					letters.Add(new(text.IndexOf('H', letters.Count > 0 ? letters[^1].Index + 1 : 0), left, top, x, bottom));
+			}
+			top = bottom;
+		}
+		Assert.Equal(text.Count(c => c == 'H'), letters.Count);
+		return letters;
+	}
+
+	private Vector4[] With(int from, int to)
+	{
+		_h.App.GetResource<InputFocus>().Entity = _field;
+		Frames(1);
+		(Edit.State.SelectStart, Edit.State.SelectEnd, Edit.State.Cursor) = (from, to, to);
+		Frames(3);
+		return Picture();
+	}
+
+	private void Mouse(int x, int y, bool down)
+	{
+		var mouse = _h.App.GetResource<MouseInput>();
+		mouse.SetSnapshot(new(x + 0.5f, y + 0.5f), down ? MouseButtons.Left : MouseButtons.None);
+		mouse.Update(_time += 16);
+		Frames(1);
+	}
+
+	private int Click(int x, int y)
+	{
+		_h.App.GetResource<Time>().Total += 1000; // no double click
+		foreach (var down in new[] { false, true, true, true, false })
+			Mouse(x, y, down);
+		return Edit.State.Cursor;
+	}
+
+	// For every letter: a caret on both sides of it, the selection of it alone, clicks on both halves, a drag to the last one.
+	private void CaretSelectionAndClicksAreOnTheLetters(string text)
+	{
+		Edit.CaretBlinkHold = true;
+		var plain = Picture();
+		var letters = Letters(plain, text);
+		foreach (var letter in letters)
+		{
+			var line = letters.Where(l => l.Top == letter.Top).ToList();
+			var next = line.FirstOrDefault(l => l.Index == letter.Index + 1);
+			var previous = line.FirstOrDefault(l => l.Index == letter.Index - 1);
+
+			IsCaret(letter.Index, previous == default ? letter.Left - 6 : previous.Right, letter.Left);
+			if (letter == line[^1] && (letter.Index + 1 == text.Length || text[letter.Index + 1] == '\n'))
+				IsCaret(letter.Index + 1, letter.Right, letter.Right + 6);
+
+			var selected = With(letter.Index, letter.Index + 1);
+			foreach (var other in letters)
+				foreach (var y in new[] { other.Top + 1, other.Bottom - 2 })
+					Assert.True((selected[y * Size + other.Middle] != plain[y * Size + other.Middle]) == (other == letter),
+						$"{letter.Index} selected, at {other} {y}: {selected[y * Size + other.Middle]}");
+
+			var quarter = (letter.Right - letter.Left) / 4;
+			foreach (var y in new[] { letter.Top + 1, letter.Bottom - 2 })
+			{
+				Assert.True(letter.Index == Click(letter.Left + quarter, y), $"left of {letter} at {y}: {Edit.State.Cursor}");
+				if (next != default || letter.Index + 1 == text.Length || text[letter.Index + 1] == '\n')
+					Assert.True(letter.Index + 1 == Click(letter.Right - 1 - quarter, y), $"right of {letter} at {y}: {Edit.State.Cursor}");
+			}
+		}
+
+		var (first, last) = (letters[0], letters[^1]);
+		_h.App.GetResource<Time>().Total += 1000;
+		foreach (var at in new[] { first, first, first, last, last })
+			Mouse(at.Left + 1, (at.Top + at.Bottom) / 2, true);
+		Mouse(last.Left + 1, (last.Top + last.Bottom) / 2, false);
+		Assert.Equal((first.Index, last.Index), (Edit.State.SelectStart, Edit.State.SelectEnd));
+
+		void IsCaret(int index, int from, int to)
+		{
+			var letter = letters.FirstOrDefault(l => l.Index == index, letters.LastOrDefault(l => l.Index == index - 1));
+			var with = With(index, index);
+			var changed = Enumerable.Range(0, Size * Size).Where(i => with[i] != plain[i]).Select(i => (X: i % Size, Y: i / Size)).ToList();
+			Assert.True(changed.Count > 0, $"no caret at {index}");
+			var (left, right, top, bottom) = (changed.Min(p => p.X), changed.Max(p => p.X) + 1, changed.Min(p => p.Y), changed.Max(p => p.Y) + 1);
+			Assert.True(left >= from - 2 && right <= to + 2 && Math.Abs(top - letter.Top) <= 2 && bottom >= letter.Bottom && bottom <= letter.Bottom + 8,
+				$"caret {index}: x {left}..{right}, y {top}..{bottom}; between {from} and {to} of {letter}");
+		}
+	}
+
+	[GpuTheory]
+	[InlineData("node")]
+	[InlineData("code")]
+	[InlineData("wrapped")]
+	[InlineData("field")]
+	[InlineData("password")]
+	[InlineData("lines")]
+	public void WarmFrameOfAFocusedFieldAllocatesNothing(string kind)
+	{
+		Start(size: Size);
+		Spawn(kind, kind is "code" or "wrapped" or "lines" ? "HH\nHHHH HHH\nH" : "HHHH", 22, 110, new TextSpacing { Letters = 3, LineHeight = 30 });
+		With(1, 3);
+		for (var i = 0; i < 60; i++)
+			_h.App.Update();
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			_h.App.Update();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+	}
+
+	public static IEnumerable<object[]> Spaced()
+	{
+		foreach (var kind in new[] { "node", "code", "wrapped", "field", "password", "lines" })
+			foreach (var (letters, line) in new[] { (0f, 0f), (8f, 0f), (0f, 40f), (3.4f, 28.7f) })
+				yield return [kind, letters, line];
+	}
+
+	[GpuTheory]
+	[MemberData(nameof(Spaced))]
+	public void SpacedText(string kind, float letters, float line)
+	{
+		Start(size: Size);
+		var text = kind is "node" or "field" or "password" ? "HHHH" : "HH\nHHHH HHH\nH";
+		Spawn(kind, text, 22, kind is "wrapped" or "lines" ? 110 : 180, new TextSpacing { Letters = letters, LineHeight = line });
+		CaretSelectionAndClicksAreOnTheLetters(text);
+	}
+}

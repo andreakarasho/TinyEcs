@@ -53,9 +53,7 @@ public sealed class SelfEditOverlay
     // origin RouteMouse maps a click x/y against, so the caret lands on the glyph
     // the player pointed at.
     public float TextX, TextY;
-    // Width of the field's TEXT command — the width the renderer wraps at.
-    // Fed back into ActiveTextEdit.WrapWidth so the caret's row table is the
-    // rendered one.
+    // Width of the field's TEXT command.
     public float TextW;
     // The field's content box (its box minus padding): the caret and the
     // selection are clamped to it — the field cannot scroll its own text (Clay
@@ -188,8 +186,11 @@ public static class SelfEditOverlaySystem
         if (!ctx.Value.TryGetElementBoundingBox(entity, out var box)) return;
 
         var (_, node) = fieldRow;
-        var left = box.X + Px(node.Ref.Padding.Left);
-        var right = box.X + box.Width - Px(node.Ref.Padding.Right);
+        var border = node.Ref.BorderInsets();
+        var left = box.X + border.Left + Px(node.Ref.Padding.Left);
+        var right = box.X + box.Width - border.Right - Px(node.Ref.Padding.Right);
+        var top = box.Y + border.Top + Px(node.Ref.Padding.Top);
+        var bottom = box.Y + box.Height - border.Bottom - Px(node.Ref.Padding.Bottom);
         if (right <= left) return;
 
         var a = edit.Value;
@@ -199,14 +200,13 @@ public static class SelfEditOverlaySystem
         // by fieldsQ, and its caret is drawn in-content by the host.
         var multiline = bound && a.Multiline && !a.CustomMultiline;
         ushort fontId = a.DefaultFontId, fontSize = 12;
-        if (bound) { fontId = a.FontId; fontSize = a.FontSize; }
-        else if (fontsQ.TryGet(entity, out var fontRow)) { var (_, f) = fontRow; fontId = f.Ref.FontId; fontSize = f.Ref.Size; }
+        if (!bound && fontsQ.TryGet(entity, out var fontRow)) { var (_, f) = fontRow; fontId = f.Ref.FontId; fontSize = f.Ref.Size; }
 
         var nodeId = SelfEditGeometry.NodeClayId(entity);
         var textId = SelfEditGeometry.TextClayId(nodeId);
-        var (inkTop, inkHeight, cell) = a.Measurer.CaretMetrics(fontId, fontSize);
+        var (inkTop, inkHeight, cell) = bound ? a.CaretMetrics() : a.Measurer.CaretMetrics(fontId, fontSize);
 
-        float textX = MathF.Truncate(left), textY = MathF.Truncate(box.Y + Px(node.Ref.Padding.Top));
+        float textX = MathF.Truncate(left), textY = MathF.Truncate(top);
         float textW = right - left;
         bool textFound = false, rectFound = false;
         foreach (ref readonly var cmd in ctx.Value.LastCommands)
@@ -237,8 +237,8 @@ public static class SelfEditOverlaySystem
         o.TextW = textW;
         o.ContentLeft = left;
         o.ContentRight = right;
-        o.ContentTop = box.Y + Px(node.Ref.Padding.Top);
-        o.ContentBottom = box.Y + box.Height - Px(node.Ref.Padding.Bottom);
+        o.ContentTop = top;
+        o.ContentBottom = bottom;
         o.SelPaintId = rectFound ? nodeId : textId;
         o.CaretPaintId = textFound ? textId : nodeId;
         if (!bound) return;
@@ -302,7 +302,7 @@ public static class SelfEditOverlaySystem
         // One band per VISUAL row, on the same ink band as that row's caret: the
         // rows come from the renderer's own table, so a band cannot sit between
         // the glyphs it highlights.
-        var rows = a.Rows;
+        var rows = a.TextRows;
         var display = a.Display();
         var firstRow = a.RowAt(s0).Row;
         var lastRow = a.RowAt(s1).Row;
@@ -314,8 +314,8 @@ public static class SelfEditOverlaySystem
             if (rowEnd > rowStart && display[rowEnd - 1] == '\n') rowEnd--;
             var from = Math.Clamp(s0, rowStart, rowEnd);
             var to = Math.Clamp(s1, rowStart, rowEnd);
-            var x0 = from > rowStart ? a.MeasureWidth(a.Slice(display, rowStart, from - rowStart), a.FontId) : 0f;
-            var x1 = to > rowStart ? a.MeasureWidth(a.Slice(display, rowStart, to - rowStart), a.FontId) : 0f;
+            var x0 = a.XOf(rowStart, from);
+            var x1 = a.XOf(rowStart, to);
             // The row's own break is inside the selection: show it as a stub past
             // the last glyph, so a fully-selected (or empty) row still reads as
             // selected rather than as a gap.

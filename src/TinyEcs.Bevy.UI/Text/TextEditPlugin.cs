@@ -141,6 +141,8 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // PreUpdate: sync focus, follow the caret, then position overlays.
         app.AddSystem(syncFn).InStage(Stage.PreUpdate).Build();
+        Action<ResMut<ActiveTextEdit>, Query<Data<TextSpacing>, Without<MultilineText>>> spacingFn = SyncSpacing;
+        app.AddSystem(spacingFn).InStage(Stage.PreUpdate).Chain().Build();
         Action<Res<ActiveTextEdit>, Query<Data<TextFieldGeom>>, Query<Data<Node>>,
             Query<Data<ComputedNode>>> followFn = FollowCaret;
         app.AddSystem(followFn).InStage(Stage.PreUpdate).Chain().Build();
@@ -477,33 +479,37 @@ public sealed class UiTextEditPlugin : IPlugin
         {
             var (_, flag, wrap) = flagRow;
             selfMulti = flag.Ref.Multiline;
-            noWrap = wrap.IsValid() && wrap.Ref.Kind == TextWrapKind.None;
+            noWrap = wrap.IsValid() && wrap.Ref.Kind != TextWrapKind.Words;
         }
         bool wantMulti = isMulti || selfMulti;
-        // A self-editable field wraps at the width Clay gave its TEXT command —
-        // the same width the renderer wraps at, so the row table the caret
-        // uses IS the rendered one. Re-read every frame (the field can be resized
-        // by its owner) and fall back to "no wrap" until the geometry pass has
-        // seen the field, which is what a code field asks for anyway.
-        int selfWrap = int.MaxValue;
+        // A self-editable field wraps at the width of its content box, as the layout
+        // wraps it, so the row table the caret uses IS the rendered one. Re-read every
+        // frame (the field can be resized by its owner) and fall back to "no wrap"
+        // until the geometry pass has seen the field, which is what a code field asks
+        // for anyway. Not at the width of its TEXT command: that is the widest row of
+        // the text of a frame ago, and a word typed since would not fit in it.
+        a.Wrap = null;
+        a.WrapStyle = null;
         if (selfMulti)
         {
             var so = selfEdit.Value;
-            // Unwrapped text is as wide as its box: cut to a whole pixel, the last char would get a row of its own.
-            if (!noWrap && so.Active && so.Entity == e && so.TextW > 0) selfWrap = (int)so.TextW;
-            if (a.Entity == e && !isMulti) a.WrapWidth = selfWrap;
+            var width = so.ContentRight - so.ContentLeft;
+            a.Wrap = !noWrap && so.Active && so.Entity == e && width > 0 ? width : int.MaxValue;
+            a.WrapWidth = (int)a.Wrap;
         }
 
         string current;
-        int wrapWidth = a.WrapWidth;
-        object? wrapStyle = null;
         if (isMulti)
         {
             var (_, m) = multiQ.Get(e);
-            current = m.Ref.Value ?? string.Empty; wrapWidth = m.Ref.WrapWidth;
-            wrapStyle = m.Ref.Style;
+            current = m.Ref.Value ?? string.Empty; a.WrapWidth = m.Ref.WrapWidth;
+            a.WrapStyle = m.Ref.Style;
         }
-        else if (isMasked) { var (_, mt) = maskedQ.Get(e); current = mt.Ref.Value ?? string.Empty; }
+        else if (isMasked)
+        {
+            var (_, mt) = maskedQ.Get(e);
+            current = mt.Ref.Value ?? string.Empty; a.MaskChar = mt.Ref.MaskChar;
+        }
         else { var (_, t) = textQ.Get(e); current = t.Ref.Value ?? string.Empty; }
 
         bool newField = a.Entity != e;
@@ -521,8 +527,6 @@ public sealed class UiTextEditPlugin : IPlugin
             a.Masked = isMasked;
             a.Multiline = wantMulti;
             a.CustomMultiline = isMulti;
-            a.WrapWidth = isMulti ? wrapWidth : selfWrap;
-            a.WrapStyle = wrapStyle;
             ushort fid = a.DefaultFontId, fsize = 12;
             if (fontQ.TryGet(e, out var fontRow)) { var (_, f) = fontRow; fid = f.Ref.FontId; fsize = f.Ref.Size; }
             a.FontId = fid;
@@ -554,6 +558,19 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, f) = liveFontRow;
             a.FontId = f.Ref.FontId;
             a.FontSize = f.Ref.Size;
+        }
+    }
+
+    // The bound field's letters and lines are measured as the layout sets them. A MultilineText is drawn by its host,
+    // in the font's own spacing.
+    private static void SyncSpacing(ResMut<ActiveTextEdit> edit, Query<Data<TextSpacing>, Without<MultilineText>> spacings)
+    {
+        var a = edit.Value;
+        (a.LetterSpacing, a.LineSpacing) = (0, 0);
+        if (spacings.TryGet(a.Entity, out var row))
+        {
+            var (_, spacing) = row;
+            (a.LetterSpacing, a.LineSpacing) = (spacing.Ref.Letters, spacing.Ref.LineHeight);
         }
     }
 
@@ -1093,7 +1110,7 @@ public sealed class UiTextEditPlugin : IPlugin
     {
         int c = Math.Min(a.State.Cursor, a.Buffer.Length);
         int ls = LineStart(a, c);
-        foreach (var r in a.Rows)
+        foreach (var r in a.TextRows)
             if (r.Start > ls && r.Start <= c && r.Start < a.Buffer.Length && a.Buffer[r.Start - 1] != '\n')
                 return false;
         int first = ls + Math.Min(IndentAt(a, ls), LineEnd(a, ls) - ls);
@@ -1173,25 +1190,9 @@ public sealed class UiTextEditPlugin : IPlugin
     // ON instead of the line above. In a code editor that is the most common
     // Up there is. The row table makes the correct move small, and it is the
     // same table LayoutRow feeds stb for clicks, so the two cannot disagree.
-    //
-    // The wrapped MultilineText fields keep stb's walk: they are read-mostly and
-    // their row table is the host wrap's.
     public static void MoveRows(ActiveTextEdit a, int delta, bool shift)
     {
-        if (a.CustomMultiline)
-        {
-            var key = delta switch
-            {
-                -1 => TextEditKey.Up,
-                1 => TextEditKey.Down,
-                < -1 => TextEditKey.PageUp,
-                _ => TextEditKey.PageDown,
-            };
-            TextEdit.Key(a, a.State, key, shift);
-            return;
-        }
-
-        var rows = a.Rows;
+        var rows = a.TextRows;
         if (rows.Count == 0) return;
         var (row, _) = a.RowAt(a.State.Cursor);
         // Latch the goal x on the first of a run of vertical moves so walking

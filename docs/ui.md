@@ -747,9 +747,13 @@ a flag, a letter with a combining accent) is several characters.
 
 **Metrics.** `ITextEditMeasurer : ITextMeasurer` adds `MeasureWidth`,
 `LineHeight`, `CaretMetrics` (the ink band: Top / Height / Cell) and
-`WrapRows(text, font, size, wrapWidth, style, rows)`. If the
+`WrapRows(text, font, size, wrapWidth, style, rows)`. Implement its overload with
+`letterSpacing` too if wrapped fields have a `TextSpacing`. If the
 `UiPlugin.TextMeasurer` implements it, carets match the glyphs exactly;
-otherwise `TextEditMeasurer.For` derives them from `MeasureText`.
+otherwise `TextEditMeasurer.For` derives them from `MeasureText`. A `TextSpacing` on the
+entity with the `Text` counts for the caret, the selection and clicks as it does for the
+letters: a caret between two letters is in the middle of the space between them. A
+`MultilineText` is drawn without it.
 
 **Clipboard.** `UiClipboard` resource; the host sets `Backend`
 (`IClipboardBackend { Get, Set }`) to reach the OS clipboard. Without one (or

@@ -750,6 +750,44 @@ public class UiTextFieldTests
 	}
 
 	// A wrapped field of UiTextField, focused, its caret at the end of the text.
+	// UiFieldPaintTests compares with the letters; this one needs no GPU.
+	[Fact]
+	public void Letter_spacing_and_line_height_move_carets_and_clicks()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "abcd\nabcd", code: true);
+		app.GetWorld().Entity(field).Get<UiNode>().Height = Val.Px(100);
+		Click(app, 110, 110);
+		var edit = app.GetResource<ActiveTextEdit>();
+		var (plain, ink) = (edit.WidthUpTo(4), edit.CaretMetrics().Top);
+		app.GetWorld().Entity(field).Set(new TextSpacing { Letters = 10, LineHeight = 40 });
+		app.Update();
+		app.Update();
+		var (x, y) = edit.CaretXY(7);
+		Assert.Equal(40, y);
+		Assert.InRange(x, plain / 2 + 14, plain / 2 + 26);
+		Assert.True(edit.CaretMetrics().Top > ink + 5);
+
+		app.GetResource<Time>().Total += 1000;
+		var origin = app.GetResource<SelfEditOverlay>();
+		Click(app, origin.TextX + x, origin.TextY + 45);
+		Assert.Equal(7, edit.State.Cursor);
+		app.GetResource<Time>().Total += 1000;
+		Click(app, origin.TextX + x, origin.TextY + 35);
+		Assert.Equal(2, edit.State.Cursor);
+	}
+
+	[Fact]
+	public void Up_from_the_end_of_a_wrapped_field_keeps_the_column()
+	{
+		var app = MakeApp();
+		SpawnWrapped(app, "abcdef\nabcdef", 180);
+		var edit = app.GetResource<ActiveTextEdit>();
+		SetCaret(edit, 13);
+		PressKey(app, KeyCode.Up);
+		Assert.Equal(6, edit.State.Cursor);
+	}
+
 	private static (ulong Frame, ulong Glyph) SpawnWrapped(App app, string text, int wrap, float height = 60, Overflow overflow = Overflow.Scroll, ushort size = 16)
 	{
 		(ulong Frame, ulong Glyph) ids = default;

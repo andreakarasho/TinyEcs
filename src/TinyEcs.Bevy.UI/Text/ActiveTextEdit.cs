@@ -33,6 +33,10 @@ public sealed class ActiveTextEdit : ITextEditHandler
     // plain Text component, Clay draws it, and lines break at hard '\n' only.
     public bool CustomMultiline;
     public int WrapWidth = 200;     // wrap column for CustomMultiline fields
+    // The wrap column of a self-editable field, whose box need not be whole pixels wide.
+    internal float? Wrap;
+    // The TextSpacing of the bound field; 0 = the font's own.
+    internal float LetterSpacing, LineSpacing;
     // MultilineText.Style of the bound field: the wrap must measure with the same
     // host style the renderer draws with (a rich-text mode changes per-row
     // heights) or the caret Y drifts vs render.
@@ -150,30 +154,49 @@ public sealed class ActiveTextEdit : ITextEditHandler
     // A seam (like MeasureWidth) so tests can pin the metrics.
     public Func<string, ushort, int, List<(int Start, int Count, int Width, int Height)>> MeasureRows;
 
+    private readonly List<TextRow> _textRows = new();
     private readonly List<(int Start, int Count, int Width, int Height)> _rows = new();
-    private int _rowsVersion = -1, _rowsWidth = -1;
-    private ushort _rowsFont;
+    private (int Version, float Wrap, ushort Font, ushort Size, float Letters, float Lines, int Measurer) _rowsOf;
 
     /// Row table for the current buffer, normalized so EVERY caret position has a
     /// row: the wrap emits nothing for an empty buffer and no final row after a
-    /// trailing '\n', but the caret sits in both places. Cached per (buffer,
-    /// width, font) — stb calls LayoutRow several times per keystroke and the
-    /// overlay reads it every frame, while the wrap only changes on an edit.
+    /// trailing '\n', but the caret sits in both places. In whole pixels: the
+    /// editor itself goes by TextRows.
     public List<(int Start, int Count, int Width, int Height)> Rows
     {
         get
         {
-            if (_rowsVersion == _version && _rowsWidth == WrapWidth && _rowsFont == FontId)
-                return _rows;
-            _rowsVersion = _version; _rowsWidth = WrapWidth; _rowsFont = FontId;
+            _rows.Clear();
+            foreach (var r in TextRows) _rows.Add((r.Start, r.Count, (int)r.Width, (int)r.Height));
+            return _rows;
+        }
+    }
+
+    /// Rows, to the fraction of a pixel. Cached — stb calls LayoutRow several times per
+    /// keystroke and the overlay reads it every frame, while the wrap only changes on an
+    /// edit. Not with a WrapStyle: its host may change it in place.
+    internal List<TextRow> TextRows
+    {
+        get
+        {
+            var wrap = Wrap ?? WrapWidth;
+            var now = (_version, wrap, FontId, FontSize, LetterSpacing, LineSpacing, Measurer.Version);
+            if (_rowsOf == now && _textRows.Count > 0 && WrapStyle == null)
+                return _textRows;
+            _rowsOf = now;
 
             var s = Display();
-            var fallbackH = (int)MathF.Max(1, LineHeight);
-            _rows.Clear();
-            foreach (var r in MeasureRows(s, FontId, WrapWidth))
-                _rows.Add((r.Start, r.Count, r.Width, r.Height > 0 ? r.Height : fallbackH));
+            var lineHeight = LineHeight;
+            _textRows.Clear();
+            if (CustomMultiline || ReferenceEquals(MeasureRows, _wrapRows))
+                Measurer.WrapRows(s, FontId, FontSize, LetterSpacing, wrap, WrapStyle, _textRows);
+            else
+                foreach (var r in MeasureRows(s, FontId, WrapWidth))
+                    _textRows.Add(new TextRow(r.Start, r.Count, r.Width, r.Height));
+            foreach (ref var r in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_textRows))
+                if (LineSpacing > 0 || !(r.Height > 0)) r.Height = lineHeight;
 
-            var covered = _rows.Count == 0 ? 0 : _rows[^1].Start + _rows[^1].Count;
+            var covered = _textRows.Count == 0 ? 0 : _textRows[^1].Start + _textRows[^1].Count;
             // A wrap may emit no rows for TRAILING EMPTY LINES (or nothing at all
             // headless), so the tail is laid out here, one row per hard line. One blob
             // row for the whole remainder put every trailing empty line on the same
@@ -183,13 +206,12 @@ public sealed class ActiveTextEdit : ITextEditHandler
             {
                 var nl = s.IndexOf('\n', covered);
                 var end = nl < 0 ? s.Length : nl + 1;
-                var text = s.Substring(covered, (nl < 0 ? end : nl) - covered);
-                _rows.Add((covered, end - covered, text.Length == 0 ? 0 : (int)MeasureWidth(text, FontId), fallbackH));
+                _textRows.Add(new TextRow(covered, end - covered, XOf(covered, nl < 0 ? end : nl), lineHeight));
                 covered = end;
             }
-            if (_rows.Count == 0 || (s.Length > 0 && s[^1] == '\n'))
-                _rows.Add((s.Length, 0, 0, fallbackH));
-            return _rows;
+            if (_textRows.Count == 0 || (s.Length > 0 && s[^1] == '\n'))
+                _textRows.Add(new TextRow(s.Length, 0, 0, lineHeight));
+            return _textRows;
         }
     }
 
@@ -198,7 +220,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     /// character that opened it), which is what walking Start + Count gives.
     public (int Row, int Column) RowAt(int cursor)
     {
-        var rows = Rows;
+        var rows = TextRows;
         var c = Math.Clamp(cursor, 0, Buffer.Length);
         for (var i = 0; i < rows.Count; i++)
             if (c < rows[i].Start + rows[i].Count)
@@ -210,7 +232,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     /// Sum of the row heights above `row` — the renderer's own stacking.
     public float RowTop(int row)
     {
-        var rows = Rows;
+        var rows = TextRows;
         float y = 0;
         for (var i = 0; i < row && i < rows.Count; i++)
             y += rows[i].Height;
@@ -223,18 +245,20 @@ public sealed class ActiveTextEdit : ITextEditHandler
     /// block lands on the same visual column a click there would.
     public int IndexForX(int row, float goalX)
     {
-        var rows = Rows;
+        var rows = TextRows;
         if (rows.Count == 0) return 0;
         row = Math.Clamp(row, 0, rows.Count - 1);
         var s = Display();
         var start = Math.Clamp(rows[row].Start, 0, s.Length);
         var end = Math.Min(start + rows[row].Count, s.Length);
-        if (end > start && s[end - 1] == '\n') end--;
+        // Past the last character of a wrapped row the caret is on the row below.
+        if (end > start && (s[end - 1] == '\n' || row < rows.Count - 1))
+            end = Whole(end - 1) == end ? end - 2 : end - 1;
         float prev = 0;
         for (int i = start, next; i < end; i = next)
         {
             next = Whole(i + 1);
-            var w = MeasureWidth(s.Substring(start, next - start), FontId);
+            var w = XOf(start, next);
             if (goalX < prev + (w - prev) * 0.5f) return i;
             prev = w;
         }
@@ -346,11 +370,15 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public ITextEditMeasurer Measurer = TextEditMeasurer.For(new TinyEcs.Bevy.UI.Paint.SimpleTextMeasurer());
 
     private readonly List<TextRow> _wrapScratch = new();
+    // What MeasureRows is until a test or a host sets its own.
+    private readonly Func<string, ushort, int, List<(int Start, int Count, int Width, int Height)>> _wrapRows;
 
     public ActiveTextEdit()
     {
-        MeasureWidth = (text, fontId) => Measurer.MeasureWidth(text, fontId, FontSize);
-        MeasureRows = (text, fontId, wrapWidth) =>
+        MeasureWidth = (text, fontId) => LetterSpacing == 0
+            ? Measurer.MeasureWidth(text, fontId, FontSize)
+            : Measurer.MeasureText(text, fontId, FontSize, LetterSpacing).Width;
+        MeasureRows = _wrapRows = (text, fontId, wrapWidth) =>
         {
             _wrapScratch.Clear();
             Measurer.WrapRows(text, fontId, FontSize, wrapWidth, null, _wrapScratch);
@@ -363,25 +391,25 @@ public sealed class ActiveTextEdit : ITextEditHandler
 
     public void Bind(ITextEditMeasurer measurer) => Measurer = measurer;
 
-    /// <summary>Caret ink band for the field's font.</summary>
-    public (float Top, float Height, float Cell) CaretMetrics() => Measurer.CaretMetrics(FontId, FontSize);
-
-    // Rows of the CustomMultiline (MultilineText) field through the host wrap, in
-    // buffer indices, with the rendered row heights.
-    private List<TextRow> CustomRows()
+    /// <summary>Caret ink band in a line of the field; half of what its line height adds is above the ink.</summary>
+    public (float Top, float Height, float Cell) CaretMetrics()
     {
-        _wrapScratch.Clear();
-        Measurer.WrapRows(Display(), FontId, FontSize, WrapWidth, WrapStyle, _wrapScratch);
-        return _wrapScratch;
+        var (top, height, cell) = Measurer.CaretMetrics(FontId, FontSize);
+        return LineSpacing > 0 ? (top + (LineSpacing - cell) / 2, height, LineSpacing) : (top, height, cell);
     }
 
     // Width in px of the display text's first `count` chars, in the field font.
-    public float WidthUpTo(int count)
+    public float WidthUpTo(int count) => XOf(0, count);
+
+    // The x of a caret in the row that starts at `start`: behind the letter before it, and in the middle of the space
+    // that letter-spacing puts between two.
+    internal float XOf(int start, int index)
     {
-        if (count <= 0) return 0;
         var s = Display();
-        if (count > s.Length) count = s.Length;
-        return MeasureWidth(Slice(s, 0, count), FontId);
+        if (index > s.Length) index = s.Length;
+        if (index <= start) return 0;
+        var x = MeasureWidth(Slice(s, start, index - start), FontId);
+        return index < s.Length && s[index] != '\n' ? x + LetterSpacing / 2 : x;
     }
 
     // ── ITextEditHandler ──────────────────────────────────────────────
@@ -409,29 +437,24 @@ public sealed class ActiveTextEdit : ITextEditHandler
         int abs = start + charIndex;
         if (charIndex < 0 || abs >= s.Length) return 0;
         if (s[abs] == '\n') return NewlineBreakWidth;
-        int from = Whole(abs), to = Whole(abs + 1);
-        float a = from <= start ? 0 : MeasureWidth(s.Substring(start, from - start), FontId);
-        float b = MeasureWidth(s.Substring(start, to - start), FontId);
-        return b - a;
+        return XOf(start, Whole(abs + 1)) - XOf(start, Whole(abs));
     }
 
     public void LayoutRow(out TextEditRow row, int lineStartIndex)
     {
         float lh = LineHeight;
-        if (Multiline && !CustomMultiline)
+        if (Multiline)
         {
-            // Self-editable field: the renderer's own row table drives both the
-            // row extents and the row PITCH, so stb's click-to-line mapping and
-            // the caret's y agree with where the glyphs actually landed.
-            var rows = Rows;
-            for (var i = 0; i < rows.Count; i++)
+            // The renderer's own row table drives both the row extents and the row
+            // PITCH, so stb's click-to-line mapping and the caret's y agree with where
+            // the glyphs actually landed.
+            foreach (var r in TextRows)
             {
-                if (rows[i].Start != lineStartIndex) continue;
-                float rh = rows[i].Height > 0 ? rows[i].Height : lh;
+                if (r.Start != lineStartIndex) continue;
                 row = new TextEditRow
                 {
-                    X0 = 0, X1 = rows[i].Width, BaselineYDelta = rh, YMin = 0, YMax = rh,
-                    NumChars = rows[i].Count,
+                    X0 = 0, X1 = r.Width, BaselineYDelta = r.Height, YMin = 0, YMax = r.Height,
+                    NumChars = r.Count,
                 };
                 return;
             }
@@ -439,27 +462,6 @@ public sealed class ActiveTextEdit : ITextEditHandler
             // start at the end of a buffer with no trailing newline): empty, or
             // reporting the real last row would re-walk it and overshoot.
             row = new TextEditRow { X0 = 0, X1 = 0, BaselineYDelta = lh, YMin = 0, YMax = lh, NumChars = 0 };
-            return;
-        }
-
-        if (CustomMultiline)
-        {
-            // Each wrapped/explicit line is one row; stb walks rows by start index
-            // for navigation and by accumulated row HEIGHT when mapping a click's y
-            // to a line. The host wrap reports buffer indices and the RENDERED row
-            // height — feeding stb a shorter pitch made a click map to a lower line
-            // than the one under the cursor.
-            var wrapped = CustomRows();
-            for (int i = 0; i < wrapped.Count; i++)
-            {
-                var ln = wrapped[i];
-                if (ln.Start != lineStartIndex) continue;
-                float lnH = ln.Height > 0 ? ln.Height : lh;
-                row = new TextEditRow { X0 = 0, X1 = ln.Width, BaselineYDelta = lnH, YMin = 0, YMax = lnH, NumChars = ln.Count };
-                return;
-            }
-            // Trailing empty line (cursor past the last newline) or empty buffer.
-            row = new TextEditRow { X0 = 0, X1 = 0, BaselineYDelta = lh, YMin = 0, YMax = lh, NumChars = Math.Max(0, Buffer.Length - lineStartIndex) };
             return;
         }
 
@@ -482,7 +484,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     // MeasureWidth; a 0 pitch falls back to 20 so lines never collapse to y = 0.
     public Func<ushort, float> MeasureLineHeight;
 
-    public float LineHeight => MeasureLineHeight(FontId) is var h && h > 0 ? h : 20;
+    public float LineHeight => LineSpacing > 0 ? LineSpacing : MeasureLineHeight(FontId) is var h && h > 0 ? h : 20;
 
     /// Caret (line, column) for a cursor index — self-editable multiline only;
     /// single-line and the wrapped-custom path report line 0.
@@ -498,47 +500,13 @@ public sealed class ActiveTextEdit : ITextEditHandler
     // line tops). Single-line collapses to (WidthUpTo, 0).
     public (float X, float Y) CaretXY(int cursor)
     {
-        var s = Display();
         if (!Multiline) return (WidthUpTo(cursor), 0);
-        if (!CustomMultiline)
-        {
-            // Self-editable field: x is the measured advance of the row's own text
-            // up to the caret, y is the sum of the rows ABOVE it — the same row
-            // table stb navigates through LayoutRow and the renderer stacks by, so
-            // the bar cannot disagree with either.
-            var (row, column) = RowAt(cursor);
-            var rows = Rows;
-            var start = rows[row].Start;
-            var take = Math.Clamp(column, 0, Math.Max(0, s.Length - start));
-            float cx = take <= 0 ? 0 : MeasureWidth(Slice(s, start, take), FontId);
-            return (cx, RowTop(row));
-        }
-        // The host wrap drives index→row + x (buffer char counts) and the row
-        // pitch (the rendered heights), so the caret sits on the drawn glyphs.
-        var lines = CustomRows();
-        float y = 0;
-        for (int i = 0; i < lines.Count; i++)
-        {
-            var ln = lines[i];
-            int end = ln.Start + ln.Count;
-            bool last = i == lines.Count - 1;
-            // A cursor exactly AT a line end that follows a hard '\n' belongs to
-            // the next line's start, not this line's tail — so don't match here
-            // (let the loop fall through). Only claim the boundary on the last
-            // line, and only when it isn't a trailing newline (that becomes a
-            // fresh empty row handled after the loop).
-            bool endsWithNewline = end > ln.Start && end <= s.Length && s[end - 1] == '\n';
-            if (cursor < end || (last && !endsWithNewline))
-            {
-                int rel = Math.Clamp(cursor - ln.Start, 0, ln.Count);
-                float x = rel <= 0 ? 0 : MeasureWidth(Slice(s, ln.Start, rel), FontId);
-                return (x, y);
-            }
-            y += ln.Height > 0 ? ln.Height : LineHeight;
-        }
-        // Cursor past the last rendered line (trailing newline): caret on a fresh
-        // empty row below, at column 0.
-        return (0, y);
+        // x is the measured advance of the row's own text up to the caret, y is the sum of
+        // the rows ABOVE it — the same row table stb navigates through LayoutRow and the
+        // renderer stacks by, so the bar cannot disagree with either.
+        var (row, column) = RowAt(cursor);
+        var start = TextRows[row].Start;
+        return (XOf(start, start + column), RowTop(row));
     }
 
     public bool InsertChars(int index, ReadOnlySpan<char> chars)
