@@ -871,6 +871,10 @@ app.RunSchedule(step);    // twice between two frames
 - **Translucent UI in an image.** On a sprite it looks right, unless a camera draws to the same image: where
   that leaves the image translucent, the UI over it is too dark. The two multiply by alpha in different spaces, and
   a pixel does not say which it was. Give the camera an opaque clear colour.
+- **Images that only the UI draws to** hold sRGB values times alpha, the clear colour too. Sprites allow for that, and
+  smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
+  begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
+  has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
 - **Culling.** `Bounds2d` of a sprite and a mesh is computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
