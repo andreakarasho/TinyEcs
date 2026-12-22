@@ -353,6 +353,29 @@ public class RenderCoreTests
 		Assert.Single(h.Errors);
 	}
 
+	// The module declares what goes from the vertex to the fragment shader, as that of a material's mesh does.
+	[GpuFact]
+	public void VertexAndFragmentShaderCanImportTheSameModule()
+	{
+		using var h = new RenderHarness();
+		var start = QuadPlugin.Vertex.IndexOf("struct Varyings");
+		var varyings = QuadPlugin.Vertex[start..(QuadPlugin.Vertex.IndexOf('}', start) + 1)];
+		var vertex = h.Shaders.Add(new Shader { Source = QuadPlugin.Vertex.Replace(varyings, "\n#import test::shared\n") });
+		var fragment = h.Shaders.Add(new Shader { Source = "#import test::shared\n@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return in.color * color(); }" });
+		h.Spawn(new Quad { Shader = vertex, Fragment = fragment });
+		h.Frame();
+		Assert.Equal(2, h.Errors.Count); // the module is not there yet: one for each shader
+
+		var shared = h.Shaders.Add(new Shader { ImportName = "test::shared", Source = varyings + "\nfn color() -> vec4f { return vec4f(1, 0, 0, 1); }" });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+
+		h.Shaders.GetMut(shared).Source = varyings + "\nfn color() -> vec4f { return vec4f(0, 1, 0, 1); }";
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.Equal(2, h.Errors.Count);
+	}
+
 	[GpuFact]
 	public void WrongDrawIsReportedOnceAndTheNextFramesGoOn()
 	{
