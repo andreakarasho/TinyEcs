@@ -421,6 +421,8 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public ITextEditMeasurer Measurer = TextEditMeasurer.For(new TinyEcs.Bevy.UI.Paint.SimpleTextMeasurer());
 
     private readonly List<TextRow> _wrapScratch = new();
+    // Of SizeMultilineGlyphs. Here and not static: two apps may run on two threads.
+    internal readonly List<TextRow> SizeRows = new();
     // What MeasureRows is until a test or a host sets its own.
     private readonly Func<string, ushort, int, List<(int Start, int Count, int Width, int Height)>> _wrapRows;
 

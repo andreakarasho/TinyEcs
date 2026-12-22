@@ -1645,23 +1645,22 @@ public sealed class UiTextEditPlugin : IPlugin
     // Size each multiline field's wrapped glyph box to its content so it grows as
     // lines are added (caret Top maps within it) and whatever sits below it stays
     // correct. Runs for all multiline fields, not just the focused one.
-    private static readonly List<TextRow> s_sizeRows = new();
-
     public static void SizeMultilineGlyphs(Query<Data<Node, TextFont, MultilineText>> q, Res<ActiveTextEdit> edit)
     {
         var measurer = edit.Value.Measurer;
         var scale = edit.Value.Scale;
+        var rows = edit.Value.SizeRows;
         foreach (var (ent, node, font, multi) in q)
         {
             var size = ActiveTextEdit.LayoutSizeOf(font.Ref.Size, scale);
-            s_sizeRows.Clear();
+            rows.Clear();
             var value = multi.Ref.Value ?? string.Empty;
-            measurer.WrapRows(value, font.Ref.FontId, size, 0, multi.Ref.WrapWidth * scale, multi.Ref.Style, s_sizeRows);
+            measurer.WrapRows(value, font.Ref.FontId, size, 0, multi.Ref.WrapWidth * scale, multi.Ref.Style, rows);
             float total = 0;
-            foreach (var ln in s_sizeRows)
+            foreach (var ln in rows)
                 total += ln.Height > 0 ? ln.Height : size;
             // The wrap may have no row for the empty line after a last '\n'; the caret does.
-            if (value.EndsWith('\n') && s_sizeRows is not [.., { Count: 0 }]) total += measurer.LineHeight(font.Ref.FontId, size);
+            if (value.EndsWith('\n') && rows is not [.., { Count: 0 }]) total += measurer.LineHeight(font.Ref.FontId, size);
             float wantH = Math.Max(total, size) / scale;
             float wantW = multi.Ref.WrapWidth;
             if (node.Ref.Height.Type != ValType.Px || node.Ref.Height.Value != wantH
