@@ -206,7 +206,7 @@ public readonly record struct Binding
 	public uint Slot { get; }
 	/// <summary>The buffer; none when it is something else.</summary>
 	public BufferId Buffer { get; }
-	/// <summary>Where the part of the buffer begins, in bytes.</summary>
+	/// <summary>Where the part of the buffer begins, in bytes: a multiple of 256.</summary>
 	public ulong Offset { get; }
 	/// <summary>The bytes of that part; the rest of the buffer when null.</summary>
 	public ulong? Size { get; }

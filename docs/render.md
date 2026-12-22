@@ -864,6 +864,133 @@ sealed class CountPlugin : IPlugin
 sync, and prints the time of the frames and the part the CPU takes. On an RTX 4080 they take
 between 7 and 12 ms on average.
 
+## Another implementation
+
+`TinyEcs.Bevy.Render` knows no graphics library. It draws through a `RenderDevice`, and `WgpuDevice` is one. To draw with
+something else, write another in a project of your own that references `TinyEcs.Bevy.Render`: everything it needs is
+public or protected. The renderer, the 3D part and the UI stay as they are.
+
+**Start from** `tests/TinyEcs.Bevy.Render.Tests/Support/BlankDevice.cs`. It draws nothing, but it is whole, and it shows what
+each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder` and
+`GpuTypes.cs` are the exact contract.
+
+### What the library must have
+
+- Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
+- Views of one mip level, and a pass that draws into it.
+- Storage buffers that the vertex shader reads.
+- An instance index that counts from the first instance of the draw.
+- Bind groups, one buffer of which gets its offset when the group is set.
+- Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
+
+| | |
+|---|---|
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. |
+| Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. |
+| SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
+| FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
+
+### What to write
+
+1. **The device**, a class that derives from `RenderDevice`. You override the protected methods. The public ones are done: they
+   turn away what is none, keep frames and passes in order, and call yours only when it makes sense.
+2. **The pass**, a class that derives from `PassEncoder`. One pass is open at a time, so one object does for all of them.
+3. **The plugin**, which opens the device and adds `RenderPlugin` with it:
+
+```csharp
+public struct MyGpuPlugin : IPlugin
+{
+    public void Build(App app)
+    {
+        if (app.IsPluginAdded<RenderPlugin>())
+            return;                             // or the device you open would be nobody's
+        app.AddPlugin(new RenderPlugin { Device = new MyDevice(), OwnsDevice = true });
+    }
+}
+```
+
+With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instead of `WgpuPlugin`, at the same place.
+
+| You override | What it does |
+|---|---|
+| `GraphicsApi`, `MaxTextureSize` | Say what the GPU is. |
+| `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
+| `Write`, `Read` | Copy bytes to a buffer or texture, and pixels back. |
+| `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
+| `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
+| `Close` | Closes the device: the last call it gets, once. |
+| `Record...` of `PassEncoder` | Set what a draw needs, draw, and end the pass. |
+
+### What you promise
+
+- **Nothing throws or ends the process** for a mistake in what is drawn. Add it to `Errors`, under the label that you were given, and return
+  none or false. What was refused has to be in `Errors` before the `Make...` method returns.
+- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check` or `Submit`. The game is told once, and then nothing is asked of
+  the device but to free its objects and to close.
+- **A frame is sent whole or not at all.** `Check` and `Submit` say whether it is good. If your library cannot tell, say true.
+- **Views and bind groups keep what they were made with.** The renderer releases a texture and goes on drawing with a bind group that shows it.
+- **What was released may still be in use by the GPU.** It is released after its pass, often before the frame is sent: keep it until the GPU is done.
+- **A write stays, also when the frame is dropped.** Images and meshes are sent once.
+- **What was never written is zero**, in a new texture or buffer. An `Image` with neither `Data` nor `IsRenderTarget` shows it, and a painter of a game may rely on it.
+- **Depth** is 1 near and 0 far: buffers are cleared to 0, and what is greater or equal passes. **Clip space** has y up and z from 0 to 1.
+  Textures, viewports and scissors begin at the top left. The front of a triangle goes round counterclockwise,
+  or clockwise for a pipeline that is `Mirrored`.
+- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
+  window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
+
+Three of these decide how you build it:
+
+- Writes also come outside of a frame, and while a pass is open, from an `IUiPainter`. No command of the frame has used the target of a write yet, so all writes can go into a
+  list of commands of their own that runs before the frame, and that is sent when the frame is dropped as well.
+- `Free` puts what it gets on a list with the number of the frame, which you empty when the GPU has finished that frame.
+- `Acquire` comes last, when all else has succeeded, so that what it gives can be shown. `Present` follows each `Acquire` that was true, also when `Submit` was
+  false or the frame was dropped.
+
+### What you are promised
+
+- No id that is none, no pass or copy outside of a frame, one pass at a time, each one ended.
+- Nothing that was set in a pass is released before it ends.
+- A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
+- All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
+- The offset given with a bind group, and that of a uniform buffer in one, is a multiple of 256. Offsets and lengths of what is written to a buffer are multiples of 4.
+
+### Shaders
+
+This is the largest piece of work. Shaders are WGSL. `MakePipeline` gets a `ShaderStage` for the vertex and one for the fragment shader, with the
+finished text in `Source`, without `#import` and `#ifdef`. There are two ways:
+
+- **Translate the text.** Naga and Tint do that, for SPIR-V, HLSL, MSL and GLSL. Neither is a .NET library. The shaders of a game work then too.
+- **Bring your own version** of each built-in shader, and find it by `Name` and `Defines`. The name is the `Shader.ImportName`. A game
+  names its own shaders in the same way to have them replaced; without a name there is none to find, so report the `Label` as one that you do not have.
+
+These are the names that a stage can have, and what is defined for it:
+
+| Name | Defines | Stages |
+|---|---|---|
+| `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
+| `tinyecs::mesh2d_vertex` | those of the material | vertex |
+| `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
+| `tinyecs::mesh3d_vertex` | those of the material | vertex |
+| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD` | fragment |
+| `tinyecs::ui_quad` | none | both |
+| `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
+| `tinyecs::blit`, `tinyecs::mipmap` | none | both |
+
+The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
+`PipelineDescriptor`: your version keeps them.
+
+### The window
+
+`Configure` gets a `WindowHandle` with the handles of the operating system, which is what Vulkan, Direct3D and Metal take: `SdlWindowPlugin` works with those as it is. A
+library that needs the window made in its own way, as OpenGL does, or that wants its own object, as SDL_GPU does, comes with its own
+window plugin: see [Another window library](#another-window-library). A device that only draws into images returns false from `Configure` and `Acquire`.
+
+### Check it
+
+Take your device for a run through the tests of the renderer: `new RenderHarness(device: yours)` draws into an image, and `ReadImage` gives its pixels.
+`SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
+does wrong, without a GPU: its `Mistakes` is empty when the promises above are kept.
+
 ## Required components
 
 A component can bring others with it, as `Transform` brings `GlobalTransform`:

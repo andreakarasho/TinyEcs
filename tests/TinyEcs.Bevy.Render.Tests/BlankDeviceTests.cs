@@ -388,6 +388,8 @@ public sealed class BlankDeviceTests
 			Add(photo, mirror: -1);
 			Add(new() { BaseColorTexture = picture, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None });
 			Add(new() { AlphaMode = AlphaMode.Mask(0.5f), DepthBias = 1 });
+			Add(new() { AlphaMode = AlphaMode.Premultiplied });
+			Add(new() { AlphaMode = AlphaMode.Add });
 		}
 
 		private void Ui(Handle<Image> photo, Handle<Image> picture)

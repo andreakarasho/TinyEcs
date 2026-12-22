@@ -15,7 +15,7 @@ namespace TinyEcs.Bevy.Render;
 /// To find mistakes in draws is best effort: a library that cannot tell says true in <see cref="CheckFrame"/> and <see cref="SubmitFrame"/>.</item>
 /// <item>A view keeps its texture alive, and a bind group everything it was made with, however long it lives. Anything else may be released once the pass
 /// that used it has ended, also before the frame is submitted: the implementation keeps it until the GPU is done.</item>
-/// <item>What was written stays written when the frame is dropped: assets are sent once.</item>
+/// <item>What was written stays written when the frame is dropped: assets are sent once. What never was is zero.</item>
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
 /// </list>
