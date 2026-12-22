@@ -41,8 +41,8 @@ internal static class Core2d
 				=> MainPass(current.Value.Index, views.Value, uniforms.Value, phases.Value, textures.Value, state.Value, device.Value))
 			.InStage(schedule).InSet(mainPass).Build();
 
-		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<FinalPass> final)
-				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, final.Value))
+		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<BloomRender> bloom, Res<FinalPass> final)
+				=> Composite(views.Value.Views[current.Value.Index], textures.Value, bloom.Value.GlowOf(current.Value.Index), outputs.Value, final.Value))
 			.InStage(schedule).InSet(Composited).After(mainPass).After(postProcess).Build();
 	}
 
@@ -62,11 +62,11 @@ internal static class Core2d
 		pass.End();
 	}
 
-	private static void Composite(in ExtractedView view, CameraTextures textures, Outputs outputs, FinalPass final)
+	private static void Composite(in ExtractedView view, CameraTextures textures, in Glow glow, Outputs outputs, FinalPass final)
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			final.Draw(view, texture, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, view.Viewport);
+			final.Draw(view, texture, glow, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, view.Viewport);
 	}
 }
 
