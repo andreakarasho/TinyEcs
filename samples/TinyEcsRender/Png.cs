@@ -31,6 +31,14 @@ static class Png
 		Chunk(file, "IEND"u8, []);
 	}
 
+	/// <summary>Throws when the file could not be written. What it holds stays, and a new one is not left behind.</summary>
+	public static void CheckWritable(string path)
+	{
+		var exists = File.Exists(path);
+		File.OpenHandle(path, exists ? FileMode.Open : FileMode.CreateNew, FileAccess.Write, FileShare.None,
+			exists ? FileOptions.None : FileOptions.DeleteOnClose).Dispose();
+	}
+
 	private static void Chunk(Stream file, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
 	{
 		Span<byte> number = stackalloc byte[4];
