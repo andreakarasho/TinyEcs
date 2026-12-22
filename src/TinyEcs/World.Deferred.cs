@@ -45,6 +45,13 @@ public sealed partial class World
 			{
 				Merge();
 			}
+			catch
+			{
+				// What is left is applied by the next flush. Until then it is not seen, however the tables were emptied.
+				_deferredComponentCache.Clear();
+				_deferredUnsets.Clear();
+				throw;
+			}
 			finally
 			{
 				// A throwing hook must not leave the world merging: nothing would ever be deferred again.
@@ -246,11 +253,22 @@ public sealed partial class World
 	}
 
 
+	// Clear costs the capacity, and one large flush leaves that behind for every small one after it: a few entries
+	// are removed with their operations instead (each has one), not by a walk, which would meet the place of every entry
+	// since the last Clear. The capacity stays, so large and small ones by turns allocate nothing.
+	private void ForgetManyDeferred()
+	{
+		const int Sparse = 64;
+
+		if (_deferredComponentCache.Count >= _deferredComponentCache.EnsureCapacity(0) / Sparse)
+			_deferredComponentCache.Clear();
+		if (_deferredUnsets.Count >= _deferredUnsets.EnsureCapacity(0) / Sparse)
+			_deferredUnsets.Clear();
+	}
+
 	private void Merge()
 	{
-		// Clear deferred component cache
-		_deferredComponentCache.Clear();
-		_deferredUnsets.Clear();
+		ForgetManyDeferred();
 
 		while (_operations.TryDequeue(out var op))
 		{
@@ -263,6 +281,10 @@ public sealed partial class World
 
 				case DeferredOpTypes.SetComponent:
 					{
+						// A tag has no entry.
+						if (op.Data != null && _deferredComponentCache.Count > 0)
+							_deferredComponentCache.Remove((op.Entity, op.ComponentInfo.ID));
+
 						if (!Exists(op.Entity))
 							break;
 
@@ -277,6 +299,9 @@ public sealed partial class World
 
 				case DeferredOpTypes.UnsetComponent:
 					{
+						if (_deferredUnsets.Count > 0)
+							_deferredUnsets.Remove((op.Entity, op.ComponentInfo.ID));
+
 						if (!Exists(op.Entity))
 							break;
 

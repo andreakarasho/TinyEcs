@@ -9,14 +9,19 @@
 
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
+    <!-- A background collection adds what is left of a thread's allocation context (up to 8 KB) to
+         GC.GetAllocatedBytesForCurrentThread, though the thread allocated nothing: the tests that
+         expect 0 bytes failed now and then. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+
     <!-- This project sits at the tests/ root and recursively globs **/*.cs, so
-         exclude the sibling test project's folder — its files belong to
-         TinyEcs.Bevy.Modding.Tests, not here. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);TinyEcs.Bevy.Modding.Tests/**</DefaultItemExcludes>
+         exclude the sibling test projects' folders — their files do not
+         belong here. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);TinyEcs.Bevy.Modding.Tests/**;TinyEcs.Bevy.Render.Tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.3.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
     <PackageReference Include="xunit" Version="2.4.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.4.5">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

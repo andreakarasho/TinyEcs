@@ -804,5 +804,68 @@ namespace TinyEcs.Tests
             app.Update();
             Assert.Equal(1, gatedRuns);  // and not re-fired once the window moved on
         }
+
+        // As in Bevy: to a system that never ran, all that exists is added and changed, once.
+        [Theory]
+        [InlineData("before Update")]
+        [InlineData("before RunStartup")]
+        [InlineData("in Startup")]
+        [InlineData("system added late")]
+        [InlineData("gated until late")]
+        public void TheFirstRunOfASystemSeesAllThatExists(string way)
+        {
+            var app = new App(new World(), ThreadingMode.Single);
+            var world = app.GetWorld();
+            if (way == "in Startup")
+                app.AddSystem((Commands commands) => commands.Spawn().Insert(new Position())).InStage(Stage.Startup).Build();
+            else
+                world.Entity().Set(new Position());
+
+            var open = way != "gated until late";
+            var seen = new List<(int Changed, int Added)>();
+            void AddWatcher() => app.AddSystem((
+                TinyEcs.Bevy.Query<Data<Position>, Filter<Changed<Position>>> changed,
+                TinyEcs.Bevy.Query<Data<Position>, Filter<Added<Position>>> added) =>
+            {
+                int c = 0, a = 0;
+                foreach (var _ in changed) c++;
+                foreach (var _ in added) a++;
+                seen.Add((c, a));
+            }).InStage(Stage.Update).RunIf(_ => open).Build();
+
+            if (way != "system added late")
+                AddWatcher();
+            if (way == "before RunStartup")
+                app.RunStartup();
+            if (way is "system added late" or "gated until late")
+            {
+                for (var i = 0; i < 100; i++)
+                    app.Update();
+                if (way == "system added late")
+                    AddWatcher();
+                open = true;
+            }
+
+            for (var i = 0; i < 3; i++)
+                app.Update();
+            Assert.Equal(new[] { (1, 1), (0, 0), (0, 0) }, seen);
+        }
+
+        [Fact]
+        public void TheStatelessQueryReportsWhatWasWrittenBeforeTheFirstFrameOnce()
+        {
+            using var world = new World();
+            world.Entity().Set(new Position());
+            var seen = new List<int>();
+            for (var i = 0; i < 3; i++)
+            {
+                world.Update();
+                var count = 0;
+                foreach (var _ in world.Query<Data<Position>, Filter<Changed<Position>>>())
+                    count++;
+                seen.Add(count);
+            }
+            Assert.Equal(new[] { 1, 0, 0 }, seen);
+        }
     }
 }

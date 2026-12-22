@@ -3,8 +3,8 @@ using System.Numerics;
 namespace TinyEcs.Bevy.UI;
 
 // All UI pointer events fire as entity-targeted triggers (On<T>). The trigger's
-// EntityId is the element under the pointer; observers can opt into bubble
-// propagation up the parent chain (`trigger.Propagate(true)`).
+// EntityId is the element under the pointer. They bubble up the parent chain, to
+// the observers tied to each parent, until one calls `trigger.Propagate(false)`.
 
 public struct UiClick       { public Vector2 Position; }
 // Right-button twin of UiClick: press AND release over the same entity, for the

@@ -467,19 +467,19 @@ app.AddSystem((Commands cmd, Query<Data<Player>> players) =>
 Global observers are registered on `App` and fire for any entity.
 
 ```csharp
-app.AddObserver<OnSpawn>((world, t) =>
+app.AddObserver<OnSpawn>(t =>
     Console.WriteLine($"#{t.EntityId} spawned"));
 
-app.AddObserver<OnAdd<Health>>((world, t) =>
+app.AddObserver<OnAdd<Health>>(t =>
     Console.WriteLine($"first-time health = {t.Component.Value}"));
 
-app.AddObserver<OnInsert<Health>>((world, t) =>
+app.AddObserver<OnInsert<Health>>(t =>
     Console.WriteLine($"health now {t.Component.Value}"));
 
-app.AddObserver<OnRemove<Health>>((world, t) =>
+app.AddObserver<OnRemove<Health>>(t =>
     Console.WriteLine($"health removed: {t.Component.Value}"));
 
-app.AddObserver<OnDespawn>((world, t) =>
+app.AddObserver<OnDespawn>(t =>
     Console.WriteLine($"#{t.EntityId} gone"));
 ```
 
@@ -499,9 +499,10 @@ var playing = app.When((Res<Paused> p) => !p.Value.On);
 app.AddObserver<On<Hit>, ResMut<Stats>>((t, stats) => stats.Value.Hits++, playing);
 ```
 
-Entity-tied observers attach during spawn or to an existing entity. Stored as
-a component on the entity; auto-cleaned on despawn. The base form takes the
-trigger only; extra system parameters can follow.
+Entity-tied observers attach during spawn or to an existing entity. They go with
+it when it is despawned, after they were told: `OnDespawn` first, then `OnRemove<T>`
+of each component. The base form takes the trigger only; extra system parameters
+can follow.
 
 ```csharp
 app.AddSystem((Commands cmd) =>
@@ -524,7 +525,7 @@ Custom events via `commands.EmitTrigger`:
 ```csharp
 struct CustomEvent { public string Message; }
 
-app.AddObserver<On<CustomEvent>>((w, t) =>
+app.AddObserver<On<CustomEvent>>(t =>
     Console.WriteLine(t.Event.Message));
 
 app.AddSystem((Commands cmd) =>
@@ -548,34 +549,39 @@ access.
 `On<TEvent>` implements `IPropagatingTrigger`. When fired with
 `propagate: true`, after the target entity's observers run, the trigger
 bubbles up to the entity's `Parent`, then *its* parent, all the way to the
-root. Any observer in the chain can call `trigger.Propagate(false)` to stop
-the bubble — observers receive the trigger by reference precisely for this.
+root. The observers tied to these entities run; `EntityId` is the target in all
+of them. Any of them can call `trigger.Propagate(false)` to stop the bubble.
+
+A global observer runs once, for the target only, before the walk up. If it calls
+`Propagate(false)`, only the target's own observers still run. Bevy differs: it runs
+global observers again for each entity on the way up.
 
 ```csharp
 app.AddSystem((Commands commands, Query<Data<TinyEcs.Children>> withKids) =>
 {
     foreach (var (entity, _) in withKids)
     {
-        // Entity-targeted emit with bubbling enabled. Each ancestor that
-        // observes On<DamageEvent> will be invoked in turn.
+        // Entity-targeted emit with bubbling enabled: the observers tied to
+        // each ancestor (.Observe<On<DamageEvent>>) are invoked in turn.
         commands.Entity(entity.Ref)
             .EmitTrigger(new DamageEvent { Amount = 5 }, propagate: true);
     }
 })
 .InStage(Stage.Update).Build();
 
-app.AddObserver<On<DamageEvent>>((world, trigger) =>
+app.AddObserver<On<DamageEvent>, Query<Empty, With<Shielded>>>((trigger, shielded) =>
 {
     Console.WriteLine($"#{trigger.EntityId} took {trigger.Event.Amount}");
-    // Stop bubbling if this entity is a shielded boss.
-    if (world.Entity(trigger.EntityId).Has<Shielded>())
+    // Global: runs once, for the target. A shielded one keeps it from its parents.
+    if (shielded.Contains(trigger.EntityId))
         trigger.Propagate(false);
 });
 ```
 
 `Commands.EmitTrigger(evt)` (no `propagate` argument) always emits both
 globally and — if the event implements `IEntityTrigger` with `EntityId != 0` —
-on the entity with `propagate: true`. The `EntityCommands.EmitTrigger`
+on the entity with `propagate: true`. Those are two emits: a global observer runs
+for both, first with `EntityId` 0, then with the entity. The `EntityCommands.EmitTrigger`
 overload defaults `propagate` to `false`, so you opt in.
 
 ## Plugins

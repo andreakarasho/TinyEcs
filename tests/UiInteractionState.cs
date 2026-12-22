@@ -12,7 +12,7 @@ namespace TinyEcs.Tests;
 
 // Interaction state markers (Hovered / Pressed / InteractionDisabled /
 // Checked), the shared pick behind Interaction, and the UiGestureGate.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiInteractionStateTests
 {
 	private static App MakeApp()
@@ -247,6 +247,6 @@ public class UiInteractionStateTests
 		var cache = app.GetResource<UiPickCache>();
 		Assert.True(cache.Valid);
 		Assert.Equal(btn, cache.Hit.Entity);
-		Assert.Equal(btn, app.GetResource<UiClayContext>().HoveredEntity);
+		Assert.Equal(btn, app.GetResource<UiLayoutContext>().HoveredEntity);
 	}
 }

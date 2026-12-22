@@ -125,7 +125,6 @@ namespace TinyEcs.Tests
 		public void MarkChangedIsSeenThroughTheColumn()
 		{
 			var app = new App(new World(), ThreadingMode.Single);
-			app.GetWorld().Update();	// tick 0 is before every system's first window
 			app.GetWorld().Entity().Set(new A());
 			int frame = 0, seen = 0;
 			app.AddSystem((Query<Data<A>, MarkChanged<A>> q) => { foreach (var _ in q) { } })

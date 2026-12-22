@@ -2,7 +2,8 @@
 // of hand-rolling rect math off the raw mouse.
 //
 // The grab band is a square at the window's bottom-right corner (Grip px, 10 by
-// default). Latches on press-once + a UiGestureGate claim, so window-drag doesn't
+// default), in px of a Node: UiScale enlarges it with the window.
+// Latches on press-once + a UiGestureGate claim, so window-drag doesn't
 // fire at the same time. Only the ROOT's Node.Width/Height change — children
 // follow through flex (Percent / Grow), so tag a window whose content is laid
 // out relatively.
@@ -29,7 +30,7 @@ public sealed class UiResizablePlugin : IPlugin
 
 	public void Build(App app)
 	{
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		app.AddPlugin(new InputPlugin());
 		var resizeFn = ResizeDrag;
 		app.AddSystem(resizeFn).InStage(Stage.PreUpdate).Build();
 	}
@@ -58,9 +59,9 @@ public sealed class UiResizablePlugin : IPlugin
 			return;
 		}
 
+		var pos = mouse.Value.Position * pick.MouseToNode;
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
 		{
-			var pos = mouse.Value.Position;
 			foreach (var (ent, node, rs) in windowsQ)
 			{
 				if (node.Ref.Display == Display.None) continue;
@@ -69,7 +70,7 @@ public sealed class UiResizablePlugin : IPlugin
 				float gy = node.Ref.Top.Value + node.Ref.Height.Value - grip - rs.Ref.GripInset;
 				if (pos.X < gx || pos.Y < gy) continue;
 				if (pos.X >= gx + grip || pos.Y >= gy + grip) continue;
-				if (!pick.IsTopmostWindow(pos, ent.Ref)) continue;
+				if (!pick.IsTopmostWindow(mouse.Value.Position * pick.MouseToLayout, ent.Ref)) continue;
 				gate.Value.TryClaim(UiGestureMode.Window);
 				anchor.Value = new Anchor
 				{
@@ -87,7 +88,7 @@ public sealed class UiResizablePlugin : IPlugin
 		if (!anchor.Value.Active || !windowsQ.TryGet(anchor.Value.Window, out var row)) return;
 		var (_, root, res) = row;
 
-		var delta = mouse.Value.Position - anchor.Value.Mouse0;
+		var delta = pos - anchor.Value.Mouse0;
 		float minW = res.Ref.MinW > 0f ? res.Ref.MinW : DefaultMin;
 		float minH = res.Ref.MinH > 0f ? res.Ref.MinH : DefaultMin;
 		float maxW = res.Ref.MaxW > 0f ? res.Ref.MaxW : DefaultMax;

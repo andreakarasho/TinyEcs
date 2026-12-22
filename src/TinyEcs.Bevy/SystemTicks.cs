@@ -44,10 +44,37 @@ public static class SystemTicks
 	public static uint Advance(TinyEcs.World world)
 	{
 		var tick = world.BumpTick();
+		Publish(tick);
+		return tick;
+	}
+
+	private static void Publish(uint tick)
+	{
 		if (SingleThread)
 			s_single = tick;
 		else
 			s_current = tick;
-		return tick;
+	}
+
+	// App runs (a frame or a schedule) in progress on this thread: more than one when a system of an
+	// app runs another app.
+	[ThreadStatic]
+	private static int s_runs;
+
+	/// <summary>Opens a run of an app on this thread and returns the tick to give <see cref="EndRun"/>.</summary>
+	internal static uint BeginRun()
+	{
+		s_runs++;
+		return Current;
+	}
+
+	/// <summary>
+	/// Closes the run. Inside another one, puts back the tick of the system that asked for it, which
+	/// belongs to another world. The outermost leaves its last tick, which triggers sent between two frames read.
+	/// </summary>
+	internal static void EndRun(uint outerTick)
+	{
+		if (--s_runs > 0)
+			Publish(outerTick);
 	}
 }

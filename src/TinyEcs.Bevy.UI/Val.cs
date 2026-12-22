@@ -6,7 +6,7 @@ public enum ValType : byte
 	Px = 1,
 	Percent = 2,
 	/// <summary>Fill the space the parent has left after its fixed / fit siblings
-	/// (Clay Grow). Min/Max clamp it; several Grow siblings share equally.</summary>
+	/// Min/Max clamp it; several Grow siblings share equally.</summary>
 	Grow = 3,
 }
 

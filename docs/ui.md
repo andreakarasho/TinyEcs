@@ -41,7 +41,7 @@ A system joins a step with `.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayout
 `UiPlugin.ChainWithSyncPoints(app, ...)` chains further steps the same way.
 
 Resources registered: `UiScale`, `UiSurface`, `UiPointer`, `UiRenderCommands`,
-`UiClayContext`, `UiTextureRegistry`, `UiFontRegistry`, `UiPickCache`,
+`UiLayoutContext`, `UiTextureRegistry`, `UiFontRegistry`, `UiPickCache`,
 `UiGestureGate`.
 
 ## The relayout gate
@@ -74,7 +74,7 @@ and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its
 entity. Anything else
 invisible to both — a font or text-measurer registered after the text nodes
 exist, retained layout-engine state poked directly — calls
-`UiClayContext.MarkLayoutDirty()`.
+`UiLayoutContext.MarkLayoutDirty()`.
 
 **Timing.** The gate's window is `(this system's previous run, this run]`, and
 the change tick advances per system run (see docs/bevy.md, "The
@@ -92,7 +92,7 @@ frame, with the component's own probe bit clear.
 
 **Per-root cache.** A relayout re-walks (ECS lookups + declaration build) only
 the roots that hold a dirty entity: one with a changed layout input, one an
-observer marked (removal, reparent, despawn — `UiClayContext.DirtyEntities`),
+observer marked (removal, reparent, despawn — `UiLayoutContext.DirtyEntities`),
 or one whose size the writeback changed. A dirty entity also dirties the root it
 was last emitted under, so a node that moved or died leaves that root's stream.
 Every other root replays the declarations it recorded last time straight into
@@ -102,7 +102,7 @@ the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every r
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
 `RenderSystem.Publish` and the `ComputedNode` writeback are themselves gated on
-`UiClayContext.LayoutGeneration`, which only advances on a real relayout.
+`UiLayoutContext.LayoutGeneration`, which only advances on a real relayout.
 `SystemProfiler.LayoutSkipped` / `LayoutDirtyMask` (enable with
 `TINYECS_PROFILE=1`) diagnose a gate stuck open.
 
@@ -215,6 +215,9 @@ new Node
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
 
+`TextWrap` says where text breaks: `Words` (the default), `Newlines` (at newlines only, CSS `pre`: a
+line too long for its box sticks out of it) or `None`.
+
 ### `ZIndex` and `GlobalZIndex`
 
 - `ZIndex { Value }` — local layer. Higher wins over siblings.
@@ -284,7 +287,7 @@ claims `Window`.
 
 ## Pointer events
 
-Fired as entity-targeted triggers via `commands.EmitTrigger` during
+Fired as entity-targeted triggers via `commands.Entity(id).EmitTrigger` during
 `PostLayoutSet`. Observe globally or per-entity:
 
 | Trigger          | When                                                      |
@@ -300,26 +303,34 @@ Fired as entity-targeted triggers via `commands.EmitTrigger` during
 
 `UiMove` skips the frame an entity first becomes hovered (that's a `UiOver`)
 and only fires when the cursor actually moved. `UiScroll` reads the host-fed
-`UiClayContext.ScrollDelta` (same input that drives scroll containers) and
+`UiLayoutContext.ScrollDelta` (same input that drives scroll containers) and
 dispatches it to the hovered entity; `Delta` follows Bevy's convention
 (positive Y = scrolled up).
 
-**All UI triggers are emitted with `propagate: true`** — after the hit
-entity's observers run, the trigger bubbles up the parent chain so a
-container can react to a child button's click. An observer can stop the
-bubble by calling `trigger.Propagate(false)` (triggers are passed by ref so
-this works).
+**All of these are emitted with `propagate: true`** — after the hit
+entity's observers run, the trigger bubbles up the parent chain, to the
+observers tied to each parent. To react to a child button's click in a container,
+observe on the container: `EntityId` is still the entity that was hit. An
+observer can stop the bubble by calling `trigger.Propagate(false)`.
 
 ```csharp
-app.AddObserver<On<UiClick>>((world, trigger) =>
+app.AddSystem((Commands commands) =>
 {
-    // Container observes child clicks via propagation.
-    Console.WriteLine($"click bubbled through #{trigger.EntityId}");
-    // Stop if a modal owns this subtree.
-    if (world.Entity(trigger.EntityId).Has<ModalRoot>())
-        trigger.Propagate(false);
-});
+    var modal = commands.Spawn()
+        .Insert(Node.Default)
+        .Observe<On<UiClick>>(trigger =>
+        {
+            Console.WriteLine($"#{trigger.EntityId} was clicked in the modal");
+            trigger.Propagate(false);   // what the modal is in does not hear of it
+        });
+    commands.AddChild(modal, commands.SpawnBundle(new ButtonBundle { /* ... */ }));
+})
+.InStage(Stage.Startup).Build();
 ```
+
+A global observer (`app.AddObserver<On<UiClick>>`) does not take part in the
+bubble: it runs once, before it, with the entity that was hit. See
+[Trigger propagation](bevy.md#trigger-propagation).
 
 ```csharp
 app.AddSystem((Commands commands) =>
@@ -359,9 +370,9 @@ widget.
 `UiPickCache` (`Topmost`, `TopmostMovable`, `TopmostWith(query)`, `Hits`,
 `IsTopmostWindow`); answers for the cached pointer position are free.
 
-Pixel-perfect picking — set the hook on `UiClayContext`:
+Pixel-perfect picking — set the hook on `UiLayoutContext`:
 ```csharp
-app.GetResource<UiClayContext>().PixelHitTest =
+app.GetResource<UiLayoutContext>().PixelHitTest =
     (ulong entity, object? customData, Vector2 pos, in ComputedNode box) =>
         box.Contains(pos) && MySpriteIsOpaqueAt(customData, pos, box);
 ```
@@ -374,19 +385,17 @@ widen the box). `false` lets the pick fall through to what is behind.
 Set `Node.Overflow = Overflow.Scroll` to make a container scrollable. The
 layout pass writes `ScrollPosition { OffsetX, OffsetY }` on the entity each
 frame. Mutate it to scroll programmatically, or call
-`UiClayContext.SetScrollPosition(entityId, offset)`.
+`UiLayoutContext.SetScrollPosition(entityId, offset)`.
 
-Feed input scroll per frame via `UiClayContext`:
+Feed input scroll per frame via `UiLayoutContext`:
 ```csharp
-var ctx = app.GetResource<UiClayContext>();
+var ctx = app.GetResource<UiLayoutContext>();
 ctx.ScrollDelta = new Vector2(0, wheelDelta);
-ctx.DeltaTime = frameTime;
-ctx.EnableDragScrolling = true;
 ```
 
 `ScrollContainerData` for a given entity:
 ```csharp
-var data = ctx.GetScrollContainerData(elementClayId);
+var data = ctx.GetScrollContainerData(elementId);
 ```
 
 ## Pointer + surface resources
@@ -396,6 +405,8 @@ var p = app.GetResource<UiPointer>();
 p.Position = mousePos;
 p.Down     = leftButtonHeld;
 // `WasDown` is maintained internally — don't touch.
+// Only when the layout has other units than MouseInput, here a zoomed one: layout units per unit of the mouse.
+app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(1 / zoom);
 
 var s = app.GetResource<UiSurface>();
 s.LogicalSize  = new Vector2(1280, 720);   // what your code positions in
@@ -406,7 +417,7 @@ s.PhysicalSize = new Vector2(2560, 1440);  // backing framebuffer (for HiDPI)
 
 Global multiplier applied to every pixel-typed `Val` before layout, plus to
 padding, border widths, gaps, corner radii, shadow offsets, text font size,
-and the logical surface size handed to Clay. `Val.Percent` and `Val.Auto`
+and the logical surface size handed to the layout engine. `Val.Percent` and `Val.Auto`
 are unaffected. Defaults to `1`.
 
 ```csharp
@@ -419,12 +430,32 @@ multiply incoming mouse coordinates by the scale before writing to
 `UiPointer.Position`, or, equivalently, feed your renderer in scaled pixels
 and let the OS layer hand you scaled pointer coords already.
 
+The gestures on the raw mouse (scrollbars, wheel routing, window drag, resize and
+close, text selection) read `MouseInput.Position`, which must be in that space
+too. A host whose game needs the mouse in another one (window pixels, for a
+camera) leaves it there and sets `UiLayoutContext.MouseToLayout`, the factor from
+one to the other, when it feeds the pointer; it is `(1, 1)` by default:
+
+```csharp
+ctx.MouseToLayout = new Vector2(uiScale.Value);
+pointer.Position  = mouse.Position * ctx.MouseToLayout;
+```
+
+`UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it
+in `InputPlugin.FeedStage`; if it feeds in `Stage.First`, set `UiScale` before that, not after it.
+
+What a component declares is in px before the scale: `Node` values, a resize grip,
+a scrollbar's width, a wheel step. The gestures convert. What the layout reports is
+in its own space: `ComputedNode`, `ScrollPosition`, `UiPointer` and the positions
+of pointer events. Divide those by `UiScale` before you write them to a `Node`,
+for example to open a menu at the mouse.
+
 ## Entity lifecycle
 
 Nodes can be despawned at any time — including while they are hovered or
 pressed — without crashing the UI pipeline:
 
-- `ClayToEntity` and `ScrollClayToEntity` are rebuilt every `LayoutSet`,
+- `ElementToEntity` and `ScrollElementToEntity` are rebuilt every `LayoutSet`,
   so stale entries can't linger.
 - `LastSyncedScroll` is purged of dead entity ids at the end of the same
   stage, so id recycling can't resurrect a stale offset.
@@ -463,6 +494,30 @@ var texId  = app.GetResource<UiTextureRegistry>().Register(myTexture);
 app.GetResource<UiFontRegistry>().Register(fontId: 1, myFont);
 ```
 
+### Painted by `UiRenderPlugin`
+
+`TinyEcs.Bevy.UI.Render` is such a renderer, on the device of `TinyEcs.Bevy.Render`: see [render.md](render.md#the-ui). It has
+two things for images.
+
+`UiImage.ImageData` is a `Handle<Image>`, or a `UiImageDraw` to say how the image lies in the
+element. Other objects are skipped.
+
+| `UiImageDraw` | |
+|---|---|
+| `Image` | The `Handle<Image>`. |
+| `Fit` | An `ImageFit`: size (`Contain`, `Cover` or lengths), position, rotation, slices. Stretched unless set. |
+| `Repeat`, `OneRow`, `OneColumn` | Tiles the element with the image, or a single row or column of it. |
+| `Opacity` | Multiplies the image's alpha; 1 unless set. |
+
+A renderer of your own gets the rectangle of the image in its box from `ImageFit.Placed`, what sticks
+out included.
+
+Images of markup pages are loaded from files, relative to the page, by the hooks the plugin sets when
+`MarkupHooks.Image` and `ClearImage` are null. A hook of your own that reads files too gets
+the path from `MarkupDocuments.ImageFile(request)`, which resolves the page's folder, the theme
+and `theme:/` addresses. It does not keep the path inside a folder: check it for pages you do not trust.
+The files are decoded in the call, so a large one makes a frame late.
+
 ## `ComputedNode`
 
 Written to every visible node after `LayoutSet`:
@@ -474,7 +529,7 @@ public struct ComputedNode
     public Vector2 Position;
     public Vector4 Padding;
     public Vector4 Border;
-    public uint    ClayId;
+    public uint    ElementId;
 }
 ```
 
@@ -580,11 +635,12 @@ button.Insert(new MenuButton()).Observe((On<MenuOpen> t, Commands c) =>
 A vertical bar for any `Overflow.Scroll` + `ScrollPosition` container: tag it
 `UiScrollbar { Width, Style }`. The bar is an OVERLAY, not entities — geometry
 derived post-layout from the layout engine's scroll data into `ScrollbarOverlays`
-(`ByClayId` for the renderer, `Bars` for the gesture). The container reserves
+(`ByElementId` for the renderer, `Bars` for the gesture). The container reserves
 the lane as right padding so flow children never run under it.
 
-- Gesture (PreUpdate, raw `MouseInput`): thumb drag, track click pages one
-  viewport, skinned arrows step `ScrollbarGeometry.ArrowStep`. A press claims the
+- Gesture (PreUpdate, raw `MouseInput` times `UiLayoutContext.MouseToLayout`):
+  thumb drag, track click pages one viewport, skinned arrows step
+  `ScrollbarGeometry.ArrowStep`. A press claims the
   `UiGestureGate` (so the window under it doesn't drag) and holds
   `UiPointer.Down` low for the whole gesture (so no row under the lane clicks).
   A window stacked over the lane takes the press.
@@ -592,7 +648,7 @@ the lane as right padding so flow children never run under it.
   OUTSIDE the container (no padding reserved); `ThumbArt != 0` is a thumb-only
   flag.
 - Painting is the host's: on each `ScissorEnd` command, look up
-  `ScrollbarOverlays.ByClayId[cmd.Id]` and draw track/thumb (and arrows for
+  `ScrollbarOverlays.ByElementId[cmd.Id]` and draw track/thumb (and arrows for
   `UiScrollbarStyle.Skinned`). The skinned style's arrow / thumb heights come
   from `UiScrollbarSkin` hooks the host sets; unset = flat geometry.
 
@@ -665,7 +721,7 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 | `EditableText { Multiline }` | the shared editor edits it; `Multiline` = code-editor mode on a plain `Text` (hard newline rows only — pair with `TextWrap.None`) |
 | `MaskedText { Value, MaskChar }` | password: the real value; `Text` mirrors the mask |
 | `ReadOnlyText` | select + copy only, edits revert |
-| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content |
+| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. `WrapWidth` and the caret are in the pixels of the styles, as `TextFont.Size` is: a host multiplies them by `UiScale`. A `TextColor` on the same entity colours it, with `UiRenderPlugin` only: a host of your own has to read it |
 | `TextSpans` | per-range colours of a `Text`, resolved per glyph by the renderer |
 | `TextCaret { Target }` | blinking "_" glyph for bespoke fields without `EditableText` |
 | `UiNoBlur` / `UiKeepFocusOnClickAway` | a press here does not blur the focused self-editable field / the field is not blurred by presses elsewhere |
@@ -673,13 +729,21 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 Triggers: `TextEditChanged { Value }` (write-back changed the value) and
 `TextEditSubmit { Value }` (Enter in a single-line field), both bubbling.
 
+A system may set the text of the focused field. What the user types in the same frame wins over
+a text set in `Stage.PreUpdate`, or in `Stage.Update` before `UiTextEditPlugin.WriteBackLabel`:
+set it `.After` that label if it must not be lost.
+
 Features: click / drag / double (word) / triple (line) select, arrows, Home/End,
 Ctrl word moves, Ctrl+A/C/X/V, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+Backspace/
 Delete by word, typematic repeat on `Res<Time>` (`KeyRepeat`), multiline Enter /
 Tab-indent / Shift+Tab-outdent / column-preserving Up/Down, completion offers
 (`TextCompletion { Entity, Prefix, Items }`: Up/Down walk, Tab inserts), and
 horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
-`CharInput`.
+`CharInput`. An emoji, two UTF-16 units and two `CharInput`s, is one character: the
+caret steps over it and it is typed, deleted and undone whole. A typed half without
+the other is dropped. What a `TextLimit` or a `ReadOnlyText` refuses is no undo step; a text
+the program sets drops the steps. What is made of several code points (a family joined by ZWJ,
+a flag, a letter with a combining accent) is several characters.
 
 **Two field shapes.**
 - `UiTextField.Spawn(commands, measurer, frame, options)` builds a field on a
@@ -695,11 +759,23 @@ horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
   (`SelPaintId` under the glyphs, `CaretPaintId` over them).
   `SelfEditCaretScroll` keeps a multiline caret inside its scroll container.
 
+A wrapped `UiTextField` keeps its caret in view too: give the frame `Overflow.Scroll` and a
+`ScrollPosition` and it is scrolled when the caret moves (the wheel scrolls it freely in
+between); in a frame with `Overflow.Clip` the text moves up, as a single line moves left.
+The scroll containers around it follow the caret as well, a page that a form is in. Only what the
+user does and gaining the focus scrolls: a text the program sets does not, except that a
+self-editable node still scrolls the nearest container to its end.
+
 **Metrics.** `ITextEditMeasurer : ITextMeasurer` adds `MeasureWidth`,
 `LineHeight`, `CaretMetrics` (the ink band: Top / Height / Cell) and
-`WrapRows(text, font, size, wrapWidth, style, rows)`. If the
+`WrapRows(text, font, size, wrapWidth, style, rows)`. Implement its overload with
+`letterSpacing` too if wrapped fields have a `TextSpacing`. If the
 `UiPlugin.TextMeasurer` implements it, carets match the glyphs exactly;
-otherwise `TextEditMeasurer.For` derives them from `MeasureText`.
+otherwise `TextEditMeasurer.For` derives them from `MeasureText`. A `TextSpacing` on the
+entity with the `Text` counts for the caret, the selection and clicks as it does for the
+letters: a caret between two letters is in the middle of the space between them, and
+there is none behind the last letter, which `MeasureText` has to leave out. A
+`MultilineText` is drawn without it.
 
 **Clipboard.** `UiClipboard` resource; the host sets `Backend`
 (`IClipboardBackend { Get, Set }`) to reach the OS clipboard. Without one (or
@@ -708,14 +784,14 @@ after a refused write, `OsRefusedWrite`) copies stay in-app.
 ## Windows
 
 `UiWindowPlugin` owns the window gestures. Every one resolves its press through
-`UiPick` over the raw `MouseInput` (UI-layout space; register the host's
-backend-fed instance before adding the plugin), so a press on ANY painted child
-of a window — pixel-perfect with `PixelHitTest` — counts; windows need no
-`Interaction`.
+`UiPick` over the raw `MouseInput` (UI-layout space, or brought there by
+`UiLayoutContext.MouseToLayout`; register the host's backend-fed instance before
+adding the plugin), so a press on ANY painted child of a window — pixel-perfect
+with `PixelHitTest` — counts; windows need no `Interaction`.
 
 | Gesture | Stage | Behaviour |
 |---------|-------|-----------|
-| Drag (`DragLabel`) | Update | Left press over a `UiMovable` root's subtree brings the root to front (`BringToFront`, z bump that never demotes a declared floor) and latches a move; `Node.Left/Top` follow in whole pixels. `ForcedWindowDrag.Owner` hands a just-spawned window to the held cursor. |
+| Drag (`DragLabel`) | Update | Left press over a `UiMovable` root's subtree brings the root to front (`BringToFront`, z bump that never demotes a declared floor) and latches a move; `Node.Left/Top` follow in whole px (before `UiScale`). `ForcedWindowDrag.Owner` hands a just-spawned window to the held cursor. |
 | Right-click close | PreUpdate | Press + release over the same window emits `UiCloseRequested` on it (drag-off cancels). The right button is consumed while parked over a window. |
 | Popup dismissal | PreUpdate | A left press outside a `UiPopup` subtree, or any right press, despawns it. |
 
@@ -752,8 +828,21 @@ Companions:
   `SetSize`, `HideChildren`, `ShowChildren`, `Hidden`) that mark
   `SetChanged<Node>` only on a real change.
 
+## Upgrading: renamed names
+
+The layout names no longer say which library solves the layout. There are no `[Obsolete]` aliases.
+
+| Old name | New name |
+|---|---|
+| `UiClayContext` | `UiLayoutContext` |
+| `UiClayContext.ScrollClayToEntity` | `UiLayoutContext.ScrollElementToEntity` |
+| `GetScrollContainerData(clayId:)` | `GetScrollContainerData(elementId:)` |
+| `ComputedNode.ClayId` | `ComputedNode.ElementId` |
+| `ScrollbarOverlays.ByClayId`, `HorizontalByClayId` | `ByElementId`, `HorizontalByElementId` |
+| `SelfEditGeometry.TextClayId`, `NodeClayId` | `TextElementId`, `NodeElementId` |
+
 ## Sample
 
-`samples/TinyEcsGame/UiDemoPlugin.cs` exercises the entire surface against
-a Raylib renderer: layout, scroll + overlay scrollbar, ZIndex layering,
-sliders, checkboxes, a popover menu, hover styling, and pointer event observers.
+`samples/TinyEcsGame/UiDemoPlugin.cs` exercises the entire surface: layout, scroll + overlay
+scrollbar, ZIndex layering, sliders, checkboxes, a popover menu, hover styling, and pointer event
+observers. TinyEcsGame draws it with Raylib, `samples/TinyEcsRender` with `UiRenderPlugin`.

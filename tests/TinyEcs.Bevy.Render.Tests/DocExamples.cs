@@ -1,0 +1,1199 @@
+using System.Numerics;
+using SDL;
+using TinyEcs.Bevy.Gltf;
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Markup;
+using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
+using static SDL.SDL3;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>The examples of docs/render.md, run. Change them there too.</summary>
+public class DocExamples
+{
+	private struct Tank;
+	private struct Turret;
+	private struct Enemy;
+	private struct Health { public int Value; }
+	private struct Walking;
+	private sealed class Sound;
+
+	private sealed class OsClipboard : IClipboardBackend
+	{
+		public string? Get() => SdlClipboard.Get();
+		public bool Set(string text) => SdlClipboard.Set(text);
+	}
+
+	private static App NewApp() => new App(new World(), ThreadingMode.Single).AddPlugin(new CameraPlugin());
+
+	private static ulong OpenWindow(App app, float width = 1280, float height = 720)
+		=> app.GetWorld().Entity().Set(new Window { LogicalSize = new(width, height) }).Set(new PrimaryWindow()).ID;
+
+	private static ulong Only<T>(App app) where T : struct
+	{
+		var found = 0ul;
+		foreach (var (entity, _) in app.GetWorld().Query<Data<GlobalTransform>, With<T>>())
+		{
+			Assert.Equal(0ul, found);
+			found = entity.Ref;
+		}
+		Assert.NotEqual(0ul, found);
+		return found;
+	}
+
+	private static unsafe void UseDummyVideo()
+		=> Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
+
+	internal struct StripeMaterial : IMaterial2d<StripeMaterial>
+	{
+		public Color Color;
+		public float Stripes;
+
+		public readonly AlphaMode2d AlphaMode => AlphaMode2d.Blend;
+
+		public readonly void Bind(ref BindGroupBuilder builder)
+		{
+			builder.Uniform(0, Color.ToLinear());
+			builder.Uniform(1, Stripes);
+		}
+
+		public const string Shader = """
+			#import tinyecs::mesh2d
+			@group(2) @binding(0) var<uniform> color: vec4f;
+			@group(2) @binding(1) var<uniform> stripes: f32;
+
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+			    return vec4f(color.rgb, color.a * step(0.5, fract(in.uv.x * stripes)));
+			}
+			""";
+	}
+
+	private static void QuickStartScene(App app)
+	{
+		var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = StripeMaterial.Shader });
+		app.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = shader });
+
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StripeMaterial>> materials) =>
+		{
+			commands.Spawn().Insert(new Camera2d());
+
+			commands.Spawn()
+				.Insert(new Sprite { Image = images.Value.Add(Image.FromFile("Content/pepe.png")) })
+				.Insert(Transform.FromXY(-100, 0));
+
+			commands.Spawn()
+				.Insert(new Mesh2d { Mesh = meshes.Value.Add(Mesh.Circle(50)) })
+				.Insert(new MeshMaterial2d<StripeMaterial>
+				{
+					Material = materials.Value.Add(new StripeMaterial { Color = Color.Green, Stripes = 8 }),
+				})
+				.Insert(Transform.FromXY(100, 0));
+
+			commands.Spawn()
+				.Insert(new Node { PositionType = PositionType.Absolute, Left = Val.Px(20), Top = Val.Px(20), Padding = UiRect.All(8) })
+				.Insert(new BackgroundColor(UiColor.Rgba(20, 24, 32, 230)))
+				.Insert(new Text("Hello"))
+				.Insert(new TextFont { Size = 24 })
+				.Insert(new TextColor(UiColor.White));
+		})
+		.InStage(Stage.Startup).Build();
+	}
+
+	[GpuFact]
+	public unsafe void QuickStart()
+	{
+		UseDummyVideo();
+		var app = new App();
+		app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+		app.AddPlugin(new WgpuPlugin());
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+		var errors = new List<string>();
+		app.SetErrorHandler((_, e) => errors.Add(e.Message));
+		QuickStartScene(app);
+
+		var frames = 0;
+		app.AddSystem(() =>
+		{
+			var quit = new SDL_Event { window = new() { type = SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED } };
+			if (++frames == 3)
+				Assert.True(SDL_PushEvent(&quit));
+		}).InStage(Stage.Last).SingleThreaded().Build();
+
+		while (!app.GetResource<WindowEvents>().CloseRequested)
+			app.Update();
+
+		app.GetResource<RenderApp>().Dispose();
+		app.GetResource<SdlWindow>().Dispose();
+		Assert.Equal(4, frames);
+		Assert.Empty(errors);
+	}
+
+	// The dummy window shows nothing: the same scene into an image.
+	[GpuFact]
+	public void QuickStartPicture()
+	{
+		using var h = new RenderHarness(500, 300, camera: false);
+		h.App.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
+		QuickStartScene(h.App);
+		h.Frame();
+		h.Get<Camera>(Only<Camera2d>(h.App)).Target = new() { Image = h.Target };
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var background = h.Pixel(490, 290);
+		Assert.NotEqual(background, h.Pixel(150, 150));      // the sprite, 100 left of the centre
+		var stripes = Enumerable.Range(300, 100).Select(x => h.Pixel(x, 150) == background).ToArray();
+		Assert.Equal(8, stripes.Zip(stripes.Skip(1)).Count(p => p.First && !p.Second));
+		var label = Enumerable.Range(20, 60).SelectMany(x => Enumerable.Range(20, 30).Select(y => h.Pixel(x, y))).ToArray();
+		Assert.Contains((255, 255, 255, 255), label);
+		Assert.Contains(label, p => p.R < 40);
+	}
+
+	[GpuFact]
+	public void Sprites()
+	{
+		using var h = new RenderHarness(200, 100);
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var pepe = images.Value.Add(Image.FromPixels(20, 20, Enumerable.Repeat((byte)255, 1600).ToArray()));
+			commands.Spawn().Insert(new Sprite { Image = pepe });                                  // as large as the image
+			commands.Spawn().Insert(new Sprite { Image = pepe, Color = Color.Red, FlipX = true }).Insert(Transform.FromXY(-60, 0));   // tinted, mirrored
+			commands.Spawn().Insert(new Sprite { Image = pepe, CustomSize = new Vector2(100, 40) }).Insert(Transform.FromXY(0, -30));
+			commands.Spawn().Insert(Sprite.FromColor(Color.Blue, new Vector2(64, 8))).Insert(Anchor.BottomLeft).Insert(Transform.FromXY(0, 30));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal((255, 255, 255, 255), h.Pixel(100, 50));
+		Assert.Equal((0, 0, 0, 255), h.Pixel(115, 50));
+		Assert.Equal((255, 0, 0, 255), h.Pixel(40, 50));
+		Assert.Equal((255, 255, 255, 255), h.Pixel(55, 80));
+		Assert.Equal((0, 0, 255, 255), h.Pixel(160, 15));   // from (0, 30) to the right and up
+		Assert.Equal((0, 0, 0, 255), h.Pixel(98, 15));
+	}
+
+	[Fact]
+	public void SpriteAnimation()
+	{
+		var app = NewApp().AddResource(new Time { Total = 1300 });
+		var sprite = app.GetWorld().Entity().Set(new Sprite { Atlas = new TextureAtlas { Index = 2 } }).Set(new Walking()).ID;
+		app.AddSystem((Query<Data<Sprite>, With<Walking>> sprites, Res<Time> time) =>
+		{
+			foreach (var (_, sprite) in sprites)
+				if (sprite.Ref.Atlas is { } atlas)
+					sprite.Ref.Atlas = atlas with { Index = (int)(time.Value.Total / 100) % 8 };   // ten a second
+		})
+		.InStage(Stage.Update).Build();
+
+		app.Update();
+		Assert.Equal(5, app.GetWorld().Get<Sprite>(sprite).Atlas!.Value.Index);
+	}
+
+	[GpuFact]
+	public void SpriteModes()
+	{
+		using var h = new RenderHarness(220, 220);
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var pepe = images.Value.Add(Image.FromPixels(20, 20, Enumerable.Repeat((byte)255, 1600).ToArray()));
+			var size = new Vector2(200, 60);
+			var photo = new Sprite { Image = pepe, CustomSize = size, ImageMode = SpriteImageMode.Scale(SpriteScalingMode.FitCenter) };
+			var floor = new Sprite { Image = pepe, CustomSize = size, ImageMode = SpriteImageMode.Tiled(true, true, 0.5f) };
+			var panel = new Sprite
+			{
+				Image = pepe,
+				CustomSize = size,
+				ImageMode = SpriteImageMode.Sliced(new TextureSlicer { Border = BorderRect.All(8) }),   // the corners keep their size
+			};
+			commands.Spawn().Insert(photo).Insert(Transform.FromXY(0, 70));
+			commands.Spawn().Insert(floor);
+			commands.Spawn().Insert(panel).Insert(Transform.FromXY(0, -70));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal((255, 255, 255, 255), h.Pixel(110, 40));
+		Assert.Equal((0, 0, 0, 255), h.Pixel(60, 40));      // fitted: 60 wide
+		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 110));
+		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
+	}
+
+	[GpuFact]
+	public void ColoredMesh()
+	{
+		using var h = new RenderHarness(120, 120);
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<ColorMaterial>> colors) =>
+		{
+			commands.Spawn()
+				.Insert(new Mesh2d { Mesh = meshes.Value.Add(Mesh.RegularPolygon(50, 6)) })
+				.Insert(new MeshMaterial2d<ColorMaterial>
+				{
+					Material = colors.Value.Add(new ColorMaterial { Color = Color.Red with { A = 0.5f }, AlphaMode = AlphaMode2d.Blend }),
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.InRange(h.Pixel(60, 60).R, 187, 188);   // half of linear red
+		Assert.Equal((0, 0, 0, 255), h.Pixel(5, 5));
+	}
+
+	private struct WaveMaterial : IMaterial2d<WaveMaterial>
+	{
+		public Vector4 Tint;
+		public Handle<Image> Texture;
+		public float Seconds;
+
+		public readonly AlphaMode2d AlphaMode => AlphaMode2d.Opaque;
+
+		public readonly void Bind(ref BindGroupBuilder builder)
+		{
+			builder.Uniform(0, Tint);          // @group(2) @binding(0) var<uniform> tint: vec4f;
+			builder.Texture(1, Texture);       // @group(2) @binding(1) var image: texture_2d<f32>;
+			builder.Sampler(2, Texture);       // @group(2) @binding(2) var image_sampler: sampler;
+			builder.Uniform(3, Seconds);
+		}
+	}
+
+	[GpuFact]
+	public void MaterialWithAnImageAndTime()
+	{
+		using var h = new RenderHarness();
+		var app = h.App.AddResource(new Time { Total = 1000 });
+		var shader = h.Shaders.Add(new Shader
+		{
+			Source = """
+				#import tinyecs::mesh2d
+				@group(2) @binding(0) var<uniform> tint: vec4f;
+				@group(2) @binding(1) var image: texture_2d<f32>;
+				@group(2) @binding(2) var image_sampler: sampler;
+				@group(2) @binding(3) var<uniform> seconds: f32;
+				@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+				    return apply_alpha_mode(textureSample(image, image_sampler, in.uv) * tint * seconds);
+				}
+				""",
+		});
+		app.AddPlugin(new Material2dPlugin<WaveMaterial> { FragmentShader = shader });
+		app.AddSystem((Query<View<MeshMaterial2d<WaveMaterial>>> waves, ResMut<Assets<WaveMaterial>> materials, Res<Time> time) =>
+		{
+			foreach (var (_, wave) in waves)
+				materials.Value.GetMut(wave.Ref.Material).Seconds = time.Value.Total / 1000;
+		})
+		.InStage(Stage.Update).Build();
+		var white = h.Images.Add(Image.FromPixels(1, 1, [255, 255, 255, 255]));
+		h.Spawn(new Mesh2d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(40, 40)) },
+			new MeshMaterial2d<WaveMaterial> { Material = app.GetResource<Assets<WaveMaterial>>().Add(new() { Tint = new(1, 0, 1, 1), Texture = white }) });
+
+		h.Frame();
+		Assert.Equal((255, 0, 255, 255), h.Pixel(32, 32));
+		app.GetResource<Time>().Total = 0;
+		h.Frame();
+		Assert.Equal((0, 0, 0, 255), h.Pixel(32, 32));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void VertexShader()
+	{
+		using var h = new RenderHarness(100, 100);
+		var app = h.App;
+		var shaders = app.GetResource<Assets<Shader>>();
+		var stripes = shaders.Add(new Shader { Source = StripeMaterial.Shader });
+		var sway = shaders.Add(new Shader
+		{
+			Source = """
+				#import tinyecs::mesh2d
+				@vertex fn vertex(in: VertexInput) -> VertexOutput {
+				    var moved = in;
+				    moved.position.x += in.uv.y * 20.0;
+				    return mesh2d_vertex(moved);
+				}
+				""",
+		});
+		app.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = stripes, VertexShader = sway });
+		// One stripe: the right half of the rectangle is filled.
+		h.Spawn(new Mesh2d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(40, 40)) },
+			new MeshMaterial2d<StripeMaterial> { Material = app.GetResource<Assets<StripeMaterial>>().Add(new() { Color = Color.Green, Stripes = 1 }) });
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal((0, 0, 0, 255), h.Pixel(75, 32));     // the top stays: x 50..70 is filled
+		Assert.NotEqual((0, 0, 0, 255), h.Pixel(65, 32));
+		Assert.NotEqual((0, 0, 0, 255), h.Pixel(85, 68));  // the bottom moved right by 20
+		Assert.Equal((0, 0, 0, 255), h.Pixel(65, 68));
+	}
+
+	internal struct Stripes3d : IMaterial<Stripes3d>
+	{
+		public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Color.Green.ToLinear());
+
+		public const string Shader = """
+			#import tinyecs::pbr
+			@group(2) @binding(0) var<uniform> color: vec4f;
+
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+			    var pbr_input = pbr_input_new();
+			    pbr_input.material.base_color = color * step(0.5, fract(in.uv.x * 8.0));
+			    pbr_input.world_position = in.world_position;
+			    pbr_input.world_normal = normalize(in.world_normal);
+			    pbr_input.N = pbr_input.world_normal;
+			    pbr_input.V = calculate_view(in.world_position);
+			    return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void BallInTheSun()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
+				.Insert(new MeshMaterial3d<StandardMaterial>
+				{
+					Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
+				});
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 3000 })
+				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.AddSystem((Query<Data<Camera>> cameras) =>
+		{
+			foreach (var (_, camera) in cameras)
+				camera.Ref.Target = new() { Image = h.Target };
+		})
+		.InStage(Stage.First).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var (lit, dark) = (h.Pixel(36, 24), h.Pixel(26, 41));
+		Assert.True(lit.R > 100 && lit.R > lit.B + 50, $"{lit}");
+		Assert.InRange(dark.R, 5, lit.R / 2);   // the ambient light
+	}
+
+	[GpuFact]
+	public void MaterialThatIsLit()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = Stripes3d.Shader }) });
+		var camera = h.Spawn(new Camera3d(), new Camera { Target = new() { Image = h.Target } });
+		app.GetWorld().Set(camera, Transform.FromXYZ(0, 0, 3));
+		h.Spawn(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(4, 4)) },
+			new MeshMaterial3d<Stripes3d> { Material = app.GetResource<Assets<Stripes3d>>().Add(new()) });
+		var sun = h.Spawn(new DirectionalLight { Illuminance = 3000 });
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		// Each half metre is dark and then green.
+		var (stripe, gap) = (h.Pixel(41, 32), h.Pixel(34, 32));
+		Assert.True(stripe.G > stripe.R + 100 && Math.Abs(gap.G - gap.R) <= 1, $"{stripe}, {gap}");
+		app.GetWorld().Delete(sun);
+		h.Frame();
+		Assert.True(h.Pixel(41, 32).G < stripe.G - 50);
+	}
+
+	// Stripes3d with a mask.
+	private struct Slats : IMaterial<Slats>
+	{
+		public readonly AlphaMode AlphaMode => AlphaMode.Mask(0.5f);
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Color.Green.ToLinear());
+
+		public const string Prepass = """
+			#import tinyecs::mesh3d
+
+			@fragment fn fragment(in: VertexOutput) {
+			    prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void ShadowsOnTheFloor()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		var shaders = app.GetResource<Assets<Shader>>();
+		app.AddPlugin(new MaterialPlugin<Slats>
+		{
+			FragmentShader = shaders.Add(new Shader { Source = Stripes3d.Shader }),
+			PrepassFragmentShader = shaders.Add(new Shader { Source = Slats.Prepass }),
+		});
+		app.GetResource<DirectionalLightShadowMap>().Size = 4096;   // sharper than with 2048
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<Slats>> slats) =>
+		{
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 3000, ShadowMapsEnabled = true })
+				.Insert(new CascadeShadowConfigBuilder { MaximumDistance = 60 }.Build())
+				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+
+			commands.Spawn().Insert(new Camera3d()).Insert(new Camera { Target = new() { Image = h.Target } })
+				.Insert(Transform.FromXYZ(0, 6, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
+			// 2 m above the floor: its shadow is 1 m to the left and 1.5 m up the picture.
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(2, 1)) }).Insert(new MeshMaterial3d<Slats> { Material = slats.Value.Add(new()) })
+				.Insert(Transform.FromXYZ(1, 2, 1.8f));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal([10f, 60f], (float[])[app.GetWorld().Get<CascadeShadowConfig>(Only<DirectionalLight>(app)).Bounds[0], app.GetWorld().Get<CascadeShadowConfig>(Only<DirectionalLight>(app)).Bounds[^1]]);
+		// Eight slats of 12 cm and their gaps, 3 pixels each.
+		var row = Enumerable.Range(20, 24).Select(x => h.Pixel(x, 35).R).ToArray();
+		var changes = row.Zip(row[1..]).Count(pair => pair.First > 100 != pair.Second > 100);
+		Assert.True(changes > 8, string.Join(' ', row));
+	}
+
+	[GpuFact]
+	public void ShadowsOfALamp()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		app.GetResource<PointLightShadowMap>().Size = 2048;         // sharper than with 1024
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new PointLight { Range = 8, ShadowMapsEnabled = true })
+				.Insert(Transform.FromXYZ(0, 3, 0));
+
+			commands.Spawn().Insert(new Camera3d()).Insert(new Camera { Target = new() { Image = h.Target } })
+				.Insert(Transform.FromXYZ(0, 10, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			var material = materials.Value.Add(new());
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = material });
+			// To the left and right of it, 1 m high: their shadows are half as far away again.
+			var cube = meshes.Value.Add(Mesh.Cuboid(0.4f, 0.4f, 0.4f));
+			foreach (var x in new[] { -2f, 2 })
+				commands.Spawn().Insert(new Mesh3d { Mesh = cube }).Insert(new MeshMaterial3d<StandardMaterial> { Material = material }).Insert(Transform.FromXYZ(x, 1, 0));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		// 7.7 pixels for a metre.
+		Assert.All([9, 54], x => Assert.True(h.Pixel(x, 32).R + 60 < h.Pixel(x, 55).R, $"{h.Pixel(x, 32)} at {x}, {h.Pixel(x, 55)} beside it"));
+	}
+
+	[Fact]
+	public void Models()
+	{
+		using var file = new GltfBuilder();
+		file.Mesh($"\"POSITION\":{file.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0))}");
+		file.Nodes.Add("""{"mesh":0}""");
+		File.Move(file.WriteGlb(), "Content/tree.glb", true);
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var tree = gltf.Load("Content/tree.glb");
+			foreach (var warning in tree.Warnings)
+				Console.WriteLine(warning);
+			tree.Spawn(commands).Insert(Transform.FromXYZ(-2, 0, 0));
+			tree.Spawn(commands).Insert(Transform.FromXYZ(2, 0, 0) with { Scale = new(1.5f) });
+			commands.InsertResource(tree);    // to spawn more of it, and to unload it
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((GltfLoader gltf, Res<Gltf.Gltf> tree) => gltf.Unload(tree.Value)).InStage(Stage.Last).Build();
+		app.Update();
+		File.Delete("Content/tree.glb");
+
+		List<float> places = [];
+		foreach (var (_, global) in app.GetWorld().Query<Data<GlobalTransform>, With<Mesh3d>>())
+			places.Add(global.Ref.Translation.X);
+		Assert.Equal([-2, 2], places.Order());
+		Assert.Equal(0, app.GetResource<Assets<Mesh>>().Count);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void Transforms()
+	{
+		var app = NewApp().AddResource(new Time { Frame = 0.5f });
+		app.AddSystem((Commands commands) =>
+		{
+			var tank = commands.Spawn().Insert(new Tank()).Insert(Transform.FromXY(100, 50));
+			var turret = commands.Spawn().Insert(new Turret()).Insert(new Transform
+			{
+				Translation = new Vector3(0, 10, 1),
+				Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2),
+			});
+			commands.AddChild(tank, turret);
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<Transform>, With<Tank>> tanks, Res<Time> time) =>
+		{
+			foreach (var (_, transform) in tanks)
+				transform.Ref.Translation.X += 60 * time.Value.Frame;   // the turret follows
+		})
+		.InStage(Stage.Update).Build();
+
+		var muzzle = Vector3.Zero;
+		app.AddSystem((Query<View<GlobalTransform>, With<Turret>> turrets) =>
+		{
+			foreach (var (_, placed) in turrets)
+				muzzle = Vector3.Transform(new Vector3(20, 0, 0), placed.Ref.Value);
+		})
+		.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+
+		app.Update();
+		Assert.Equal(new Vector3(130, 60, 1), app.GetWorld().Get<GlobalTransform>(Only<Turret>(app)).Translation);
+		Assert.True(Vector3.Distance(new(130, 80, 1), muzzle) < 1e-3f);
+	}
+
+	[Fact]
+	public void TransformsBeforeThePluginAreNotPlaced()
+	{
+		var world = new World();
+		var early = world.Entity().Set(Transform.FromXY(1, 0)).ID;
+		new App(world, ThreadingMode.Single).AddPlugin(new TransformPlugin()).Update();
+		Assert.False(world.Has<GlobalTransform>(early));
+	}
+
+	[Fact]
+	public void Required()
+	{
+		var app = NewApp();
+		ulong first = 0, second = 0;
+		app.RequireComponent<Enemy, Health>(() => new Health { Value = 100 });
+
+		app.AddSystem((Commands commands) =>
+		{
+			first = commands.Spawn().Insert(new Enemy()).Id;                                     // Health 100
+			second = commands.Spawn().Insert(new Enemy()).Insert(new Health { Value = 5 }).Id;   // Health 5
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.Update();
+		Assert.Equal(100, app.GetWorld().Get<Health>(first).Value);
+		Assert.Equal(5, app.GetWorld().Get<Health>(second).Value);
+	}
+
+	[Fact]
+	public void Schedules()
+	{
+		var app = NewApp();
+		var steps = 0;
+		var step = Stage.Custom("PhysicsStep");
+		app.AddSchedule(step);
+		app.AddSystem(() => steps++).InStage(step).Build();
+
+		app.Update();             // does not run it
+		app.RunSchedule(step);
+		app.RunSchedule(step);    // twice between two frames
+
+		Assert.Equal(2, steps);
+	}
+
+	[Fact]
+	public void Errors()
+	{
+		var app = NewApp();
+		var images = app.GetResource<Assets<Image>>();
+		string? reported = null;
+		app.SetErrorHandler((source, _) => reported = source);
+
+		try
+		{
+			images.Add(Image.FromEncoded([1, 2, 3]));
+		}
+		catch (InvalidDataException e)
+		{
+			app.ReportError("level.png", e);
+		}
+
+		Assert.Equal("level.png", reported);
+	}
+
+	[Fact]
+	public void AssetStore()
+	{
+		var app = NewApp();
+		var images = app.GetResource<Assets<Image>>();
+		app.AddResource(new Assets<Sound>());                      // a type of your own
+
+		Handle<Image> handle = images.Add(Image.FromPixels(1, 1, [255, 0, 0, 255]));
+		images.GetMut(handle).Filter = ImageFilter.Nearest;        // marked as changed
+		if (images.TryGet(handle, out var image))
+			Console.WriteLine($"{image.Width}x{image.Height}");
+		images.Remove(handle);
+
+		Assert.False(images.TryGet(handle, out _));
+		Assert.False(images.TryGet(default, out _));
+		Assert.NotEqual(handle, images.Add(Image.NewRenderTarget(1, 1)));
+	}
+
+	[Fact]
+	public void Images()
+	{
+		var images = new Assets<Image>();
+		var pixels = new byte[2 * 2 * 4];
+
+		var pepe = images.Add(Image.FromFile("Content/pepe.png"));                               // PNG, JPEG, BMP, TGA
+		var mask = images.Add(Image.FromPixels(4, 4, pixels, ImageFormat.R8Unorm));   // not copied
+		var screen = images.Add(Image.NewRenderTarget(320, 180));                     // for a camera to draw into
+
+		Assert.Equal(3, images.Count);
+		Assert.True(images.TryGet(pepe, out var decoded) && decoded.Format == ImageFormat.Rgba8UnormSrgb);
+		Assert.True(images.TryGet(mask, out var wrapped) && wrapped.Data == pixels);
+		Assert.True(images.TryGet(screen, out var target) && target.IsRenderTarget && target.Data is null);
+	}
+
+	[Fact]
+	public void Meshes()
+	{
+		var app = NewApp().AddResource(new Assets<Mesh>());
+		var meshes = app.GetResource<Assets<Mesh>>();
+
+		var card = meshes.Add(Mesh.Rectangle(64, 96));
+		var coin = meshes.Add(Mesh.Circle(16));
+		var arrow = meshes.Add(new Mesh
+		{
+			Positions = [new(0, 20, 0), new(-10, -10, 0), new(10, -10, 0)],
+			Colors = [Color.Red.ToLinear(), Color.Green.ToLinear(), Color.Blue.ToLinear()],
+		});
+
+		Assert.Equal(3, meshes.Count);
+		Assert.True(meshes.TryGet(card, out var rectangle) && rectangle.Indices!.Length == 6);
+		Assert.True(meshes.TryGet(coin, out var circle) && circle.Positions.Length == 32);
+		Assert.True(meshes.TryGet(arrow, out var custom) && custom.Indices is null);
+	}
+
+	[Fact]
+	public void Shaders()
+	{
+		var shaders = new Assets<Shader>();
+		var noise = new Shader
+		{
+			ImportName = "noise",
+			Source = """
+				fn noise(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453); }
+				""",
+		};
+		var grain = new Shader
+		{
+			Source = """
+				#import noise
+
+				@fragment
+				fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+				#ifdef GRAIN
+				    return vec4f(vec3f(noise(uv)), 1.0);
+				#else
+				    return vec4f(1.0);
+				#endif
+				}
+				""",
+		};
+		shaders.Add(noise);
+		shaders.Add(grain);
+
+		var imports = new Dictionary<string, string> { [noise.ImportName] = noise.Source };
+		var with = ShaderPreprocessor.Process(grain.Source, imports, ["GRAIN"]);
+		Assert.Contains("fn noise", with);
+		Assert.Contains("noise(uv)", with);
+		Assert.DoesNotContain("vec4f(1.0)", with);
+		Assert.DoesNotContain("#", with);
+		Assert.Contains("vec4f(1.0)", ShaderPreprocessor.Process(grain.Source, imports, []));
+	}
+
+	[Fact]
+	public void Atlases()
+	{
+		var app = NewApp().AddResource(new Assets<TextureAtlasLayout>());
+		var layouts = app.GetResource<Assets<TextureAtlasLayout>>();
+
+		// 4 columns, 2 rows of 32x32 tiles, 1 pixel between them
+		var walk = layouts.Add(TextureAtlasLayout.FromGrid(new Vector2(32, 32), 4, 2, padding: new Vector2(1, 1)));
+		var frame = new TextureAtlas { Layout = walk, Index = 5 };   // second row, second column
+
+		Assert.True(layouts.TryGet(frame.Layout, out var layout));
+		Assert.Equal(new Rect { Min = new(33, 33), Max = new(65, 65) }, layout.Textures[frame.Index]);
+	}
+
+	[Fact]
+	public void CameraWithAFixedHeight()
+	{
+		var app = NewApp();
+		OpenWindow(app);
+		app.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(Transform.FromXY(0, 100))
+				.Insert(new Projection { ScalingMode = ScalingMode.FixedVertical(360), Scale = 0.5f });
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.Update();
+		var camera = app.GetWorld().Get<Camera>(Only<Camera2d>(app));
+		Assert.Equal(new Rect { Min = new(-160, 10), Max = new(160, 190) }, camera.WorldArea);
+	}
+
+	// The table of scaling modes: a 1280x720 viewport.
+	[Fact]
+	public void ScalingModes()
+	{
+		static Vector2 Shown(ScalingMode mode) => new Projection { ScalingMode = mode }.Area(new(1280, 720)).Size;
+		Assert.Equal(new(1280, 720), Shown(ScalingMode.WindowSize));
+		Assert.Equal(new(400, 400), Shown(ScalingMode.Fixed(400, 400)));
+		Assert.Equal(new(640, 360), Shown(ScalingMode.FixedVertical(360)));
+		Assert.Equal(new(320, 180), Shown(ScalingMode.FixedHorizontal(320)));
+		Assert.Equal(new(640, 360), Shown(ScalingMode.AutoMin(320, 360)));
+		Assert.Equal(new(320, 180), Shown(ScalingMode.AutoMax(320, 360)));
+	}
+
+	[Fact]
+	public void SeveralCameras()
+	{
+		var app = NewApp();
+		OpenWindow(app);
+		ulong map = 0;
+		app.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera2d());
+
+			map = commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(new Camera
+				{
+					Order = 1,
+					Viewport = new Viewport { X = 1060, Y = 20, Width = 200, Height = 200 },
+					ClearColor = ClearColorConfig.Custom(Color.Black),
+				})
+				.Insert(new Projection { Scale = 10 })
+				.Id;
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.Update();
+		var camera = app.GetWorld().Get<Camera>(map);
+		Assert.Equal(new Vector2(200, 200), camera.LogicalViewportSize);
+		Assert.Equal(new Vector2(2000, 2000), camera.WorldArea.Size);
+		Assert.Equal(new Vector2(1160, 120), camera.WorldToViewport(new GlobalTransform(), Vector3.Zero));
+	}
+
+	[GpuFact]
+	public void CameraIntoAnImage()
+	{
+		using var h = new RenderHarness(400, 200);
+		Handle<Image> shown = default;
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var screen = images.Value.Add(Image.NewRenderTarget(320, 180));
+			commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(new Camera { Order = -1, Target = new RenderTarget { Image = screen } })
+				.Insert(RenderLayers.Layer(1));                        // draws what is on layer 1
+			commands.Spawn().Insert(new Sprite { Image = screen });    // on layer 0, for the camera of the window
+			shown = screen;
+			commands.Spawn().Insert(Sprite.FromColor(Color.Blue, new(100, 100))).Insert(RenderLayers.Layer(1));
+		})
+		.InStage(Stage.Startup).Build();
+
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Equal((0, 0, 255, 255), h.Pixel(200, 100));
+		Assert.NotEqual((0, 0, 0, 255), h.Pixel(50, 100));   // the grey the image was cleared to
+		Assert.Equal((0, 0, 0, 255), h.Pixel(20, 100));      // past it
+		Assert.Equal(320 * 180 * 4, h.Render.ReadImage(shown).Length);
+	}
+
+	[GpuFact]
+	public void ACameraSeesItsOwnImageAsItWasBefore()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Sprite { Image = h.Target, CustomSize = new(32, 32) });
+		h.Spawn(Sprite.FromColor(Color.Red, new(8, 8)), Transform.FromXY(-24, 0));
+		h.Frame();
+		Assert.NotEqual((255, 0, 0, 255), h.Pixel(20, 32));   // where the copy of the red one belongs
+		h.Frame();
+		Assert.Equal((255, 0, 0, 255), h.Pixel(20, 32));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void ClearColorNoneKeepsWhatLowerOrdersDrew()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(Sprite.FromColor(Color.Red, new(20, 20)));
+		var over = h.SpawnCamera(1, ClearColorConfig.None);
+		h.Frame();
+		Assert.Equal((255, 0, 0, 255), h.Pixel(32, 32));
+		h.App.GetWorld().Set(over, RenderLayers.Layer(1));
+		h.Frame();
+		Assert.Equal((255, 0, 0, 255), h.Pixel(32, 32));
+		h.Get<Camera>(over).ClearColor = ClearColorConfig.Custom(Color.Blue);
+		h.Frame();
+		Assert.Equal((0, 0, 255, 255), h.Pixel(32, 32));
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void CursorToWorldAndBack()
+	{
+		var app = NewApp().AddPlugin(new InputPlugin());
+		OpenWindow(app, 800, 600);
+		app.GetWorld().Entity().Set(new Camera2d()).Set(Transform.FromXY(1000, 0));
+		app.GetResource<MouseInput>().SetSnapshot(new(500, 200), MouseButtons.None);
+		app.GetResource<MouseInput>().Update(0);
+
+		Vector2? found = null, back = null;
+		app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera2d>> cameras, Res<MouseInput> mouse) =>
+		{
+			foreach (var (camera, placed) in cameras)
+			{
+				if (camera.Ref.ViewportToWorld2D(placed.Ref, mouse.Value.Position) is not { } world)
+					continue;   // nothing to draw to
+				Vector2? label = camera.Ref.WorldToViewport(placed.Ref, new Vector3(world, 0));
+				(found, back) = (world, label);
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.Update();
+		Assert.Null(found); // no frame computed the camera yet
+		app.Update();
+		Assert.True(Vector2.Distance(new(1100, 100), found!.Value) < 1e-2f);
+		Assert.True(Vector2.Distance(new(500, 200), back!.Value) < 1e-2f);
+	}
+
+	[Fact]
+	public void CursorOnTheFloor()
+	{
+		var app = NewApp().AddPlugin(new InputPlugin());
+		OpenWindow(app, 800, 600);
+		app.GetResource<MouseInput>().SetSnapshot(new(500, 150), MouseButtons.None);
+		app.GetResource<MouseInput>().Update(0);
+		app.GetWorld().Entity().Set(new Camera3d()).Set(Transform.FromXYZ(3, 4, 4).LookingAt(new(3, 0, 1), Vector3.UnitY));
+
+		Vector3? floor = null;
+		app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera3d>> cameras, Res<MouseInput> mouse) =>
+		{
+			foreach (var (camera, placed) in cameras)
+			{
+				if (camera.Ref.ViewportToWorld(placed.Ref, mouse.Value.Position) is not { } ray || ray.Direction.Y >= 0)
+					continue;   // nothing to draw to, or the sky
+				floor = ray.At(-ray.Origin.Y / ray.Direction.Y);
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.Update();
+		app.Update();
+		// To the right of the middle, which is (3, 0, 1), and farther away.
+		Assert.True(Vector3.Distance(new(3.8173f, 0, -0.5325f), floor!.Value) < 1e-3f, $"{floor}");
+	}
+
+	[Fact]
+	public void VisibilityLayersAndCulling()
+	{
+		var app = NewApp();
+		OpenWindow(app);
+		ulong crate = 0, far = 0, marker = 0;
+		app.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera2d());   // sees layer 0
+			commands.Spawn().Insert(new Camera2d()).Insert(new Camera { Order = 1 })
+				.Insert(new RenderLayers { Mask = 0b11 });   // layers 0 and 1
+
+			crate = commands.Spawn()
+				.Insert(Transform.FromXY(50, 0))
+				.Insert(Visibility.Inherited)
+				.Insert(new Bounds2d { Min = new Vector2(-16, -16), Max = new Vector2(16, 16) })
+				.Id;
+			far = commands.Spawn().Insert(Transform.FromXY(5000, 0)).Insert(Visibility.Inherited)
+				.Insert(new Bounds2d { Min = new Vector2(-16, -16), Max = new Vector2(16, 16) }).Id;
+			marker = commands.Spawn()
+				.Insert(Transform.FromXY(50, 0))
+				.Insert(Visibility.Inherited)
+				.Insert(RenderLayers.Layer(1))
+				.Id;
+		})
+		.InStage(Stage.Startup).Build();
+
+		var seen = new HashSet<ulong>();
+		app.AddSystem((Query<View<ViewVisibility>> entities) =>
+		{
+			foreach (var (entity, visible) in entities)
+				if (visible.Ref.Value)
+					seen.Add(entity.Ref);
+		})
+		.InStage(Stage.PostUpdate).After(VisibilitySystems.Check).Build();
+
+		app.Update();
+		Assert.Equal([crate, marker], seen.Order());
+		Assert.False(app.GetWorld().Get<ViewVisibility>(far).Value);
+	}
+
+	[Fact]
+	public void WindowInputTextAndTime()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new SdlWindowPlugin());
+		using var sdl = app.GetResource<SdlWindow>();
+
+		var typed = "";
+		app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time> time) =>
+		{
+			foreach (var (_, window) in windows)
+			{
+				window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
+				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
+					window.Ref.LogicalSize = new Vector2(1920, 1080);
+				window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((EventReader<CharInput> chars) =>
+		{
+			foreach (var c in chars)
+				typed = c.Value == '\b' ? typed[..^Math.Min(1, typed.Length)] : typed + c.Value;
+		})
+		.InStage(Stage.Update).Build();
+
+		PushKey(SDL_Scancode.SDL_SCANCODE_F11);
+		PushText("ab"u8);
+		PushKey(SDL_Scancode.SDL_SCANCODE_BACKSPACE);
+		app.Update();
+		app.Update();
+		Assert.Equal("a", typed);
+		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
+		{
+			Assert.StartsWith("0 s, cursor", window.Ref.Title);
+			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+		}
+	}
+
+	private static unsafe void PushKey(SDL_Scancode scancode)
+	{
+		var e = new SDL_Event { key = new() { type = SDL_EventType.SDL_EVENT_KEY_DOWN, scancode = scancode, down = true } };
+		Assert.True(SDL_PushEvent(&e));
+	}
+
+	private static unsafe void PushText(ReadOnlySpan<byte> literal)
+	{
+		fixed (byte* text = literal)
+		{
+			var e = new SDL_Event { text = new() { type = SDL_EventType.SDL_EVENT_TEXT_INPUT, text = text } };
+			Assert.True(SDL_PushEvent(&e));
+		}
+	}
+
+	[Fact]
+	public void Clipboard()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new SdlWindowPlugin());
+		using var sdl = app.GetResource<SdlWindow>();
+
+		app.AddPlugin(new UiTextEditPlugin());
+		app.GetResource<UiClipboard>().Backend = new OsClipboard();
+
+		app.GetResource<UiClipboard>().Text = "copied";
+		Assert.Equal("copied", SdlClipboard.Get());
+		Assert.IsType<OsClipboard>(app.GetResource<ActiveTextEdit>().ClipboardStore.Backend);
+		Assert.False(app.GetResource<UiClipboard>().OsRefusedWrite);
+	}
+
+	[GpuFact]
+	public void UiFontsAndZoom()
+	{
+		using var h = new RenderHarness(200, 100);
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf"), Target = new() { Image = h.Target } });
+		app.GetResource<UiFontRegistry>().Register(1, Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+		app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and sharp
+
+		ulong label = 0, missing = 0;
+		app.AddSystem((Commands commands) =>
+		{
+			label = commands.Spawn().Insert(new Node()).Insert(new Text("Hello")).Insert(new TextFont { FontId = 1, Size = 20 }).Id;
+			missing = commands.Spawn().Insert(new Node()).Insert(new Text("Hello")).Insert(new TextFont { FontId = 7, Size = 20 }).Id;
+			commands.Spawn().Insert(new BackgroundColor(UiColor.Red))
+				.Insert(new Node { PositionType = PositionType.Absolute, Left = Val.Px(100), Width = Val.Px(20), Height = Val.Px(20) });
+		}).InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Contains("id 7", Assert.Single(h.Errors).Error.Message);
+		Assert.Equal(20, app.GetWorld().Get<ComputedNode>(label).Size.Y);
+		Assert.Equal(0, app.GetWorld().Get<ComputedNode>(missing).Size.X);
+		Assert.Equal((0, 0, 0, 255), h.Pixel(148, 28));
+		Assert.Equal((255, 0, 0, 255), h.Pixel(152, 28));
+		Assert.Equal((0, 0, 0, 255), h.Pixel(182, 28));
+	}
+
+	[GpuFact]
+	public void UiPluginOfTheApp()
+	{
+		using var h = new RenderHarness();
+		var app = h.App;
+		var fonts = new UiFontRegistry();
+		app.AddPlugin(new UiPlugin { TextMeasurer = new FontTextMeasurer(fonts) });
+		app.AddResource(fonts);   // after UiPlugin, in place of the empty one it adds
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+
+		var label = app.GetWorld().Entity().Set(new Node { AlignSelf = AlignSelf.Start }).Set(new Text("Hello")).Set(new TextFont { Size = 20 }).ID;
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Equal(new FontTextMeasurer(fonts).MeasureText("Hello", 0, 20, 0).Width, app.GetWorld().Get<ComputedNode>(label).Size.X, 1f);
+	}
+
+	[GpuFact]
+	public void UiImages()
+	{
+		using var h = new RenderHarness(200, 200);
+		h.App.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target } });
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var pepe = images.Value.Add(Image.FromPixels(1, 1, [255, 255, 255, 255]));
+			var parent = commands.Spawn().Insert(new Node { FlexDirection = FlexDirection.Column, AlignItems = AlignItems.Start });
+			var round = commands.Spawn()
+				.Insert(new Node { Width = Val.Px(64), Height = Val.Px(64) })
+				.Insert(new UiImage { ImageData = pepe })
+				.Insert(BorderRadius.All(32));
+			var tiled = commands.Spawn()
+				.Insert(new Node { Width = Val.Px(200), Height = Val.Px(100) })
+				.Insert(new UiImage { ImageData = new UiImageDraw { Image = pepe, Fit = new ImageFit { Size = BackgroundSize.Contain }, Repeat = true, Opacity = 0.5f } });
+			commands.AddChild(parent, round);
+			commands.AddChild(parent, tiled);
+		}).InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
+		Assert.Equal((0, 0, 0, 255), h.Pixel(2, 2));          // the corner is round
+		Assert.InRange(h.Pixel(10, 114).R, 127, 128);
+		Assert.InRange(h.Pixel(190, 114).R, 127, 128);        // tiled to the other end
+	}
+
+	[GpuFact]
+	public void ABrokenShaderIsReportedUntilItChanges()
+	{
+		using var h = new RenderHarness();
+		var log = new List<string>();
+		h.App.SetErrorHandler((source, error) => log.Add($"{source}: {error.Message}"));
+		var shader = h.Shaders.Add(new Shader { Source = "#import tinyecs::mesh2d\n@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f { return nonsense; }" });
+		h.App.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = shader });
+		h.Spawn(new Mesh2d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(40, 40)) },
+			new MeshMaterial2d<StripeMaterial> { Material = h.App.GetResource<Assets<StripeMaterial>>().Add(new() { Color = Color.Green, Stripes = 1 }) });
+		for (var i = 0; i < 4; i++)
+			h.Frame();
+
+		Assert.Equal(2, log.Count);
+		Assert.Contains(log, l => l.Contains("nonsense"));
+		Assert.Contains(log, l => l.Contains(nameof(StripeMaterial)));
+		h.Shaders.GetMut(shader).Source = StripeMaterial.Shader;
+		h.Frame();
+		h.Frame();
+		Assert.Equal(2, log.Count);
+		Assert.NotEqual((0, 0, 0, 255), h.Pixel(45, 32));
+	}
+
+	private sealed class SeenSprites { public int Count; }
+
+	private sealed class CountPlugin(Action<int> print) : IPlugin
+	{
+		public void Build(App app)
+		{
+			var render = app.GetResource<RenderApp>().App;      // after WgpuPlugin
+			render.AddResource(new SeenSprites());
+
+			app.AddSystem((Query<View<ViewVisibility>, With<Sprite>> sprites, RenderRes<SeenSprites> seen) =>
+			{
+				seen.Value.Count = 0;
+				foreach (var (_, visible) in sprites)
+					if (visible.Ref.Value)
+						seen.Value.Count++;
+			})
+			.InStage(RenderStages.Extract).Build();
+
+			render.AddSystem((Res<SeenSprites> seen) => print(seen.Value.Count))
+				.InStage(RenderSteps.Finish).Before(FinishSets.Present).Build();
+		}
+	}
+
+	[GpuFact]
+	public void PluginInTheRenderApp()
+	{
+		using var h = new RenderHarness();
+		var printed = new List<int>();
+		h.App.AddPlugin(new CountPlugin(printed.Add));
+		h.Spawn(Sprite.FromColor(Color.Red, new(8, 8)));
+		h.Spawn(Sprite.FromColor(Color.Red, new(8, 8)), Transform.FromXY(5000, 0));
+		h.Frame();
+		h.Frame();
+		Assert.Equal([1, 1], printed);
+		Assert.Empty(h.Errors);
+	}
+
+	private struct MyGpuPlugin(BlankDevice device) : IPlugin
+	{
+		public void Build(App app)
+		{
+			if (app.IsPluginAdded<RenderPlugin>())
+				return;                             // or the device you open would be nobody's
+			app.AddPlugin(new RenderPlugin { Device = device, OwnsDevice = true });
+		}
+	}
+
+	[Fact]
+	public void PluginOfAnotherImplementation()
+	{
+		var device = new BlankDevice();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new MyGpuPlugin(device));
+		app.Update();
+		Assert.Same(device, app.GetResource<RenderApp>().Device);
+		app.GetResource<RenderApp>().Dispose();
+		Assert.Equal([0], device.Disposals);
+	}
+
+	// The limits the page names.
+	[Fact]
+	public void ChangedDoesNotSeeGlobalTransform()
+	{
+		var app = NewApp();
+		var entity = app.GetWorld().Entity().Set(new Transform()).ID;
+		var changes = 0;
+		app.AddSystem((Query<View<GlobalTransform>, Changed<GlobalTransform>> moved) => { foreach (var _ in moved) changes++; })
+			.InStage(Stage.Last).Build();
+		app.Update();
+		changes = 0;
+
+		app.GetWorld().Get<Transform>(entity).Translation.X = 5;
+		app.Update();
+		Assert.Equal(5, app.GetWorld().Get<GlobalTransform>(entity).Translation.X);
+		Assert.Equal(0, changes);
+	}
+}

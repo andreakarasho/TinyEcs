@@ -11,8 +11,9 @@ public sealed record SystemAmbiguity(string Schedule, string First, string Secon
 	public override string ToString()
 		=> $"{Schedule}: {First} and {Second}, on {string.Join(", ", Conflicts.Select(Name))}";
 
-	private static string Name(Type type) => type.IsGenericType
-		? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(Name))}>"
+	/// <summary>For messages: <c>Assets&lt;Image&gt;</c>, not <c>Assets`1</c>.</summary>
+	internal static string Name(Type type) => type.IsGenericType
+		? $"{type.Name.Split('`')[0]}<{string.Join(", ", type.GetGenericArguments().Select(Name))}>"
 		: type.Name;
 }
 

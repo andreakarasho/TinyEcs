@@ -31,22 +31,21 @@ public sealed class PopoverPlugin : IPlugin
 {
 	public void Build(App app)
 	{
-		app.AddSystem((Res<UiSurface> surface, Res<UiScale> scale,
+		app.AddSystem((Res<UiSurface> surface, UiNodeScale scale,
 				Query<Data<Popover, Node>> popovers,
-				Res<UiClayContext> layout,
-				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale, popovers, layout.Value, parents, nodes))
+				Res<UiLayoutContext> layout,
+				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale.Boxes, popovers, layout.Value, parents, nodes))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 	}
 
 	private static void Place(
 		Res<UiSurface> surface,
-		Res<UiScale> scaleRes,
+		float scale,
 		Query<Data<Popover, Node>> popovers,
-		UiClayContext layout,
+		UiLayoutContext layout,
 		Query<Data<TinyEcs.Parent>> parents,
 		Query<Data<Node>> nodes)
 	{
-		var scale = scaleRes.Value.Value > 0 ? scaleRes.Value.Value : 1f;
 		var bounds = surface.Value.LogicalSize;
 		foreach (var (ent, pop, node) in popovers)
 		{

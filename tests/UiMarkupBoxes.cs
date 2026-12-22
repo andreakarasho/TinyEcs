@@ -12,7 +12,7 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Tests;
 
 // The page engine's boxes against the ones its Rust original recorded (fixtures/classic_boxes).
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiMarkupBoxesTests
 {
 	private static PageRig Page(string css, string body, MarkupHooks? hooks = null)
@@ -208,10 +208,10 @@ public class UiMarkupBoxesTests
 		p.Docs.SetStyle(p["list"], "color", "red");
 		p.Update();
 		Assert.Equal(114, p.Box(p.E("list")).W);
-		var layout = p.App.GetResource<UiClayContext>();
+		var layout = p.App.GetResource<UiLayoutContext>();
 		layout.SetScrollPosition(p.E("list"), new Vector2(0, 40));
 		Frozen("scroll/after", At(p, ids));
-		var data = layout.GetScrollContainerData(UiClayId.Of(p.E("list")).Id);
+		var data = layout.GetScrollContainerData(UiElementId.Of(p.E("list")).Id);
 		Frozen("scroll/content", [data.ContentDimensions.Height, data.ContentDimensions.Height - data.ScrollContainerDimensions.Height]);
 	}
 
@@ -232,7 +232,7 @@ public class UiMarkupBoxesTests
 			+ "#num { position: sticky; left: 0; width: 20px; height: 40px; flex: none; background-color: red } #code { width: 280px; flex: none; background-color: blue }",
 			"<div id=box><div id=row><div id=num></div><div id=code></div></div></div>");
 		var x = p.Box(p.E("num")).X;
-		p.App.GetResource<UiClayContext>().SetScrollPosition(p.E("box"), new Vector2(150, 0));
+		p.App.GetResource<UiLayoutContext>().SetScrollPosition(p.E("box"), new Vector2(150, 0));
 		p.Update();
 		Assert.Equal((x, x + 20 - 150), (p.Box(p.E("num")).X, p.Box(p.E("code")).X));
 		// Over what scrolls under it.

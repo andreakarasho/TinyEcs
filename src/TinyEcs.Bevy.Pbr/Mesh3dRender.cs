@@ -1,0 +1,217 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.Pbr;
+
+internal struct ExtractedMesh3d<T> where T : struct, IMaterial<T>
+{
+	public Handle<Mesh> Mesh;
+	public Handle<T> Material;
+	public Matrix4x4 World;
+	public Aabb Box;
+	/// <summary>Whether it is left out where a camera does not see its box.</summary>
+	public bool Culled;
+	public RenderLayers Layers;
+	/// <summary>Whether some camera sees it, and whether it casts shadows and gets them.</summary>
+	public bool Seen, Casts, Receives;
+}
+
+/// <summary>Resource of the render app: every 3D mesh with a material of one type that some camera sees, and while a light casts shadows those too that cast one.</summary>
+internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
+{
+	public readonly List<ExtractedMesh3d<T>> Meshes = [];
+
+	// Two queries, as a query has no column for a tag; an entity is in one of them.
+	public void Extract(
+		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
+			Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
+			Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+		Query<Empty, With<NotShadowCaster>> notCasters, Query<Empty, With<NotShadowReceiver>> notReceivers, bool hasShadows)
+	{
+		Meshes.Clear();
+		// Few have them, most often none: then no entity is looked up.
+		var (hasNotCasters, hasNotReceivers) = (hasShadows && notCasters.Count() > 0, hasShadows && notReceivers.Count() > 0);
+		foreach (var (entity, mesh, material, global, shown, seen, box, layers) in culled)
+			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, box.IsValid(), layers);
+		foreach (var (entity, mesh, material, global, shown, seen, box, layers) in unculled)
+			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, false, layers);
+
+		void Add(ulong entity, in Mesh3d mesh, in MeshMaterial3d<T> material, in GlobalTransform global, bool shown, bool seen, PtrRO<Aabb> box, bool culled, PtrRO<RenderLayers> layers)
+		{
+			var casts = hasShadows && shown && !(hasNotCasters && notCasters.Contains(entity));
+			if (!seen && !casts)
+				return;
+			Meshes.Add(new()
+			{
+				Mesh = mesh.Mesh,
+				Material = material.Material,
+				World = global.Value,
+				Box = box.IsValid() ? box.Ref : default,
+				Culled = culled,
+				Layers = layers.IsValid() ? layers.Ref : new(),
+				Seen = seen,
+				Casts = casts,
+				Receives = !(hasNotReceivers && notReceivers.Contains(entity)),
+			});
+		}
+	}
+}
+
+/// <summary>How <see cref="GpuMaterials{T, TKind}"/> reads a 3D material.</summary>
+internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMaterial<T>
+{
+	// What an interface gives by default is called on a box: this one, instead of a new one for each call.
+	[ThreadStatic]
+	private static IMaterial<T>? s_box;
+
+	public static MaterialTraits Traits(in T material)
+	{
+		var box = s_box ??= default(T);
+		Unsafe.Unbox<T>(box) = material;
+		var alpha = box.AlphaMode;
+		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents };
+	}
+
+	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
+}
+
+/// <summary>Draws the 3D meshes with a material of one type: those with the same mesh and material in one draw, those the view shows mirrored in another.</summary>
+internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, IMaterial<T>
+{
+	// In PhaseItem.Group, between the material and the mesh: no mesh has an index as high.
+	private const uint Mirrored = 1u << 31, Unshadowed = 1u << 30;
+
+	private readonly RenderDevice _device;
+	private readonly GpuMeshes _meshes;
+	private readonly LightUniforms _lights;
+	private readonly ShadowMaps _shadows;
+	private readonly GpuMaterials<T, Kind3d<T>> _materials;
+	private readonly Handle<Shader> _vertexShader, _fragmentShader, _prepassFragmentShader;
+	// Of those with NotShadowReceiver.
+	private readonly int[] _unshadowed;
+	private readonly int _drawer;
+	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", BufferUsage.Vertex);
+	private List<ExtractedMesh3d<T>> _extracted = [];
+	// Meshes without tangents that were reported.
+	private readonly HashSet<Handle<Mesh>> _bare = [];
+
+	/// <param name="render">The render app.</param>
+	/// <param name="vertexShader">default for the built-in one.</param>
+	/// <param name="fragmentShader">Gives each pixel.</param>
+	/// <param name="prepassFragmentShader">Leaves out what casts no shadow of a material that is not opaque; default for nothing.</param>
+	public Mesh3dDrawer(RenderApp render, Handle<Shader> vertexShader, Handle<Shader> fragmentShader, Handle<Shader> prepassFragmentShader)
+	{
+		_device = render.Device;
+		_meshes = render.App.GetResource<GpuMeshes>();
+		_lights = render.App.GetResource<LightUniforms>();
+		_shadows = render.App.GetResource<ShadowMaps>();
+		_materials = new(render.App, fragmentShader, [_lights.Layout], MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
+		_vertexShader = vertexShader == default ? render.App.GetResource<Mesh3dShaders>().Vertex : vertexShader;
+		(_fragmentShader, _prepassFragmentShader) = (fragmentShader, prepassFragmentShader);
+		_unshadowed = _materials.AddDefines("NOT_SHADOW_RECEIVER");
+		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
+	}
+
+	public void Queue(ExtractedAssets<T> materials, List<ExtractedMesh3d<T>> meshes, List<ExtractedView> views, List<ExtraView> extra, RenderPhases phases)
+	{
+		_materials.Prepare(materials);
+
+		_extracted = meshes;
+		_instances.Clear();
+		var all = CollectionsMarshal.AsSpan(meshes);
+		var cameras = CollectionsMarshal.AsSpan(views);
+		// There are none when the GPU refused the uniforms.
+		var shadows = extra.Count == 0 ? [] : CollectionsMarshal.AsSpan(_shadows.Views);
+		for (var i = 0; i < all.Length; i++)
+		{
+			ref readonly var mesh = ref all[i];
+			if (!_materials.TryGet(mesh.Material, out var material) || !_meshes.Contains(mesh.Mesh))
+				continue;
+			if (mesh.Seen && material.Traits.NeedsTangents && !_meshes[mesh.Mesh.Index].HasTangents && _bare.Add(mesh.Mesh))
+				_device.Errors.Add(GpuMeshes.NameOf(mesh.Mesh), "It has no tangents, so the normal map of its material is left out. Mesh.GenerateTangents makes them.");
+
+			PhaseItem item = new()
+			{
+				Drawer = _drawer,
+				Instance = i,
+			};
+			var group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index;
+			var mirrored = IsMirrored(mesh.World);
+			var center = Vector3.Transform(mesh.Box.Center, mesh.World);
+			for (var view = 0; view < cameras.Length && mesh.Seen; view++)
+			{
+				ref readonly var camera = ref cameras[view];
+				if (!camera.Is3d || !camera.Layers.Intersects(mesh.Layers) || mesh.Culled && !camera.Frustum.Intersects(mesh.Box, mesh.World))
+					continue;
+				// Mirrored twice is not mirrored.
+				item.Group = group | (mirrored != camera.Mirrored ? Mirrored : 0) | (mesh.Receives ? 0 : Unshadowed);
+				item.Z = Vector3.Transform(center, camera.ViewFromWorld).Z + material.Traits.DepthBias;
+				material.Traits.PhaseOf(phases[view]).Add(item);
+			}
+			for (var map = 0; map < shadows.Length && mesh.Casts; map++)
+			{
+				ref readonly var shadow = ref shadows[map];
+				// Beyond the reach of a point light: in none of its maps.
+				if (shadow.IsOfCube && shadow.Layer % ShadowMaps.Sides == 0 && mesh.Culled && !mesh.Box.IsWithin(mesh.World, shadow.Position, shadow.Range))
+				{
+					map += ShadowMaps.Sides - 1;
+					continue;
+				}
+				if (!shadow.Layers.Intersects(mesh.Layers) || mesh.Culled && !shadow.Frustum.Intersects(mesh.Box, mesh.World))
+					continue;
+				item.Group = group | (mirrored != shadow.Mirrored ? Mirrored : 0);
+				var phase = phases[cameras.Length + map];
+				(material.Traits.Alpha == AlphaKind.Opaque ? phase.Opaque : phase.AlphaMask).Add(item);
+			}
+		}
+	}
+
+	public void Prepare(int view, Span<PhaseItem> run)
+	{
+		var meshes = CollectionsMarshal.AsSpan(_extracted);
+		foreach (ref var item in run)
+			item.Instance = _instances.Add(new(meshes[item.Instance].World));
+	}
+
+	public void Upload() => _instances.Upload(_device);
+
+	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
+	{
+		var group = batch[0].Group;
+		var material = _materials[(uint)(group >> 32)];
+		var traits = material.Traits;
+		// apply_alpha_mode multiplies by alpha, whatever the mode.
+		var blend = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask ? BlendMode.Opaque : BlendMode.BlendWithDepth;
+		var mirrored = (group & Mirrored) != 0;
+		// An opaque one has nothing to leave out of its shadow.
+		PipelineKey key = pass.IsDepthOnly
+			? new(_vertexShader, traits.Alpha == AlphaKind.Opaque ? default : _prepassFragmentShader, _materials.DefinesOf(material), _materials.DepthLayout,
+				pass.Format, pass.Samples, BlendMode.DepthOnly, traits.Cull, mirrored, ClampsDepth: pass.ClampsDepth)
+			: new(_vertexShader, _fragmentShader, (group & Unshadowed) != 0 ? _unshadowed[(int)traits.Alpha] : _materials.DefinesOf(material), _materials.Layout,
+				pass.Format, pass.Samples, blend, traits.Cull, mirrored, (int)traits.DepthBias);
+		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(key, out var pipeline) || !pass.IsDepthOnly && !_lights.TryBind(pass.State, view))
+			return;
+
+		var mesh = _meshes[(uint)group & ~(Mirrored | Unshadowed)];
+		pass.State.SetPipeline(pipeline);
+		_materials.Set(pass.State, material);
+		pass.State.SetVertexBuffer(2, mesh.Surfaces);
+		mesh.Draw(pass.State, _instances.Buffer, batch.Length, batch[0].Instance);
+	}
+
+	public void Dispose()
+	{
+		_instances.Dispose();
+		_materials.Dispose();
+	}
+
+	// As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.
+	private static bool IsMirrored(in Matrix4x4 world)
+	{
+		var instance = new MeshInstance(world);
+		return Vector3.Dot(Vector3.Cross(instance.XAxis, instance.YAxis), instance.ZAxis) < 0;
+	}
+}

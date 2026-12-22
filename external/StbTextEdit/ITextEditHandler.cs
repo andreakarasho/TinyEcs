@@ -16,6 +16,7 @@ public interface ITextEditHandler
     /// Returns the pixel width of the character at position <paramref name="charIndex"/>
     /// within a line that starts at <paramref name="lineStartIndex"/>.
     /// This allows accounting for kerning with the previous character.
+    /// The first half of a surrogate pair has the width of both, the second half none.
     /// </summary>
     float GetCharWidth(int lineStartIndex, int charIndex);
 

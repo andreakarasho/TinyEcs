@@ -20,7 +20,7 @@ namespace TinyEcs.Tests;
 // registers all of its spawn systems first and calls RunStartup exactly once;
 // the runtime-open case (a menu that appears mid-session) uses a Stage.Update
 // spawner + app.Update() instead.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiWindowZOrderTests
 {
 	private static App MakeApp()
@@ -115,8 +115,9 @@ public class UiWindowZOrderTests
 		var world = app.GetWorld();
 
 		var win = AddSpawn(app, 10, 10, z: 60);
-		var menu = AddSpawn(app, 40, 20, z: -1);
+		var menu = AddSpawn(app, 40, 20, z: -1, BevyStage.Update);
 		app.RunStartup();
+		app.Update();
 
 		var winZ = world.Entity(win.Id).Get<GlobalZIndex>().Value;
 		var menuZ = world.Entity(menu.Id).Get<GlobalZIndex>().Value;
@@ -156,7 +157,7 @@ public class UiWindowZOrderTests
 // The shrink-only correction that keeps floating windows inside the UI surface
 // (the host's GumpBoundsPlugin used to own the window half; it is the library's
 // UiSurfaceBoundsPlugin now).
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiSurfaceBoundsTests
 {
 	private static App MakeApp()

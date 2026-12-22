@@ -183,8 +183,8 @@ public unsafe struct On<TEvent> : ITrigger, IEntityTrigger, IPropagatingTrigger
 	}
 
 	/// <summary>
-	/// Returns a new trigger with propagation enabled.
-	/// When propagating, the trigger will also fire on all parent entities up the hierarchy.
+	/// Whether the trigger goes on to the parent of the entity whose observers run now. There only the observers tied to
+	/// that parent run: global ones ran once, for <see cref="EntityId"/>, before the first of them.
 	/// </summary>
 	public void Propagate(bool propagate = true)
 	{
@@ -297,12 +297,19 @@ internal class ComponentHandler<T> : IComponentHandler where T : struct
 
 	public void HandleUnset(TinyEcs.World world, ulong entityId)
 	{
-		if (!world.Has<T>(entityId))
+		// A handler before this one may have deleted it.
+		if (!world.Exists(entityId) || !world.Has<T>(entityId))
 			return;
 
+		var value = Read(world, entityId);
 		if (WatchesReplace)
-			world.EmitTriggerInner(new OnReplace<T>(entityId, Read(world, entityId)));
-		world.EmitTriggerInner(new OnRemove<T>(entityId, Read(world, entityId)));
+		{
+			world.EmitTriggerInner(new OnReplace<T>(entityId, value));
+			// An observer may have written it, or deleted the entity.
+			if (world.Exists(entityId))
+				value = Read(world, entityId);
+		}
+		world.EmitTriggerInner(new OnRemove<T>(entityId, value));
 	}
 
 	public object ReadBoxed(TinyEcs.World world, ulong entityId) => Read(world, entityId);
@@ -366,8 +373,6 @@ public static class ObserverExtensions
 		};
 
 		// Hook into entity deletion - automatically emit OnDespawn.
-		// Emit BEFORE removing entity-specific observers so they can see the
-		// despawn event (otherwise .Observe<OnDespawn>() never fires).
 		world.OnEntityDeleted += (w, entityId) =>
 		{
 			if (!state.HooksEnabled) return;
@@ -376,9 +381,10 @@ public static class ObserverExtensions
 			if (IsComponentEntity(state, entityId)) return;
 
 			w.EmitTriggerInner(new OnDespawn(entityId));
-
-			state.EntityObservers.Remove(entityId);
 		};
+
+		// Not earlier: the entity's own observers are told of its components (OnRemove) after OnDespawn.
+		world.OnEntityRemoved += (_, entityId) => state.EntityObservers.Remove(entityId);
 
 		// Hook into component set - queue for deferred processing
 		// (OnComponentSet fires BEFORE the value is written, for both add and update)
@@ -481,7 +487,9 @@ public static class ObserverExtensions
 		{
 			if (!state.HooksEnabled || IsComponentEntity(state, entityId)) return;
 
-			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler) && handler.WatchesReplace)
+			// A handler before this one may have deleted it or removed the component.
+			if (state.ComponentHandlers.TryGetValue(componentInfo.ID, out var handler) && handler.WatchesReplace
+				&& w.Exists(entityId) && w.Has(entityId, componentInfo.ID))
 				state.PendingComponentActions.Enqueue((entityId, handler, PendingComponentActionType.Replace, handler.ReadBoxed(w, entityId)));
 		};
 	}
@@ -565,8 +573,8 @@ public static class ObserverExtensions
 					break;
 				}
 
-				// Move to parent entity
-				if (world.Has<Parent>(currentEntityId))
+				// Move to parent entity, unless an observer deleted this one
+				if (world.Exists(currentEntityId) && world.Has<Parent>(currentEntityId))
 				{
 					ref var parent = ref world.Get<Parent>(currentEntityId);
 					currentEntityId = parent.Id;
