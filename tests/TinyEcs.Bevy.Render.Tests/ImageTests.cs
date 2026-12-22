@@ -131,6 +131,25 @@ public class ImageTests
 		Assert.Equal(new(65504, 65504, 65504, 1), CubeImageTests.At(image, 7, 1));
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void CutHdrThrows(bool isCompressed) => DamagedPictures.InTime(() =>
+	{
+		var whole = Hdr(16, 6, isCompressed, (x, y) => [(byte)(x / 3 * 40), (byte)(x * y), 7, 130]);
+		Assert.Equal(6, Image.FromEncoded(whole).Height);
+		Assert.Equal(6, Image.FromEncoded([.. whole, 1, 2, 3]).Height);
+		for (var length = 0; length < whole.Length; length++)
+			Assert.Throws<InvalidDataException>(() => Image.FromEncoded(whole[..length]));
+
+		if (!isCompressed)
+			return;
+		// The header of a row, without which the decoder takes the rest for uncompressed.
+		var row = whole.AsSpan().LastIndexOf((ReadOnlySpan<byte>)[2, 2, 0, 16]);
+		whole[row] = 9;
+		Assert.Throws<InvalidDataException>(() => Image.FromEncoded(whole));
+	});
+
 	[Fact]
 	public void DamagedHdr() => DamagedPictures.InTime(() =>
 	{

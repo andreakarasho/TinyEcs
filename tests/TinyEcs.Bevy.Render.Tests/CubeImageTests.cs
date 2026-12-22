@@ -163,6 +163,41 @@ public sealed class CubeImageTests
 		IsAbout(middle.ToLinear(), (At(cube, 32, 31, 0) + At(cube, 32, 32, 0)) / 2, 0.01f);
 	}
 
+	private static void HasOnlyLight(Image cube)
+	{
+		foreach (var half in MemoryMarshal.Cast<byte, Half>(cube.Data))
+			Assert.InRange((float)half, 0, 65504); // no NaN either
+	}
+
+	[Theory]
+	[InlineData(128)]
+	[InlineData(256)]
+	public void InfiniteLightInAPanorama(int size)
+	{
+		// Of these rows a half float makes infinity.
+		var cube = Floats(256, 128, (_, y) => new(new Vector3(y is < 2 or > 125 ? 100_000 : 1), 1)).PanoramaToCube(size);
+		HasOnlyLight(cube);
+		foreach (var face in new[] { 2, 3 })
+			Assert.Equal(new(65504, 65504, 65504, 1), At(cube, size / 2, size / 2, face));
+		Assert.Equal(Vector4.One, At(cube, size / 2, size / 2, 0));
+	}
+
+	[Theory]
+	[InlineData(float.NaN)]
+	[InlineData(float.NegativeInfinity)]
+	[InlineData(-5)]
+	public void NoLightIsBlack(float value)
+	{
+		var cube = Floats(256, 128, (x, y) => (x, y) == (128, 64) ? new(value) : Vector4.One).PanoramaToCube(256);
+		HasOnlyLight(cube);
+		Assert.Contains(Enumerable.Range(0, 256 * 256), i => At(cube, i % 256, i / 256, 4).X < 0.5f);
+
+		var sky = Image.HemisphericalGradient(Color.White, new() { R = value, G = 1, B = 1 }, Color.White);
+		HasOnlyLight(sky);
+		Assert.Equal(0, At(sky, 32, 32, 0).X);
+		Assert.Equal(1, At(sky, 32, 32, 0).Y, 0.01f);
+	}
+
 	private static Image Of(int width, int height, int bytes, ImageFormat format = ImageFormat.Rgba16Float, bool isCube = false, bool isTarget = false)
 		=> new() { Width = width, Height = height, Data = isTarget ? null : new byte[bytes], Format = format, IsCube = isCube, IsRenderTarget = isTarget };
 

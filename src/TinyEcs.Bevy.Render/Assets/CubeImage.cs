@@ -8,7 +8,7 @@ public sealed partial class Image
 	/// <summary>The largest value of <see cref="ImageFormat.Rgba16Float"/>.</summary>
 	private const float MostLight = 65504;
 
-	/// <summary>Six faces with longer sides do not fit an array.</summary>
+	/// <summary>Six faces with longer sides do not fit into one array.</summary>
 	private const int LargestCube = 6688;
 
 	/// <summary>
@@ -17,7 +17,7 @@ public sealed partial class Image
 	/// </summary>
 	/// <param name="size">Pixels along a side of a face; null for a quarter of the width, rounded down to a power of two, and at most 1024.</param>
 	/// <exception cref="InvalidOperationException">It is not twice as wide as high, has no pixels or too few, is <see cref="ImageFormat.R8Unorm"/>, a cube, or a render target.</exception>
-	/// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is below 1, or above 6688.</exception>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is below 1, or above 6688: six larger faces do not fit into one array.</exception>
 	public Image PanoramaToCube(int? size = null)
 	{
 		if (IsCube || IsRenderTarget || Data is null || Format == ImageFormat.R8Unorm || Width <= 0 || Width != Height * 2L)
@@ -26,7 +26,8 @@ public sealed partial class Image
 			throw new InvalidOperationException($"The panorama has {Data.Length} bytes, which do not fit {Width}x{Height} {Format}.");
 		var side = size ?? CubeSizeFor(Width);
 		ArgumentOutOfRangeException.ThrowIfLessThan(side, 1, nameof(size));
-		ArgumentOutOfRangeException.ThrowIfGreaterThan(side, LargestCube, nameof(size));
+		if (side > LargestCube)
+			throw new ArgumentOutOfRangeException(nameof(size), side, $"A cube has at most {LargestCube} pixels along a side: six larger faces do not fit into one array.");
 
 		var light = new float[256];
 		for (var i = 0; i < 256; i++)
@@ -51,7 +52,7 @@ public sealed partial class Image
 			if (Format == ImageFormat.Rgba16Float)
 			{
 				var half = MemoryMarshal.Cast<byte, Half>(Data).Slice(at * 4, 4);
-				return new((float)half[0], (float)half[1], (float)half[2], (float)half[3]);
+				return Light(new((float)half[0], (float)half[1], (float)half[2], (float)half[3])); // before it is mixed: infinity times 0 is no number
 			}
 			var bytes = Data.AsSpan(at * 4, 4);
 			return new(light[bytes[0]], light[bytes[1]], light[bytes[2]], bytes[3] / 255f);
@@ -113,9 +114,12 @@ public sealed partial class Image
 		return new() { Width = size, Height = size, Data = data, Format = ImageFormat.Rgba16Float, IsCube = true };
 	}
 
+	/// <summary>What the format holds of it: 0 for what is below that or no number.</summary>
+	private static Vector4 Light(Vector4 color) => Vector4.MinNumber(Vector4.MaxNumber(color, Vector4.Zero), new(MostLight));
+
 	private static void Write(Span<Half> pixel, Vector4 color)
 	{
-		color = Vector4.Min(color, new(MostLight));
+		color = Light(color);
 		(pixel[0], pixel[1], pixel[2], pixel[3]) = ((Half)color.X, (Half)color.Y, (Half)color.Z, (Half)color.W);
 	}
 }

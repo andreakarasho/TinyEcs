@@ -390,24 +390,9 @@ public sealed class WgpuDeviceTests : UiScene
 		RenderDevice device = RenderHarness.Device;
 		const int Size = 32;
 		Vector3[] directions = [new(1, 0.3f, -0.6f), new(-1, 0.5f, 0.2f), new(0.4f, 1, 0.7f), new(-0.3f, -1, 0.6f), new(0.2f, 0.6f, 1), new(0.7f, -0.4f, -1)];
-		var (target, targetView) = Target(directions.Length, 1);
 		var texture = device.CreateTexture("cube", new(Size, Size, TextureFormat.Rgba16Float, TextureUsage.Sampled | TextureUsage.CopyTarget, Layers: 6));
 		var cube = device.CreateView("cube", texture, new(TextureFormat.Rgba16Float, Kind: ViewKind.Cube));
-		var sampler = device.CreateSampler("cube", new(ImageFilter.Linear, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: false));
-		var layout = device.CreateLayout("cube", [new(0, BindingKind.CubeTexture, ShaderStages.Fragment), new(1, BindingKind.Sampler, ShaderStages.Fragment)]);
-		var group = device.CreateBindGroup("cube", layout, [new(0, cube), new(1, sampler)]);
-		ShaderStage shader = new("cube", null, $$"""
-			@group(0) @binding(0) var cube: texture_cube<f32>;
-			@group(0) @binding(1) var cube_sampler: sampler;
-			@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-				return vec4f(f32((i << 1u) & 2u) * 2 - 1, 1 - f32(i & 2u) * 2, 0, 1);
-			}
-			@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
-				var directions = array({{string.Join(", ", directions.Select(d => FormattableString.Invariant($"vec3f({d.X}, {d.Y}, {d.Z})")))}});
-				return textureSampleLevel(cube, cube_sampler, directions[u32(at.x)], 0);
-			}
-			""", []);
-		var pipeline = device.CreatePipeline("cube", s_pipeline with { Vertex = shader, Fragment = shader, Groups = [layout] });
+		Vector4[] shown = [];
 		Assert.Empty(ErrorsOf(() =>
 		{
 			for (var face = 0; face < 6; face++)
@@ -415,28 +400,15 @@ public sealed class WgpuDeviceTests : UiScene
 				var pixels = CubeImageTests.Floats(Size, Size, (x, y) => new(Vector3.Normalize(Image.CubeDirection(face, (x + 0.5f) / Size * 2 - 1, (y + 0.5f) / Size * 2 - 1)) / 2 + new Vector3(0.5f), 1));
 				device.WriteTexture(texture, 0, 0, Size, Size, pixels.Data, Size * 8, face);
 			}
-			device.BeginFrame();
-			var pass = device.BeginPass("cube", new(targetView, LoadOp.Clear));
-			pass.SetPipeline(pipeline);
-			pass.SetBindGroup(0, group);
-			pass.Draw(3);
-			pass.End();
-			Assert.True(device.SubmitFrame());
+			shown = CubeProbe.See(cube, 0, directions);
 		}));
-		var shown = device.ReadTexture(target, directions.Length, 1)!;
 		for (var i = 0; i < directions.Length; i++)
 		{
-			var expected = (Vector3.Normalize(directions[i]) / 2 + new Vector3(0.5f)) * 255;
-			Assert.True(Vector3.Distance(expected, new(shown[i * 4], shown[i * 4 + 1], shown[i * 4 + 2])) < 2, $"{i}: expected {expected}, got {shown[i * 4]}, {shown[i * 4 + 1]}, {shown[i * 4 + 2]}");
+			var expected = new Vector4(Vector3.Normalize(directions[i]) / 2 + new Vector3(0.5f), 1);
+			Assert.True(Vector4.Distance(expected, shown[i]) < 2 / 255f, $"{i}: expected {expected}, got {shown[i]}");
 		}
-		device.Release(pipeline);
-		device.Release(group);
-		device.Release(layout);
-		device.Release(sampler);
 		device.Release(cube);
 		device.Release(texture);
-		device.Release(targetView);
-		device.Release(target);
 	}
 
 	[GpuFact]

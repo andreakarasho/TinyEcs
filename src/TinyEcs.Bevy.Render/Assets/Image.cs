@@ -120,7 +120,7 @@ public sealed partial class Image
 		float[] light;
 		try
 		{
-			light = ImageResultFloat.FromMemory(bytes, ColorComponents.RedGreenBlueAlpha).Data;
+			light = ImageResultFloat.FromStream(new EndingStream(bytes), ColorComponents.RedGreenBlueAlpha).Data;
 		}
 		catch (Exception e) when (e is not OutOfMemoryException)
 		{
@@ -170,10 +170,12 @@ public sealed partial class Image
 		}
 	}
 
-	/// <summary>Throws at its end, where the decoder reads zeros: it looks for the header of a cut JPEG without end.</summary>
+	/// <summary>Throws at its end, where the decoder reads zeros, or what it read before: it looks for the header of a cut JPEG without end, and fills up a cut HDR file.</summary>
 	private sealed class EndingStream(ArraySegment<byte> bytes) : MemoryStream(bytes.Array!, bytes.Offset, bytes.Count)
 	{
-		public override int ReadByte() => base.ReadByte() is >= 0 and var value ? value : throw new EndOfStreamException("it ends within its header.");
+		public override int ReadByte() => base.ReadByte() is >= 0 and var value ? value : throw new EndOfStreamException("it ends too early.");
+
+		public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, count) is var read && read == count ? read : throw new EndOfStreamException("it ends too early.");
 	}
 
 	/// <summary>An image over <paramref name="data"/>, which is not copied.</summary>
