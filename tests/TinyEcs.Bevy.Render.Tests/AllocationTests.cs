@@ -99,7 +99,7 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: > 3, AlphaMask.Count: 1, Transparent.Count: 2 });
+		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: > 3, AlphaMask.Count: 1, Transparent.Count: 3 });
 
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++)

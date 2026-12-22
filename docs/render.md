@@ -1220,7 +1220,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **Depth** is 1 near and 0 far: buffers are cleared to 0, and what is greater or equal passes. **Clip space** has y up and z from 0 to 1.
   Textures, viewports and scissors begin at the top left. The front of a triangle goes round counterclockwise,
   or clockwise for a pipeline that is `Mirrored`.
-- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
+- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture and sky, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
   own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
@@ -1267,6 +1267,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::mesh3d_vertex` | those of the material | vertex |
 | `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
+| `tinyecs::skybox` | none | both |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass` or `tinyecs::bloom` when it is the vertex shader of that | both |
