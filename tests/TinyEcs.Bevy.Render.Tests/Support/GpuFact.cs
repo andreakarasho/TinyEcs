@@ -19,3 +19,13 @@ public sealed class WindowsGpuFactAttribute : GpuFactAttribute
 			Skip = "needs Windows";
 	}
 }
+
+/// <summary>A theory that needs a GPU: skipped where there is none.</summary>
+public sealed class GpuTheoryAttribute : TheoryAttribute
+{
+	public GpuTheoryAttribute()
+	{
+		if (!RenderDevice.IsAvailable)
+			Skip = "no GPU adapter";
+	}
+}

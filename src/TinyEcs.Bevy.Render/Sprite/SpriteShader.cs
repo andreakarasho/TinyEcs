@@ -6,15 +6,18 @@ internal static class SpriteShader
 	/// <summary>For <see cref="SpriteAlphaMode.Opaque"/>, and for <see cref="SpriteAlphaMode.Mask"/>.</summary>
 	public const string Opaque = "OPAQUE", Mask = "MASK";
 
-	// The uv is taken inside the sprite where it covers a pixel in part (centroid): the middle of the pixel may lie
-	// over the next tile of an atlas.
+	// `place` counts tiles from the corner the picture starts at: 0 to 1 on an axis that does not repeat. It is taken
+	// inside the sprite where that covers a pixel in part (centroid): the middle of the pixel may lie over the next
+	// tile of an atlas.
 	public const string Source = """
 		#import tinyecs::view
 		struct Varyings {
 			@builtin(position) position: vec4f,
-			@location(0) @interpolate(perspective, centroid) uv: vec2f,
+			@location(0) @interpolate(perspective, centroid) place: vec2f,
 			@location(1) @interpolate(flat) color: vec4f,
 			@location(2) @interpolate(flat) threshold: f32,
+			@location(3) @interpolate(flat) source: vec4f, // where it starts in the image, and its size
+			@location(4) @interpolate(flat) tiles_smooth: vec3f,
 		}
 
 		fn linear_from_srgb(c: vec3f) -> vec3f {
@@ -27,23 +30,71 @@ internal static class SpriteShader
 			@location(1) origin_threshold: vec4f,
 			@location(2) uv: vec4f,
 			@location(3) color: vec4f,
+			@location(4) tiles_smooth: vec3f,
 		) -> Varyings {
 			var corners = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1));
 			let corner = corners[i];
+			let across = vec2f(corner.x, 1 - corner.y);
+			let start = min(uv.xy, uv.zw);
+			let tiles = tiles_smooth.xy;
 			let position = origin_threshold.xy + axes.xy * corner.x + axes.zw * corner.y;
 			return Varyings(
 				view.clip_from_world * vec4f(position, origin_threshold.z, 1),
-				mix(uv.xy, uv.zw, vec2f(corner.x, 1 - corner.y)),
+				select(across, 1 - across, uv.zw < uv.xy) * select(tiles, vec2f(1), tiles == vec2f(0)),
 				vec4f(linear_from_srgb(color.rgb), color.a),
 				origin_threshold.w,
+				vec4f(start, max(uv.xy, uv.zw) - start),
+				tiles_smooth,
 			);
 		}
 
 		@group(1) @binding(0) var image: texture_2d<f32>;
 		@group(1) @binding(1) var image_sampler: sampler;
 
+		fn texel(at: vec2f) -> vec4f {
+			return textureSampleLevel(image, image_sampler, at, 0);
+		}
+
+		fn sample_sprite(in: Varyings) -> vec4f {
+			let start = in.source.xy;
+			let tiles = in.tiles_smooth.xy;
+			if (all(tiles == vec2f(0))) {
+				return texel(start + in.place * in.source.zw);
+			}
+
+			let repeats = tiles != vec2f(0);
+			let last = max(ceil(tiles) - 1, vec2f(0));
+			let tile = clamp(floor(in.place), vec2f(0), last);
+
+			// In texels of a tile. The sampler must not reach over its edge: a smooth one reaches half a texel, and
+			// the other must not be rounded over it.
+			let pixels = vec2f(textureDimensions(image));
+			let size = in.source.zw * pixels;
+			let smooth_tiles = in.tiles_smooth.z != 0;
+			let edge = min(vec2f(select(1.0 / 256.0, 0.5, smooth_tiles)), size / 2);
+			let at = (in.place - tile) * size;
+			let near = select(at, clamp(at, edge, size - edge), repeats);
+			if (!smooth_tiles) {
+				return texel(start + near / pixels);
+			}
+
+			// What it would have reached is the other end of the tile, where another one follows.
+			let before = repeats & (at < edge) & (tile > vec2f(0));
+			let after = repeats & (at > size - edge) & (tile < last);
+			let far = select(select(near, edge, after), size - edge, before);
+			let reach = select(vec2f(0), edge - at, before) + select(vec2f(0), at - (size - edge), after);
+			let blend = clamp(reach / (2 * edge), vec2f(0), vec2f(0.5));
+			if (all(blend == vec2f(0))) {
+				return texel(start + near / pixels);
+			}
+			return mix(
+				mix(texel(start + near / pixels), texel(start + vec2f(far.x, near.y) / pixels), blend.x),
+				mix(texel(start + vec2f(near.x, far.y) / pixels), texel(start + far / pixels), blend.x),
+				blend.y);
+		}
+
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
-			let color = in.color * textureSample(image, image_sampler, in.uv);
+			let color = in.color * sample_sprite(in);
 		#ifdef OPAQUE
 			return vec4f(color.rgb, 1);
 		#else

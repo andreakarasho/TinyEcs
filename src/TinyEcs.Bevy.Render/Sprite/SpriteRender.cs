@@ -78,6 +78,10 @@ internal struct SpriteInstance
 	public Rect Uv;
 	/// <summary>In sRGB: the shader converts it.</summary>
 	public Color Color;
+	/// <summary>As <see cref="SpriteQuad.Tiles"/>.</summary>
+	public Vector2 Tiles;
+	/// <summary>1 when tiles blend into each other, as the image is smooth; else 0.</summary>
+	public float Smooth;
 }
 
 internal struct ExtractedSpriteQuad
@@ -111,25 +115,28 @@ internal sealed class ExtractedSprites(Handle<Image> white)
 			ref readonly var world = ref global.Ref.Value;
 			_own.Clear();
 			SpriteSlices.AppendQuads(sprite, anchor.Ref.Value, SpriteSlices.ImageSize(sprite, images), layouts, _own);
-			foreach (ref readonly var quad in CollectionsMarshal.AsSpan(_own))
+			var own = CollectionsMarshal.AsSpan(_own);
+			var first = Quads.Count;
+			// Written in place: a quad is large, and there are many.
+			CollectionsMarshal.SetCount(Quads, first + own.Length);
+			var placed = CollectionsMarshal.AsSpan(Quads)[first..];
+			for (var i = 0; i < own.Length; i++)
 			{
+				ref readonly var quad = ref own[i];
+				ref var to = ref placed[i];
 				var size = quad.Area.Size;
-				Quads.Add(new()
-				{
-					Instance = new()
-					{
-						AxisX = new Vector2(world.M11, world.M12) * size.X,
-						AxisY = new Vector2(world.M21, world.M22) * size.Y,
-						Origin = Vector2.Transform(quad.Area.Min, world),
-						Z = world.M43,
-						Threshold = sprite.AlphaMode.Threshold,
-						Uv = quad.Uv,
-						Color = sprite.Color,
-					},
-					Image = sprite.Image == default ? white : sprite.Image,
-					Layers = layers.IsValid() ? layers.Ref : new(),
-					Alpha = sprite.AlphaMode.Mode,
-				});
+				to.Instance.AxisX = new Vector2(world.M11, world.M12) * size.X;
+				to.Instance.AxisY = new Vector2(world.M21, world.M22) * size.Y;
+				to.Instance.Origin = Vector2.Transform(quad.Area.Min, world);
+				to.Instance.Z = world.M43;
+				to.Instance.Threshold = sprite.AlphaMode.Threshold;
+				to.Instance.Uv = quad.Uv;
+				to.Instance.Color = sprite.Color;
+				to.Instance.Tiles = quad.Tiles;
+				to.Instance.Smooth = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? 1 : 0;
+				to.Image = sprite.Image == default ? white : sprite.Image;
+				to.Layers = layers.IsValid() ? layers.Ref : new();
+				to.Alpha = sprite.AlphaMode.Mode;
 			}
 		}
 	}
@@ -167,9 +174,15 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	{
 		// What is bound for an image keeps its texture alive, also when no sprite shows it any more.
 		foreach (var image in images.Removed)
-			Unbind(image);
+		{
+			if (_images.Remove(image.Index, out var group))
+				group.Dispose();
+		}
 		foreach (var image in images.Changed)
-			Unbind(image);
+		{
+			if (_images.TryGetValue(image.Index, out var group))
+				group.Dispose();
+		}
 
 		_quads = quads;
 		_instances.Clear();
@@ -246,7 +259,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	{
 		var center = quad.Origin + (quad.AxisX + quad.AxisY) / 2;
 		var reach = (Vector2.Abs(quad.AxisX) + Vector2.Abs(quad.AxisY)) / 2;
-		return Vector2.LessThanOrEqualAll(center - reach, area.Max) && Vector2.GreaterThanOrEqualAll(center + reach, area.Min);
+		return float.IsFinite(quad.Z) && Vector2.LessThanOrEqualAll(center - reach, area.Max) && Vector2.GreaterThanOrEqualAll(center + reach, area.Min);
 	}
 
 	private void Bind(Handle<Image> image)
@@ -267,12 +280,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 			[
 				new(WGPUVertexFormat.Float32x4, 0, 0), new(WGPUVertexFormat.Float32x4, 16, 1),
 				new(WGPUVertexFormat.Float32x4, 32, 2), new(WGPUVertexFormat.Float32x4, 48, 3),
+				new(WGPUVertexFormat.Float32x3, 64, 4),
 			]));
-	}
-
-	private void Unbind(Handle<Image> image)
-	{
-		if (_images.Remove(image.Index, out var group))
-			group.Dispose();
 	}
 }

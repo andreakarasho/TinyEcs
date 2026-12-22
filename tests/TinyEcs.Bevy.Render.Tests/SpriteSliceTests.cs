@@ -23,18 +23,19 @@ public class SpriteSliceTests
 	}
 
 	// The UV rectangle in pixels of the image: Min at the quad's top left, Max at its bottom right.
-	private static void HasQuad(List<SpriteQuad> quads, Rect area, Rect source, float imageWidth, float imageHeight)
+	private static void HasQuad(List<SpriteQuad> quads, Rect area, Rect source, float imageWidth, float imageHeight, Vector2 tiles = default)
 	{
 		var pixels = new Vector2(imageWidth, imageHeight);
 		Assert.Contains(quads, quad => Vector2.Distance(area.Min, quad.Area.Min) < 1e-3f && Vector2.Distance(area.Max, quad.Area.Max) < 1e-3f
-			&& Vector2.Distance(source.Min, quad.Uv.Min * pixels) < 1e-3f && Vector2.Distance(source.Max, quad.Uv.Max * pixels) < 1e-3f);
+			&& Vector2.Distance(source.Min, quad.Uv.Min * pixels) < 1e-3f && Vector2.Distance(source.Max, quad.Uv.Max * pixels) < 1e-3f
+			&& Vector2.Distance(tiles, quad.Tiles) < 1e-3f);
 	}
 
-	private void IsQuad(in Sprite sprite, float imageWidth, float imageHeight, Rect area, Rect source, Vector2 anchor = default)
+	private void IsQuad(in Sprite sprite, float imageWidth, float imageHeight, Rect area, Rect source, Vector2 anchor = default, Vector2 tiles = default)
 	{
 		var quads = Quads(sprite, imageWidth, imageHeight, anchor);
 		Assert.Single(quads);
-		HasQuad(quads, area, source, imageWidth, imageHeight);
+		HasQuad(quads, area, source, imageWidth, imageHeight, tiles);
 	}
 
 	private static SpriteImageMode Bordered(float border, float maxCornerScale = 1, SliceScaleMode center = default, SliceScaleMode sides = default)
@@ -105,18 +106,39 @@ public class SpriteSliceTests
 	{
 		// The centre is 25x10, of a 10x10 part of the image.
 		var quads = Quads(Drawn(45, 30, Bordered(10, center: SliceScaleMode.Tile(1))), 30, 30);
-		Assert.Equal(8 + 3, quads.Count);
-		HasQuad(quads, R(-12.5f, -5, -2.5f, 5), R(10, 10, 20, 20), 30, 30);
-		HasQuad(quads, R(7.5f, -5, 12.5f, 5), R(10, 10, 15, 20), 30, 30);
+		Assert.Equal(9, quads.Count);
+		HasQuad(quads, R(-12.5f, -5, 12.5f, 5), R(10, 10, 20, 20), 30, 30, tiles: new(2.5f, 1));
 	}
 
 	[Fact]
 	public void SidesTileAlongTheirLength()
 	{
 		var quads = Quads(Drawn(45, 40, Bordered(10, sides: SliceScaleMode.Tile(1))), 30, 30);
-		Assert.Equal(4 + 1 + 2 * 3 + 2 * 2, quads.Count);
-		HasQuad(quads, R(7.5f, 10, 12.5f, 20), R(10, 0, 15, 10), 30, 30);
-		HasQuad(quads, R(12.5f, -10, 22.5f, 0), R(20, 10, 30, 20), 30, 30);
+		Assert.Equal(9, quads.Count);
+		HasQuad(quads, R(-12.5f, 10, 12.5f, 20), R(10, 0, 20, 10), 30, 30, tiles: new(2.5f, 0));
+		HasQuad(quads, R(12.5f, -10, 22.5f, 10), R(20, 10, 30, 20), 30, 30, tiles: new(0, 2));
+		HasQuad(quads, R(12.5f, 10, 22.5f, 20), R(20, 0, 30, 10), 30, 30);
+		HasQuad(quads, R(-12.5f, -10, 12.5f, 10), R(10, 10, 20, 20), 30, 30);
+	}
+
+	// Within its bounds, or it could be culled while it is on screen.
+	[Theory]
+	[InlineData(-5, 1)]
+	[InlineData(5, -3)]
+	[InlineData(-5, -3)]
+	[InlineData(5, float.NaN)]
+	[InlineData(float.NaN, 1)]
+	[InlineData(float.PositiveInfinity, 1)]
+	[InlineData(5, float.PositiveInfinity)]
+	public void SlicesStayInTheSize(float border, float maxCornerScale)
+	{
+		foreach (var tile in new[] { SliceScaleMode.Stretch, SliceScaleMode.Tile(1) })
+		foreach (var quad in Quads(Drawn(100, 50, Bordered(border, maxCornerScale, tile, tile)), 30, 30))
+		{
+			Assert.True(Vector2.GreaterThanOrEqualAll(quad.Area.Min, new(-50, -25)), $"{quad.Area}");
+			Assert.True(Vector2.LessThanOrEqualAll(quad.Area.Max, new(50, 25)), $"{quad.Area}");
+			Assert.True(Vector2.GreaterThanOrEqualAll(quad.Uv.Min, Vector2.Zero) && Vector2.LessThanOrEqualAll(quad.Uv.Max, Vector2.One), $"{quad.Uv}");
+		}
 	}
 
 	[Fact]
@@ -130,59 +152,77 @@ public class SpriteSliceTests
 		HasQuad(quads, R(45, -25, 50, -19), R(5, 6, 0, 0), 30, 30);
 	}
 
+	// How many there are says where the last is cut: they start at the top left, or where a flip puts it.
 	[Fact]
-	public void TilesCutTheLast()
+	public void TiledIsOneQuad()
 	{
-		var quads = Quads(Drawn(25, 10, SpriteImageMode.Tiled(true, true, 1)), 10, 10);
-		Assert.Equal(3, quads.Count);
-		HasQuad(quads, R(-12.5f, -5, -2.5f, 5), R(0, 0, 10, 10), 10, 10);
-		HasQuad(quads, R(-2.5f, -5, 7.5f, 5), R(0, 0, 10, 10), 10, 10);
-		HasQuad(quads, R(7.5f, -5, 12.5f, 5), R(0, 0, 5, 10), 10, 10);
-	}
-
-	[Fact]
-	public void TilesStartAtTheTopLeft()
-	{
-		var quads = Quads(Drawn(10, 15, SpriteImageMode.Tiled(false, true, 1)), 10, 10);
-		Assert.Equal(2, quads.Count);
-		HasQuad(quads, R(-5, -2.5f, 5, 7.5f), R(0, 0, 10, 10), 10, 10);
-		HasQuad(quads, R(-5, -7.5f, 5, -2.5f), R(0, 0, 10, 5), 10, 10);
+		var tile = R(0, 0, 10, 10);
+		IsQuad(Drawn(25, 10, SpriteImageMode.Tiled(true, true, 1)), 10, 10, R(-12.5f, -5, 12.5f, 5), tile, tiles: new(2.5f, 1));
+		IsQuad(Drawn(8208, 8208, SpriteImageMode.Tiled(true, true, 1)), 10, 10, R(-4104, -4104, 4104, 4104), tile, tiles: new(820.8f));
+		IsQuad(Drawn(25, 10, SpriteImageMode.Tiled(true, true, 1)) with { FlipX = true }, 10, 10, R(-12.5f, -5, 12.5f, 5), R(10, 0, 0, 10), tiles: new(2.5f, 1));
 	}
 
 	[Fact]
 	public void AnAxisThatDoesNotTileStretches()
 	{
-		var quads = Quads(Drawn(20, 50, SpriteImageMode.Tiled(true, false, 1)), 10, 10);
-		Assert.Equal(2, quads.Count);
-		HasQuad(quads, R(-10, -25, 0, 25), R(0, 0, 10, 10), 10, 10);
-		IsQuad(Drawn(20, 50, SpriteImageMode.Tiled(false, false, 1)), 10, 10, R(-10, -25, 10, 25), R(0, 0, 10, 10));
+		var tile = R(0, 0, 10, 10);
+		IsQuad(Drawn(20, 50, SpriteImageMode.Tiled(true, false, 1)), 10, 10, R(-10, -25, 10, 25), tile, tiles: new(2, 0));
+		IsQuad(Drawn(20, 50, SpriteImageMode.Tiled(false, true, 1)), 10, 10, R(-10, -25, 10, 25), tile, tiles: new(0, 5));
+		IsQuad(Drawn(20, 50, SpriteImageMode.Tiled(false, false, 1)), 10, 10, R(-10, -25, 10, 25), tile);
 	}
 
 	[Fact]
 	public void StretchValueScalesTheTile()
 	{
-		Assert.Equal(10, Quads(Drawn(25, 10, SpriteImageMode.Tiled(true, true, 0.5f)), 10, 10).Count);
+		var tile = R(0, 0, 10, 10);
+		IsQuad(Drawn(25, 10, SpriteImageMode.Tiled(true, true, 0.5f)), 10, 10, R(-12.5f, -5, 12.5f, 5), tile, tiles: new(5, 2));
 		// A tile larger than the sprite is cut too, not squeezed.
-		IsQuad(Drawn(5, 10, SpriteImageMode.Tiled(true, true, 1)), 10, 10, R(-2.5f, -5, 2.5f, 5), R(0, 0, 5, 10));
+		IsQuad(Drawn(5, 10, SpriteImageMode.Tiled(true, true, 1)), 10, 10, R(-2.5f, -5, 2.5f, 5), tile, tiles: new(0.5f, 1));
 	}
 
 	[Fact]
 	public void TilesOfAPart()
+		=> IsQuad(Drawn(15, 10, SpriteImageMode.Tiled(true, true, 1)) with { Rect = R(20, 10, 30, 20), FlipX = true }, 40, 40,
+			R(-7.5f, -5, 7.5f, 5), R(30, 10, 20, 20), tiles: new(1.5f, 1));
+
+	private const float Inf = float.PositiveInfinity;
+
+	// An image of 8x8. None may take long, fill the memory, or give the shader a number it cannot count to.
+	[Theory]
+	[InlineData(10, 1e8f, Inf, 8, 0.001f)]
+	[InlineData(10, 1e10f, Inf, 1, 1)]
+	[InlineData(10, 1e10f, 8, 8, 0.001f)]
+	[InlineData(Inf, 10, 8, 8, 1)]
+	[InlineData(1, Inf, 8, 8, 0.001f)]
+	[InlineData(float.MaxValue, 1, 1e-30f, 8, 0.001f)]
+	[InlineData(float.NaN, 10, 8, 8, 1)]
+	[InlineData(100, 100, 8, 8, float.NaN)]
+	[InlineData(100, 100, 8, 8, Inf)]
+	[InlineData(100, 100, 8, 8, -1)]
+	[InlineData(100, 100, float.NaN, 8, 1)]
+	public void HostileTilesReturnAtOnce(float width, float height, float rectWidth, float rectHeight, float stretch)
 	{
-		var sprite = Drawn(15, 10, SpriteImageMode.Tiled(true, true, 1)) with { Rect = R(20, 10, 30, 20), FlipX = true };
-		var quads = Quads(sprite, 40, 40);
-		Assert.Equal(2, quads.Count);
-		HasQuad(quads, R(-2.5f, -5, 7.5f, 5), R(30, 10, 20, 20), 40, 40);
-		HasQuad(quads, R(-7.5f, -5, -2.5f, 5), R(25, 10, 20, 20), 40, 40);
+		IsSane(Drawn(width, height, SpriteImageMode.Tiled(true, true, stretch)) with { Rect = new Rect { Max = new(rectWidth, rectHeight) } }, most: 1);
+		foreach (var (border, scale) in new[] { (-1f, -1000f), (1, -1000), (-1, 1), (1, 1) })
+		{
+			var tile = SliceScaleMode.Tile(stretch);
+			IsSane(Drawn(width, height, Bordered(border, scale, tile, tile)) with { Rect = new Rect { Max = new(rectWidth, rectHeight) } }, most: 9);
+		}
 	}
 
-	// Tiles far under a pixel, or without end, must neither hang nor fill the memory.
-	[Theory]
-	[InlineData(1e6f, 0)]
-	[InlineData(float.PositiveInfinity, 1)]
-	[InlineData(100, float.NaN)]
-	public void TooManyTilesAreOneQuad(float width, float stretch)
-		=> Assert.Single(Quads(Drawn(width, 1000, SpriteImageMode.Tiled(true, true, stretch)), 10, 10));
+	private void IsSane(Sprite sprite, int most)
+	{
+		List<SpriteQuad> quads = [];
+		var done = new Thread(() => SpriteSlices.AppendQuads(sprite, default, new Vector2(8), _layouts, quads)) { IsBackground = true };
+		done.Start();
+		Assert.True(done.Join(5000), "still counting tiles");
+		Assert.InRange(quads.Count, 0, most);
+		foreach (var quad in quads)
+		{
+			var sum = quad.Area.Min + quad.Area.Max + quad.Uv.Min + quad.Uv.Max + quad.Tiles;
+			Assert.True(float.IsFinite(sum.X) && float.IsFinite(sum.Y) && quad.Tiles is { X: >= 0, Y: >= 0 }, $"{quad.Area} {quad.Uv} {quad.Tiles}");
+		}
+	}
 
 	[Theory]
 	[InlineData(SpriteScalingMode.FillCenter, -5, -5, 5, 5, 5, 0, 15, 10)]
@@ -361,7 +401,6 @@ public class SpriteSliceTests
 		for (var i = 0; i < 100; i++)
 			Append();
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-		// 1, then 4 corners, 9 x 4 in the centre, 2 x 9 and 2 x 4 along the sides, then 5 x 3, then 1.
-		Assert.Equal(1 + 4 + 36 + 18 + 8 + 15 + 1, _quads.Count);
+		Assert.Equal(1 + 9 + 1 + 1, _quads.Count);
 	}
 }
