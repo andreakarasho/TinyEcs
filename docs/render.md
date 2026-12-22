@@ -1322,6 +1322,4 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
 - One window. No gamepads, no text in the world (`Text2d`), no HDR.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, metals and
   models are named where [these are](#3d-and-light).
-- **Deep hierarchies.** Despawning an entity with more than about 1,000 levels of children below it overflows the stack, which ends the
-  process. Spawning and drawing them works. No honest model is that deep.
 - Linux and macOS: written for, never run.
