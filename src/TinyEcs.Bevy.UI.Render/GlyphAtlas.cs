@@ -21,18 +21,20 @@ internal readonly record struct TexelRect(int Left, int Top, int Right, int Bott
 /// where it is when its page grows.
 /// <para>When the largest page is full, the frame goes on in a further page, so nothing it was given is overwritten.
 /// The next frame starts from an empty atlas, which then holds only what is in use; when that alone takes several
-/// pages, they stay.</para>
+/// pages, they stay until some were of no use for <see cref="Patience"/> frames.</para>
 /// </summary>
 internal sealed class GlyphAtlas
 {
 	private const int FirstSize = 256;
+	// So that a text that comes and goes does not empty the atlas each time.
+	private const int Patience = 60;
 
 	private readonly int _largest;
 	private readonly Dictionary<(Font Font, int Glyph, float Px), GlyphSlot> _slots = new();
 	private readonly List<GlyphPage> _pages = new();
 	// Since the last BeginFrame: pages were added; the atlas started empty.
 	private bool _spilled, _fresh = true;
-	private int _generation;
+	private int _generation, _frame, _wasteful;
 
 	/// <param name="largest">Width and height a page grows up to: the largest texture.</param>
 	public GlyphAtlas(int largest)
@@ -46,8 +48,14 @@ internal sealed class GlyphAtlas
 	/// <summary>Call before the first <see cref="TryGet"/> of a frame: slots of the last one may become invalid.</summary>
 	public void BeginFrame()
 	{
-		if (_spilled && !_fresh)
+		var isUsed = true;
+		foreach (var page in _pages)
+			isUsed &= page.UsedIn == _frame;
+		_wasteful = isUsed || _pages.Count == 1 ? 0 : _wasteful + 1;
+		_frame++;
+		if ((_spilled && !_fresh) || _wasteful == Patience)
 		{
+			_wasteful = 0;
 			_slots.Clear();
 			_pages.RemoveRange(1, _pages.Count - 1);
 			_pages[0].Empty(++_generation);
@@ -65,7 +73,10 @@ internal sealed class GlyphAtlas
 		if (!known)
 			cached = Rasterize(font, glyph, px);
 		slot = cached;
-		return slot.Width > 0;
+		if (slot.Width == 0)
+			return false;
+		_pages[slot.Page].UsedIn = _frame;
+		return true;
 	}
 
 	private GlyphSlot Rasterize(Font font, int glyph, float px)
@@ -133,6 +144,9 @@ internal sealed class GlyphPage
 	/// <summary>Moves when the page grew or was emptied, and is never that of another page of the atlas. All of it has
 	/// changed then.</summary>
 	public int Generation { get; private set; }
+
+	/// <summary>The last frame of the atlas that showed a glyph of it.</summary>
+	internal int UsedIn;
 
 	/// <summary>What changed since the last call.</summary>
 	public TexelRect TakeChanged()

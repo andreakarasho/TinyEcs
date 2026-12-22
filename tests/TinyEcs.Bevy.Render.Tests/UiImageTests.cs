@@ -193,7 +193,7 @@ public class UiImageTests
 		public readonly List<string> Errors = new();
 		private ulong _page;
 
-		public Site()
+		public Site(int largest = 16384)
 		{
 			// An uncompressed 32-bit TGA.
 			var tga = new byte[18 + 64 * 64 * 4];
@@ -205,7 +205,7 @@ public class UiImageTests
 			App.AddPlugin(new UiPlugin { LogicalSize = new Vector2(400, 300) });
 			App.AddPlugin(new UiWidgetsPlugin());
 			App.AddPlugin(new MarkupPlugin());
-			new MarkupImages(Pages, Images, (_, e) => Errors.Add(e.Message)).SetHooks();
+			new MarkupImages(Pages, Images, largest, (_, e) => Errors.Add(e.Message)).SetHooks();
 			App.Update();
 		}
 
@@ -264,6 +264,27 @@ public class UiImageTests
 		Assert.Contains(site.Errors, e => e.Contains("bad.png"));
 	}
 
+	// 18 bytes that claim up to 17 GB: the page stays, whether the size or the decoder refuses them.
+	[Theory]
+	[InlineData(16384, 20000)]
+	[InlineData(int.MaxValue, 65535)]
+	public void HugeFileIsReportedAndCostsNothingElse(int largest, int claimed)
+	{
+		using var site = new Site(largest);
+		var tga = new byte[18];
+		(tga[2], tga[16], tga[17]) = (2, 32, 8);
+		(tga[12], tga[13], tga[14], tga[15]) = ((byte)claimed, (byte)(claimed >> 8), (byte)claimed, (byte)(claimed >> 8));
+		File.WriteAllBytes(Path.Combine(site.Folder, "huge.tga"), tga);
+		var before = GC.GetTotalAllocatedBytes();
+		site.Open("""<img src="huge.tga"><img src="huge.tga"><img src="dot.tga">""");
+
+		Assert.Contains("huge.tga", Assert.Single(site.Errors));
+		if (claimed > largest)
+			Assert.Contains("20000x20000", site.Errors[0]);
+		Assert.Single(site.Drawn);
+		Assert.InRange(GC.GetTotalAllocatedBytes() - before, 0, 100_000_000);
+	}
+
 	// The picture of the address it had before does not stay.
 	[Fact]
 	public void ImageGoesWhenItsAddressDoes()
@@ -291,7 +312,7 @@ public class UiImageTests
 		var pages = new MarkupDocuments();
 		Func<Commands, ulong, ImageRequest, Vector2?> own = (_, _, _) => null;
 		pages.Hooks.Image = own;
-		new MarkupImages(pages, new Assets<Image>(), (_, _) => { }).SetHooks();
+		new MarkupImages(pages, new Assets<Image>(), 16384, (_, _) => { }).SetHooks();
 		Assert.Same(own, pages.Hooks.Image);
 		Assert.NotNull(pages.Hooks.ClearImage);
 	}

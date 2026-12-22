@@ -162,8 +162,9 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		if (!(PixelsPerUnit is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
 			return;
 
-		foreach (ref readonly var command in ui.Commands.AsSpan(0, ui.Count))
+		for (var i = 0; i < ui.Count; i++)
 		{
+			ref readonly var command = ref ui.Commands[i];
 			var window = command.Window * PixelsPerUnit;
 			_windowOffset = Whole(window) - window;
 			if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
@@ -173,14 +174,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 			{
 				case RenderCommandType.Rectangle:
 					AddRectangle(command.BoundingBox, command.Rectangle.CornerRadius, command.Rectangle.BackgroundColor);
-					_pieces.Clear();
-					UiText.Selection(ui.Edit, command.Id, Space, _pieces);
-					UiText.Caret(ui.Edit, command.Id, Space, _pieces);
-					AddPieces();
 					break;
 				case RenderCommandType.Text:
-					if (!CanHoldText(command.BoundingBox))
-						break;
 					_pieces.Clear();
 					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, Space, _clip, _pieces);
 					AddPieces();
@@ -202,7 +197,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = Within(command.Backdrop.BlurRadius * PixelsPerUnit.X, _maxSigma) });
 					break;
 				case RenderCommandType.Custom:
-					if (command.Custom.CustomData is null && ui.Multiline.TryGetValue(command.Id, out var multiline) && CanHoldText(command.BoundingBox))
+					if (command.Custom.CustomData is null && ui.Multiline.TryGetValue(command.Id, out var multiline))
 					{
 						_pieces.Clear();
 						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, Space, _clip, _pieces);
@@ -219,8 +214,20 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 					EndScissor(command.Id, ui);
 					break;
 			}
+
+			// The selection of a field goes over all that fills it: these commands follow each other.
+			if (Fills(command) && !(i + 1 < ui.Count && ui.Commands[i + 1].Id == command.Id && Fills(ui.Commands[i + 1])))
+			{
+				_pieces.Clear();
+				UiText.Selection(ui.Edit, command.Id, Space, _pieces);
+				UiText.Caret(ui.Edit, command.Id, Space, _pieces);
+				AddPieces();
+			}
 		}
 	}
+
+	private static bool Fills(in RenderCommand command)
+		=> command.CommandType is RenderCommandType.Rectangle or RenderCommandType.Gradient or RenderCommandType.Image or RenderCommandType.Custom;
 
 	private void AddRectangle(in BoundingBox box, in CornerRadius radius, in UiColor color)
 	{
@@ -306,10 +313,6 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		float Spread(float r) => r > 0 ? MathF.Max(0, r + spread) : 0;
 	}
 
-	// An empty text has no width, but may have a caret.
-	private bool CanHoldText(in BoundingBox box)
-		=> _clip.Width > 0 && _clip.Height > 0 && float.IsFinite(box.X + box.Y + box.Width + box.Height);
-
 	private void AddPieces()
 	{
 		foreach (ref readonly var piece in CollectionsMarshal.AsSpan(_pieces))
@@ -364,7 +367,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		{
 			var perPixel = piece.Texels.Size / piece.Rect.Size;
 			// Nothing of it is left on whole pixels, or it is endless.
-			if (!(perPixel is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }) || !float.IsFinite(piece.Texels.Min.X + piece.Texels.Min.Y))
+			if (!(perPixel is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
 				continue;
 			quad.Color = Premultiply(piece.Color);
 			var (min, max) = (piece.Rect.Min, piece.Rect.Max);
