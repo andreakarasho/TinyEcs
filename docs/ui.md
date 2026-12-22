@@ -287,7 +287,7 @@ claims `Window`.
 
 ## Pointer events
 
-Fired as entity-targeted triggers via `commands.EmitTrigger` during
+Fired as entity-targeted triggers via `commands.Entity(id).EmitTrigger` during
 `PostLayoutSet`. Observe globally or per-entity:
 
 | Trigger          | When                                                      |
@@ -307,22 +307,30 @@ and only fires when the cursor actually moved. `UiScroll` reads the host-fed
 dispatches it to the hovered entity; `Delta` follows Bevy's convention
 (positive Y = scrolled up).
 
-**All UI triggers are emitted with `propagate: true`** — after the hit
-entity's observers run, the trigger bubbles up the parent chain so a
-container can react to a child button's click. An observer can stop the
-bubble by calling `trigger.Propagate(false)` (triggers are passed by ref so
-this works).
+**All of these are emitted with `propagate: true`** — after the hit
+entity's observers run, the trigger bubbles up the parent chain, to the
+observers tied to each parent. To react to a child button's click in a container,
+observe on the container: `EntityId` is still the entity that was hit. An
+observer can stop the bubble by calling `trigger.Propagate(false)`.
 
 ```csharp
-app.AddObserver<On<UiClick>>((world, trigger) =>
+app.AddSystem((Commands commands) =>
 {
-    // Container observes child clicks via propagation.
-    Console.WriteLine($"click bubbled through #{trigger.EntityId}");
-    // Stop if a modal owns this subtree.
-    if (world.Entity(trigger.EntityId).Has<ModalRoot>())
-        trigger.Propagate(false);
-});
+    var modal = commands.Spawn()
+        .Insert(Node.Default)
+        .Observe<On<UiClick>>(trigger =>
+        {
+            Console.WriteLine($"#{trigger.EntityId} was clicked in the modal");
+            trigger.Propagate(false);   // what the modal is in does not hear of it
+        });
+    commands.AddChild(modal, commands.SpawnBundle(new ButtonBundle { /* ... */ }));
+})
+.InStage(Stage.Startup).Build();
 ```
+
+A global observer (`app.AddObserver<On<UiClick>>`) does not take part in the
+bubble: it runs once, before it, with the entity that was hit. See
+[Trigger propagation](bevy.md#trigger-propagation).
 
 ```csharp
 app.AddSystem((Commands commands) =>
@@ -720,6 +728,10 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 
 Triggers: `TextEditChanged { Value }` (write-back changed the value) and
 `TextEditSubmit { Value }` (Enter in a single-line field), both bubbling.
+
+A system may set the text of the focused field. What the user types in the same frame wins over
+a text set in `Stage.PreUpdate`, or in `Stage.Update` before `UiTextEditPlugin.WriteBackLabel`:
+set it `.After` that label if it must not be lost.
 
 Features: click / drag / double (word) / triple (line) select, arrows, Home/End,
 Ctrl word moves, Ctrl+A/C/X/V, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+Backspace/

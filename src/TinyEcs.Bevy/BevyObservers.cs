@@ -168,8 +168,8 @@ public unsafe struct On<TEvent> : ITrigger, IEntityTrigger, IPropagatingTrigger
 	}
 
 	/// <summary>
-	/// Returns a new trigger with propagation enabled.
-	/// When propagating, the trigger will also fire on all parent entities up the hierarchy.
+	/// Whether the trigger goes on to the parent of the entity whose observers run now. There only the observers tied to
+	/// that parent run: global ones ran once, for <see cref="EntityId"/>, before the first of them.
 	/// </summary>
 	public void Propagate(bool propagate = true)
 	{
@@ -358,8 +358,6 @@ public static class ObserverExtensions
 		};
 
 		// Hook into entity deletion - automatically emit OnDespawn.
-		// Emit BEFORE removing entity-specific observers so they can see the
-		// despawn event (otherwise .Observe<OnDespawn>() never fires).
 		world.OnEntityDeleted += (w, entityId) =>
 		{
 			if (!state.HooksEnabled) return;
@@ -368,9 +366,10 @@ public static class ObserverExtensions
 			if (IsComponentEntity(state, entityId)) return;
 
 			w.EmitTriggerInner(new OnDespawn(entityId));
-
-			state.EntityObservers.Remove(entityId);
 		};
+
+		// Not earlier: the entity's own observers are told of its components (OnRemove) after OnDespawn.
+		world.OnEntityRemoved += (_, entityId) => state.EntityObservers.Remove(entityId);
 
 		// Hook into component set - queue for deferred processing
 		// (OnComponentSet fires BEFORE the value is written, for both add and update)

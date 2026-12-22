@@ -253,9 +253,7 @@ public struct ComputedNode
 }
 
 /// Marker that makes the layout pass emit a Custom render command for this
-/// entity. Renderers can resolve the originating entity via
-/// `UiLayoutContext.ElementToEntity` and pull whatever per-renderer data they need.
-/// `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
+/// entity. `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
 public struct UiCustom
 {
 	public object? Data;

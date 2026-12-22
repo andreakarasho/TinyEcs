@@ -11,10 +11,10 @@ namespace TinyEcs.Bevy.Pbr;
 public struct PbrPlugin : IPlugin
 {
 	/// <inheritdoc/>
-	/// <exception cref="InvalidOperationException">There are meshes on the GPU already.</exception>
+	/// <exception cref="InvalidOperationException">There is no <see cref="RenderPlugin"/>, or there are meshes on the GPU already.</exception>
 	public readonly void Build(App app)
 	{
-		var render = app.GetResource<RenderApp>();
+		var render = RenderApp.Of(app);
 		render.App.GetResource<GpuMeshes>().HasSurfaces = true;
 		Mesh3dBounds.AddTo(app);
 		LightPlugin.AddTo(app);

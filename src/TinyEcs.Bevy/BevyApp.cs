@@ -753,10 +753,13 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return ((ResourceBox<T>)boxed).Value;
 	}
+
+	private static InvalidOperationException NoResource<T>()
+		=> new($"Resource {SystemAmbiguity.Name(typeof(T))} not found. Did you forget to call AddResource, or to add the plugin that does?");
 
 	/// <summary>
 	/// Returns true if a resource of type <typeparamref name="T"/> has been registered.
@@ -774,7 +777,7 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return ref ((ResourceBox<T>)boxed).Value;
 	}
@@ -788,7 +791,7 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return (ResourceBox<T>)boxed;
 	}

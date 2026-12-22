@@ -9,6 +9,8 @@
     <IsPackable>false</IsPackable>
 
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Background collections move the counter of the tests that expect 0 bytes: see TinyEcs.Tests.csproj. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

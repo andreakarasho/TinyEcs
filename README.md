@@ -517,27 +517,27 @@ React to entity lifecycle events:
 
 ```csharp
 // OnSpawn - fired when entity is created
-app.AddObserver<OnSpawn>((world, trigger) => {
+app.AddObserver<OnSpawn>(trigger => {
     Console.WriteLine($"Entity {trigger.EntityId} spawned");
 });
 
 // OnDespawn - fired when entity is deleted
-app.AddObserver<OnDespawn>((world, trigger) => {
+app.AddObserver<OnDespawn>(trigger => {
     Console.WriteLine($"Entity {trigger.EntityId} despawned");
 });
 
 // OnAdd<T> - fired when component is added for the FIRST time
-app.AddObserver<OnAdd<Health>>((world, trigger) => {
+app.AddObserver<OnAdd<Health>>(trigger => {
     Console.WriteLine($"Health added first time: {trigger.Component.Value}");
 });
 
 // OnInsert<T> - fired when component is added OR updated
-app.AddObserver<OnInsert<Health>>((world, trigger) => {
+app.AddObserver<OnInsert<Health>>(trigger => {
     Console.WriteLine($"Health set to: {trigger.Component.Value}");
 });
 
 // OnRemove<T> - fired when component is removed
-app.AddObserver<OnRemove<Health>>((world, trigger) => {
+app.AddObserver<OnRemove<Health>>(trigger => {
     Console.WriteLine($"Health removed: {trigger.Component.Value}");
 });
 
@@ -557,7 +557,7 @@ commands.Spawn()
     .Insert(new Health { Value = 100 });
 
 // Custom events with On<T>
-app.AddObserver<On<CustomEvent>>((world, trigger) =>
+app.AddObserver<On<CustomEvent>>(trigger =>
 {
     Console.WriteLine($"Custom event: {trigger.Event.Message}");
 });

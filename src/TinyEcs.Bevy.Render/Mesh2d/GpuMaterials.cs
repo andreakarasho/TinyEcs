@@ -64,9 +64,10 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly Dictionary<uint, Material> _materials = [];
 
 	/// <param name="render">The render app.</param>
+	/// <param name="fragment">What the plugin was given; that there is none is reported.</param>
 	/// <param name="more">The layouts of the bind groups after the material's, which whoever draws sets.</param>
 	/// <param name="buffers">The vertex buffers it is drawn with.</param>
-	public GpuMaterials(App render, BindGroupLayoutId[] more, params VertexBuffer[] buffers)
+	public GpuMaterials(App render, Handle<Shader> fragment, BindGroupLayoutId[] more, params VertexBuffer[] buffers)
 	{
 		_device = render.GetResource<RenderDevice>();
 		_pipelines = render.GetResource<PipelineCache>();
@@ -76,6 +77,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		_more = more;
 		_buffers = buffers;
 		_defines = AddDefines();
+		if (fragment == default)
+			_device.Errors.Add(typeof(T).Name, "The plugin of this material has no FragmentShader: nothing with it is drawn.");
 	}
 
 	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>

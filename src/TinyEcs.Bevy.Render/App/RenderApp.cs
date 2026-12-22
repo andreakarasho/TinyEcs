@@ -27,6 +27,12 @@ public sealed class RenderApp : IDisposable
 		App.AddResource(new PassState());
 	}
 
+	/// <summary>That of a game, for what is added to it after the renderer.</summary>
+	/// <exception cref="InvalidOperationException">There is none yet.</exception>
+	internal static RenderApp Of(App game) => game.HasResource<RenderApp>()
+		? game.GetResource<RenderApp>()
+		: throw new InvalidOperationException("There is no renderer yet. Add WgpuPlugin (or RenderPlugin with a device) before what draws with it.");
+
 	/// <summary>The app that draws. Its systems run on the thread that updates the game.</summary>
 	public App App { get; }
 

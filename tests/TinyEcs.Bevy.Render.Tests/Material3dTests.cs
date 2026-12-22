@@ -338,6 +338,41 @@ public class Material3dTests : Scene3d
 	}
 
 	[GpuFact]
+	public void MaterialWithoutAShaderIsReportedOnceAndDrawsNothing()
+	{
+		_h.App.AddPlugin(new MaterialPlugin<TestMaterial>());
+		Spawn(Meshes.Add(Mesh.Cuboid()), new TestMaterial());
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal(Black, Pixel());
+		var (source, error) = Assert.Single(_h.Errors);
+		Assert.Equal(nameof(TestMaterial), source);
+		Assert.Contains("FragmentShader", error.Message);
+	}
+
+	[Fact]
+	public void PluginsBeforeTheRendererSayWhatToAddFirst()
+	{
+		foreach (var plugin in new IPlugin[] { new PbrPlugin(), new MaterialPlugin<TestMaterial>(), new Material2dPlugin<DocExamples.StripeMaterial>() })
+			Assert.Contains("Add WgpuPlugin", Assert.Throws<InvalidOperationException>(() => new App().AddPlugin(plugin)).Message);
+	}
+
+	[Fact]
+	public void LoaderWithoutPbrPluginNamesWhatIsMissing()
+	{
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin { Device = new BlankDevice() });
+		var error = Assert.Throws<InvalidOperationException>(() =>
+		{
+			app.AddSystem((Bevy.Gltf.GltfLoader _) => { }).InStage(Stage.Update).Build();
+			app.Update();
+		});
+		Assert.Contains("Assets<StandardMaterial>", error.Message);
+		Assert.Contains("plugin", error.Message);
+		app.GetResource<RenderApp>().Dispose();
+	}
+
+	[GpuFact]
 	public void MaterialPluginWithoutPbrPluginThrows()
 	{
 		using var flat = new RenderHarness();

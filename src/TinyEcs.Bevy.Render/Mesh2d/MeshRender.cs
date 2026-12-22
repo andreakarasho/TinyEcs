@@ -247,7 +247,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 	{
 		_device = render.Device;
 		_meshes = render.App.GetResource<GpuMeshes>();
-		_materials = new(render.App, [], MeshVertex.Buffer, MeshInstance.Buffer);
+		_materials = new(render.App, fragmentShader, [], MeshVertex.Buffer, MeshInstance.Buffer);
 		_vertexShader = vertexShader == default ? _meshes.VertexShader : vertexShader;
 		_fragmentShader = fragmentShader;
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);

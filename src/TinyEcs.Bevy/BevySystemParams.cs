@@ -842,7 +842,7 @@ public ref struct EntityCommands
 
 	/// <summary>
 	/// Register an observer that reacts to triggers on this specific entity.
-	/// The observer is stored as a component on the entity and automatically cleaned up when the entity is despawned.
+	/// The observer is kept with the entity and goes with it when it is despawned.
 	/// NOTE: The observer is attached immediately before subsequent Insert/Remove commands to ensure it sees those events.
 	/// </summary>
 	public readonly EntityCommands Observe<TTrigger>(Action<TTrigger> callback, Func<World, bool>? runIf = null)
@@ -1168,7 +1168,7 @@ internal readonly struct RemoveResourceCommand : IDeferredCommand
 
 /// <summary>
 /// Command to attach an entity-specific observer to an entity.
-/// Observers are stored as EntityObservers component on the entity.
+/// They are kept beside the world, by entity: no component of it.
 /// </summary>
 internal readonly struct AttachObserverCommand<TTrigger> : IDeferredCommand
 	where TTrigger : ITrigger

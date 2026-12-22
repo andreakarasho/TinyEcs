@@ -89,6 +89,29 @@ public class LightChoiceTests
 public class LightLimitTests : LitScene
 {
 	[GpuFact]
+	public void WhichFourSunsShineDoesNotDependOnOtherComponents()
+	{
+		Wall(Color.White);
+		DirectionalLight Sun(int i) => new() { Illuminance = 500, Color = i == 4 ? Color.Red : Color.White };
+		var suns = Enumerable.Range(0, 5).Select(i => Light(Sun(i))).ToArray();
+		_h.Frame();
+		var four = Pixel();
+		Assert.Equal(four.R, four.G);
+		// Moves it, and then all but the last, into another table.
+		foreach (var sun in suns[..4])
+		{
+			World.Entity(sun).Set(new NoFrustumCulling());
+			_h.Frame();
+			Assert.Equal(four, Pixel());
+		}
+		// One that casts shadows comes first, as in Bevy.
+		World.Get<DirectionalLight>(suns[4]).ShadowMapsEnabled = true;
+		_h.Frame();
+		Assert.True(Pixel().R > Pixel().G, $"{Pixel()}");
+		Assert.Single(_h.Errors);
+	}
+
+	[GpuFact]
 	public void AllOf64Shine()
 	{
 		var material = Wall(new() { PerceptualRoughness = 0.8f });
