@@ -736,15 +736,23 @@ when the plugin was added, so with a new one added later, copy and paste stay in
 A plugin for one references `TinyEcs.Bevy.Windowing` and `TinyEcs.Bevy.Input`, not the renderer,
 and does what `SdlWindowPlugin` does:
 
-- Spawn the entity with `Window` and `PrimaryWindow`.
-- Follow what the game writes into it: apply a new `Title`, `LogicalSize` or `CursorVisible` to
-  the real window at the start of the frame.
-- Feed input in `InputPlugin.FeedStage`, in `InputPlugin.FeedSet`, on one thread: add `InputPlugin`,
-  call `SetSnapshot` and then `Update` on `MouseInput` and `KeyboardInput`, and send `CharInput`,
-  `'\b'` for backspace. Write `Time` each frame too (`TimePlugin`).
+- In the plugin's `Build`, create the window and spawn the entity with `Window` and
+  `PrimaryWindow`, `Handle` already filled. Add the plugin before `RenderPlugin`, which picks a GPU
+  that can present to that window.
+- Each frame, do what follows in one `.SingleThreaded()` system in `InputPlugin.FeedStage`, in
+  `InputPlugin.FeedSet`, added on the thread that calls `App.Update`.
+- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize` or
+  `CursorVisible` to the real window. Do it before you write the real size back, or a resize the
+  game asked for is lost.
+- Feed input: add `InputPlugin`, call `SetSnapshot` and then `Update` on `MouseInput` and
+  `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
+  pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
+  (`TimePlugin`).
 - Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
 - Fill `Handle`, and keep it, `LogicalSize` and `ScaleFactor` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
+  `LogicalSize * ScaleFactor` has to round to the drawable's size in pixels: the renderer
+  configures the surface with it.
   Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
   go of it, and so does `RenderApp.Dispose`.
 
