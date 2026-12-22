@@ -49,7 +49,9 @@ internal sealed class ShadowMaps : IDisposable
 	// By their index in ExtractedLights: the layer, or -1.
 	private readonly List<int> _spotLayers = [];
 	private TextureId _texture;
-	private int _unused;
+	// For how many frames fewer layers were needed than there are, and the most of these.
+	private int _fewer, _most;
+	// As many layers as this, or more, are not to be had in this size.
 	private (int Size, int Layers) _refused;
 	private int? _reportedSize;
 	private bool _tooManySpots;
@@ -255,25 +257,26 @@ internal sealed class ShadowMaps : IDisposable
 	// Has the texture ready. False when it has no layers to draw into: none is needed, or the GPU refused them, which was reported.
 	private bool Reserve(int size, int layers)
 	{
-		if (layers == 0)
+		if (layers > 0 && size != _refused.Size)
+			_refused = (size, int.MaxValue);
+		if (layers >= _refused.Layers)
+			layers = 0;
+		_fewer = layers < _layers.Count ? _fewer + 1 : 0;
+		_most = _fewer > 1 ? Math.Max(_most, layers) : layers;
+		// The first time there is nothing to bind yet.
+		if (Version > 0 && _fewer < FramesUntilFreed && layers <= _layers.Count && (layers == 0 || size == Size))
+			return layers > 0;
+
+		_fewer = 0;
+		if (_most > 0)
 		{
-			_unused++;
-			if (Texture.IsNull || _layers.Count > 0 && _unused >= FramesUntilFreed)
-				Create("no shadow maps", 1, 0);
-			return false;
+			// Without a light that casts, the size may be any.
+			size = layers > 0 ? size : Size;
+			if (Create("shadow maps", size, _most))
+				return layers > 0;
+			_refused = (size, _most);
 		}
-		_unused = 0;
-		if (size == Size && layers <= _layers.Count)
-			return true;
-		// Not once more each frame.
-		if (_refused != (size, layers))
-		{
-			if (Create("shadow maps", size, layers))
-				return true;
-			_refused = (size, layers);
-		}
-		if (Texture.IsNull || _layers.Count > 0)
-			Create("no shadow maps", 1, 0);
+		Create("no shadow maps", 1, 0);
 		return false;
 	}
 
@@ -281,7 +284,6 @@ internal sealed class ShadowMaps : IDisposable
 	private bool Create(string label, int size, int layers)
 	{
 		Release();
-		_refused = default;
 		_texture = _device.CreateTexture(label, new(size, size, TextureFormat.Depth32Float, TextureUsage.Target | TextureUsage.Sampled, Layers: Math.Max(layers, 1)));
 		Texture = _device.CreateView(label, _texture, new(TextureFormat.Depth32Float, Kind: ViewKind.Array));
 		var isGood = Texture.IsNotNull;

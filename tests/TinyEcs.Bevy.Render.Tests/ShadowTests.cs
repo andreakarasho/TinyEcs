@@ -89,14 +89,19 @@ public class ShadowTests : LitScene
 		IsLit(s_shadow);
 	}
 
-	[GpuFact]
-	public void NotShadowReceiverStaysLit()
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void NotShadowReceiverStaysLit(bool isSpot)
 	{
 		Caster();
-		Light(s_sun, s_light);
+		if (isSpot)
+			Light(s_spot, s_light);
+		else
+			Light(s_sun, s_light);
 		World.Entity(_wall).Set<NotShadowReceiver>();
 		Frame();
-		IsLit(s_shadow);
+		IsLit(s_shadow, isSpot);
 		World.Entity(_wall).Unset<NotShadowReceiver>();
 		Frame();
 		IsDark(s_shadow);
@@ -120,6 +125,111 @@ public class ShadowTests : LitScene
 		World.Entity(cube).Set(Visibility.Hidden);
 		Frame();
 		IsLit(s_shadow, isSpot);
+	}
+
+	// Its bounds are 30 m below what its shader draws: out of the spot light and of the first cascade.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void NoFrustumCullingCastsOutsideItsBounds(bool isSpot)
+	{
+		UseTestMaterial();
+		var at = Small(Between(s_shadow));
+		at.Translation.Y -= 30;
+		var cube = Spawn(Meshes.Add(Mesh.Cuboid()), new TestMaterial { Up = 50 }, at);
+		if (isSpot)
+			Light(s_spot, s_light);
+		else
+			Light(s_sun, s_light);
+		Frame();
+		IsLit(s_shadow, isSpot);
+		World.Entity(cube).Set<NoFrustumCulling>();
+		Frame();
+		IsDark(s_shadow);
+	}
+
+	// A cube before the wall in four colours of light, each from another side: every shadow lies on the side away from its light.
+	[GpuFact]
+	public void EachLightHasItsOwnMaps()
+	{
+		Cube(s_white, At(0, 0, 1) with { Scale = new(0.3f) });
+		var suns = new[] { (Color.Red, At(-3, 0, 3)), (Color.Green, At(3, 0, 3)) }
+			.Select(sun => (Light: s_sun with { Color = sun.Item1 }, At: sun.Item2.LookingAt(Vector3.Zero, Vector3.UnitY))).ToArray();
+		var spots = new[] { (Color.Blue, At(0, 3, 3)), (Color.White, At(0, -3, 3)) }
+			.Select(spot => (Light: s_spot with { Color = spot.Item1, Intensity = 100_000 }, At: spot.Item2.LookingAt(Vector3.Zero, Vector3.UnitX))).ToArray();
+		foreach (var (light, at) in suns)
+			Light(light, at);
+		foreach (var (light, at) in spots)
+			Light(light, at);
+		Frame();
+		Assert.Equal(10, Maps.Views.Count);
+		var places = new Vector3[] { new(1, 0, 0), new(-1, 0, 0), new(0, -1.5f, 0), new(0, 1.5f, 0), new(1.3f, 1.3f, 0) };
+		for (var dark = 0; dark < places.Length; dark++)
+		{
+			var (x, y) = PixelOf(places[dark]);
+			ShowsLight(OfWall((n, v, p) =>
+			{
+				var sum = Vector3.Zero;
+				for (var i = 0; i < 4; i++)
+				{
+					if (i != dark)
+						sum += i < 2 ? LightMath.Radiance(s_white, n, v, p, suns[i].Light, suns[i].At) : LightMath.Radiance(s_white, n, v, p, spots[i - 2].Light, spots[i - 2].At);
+				}
+				return sum;
+			}, x, y), x, y);
+		}
+	}
+
+	// All of the wall is 5 m away. Off the surface by some pixels of the map: in the first cascade that is a few centimetres, in the second, with its far larger
+	// pixels, past the cube. So the first says dark and the second lit.
+	[GpuTheory]
+	[InlineData(6.5f, 0)] // before the overlap
+	[InlineData(5.2f, 0.8077f)] // from 4.16 to 5.2: at 5 the second counts so much
+	[InlineData(6, 0.1667f)]
+	[InlineData(4.9f, 1)]
+	public void CascadesGoOverIntoEachOther(float bound, float second)
+	{
+		Caster();
+		var light = Light(s_sun with { ShadowNormalBias = 10 }, s_light);
+		World.Entity(light).Set(new CascadeShadowConfig { Bounds = [bound, 500], OverlapProportion = 0.2f, MinimumDistance = 0.1f });
+		Frame();
+		var (x, y) = PixelOf(s_shadow);
+		ShowsAbout(OfWall((n, v, p) => LightMath.Radiance(s_white, n, v, p, s_sun, s_light), x, y) * second, x, y);
+	}
+
+	[GpuFact]
+	public void PastTheLastCascadeIsNoShadow()
+	{
+		Caster();
+		var light = Light(s_sun, s_light);
+		foreach (var bounds in new[] { [5.1f], new[] { 3, 5.1f } })
+		{
+			World.Entity(light).Set(new CascadeShadowConfig { Bounds = bounds, OverlapProportion = 0.2f, MinimumDistance = 0.1f });
+			Frame();
+			IsDark(s_shadow); // not gone over into nothing
+			bounds[^1] = 4.9f;
+			Frame();
+			IsLit(s_shadow);
+			IsLit(s_beside);
+		}
+	}
+
+	// It is moved off the side that is seen. Off the other one it would be behind itself.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void BackOfADoubleSidedWallHasNoAcne(bool isSpot)
+	{
+		World.Delete(_wall);
+		Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), s_white with { DoubleSided = true, CullMode = CullMode.None },
+			new() { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) });
+		if (isSpot)
+			Light(s_spot with { ShadowNormalBias = 30 }, s_light);
+		else
+			Light(s_sun with { ShadowNormalBias = 30 }, s_light);
+		Frame();
+		foreach (var at in new[] { s_shadow, s_beside, -s_beside })
+			IsLit(at, isSpot);
 	}
 
 	[GpuFact]
@@ -240,6 +350,16 @@ public class ShadowTests : LitScene
 		Frame();
 		Assert.Equal((2048, 4), (Maps.Size, Maps.Views.Count));
 		World.Get<DirectionalLight>(light).ShadowMapsEnabled = false;
+		var spot = Light(s_spot, s_light);
+		Caster();
+		World.Entity(light).Set(Visibility.Hidden);
+		for (var i = 0; i < 61; i++)
+		{
+			Frame();
+			IsDark(s_shadow); // also with a smaller texture
+			IsLit(s_beside, bySpot: true);
+		}
+		World.Delete(spot);
 		for (var i = 0; i < 61; i++)
 			Frame();
 		Assert.Equal((1, 0), (Maps.Size, Maps.Views.Count));
@@ -377,11 +497,17 @@ public class ShadowTests : LitScene
 	{
 		// Its left half has no alpha.
 		var image = Picture(2, 1, 255, 255, 255, 0, 255, 255, 255, 255);
-		Spawn(Meshes.Add(Mesh.Rectangle(1, 1)), s_white with { AlphaMode = AlphaMode.Mask(0.5f), BaseColorTexture = image }, Facing(s_shadow));
+		var caster = Spawn(Meshes.Add(Mesh.Rectangle(1, 1)), s_white with { AlphaMode = AlphaMode.Mask(0.5f), BaseColorTexture = image }, Facing(s_shadow));
 		Light(s_sun, s_light);
 		Frame();
 		IsDark(s_shadow + new Vector3(0.25f, 0, 0));
 		IsLit(s_shadow - new Vector3(0.25f, 0, 0));
+
+		// The halves changed over.
+		Standard.GetMut(World.Get<MeshMaterial3d<StandardMaterial>>(caster).Material).UvTransform = new(-1, 0, 0, 1, 1, 0);
+		Frame();
+		IsLit(s_shadow + new Vector3(0.25f, 0, 0));
+		IsDark(s_shadow - new Vector3(0.25f, 0, 0));
 	}
 
 	[GpuFact]
@@ -560,6 +686,36 @@ public class ShadowTests : LitScene
 		}
 		var (hardware, gaussian) = (WidthOfEdge(ShadowFilteringMethod.Hardware2x2), WidthOfEdge(ShadowFilteringMethod.Gaussian));
 		Assert.True(hardware > 0 && gaussian > hardware, $"{hardware} pixels, and {gaussian} with Gaussian");
+
+		// Each camera has its own: this one draws over the first.
+		var second = SpawnCamera(World.Get<Transform>(_camera), 1);
+		World.Entity(second).Set(Msaa.Off).Set(ShadowFilteringMethod.Gaussian);
+		Assert.Equal(gaussian, WidthOfEdge(ShadowFilteringMethod.Hardware2x2));
+		World.Entity(second).Set(ShadowFilteringMethod.Hardware2x2);
+		Assert.Equal(hardware, WidthOfEdge(ShadowFilteringMethod.Gaussian));
+	}
+
+	// The edge of something large behind the camera, in a map whose pixels are 14 pixels of the picture wide.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void GaussianHasNoStepsWithinAnEdge(bool isAcross)
+	{
+		_h.App.GetResource<DirectionalLightShadowMap>().Size = 16;
+		Spawn(Meshes.Add(Mesh.Rectangle(20, 20)), s_white, isAcross ? At(-10, 0, 8) : At(0, -10, 8));
+		var at = Towards(0, 0, 1);
+		var sun = s_sun with { ShadowNormalBias = 0, ShadowDepthBias = 0.5f, Illuminance = 1500 };
+		Light(sun, at);
+		Frame();
+		var light = Enumerable.Range(0, 64).Select(i =>
+		{
+			var (x, y) = isAcross ? (i, 32) : (32, 63 - i);
+			return LinearOf(Pixel(x, y)).X / OfWall((n, v, p) => LightMath.Radiance(s_white, n, v, p, sun, at), x, y).X;
+		}).ToArray();
+		Assert.True(light[0] < 0.2f && light[^1] > 0.8f, string.Join(' ', light));
+		// The bell gives a pixel of the map a third of the light at most.
+		for (var i = 1; i < 64; i++)
+			Assert.True(light[i] - light[i - 1] is > -0.02f and < 0.05f, $"at {i}: {string.Join(' ', light)}");
 	}
 
 	[GpuFact]
@@ -568,16 +724,17 @@ public class ShadowTests : LitScene
 		// Each a little farther from the camera than the last, all along the same line.
 		var line = Vector3.Normalize(s_light.Translation - s_shadow);
 		var lights = new List<ulong>();
+		var spot = s_spot with { Range = 100 };
 		for (var i = 8; i >= 0; i--)
-			lights.Add(Light(s_spot with { Range = 100, Intensity = 30_000 }, s_light with { Translation = s_light.Translation + line * i }));
+			lights.Add(Light(spot, s_light with { Translation = s_light.Translation + line * i }));
 		Caster();
 		_h.Frame();
 		var error = Assert.Single(_h.Errors);
 		Assert.Equal(("lights", "More than 8 spot lights in view have shadow maps: only the 8 nearest to a camera cast shadows."), (error.Source, error.Error.Message));
 		Assert.Equal(8, Maps.Views.Count);
 		var (x, y) = PixelOf(s_shadow);
-		var ninth = Pixel(x, y);
-		Assert.True(ninth.R > 0);
+		// The shadows of the eight nearest: what is left is the light of the farthest.
+		ShowsLight(OfWall((n, v, p) => LightMath.Radiance(s_white, n, v, p, spot, s_light with { Translation = s_light.Translation + line * 8 }), x, y), x, y);
 		_h.Frame();
 		Assert.Single(_h.Errors);
 

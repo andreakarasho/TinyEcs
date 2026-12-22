@@ -175,8 +175,6 @@ public sealed class BlankDevice : RenderDevice
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline)
 	{
 		Called();
-		if (pipeline.Format == TextureFormat.None != (pipeline.Blend == BlendMode.DepthOnly))
-			Mistakes.Add($"{label}: a pipeline for {pipeline.Format} with {pipeline.Blend}");
 		if (pipeline.ClampsDepth)
 			Clamping.Add(label);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));

@@ -193,6 +193,9 @@ public sealed class BlankDeviceTests
 		{ "pass: its depth buffer is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, KeepDepth: true)); } },
 		{ "late: it is of the layer -1", b => b.Device.CreateView("late", b.Texture, new(TextureFormat.Rgba8Unorm, Layer: -1)) },
 		{ "late: it has no fragment shader", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.Rgba8Unorm, Blend = BlendMode.Opaque }) },
+		{ "late: it is for None with Opaque", b => b.Device.CreatePipeline("late", s_shadow with { Fragment = s_shader, Blend = BlendMode.Opaque }) },
+		{ "late: it is for R8Unorm with DepthOnly", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.R8Unorm }) },
+		{ "pass: it resolves, but its target is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Resolve: b.TargetView, Depth: b.DepthView, KeepDepth: true)); } },
 		{ "late: it clamps depth, which this GPU cannot", b => { b.Device.HasDepthClamp = false; b.Device.CreatePipeline("late", s_shadow with { ClampsDepth = true }); } },
 
 		{ "release of a buffer that is unknown or released", b => b.Device.Release(s_unknown) },
@@ -259,8 +262,6 @@ public sealed class BlankDeviceTests
 		{ "late: a bind group with a Texture at binding 0, which is a DepthTextureArray", b => b.Device.CreateBindGroup("late", b.ShadowLayout, [new(0, b.DepthView), new(1, b.Compares)]) },
 		{ "late: a bind group with a Sampler at binding 1, which is a ComparisonSampler", b => b.Device.CreateBindGroup("late", b.ShadowLayout,
 			[new(0, b.DepthLayers), new(1, b.Device.CreateSampler("sampler", new(ImageFilter.Linear, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, false)))]) },
-		{ "late: a pipeline for None with Opaque", b => b.Device.CreatePipeline("late", s_shadow with { Fragment = s_shader, Blend = BlendMode.Opaque }) },
-		{ "late: a pipeline for R8Unorm with DepthOnly", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.R8Unorm }) },
 		{ "pass: it draws into all layers of a texture at once", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Depth: b.DepthLayers, KeepDepth: true)); } },
 		{ "pass: a pipeline for None in a pass over Rgba8Unorm", b => b.Begin().SetPipeline(b.Device.CreatePipeline("shadow", s_shadow)) },
 		{ "pass: a pipeline for R8Unorm in a pass over Rgba8Unorm", b => b.Begin().SetPipeline(b.MakePipeline(TextureFormat.R8Unorm)) },
@@ -751,6 +752,110 @@ public sealed class BlankDeviceTests
 		h.Frame();
 		Assert.Equal(6, device.Passes.Count(pass => pass == "shadow pass"));
 		Assert.Single(h.Errors);
+		Assert.Empty(device.Mistakes);
+	}
+
+	/// <summary>How often something was made, but for the bind group with which each frame gets over its target, while <paramref name="frames"/> frames ran.</summary>
+	private static int Makes(BlankDevice device, RenderHarness h, int frames, Action<int>? before = null)
+	{
+		device.Calls.Clear();
+		for (var i = 0; i < frames; i++)
+		{
+			before?.Invoke(i);
+			h.Frame();
+		}
+		return device.Calls.Count(call => call.StartsWith("Make")) - frames;
+	}
+
+	// Else a game with too many lights would ask for hundreds of megabytes in every frame.
+	[Theory]
+	[InlineData("shadow maps")]
+	[InlineData("shadow map")]
+	[InlineData("shadow maps", "no shadow maps")]
+	public void RefusedMapsAreNotAskedForAgain(params string[] labels)
+	{
+		var device = new BlankDevice();
+		using var h = ShadowScene(device);
+		List<string> asked = [];
+		device.Refuses = label =>
+		{
+			if (!labels.Contains(label))
+				return false;
+			asked.Add(label);
+			return true;
+		};
+		h.Frame();
+		Assert.Equal(labels, asked);
+		Assert.Equal(0, Makes(device, h, 100));
+		Assert.Equal(labels, asked);
+
+		// Also not by a light that blinks. Without it the maps are fewer, and those are there.
+		device.Refuses = label => label == labels[0] && h.Render.App.GetResource<ShadowMaps>().Views.Count == 6;
+		void Blink(int frame)
+		{
+			foreach (var (_, sun) in h.App.GetWorld().Query<Data<DirectionalLight>>())
+				sun.Ref.ShadowMapsEnabled = frame % 2 == 1;
+		}
+		Makes(device, h, 2, Blink);
+		Assert.Equal(2, device.Live.Count(label => label == "shadow map"));
+		Assert.Equal(0, Makes(device, h, 100, Blink));
+		// Nor for more of them.
+		asked.Clear();
+		device.Refuses = label =>
+		{
+			asked.Add(label);
+			return false;
+		};
+		h.App.GetWorld().Entity().Set(new Transform()).Set(new SpotLight { ShadowMapsEnabled = true });
+		h.Frame();
+		Assert.DoesNotContain("shadow maps", asked);
+		Assert.Equal(labels.Length, h.Errors.Count);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Fact]
+	public void MapsThatAreNotNeededAreGivenBack()
+	{
+		var device = new BlankDevice();
+		using var h = ShadowScene(device);
+		var world = h.App.GetWorld();
+		void Sun(bool casts)
+		{
+			foreach (var (_, sun) in world.Query<Data<DirectionalLight>>())
+				sun.Ref.ShadowMapsEnabled = casts;
+		}
+		void Spots(params bool[] casts)
+		{
+			var i = 0;
+			foreach (var (_, spot) in world.Query<Data<SpotLight>>())
+				spot.Ref.ShadowMapsEnabled = casts[i++];
+		}
+		int Layers() => device.Live.Count(label => label == "shadow map");
+		h.Frame();
+		Assert.Equal(6, Layers());
+		// They come and go: 59 frames without the sun are not enough.
+		Assert.Equal(0, Makes(device, h, 180, i => Sun(i % 60 == 0)));
+		Assert.Equal(6, Layers());
+
+		// The most that was needed meanwhile stays.
+		Sun(true);
+		h.Frame();
+		Sun(false);
+		Makes(device, h, 60, i => Spots(true, i % 7 == 4));
+		Assert.Equal(2, Layers());
+		Assert.Equal(1, device.Passes.Count(pass => pass == "shadow pass"));
+		Assert.Equal(0, Makes(device, h, 180, i => Spots(true, i % 60 == 0)));
+
+		Spots(true, false);
+		Makes(device, h, 60);
+		Assert.Equal(1, Layers());
+		Spots(false, false);
+		// Neither a size that cannot be, nor one that comes while nothing casts, makes maps.
+		h.App.GetResource<DirectionalLightShadowMap>().Size = 100_000;
+		Makes(device, h, 60);
+		Assert.Equal(0, Layers());
+		Assert.Equal(1, h.Render.App.GetResource<ShadowMaps>().Size);
+		Assert.Empty(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}
 

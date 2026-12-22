@@ -385,6 +385,7 @@ commands.Spawn()
 - 8 spot lights at once: of more, the 8 nearest to a camera cast shadows, and that is reported once. The shadow of a very wide one is coarse.
 - `ShadowFilteringMethod`, on a camera: `Gaussian` has soft edges, `Hardware2x2` costs less.
 - **Stripes on what is lit?** Raise the light's `ShadowNormalBias` or `ShadowDepthBias`. **A gap between a thing and its shadow?** Lower them.
+  The `DepthBias` of a material does not count here, unlike in Bevy.
 - Every map is drawn anew in each frame, with all that is in it: up to four times the meshes for one sun. Without a light that casts shadows nothing is drawn or kept.
 
 ### StandardMaterial

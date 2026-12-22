@@ -372,6 +372,7 @@ public sealed class WgpuDeviceTests : UiScene
 		device.BeginFrame();
 		Refused("its target is none", default);
 		Assert.Equal([("lacking", "its depth buffer is none")], ErrorsOf(() => device.BeginPass("lacking", new(view, LoadOp.Clear, KeepDepth: true)).End()));
+		Assert.Equal([("lacking", "it resolves, but its target is none")], ErrorsOf(() => device.BeginPass("lacking", new(default, LoadOp.Clear, Resolve: view, Depth: view, KeepDepth: true)).End()));
 		var open = device.BeginPass("open", new(view, LoadOp.Clear));
 		Assert.True(WgpuDevice.Native(open).IsNotNull);
 		Refused("it began before the last one ended", view);
@@ -681,6 +682,8 @@ public sealed class WgpuDeviceTests : UiScene
 		{ "a vertex buffer of it has no Attributes", s_pipeline with { Buffers = [default] } },
 		{ "it has no vertex shader", default },
 		{ "it has no fragment shader", s_pipeline with { Fragment = default } },
+		{ "it is for None with Replace", s_pipeline with { Format = TextureFormat.None } },
+		{ "it is for Rgba8Unorm with DepthOnly", s_pipeline with { Blend = BlendMode.DepthOnly } },
 		{ "it has no fragment shader", s_pipeline with { Fragment = new("half", null, null!, []), Format = TextureFormat.None, Blend = BlendMode.DepthOnly } },
 	};
 

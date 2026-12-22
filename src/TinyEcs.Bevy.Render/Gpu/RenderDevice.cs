@@ -279,6 +279,7 @@ public abstract class RenderDevice : IDisposable
 			: _open is not null ? "it began before the last one ended"
 			: pass.KeepDepth && pass.Depth.IsNull ? "its depth buffer is none"
 			: pass.Target.IsNull && !pass.KeepDepth ? "its target is none"
+			: pass.Target.IsNull && pass.Resolve.IsNotNull ? "it resolves, but its target is none"
 			: null;
 		var encoder = mistake is null ? StartPass(label, pass) : _refused;
 		encoder.Open(this, label);
@@ -526,6 +527,8 @@ public abstract class RenderDevice : IDisposable
 			return "it has no vertex shader";
 		if ((pipeline.Fragment.Source is null || pipeline.Fragment.Label is null) && (pipeline.Blend != BlendMode.DepthOnly || pipeline.Fragment != default))
 			return "it has no fragment shader";
+		if (pipeline.Format == TextureFormat.None != (pipeline.Blend == BlendMode.DepthOnly))
+			return $"it is for {pipeline.Format} with {pipeline.Blend}";
 		if (pipeline.ClampsDepth && !CanClampDepth)
 			return "it clamps depth, which this GPU cannot";
 		if (pipeline.Groups is null)
