@@ -5,6 +5,7 @@ namespace TinyEcs.Bevy.Render;
 public sealed partial class Mesh
 {
 	/// <summary>A box centred on the origin. Every face shows the whole texture.</summary>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Cuboid(float x = 1, float y = 1, float z = 1)
 	{
 		(x, y, z) = (x / 2, y / 2, z / 2);
@@ -34,6 +35,7 @@ public sealed partial class Mesh
 	/// </summary>
 	/// <param name="radius">The radius.</param>
 	/// <param name="subdivisions">How many vertices are added on each edge of the icosahedron, 0 to 79.</param>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Sphere(float radius = 0.5f, int subdivisions = 5)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(subdivisions);
@@ -134,6 +136,7 @@ public sealed partial class Mesh
 	}
 
 	/// <summary>A sphere made of <paramref name="sectors"/> around and <paramref name="stacks"/> from pole to pole; its poles are on Z.</summary>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh UvSphere(float radius = 0.5f, int sectors = 32, int stacks = 18)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(sectors, 3);
@@ -160,10 +163,13 @@ public sealed partial class Mesh
 	/// <summary>A rectangle on the XZ plane, centred on the origin, facing +Y.</summary>
 	/// <param name="width">The size along X.</param>
 	/// <param name="depth">The size along Z.</param>
-	/// <param name="subdivisions">How many rows of vertices are added between the sides, both ways.</param>
+	/// <param name="subdivisions">How many rows of vertices are added between the sides, both ways, 0 to 18917.</param>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Plane3d(float width = 1, float depth = 1, int subdivisions = 0)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(subdivisions);
+		// With more, the indices do not fit an array: 6 * (subdivisions + 1)^2.
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(subdivisions, 18_917);
 
 		var shape = new ShapeBuilder();
 		var parts = subdivisions + 1;
@@ -183,6 +189,7 @@ public sealed partial class Mesh
 	}
 
 	/// <summary>A cylinder along Y, centred on the origin, with both caps.</summary>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Cylinder(float radius = 0.5f, float height = 1, int resolution = 32)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(resolution, 3);
@@ -207,6 +214,7 @@ public sealed partial class Mesh
 	/// <param name="length">The length of the cylinder, without the half spheres.</param>
 	/// <param name="longitudes">How many sides it has around.</param>
 	/// <param name="latitudes">How many rows of triangles both half spheres have together; an odd number counts as one less.</param>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Capsule3d(float radius = 0.5f, float length = 1, int longitudes = 32, int latitudes = 16)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(longitudes, 3);
@@ -216,7 +224,8 @@ public sealed partial class Mesh
 		var rows = latitudes / 2;
 		var columns = (uint)longitudes + 1;
 		// The share of V of one half sphere.
-		var capV = radius / (length + 2 * radius);
+		var total = length + 2 * radius;
+		var capV = total == 0 ? 0.5f : radius / total;
 
 		Pole(1);
 		var firstRing = (uint)longitudes;
@@ -258,6 +267,7 @@ public sealed partial class Mesh
 	/// A cone along Y, its tip up, centred on the origin. The normal of the tip is zero: no direction is right for all
 	/// sides, and what is interpolated from it keeps the direction of the base.
 	/// </summary>
+	/// <remarks>Sizes are not checked: negative ones can turn the mesh inside out.</remarks>
 	public static Mesh Cone(float radius = 0.5f, float height = 1, int resolution = 32)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(resolution, 3);
@@ -267,7 +277,7 @@ public sealed partial class Mesh
 		for (var i = 0; i < resolution; i++)
 		{
 			var (sin, cos) = Around(i, resolution);
-			var normal = Vector3.Normalize(new(height * cos, radius, height * sin));
+			var normal = NormalizeOrZero(new(height * cos, radius, height * sin));
 			shape.Vertex(new(radius * cos, -height / 2, radius * sin), normal, new(0.5f + cos / 2, 0.5f + sin / 2));
 		}
 		for (var i = 0; i < resolution; i++)
@@ -281,6 +291,7 @@ public sealed partial class Mesh
 	/// <param name="outerRadius">The radius of the whole.</param>
 	/// <param name="minorResolution">How many sides the tube has.</param>
 	/// <param name="majorResolution">Of how many pieces the ring is made.</param>
+	/// <remarks>Sizes are not checked: negative ones, or an inner radius above the outer one, turn the mesh inside out.</remarks>
 	public static Mesh Torus(float innerRadius = 0.5f, float outerRadius = 1, int minorResolution = 24, int majorResolution = 32)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(minorResolution, 3);

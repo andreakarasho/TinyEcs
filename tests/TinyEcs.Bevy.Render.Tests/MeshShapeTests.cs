@@ -202,6 +202,24 @@ public class MeshShapeTests
 	}
 
 	[Fact]
+	public void ShrunkToNothingIsFinite()
+	{
+		foreach (var mesh in new[]
+		{
+			Mesh.Cuboid(0, 0, 0), Mesh.Sphere(0), Mesh.UvSphere(0), Mesh.Plane3d(0, 0), Mesh.Cylinder(0, 0), Mesh.Torus(0, 0),
+			Mesh.Capsule3d(0, 0), Mesh.Capsule3d(0.5f, 0), Mesh.Capsule3d(0, 1), Mesh.Capsule3d(0.5f, -1),
+			Mesh.Cone(0, 0), Mesh.Cone(0.5f, 0), Mesh.Cone(0, 1),
+		})
+		{
+			mesh.GenerateTangents();
+			Assert.All(mesh.Positions, p => Assert.True(float.IsFinite(p.X + p.Y + p.Z)));
+			Assert.All(mesh.Normals!, n => Assert.True(float.IsFinite(n.X + n.Y + n.Z)));
+			Assert.All(mesh.Uvs!, uv => Assert.True(float.IsFinite(uv.X + uv.Y)));
+			Assert.All(mesh.Tangents!, t => Assert.Equal(1, t.AsVector3().Length(), precision: 4));
+		}
+	}
+
+	[Fact]
 	public void SizesBelowTheLeastThrow()
 	{
 		foreach (var build in new Func<Mesh>[]
@@ -211,6 +229,9 @@ public class MeshShapeTests
 			() => Mesh.UvSphere(1, 2, 18),
 			() => Mesh.UvSphere(1, 32, 1),
 			() => Mesh.Plane3d(1, 1, -1),
+			() => Mesh.Plane3d(1, 1, 18_918),
+			() => Mesh.Plane3d(1, 1, int.MaxValue - 1),
+			() => Mesh.Plane3d(1, 1, int.MaxValue),
 			() => Mesh.Cylinder(1, 1, 2),
 			() => Mesh.Capsule3d(1, 1, 2, 16),
 			() => Mesh.Capsule3d(1, 1, 32, 1),

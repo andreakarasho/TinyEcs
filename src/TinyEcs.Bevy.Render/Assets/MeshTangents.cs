@@ -8,9 +8,11 @@ public sealed partial class Mesh
 	/// Sets <see cref="Normals"/> from the triangles. With <see cref="Indices"/> they are smooth: a vertex gets the mean
 	/// of its triangles, weighted by area. Without, every triangle is flat. A vertex whose triangles have no area gets zero.
 	/// </summary>
-	/// <exception cref="InvalidOperationException">The indices do not fit the positions.</exception>
+	/// <exception cref="InvalidOperationException">There are no positions, or the indices do not fit them.</exception>
 	public void ComputeNormals()
 	{
+		if (Positions is null)
+			throw new InvalidOperationException("The mesh has no positions.");
 		if (CheckTriangles() is { } error)
 			throw new InvalidOperationException(error);
 
@@ -31,20 +33,26 @@ public sealed partial class Mesh
 
 	/// <summary>
 	/// Sets <see cref="Tangents"/>, which a normal map needs, from the directions of <see cref="Uvs"/>. A vertex gets the
-	/// mean of its triangles, weighted by angle; where the UVs give no direction, any that is perpendicular to the normal.
+	/// mean of its triangles, weighted by angle; where a texture meets its mirror image, the direction across V;
+	/// where the UVs give no direction, any that is perpendicular to the normal.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">
-	/// There are no normals or no UVs, or the parts of the mesh do not fit together.
+	/// There are no positions, no normals or no UVs, or the parts of the mesh do not fit together.
 	/// </exception>
 	public void GenerateTangents()
 	{
 		if (Normals is not { } normals || Uvs is not { } uvs)
 			throw new InvalidOperationException("Tangents need normals and UVs.");
+		if (Positions is null)
+			throw new InvalidOperationException("The mesh has no positions.");
 		if (Check() is { } error)
 			throw new InvalidOperationException(error);
 
 		var alongU = new Vector3[Positions.Length];
 		var alongV = new Vector3[Positions.Length];
+		// Whether triangles at the vertex have U where cross(normal, V) points, and whether some have it the other way.
+		var upright = new bool[Positions.Length];
+		var mirrored = new bool[Positions.Length];
 		for (var i = 0; i < CornerCount; i += 3)
 		{
 			var (a, b, c) = (Corner(i), Corner(i + 1), Corner(i + 2));
@@ -64,6 +72,9 @@ public sealed partial class Mesh
 				var angle = MathF.Acos(Math.Clamp(cos, -1, 1));
 				alongU[at] += u * angle;
 				alongV[at] += v * angle;
+				var handedness = Vector3.Dot(Vector3.Cross(normals[at], v), u);
+				upright[at] |= handedness > 0;
+				mirrored[at] |= handedness < 0;
 			}
 		}
 
@@ -71,7 +82,14 @@ public sealed partial class Mesh
 		for (var i = 0; i < tangents.Length; i++)
 		{
 			var normal = NormalizeOrZero(normals[i]);
-			var tangent = Across(alongU[i], normal);
+			var direction = alongU[i] - normal * Vector3.Dot(alongU[i], normal);
+			var acrossV = Vector3.Cross(normal, alongV[i]);
+			// Where a texture meets its mirror image U cancels out, and what is left of it may point along V.
+			if (upright[i] && mirrored[i] && direction.Length() < acrossV.Length() / 2)
+				direction = acrossV;
+			var tangent = Across(direction, normal);
+			if (tangent == Vector3.Zero)
+				tangent = Across(acrossV, normal);
 			if (tangent == Vector3.Zero)
 				tangent = Across(MathF.Abs(normal.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY, normal);
 			// Normal maps have +Y up, V points down.

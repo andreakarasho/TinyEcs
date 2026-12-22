@@ -160,6 +160,70 @@ public class MeshTests
 		AssertClose(Vector3.Normalize(new(2, 1, 0)), mesh.Tangents![0].AsVector3());
 	}
 
+	/// <summary>
+	/// Two quads facing +Z that share the edge on the X axis, where U is 0 and grows to both sides; V is along +X.
+	/// With <paramref name="shear"/> U leans towards +X on both sides, so the two do not quite cancel.
+	/// </summary>
+	[Theory, InlineData(0f), InlineData(0.01f), InlineData(-0.2f)]
+	public void MirroredSeamKeepsItsDirection(float shear)
+	{
+		var mesh = new Mesh
+		{
+			Positions = [new(0, -1, 0), new(1, -1, 0), new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), new(1, 1, 0)],
+			Indices = [0, 1, 3, 0, 3, 2, 2, 3, 4, 3, 5, 4],
+		};
+		mesh.Uvs = [.. mesh.Positions.Select(p => new Vector2(MathF.Abs(p.Y), p.X - shear * MathF.Abs(p.Y)))];
+		mesh.ComputeNormals();
+		mesh.GenerateTangents();
+
+		// Not on the seam: along U.
+		AssertClose(Vector3.Normalize(new(shear, -1, 0)), mesh.Tangents![0].AsVector3());
+		AssertClose(Vector3.Normalize(new(shear, 1, 0)), mesh.Tangents[5].AsVector3());
+		foreach (var tangent in mesh.Tangents[2..4])
+		{
+			Assert.Equal(1, MathF.Abs(tangent.Y), precision: 4);
+			AssertClose(-Vector3.UnitX, tangent.W * Vector3.Cross(Vector3.UnitZ, tangent.AsVector3()));
+		}
+		// Turned around between them, the tangent would be zero in the middle of the edge.
+		Assert.Equal(mesh.Tangents[2], mesh.Tangents[3]);
+	}
+
+	/// <summary>Around a sharp edge most of U cancels too, but there it says which way the texture runs.</summary>
+	[Theory, InlineData(1f), InlineData(-1f)]
+	public void SharpEdgeKeepsTheDirectionOfU(float u)
+	{
+		// A steep roof with its ridge along Z, U across it.
+		var mesh = new Mesh
+		{
+			Positions = [new(-1, -4, 0), new(-1, -4, 1), new(0, 0, 0), new(0, 0, 1), new(1, -4, 0), new(1, -4, 1)],
+			Indices = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4],
+		};
+		mesh.Uvs = [.. mesh.Positions.Select(p => new Vector2(u * p.X, p.Z))];
+		mesh.ComputeNormals();
+		mesh.Normals![2] = mesh.Normals[3] = Vector3.UnitY;
+		mesh.GenerateTangents();
+		foreach (var tangent in mesh.Tangents![2..4])
+		{
+			AssertClose(u * Vector3.UnitX, tangent.AsVector3());
+			Assert.Equal(u, tangent.W);
+		}
+	}
+
+	[Fact]
+	public void EdgeOfAFlatFinTurnsAcrossV()
+	{
+		// Two sides back to back that share the upper edge, along X. U runs up one side and down the other: it cancels out.
+		var mesh = new Mesh
+		{
+			Positions = [new(0, -1, 0), new(1, -1, 0), new(0, 0, 0), new(1, 0, 0), new(0, -1, 0), new(1, -1, 0)],
+			Uvs = [new(-1, 0), new(-1, 1), new(0, 0), new(0, 1), new(1, 0), new(1, 1)],
+			Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, -Vector3.UnitZ, -Vector3.UnitZ],
+			Indices = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4],
+		};
+		mesh.GenerateTangents();
+		Assert.All(mesh.Tangents![2..4], t => Assert.Equal(1, MathF.Abs(t.Z), precision: 4));
+	}
+
 	[Fact]
 	public void TangentsWithoutUvsThrow()
 	{
@@ -217,6 +281,8 @@ public class MeshTests
 		AssertThrows(m => m.Indices = [0, 1]);
 		// Four positions are no whole number of triangles.
 		AssertThrows(m => m.Indices = null);
+		AssertThrows(m => m.Positions = null!);
+		AssertThrows(m => (m.Positions, m.Normals, m.Uvs, m.Indices) = (null!, [], [], null));
 		// ComputeNormals replaces the normals and does not read the UVs.
 		AssertThrows(m => m.Normals = [Vector3.UnitY], normals: false);
 		AssertThrows(m => m.Uvs = [Vector2.Zero], normals: false);
