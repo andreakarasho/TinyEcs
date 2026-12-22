@@ -127,6 +127,29 @@ public class UiPaintListTests
 	}
 
 	[Fact]
+	public void UnequalRadiiShrinkInProportion()
+	{
+		Rect(0, 0, 40, 20, radius: new(100, 5, 5, 5));
+		var fit = 20 / 105f;
+		Assert.Equal(0, Vector4.Distance(new Vector4(100, 5, 5, 5) * fit, OnlyQuad().Radii), 1e-4f);
+	}
+
+	// Both corners are at 10.5, but for the error of a float.
+	[Fact]
+	public void RootCornerRoundsAsTheEdgeOfItsNeighbour()
+	{
+		var corner = MathF.BitDecrement(10.5f);
+		Rect(0, 0, 10.5f, 10.5f);
+		_commands.Add(Command(RenderCommandType.Rectangle, corner, corner, 10, 10) with
+		{
+			Rectangle = new() { BackgroundColor = Red }, Window = new(corner, corner),
+		});
+		Build();
+		Assert.Equal((11f, 11f), (_list.Quads[0].Box.Z, _list.Quads[0].Box.W));
+		Assert.Equal(new Vector4(11, 11, 21, 21), _list.Quads[1].Box);
+	}
+
+	[Fact]
 	public void RunsFollowThePublishedOrder()
 	{
 		Rect(0, 0, 10, 10, Red);

@@ -9,6 +9,7 @@ namespace TinyEcs.Bevy.UI.Render;
 /// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not.
 /// Add it after <see cref="RenderPlugin"/>, without which nothing is painted, and before
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
+/// Root nodes that touch can part or overlap by a pixel at fractional scales: put them in one root.
 /// </summary>
 public sealed class UiRenderPlugin : IPlugin
 {
