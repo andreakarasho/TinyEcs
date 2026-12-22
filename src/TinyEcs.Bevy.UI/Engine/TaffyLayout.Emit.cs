@@ -124,6 +124,9 @@ public sealed partial class TaffyLayout
 			return;
 		if (hasClip && Outside(box, clip))
 			return;
+		// Here for every child of the viewport, the sticky ones too, which come after their siblings.
+		if (e.Parent == 0)
+			_window = new(box.X, box.Y);
 
 		ref readonly var d = ref e.Decl;
 		var bg = d.BackgroundColor ?? default;
@@ -238,7 +241,6 @@ public sealed partial class TaffyLayout
 			}
 			if (!child.IsText)
 			{
-				if (i == 0) _window = WindowOf(c);
 				EmitElem(c, z, clip, hasClip);
 				continue;
 			}
@@ -260,6 +262,7 @@ public sealed partial class TaffyLayout
 					LetterSpacing = tc.LetterSpacing,
 					LineHeight = tc.LineHeight,
 					Alignment = tc.Alignment,
+					WrapMode = tc.WrapMode,
 				},
 			});
 		}

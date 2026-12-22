@@ -23,7 +23,6 @@ public sealed partial class World
 			_comparer
 		);
 		_typeIndex.Add(_archRoot.Id, _archRoot);
-		LastArchetypeId = _archRoot.Id;
 
 		_entities.MaxID = maxComponentId;
 
@@ -75,6 +74,12 @@ public sealed partial class World
 
 
 	public event Action<World, EcsID>? OnEntityCreated, OnEntityDeleted;
+
+	/// <summary>
+	/// Raised last of a deletion, after <see cref="OnEntityDeleted"/> and the <see cref="OnComponentUnset"/> of each component: the entity is gone.
+	/// </summary>
+	public event Action<World, EcsID>? OnEntityRemoved;
+
 	public event Action<World, EcsID, ComponentInfo>? OnComponentSet, OnComponentUnset;
 	public event Action<World, EcsID, ComponentInfo>? OnComponentAdded;
 	/// <summary>A component the entity already has is about to be set again: the old value is still readable.</summary>
@@ -121,7 +126,7 @@ public sealed partial class World
 
 	/// <summary>CLR type registered for a component id, or null when the id is not a typed component.</summary>
 	public Type? ComponentType(EcsID id)
-		=> _idToSlot.TryGetValue(id, out var slot) ? Lookup.GetComponentType((ulong)slot) : null;
+		=> Lookup.GetComponentType((ulong)SlotOf(id));
 
 	/// <summary>
 	/// Remove all empty archetypes.
@@ -132,7 +137,11 @@ public sealed partial class World
 		var removed = 0;
 		_archRoot?.RemoveEmptyArchetypes(ref removed, _typeIndex);
 		if (removed > 0)
+		{
 			_structuralChangeVersion++;
+			foreach (var archetype in _typeIndex.Values)
+				archetype.ForgetRemoved(_typeIndex);
+		}
 		return removed;
 	}
 
@@ -283,64 +292,98 @@ public sealed partial class World
 
 		lock (_newEntLock)
 		{
-			OnEntityDeleted?.Invoke(this, entity);
+			if (!BeginDeletion(entity))
+				return;
 
-			ref var record = ref GetRecord(entity);
+			// A handler may delete too: what it adds is done when its call returns.
+			var bottom = _deletionCount;
+			var linkedBefore = LinkedSinceDelete;
+			LinkedSinceDelete = false;
+			try
+			{
+				foreach (var handler in DeletedHandlers())
+				{
+					handler(this, entity);
+					while (_deletionCount > bottom)
+						DeleteNext();
+				}
+				RemoveDeleted(entity);
+				LinkedSinceDelete |= linkedBefore;
+			}
+			catch
+			{
+				CancelDeletion(entity, bottom);
+				throw;
+			}
+		}
+	}
+
+	private void RemoveDeleted(EcsID entity)
+	{
+		ref var record = ref GetRecord(entity);
 
 #if USE_PAIR
-			EcsAssert.Panic(!Has<DoNotDelete>(entity), "You can't delete this entity!");
+		EcsAssert.Panic(!Has<DoNotDelete>(entity), "You can't delete this entity!");
 
-			if (record.Flags != EntityFlags.None)
+		if (record.Flags != EntityFlags.None)
+		{
+			if ((record.Flags & EntityFlags.HasName) != 0)
 			{
-				if ((record.Flags & EntityFlags.HasName) != 0)
+				if (Has<Identifier, Name>(entity))
 				{
-					if (Has<Identifier, Name>(entity))
-					{
-						var name = Get<Identifier>(entity, Defaults.Name.ID).Data;
-						_names.Remove(name, out var _);
-					}
-				}
-
-				static void applyDeleteRules(World world, EcsID entity, params Span<IQueryTerm> terms)
-				{
-					world.BeginDeferred();
-					using var it = world.GetQueryIterator(terms);
-					while (it.Next(out var arch) && arch != null)
-					{
-						foreach (ref readonly var child in arch.Entities)
-						{
-							var action = world.Action(child.ID, entity);
-							if (world.Has<OnDelete, Delete>(action))
-								child.Delete();
-							if (world.Has<OnDelete, Unset>(action))
-								child.Unset(action, entity);
-							if (world.Has<OnDelete, Panic>(action))
-								EcsAssert.Panic(false, "you cant remove this entity because of {OnDelete, Panic} relation");
-						}
-					}
-					world.EndDeferred();
-				}
-
-				if ((record.Flags & EntityFlags.IsAction) != 0)
-				{
-					var term = new QueryTerm(IDOp.Pair(entity, Wildcard.ID), TermOp.With);
-					applyDeleteRules(this, entity, term);
-				}
-
-				if ((record.Flags & EntityFlags.IsTarget) != 0)
-				{
-					var term = new QueryTerm(IDOp.Pair(Wildcard.ID, entity), TermOp.With);
-					applyDeleteRules(this, entity, term);
+					var name = Get<Identifier>(entity, Defaults.Name.ID).Data;
+					_names.Remove(name, out var _);
 				}
 			}
-#endif
-			foreach (var type in record.Archetype.All.AsSpan())
-				OnComponentUnset?.Invoke(this, entity, type);
 
-			var removedId = record.Archetype.Remove(ref record);
-			EcsAssert.Assert(removedId == entity);
-			_entities.Remove(removedId);
+			static void applyDeleteRules(World world, EcsID entity, params Span<IQueryTerm> terms)
+			{
+				world.BeginDeferred();
+				using var it = world.GetQueryIterator(terms);
+				while (it.Next(out var arch) && arch != null)
+				{
+					foreach (ref readonly var child in arch.Entities)
+					{
+						var action = world.Action(child.ID, entity);
+						if (world.Has<OnDelete, Delete>(action))
+							child.Delete();
+						if (world.Has<OnDelete, Unset>(action))
+							child.Unset(action, entity);
+						if (world.Has<OnDelete, Panic>(action))
+							EcsAssert.Panic(false, "you cant remove this entity because of {OnDelete, Panic} relation");
+					}
+				}
+				world.EndDeferred();
+			}
+
+			if ((record.Flags & EntityFlags.IsAction) != 0)
+			{
+				var term = new QueryTerm(IDOp.Pair(entity, Wildcard.ID), TermOp.With);
+				applyDeleteRules(this, entity, term);
+			}
+
+			if ((record.Flags & EntityFlags.IsTarget) != 0)
+			{
+				var term = new QueryTerm(IDOp.Pair(Wildcard.ID, entity), TermOp.With);
+				applyDeleteRules(this, entity, term);
+			}
 		}
+#endif
+		if (OnComponentUnset != null)
+			TellComponentsRemoved(entity, ref record);
+
+		var removedId = record.Archetype.Remove(ref record);
+		EcsAssert.Assert(removedId == entity);
+		_entities.Remove(removedId);
+
+		if (LinkedSinceDelete)
+		{
+			// Not foreach: a handler may make another mapper.
+			for (var i = 0; i < EntityMappers.Count; i++)
+				EntityMappers[i].Forget(entity);
+		}
+
+		OnEntityRemoved?.Invoke(this, entity);
 	}
 
 	/// <summary>
@@ -468,9 +511,8 @@ public sealed partial class World
 		}
 
 		(var col, var row) = Attach(entity, cmp.ID, cmp.Size);
-		if (cmp.Size <= 0)
-			return;
-		((Column<T>)col!).GetRef(row) = component;
+		if (col != null)
+			((Column<T>)col).GetRef(row) = component;
 	}
 
 #if USE_PAIR
@@ -690,14 +732,14 @@ public sealed partial class World
 				var result = archetype.MatchWith(_terms);
 
 				if (result == ArchetypeSearchResult.Stop)
-					break;
+					continue;
 
 				foreach (var edge in archetype._add)
 				{
 					_archetypeStack.Push(edge.Archetype);
 				}
 
-				if (result == 0 && archetype.Count > 0)
+				if (result == ArchetypeSearchResult.Found && archetype.Count > 0)
 				{
 					return true;
 				}

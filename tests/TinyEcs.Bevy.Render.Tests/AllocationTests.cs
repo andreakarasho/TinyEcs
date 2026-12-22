@@ -1,0 +1,112 @@
+using System.Numerics;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Paint;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>The whole of <see cref="App.Update"/>, with everything that is drawn in it.</summary>
+public sealed class AllocationTests : UiScene
+{
+	private struct Velocity
+	{
+		public Vector2 Value;
+	}
+
+	[GpuFact]
+	public void WarmFrameAllocatesNothing()
+	{
+		Start();
+		_h.App.AddPlugin(new UiTextEditPlugin());
+		_h.App.AddSystem((Query<Data<Transform, Velocity>> moving) =>
+		{
+			foreach (var (transform, velocity) in moving)
+			{
+				ref var at = ref transform.Ref.Translation;
+				at += new Vector3(velocity.Ref.Value, 0);
+				if (MathF.Abs(at.X) > 50)
+					velocity.Ref.Value.X = MathF.CopySign(velocity.Ref.Value.X, -at.X);
+			}
+		}).InStage(Stage.Update).Build();
+
+		var world = _h.App.GetWorld();
+		Handle<Image>[] images = [Picture(255, 0, 0), Picture(0, 255, 0), Picture(0, 0, 255)];
+		for (var i = 0; i < 500; i++)
+			world.Entity().Set(new Sprite { Image = images[i % 3], CustomSize = new(4) }).Set(Transform.FromXYZ(i % 100 - 50, i / 5 - 50, i % 7))
+				.Set(new Velocity { Value = new(1 + i % 3, 0) });
+
+		var mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Circle(5));
+		var materials = _h.App.GetResource<Assets<ColorMaterial>>();
+		Handle<ColorMaterial>[] colors = [materials.Add(new() { Color = Color.Red }), materials.Add(new() { Texture = images[1], AlphaMode = AlphaMode2d.Blend })];
+		for (var i = 0; i < 50; i++)
+			world.Entity().Set(new Mesh2d { Mesh = mesh }).Set(new MeshMaterial2d<ColorMaterial> { Material = colors[i % 2] })
+				.Set(Transform.FromXYZ(i * 2 - 50, 0, i % 5)).Set(new Velocity { Value = new(1, 0) });
+
+		_h.Spawn(new Camera3d(), new Camera { Order = 1, ClearColor = ClearColorConfig.None, Target = new() { Image = _h.Target } });
+		world.Entity().Set(Transform.FromXYZ(0, 0, -5)).Set(Visibility.Inherited).Set(new Aabb { HalfExtents = Vector3.One });
+
+		Node(0, 0, 60, 20).Set(new UiGradient([new Gradient { Stops = [(0, Red), (1, UiColor.Transparent)] }]))
+			.Set(new Text("some text that wraps")).Set(new TextFont { Size = 10 });
+		var scroll = Node(0, 40, 40, 30).Set(new ScrollPosition());
+		scroll.Get<UiNode>().Overflow = Overflow.Scroll;
+		for (var i = 0; i < 5; i++)
+			Child(scroll, 30, 20, i % 2 == 0 ? Green : Blue);
+		var field = Box(0, 80, 60, 20, Blue).Set(new Text("a field")).Set(new TextFont { Size = 14 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction()).ID;
+		_h.App.GetResource<InputFocus>().Entity = field;
+
+		void Frame()
+		{
+			scroll.Get<ScrollPosition>().OffsetY = (scroll.Get<ScrollPosition>().OffsetY + 1) % 50;
+			_h.App.Update();
+		}
+
+		Frames(3);
+		var editor = _h.App.GetResource<ActiveTextEdit>();
+		(editor.State.SelectStart, editor.State.SelectEnd, editor.State.Cursor) = (1, 4, 4);
+		for (var i = 0; i < 60; i++)
+			Frame();
+		Assert.True(_h.App.GetResource<SelfEditOverlay>() is { Active: true, SelOn: true });
+		Assert.True(_h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count > 500);
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			Frame();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Empty(_h.Errors);
+	}
+
+	[GpuFact]
+	public void WarmFrameWith3dAllocatesNothing()
+	{
+		_h = WholeScene.Create();
+		var frame = 0;
+		_h.App.AddSystem((Query<Data<Transform>> moving) =>
+		{
+			// Cameras and lights too, so that cascades and what is in view change.
+			var step = frame++ % 40 < 20 ? 0.02f : -0.02f;
+			foreach (var (_, transform) in moving)
+				transform.Ref.Translation.X += step;
+		}).InStage(Stage.Update).Build();
+		_h.App.AddSystem((ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			for (var i = 0u; i < 3; i++)
+				materials.Value.GetMut(new(i, 1)).PerceptualRoughness = 0.3f + frame % 40 * 0.01f;
+		}).InStage(Stage.Update).Build();
+		for (var i = 0; i < 60; i++)
+			_h.App.Update();
+		var render = _h.Render.App;
+		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
+		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
+		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: > 3, AlphaMask.Count: 1, Transparent.Count: 2 });
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			_h.App.Update();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Empty(_h.Errors);
+	}
+
+	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));
+}

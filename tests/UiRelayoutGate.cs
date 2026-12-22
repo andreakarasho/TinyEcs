@@ -11,12 +11,12 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// The relayout gate: LayoutSystem re-solves the Clay tree only when a layout
+// The relayout gate: LayoutSystem re-solves the tree only when a layout
 // INPUT changed since its previous run. Change TICKS are the signal, so an
 // in-place `.Ref` write is invisible unless the producer marks it — that
 // contract is what these tests pin down, together with the structural
 // (component/entity removal, reparenting) escape hatches.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiRelayoutGateTests
 {
 	private static App MakeApp(Vector2? size = null)
@@ -29,12 +29,12 @@ public class UiRelayoutGateTests
 
 	// Runs frames until the gate closes (the ComputedNode feedback loop needs a
 	// couple of passes to reach its fixpoint) and returns the settled context.
-	private static UiClayContext Settle(App app, int frames = 3)
+	private static UiLayoutContext Settle(App app, int frames = 3)
 	{
 		for (var i = 0; i < frames; i++)
 			app.Update();
 
-		var ctx = app.GetResource<UiClayContext>();
+		var ctx = app.GetResource<UiLayoutContext>();
 		var gen = ctx.LayoutGeneration;
 		app.Update();
 		Assert.Equal(gen, ctx.LayoutGeneration); // gate must be closed on a static tree

@@ -1,0 +1,1384 @@
+# Rendering
+
+A window with sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI, drawn through wgpu.
+Names and defaults follow Bevy 0.20: if you know Bevy, start at the quick start and look up the
+rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/TinyEcsRender3d` in 3D.
+
+## Project requirements
+
+| Project | Holds | Targets |
+|---|---|---|
+| `TinyEcs.Bevy` | `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
+| `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
+
+Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
+
+## Quick start
+
+Reference `TinyEcs.Bevy.Render.Wgpu`, `TinyEcs.Bevy.Sdl` and `TinyEcs.Bevy.UI.Render`. A plain clone has all they need: the git submodule is only for
+modding. For 3D add `TinyEcs.Bevy.Pbr`: see [3D and light](#3d-and-light). An image, a TTF file, and this program make a window with a sprite, a mesh with a
+material of its own, and a label of the UI:
+
+```csharp
+using System.Numerics;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
+using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+
+var app = new App();
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+app.AddPlugin(new WgpuPlugin());
+app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+
+var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = StripeMaterial.Shader });
+app.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = shader });
+
+app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StripeMaterial>> materials) =>
+{
+    commands.Spawn().Insert(new Camera2d());
+
+    commands.Spawn()
+        .Insert(new Sprite { Image = images.Value.Add(Image.FromFile("Content/pepe.png")) })
+        .Insert(Transform.FromXY(-100, 0));
+
+    commands.Spawn()
+        .Insert(new Mesh2d { Mesh = meshes.Value.Add(Mesh.Circle(50)) })
+        .Insert(new MeshMaterial2d<StripeMaterial>
+        {
+            Material = materials.Value.Add(new StripeMaterial { Color = Color.Green, Stripes = 8 }),
+        })
+        .Insert(Transform.FromXY(100, 0));
+
+    commands.Spawn()
+        .Insert(new Node { PositionType = PositionType.Absolute, Left = Val.Px(20), Top = Val.Px(20), Padding = UiRect.All(8) })
+        .Insert(new BackgroundColor(UiColor.Rgba(20, 24, 32, 230)))
+        .Insert(new Text("Hello"))
+        .Insert(new TextFont { Size = 24 })
+        .Insert(new TextColor(UiColor.White));
+})
+.InStage(Stage.Startup).Build();
+
+while (!app.GetResource<WindowEvents>().CloseRequested)
+    app.Update();
+
+app.GetResource<RenderApp>().Dispose();   // first what draws to the window, then the window
+app.GetResource<SdlWindow>().Dispose();
+
+struct StripeMaterial : IMaterial2d<StripeMaterial>
+{
+    public Color Color;
+    public float Stripes;
+
+    public readonly AlphaMode2d AlphaMode => AlphaMode2d.Blend;
+
+    public readonly void Bind(ref BindGroupBuilder builder)
+    {
+        builder.Uniform(0, Color.ToLinear());
+        builder.Uniform(1, Stripes);
+    }
+
+    public const string Shader = """
+        #import tinyecs::mesh2d
+        @group(2) @binding(0) var<uniform> color: vec4f;
+        @group(2) @binding(1) var<uniform> stripes: f32;
+
+        @fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+            return vec4f(color.rgb, color.a * step(0.5, fract(in.uv.x * stripes)));
+        }
+        """;
+}
+```
+
+Add the plugins in this order: the window, `WgpuPlugin`, then `PbrPlugin` if you want 3D, then `UiRenderPlugin`, then
+`UiTextEditPlugin` if you want text fields. Do it before you spawn anything: the
+plugins add the components a `Transform`, a `Sprite` or a camera needs as the entities get
+them, and pass over an entity that was there before.
+
+- A path such as `Content/pepe.png` starts at the current directory. Copy the files to the output, with
+  `<Content Include="Content\**" CopyToOutputDirectory="PreserveNewest" />` in the project, and put
+  `AppContext.BaseDirectory` before the path to find them from everywhere.
+- A `Color` is sRGB, as in a paint program. Shaders, and the colours of a mesh, want linear ones:
+  `color.ToLinear()`. The UI has a `Color` type of its own, hence the `using`.
+- In 2D, world units are logical pixels, Y is up, the origin is the centre of the window, and a
+  higher Z is in front. The UI counts from the top left, Y down.
+- `WgpuPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
+  compile, never end the game: see [Errors](#errors).
+- `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
+  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it. Without it, it was Vulkan on the Windows machine this was checked on.
+  `WgpuPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
+  `WgpuPlugin` threw, add it again with that set.
+- `WgpuPlugin` opens the GPU and adds `RenderPlugin` with it, which does the drawing. To choose the device yourself, add
+  `new RenderPlugin { Device = device }` instead, and dispose the device after the `RenderApp`. With `OwnsDevice = true`
+  the `RenderApp` does that. An app has one `RenderPlugin`: when it is there, `WgpuPlugin` opens nothing, and a second
+  `RenderPlugin` is skipped, so its device stays yours to dispose.
+- A server without drawing adds `TransformPlugin` alone, and `CameraPlugin` if it needs
+  visibility.
+
+## Transforms
+
+`Transform` is where an entity is: translation, rotation and scale, relative to its
+parent. Y is up. For a 2D camera a higher Z is in front, and one unit is one logical pixel unless
+the camera says otherwise.
+
+```csharp
+app.AddSystem((Commands commands) =>
+{
+    var tank = commands.Spawn().Insert(new Tank()).Insert(Transform.FromXY(100, 50));
+    var turret = commands.Spawn().Insert(new Turret()).Insert(new Transform
+    {
+        Translation = new Vector3(0, 10, 1),
+        Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2),
+    });
+    commands.AddChild(tank, turret);
+})
+.InStage(Stage.Startup).Build();
+
+app.AddSystem((Query<Data<Transform>, With<Tank>> tanks, Res<Time> time) =>
+{
+    foreach (var (_, transform) in tanks)
+        transform.Ref.Translation.X += 60 * time.Value.Frame;   // the turret follows
+})
+.InStage(Stage.Update).Build();
+```
+
+- Write it in place, without `SetChanged`: every transform is computed every frame.
+- `new Transform()` has scale 1. `default(Transform)` has scale 0, so nothing shows.
+- A child of an entity without a `Transform` is placed in the world, as if it had no
+  parent.
+
+`GlobalTransform` is where the entity ended up in the world, a matrix for row vectors
+(`Vector3.Transform(point, matrix)`). `TransformPlugin` adds it and writes it in
+`Stage.PostUpdate`; never write it yourself. Before that, it holds the last frame's
+value. For this frame's, read it after `TransformSystems.Propagate`:
+
+```csharp
+app.AddSystem((Query<View<GlobalTransform>, With<Turret>> turrets) =>
+{
+    foreach (var (_, placed) in turrets)
+        muzzle = Vector3.Transform(new Vector3(20, 0, 0), placed.Ref.Value);
+})
+.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+```
+
+What moves an entity in `Stage.PostUpdate` goes `.Before(TransformSystems.Propagate)`.
+
+## Sprites
+
+A `Sprite` is an image, or a rectangle of one colour. It gets a `Transform`, a `Visibility`, an
+`Anchor` and its `Bounds2d` when it has none.
+
+```csharp
+commands.Spawn().Insert(new Sprite { Image = pepe });                                  // as large as the image
+commands.Spawn().Insert(new Sprite { Image = pepe, Color = Color.Red, FlipX = true });   // tinted, mirrored
+commands.Spawn().Insert(new Sprite { Image = pepe, CustomSize = new Vector2(100, 40) });
+commands.Spawn().Insert(Sprite.FromColor(Color.Blue, new Vector2(64, 8))).Insert(Anchor.BottomLeft);
+```
+
+| Field | |
+|---|---|
+| `Color` | Multiplies the image. `new Sprite()` is white; `default(Sprite)` is invisible. |
+| `CustomSize` | The size in world units, instead of that of the image. |
+| `Rect` | The part of the image shown, in pixels from its top left. |
+| `Atlas` | The tile of the image shown. |
+| `ImageMode` | How the image fills `CustomSize`; without one it has no effect. |
+| `AlphaMode` | `Blend` (default), `Opaque`, or `Mask(threshold)`. |
+
+Write a sprite in place, without `SetChanged`. An animation is an index that changes:
+
+```csharp
+app.AddSystem((Query<Data<Sprite>, With<Walking>> sprites, Res<Time> time) =>
+{
+    foreach (var (_, sprite) in sprites)
+        if (sprite.Ref.Atlas is { } atlas)
+            sprite.Ref.Atlas = atlas with { Index = (int)(time.Value.Total / 100) % 8 };   // ten a second
+})
+.InStage(Stage.Update).Build();
+```
+
+The image modes other than `Auto`, which stretches:
+
+```csharp
+var size = new Vector2(200, 60);
+var photo = new Sprite { Image = pepe, CustomSize = size, ImageMode = SpriteImageMode.Scale(SpriteScalingMode.FitCenter) };
+var floor = new Sprite { Image = pepe, CustomSize = size, ImageMode = SpriteImageMode.Tiled(true, true, 0.5f) };
+var panel = new Sprite
+{
+    Image = pepe,
+    CustomSize = size,
+    ImageMode = SpriteImageMode.Sliced(new TextureSlicer { Border = BorderRect.All(8) }),   // the corners keep their size
+};
+```
+
+- **Order.** A higher Z is in front. Do not rely on the order at an equal Z, as it changes when entities
+  are despawned or get other components: give what overlaps a Z of its own.
+- **Speed.** Neighbours in depth with the same image and alpha mode are one draw. Many blended
+  sprites of different images, mixed in depth, are a draw each: put their pictures in one
+  atlas, or use `Opaque` or `Mask`. Those are sorted by image and tested with a depth
+  buffer.
+- `FitCenter` and its kind keep the image inside `CustomSize` whatever the `Anchor`; Bevy
+  anchors the fitted image.
+- An image that is missing, was removed or is not there yet draws nothing, without an error.
+
+## Meshes and materials
+
+A `Mesh2d` says what is drawn, a `MeshMaterial2d<T>` with what. `ColorMaterial` is built in:
+a colour times an image times the colours of the mesh.
+
+```csharp
+commands.Spawn()
+    .Insert(new Mesh2d { Mesh = meshes.Value.Add(Mesh.RegularPolygon(50, 6)) })
+    .Insert(new MeshMaterial2d<ColorMaterial>
+    {
+        Material = colors.Value.Add(new ColorMaterial { Color = Color.Red with { A = 0.5f }, AlphaMode = AlphaMode2d.Blend }),
+    });
+```
+
+`Opaque` is the default of materials, for `ColorMaterial` too: the alpha of its image then counts
+for nothing.
+
+### A material of your own
+
+The quick start has a whole one: a struct with `IMaterial2d<T>`, a WGSL shader, and a
+`Material2dPlugin<T>`, which adds `Assets<T>`. `Bind` stands for Bevy's `AsBindGroup`:
+
+```csharp
+public readonly void Bind(ref BindGroupBuilder builder)
+{
+    builder.Uniform(0, Tint);          // @group(2) @binding(0) var<uniform> tint: vec4f;
+    builder.Texture(1, Texture);       // @group(2) @binding(1) var image: texture_2d<f32>;
+    builder.Sampler(2, Texture);       // @group(2) @binding(2) var image_sampler: sampler;
+    builder.Uniform(3, Seconds);       // @group(2) @binding(3) var<uniform> seconds: f32;
+}
+```
+
+- `Bind` runs when the material or an image of it changed, not every frame. Numbers,
+  kinds and order of the bindings are the same for every material of the type. Another shape is
+  reported, and the material not drawn.
+- A struct given to `Uniform` is copied as it is. Lay it out as WGSL does: a `vec3f` starts at a
+  multiple of 16 bytes.
+- While an image it binds is missing, the material is skipped without a report. There is no way
+  to say "no image": bind a white one.
+- Change a material through `GetMut`. There is no built-in time in shaders; put it into the
+  material:
+
+```csharp
+app.AddSystem((Query<View<MeshMaterial2d<WaveMaterial>>> waves, ResMut<Assets<WaveMaterial>> materials, Res<Time> time) =>
+{
+    foreach (var (_, wave) in waves)
+        materials.Value.GetMut(wave.Ref.Material).Seconds = time.Value.Total / 1000;
+})
+.InStage(Stage.Update).Build();
+```
+
+`#import tinyecs::mesh2d` gives the shader:
+
+| | |
+|---|---|
+| `VertexOutput` | What the fragment shader gets: `position`, `world_position`, `uv`, `color` (of the mesh, linear, white without). |
+| `apply_alpha_mode(color)` | For the colour you return. `Opaque`: sets alpha to 1. `Mask`: that too, and discards what is below the threshold. `Blend`: nothing. |
+| `VertexInput`, `mesh2d_vertex(in)` | For a vertex shader of your own, `Material2dPlugin.VertexShader`. |
+| `view.clip_from_world` | The camera's matrix. |
+
+Entry points are named `fragment` and `vertex`. Return a linear colour, not multiplied by its
+alpha, as in Bevy. For an `Opaque` material it needs alpha 1, and for a `Mask` one a
+`discard`: `apply_alpha_mode` does both.
+
+For a vertex shader too, give both to the one `Material2dPlugin` of the type, in place of the
+`AddPlugin` of the quick start. A second one for the same type is skipped:
+
+```csharp
+var shaders = app.GetResource<Assets<Shader>>();
+var stripes = shaders.Add(new Shader { Source = StripeMaterial.Shader });
+var sway = shaders.Add(new Shader
+{
+    Source = """
+        #import tinyecs::mesh2d
+        @vertex fn vertex(in: VertexInput) -> VertexOutput {
+            var moved = in;
+            moved.position.x += in.uv.y * 20.0;
+            return mesh2d_vertex(moved);
+        }
+        """,
+});
+app.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = stripes, VertexShader = sway });
+```
+
+What a vertex shader moves out of the mesh's rectangle is still culled by that rectangle: give
+such an entity `NoFrustumCulling`.
+
+Entities with the same mesh and material are one draw; with `Blend` only those that are neighbours in
+depth. The order at an equal Z is not to be relied on, as with sprites.
+
+## 3D and light
+
+`PbrPlugin`, of `TinyEcs.Bevy.Pbr`, draws meshes in 3D. Add it after `WgpuPlugin`. This program, which needs `TinyEcs.Bevy.Render.Wgpu` and
+`TinyEcs.Bevy.Sdl` too, shows a red ball in the light of a sun:
+
+```csharp
+using System.Numerics;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
+using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.Windowing;
+
+var app = new App();
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+app.AddPlugin(new WgpuPlugin());
+app.AddPlugin(new PbrPlugin());
+
+app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+{
+    commands.Spawn()
+        .Insert(new Camera3d())
+        .Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
+    commands.Spawn()
+        .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
+        .Insert(new MeshMaterial3d<StandardMaterial>
+        {
+            Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
+        });
+    commands.Spawn()
+        .Insert(new DirectionalLight { Illuminance = 3000 })
+        .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+})
+.InStage(Stage.Startup).Build();
+
+while (!app.GetResource<WindowEvents>().CloseRequested)
+    app.Update();
+
+app.GetResource<RenderApp>().Dispose();
+app.GetResource<SdlWindow>().Dispose();
+```
+
++Y is up, and a camera and a light look along their -Z: `LookingAt` turns them. The unit is a metre.
+
+- The shapes are `Mesh.Cuboid`, `Sphere`, `UvSphere`, `Plane3d`, `Cylinder`, `Capsule3d`, `Cone` and `Torus`. A mesh of your own without
+  `Normals` gets those of `Mesh.ComputeNormals`: smooth with `Indices`, flat without.
+- A `Camera3d` has a perspective of 45 degrees, from 0.1 to 1000 metres: `Projection.Perspective(fov, near, far)` makes another, with the angle in
+  radians. The rest of [Cameras](#cameras) holds for it too. A camera draws either `Sprite` and `Mesh2d` or `Mesh3d`: for both, put a `Camera2d` of a
+  higher `Order` with `ClearColorConfig.None` over it.
+- What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
+  a small one, can come out in the wrong order.
+
+The sample has all eight shapes and a light of each kind to fly around. `--model tree.glb` shows a model of yours in it, `--screenshot out.png` writes a
+picture, and `--stress 10000` measures.
+
+### Lights
+
+| Component | Shines | Strength |
+|---|---|---|
+| `DirectionalLight` | Along its -Z, everywhere the same: the sun | `Illuminance`, in lux: 10,000 |
+| `PointLight` | From its place in every direction | `Intensity`, in lumens: 1,000,000 |
+| `SpotLight` | From its place along its -Z, in a cone | The same. `OuterAngle` is from the middle to the edge, 45 degrees; the light fades from `InnerAngle` on |
+| `AmbientLight`, on a camera | From everywhere | `Brightness`: 80 |
+
+- Without an `AmbientLight` a camera takes the resource `GlobalAmbientLight`, white with a brightness of 80. Set that to 0 for none.
+- `Range`, 20 metres, is where a point or spot light ends. A larger `Radius` makes its highlights larger.
+- A light needs no more than its component. A hidden one is dark, and one with `RenderLayers` lights only what the cameras of
+  these layers see: all of it, as in Bevy.
+- 64 point and spot lights together and 4 directional ones shine for each camera. Of more, the 64 nearest to it that reach into
+  its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
+- **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
+  by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `ReinhardLuminance`, and
+  will be Bevy's `TonyMcMapface` once that is there: set the one you want if your colours are to stay as they are.
+
+### Shadows
+
+A light with `ShadowMapsEnabled` casts them, of each kind.
+
+```csharp
+app.GetResource<DirectionalLightShadowMap>().Size = 4096;   // sharper than with 2048
+```
+
+```csharp
+commands.Spawn()
+    .Insert(new DirectionalLight { Illuminance = 3000, ShadowMapsEnabled = true })
+    .Insert(new CascadeShadowConfigBuilder { MaximumDistance = 60 }.Build())
+    .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+```
+
+A lamp whose shadows go in every direction:
+
+```csharp
+app.GetResource<PointLightShadowMap>().Size = 2048;         // sharper than with 1024
+```
+
+```csharp
+commands.Spawn()
+    .Insert(new PointLight { Range = 8, ShadowMapsEnabled = true })
+    .Insert(Transform.FromXYZ(0, 3, 0));
+```
+
+- `CascadeShadowConfig`, on a directional light, says how far from the camera its shadows go: 150 metres. The way there is cut into 4 parts, each with a
+  map of its own, so that near shadows are the sharp ones. A shorter way has sharper shadows, and fewer parts cost less.
+- The resource `DirectionalLightShadowMap` has the `Size` of every map, those of spot lights too: 2048 pixels. Those of point lights have the one of
+  `PointLightShadowMap`: 1024. A point light has six, which take 24 MB together, and four times that with twice the size.
+- `NotShadowCaster` and `NotShadowReceiver` on a mesh: it casts none, or none falls on it. An `Unlit` material casts one too.
+- What no camera sees casts its shadow all the same. A hidden mesh casts none, and nor does one on other `RenderLayers` than the light.
+- `AlphaMode.Mask` leaves holes in the shadow. With the other modes a pixel casts all of its shadow or, with an alpha below 0.05, none.
+- 8 spot lights and 8 point lights at once: of more, the 8 nearest to a camera cast shadows, and that is reported once for each kind. The shadow of a very
+  wide spot light is coarse.
+- What is nearer to a spot or point light than its `ShadowMapNearZ`, 0.1 metres, casts none: a bulb may stand inside its lamp. What is farther away than its
+  `Range` casts none either, and is not drawn into its maps.
+- On a GPU without cube array textures point lights cast no shadows, and that is reported once.
+- `ShadowFilteringMethod`, on a camera: `Gaussian` has soft edges, `Hardware2x2` costs less.
+- **Stripes on what is lit?** Raise the light's `ShadowNormalBias` or `ShadowDepthBias`. **A gap between a thing and its shadow?** Lower them.
+  The `DepthBias` of a material does not count here, unlike in Bevy. Far away from a point light, where its light comes in very flat, `Gaussian` darkens a floor a
+  little, as in Bevy: `Hardware2x2` does not.
+- Every map is drawn anew in each frame, with all that is in it: up to four times the meshes for one sun. For a point
+  light those in its `Range`, mostly once each: a short one costs less. Without a light that casts shadows nothing is drawn or kept.
+
+### StandardMaterial
+
+`BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
+
+- **Translucent?** The alpha of the base colour counts only with an `AlphaMode`: `new() { BaseColor = Color.Red with { A = 0.5f }, AlphaMode = AlphaMode.Blend }`.
+  Without one the material is opaque. Only a colour that stands for a material gets `Blend` by itself, when its alpha is below 1. There are `Opaque`,
+  `Mask(threshold)`, `Blend`, `Premultiplied` and `Add`; Bevy's `Multiply` and `AlphaToCoverage` are missing.
+- Each texture multiplies its value: `BaseColorTexture`, `EmissiveTexture`, `MetallicRoughnessTexture` (green is the roughness,
+  blue the metal), `OcclusionTexture` (red, for ambient light only). While one is missing, nothing is drawn.
+- `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
+  Bevy's own (MikkTSpace) may split vertices, this does not: where a texture meets its mirror image the two differ a little. For a map that was made for
+  MikkTSpace, export the tangents with the model.
+- Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion and normal maps.
+- `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else.
+- `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
+- `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
+- A metal looks dull and dark but for its highlights: it lives from the reflections of its surroundings, and there are no environment maps yet.
+
+### A 3D material of your own
+
+It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or
+`tinyecs::pbr` to be lit as the built-in one:
+
+```wgsl
+#import tinyecs::pbr
+@group(2) @binding(0) var<uniform> color: vec4f;
+
+@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+    var pbr_input = pbr_input_new();
+    pbr_input.material.base_color = color * step(0.5, fract(in.uv.x * 8.0));
+    pbr_input.world_position = in.world_position;
+    pbr_input.world_normal = normalize(in.world_normal);
+    pbr_input.N = pbr_input.world_normal;
+    pbr_input.V = calculate_view(in.world_position);
+    return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+}
+```
+
+`pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
+`MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
+refused, and give no function of your own a name that is taken, such as `alpha_discard`.
+
+It casts a shadow too, moved by its `VertexShader` when it has one. When its `AlphaMode` is not `Opaque`, the `PrepassFragmentShader` of the plugin cuts holes into
+that shadow. Without one, all of the mesh casts. This one casts the shadow of stripes:
+
+```wgsl
+#import tinyecs::mesh3d
+
+@fragment fn fragment(in: VertexOutput) {
+    prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+}
+```
+
+### Models
+
+`TinyEcs.Bevy.Gltf` loads glTF 2.0 files, `.gltf` and `.glb`. A system takes a `GltfLoader`, and needs no plugin besides `PbrPlugin`:
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf) =>
+{
+    var tree = gltf.Load("Content/tree.glb");
+    foreach (var warning in tree.Warnings)
+        Console.WriteLine(warning);
+    tree.Spawn(commands).Insert(Transform.FromXYZ(-2, 0, 0));
+    tree.Spawn(commands).Insert(Transform.FromXYZ(2, 0, 0) with { Scale = new(1.5f) });
+    commands.InsertResource(tree);    // to spawn more of it, and to unload it
+})
+.InStage(Stage.Startup).Build();
+```
+
+- `Spawn` returns the root, a new entity over the nodes of the scene: move, hide or despawn it, and the whole model follows. Without a number it takes the
+  file's default scene. All that is spawned of a model shares its assets.
+- A node has a `Transform`, its name as `GltfName`, and its light or camera. Each part of its mesh is a child of it, with a `Mesh3d` and a
+  `MeshMaterial3d<StandardMaterial>`. Cameras are spawned with `IsActive = false`.
+- `Nodes`, `Meshes`, `Materials` and `Images` hold what the file has, with names and handles, to use a part by itself.
+- `gltf.Unload(tree)` removes the assets, as handles are not counted. What was spawned draws nothing then: despawn it too. Outside of systems
+  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`.
+- **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
+  throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
+- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
+  `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
+  `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
+  the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
+- **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
+- Pictures always get mipmaps, also when the `minFilter` of the file asks for none. Only a nearest `magFilter` makes them blocky.
+- The files a model names must lie in its folder or below. Its meshes and pictures may take 4 GB on the GPU together: a picture beyond that is left
+  out, with a warning, and meshes beyond it throw. So does a scene that would spawn more than 200,000 entities: one for each node and each part of
+  its mesh.
+- As the decoder is not made for malicious pictures, load only files you trust.
+
+## Assets and handles
+
+`Assets<T>` is a resource that stores assets of one type. Components hold a
+`Handle<T>`, a small value that names one:
+
+```csharp
+var images = app.GetResource<Assets<Image>>();
+app.AddResource(new Assets<Sound>());                      // a type of your own
+
+Handle<Image> handle = images.Add(Image.FromPixels(1, 1, [255, 0, 0, 255]));
+images.GetMut(handle).Filter = ImageFilter.Nearest;        // marked as changed
+if (images.TryGet(handle, out var image))
+    Console.WriteLine($"{image.Width}x{image.Height}");
+images.Remove(handle);
+```
+
+- `RenderPlugin` adds those of `Image`, `Mesh`, `Shader`, `TextureAtlasLayout` and
+  `ColorMaterial`; `PbrPlugin` that of `StandardMaterial`; `Material2dPlugin<T>` and `MaterialPlugin<T>` that of `T`.
+- Handles are not counted: an asset stays until you `Remove` it, used or not.
+- A handle to a removed asset names nothing, also after its place is taken by another.
+  `default(Handle<T>)` is "no asset".
+- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed.
+- The reference `GetMut` returns is valid until the next `Add`. Do not keep it.
+
+### Images
+
+```csharp
+var pepe = images.Add(Image.FromFile("Content/pepe.png"));                    // PNG, JPEG, BMP, TGA
+var mask = images.Add(Image.FromPixels(4, 4, pixels, ImageFormat.R8Unorm));   // not copied
+var screen = images.Add(Image.NewRenderTarget(320, 180));                     // for a camera to draw into
+```
+
+Rows go from the top. A decoded file is `Rgba8UnormSrgb`. `Filter` is `Linear` (smooth)
+unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`,
+`Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
+cannot be decoded throws `InvalidDataException`.
+
+- A file is read and decoded in the call: load large ones before the game starts. Load only files you
+  trust; the decoder is not made for malicious ones.
+- An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
+  copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
+  Best with sides that are powers of two: when an odd size is halved, some pixels count less or not at all.
+- Filtering mixes colours without regard to alpha, as in Bevy: when the invisible pixels of
+  an image are black, its edges are darker once it is scaled.
+- `Image.NewRenderTarget` makes the only kind a camera can draw to, an `Rgba8UnormSrgb`. Another
+  one is reported.
+
+### Meshes
+
+```csharp
+var card = meshes.Add(Mesh.Rectangle(64, 96));
+var coin = meshes.Add(Mesh.Circle(16));
+var arrow = meshes.Add(new Mesh
+{
+    Positions = [new(0, 20, 0), new(-10, -10, 0), new(10, -10, 0)],
+    Colors = [Color.Red.ToLinear(), Color.Green.ToLinear(), Color.Blue.ToLinear()],
+});
+```
+
+There are `Triangle` and `RegularPolygon` too, all centred on the origin but the
+triangle, and the shapes of [3D](#3d-and-light). Front faces are counter-clockwise, UV (0, 0) is the top left, and vertex
+colours are linear. Without `Indices`, every three positions are a triangle.
+
+A malformed mesh, such as one with fewer UVs than positions, is reported and not drawn. The
+bounds of a `Mesh2d` are a rectangle in X and Y, so one with depth that is tilted can be culled too
+early; `NoFrustumCulling` stops that. A mesh that shrank keeps its GPU memory until it is
+removed.
+
+### Shaders
+
+A `Shader` is WGSL with two additions, each on a line of its own:
+
+```csharp
+var noise = new Shader
+{
+    ImportName = "noise",
+    Source = """
+        fn noise(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453); }
+        """,
+};
+var grain = new Shader
+{
+    Source = """
+        #import noise
+
+        @fragment
+        fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
+        #ifdef GRAIN
+            return vec4f(vec3f(noise(uv)), 1.0);
+        #else
+            return vec4f(1.0);
+        #endif
+        }
+        """,
+};
+```
+
+- `#import name` puts in the whole source of the shader with that `ImportName`, the
+  first time it is asked for. Imports can import; a cycle is an error.
+- `#ifdef NAME` keeps its lines when `NAME` is defined, `#else` the others. They nest.
+  There is no `#define`, `#ifndef` or `#if`.
+- An error names the line, and the shader when it is an imported one.
+
+### Texture atlases
+
+A `TextureAtlasLayout` lists the rectangles of an image that holds several pictures. A
+`TextureAtlas` picks one:
+
+```csharp
+// 4 columns, 2 rows of 32x32 tiles, 1 pixel between them
+var walk = layouts.Add(TextureAtlasLayout.FromGrid(new Vector2(32, 32), 4, 2, padding: new Vector2(1, 1)));
+var frame = new TextureAtlas { Layout = walk, Index = 5 };   // second row, second column
+```
+
+Tiles are numbered row by row from 0. For tiles of different sizes, fill `Textures`
+yourself, in pixels from the image's top left.
+
+## Cameras
+
+An entity with `Camera2d` is a camera, and so is one with [`Camera3d`](#3d-and-light). It gets a `Camera`, a `Projection`, `Msaa` (4
+samples) and a `Transform` when it has none; move the camera by its `Transform`.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera2d())
+    .Insert(Transform.FromXY(0, 100))
+    .Insert(new Projection { ScalingMode = ScalingMode.FixedVertical(360), Scale = 0.5f });
+```
+
+### Projection
+
+`ScalingMode` says how much of the world a 2D camera, or a 3D one without perspective, shows. In a viewport of 1280x720:
+
+| Mode | Shows | |
+|---|---|---|
+| `WindowSize` (default) | 1280x720 | One unit per logical pixel. |
+| `FixedVertical(360)` | 640x360 | This height; the width follows the viewport. |
+| `FixedHorizontal(320)` | 320x180 | This width; the height follows. |
+| `AutoMin(320, 360)` | 640x360 | At least this much on both sides. |
+| `AutoMax(320, 360)` | 320x180 | At most this much on both sides. |
+| `Fixed(400, 400)` | 400x400 | Always this; the picture is stretched. |
+
+`Scale` multiplies it: 0.5 shows half the width and height, so things look twice as
+large. `ViewportOrigin` is where the camera's position is in the view, (0.5, 0.5) being
+the centre. `Near` and `Far` are -1000 and 1000: what is nearer or farther is cut off.
+
+`Msaa.Sample4` smooths the edges of meshes and turned sprites. `Msaa.Off` is faster, and
+right for pixel art. No other number of samples is offered.
+
+### Several cameras
+
+Cameras of one target draw from the lowest `Order` to the highest, each over the ones before
+it: Z counts only within a camera. A `Viewport` is the part of the target a camera draws to,
+here a map in the top right corner:
+
+```csharp
+commands.Spawn().Insert(new Camera2d());
+
+commands.Spawn()
+    .Insert(new Camera2d())
+    .Insert(new Camera
+    {
+        Order = 1,
+        Viewport = new Viewport { X = 1060, Y = 20, Width = 200, Height = 200 },
+        ClearColor = ClearColorConfig.Custom(Color.Black),
+    })
+    .Insert(new Projection { Scale = 10 });
+```
+
+- A viewport is in physical pixels from the top left. What lies outside the target is
+  left out; the camera shows what remains.
+- `ClearColor` is what the view is filled with first: `Default` (the `ClearColor`
+  resource, dark grey), `None` (what lower orders drew stays) or `Custom`, which may be
+  translucent. So a second camera over the whole window hides the first unless it has `None`.
+- The window starts each frame as the `ClearColor` resource, and so does an image in each frame
+  something draws into it. That is what shows where no camera draws.
+- `IsActive = false` turns a camera off.
+
+A camera can draw into an image instead of the window. Give it a lower `Order` than the
+camera that shows the image:
+
+```csharp
+var screen = images.Value.Add(Image.NewRenderTarget(320, 180));
+commands.Spawn()
+    .Insert(new Camera2d())
+    .Insert(new Camera { Order = -1, Target = new RenderTarget { Image = screen } })
+    .Insert(RenderLayers.Layer(1));                        // draws what is on layer 1
+commands.Spawn().Insert(new Sprite { Image = screen });    // on layer 0, for the camera of the window
+```
+
+A camera that sees the image it draws to gets the picture from before it drew. One pixel of
+an image is one logical pixel, whatever the scale of the window. `RenderApp.ReadImage(screen)`
+gives the pixels, and waits for the GPU: it is for screenshots and tests.
+
+### From the cursor to the world
+
+`ViewportToWorld2D` turns a point of the target, such as the cursor's, into one of the
+world, and `WorldToViewport` goes back. Both use logical pixels from the target's top
+left, Y down, and count the viewport's offset:
+
+```csharp
+app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera2d>> cameras, Res<MouseInput> mouse) =>
+{
+    foreach (var (camera, placed) in cameras)
+    {
+        if (camera.Ref.ViewportToWorld2D(placed.Ref, mouse.Value.Position) is not { } world)
+            continue;   // nothing to draw to
+        Vector2? label = camera.Ref.WorldToViewport(placed.Ref, new Vector3(world, 0));
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- Both give null while the camera has nothing to draw to: no window or one of no size, a
+  removed image, or before the first `Stage.PostUpdate`. `WorldToViewport` does too for a
+  point nearer or farther than the camera sees.
+- A minimised window on Windows keeps its size, so both keep answering.
+- A point outside the viewport gives an answer as well. With several cameras, check
+  which one the cursor is over.
+- The camera's side is computed in `Stage.PostUpdate`. Before that you read the last
+  frame's; after `VisibilitySystems.UpdateCameras`, this one's.
+
+In 3D there is a whole line of the world under the cursor, which `ViewportToWorld` gives. Here is where it meets the floor:
+
+```csharp
+app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera3d>> cameras, Res<MouseInput> mouse) =>
+{
+    foreach (var (camera, placed) in cameras)
+    {
+        if (camera.Ref.ViewportToWorld(placed.Ref, mouse.Value.Position) is not { } ray || ray.Direction.Y >= 0)
+            continue;   // nothing to draw to, or the sky
+        floor = ray.At(-ray.Origin.Y / ray.Direction.Y);
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+## Visibility
+
+An entity with a `Visibility` is computed as seen or not, every frame:
+
+```csharp
+commands.Spawn()
+    .Insert(Transform.FromXY(50, 0))
+    .Insert(Visibility.Inherited)
+    .Insert(new Bounds2d { Min = new Vector2(-16, -16), Max = new Vector2(16, 16) });
+```
+
+| `Visibility` | |
+|---|---|
+| `Inherited` (default) | As its parent; shown when it has none. |
+| `Hidden` | Not shown, nor its children, but for those that are `Visible`. |
+| `Visible` | Shown, even under a hidden parent. |
+
+Write it in place, without `SetChanged`. The answers are in two components it brings:
+`InheritedVisibility`, from the entity and its parents, and `ViewVisibility`, whether any
+camera sees it. Read them after `VisibilitySystems.Check`:
+
+```csharp
+app.AddSystem((Query<View<ViewVisibility>> entities) =>
+{
+    foreach (var (entity, visible) in entities)
+        if (visible.Ref.Value)
+            seen.Add(entity.Ref);
+})
+.InStage(Stage.PostUpdate).After(VisibilitySystems.Check).Build();
+```
+
+**Culling.** `Bounds2d` is the rectangle the entity fills, in its own space. Outside of
+every camera's view the entity is not seen; rotation and scale are counted. Without a
+`Bounds2d`, or with `NoFrustumCulling`, it is never culled. For 3D cameras it is the `Aabb`, a box, which a `Mesh3d` gets by itself.
+
+**Layers.** A camera sees the entities it shares a layer with. There are 32, and without
+the component both are on layer 0:
+
+```csharp
+commands.Spawn().Insert(new Camera2d());   // sees layer 0
+commands.Spawn().Insert(new Camera2d()).Insert(new Camera { Order = 1 })
+    .Insert(new RenderLayers { Mask = 0b11 });   // layers 0 and 1
+
+commands.Spawn()
+    .Insert(Transform.FromXY(50, 0))
+    .Insert(Visibility.Inherited)
+    .Insert(RenderLayers.Layer(1));
+```
+
+**Order.** All of this runs in `Stage.PostUpdate`, in the sets `UpdateCameras`,
+`CalculateBounds`, `Propagate` and `Check` of `VisibilitySystems`, after
+`TransformSystems.Propagate`. A system that computes `Bounds2d` joins `CalculateBounds`.
+
+## The UI
+
+`UiRenderPlugin` paints everything of [the UI](ui.md) over the cameras, and feeds it the size
+of the window, the mouse and the wheel. It adds `UiPlugin` when you have not, with a text
+measurer that fits the fonts.
+
+```csharp
+app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+app.GetResource<UiFontRegistry>().Register(1, Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and sharp
+```
+
+- `DefaultFont` is id 0, what a `TextFont` has unless set. Text with a number no font has is
+  not drawn, takes no space, and is reported once.
+- The UI follows the scale of the display by itself. Zoom it with `UiZoom`.
+- `Target` paints it into an image instead of the window, which then also gives the layout its
+  size. It is painted after the last camera that draws to the image, or before all cameras when none does,
+  so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI
+  shows is that of the last frame when its camera draws after the UI is painted.
+- For your own hit tests: the mouse times `UiLayoutContext.MouseToLayout` is a point of the layout.
+
+To set up `UiPlugin` yourself, add it first: one added later is skipped. Give it the measurer that knows
+the fonts. Without one it guesses the widths, so text does not fit and carets are off;
+that is reported at startup.
+
+```csharp
+var fonts = new UiFontRegistry();
+app.AddPlugin(new UiPlugin { TextMeasurer = new FontTextMeasurer(fonts) });
+app.AddResource(fonts);   // after UiPlugin, in place of the empty one it adds
+app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+```
+
+### Images
+
+`UiImage.ImageData` takes a `Handle<Image>`, stretched over the element, or a `UiImageDraw`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Node { Width = Val.Px(64), Height = Val.Px(64) })
+    .Insert(new UiImage { ImageData = pepe })
+    .Insert(BorderRadius.All(32));
+commands.Spawn()
+    .Insert(new Node { Width = Val.Px(200), Height = Val.Px(100) })
+    .Insert(new UiImage { ImageData = new UiImageDraw { Image = pepe, Fit = new ImageFit { Size = BackgroundSize.Contain }, Repeat = true, Opacity = 0.5f } });
+```
+
+The image of a render target works too: that is how the world shows in a window of the UI.
+Pages of markup load their images from files, next to the page, unless you set
+`MarkupHooks.Image`. More on both is in [ui.md](ui.md#painted-by-uirenderplugin). `ImageFit` is in
+the namespace `TinyEcs.Bevy.UI.Markup`.
+
+### Your own drawing
+
+An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, over its background and
+under its children. It gets a `RenderDevice`, to make buffers, bind groups and pipelines with, and a
+`PassEncoder` that draws: a pass whose clip space is the box of the element. Leave it open, and begin
+no other.
+Set your own pipeline first: none is set. It needs one `Rgba8Unorm` target, one sample and no depth;
+colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examples.
+
+Do not write to a buffer or texture after a command of the same frame that uses it, in a painter or in an `IDrawer`:
+with wgpu all writes come before all commands of the frame, so the last one counts for every draw. A painter that is the `Data`
+of two elements and writes its buffer in each `Paint` does that, and both elements show what it wrote for the second. Give each element a
+painter with a buffer of its own.
+
+### Fonts
+
+- A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
+  so a malicious one can end the process.
+- A size is the height from the font's ascender to its descender, not the em, so the same
+  number gives smaller letters than in a browser.
+- A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
+- Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
+  between letters. There is no shaping for complex scripts and no right-to-left text.
+
+## The window
+
+The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window
+library. `SdlWindowPlugin` opens the window as you add it, and throws when it cannot. The window
+is an entity with a `Window` and a `PrimaryWindow`; write `Title`, `LogicalSize` or
+`CursorVisible` in place and the real window follows at the start of the next frame:
+
+```csharp
+app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time> time) =>
+{
+    foreach (var (_, window) in windows)
+    {
+        window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
+        if (keyboard.Value.IsPressedOnce(KeyCode.F11))
+            window.Ref.LogicalSize = new Vector2(1920, 1080);
+        window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- Sizes are in logical pixels; `PhysicalSize` is that times `ScaleFactor`. The plugin
+  keeps `LogicalSize`, `ScaleFactor` and `Handle` as the real window has them.
+- `WindowEvents` says what happened: `CloseRequested`, and `Resized` with the last new
+  size. Both stay until you reset them. Closing is up to you: the plugin only tells.
+- `PresentMode` is `AutoVsync` unless you set `AutoNoVsync`, on the plugin or in place. Where a display
+  offers no mode without vertical sync, `AutoNoVsync` keeps it, and `--stress` of the sample then
+  measures the display.
+- Add the plugin on the thread that calls `App.Update`, and dispose `SdlWindow` on it
+  after the last one, once the `RenderApp` is disposed.
+
+### Input, text and time
+
+The plugin feeds these before `Stage.First`, so every stage of the frame sees them:
+
+| | |
+|---|---|
+| `Res<KeyboardInput>` | `IsPressedOnce` in the frame a key goes down, `IsPressed` in the frames after, `IsReleased` in the one it goes up. Keys are places on a US keyboard. |
+| `Res<MouseInput>` | The same for buttons, `Position` in logical pixels from the top left, `Wheel`. |
+| `EventReader<CharInput>` | Typed text, one UTF-16 `char` at a time; an emoji is two. Backspace comes as `'\b'`, repeats included. |
+| `Res<Time>` | `Frame`, the seconds since the last frame, and `Total`, milliseconds since the first. |
+
+```csharp
+app.AddSystem((EventReader<CharInput> chars) =>
+{
+    foreach (var c in chars)
+        typed = c.Value == '\b' ? typed[..^Math.Min(1, typed.Length)] : typed + c.Value;
+})
+.InStage(Stage.Update).Build();
+```
+
+When the window loses the focus, all keys and buttons are let go.
+
+### Clipboard
+
+`SdlClipboard.Get()` and `Set(text)` reach the clipboard of the system while the window
+is open. For the text fields of the UI, hand them over as the backend of `UiClipboard`,
+after `UiTextEditPlugin`:
+
+```csharp
+sealed class OsClipboard : IClipboardBackend
+{
+    public string? Get() => SdlClipboard.Get();
+    public bool Set(string text) => SdlClipboard.Set(text);
+}
+
+app.AddPlugin(new UiTextEditPlugin());
+app.GetResource<UiClipboard>().Backend = new OsClipboard();
+```
+
+A system of your own that calls `SdlClipboard` needs `.SingleThreaded()`: it has to run on the thread
+that updates the app.
+
+Set the backend of the resource that is there. The editor keeps the `UiClipboard` it found
+when the plugin was added, so with a new one added later, copy and paste stay inside the app.
+
+### Another window library
+
+A plugin for one references `TinyEcs.Bevy.Windowing` and `TinyEcs.Bevy.Input`, not the renderer,
+and does what `SdlWindowPlugin` does:
+
+- In the plugin's `Build`, create the window and spawn the entity with `Window` and
+  `PrimaryWindow`, `Handle` already filled. Add the plugin before `WgpuPlugin`, which picks a GPU
+  that can present to that window.
+- Each frame, do what follows in one `.SingleThreaded()` system in `InputPlugin.FeedStage`, in
+  `InputPlugin.FeedSet`, added on the thread that calls `App.Update`.
+- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize` or
+  `CursorVisible` to the real window. Do it before you write the real size back, or a resize the
+  game asked for is lost.
+- Feed input: add `InputPlugin`, call `SetSnapshot` and then `Update` on `MouseInput` and
+  `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
+  pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
+  (`TimePlugin`).
+- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
+- Fill `Handle`, and keep it, `LogicalSize` and `ScaleFactor` as the real window has them, also
+  after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
+  `LogicalSize * ScaleFactor` has to round to the drawable's size in pixels: the renderer
+  configures the surface with it.
+  Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
+  go of it, and so does `RenderApp.Dispose`.
+
+## I see nothing
+
+Look in this order. What is marked *silent* is not reported, as it can be meant:
+
+1. **The errors.** They go to standard error, or to your handler: see [Errors](#errors). On DirectX 12 wait a few seconds too, while the
+   [shaders compile](#the-render-app).
+2. **The order of the plugins.** `WgpuPlugin` comes before all else that draws, and before the first entity is spawned: one spawned earlier lacks
+   what it needs. *Silent.*
+3. **A camera of the right kind.** A `Camera2d` draws `Sprite` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
+   a glTF file have `IsActive = false`. *Silent.*
+4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
+   `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
+5. **The assets.** A handle that is `default`, or whose mesh, material or image was removed, draws nothing: also when it is only one image of a
+   material. *Silent.*
+6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
+   of yours is at the origin, inside of what is there too. In 2D one unit is a pixel, so a mesh of size 1 is a dot. A scale of 0, as in
+   `default(Transform)`, shows nothing. *Silent.*
+7. **The side.** The back of a triangle is not drawn: a `Mesh.Plane3d` cannot be seen from below. `CullMode.None` shows both.
+8. **Hidden.** A `Visibility.Hidden` of it or of a parent, or `RenderLayers` that it shares with no camera. *Silent.*
+9. **Covered.** A camera of a higher `Order` clears what those before it drew, unless its `ClearColor` is `ClearColorConfig.None`.
+
+**It is there, but dark?** Without a light only the ambient light is left, and even a white object is dark grey. A light shines along its -Z, up to its `Range`, on
+the `RenderLayers` it shares with the camera, and may be too weak for the `Exposure`: see [Lights](#lights). With `Unlit = true` a `StandardMaterial` shows
+its colour without any.
+
+## Errors
+
+What goes wrong while drawing goes to the handler of `SetErrorHandler`, or to standard error when
+there is none. The game goes on, and each message comes once, not every frame:
+
+```csharp
+app.SetErrorHandler((source, error) => log.Add($"{source}: {error.Message}"));
+```
+
+- A shader that does not compile is reported with wgpu's message, which quotes the line. What
+  uses it is not drawn until the shader changes through `GetMut`; then it is built again. A
+  material's shader is reported twice, the second time with the name of the material's type.
+- A draw that is wrong costs the whole frame, not only that draw. When you draw something
+  yourself, look there first if nothing is drawn. The source is the label of the pass: `camera pass` for an
+  `IDrawer`, `ui painter` for an `IUiPainter`. An object that is none, as a refused one is, counts as a mistake too:
+  check what a `Create...` returned, and draw nothing with it.
+- When the GPU is lost (a driver update or crash), that is reported once and nothing is drawn any
+  more. The game runs on; restart it to draw again.
+
+`ReportError` is for your own failures the game should survive. It takes the same way:
+
+```csharp
+try
+{
+    images.Add(Image.FromEncoded([1, 2, 3]));
+}
+catch (InvalidDataException e)
+{
+    app.ReportError("level.png", e);
+}
+```
+
+## The render app
+
+As in Bevy, drawing has an `App` of its own: `RenderApp`, a resource of the game. Its world has no
+entities, only resources. Each frame, after `Stage.Last`:
+
+| Stage | Of | |
+|---|---|---|
+| `RenderStages.Extract` | the game | Systems copy what is drawn into resources of the render app, through `RenderRes<T>`. |
+| `RenderStages.Render` | the game | Runs the render app: |
+| `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
+| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. After them the shadow maps of spot and point lights are drawn. |
+| `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
+| `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `MainPass`, `PostProcess`. |
+| `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
+
+Unlike Bevy, the systems of `Extract` belong to the game's app: `Changed<T>` then sees what it
+should. A plugin that adds something of its own:
+
+```csharp
+sealed class SeenSprites { public int Count; }
+
+sealed class CountPlugin : IPlugin
+{
+    public void Build(App app)
+    {
+        var render = app.GetResource<RenderApp>().App;      // after WgpuPlugin
+        render.AddResource(new SeenSprites());
+
+        app.AddSystem((Query<View<ViewVisibility>, With<Sprite>> sprites, RenderRes<SeenSprites> seen) =>
+        {
+            seen.Value.Count = 0;
+            foreach (var (_, visible) in sprites)
+                if (visible.Ref.Value)
+                    seen.Value.Count++;
+        })
+        .InStage(RenderStages.Extract).Build();
+
+        render.AddSystem((Res<SeenSprites> seen) => Console.WriteLine($"{seen.Value.Count} sprites"))
+            .InStage(RenderSteps.Finish).Before(FinishSets.Present).Build();
+    }
+}
+```
+
+- `Extract` is the only place that touches both apps. Clear what you extracted last frame, and
+  allocate nothing.
+- To draw things of a new kind, implement `IDrawer`, give it to `RenderPhases.AddDrawer`, and add its
+  items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. `RenderApp.Device`, a `RenderDevice`, makes
+  buffers, textures, bind groups and pipelines, and `RenderPass.Encoder`, a `PassEncoder`, draws with them.
+  Release nothing that you set before the pass has ended. The helpers the built-in drawers use are not public.
+- A pass of your own, as for a picture that you draw first: `RenderDevice.BeginPass` with a label, in a system of the
+  render app from `RenderSteps.PrepareAssets` to before `FinishSets.Present`, while no other is open. `End` it there.
+- For what these two do not have, call wgpu itself: with `WgpuPlugin`, `RenderApp.Device` is a `WgpuDevice`, whose `Device` and `Queue` are
+  wgpu's own, and `WgpuDevice.Native` gives the handle of each object and of an open pass. wgpu ends the process when it
+  gets one that is null.
+- A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
+  own that tests depth compares with `GreaterEqual`.
+- In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
+  `struct View { clip_from_world: mat4x4f, view_from_world: mat4x4f, world_position: vec3f, exposure: f32, tonemapping: u32 }`.
+  Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
+  offset and a `minBindingSize` of 160. The other groups are yours, but for the fragment shaders of a 3D material: group 3 is the lights.
+- The views of `ExtractedViews` are those of 2D and 3D cameras. Queue into the ones you draw in: `Is3d` tells.
+- **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
+  `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
+
+**How fast.** `--stress N` of both samples draws without vertical sync, and prints the time of the frames and the part the CPU takes.
+On an RTX 4080, in 1600x900:
+
+| | Vulkan | DirectX 12 |
+|---|---|---|
+| `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
+| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
+
+**The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
+second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. So a game
+freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan, or show one object of
+each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
+
+## Another implementation
+
+`TinyEcs.Bevy.Render` knows no graphics library. It draws through a `RenderDevice`, and `WgpuDevice` is one. To draw with
+something else, write another in a project of your own that references `TinyEcs.Bevy.Render`: everything it needs is
+public or protected. The renderer, the 3D part and the UI stay as they are.
+
+**Start from** `tests/TinyEcs.Bevy.Render.Tests/Support/BlankDevice.cs`. It draws nothing, but it is whole, and it shows what
+each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder` and
+`GpuTypes.cs` are the exact contract.
+
+### What the library must have
+
+- Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
+- Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps are made.
+- Storage buffers that the vertex shader reads.
+- An instance index that counts from the first instance of the draw.
+- Bind groups, one buffer of which gets its offset when the group is set.
+- Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
+- For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
+  layers with a sampler that compares.
+- Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
+- Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
+  of the camera's view casts none.
+
+| | |
+|---|---|
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. |
+| Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. |
+| SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
+| FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
+
+### What to write
+
+1. **The device**, a class that derives from `RenderDevice`. You override the protected methods. The public ones are done: they
+   turn away what is none, keep frames and passes in order, and call yours only when it makes sense.
+2. **The pass**, a class that derives from `PassEncoder`. One pass is open at a time, so one object does for all of them.
+3. **The plugin**, which opens the device and adds `RenderPlugin` with it:
+
+```csharp
+public struct MyGpuPlugin : IPlugin
+{
+    public void Build(App app)
+    {
+        if (app.IsPluginAdded<RenderPlugin>())
+            return;                             // or the device you open would be nobody's
+        app.AddPlugin(new RenderPlugin { Device = new MyDevice(), OwnsDevice = true });
+    }
+}
+```
+
+With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instead of `WgpuPlugin`, at the same place.
+
+| You override | What it does |
+|---|---|
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays` | Say what the GPU is. The last two are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. |
+| `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
+| `Write`, `Read` | Copy bytes to a buffer or texture, and pixels back. |
+| `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
+| `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
+| `Close` | Closes the device: the last call it gets, once. |
+| `Record...` of `PassEncoder` | Set what a draw needs, draw, and end the pass. |
+
+### What you promise
+
+- **Nothing throws or ends the process** for a mistake in what is drawn. Add it to `Errors`, under the label that you were given, and return
+  none or false. What was refused has to be in `Errors` before the `Make...` method returns.
+- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check`, `Submit` or `Drop`. The game is told once, and then the renderer asks
+  nothing of the device but to free its objects, to let go of the window (`FreeWindow`) and to close.
+- **`Check` and `Submit` say whether the frame is good.** If your library cannot tell, say true. After a false `Check`, or a mistake that the base class
+  finds, only `Drop` comes. A mistake can come back in every frame, so `Drop` must leave nothing behind. With a library that records, a dropped frame changes nothing in the
+  targets. A library that draws at once may leave a part of a dropped frame in the targets. The next frame clears or draws over it, except in an image that
+  nothing draws to any more.
+- **Views and bind groups keep what they were made with.** The renderer releases a texture and goes on drawing with a bind group that shows it.
+- **What was released may still be in use by the GPU.** It is released after its pass, often before the frame is sent: keep it until the GPU is done.
+- **A write stays, also when the frame is dropped.** Images and meshes are sent once.
+- **What was never written is zero**, in a new texture or buffer. An `Image` with neither `Data` nor `IsRenderTarget` shows it, and a painter of a game may rely on it.
+- **Depth** is 1 near and 0 far: buffers are cleared to 0, and what is greater or equal passes. **Clip space** has y up and z from 0 to 1.
+  Textures, viewports and scissors begin at the top left. The front of a triangle goes round counterclockwise,
+  or clockwise for a pipeline that is `Mirrored`.
+- **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
+  window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
+- **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
+  own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
+- **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
+  or its stride to bind a buffer, waits for the draw.
+- **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
+- **`Copy`** takes `Rgba8Unorm` and `Rgba8UnormSrgb` for the same format, and leaves the bytes as they are.
+- **`GraphicsApi` and `MaxTextureSize`** are still read after `Close`.
+
+Three things decide how you build it:
+
+- Writes also come outside of a frame, and while a pass is open, from an `IUiPainter`. No command of the frame has used the target of a write yet, so all writes can go into a
+  list of commands of their own that runs before the frame, and that is sent when the frame is dropped as well.
+- `Free` puts what it gets on a list with the number of the frame, which you empty when the GPU has finished that frame.
+- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the pass that draws to the window and
+  `Submit` come after it. `Present` follows each `Acquire` that was true, also when `Submit` was false or the frame was dropped.
+
+### What you are promised
+
+- No id that is none, no pass or copy outside of a frame, one pass at a time, each one ended.
+- Nothing that was set in a pass is released before it ends.
+- A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
+- All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
+- A bind group is set with an offset when its layout has a buffer that asks for one, and without one otherwise.
+- `Copy` gets two different textures.
+- The offset given with a bind group, and that of a uniform buffer in one, is a multiple of 256. Offsets and lengths of what is written to a buffer are multiples of 4.
+
+### Shaders
+
+This is the largest piece of work. Shaders are WGSL. `MakePipeline` gets a `ShaderStage` for the vertex and one for the fragment shader, with the
+finished text in `Source`, without `#import` and `#ifdef`. There are two ways:
+
+- **Translate the text.** Naga and Tint do that, for SPIR-V, HLSL, MSL and GLSL. Neither is a .NET library. The shaders of a game work then too.
+- **Bring your own version** of each built-in shader, and find it by `Name` and `Defines`. The name is the `Shader.ImportName`. A game
+  names its own shaders in the same way to have them replaced; without a name there is none to find, so report the `Label` as one that you do not have.
+
+These are the names that a stage can have, and what is defined for it:
+
+| Name | Defines | Stages |
+|---|---|---|
+| `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
+| `tinyecs::mesh2d_vertex` | those of the material | vertex |
+| `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
+| `tinyecs::mesh3d_vertex` | those of the material | vertex |
+| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
+| `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
+| `tinyecs::ui_quad` | none | both |
+| `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
+| `tinyecs::blit`, `tinyecs::mipmap` | none | both |
+
+The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
+`PipelineDescriptor`: your version keeps them.
+
+### The window
+
+`Configure` gets a `WindowHandle` with the handles of the operating system, which is what Vulkan, Direct3D and Metal take: `SdlWindowPlugin` works with those as it is. A
+library that needs the window made in its own way, as OpenGL does, or that wants its own object, as SDL_GPU does, comes with its own
+window plugin: see [Another window library](#another-window-library). A device that only draws into images returns false from `Configure` and `Acquire`.
+
+### Check it
+
+In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
+`WgpuDevice`, so they do not test yours.
+`SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp` or `HasCubeArrays` false it is a GPU without that. It does not look at sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for,
+except textures that are copied.
+
+## Required components
+
+A component can bring others with it, as `Transform` brings `GlobalTransform`:
+
+```csharp
+app.RequireComponent<Enemy, Health>(() => new Health { Value = 100 });
+
+app.AddSystem((Commands commands) =>
+{
+    commands.Spawn().Insert(new Enemy());                                     // Health 100
+    commands.Spawn().Insert(new Enemy()).Insert(new Health { Value = 5 });    // Health 5
+})
+.InStage(Stage.Startup).Build();
+```
+
+- The check comes when the stage's commands are applied, so a `Health` inserted in the
+  same stage is kept, whichever came first.
+- Without the function the value is all zeros, also for a type with a parameterless
+  constructor: pass `() => new T()` for those.
+- It sees only what is added after the call.
+
+## Schedules
+
+A schedule is a stage that is not part of the frame. It runs when you ask:
+
+```csharp
+var step = Stage.Custom("PhysicsStep");
+app.AddSchedule(step);
+app.AddSystem(() => steps++).InStage(step).Build();
+
+app.Update();             // does not run it
+app.RunSchedule(step);
+app.RunSchedule(step);    // twice between two frames
+```
+
+- Add the schedule before its systems. Order, sets and conditions work as in a stage.
+- Its commands are applied, and their observers run, before `RunSchedule` returns.
+  State changes and the observers of events wait for the next `Update`.
+- Call it between two updates. From a system or an observer of the same app it throws;
+  from a system of another app it is fine.
+
+## Names that changed
+
+wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in projects of their own:
+
+| Before | Now |
+|---|---|
+| `new RenderPlugin()` | `new WgpuPlugin()`, in `TinyEcs.Bevy.Render.Wgpu`: reference that project |
+| `RenderPlugin.ForceFallbackAdapter` | `WgpuPlugin.ForceFallbackAdapter` |
+| `RenderDevice.Create`, `RenderDevice.IsAvailable` | `WgpuDevice.Create`, `WgpuDevice.IsAvailable` |
+| `Window`, `PrimaryWindow`, `PresentMode`, `WindowSystem`, `WindowHandle`, `WindowEvents` | The same names in `TinyEcs.Bevy.Windowing` |
+| `RenderApp.Device.Device`, `.Queue`; the same of `UiPaintContext.Device`: wgpu's own | `((WgpuDevice)renderApp.Device).Device`, `.Queue`; `((WgpuDevice)context.Device).Device` |
+| `RenderPass.Encoder`, `UiPaintContext.Pass`: wgpu's encoder | A `PassEncoder`; `WgpuDevice.Native` gives wgpu's |
+| `GpuImage.Texture`, `View`, `Sampler`: wgpu's handles | Ids; `WgpuDevice.Native` gives wgpu's |
+| `RenderPass.Format`: wgpu's format | A `TextureFormat`; `WgpuDevice.Native` gives wgpu's |
+
+Two things changed that the compiler does not find, in a drawer that calls wgpu itself:
+
+- **Depth** goes the other way: it is 1 at the near plane and 0 at the far one, and is cleared to 0. A pipeline that compared with
+  `LessEqual` compares with `GreaterEqual`.
+- **The view's uniform** at `@group(0)` is larger: the `minBindingSize` of your layout goes from 64 to 160.
+
+`RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
+`RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
+
+## Known limits
+
+- `Changed<GlobalTransform>` is not maintained: it does not see an entity move. Compare
+  with the last value if you need it.
+- **Colours.** Sprites and meshes blend in linear space, as in Bevy. The UI blends sRGB
+  bytes, as browsers do. The same translucent colour looks different in the two.
+- **Translucent images of a camera.** What was drawn into an image is multiplied by its alpha. Sprites and
+  the UI allow for that; `ColorMaterial` and materials of your own do not, so where such an image is
+  translucent it is too dark. Give the camera an opaque clear colour, or divide by the alpha in your shader.
+- **Translucent UI in an image.** On a sprite it looks right, unless a camera draws to the same image: where
+  that leaves the image translucent, the UI over it is too dark. The two multiply by alpha in different spaces, and
+  a pixel does not say which it was. Give the camera an opaque clear colour.
+- **Images that only the UI draws to** hold sRGB values times alpha, the clear colour too. Sprites allow for that, and
+  smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
+  begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
+  has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
+- **DirectX 12** freezes for about a second when a kind of lit material is first drawn: see [How fast](#the-render-app), at its end.
+- **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
+  overwritten. `NoFrustumCulling` is the way out.
+- **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
+- **UI.** Two root nodes that touch can part or overlap by a pixel at fractional scales: put them
+  in one root. In the text editor an emoji is one character, but what is made of several (a family, a flag,
+  a letter with a separate accent) takes several steps to cross or delete. The CSS `line-height` and
+  `letter-spacing` of an `input` or a `textarea` do nothing. Text is laid out every
+  frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
+  is not tried again, and those that were loaded stay in memory until the app ends.
+- **Two devices.** On Vulkan, an NVIDIA driver can crash when a device draws to a window while another
+  device of the same process that did so is still open. Dispose the first one before that. One that was lost in the middle
+  of a frame stays open whatever you do, as wgpu-native cannot free it: restart the game then.
+- **Tests.** Those that need a GPU are skipped where there is none, as in the GitHub workflow. Run
+  them on your own machine.
+- **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
+  window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
+- One window. No gamepads, no text in the world (`Text2d`), no HDR.
+- **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, metals and
+  models are named where [these are](#3d-and-light).
+- Linux and macOS: written for, never run.

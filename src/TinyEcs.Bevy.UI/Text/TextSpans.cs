@@ -1,6 +1,6 @@
 // Per-span text colours for a Bevy.UI `Text` node.
 //
-// Clay carries exactly ONE colour per text command (TextRenderData.TextColor), so a
+// A text command carries exactly ONE colour (TextRenderData.TextColor), so a
 // syntax-coloured line used to mean one entity per token. That works at rest and not at
 // all inside an editable node: a self-editable field is ONE Text node, and splitting it
 // would take the caret/selection maths with it. So the colours ride BESIDE the string,
@@ -8,7 +8,7 @@
 // untouched, which is why the caret stays pixel-identical with spans on.
 //
 // The table below is the bridge from a render command back to the entity: the span arrays
-// are collected once per frame by the host renderer and keyed by the id Clay gives
+// are collected once per frame by the host renderer and keyed by the id of
 // a node's OWN text, the same id SelfEditOverlay paints its caret on.
 
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
@@ -86,7 +86,7 @@ public sealed class TextSpanTable
     {
         if (spans == null || spans.Length == 0)
             return;
-        _byTextId[SelfEditGeometry.TextClayId(SelfEditGeometry.NodeClayId(entity))] = spans;
+        _byTextId[SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity))] = spans;
     }
 
     public TextSpan[]? Find(uint textCommandId) =>

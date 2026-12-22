@@ -1,0 +1,89 @@
+using System.Numerics;
+using TinyEcs.Bevy.UI.Paint;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+
+namespace TinyEcs.Bevy.UI.Render;
+
+/// <summary>From the layout's space, <c>LogicalSize * UiScale</c> wide, to the pixels of the output it fills.</summary>
+internal struct UiSpace
+{
+	public Vector2 PixelsPerUnit;
+	/// <summary>What a window is moved by to have its corner on a whole pixel.</summary>
+	public Vector2 Offset;
+
+	public readonly Vector2 ToPixels(Vector2 point) => point * PixelsPerUnit + Offset;
+
+	public static UiSpace From(Vector2 logical, Vector2 physical, float uiScale)
+		=> new() { PixelsPerUnit = physical / (logical * Usable(uiScale)) };
+
+	/// <summary>A scale as the layout takes it (its LayoutSystem.Usable): 0.01 for 0, a NaN and what is endless.</summary>
+	public static float Usable(float scale) => scale is > 0.01f and < float.PositiveInfinity ? scale : 0.01f;
+}
+
+/// <summary>What the UI publishes in a frame, copied for the painter. Boxes are in the layout's space.</summary>
+internal sealed class ExtractedUi
+{
+	public RenderCommand[] Commands = [];
+	public int Count;
+
+	public Vector2 LogicalSize;
+	public float UiScale = 1;
+
+	/// <summary>The bars along the right and the bottom edge, by the id of their container's commands.</summary>
+	public readonly Dictionary<uint, ScrollbarBar> Scrollbars = new(), HorizontalScrollbars = new();
+	/// <summary>By the id of the element's border command.</summary>
+	public readonly Dictionary<uint, BorderSideColors> BorderSides = new();
+
+	/// <summary>The caret and the selection of the focused self-editable field; only what is painted is copied.</summary>
+	public readonly SelfEditOverlay Edit = new();
+	/// <summary>The colours of texts, by the id of their command.</summary>
+	public readonly TextSpanTable Spans = new();
+	/// <summary>The wrapped fields, by the id of their custom command.</summary>
+	public readonly Dictionary<uint, (MultilineText Field, TextFont Font, UiColor Color)> Multiline = new();
+
+	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
+		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans,
+		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields)
+	{
+		Copy(commands.Span, ref Commands, ref Count);
+		LogicalSize = surface.LogicalSize;
+		UiScale = scale.Value;
+
+		Copy(bars.ByElementId, Scrollbars);
+		Copy(bars.HorizontalByElementId, HorizontalScrollbars);
+
+		BorderSides.Clear();
+		foreach (var (entity, colors) in sides)
+			BorderSides[SelfEditGeometry.NodeElementId(entity.Ref)] = colors.Ref;
+
+		(Edit.Active, Edit.CaretOn, Edit.SelOn) = (edit.Active, edit.CaretOn, edit.SelOn);
+		(Edit.CaretPaintId, Edit.SelPaintId) = (edit.CaretPaintId, edit.SelPaintId);
+		(Edit.CaretX, Edit.CaretY, Edit.CaretW, Edit.CaretH, Edit.CaretColor) = (edit.CaretX, edit.CaretY, edit.CaretW, edit.CaretH, edit.CaretColor);
+		Copy(edit.SelRects.AsSpan(0, edit.SelRectCount), ref Edit.SelRects, ref Edit.SelRectCount);
+
+		Spans.Clear();
+		foreach (var (entity, own) in spans)
+			Spans.Add(entity.Ref, own.Ref.Spans);
+
+		Multiline.Clear();
+		foreach (var (entity, field, font, color) in fields)
+			Multiline[SelfEditGeometry.NodeElementId(entity.Ref)] = (field.Ref, font.Ref, color.IsValid() ? color.Ref.Value : TextConfig.Default.TextColor);
+	}
+
+	private static void Copy<T>(ReadOnlySpan<T> from, ref T[] to, ref int count)
+	{
+		if (to.Length < from.Length)
+			to = new T[Math.Max(from.Length, to.Length * 2)];
+		else if (from.Length < count)
+			to.AsSpan(from.Length..count).Clear(); // or it keeps texts and painters alive
+		from.CopyTo(to);
+		count = from.Length;
+	}
+
+	private static void Copy(Dictionary<uint, ScrollbarBar> from, Dictionary<uint, ScrollbarBar> to)
+	{
+		to.Clear();
+		foreach (var (id, bar) in from)
+			to[id] = bar;
+	}
+}

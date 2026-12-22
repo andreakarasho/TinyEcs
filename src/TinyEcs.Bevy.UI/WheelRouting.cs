@@ -3,9 +3,9 @@
 // MouseInput.WheelConsumed) doesn't also act on a notch spent over UI.
 //
 // Scroll containers that paint nothing get no ComputedNode, so they are found
-// through Clay's own layout box (TryGetElementBoundingBox) and scrolled by
-// mutating their ScrollPosition component (the supported sync path); Clay's
-// native ScrollDelta is zeroed when UI takes the wheel.
+// through the layout's own box (TryGetElementBoundingBox) and scrolled by
+// mutating their ScrollPosition component (the supported sync path); the layout's
+// ScrollDelta is zeroed when UI takes the wheel.
 //
 // A host that captures the wheel for something else (recording a binding)
 // consumes it before this runs; a host gesture that must see the notch first
@@ -34,15 +34,14 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 
 	public void Build(App app)
 	{
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
-		if (!app.HasResource<KeyboardInput>()) app.AddResource(new KeyboardInput());
+		app.AddPlugin(new InputPlugin());
 		var step = PixelsPerNotch;
-		// Stage.First, after the host's input feed (declaration order): world
+		// Stage.First, after the host's input feed (InputPlugin.FeedStage): world
 		// consumers in Update read WheelConsumed.
 		app.AddSystem((
 			ResMut<MouseInput> mouse,
 			Res<KeyboardInput> keys,
-			ResMut<UiClayContext> ctx,
+			ResMut<UiLayoutContext> ctx,
 			Query<Data<ScrollPosition>> scrollPosQ,
 			UiGesturePick pick,
 			Query<Data<GlobalZIndex>> zQ,
@@ -55,7 +54,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 	private static void Route(
 		ResMut<MouseInput> mouse,
 		Res<KeyboardInput> keys,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Query<Data<ScrollPosition>> scrollPosQ,
 		UiGesturePick pick,
 		Query<Data<GlobalZIndex>> zQ,
@@ -66,7 +65,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		var wheel = mouse.Value.Wheel;
 		if (Math.Abs(wheel) < 0.001f) return;
 
-		var pos = mouse.Value.Position;
+		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
 
 		// Topmost scrollable container under the cursor, by its window's z (only
 		// the root carries one). Highest z wins so the front window scrolls, not an
@@ -78,7 +77,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		float topArea = float.MaxValue;
 		foreach (var (ent, _) in scrollPosQ)
 		{
-			var data = ctx.Value.GetScrollContainerData(UiClayId.Of(ent.Ref).Id);
+			var data = ctx.Value.GetScrollContainerData(UiElementId.Of(ent.Ref).Id);
 			if (!data.Found) continue;
 			var can = new Vector2(data.Config.Horizontal ? data.MaxScrollX : 0f, data.Config.Vertical ? data.MaxScrollY : 0f);
 			if (can == Vector2.Zero) continue;
@@ -142,7 +141,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		// Shift, or a box that only scrolls sideways: along x. wheel > 0 (up) -> the offset decreases.
 		var sideways = max.X > 0f && (shift || max.Y <= 0f);
 		ref var offset = ref sideways ? ref sp.Ref.OffsetX : ref sp.Ref.OffsetY;
-		var want = Math.Clamp(offset - wheel * step, 0f, sideways ? max.X : max.Y);
+		var want = Math.Clamp(offset - wheel * step * pick.Scale.Boxes, 0f, sideways ? max.X : max.Y);
 		if (offset != want)
 		{
 			offset = want;

@@ -128,6 +128,8 @@ internal sealed class ParallelSystemExecutor : IDisposable
 
 	private void WorkerLoop()
 	{
+		SystemTicks.BeginRun(); // never ended: everything this thread runs is inside a run of the app
+
 		while (true)
 		{
 			_wake.Wait(); // acquire fence: sees _batch/_world/_cursor published before Release

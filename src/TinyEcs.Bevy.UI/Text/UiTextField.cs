@@ -80,14 +80,14 @@ public static class UiTextField
 				.Insert(new Node { Width = Val.Px(o.WrapWidth), Height = Val.Px(font.Size) })
 				.Insert(new MultilineText(o.WrapWidth, initial, o.MultilineStyle))
 				.Insert(font)
+				.Insert(new TextColor(o.Color))
 				.Insert<TextInput>()
 				.Insert<EditableText>()
 				.Insert<UiNoWindowDrag>()
 				// A host drawer usually has no pixel hit-test for wrapped text, so the
 				// pick would fall through to the window under the glyphs and a
 				// drag-to-select would move the window. Bounds-hit the glyph rect.
-				.Insert<UiContainsByBounds>()
-				.Insert(new TextFieldGeom { Frame = frame.Id, OffsetX = o.ContentOffset.X });
+				.Insert<UiContainsByBounds>();
 		}
 		else
 		{
@@ -118,7 +118,7 @@ public static class UiTextField
 			});
 
 		// Selection highlight behind the glyphs and a caret bar over them, both
-		// absolute. Absolute nodes are Clay floats that capture the pointer, so
+		// absolute. Absolute nodes are z roots that capture the pointer, so
 		// without their own Interaction + press handler a click on the highlighted
 		// word would never reach the field (no re-placing the caret on a selection).
 		float vCentre = 0f;
@@ -174,13 +174,14 @@ public static class UiTextField
 		// ClipToParent so the frame's clip (and any scroll body's) still applies —
 		// the editor's FollowCaret slides it left to keep the caret in view.
 		// Multiline: a FLOWING row so it (and its growing glyph) is clipped and
-		// scrolled by the frame's Overflow.Scroll.
+		// scrolled by the frame's Overflow.Scroll, or, in a frame that only clips,
+		// moved up by FollowCaret.
 		// FlowRow: the row sits on whole pixels — a fractional ink-centring inside an
 		// integral flow origin would land the glyph half a pixel off its overlays.
 		float rowLeft = o.FlowRow ? MathF.Floor(o.ContentOffset.X) : o.ContentOffset.X;
 		float rowTop = o.FlowRow ? MathF.Floor(o.ContentOffset.Y + vCentre) : o.ContentOffset.Y + vCentre;
 		var rowNode = multiline
-			? new Node { FlexDirection = FlexDirection.Row, AlignItems = AlignItems.Start, Width = Val.Auto, Height = Val.Auto }
+			? new Node { FlexDirection = FlexDirection.Row, AlignItems = AlignItems.Start, Width = Val.Auto, Height = Val.Auto, RelativeInsets = true }
 			: new Node
 			{
 				PositionType = PositionType.Absolute,
@@ -199,7 +200,9 @@ public static class UiTextField
 			.Insert(Interaction.None)
 			.Insert<UiContainsByBounds>()
 			.Insert<UiNoWindowDrag>();
-		if (!multiline)
+		if (multiline)
+			glyph.Insert(new TextFieldGeom { Frame = frame.Id, OffsetX = o.ContentOffset.X, Row = row.Id });
+		else
 		{
 			row.Insert<ClipToParent>();
 			// Text origin for mouse caret/selection: the editor reads the frame's

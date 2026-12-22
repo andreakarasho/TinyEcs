@@ -1,0 +1,43 @@
+using System.Numerics;
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Windowing;
+
+namespace TinyEcs.Bevy.Sdl;
+
+/// <summary>
+/// Opens the window with SDL and feeds input, <see cref="Time"/> and <see cref="WindowEvents"/> from it, in
+/// <see cref="InputPlugin.FeedStage"/>. A field left unset has the default of <see cref="Window"/>.
+/// Add it on the thread that calls <c>App.Update</c>; throws when SDL cannot open a window.
+/// </summary>
+public struct SdlWindowPlugin : IPlugin
+{
+	/// <summary>Title bar text.</summary>
+	public string Title;
+	/// <summary>Size in logical pixels.</summary>
+	public Vector2 Size;
+	/// <summary>Vertical sync.</summary>
+	public PresentMode PresentMode;
+	/// <summary>For tests: the window never shows.</summary>
+	internal bool Hidden;
+
+	/// <inheritdoc/>
+	public readonly void Build(App app)
+	{
+		var window = new Window { PresentMode = PresentMode };
+		if (Title is not null)
+			window.Title = Title;
+		if (Size != default)
+			window.LogicalSize = Size;
+		var sdl = new SdlWindow(app.GetWorld(), window, Hidden);
+
+		app.AddPlugin(new InputPlugin());
+		if (!app.HasResource<Time>())
+			app.AddPlugin(new TimePlugin());
+		if (!app.HasResource<WindowEvents>())
+			app.AddResource(new WindowEvents());
+		app.AddResource(sdl);
+		app.AddSystem((Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
+				EventWriter<CharInput> text, ResMut<WindowEvents> events) => sdl.Pump(windows, time, mouse, keyboard, text, events))
+			.InStage(InputPlugin.FeedStage).InSet(InputPlugin.FeedSet).SingleThreaded().Build();
+	}
+}

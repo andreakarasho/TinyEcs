@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<LangVersion>preview</LangVersion>
+		<PublishAot>true</PublishAot>
+		<InvariantGlobalization>true</InvariantGlobalization>
+		<TrimmerSingleWarn>false</TrimmerSingleWarn>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Render.Wgpu\TinyEcs.Bevy.Render.Wgpu.csproj" />
+		<ProjectReference Include="..\..\src\TinyEcs.Bevy.UI.Render\TinyEcs.Bevy.UI.Render.csproj" />
+		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Sdl\TinyEcs.Bevy.Sdl.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Include="..\TinyEcsGame\UiDemoPlugin.cs" Link="UiDemoPlugin.cs" />
+		<Content Include="..\TinyEcsGame\Content\**\*.*" LinkBase="Content" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
+</Project>

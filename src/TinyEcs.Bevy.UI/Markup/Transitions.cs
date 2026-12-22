@@ -132,7 +132,7 @@ internal sealed class Transitions
 	/// Writes each running transition's current colour into the render commands. The components already hold the
 	/// target, so this frame's layout stays closed: a colour must not cost a solve per frame, and any relayout comes
 	/// before this and gets painted over too.
-	public void Tick(float now, UiClayContext layout, UiRenderCommands commands)
+	public void Tick(float now, UiLayoutContext layout, UiRenderCommands commands)
 	{
 		if (_running.Count == 0)
 			return;
@@ -145,10 +145,10 @@ internal sealed class Transitions
 			var (color, done) = r.At(now);
 			color = e.Style.Hidden ? UiColor.Transparent : color with { A = color.A * e.Style.Opacity };
 			if (r.Prop == Prop.BackgroundColor)
-				_paints[(UiClayId.Of(e.Entity).Id, Part.Fill)] = color;
+				_paints[(UiElementId.Of(e.Entity).Id, Part.Fill)] = color;
 			else if (r.Prop != Prop.Color)
 				// shortcut: a border's command has one colour, so sides of different colours fade as the last one's; give the command its sides if a page does that.
-				_paints[(UiClayId.Of(e.Entity).Id, Part.Border)] = color;
+				_paints[(UiElementId.Of(e.Entity).Id, Part.Border)] = color;
 			else
 			{
 				if (e.Kind == ElementKind.TextInput)
@@ -164,7 +164,7 @@ internal sealed class Transitions
 		PaintCommands(layout.LastCommandsBuffer.AsSpan(0, layout.LastCommandsCount));
 	}
 
-	private static uint TextId(ulong entity) => Paint.ElementId.HashNumber(0, UiClayId.Of(entity).Id).Id;
+	private static uint TextId(ulong entity) => Paint.ElementId.HashNumber(0, UiElementId.Of(entity).Id).Id;
 
 	private void PaintCommands(Span<RenderCommand> commands)
 	{

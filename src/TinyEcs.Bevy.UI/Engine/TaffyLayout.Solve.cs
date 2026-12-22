@@ -90,7 +90,7 @@ public sealed partial class TaffyLayout
 	{
 		var natural = MeasureText(leaf.Text, leaf.Config, 0);
 		float? limit = known.Width ?? (leaf.Wraps && avail.Width.IsDefinite ? avail.Width.Value : null);
-		if (limit is float w && leaf.Config.WrapMode != TextWrapMode.None && natural.Width > w)
+		if (limit is float w && leaf.Config.WrapMode == TextWrapMode.Words && natural.Width > w)
 		{
 			var d = MeasureText(leaf.Text, leaf.Config, w);
 			return new Size<float>(MathF.Min(d.Width, w), d.Height);
@@ -143,7 +143,7 @@ public sealed partial class TaffyLayout
 		var e = Elems[i];
 		if (e.IsText)
 		{
-			if (e.Parent < 0 || e.TextConfig.WrapMode == TextWrapMode.None)
+			if (e.Parent < 0 || e.TextConfig.WrapMode != TextWrapMode.Words)
 				return false;
 			var p = Elems[e.Parent].Style;
 			return p.Display == Tf.Display.Flex && Row(p);
@@ -283,7 +283,7 @@ public sealed partial class TaffyLayout
 			var isFixed = NeedsFix(i);
 			var parentRow = e.Parent >= 0 && Row(Elems[e.Parent].Style);
 			var pct = MainPercent(i);
-			var wraps = e.IsText && e.TextConfig.WrapMode != TextWrapMode.None && !FitsContentWidth(e.Parent);
+			var wraps = e.IsText && e.TextConfig.WrapMode == TextWrapMode.Words && !FitsContentWidth(e.Parent);
 
 			_nodes.Remove(e.Id, out var r);
 			// An id that changed between element and text run: start over.

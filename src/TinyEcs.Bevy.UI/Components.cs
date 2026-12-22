@@ -143,8 +143,8 @@ public struct UiImage
 }
 
 /// Local layering order. Higher values render on top of siblings, inside the nearest ancestor with a z of either kind.
-/// Currently only respected on `PositionType.Absolute` elements (Clay z-sorts
-/// floating elements only). Non-absolute siblings stack in tree order.
+/// Currently only respected on `PositionType.Absolute` elements (the engine z-sorts
+/// absolute elements only). Non-absolute siblings stack in tree order.
 public struct ZIndex       { public int Value; public ZIndex(int v)       => Value = v; }
 
 /// Global layering override. When present, wins over `ZIndex` and is treated as
@@ -161,7 +161,7 @@ public struct TextFont     { public ushort FontId; public ushort Size; }
 public struct TextColor    { public UiColor Value; public TextColor(UiColor c) => Value = c; }
 
 /// <summary>How a Text node's content wraps at the container width. Mirrors
-/// Clay's TextWrapMode; absent = Words (Clay's default).</summary>
+/// Paint.TextWrapMode; absent = Words.</summary>
 public enum TextWrapKind : byte { Words = 0, Newlines = 1, None = 2 }
 /// <summary><see cref="Ellipsis"/>: a line wider than the clip it draws in ends in dots.</summary>
 public struct TextWrap     { public TextWrapKind Kind; public bool Ellipsis; public TextWrap(TextWrapKind k) => Kind = k; }
@@ -214,7 +214,7 @@ public struct UiName
 public struct Button { }
 
 /// An Absolute (floating) node is NOT clipped by an Overflow.Clip/Scroll ancestor
-/// by default â€” it draws over everything, like Clay's floats. With this marker it
+/// by default â€” it draws over everything. With this marker it
 /// is clipped like an in-flow child: by the nearest clipping ancestor (intersected
 /// with that one's clipping ancestors), for both painting and pointer hits.
 public struct ClipToParent { }
@@ -227,7 +227,7 @@ public struct RelativeCursorPosition
 
 /// Current scroll offset of an `Overflow.Scroll` container. Written by the layout
 /// pass after EndLayout so user code can read scroll position. Use
-/// `UiClayContext.SetScrollPosition` to scroll programmatically.
+/// `UiLayoutContext.SetScrollPosition` to scroll programmatically.
 public struct ScrollPosition
 {
 	public float OffsetX;
@@ -238,11 +238,11 @@ public struct ComputedNode
 {
 	public Vector2 Size;
 	public Vector2 Position;
-	public uint ClayId;
+	public uint ElementId;
 	// Index of this element's render command in the frame's command list =
 	// paint order. Higher means painted later (drawn on top). Hit-tests that
 	// need topmost-first selection among overlapping elements should tiebreak
-	// on this rather than ClayId (which is an entity-id hash, unrelated to
+	// on this rather than ElementId (which is an entity-id hash, unrelated to
 	// draw order and unstable across entity recycling).
 	public int PaintOrder;
 
@@ -252,10 +252,8 @@ public struct ComputedNode
 		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y;
 }
 
-/// Marker that makes the layout pass emit a Clay Custom render command for this
-/// entity. Renderers can resolve the originating entity via
-/// `UiClayContext.ClayToEntity` and pull whatever per-renderer data they need.
-/// `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
+/// Marker that makes the layout pass emit a Custom render command for this
+/// entity. `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
 public struct UiCustom
 {
 	public object? Data;

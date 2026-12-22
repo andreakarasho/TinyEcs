@@ -79,7 +79,7 @@ public class ScrollbarGeometryTests
     }
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class ScrollbarGestureTests
 {
     private const int WinX = 100, WinY = 100, WinW = 200, WinH = 200;
@@ -173,7 +173,7 @@ public class ScrollbarGestureTests
         }
 
         // Two frames lay the tree out (the second also lets ReserveBarWidth's
-        // padding reach Clay).
+        // padding reach the layout).
         fix.Step();
         fix.Step();
         fix.Step();
@@ -263,6 +263,22 @@ public class ScrollbarGestureTests
         fix.Step(I(x, grabY));
         Assert.Equal(UiGestureMode.None, fix.App.GetResource<UiGestureGate>().Mode);
         Assert.False(fix.App.GetResource<ScrollbarOverlays>().PressOwned);
+    }
+
+    // The host feeds the mouse in its own space, half as large as the layout's.
+    [Fact]
+    public void The_thumb_follows_a_mouse_fed_in_another_space()
+    {
+        var fix = Build();
+        fix.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+        var bar = fix.Bar();
+        var x = (bar.TrackX + bar.TrackWidth / 2f) / 2f;
+        var grabY = (bar.ThumbTop + bar.ThumbHeight / 2f) / 2f;
+
+        fix.Step(L(x, grabY));
+        fix.Step(L(x, grabY + 10));
+
+        Assert.Equal(20 * bar.MaxScroll / (bar.TrackHeight - bar.ThumbHeight), fix.Offset(), 0.01f);
     }
 
     // The thumb hover flag drives the renderer's hover tint. The
@@ -415,7 +431,7 @@ public class ScrollbarGestureTests
 }
 
 // A box that scrolls both ways: 100x50 at (0, 0), 300x200 of content, with flat 8 px bars.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiSidewaysScrollTests
 {
     private readonly App _app = new(ThreadingMode.Single);
@@ -489,7 +505,7 @@ public class UiSidewaysScrollTests
     }
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiWheelRoutingTests
 {
     private static (App app, MouseInput mouse, ulong view, ulong world) Build()
@@ -548,6 +564,19 @@ public class UiWheelRoutingTests
         Frame(app, mouse, 150, 150, -1);
 
         Assert.True(consumed);
+        Assert.Equal(90f, app.GetWorld().Get<ScrollPosition>(view).OffsetY, 0.1f);
+    }
+
+    // The host feeds the mouse in its own space, half as large as the layout's.
+    [Fact]
+    public void The_wheel_follows_a_mouse_fed_in_another_space()
+    {
+        var (app, mouse, view, _) = Build();
+        app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+        Frame(app, mouse, 75, 75, 0);
+        Frame(app, mouse, 75, 75, -1);
+
+        Assert.True(mouse.WheelConsumed);
         Assert.Equal(90f, app.GetWorld().Get<ScrollPosition>(view).OffsetY, 0.1f);
     }
 
