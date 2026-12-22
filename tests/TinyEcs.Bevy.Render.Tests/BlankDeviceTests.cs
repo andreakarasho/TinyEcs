@@ -246,6 +246,28 @@ public sealed class BlankDeviceTests
 		Assert.Equal([expected], [.. ErrorsOf(bench.Device), .. bench.Device.Mistakes]);
 	}
 
+	[Fact]
+	public void AppWithoutAWindowLeavesThatOfAnotherAlone()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		var window = h.App.GetWorld().Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
+		var other = new RenderHarness(device: device);
+		for (var i = 0; i < 3; i++)
+		{
+			h.Frame();
+			other.Frame();
+		}
+		other.Dispose();
+		Assert.Equal(3, device.Calls.Count(call => call == "Present"));
+		Assert.DoesNotContain("FreeWindow", device.Calls);
+
+		h.Get<Window>(window).Handle = default;
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Single(device.Calls, "FreeWindow");
+	}
+
 	// Draws with a pipeline whose layout for the camera's view is its own, as docs/render.md says.
 	private sealed class OwnViewDrawer : IDrawer
 	{
