@@ -118,7 +118,7 @@ public static class UiTextField
 			});
 
 		// Selection highlight behind the glyphs and a caret bar over them, both
-		// absolute. Absolute nodes are Clay floats that capture the pointer, so
+		// absolute. Absolute nodes are z roots that capture the pointer, so
 		// without their own Interaction + press handler a click on the highlighted
 		// word would never reach the field (no re-placing the caret on a selection).
 		float vCentre = 0f;

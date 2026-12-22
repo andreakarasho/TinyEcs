@@ -6,8 +6,8 @@ namespace TinyEcs.Bevy.UI;
 public sealed class UiScale { public float Value = 1f; }
 
 /// <summary>The ITextMeasurer the layout pass was initialized with — exposed
-/// so widgets (e.g. the text editor's caret math) measure with the same metrics Clay
-/// laid the glyphs out with.</summary>
+/// so widgets (e.g. the text editor's caret math) measure with the same metrics the layout
+/// measured the glyphs with.</summary>
 public sealed class UiTextMeasure { public ITextMeasurer Measurer = null!; }
 
 public sealed class UiSurface
@@ -45,22 +45,22 @@ public sealed class UiLayoutContext
 {
 	internal TaffyLayout Engine = null!;
 	// Reusable buffer for the most recent frame's render commands. LayoutSystem
-	// copies Clay's span into this and bumps Count; consumers read via the
+	// copies the engine's span into this and bumps Count; consumers read via the
 	// LastCommands span getter. No per-frame allocation.
 	internal RenderCommand[] LastCommandsBuffer = Array.Empty<RenderCommand>();
 	internal int LastCommandsCount;
 	public ReadOnlySpan<RenderCommand> LastCommands => LastCommandsBuffer.AsSpan(0, LastCommandsCount);
 	internal readonly Dictionary<uint, ulong> ElementToEntity = new();
-	// Clay id of an element's text run -> the element's entity. Clay gives the
+	// Element id of an element's text run -> the element's entity. The engine gives the
 	// text its own child id, so without this a text-only node's Text command maps
 	// to nothing and the node never gets a ComputedNode (invisible to hit tests).
 	// Kept apart from ElementToEntity so pointer routing is unchanged.
 	internal readonly Dictionary<uint, ulong> TextElementToEntity = new();
-	// Clay ElementId -> entity for elements declared with Overflow.Scroll.
+	// Element id -> entity for elements declared with Overflow.Scroll.
 	// Renderers consult this each frame to draw scrollbar overlays.
 	public readonly Dictionary<uint, ulong> ScrollElementToEntity = new();
 	// entity -> last ScrollPosition value we wrote to its component last frame.
-	// Used to detect user mutations and push them back to Clay.
+	// Used to detect user mutations and push them back to the engine.
 	internal readonly Dictionary<ulong, Vector2> LastSyncedScroll = new();
 	// Topmost interactive entity under the pointer this frame (0 = none). Public
 	// so host event routers can derive DOM-style enter/leave at subtree
@@ -162,7 +162,7 @@ public sealed class UiLayoutContext
 	{
 		var elementId = UiElementId.Of(entityId);
 		Engine.SetScrollPosition(elementId, offset);
-		// Retained Clay state, not a component: the relayout gate cannot see it,
+		// Retained engine state, not a component: the relayout gate cannot see it,
 		// and without a relayout the offset never reaches the tree (nor the
 		// ScrollPosition writeback).
 		DirtyEntities.Add(entityId);

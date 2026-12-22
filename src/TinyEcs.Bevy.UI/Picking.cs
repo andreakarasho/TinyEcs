@@ -395,7 +395,7 @@ public sealed class UiPickCache
 	public UiHit Hit;
 	public ulong Window;
 	// Mirrored from UiLayoutContext.PixelHitTest on every refresh so a pick param
-	// needs no access to the Clay context.
+	// needs no access to the layout context.
 	public UiPixelHitTest? PixelHitTest;
 
 	// The cache is a class: the pick param's Res<UiPickCache> hands out the

@@ -12,7 +12,6 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// See UiBevyTests: Clay's process-global context forbids parallel UI tests.
 [Collection("Ui")]
 public class UiInteractionExtrasTests
 {

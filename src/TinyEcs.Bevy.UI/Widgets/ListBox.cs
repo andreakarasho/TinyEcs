@@ -199,7 +199,7 @@ public sealed class ListBoxPlugin : IPlugin
 	}
 
 	/// <summary>Scroll the nearest <see cref="Overflow.Scroll"/> ancestor just enough to
-	/// show <paramref name="entity"/>'s laid-out box (last layout; Clay keeps the
+	/// show <paramref name="entity"/>'s laid-out box (last layout; the engine keeps the
 	/// boxes of elements it culled from the render list).</summary>
 	public static void ScrollIntoView(
 		UiLayoutContext layout,

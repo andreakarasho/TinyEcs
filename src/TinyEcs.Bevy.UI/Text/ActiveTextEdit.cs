@@ -39,7 +39,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     // The multiline value lives in a MultilineText — UiTextField's multiline
     // variant, where the host owns the wrap width and draws the wrapped glyphs.
     // Multiline WITHOUT this is a SELF-EDITABLE code field: the value stays a
-    // plain Text component, Clay draws it, and lines break at hard '\n' only.
+    // plain Text component, drawn like any other, and lines break at hard '\n' only.
     public bool CustomMultiline;
     public int WrapWidth = 200;     // wrap column for CustomMultiline fields
     // The wrap column of a self-editable field, whose box need not be whole pixels wide.

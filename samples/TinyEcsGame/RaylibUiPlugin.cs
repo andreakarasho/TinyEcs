@@ -48,7 +48,7 @@ sealed class RaylibUiPlugin : IPlugin
 			pointer.Value.Down = Raylib.IsMouseButtonDown(Raylib_cs.MouseButton.Left);
 			time.Value.Frame = Raylib.GetFrameTime();
 			time.Value.Total += time.Value.Frame * 1000f;
-			// Clay multiplies the delta by 30 internally inside UpdateScrollContainers.
+			// The engine multiplies the delta by 30 (UpdateScrollContainers).
 			// One raylib wheel tick (~1.0) thus becomes ~30 pixels of scroll — about one row.
 			var wheel = Raylib.GetMouseWheelMoveV();
 			ctx.Value.ScrollDelta = wheel;

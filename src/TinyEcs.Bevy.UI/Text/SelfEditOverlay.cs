@@ -8,9 +8,9 @@
 //
 // Why an overlay resource instead of two child entities: the field belongs to
 // its owner's reconciler, which despawns and respawns its subtree on rebuild, so
-// injected children get clobbered — and an Absolute child is an independent Clay
-// float root that captures the pointer over its whole box and escapes the
-// owner's clip. So the geometry is derived from Clay's own laid-out boxes into
+// injected children get clobbered — and an Absolute child is a z root of its
+// own that captures the pointer over its whole box and escapes the
+// owner's clip. So the geometry is derived from the layout's own boxes into
 // SelfEditOverlay and the HOST RENDERER paints it inline in the command stream,
 // at the field's own commands: the selection on the field's background rect
 // (SelPaintId, so it sits UNDER the glyphs) and the caret right after its text
@@ -18,7 +18,7 @@
 // scissor and any window declared later still cover it.
 //
 // MULTI-LINE (EditableText.Multiline): the value is still a plain Text
-// component, so Clay lays out and draws it; lines break at hard '\n' only, which
+// component, laid out and drawn like any Text; lines break at hard '\n' only, which
 // is why such a field must also carry TextWrap.None. The selection becomes one
 // rect per spanned row.
 
@@ -35,7 +35,7 @@ public struct SelfEditSelRect
 }
 
 // Per-frame caret/selection geometry for the focused self-editable field, in
-// Clay/UI-layout space (same space as UiPointer.Position and the render
+// UI-layout space (same space as UiPointer.Position and the render
 // commands). Rebuilt every frame in Stage.PreUpdate from the LAST laid-out
 // frame's boxes — one frame of lag on the field's position, invisible, and it
 // keeps the builder free of any ordering dependency on the layout stage.
@@ -56,8 +56,8 @@ public sealed class SelfEditOverlay
     // Width of the field's TEXT command.
     public float TextW;
     // The field's content box (its box minus padding): the caret and the
-    // selection are clamped to it — the field cannot scroll its own text (Clay
-    // owns the glyph draw), so past the edge they would paint over the
+    // selection are clamped to it — the field cannot scroll its own text (the
+    // renderer owns the glyph draw), so past the edge they would paint over the
     // neighbouring widgets. Top/Bottom only bound the multiline path; a
     // single-line caret is centred in its box by construction.
     public float ContentLeft, ContentRight, ContentTop, ContentBottom;
@@ -116,9 +116,7 @@ public static class SelfEditGeometry
     // Same highlight as UiTextField's selection overlay.
     public static readonly UiColor SelectionColor = new(70, 110, 180, 120);
 
-    // Clay ids a node's own text: LayoutSystem calls AddText before it emits any
-    // child element, and Clay hashes a text element as
-    // HashNumber(indexAmongChildren, parentId) — so index 0.
+    // The id of a node's own text, as TaffyLayout.AddText hashes it: HashNumber(0, nodeId).
     public static uint TextElementId(uint nodeElementId) => ElementId.HashNumber(0u, nodeElementId).Id;
 
     // What lies between a node's box and its content, in layout units: border and padding, cut to whole ones as the

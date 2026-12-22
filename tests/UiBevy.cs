@@ -14,8 +14,6 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// Clay keeps a process-global context; every UI test class must share one
-// xUnit collection so they never run in parallel against it.
 [Collection("Ui")]
 public class UiBevyTests
 {
@@ -477,7 +475,7 @@ public class UiBevyTests
 
 		// Mutate ScrollPosition directly via a system on the next frame. The
 		// in-place write bumps no change tick, so it must be marked for the
-		// relayout gate to notice and push the offset into Clay.
+		// relayout gate to notice and push the offset into the engine.
 		app.AddSystem((Query<Data<ScrollPosition>> q) =>
 		{
 			foreach (var (_e, sp) in q)
@@ -1396,7 +1394,7 @@ public class UiBevyTests
 	// Server-gump / character rows (custom-drawn sprites) are UiCustom nodes (gump sprites).
 	// A flex attempt to center a label inside such a row blanked the label. These
 	// tests isolate whether carrying a UiCustom config on the parent breaks its
-	// children's layout/centering (it should NOT — Clay lays out custom-element
+	// children's layout/centering (it should NOT — the engine lays out custom-element
 	// children like any container).
 
 	// Baseline: plain (no UiCustom) fixed parent centers a fixed child.
@@ -1467,7 +1465,7 @@ public class UiBevyTests
 		Assert.Equal((30 - 20) / 2f, ch.Position.Y, precision: 1);
 	}
 
-	// The exact failing case: an ABSOLUTE (Clay-floating) UiCustom parent — like a
+	// The exact failing case: an ABSOLUTE UiCustom parent — like a
 	// character row — centering an auto-sized TEXT child. Asserts the text child
 	// gets a non-zero box centered within the parent's own computed bounds.
 	[Fact]
@@ -1712,9 +1710,9 @@ public class UiBevyTests
 		Assert.Contains(cmds, c => c.CommandType == RenderCommandType.Text);
 	}
 
-	// Regression (2026-09-14): Clay.NET's grow pass only wrote a size when the parent
-	// had space LEFT OVER. With fixed siblings already overflowing the parent the grow
-	// child was skipped and kept its content-derived size from CloseElement — for a
+	// Regression (2026-09-14): the grow pass of the old layout engine only wrote a size when
+	// the parent had space LEFT OVER. With fixed siblings already overflowing the parent the
+	// grow child was skipped and kept its content-derived size — for a
 	// scroll container that is its whole scrolled content, so a Grow ScrollBody
 	// stopped clipping the moment the toolbar rows above it did not fit (the
 	// assistant's macro editor at min window height painted 60 lines of code past

@@ -11,7 +11,7 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// The relayout gate: LayoutSystem re-solves the Clay tree only when a layout
+// The relayout gate: LayoutSystem re-solves the tree only when a layout
 // INPUT changed since its previous run. Change TICKS are the signal, so an
 // in-place `.Ref` write is invisible unless the producer marks it — that
 // contract is what these tests pin down, together with the structural

@@ -682,7 +682,7 @@ internal static class LayoutSystem
 	private static readonly Node s_viewport = Node.Default;
 
 	/// The element's box as a Taffy style, scaled to layout pixels. The defaults are the ones the UI
-	/// was built on (Clay's): a Px size is exact unless the node flexes, a Grow along its parent's row or
+	/// was built on: a Px size is exact unless the node flexes, a Grow along its parent's row or
 	/// column takes an equal share of what is left (flex-grow from its min), across it fills the parent
 	/// (stretch), nothing shrinks unless FlexShrink says so, padding and gap are whole pixels, and the
 	/// border paints over the box instead of taking room in it unless BorderInLayout. A percent along a

@@ -173,7 +173,7 @@ public class ScrollbarGestureTests
         }
 
         // Two frames lay the tree out (the second also lets ReserveBarWidth's
-        // padding reach Clay).
+        // padding reach the layout).
         fix.Step();
         fix.Step();
         fix.Step();

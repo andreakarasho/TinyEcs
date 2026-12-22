@@ -17,7 +17,6 @@ namespace TinyEcs.Tests;
 
 // The text editor (UiTextEditPlugin) on a SELF-EDITABLE node: one entity with
 // Text + TextInput + EditableText, focused by a press on it.
-// See UiBevyTests: Clay's process-global context forbids parallel UI tests.
 [Collection("Ui")]
 public class UiTextFieldTests
 {

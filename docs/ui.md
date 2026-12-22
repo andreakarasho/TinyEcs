@@ -41,7 +41,7 @@ A system joins a step with `.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayout
 `UiPlugin.ChainWithSyncPoints(app, ...)` chains further steps the same way.
 
 Resources registered: `UiScale`, `UiSurface`, `UiPointer`, `UiRenderCommands`,
-`UiClayContext`, `UiTextureRegistry`, `UiFontRegistry`, `UiPickCache`,
+`UiLayoutContext`, `UiTextureRegistry`, `UiFontRegistry`, `UiPickCache`,
 `UiGestureGate`.
 
 ## The relayout gate
@@ -74,7 +74,7 @@ and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its
 entity. Anything else
 invisible to both — a font or text-measurer registered after the text nodes
 exist, retained layout-engine state poked directly — calls
-`UiClayContext.MarkLayoutDirty()`.
+`UiLayoutContext.MarkLayoutDirty()`.
 
 **Timing.** The gate's window is `(this system's previous run, this run]`, and
 the change tick advances per system run (see docs/bevy.md, "The
@@ -92,7 +92,7 @@ frame, with the component's own probe bit clear.
 
 **Per-root cache.** A relayout re-walks (ECS lookups + declaration build) only
 the roots that hold a dirty entity: one with a changed layout input, one an
-observer marked (removal, reparent, despawn — `UiClayContext.DirtyEntities`),
+observer marked (removal, reparent, despawn — `UiLayoutContext.DirtyEntities`),
 or one whose size the writeback changed. A dirty entity also dirties the root it
 was last emitted under, so a node that moved or died leaves that root's stream.
 Every other root replays the declarations it recorded last time straight into
@@ -102,7 +102,7 @@ the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every r
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
 `RenderSystem.Publish` and the `ComputedNode` writeback are themselves gated on
-`UiClayContext.LayoutGeneration`, which only advances on a real relayout.
+`UiLayoutContext.LayoutGeneration`, which only advances on a real relayout.
 `SystemProfiler.LayoutSkipped` / `LayoutDirtyMask` (enable with
 `TINYECS_PROFILE=1`) diagnose a gate stuck open.
 
@@ -303,7 +303,7 @@ Fired as entity-targeted triggers via `commands.EmitTrigger` during
 
 `UiMove` skips the frame an entity first becomes hovered (that's a `UiOver`)
 and only fires when the cursor actually moved. `UiScroll` reads the host-fed
-`UiClayContext.ScrollDelta` (same input that drives scroll containers) and
+`UiLayoutContext.ScrollDelta` (same input that drives scroll containers) and
 dispatches it to the hovered entity; `Delta` follows Bevy's convention
 (positive Y = scrolled up).
 
@@ -362,9 +362,9 @@ widget.
 `UiPickCache` (`Topmost`, `TopmostMovable`, `TopmostWith(query)`, `Hits`,
 `IsTopmostWindow`); answers for the cached pointer position are free.
 
-Pixel-perfect picking — set the hook on `UiClayContext`:
+Pixel-perfect picking — set the hook on `UiLayoutContext`:
 ```csharp
-app.GetResource<UiClayContext>().PixelHitTest =
+app.GetResource<UiLayoutContext>().PixelHitTest =
     (ulong entity, object? customData, Vector2 pos, in ComputedNode box) =>
         box.Contains(pos) && MySpriteIsOpaqueAt(customData, pos, box);
 ```
@@ -377,19 +377,17 @@ widen the box). `false` lets the pick fall through to what is behind.
 Set `Node.Overflow = Overflow.Scroll` to make a container scrollable. The
 layout pass writes `ScrollPosition { OffsetX, OffsetY }` on the entity each
 frame. Mutate it to scroll programmatically, or call
-`UiClayContext.SetScrollPosition(entityId, offset)`.
+`UiLayoutContext.SetScrollPosition(entityId, offset)`.
 
-Feed input scroll per frame via `UiClayContext`:
+Feed input scroll per frame via `UiLayoutContext`:
 ```csharp
-var ctx = app.GetResource<UiClayContext>();
+var ctx = app.GetResource<UiLayoutContext>();
 ctx.ScrollDelta = new Vector2(0, wheelDelta);
-ctx.DeltaTime = frameTime;
-ctx.EnableDragScrolling = true;
 ```
 
 `ScrollContainerData` for a given entity:
 ```csharp
-var data = ctx.GetScrollContainerData(elementClayId);
+var data = ctx.GetScrollContainerData(elementId);
 ```
 
 ## Pointer + surface resources
@@ -400,7 +398,7 @@ p.Position = mousePos;
 p.Down     = leftButtonHeld;
 // `WasDown` is maintained internally — don't touch.
 // Only when the layout has other units than MouseInput, here a zoomed one: layout units per unit of the mouse.
-app.GetResource<UiClayContext>().MouseToLayout = new Vector2(1 / zoom);
+app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(1 / zoom);
 
 var s = app.GetResource<UiSurface>();
 s.LogicalSize  = new Vector2(1280, 720);   // what your code positions in
@@ -411,7 +409,7 @@ s.PhysicalSize = new Vector2(2560, 1440);  // backing framebuffer (for HiDPI)
 
 Global multiplier applied to every pixel-typed `Val` before layout, plus to
 padding, border widths, gaps, corner radii, shadow offsets, text font size,
-and the logical surface size handed to Clay. `Val.Percent` and `Val.Auto`
+and the logical surface size handed to the layout engine. `Val.Percent` and `Val.Auto`
 are unaffected. Defaults to `1`.
 
 ```csharp
@@ -427,7 +425,7 @@ and let the OS layer hand you scaled pointer coords already.
 The gestures on the raw mouse (scrollbars, wheel routing, window drag, resize and
 close, text selection) read `MouseInput.Position`, which must be in that space
 too. A host whose game needs the mouse in another one (window pixels, for a
-camera) leaves it there and sets `UiClayContext.MouseToLayout`, the factor from
+camera) leaves it there and sets `UiLayoutContext.MouseToLayout`, the factor from
 one to the other, when it feeds the pointer; it is `(1, 1)` by default:
 
 ```csharp
@@ -449,7 +447,7 @@ for example to open a menu at the mouse.
 Nodes can be despawned at any time — including while they are hovered or
 pressed — without crashing the UI pipeline:
 
-- `ClayToEntity` and `ScrollClayToEntity` are rebuilt every `LayoutSet`,
+- `ElementToEntity` and `ScrollElementToEntity` are rebuilt every `LayoutSet`,
   so stale entries can't linger.
 - `LastSyncedScroll` is purged of dead entity ids at the end of the same
   stage, so id recycling can't resurrect a stale offset.
@@ -523,7 +521,7 @@ public struct ComputedNode
     public Vector2 Position;
     public Vector4 Padding;
     public Vector4 Border;
-    public uint    ClayId;
+    public uint    ElementId;
 }
 ```
 
@@ -629,10 +627,10 @@ button.Insert(new MenuButton()).Observe((On<MenuOpen> t, Commands c) =>
 A vertical bar for any `Overflow.Scroll` + `ScrollPosition` container: tag it
 `UiScrollbar { Width, Style }`. The bar is an OVERLAY, not entities — geometry
 derived post-layout from the layout engine's scroll data into `ScrollbarOverlays`
-(`ByClayId` for the renderer, `Bars` for the gesture). The container reserves
+(`ByElementId` for the renderer, `Bars` for the gesture). The container reserves
 the lane as right padding so flow children never run under it.
 
-- Gesture (PreUpdate, raw `MouseInput` times `UiClayContext.MouseToLayout`):
+- Gesture (PreUpdate, raw `MouseInput` times `UiLayoutContext.MouseToLayout`):
   thumb drag, track click pages one viewport, skinned arrows step
   `ScrollbarGeometry.ArrowStep`. A press claims the
   `UiGestureGate` (so the window under it doesn't drag) and holds
@@ -642,7 +640,7 @@ the lane as right padding so flow children never run under it.
   OUTSIDE the container (no padding reserved); `ThumbArt != 0` is a thumb-only
   flag.
 - Painting is the host's: on each `ScissorEnd` command, look up
-  `ScrollbarOverlays.ByClayId[cmd.Id]` and draw track/thumb (and arrows for
+  `ScrollbarOverlays.ByElementId[cmd.Id]` and draw track/thumb (and arrows for
   `UiScrollbarStyle.Skinned`). The skinned style's arrow / thumb heights come
   from `UiScrollbarSkin` hooks the host sets; unset = flat geometry.
 
@@ -775,7 +773,7 @@ after a refused write, `OsRefusedWrite`) copies stay in-app.
 
 `UiWindowPlugin` owns the window gestures. Every one resolves its press through
 `UiPick` over the raw `MouseInput` (UI-layout space, or brought there by
-`UiClayContext.MouseToLayout`; register the host's backend-fed instance before
+`UiLayoutContext.MouseToLayout`; register the host's backend-fed instance before
 adding the plugin), so a press on ANY painted child of a window — pixel-perfect
 with `PixelHitTest` — counts; windows need no `Interaction`.
 
@@ -817,6 +815,19 @@ Companions:
 - `UiNodeOps` — compare-before-write `Node` helpers (`SetDisplay`, `SetXY`,
   `SetSize`, `HideChildren`, `ShowChildren`, `Hidden`) that mark
   `SetChanged<Node>` only on a real change.
+
+## Upgrading: renamed names
+
+The layout names no longer say which library solves the layout. There are no `[Obsolete]` aliases.
+
+| Old name | New name |
+|---|---|
+| `UiClayContext` | `UiLayoutContext` |
+| `UiClayContext.ScrollClayToEntity` | `UiLayoutContext.ScrollElementToEntity` |
+| `GetScrollContainerData(clayId:)` | `GetScrollContainerData(elementId:)` |
+| `ComputedNode.ClayId` | `ComputedNode.ElementId` |
+| `ScrollbarOverlays.ByClayId`, `HorizontalByClayId` | `ByElementId`, `HorizontalByElementId` |
+| `SelfEditGeometry.TextClayId`, `NodeClayId` | `TextElementId`, `NodeElementId` |
 
 ## Sample
 

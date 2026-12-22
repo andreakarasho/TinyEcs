@@ -116,8 +116,8 @@ public class UiLayoutCacheTests
 	{
 		var (app, t) = Build();
 
-		// A stale replay of B would declare BChild a second time under A: Clay
-		// rejects a duplicate element id.
+		// A stale replay of B would declare BChild a second time under A: two
+		// elements with one id.
 		Run(app, (c, _) => c.AddChild(t.A, t.BChild));
 		app.Update();
 

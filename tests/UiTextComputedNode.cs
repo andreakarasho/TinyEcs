@@ -9,7 +9,7 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// A node that only paints text emits a Text command under Clay's own child id.
+// A node that only paints text emits a Text command under the engine's own child id.
 // It must still get a ComputedNode (the element's box, ranked by the text's
 // paint order), or hit tests can't see a plain label.
 [Collection("Ui")]

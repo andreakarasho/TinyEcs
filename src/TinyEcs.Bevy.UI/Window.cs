@@ -109,7 +109,7 @@ public sealed class UiZCounter
 	/// <summary>
 	/// GlobalZIndex values at or above this are PINNED overlays (tooltips,
 	/// death screen, drag previews, modal boxes) — outside the interactive
-	/// window stack. They never ratchet the counter: Clay's Floating.ZIndex is a
+	/// window stack. They never ratchet the counter: the engine's Floating.ZIndex is a
 	/// short, so a ratchet to e.g. short.MaxValue+1 would push every later bump
 	/// past the clamp, tie all windows at 32767 and freeze them in spawn order.
 	/// </summary>
@@ -223,7 +223,7 @@ public sealed class UiZOrderPlugin : IPlugin
 		// A window ROOT spawning with a declared floor that some OTHER window
 		// already sits at or above (the mod's main frame at 60 got focus-bumped
 		// to 61+, then its detail frame spawned declaring 61) would tie with or
-		// sit under the window it was meant to cover — a tie makes Clay's stable
+		// sit under the window it was meant to cover — a tie makes the engine's stable
 		// sort pick tree order and the pixel pick resolve the wrong window. Give
 		// such a root the counter's top instead: never below its floor, and a
 		// freshly opened window landing on top is what gumps do anyway. A value

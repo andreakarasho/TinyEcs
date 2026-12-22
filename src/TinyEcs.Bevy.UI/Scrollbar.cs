@@ -3,9 +3,9 @@
 // Why an overlay instead of track/thumb entities: a scroll container is often
 // owned by someone else's tree (a reconciler, a window's rebuild cohort), so
 // injecting two child entities into it invites clobbering and despawn races,
-// and an Absolute thumb is an independent Clay float root (it captures the
+// and an Absolute thumb is a z root of its own (it captures the
 // pointer for its whole box and escapes the owner's clip). The bar has no
-// layout of its own — it is pure geometry derived from Clay's own scroll data,
+// layout of its own — it is pure geometry derived from the layout's own scroll data,
 // stamped into ScrollbarOverlays post-layout, painted by the host renderer when
 // the container's ScissorEnd command comes up (so it sorts with its window
 // instead of over every later one), and driven by a raw-mouse gesture that
@@ -112,7 +112,7 @@ public struct ScrollbarBar
 	}
 }
 
-/// <summary>Post-layout snapshot of every visible bar. Keyed by Clay element id for
+/// <summary>Post-layout snapshot of every visible bar. Keyed by element id for
 /// the renderer (which only has the render command's Id), plus a flat list for the
 /// gesture scan.</summary>
 public sealed class ScrollbarOverlays
@@ -202,7 +202,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 		var dragFn = DragBar;
 		app.AddSystem(dragFn).InStage(Stage.PreUpdate).Build();
 
-		// After Clay solved the layout, before the render stage reads it.
+		// After the layout is solved, before the render stage reads it.
 		var buildFn = BuildOverlays;
 		app.AddSystem(buildFn).InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).Build();
 	}

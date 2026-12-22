@@ -3,9 +3,9 @@
 // MouseInput.WheelConsumed) doesn't also act on a notch spent over UI.
 //
 // Scroll containers that paint nothing get no ComputedNode, so they are found
-// through Clay's own layout box (TryGetElementBoundingBox) and scrolled by
-// mutating their ScrollPosition component (the supported sync path); Clay's
-// native ScrollDelta is zeroed when UI takes the wheel.
+// through the layout's own box (TryGetElementBoundingBox) and scrolled by
+// mutating their ScrollPosition component (the supported sync path); the layout's
+// ScrollDelta is zeroed when UI takes the wheel.
 //
 // A host that captures the wheel for something else (recording a binding)
 // consumes it before this runs; a host gesture that must see the notch first

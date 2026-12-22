@@ -95,7 +95,7 @@ sealed class UiDemoPlugin : IPlugin
 					Gap = Val.Px(4),
 				});
 
-			// Scroll list — Overflow.Scroll makes it a Clay scroll container.
+			// Scroll list — Overflow.Scroll makes it a scroll container.
 			var list = commands.Spawn()
 				.Insert(new Node
 				{

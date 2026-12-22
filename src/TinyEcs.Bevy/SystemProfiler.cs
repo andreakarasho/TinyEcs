@@ -47,13 +47,13 @@ public sealed class SystemProfiler
 	public int LayoutDirtyMask;
 
 	// Split of the layout system's last-frame cost: the entity tree walk
-	// (EmitNode: TryGet + BuildDecl) vs Clay's EndLayout solve. Stopwatch ticks.
+	// (EmitNode: TryGet + BuildDecl) vs the engine's EndLayout solve. Stopwatch ticks.
 	public long LayoutWalkTicks;
 	public long LayoutSolveTicks;
 
 	// Finer split inside the walk (summed over all nodes this frame): building
-	// the declaration (ResolveZ + BuildDecl = my component lookups) vs Clay's
-	// ConfigureOpenElement interop. Isolates whether per-node cost is lookups.
+	// the declaration (ResolveZ + BuildDecl = my component lookups) vs the engine's
+	// OpenElement. Isolates whether per-node cost is lookups.
 	public long LayoutBuildTicks;
 	public long LayoutConfigTicks;
 
