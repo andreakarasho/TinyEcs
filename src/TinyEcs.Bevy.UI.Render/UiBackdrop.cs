@@ -65,17 +65,17 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly PipelineKey _alongX, _alongY;
+	private readonly WGPUSampler _sampler;
 	private WGPUBindGroupLayout _layout;
-	private WGPUSampler _sampler;
 	private WGPUTexture _copy, _blurred;
 	private WGPUTextureView _copyView, _blurredView;
 	private WGPUBindGroup _fromCopy, _fromBlurred;
 	private int _width, _height, _wait;
 
 	/// <param name="quads">Layout of the group with the quads.</param>
-	public UiBackdrop(RenderDevice device, PipelineCache pipelines, Assets<Shader> shaders, WGPUBindGroupLayout quads)
+	public UiBackdrop(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, WGPUBindGroupLayout quads)
 	{
-		(_device, _pipelines) = (device, pipelines);
+		(_device, _pipelines, _sampler) = (device, pipelines, images.Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge));
 		WGPUTextureBindingLayout texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D };
 		_layout = device.CreateLayout("ui backdrop",
 		[
@@ -83,17 +83,6 @@ internal sealed unsafe class UiBackdrop : IDisposable
 			new() { binding = 1, visibility = WGPUShaderStage.Fragment, texture = texture },
 			new() { binding = 2, visibility = WGPUShaderStage.Fragment, sampler = new() { type = WGPUSamplerBindingType.Filtering } },
 		]);
-		WGPUSamplerDescriptor sampler = new()
-		{
-			addressModeU = WGPUAddressMode.ClampToEdge,
-			addressModeV = WGPUAddressMode.ClampToEdge,
-			addressModeW = WGPUAddressMode.ClampToEdge,
-			magFilter = WGPUFilterMode.Linear,
-			minFilter = WGPUFilterMode.Linear,
-			mipmapFilter = WGPUMipmapFilterMode.Nearest,
-			maxAnisotropy = 1,
-		};
-		_sampler = wgpuDeviceCreateSampler(device.Device, &sampler);
 
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_backdrop", Source = ShaderSource });
 		// Replace: what is transparent has to stay so.
@@ -199,10 +188,8 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	public void Dispose()
 	{
 		Release();
-		if (_sampler.IsNotNull)
-			wgpuSamplerRelease(_sampler);
 		if (_layout.IsNotNull)
 			wgpuBindGroupLayoutRelease(_layout);
-		(_sampler, _layout) = (default, default);
+		_layout = default;
 	}
 }

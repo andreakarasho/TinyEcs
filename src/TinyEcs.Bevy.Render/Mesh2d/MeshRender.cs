@@ -5,31 +5,6 @@ using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
-/// <summary>Resource of the render app: assets of one type added, changed or removed in the game since the last frame that got to be drawn.</summary>
-internal sealed class ExtractedAssets<T> where T : notnull
-{
-	public readonly List<Handle<T>> Changed = [], Removed = [];
-	/// <summary>One for each of <see cref="Changed"/>.</summary>
-	public readonly List<T> Values = [];
-
-	public void Extract(Assets<T> assets)
-	{
-		Values.Clear();
-		assets.DrainChanges(Changed, Removed);
-		foreach (var handle in Changed)
-		{
-			assets.TryGet(handle, out var asset);
-			Values.Add(asset);
-		}
-	}
-
-	public void Clear()
-	{
-		Changed.Clear();
-		Removed.Clear();
-		Values.Clear();
-	}
-}
 
 /// <summary>A <see cref="Mesh"/> on the GPU.</summary>
 internal struct GpuMesh

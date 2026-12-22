@@ -674,7 +674,7 @@ public sealed class UiPaintTests : UiScene
 	{
 		Start();
 		var device = RenderHarness.Device;
-		using var backdrop = new UiBackdrop(device, _h.Render.App.GetResource<PipelineCache>(), _h.Shaders, default);
+		using var backdrop = new UiBackdrop(device, _h.Render.App.GetResource<PipelineCache>(), _h.GpuImages, _h.Shaders, default);
 		backdrop.Fit(device.MaxTextureSize + 1, 10);
 		Assert.False(backdrop.Begin(_h.Render.App.GetResource<RenderFrame>(), default, new(0, 0, 10, 10), default, 0));
 		_h.Frame();

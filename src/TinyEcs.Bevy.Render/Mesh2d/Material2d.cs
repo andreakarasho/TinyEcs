@@ -84,14 +84,10 @@ public sealed class Material2dPlugin<T> : IPlugin where T : struct, IMaterial2d<
 		var render = app.GetResource<RenderApp>();
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
-		var extractedMaterials = new ExtractedAssets<T>();
-		render.App.AddResource(extractedMaterials);
-		render.AfterFrame(extractedMaterials.Clear);
+		ExtractedAssets<T>.AddTo(app);
 		render.App.AddResource(new ExtractedMeshes<T>());
 		var drawer = render.Own(new MaterialDrawer<T>(render, VertexShader, FragmentShader));
 
-		app.AddSystem((ResMut<Assets<T>> materials, RenderRes<ExtractedAssets<T>> extracted) => extracted.Value.Extract(materials.Value))
-			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
 			Query<View<Mesh2d, MeshMaterial2d<T>, GlobalTransform, ViewVisibility, Bounds2d, RenderLayers>,
 				Filter<Without<NoFrustumCulling>, Optional<Bounds2d>, Optional<RenderLayers>>> culled,

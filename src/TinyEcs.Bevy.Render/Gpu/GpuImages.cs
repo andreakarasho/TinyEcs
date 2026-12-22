@@ -24,31 +24,6 @@ public struct GpuImage
 	internal WGPUTextureFormat Format;
 }
 
-/// <summary>Images added, changed or removed in the game since the last frame that got to be drawn.</summary>
-internal sealed class ExtractedImages
-{
-	public readonly List<Handle<Image>> Changed = [], Removed = [];
-	/// <summary>One for each of <see cref="Changed"/>.</summary>
-	public readonly List<Image> Images = [];
-
-	public void Extract(Assets<Image> images)
-	{
-		Images.Clear();
-		images.DrainChanges(Changed, Removed);
-		foreach (var handle in Changed)
-		{
-			images.TryGet(handle, out var image);
-			Images.Add(image);
-		}
-	}
-
-	public void Clear()
-	{
-		Changed.Clear();
-		Removed.Clear();
-		Images.Clear();
-	}
-}
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
 public sealed unsafe class GpuImages : IDisposable
@@ -82,13 +57,13 @@ public sealed unsafe class GpuImages : IDisposable
 		_images[handle] = image;
 	}
 
-	internal void Prepare(ExtractedImages extracted)
+	internal void Prepare(ExtractedAssets<Image> extracted)
 	{
 		NewTargets.Clear();
 		foreach (var handle in extracted.Removed)
 			Remove(handle);
 		for (var i = 0; i < extracted.Changed.Count; i++)
-			Upload(extracted.Changed[i], extracted.Images[i]);
+			Upload(extracted.Changed[i], extracted.Values[i]);
 	}
 
 	/// <summary>Releases every image and sampler.</summary>
@@ -183,7 +158,8 @@ public sealed unsafe class GpuImages : IDisposable
 		return null;
 	}
 
-	private WGPUSampler Sampler(ImageFilter filter, ImageAddressMode mode)
+	/// <summary>Of these there is one of each. It stays this object's.</summary>
+	internal WGPUSampler Sampler(ImageFilter filter, ImageAddressMode mode)
 	{
 		ref var sampler = ref _samplers[(filter == ImageFilter.Nearest ? 1 : 0) + (mode == ImageAddressMode.Repeat ? 2 : 0)];
 		if (sampler.IsNull)

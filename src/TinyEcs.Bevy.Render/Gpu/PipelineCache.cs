@@ -17,31 +17,6 @@ internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader
 /// <summary>One vertex buffer of a pipeline.</summary>
 internal readonly record struct VertexBuffer(int Stride, WGPUVertexStepMode Step, WGPUVertexAttribute[] Attributes);
 
-/// <summary>Shaders added, changed or removed in the game since the last frame that got to be drawn.</summary>
-internal sealed class ExtractedShaders
-{
-	public readonly List<Handle<Shader>> Changed = [], Removed = [];
-	/// <summary>One for each of <see cref="Changed"/>.</summary>
-	public readonly List<(string Source, string? ImportName)> Shaders = [];
-
-	public void Extract(Assets<Shader> shaders)
-	{
-		Shaders.Clear();
-		shaders.DrainChanges(Changed, Removed);
-		foreach (var handle in Changed)
-		{
-			shaders.TryGet(handle, out var shader);
-			Shaders.Add((shader.Source, shader.ImportName));
-		}
-	}
-
-	public void Clear()
-	{
-		Changed.Clear();
-		Removed.Clear();
-		Shaders.Clear();
-	}
-}
 
 /// <summary>Resource of the render app: builds each pipeline when it is first asked for, and again when a shader of it changes.</summary>
 internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
@@ -109,7 +84,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		return pipeline.IsNotNull;
 	}
 
-	public void Prepare(ExtractedShaders extracted)
+	public void Prepare(ExtractedAssets<Shader> extracted)
 	{
 		if (extracted.Changed.Count == 0 && extracted.Removed.Count == 0)
 			return;
@@ -127,11 +102,11 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		}
 		for (var i = 0; i < extracted.Changed.Count; i++)
 		{
-			var handle = extracted.Changed[i];
+			var (handle, shader) = (extracted.Changed[i], extracted.Values[i]);
 			if (_shaders.TryGetValue(handle, out var old))
 				Forget(handle, old.ImportName);
-			_shaders[handle] = extracted.Shaders[i];
-			Forget(handle, extracted.Shaders[i].ImportName);
+			_shaders[handle] = (shader.Source, shader.ImportName);
+			Forget(handle, shader.ImportName);
 		}
 
 		_imports.Clear();

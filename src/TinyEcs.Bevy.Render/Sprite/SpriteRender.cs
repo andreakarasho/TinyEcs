@@ -27,7 +27,7 @@ public struct SpritePlugin : IPlugin
 			RenderRes<ExtractedSprites> extracted) => extracted.Value.Extract(sprites, images.Value, layouts.Value))
 			.InStage(RenderStages.Extract).Build();
 
-		render.App.AddSystem((Res<ExtractedSprites> sprites, Res<ExtractedImages> images, Res<ExtractedViews> views, Res<RenderPhases> phases)
+		render.App.AddSystem((Res<ExtractedSprites> sprites, Res<ExtractedAssets<Image>> images, Res<ExtractedViews> views, Res<RenderPhases> phases)
 				=> drawer.Queue(sprites.Value.Quads, images.Value, views.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
@@ -183,7 +183,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		_mask = _pipelines.AddDefines(SpriteShader.Mask);
 	}
 
-	public void Queue(List<ExtractedSpriteQuad> quads, ExtractedImages images, List<ExtractedView> views, RenderPhases phases)
+	public void Queue(List<ExtractedSpriteQuad> quads, ExtractedAssets<Image> images, List<ExtractedView> views, RenderPhases phases)
 	{
 		// What is bound for an image keeps its texture alive, also when no sprite shows it any more.
 		foreach (var image in images.Removed)

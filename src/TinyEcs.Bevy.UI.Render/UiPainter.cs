@@ -75,7 +75,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		shaders.Add(new() { ImportName = UiQuadShader.CommonName, Source = UiQuadShader.Common });
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
 		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, PipelineCache.Blend);
-		_backdrop = new(device, pipelines, shaders, _layout);
+		_backdrop = new(device, pipelines, images, shaders, _layout);
 	}
 
 	public void Paint(ExtractedUi ui, Outputs outputs, RenderFrame frame)

@@ -1016,8 +1016,8 @@ public class MaterialTests : IDisposable
 			Frame();
 		}
 		var render = _h.Render.App;
-		Assert.Empty(render.GetResource<ExtractedImages>().Removed);
-		Assert.Empty(render.GetResource<ExtractedShaders>().Removed);
+		Assert.Empty(render.GetResource<ExtractedAssets<Image>>().Removed);
+		Assert.Empty(render.GetResource<ExtractedAssets<Shader>>().Removed);
 		Assert.Empty(render.GetResource<ExtractedAssets<Mesh>>().Removed);
 		Assert.Empty(render.GetResource<ExtractedAssets<ColorMaterial>>().Changed);
 	}

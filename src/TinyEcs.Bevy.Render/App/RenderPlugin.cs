@@ -86,13 +86,7 @@ public struct RenderPlugin : IPlugin
 		var device = render.Device;
 		var views = new ExtractedViews();
 		var frame = render.App.GetResource<RenderFrame>();
-		var extractedImages = new ExtractedImages();
-		var extractedShaders = new ExtractedShaders();
-		render.AfterFrame(extractedImages.Clear);
-		render.AfterFrame(extractedShaders.Clear);
 		render.App
-			.AddResource(extractedImages)
-			.AddResource(extractedShaders)
 			.AddResource(new ExtractedWindow())
 			.AddResource(views)
 			.AddResource(new CurrentView())
@@ -120,9 +114,9 @@ public struct RenderPlugin : IPlugin
 		render.AddSchedule(RenderSteps.Core2d);
 		render.AddSchedule(RenderSteps.Finish);
 
-		render.AddSystem((Res<ExtractedImages> extracted, Res<GpuImages> images) => images.Value.Prepare(extracted.Value))
+		render.AddSystem((Res<ExtractedAssets<Image>> extracted, Res<GpuImages> images) => images.Value.Prepare(extracted.Value))
 			.InStage(RenderSteps.PrepareAssets).Build();
-		render.AddSystem((Res<ExtractedShaders> extracted, Res<PipelineCache> pipelines) => pipelines.Value.Prepare(extracted.Value))
+		render.AddSystem((Res<ExtractedAssets<Shader>> extracted, Res<PipelineCache> pipelines) => pipelines.Value.Prepare(extracted.Value))
 			.InStage(RenderSteps.PrepareAssets).Build();
 		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<Outputs> outputs, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
 				=> PrepareViews(window.Value, views.Value.Views, outputs.Value, uniforms.Value, phases.Value))
@@ -177,10 +171,8 @@ public struct RenderPlugin : IPlugin
 		app.AddStage(RenderStages.Extract).After(Stage.Last);
 		app.AddStage(RenderStages.Render).After(RenderStages.Extract);
 
-		app.AddSystem((ResMut<Assets<Image>> images, RenderRes<ExtractedImages> extracted) => extracted.Value.Extract(images.Value))
-			.InStage(RenderStages.Extract).Build();
-		app.AddSystem((ResMut<Assets<Shader>> shaders, RenderRes<ExtractedShaders> extracted) => extracted.Value.Extract(shaders.Value))
-			.InStage(RenderStages.Extract).Build();
+		ExtractedAssets<Image>.AddTo(app);
+		ExtractedAssets<Shader>.AddTo(app);
 		app.AddSystem((Query<View<Window>, With<PrimaryWindow>> windows, RenderRes<ExtractedWindow> extracted) => extracted.Value.Extract(windows))
 			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
