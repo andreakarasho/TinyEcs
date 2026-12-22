@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -14,10 +15,42 @@ public struct Mesh2d
 	public Handle<Mesh> Mesh;
 }
 
-/// <summary>What every <see cref="Mesh2d"/> needs, whatever its material. Adds <see cref="CameraPlugin"/>.</summary>
+/// <summary>
+/// Draws every <see cref="Mesh2d"/> with a <see cref="ColorMaterial"/>, and gives each what it needs and its
+/// <see cref="Bounds2d"/>. <see cref="RenderPlugin"/> adds it; other materials add a <see cref="Material2dPlugin{T}"/>.
+/// </summary>
 internal struct Mesh2dPlugin : IPlugin
 {
-	public void Build(App app)
+	public readonly void Build(App app)
+	{
+		var render = app.GetResource<RenderApp>();
+		AddBounds(app);
+
+		var shaders = app.GetResource<Assets<Shader>>();
+		shaders.Add(new() { ImportName = "tinyecs::mesh2d", Source = MeshShader.Import });
+		var vertex = shaders.Add(new() { ImportName = "tinyecs::mesh2d_vertex", Source = MeshShader.Vertex });
+		render.Own(new GpuMeshes(render.Device, vertex));
+		render.App.AddResource(new ExtractedAssets<Mesh>());
+		app.AddSystem((ResMut<Assets<Mesh>> meshes, RenderRes<ExtractedAssets<Mesh>> extracted) => extracted.Value.Extract(meshes.Value))
+			.InStage(RenderStages.Extract).Build();
+		render.App.AddSystem((Res<ExtractedAssets<Mesh>> extracted, Res<GpuMeshes> meshes) => meshes.Value.Prepare(extracted.Value))
+			.InStage(RenderSteps.PrepareAssets).Build();
+
+		app.AddPlugin(new Material2dPlugin<ColorMaterial>
+		{
+			FragmentShader = shaders.Add(new() { ImportName = "tinyecs::color_material", Source = MeshShader.Color }),
+		});
+		// Handles belong to one app, so the material cannot know this one by itself.
+		var white = app.GetResource<Assets<Image>>().Add(Image.FromPixels(1, 1, [255, 255, 255, 255]));
+		render.App.AddSystem((Res<ExtractedAssets<ColorMaterial>> extracted) =>
+		{
+			foreach (ref var material in CollectionsMarshal.AsSpan(extracted.Value.Values))
+				material.White = white;
+		}).InStage(RenderSteps.PrepareAssets).Build();
+	}
+
+	/// <summary>The half that needs no GPU.</summary>
+	internal static void AddBounds(App app)
 	{
 		app.AddPlugin(new CameraPlugin());
 		if (!app.HasResource<Assets<Mesh>>())
@@ -32,6 +65,8 @@ internal struct Mesh2dPlugin : IPlugin
 			Res<Assets<Mesh>> meshes,
 			Local<List<(ulong, Bounds2d)>> computed) => CalculateBounds(entities, meshes.Value, computed.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
+			// After its own set too: the last in it, as sprites write their bounds there.
+			.After(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 

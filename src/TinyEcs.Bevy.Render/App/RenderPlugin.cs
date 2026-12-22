@@ -65,6 +65,7 @@ public struct RenderPlugin : IPlugin
 		AddRenderSystems(render.App);
 		AddExtraction(app);
 		app.AddPlugin(new SpritePlugin());
+		app.AddPlugin(new Mesh2dPlugin());
 	}
 
 	private static void AddAssets<T>(App app) where T : notnull

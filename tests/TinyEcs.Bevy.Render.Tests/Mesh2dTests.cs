@@ -6,9 +6,11 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 public class Mesh2dTests
 {
-	private readonly App _app = new App(new World(), ThreadingMode.Single).AddPlugin(new Mesh2dPlugin());
+	private readonly App _app = new(new World(), ThreadingMode.Single);
 	private World World => _app.GetWorld();
 	private Assets<Mesh> Meshes => _app.GetResource<Assets<Mesh>>();
+
+	public Mesh2dTests() => Mesh2dPlugin.AddBounds(_app);
 
 	private EntityView Spawn(Handle<Mesh> mesh) => World.Entity().Set(new Mesh2d { Mesh = mesh });
 
@@ -61,7 +63,8 @@ public class Mesh2dTests
 	public void PluginKeepsTheHostsMeshes()
 	{
 		var meshes = new Assets<Mesh>();
-		var app = new App(new World(), ThreadingMode.Single).AddResource(meshes).AddPlugin(new Mesh2dPlugin());
+		var app = new App(new World(), ThreadingMode.Single).AddResource(meshes);
+		Mesh2dPlugin.AddBounds(app);
 		Assert.Same(meshes, app.GetResource<Assets<Mesh>>());
 	}
 
