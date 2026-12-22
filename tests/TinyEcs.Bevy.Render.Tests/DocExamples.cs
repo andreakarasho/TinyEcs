@@ -47,7 +47,7 @@ public class DocExamples
 	private static unsafe void UseDummyVideo()
 		=> Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
 
-	private struct StripeMaterial : IMaterial2d<StripeMaterial>
+	internal struct StripeMaterial : IMaterial2d<StripeMaterial>
 	{
 		public Color Color;
 		public float Stripes;
@@ -108,7 +108,7 @@ public class DocExamples
 		UseDummyVideo();
 		var app = new App();
 		app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
-		app.AddPlugin(new RenderPlugin());
+		app.AddPlugin(new WgpuPlugin());
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
 		var errors = new List<string>();
 		app.SetErrorHandler((_, e) => errors.Add(e.Message));
@@ -902,7 +902,7 @@ public class DocExamples
 	{
 		public void Build(App app)
 		{
-			var render = app.GetResource<RenderApp>().App;      // after RenderPlugin
+			var render = app.GetResource<RenderApp>().App;      // after WgpuPlugin
 			render.AddResource(new SeenSprites());
 
 			app.AddSystem((Query<View<ViewVisibility>, With<Sprite>> sprites, RenderRes<SeenSprites> seen) =>

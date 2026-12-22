@@ -2,6 +2,7 @@ using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.Windowing;
 using TinyEcsRender;
@@ -20,7 +21,7 @@ if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(scre
 
 var app = new App();
 app.AddPlugin(new SdlWindowPlugin { Title = "TinyEcs 3D", Size = size });
-app.AddPlugin(new RenderPlugin());
+app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
 
 RenderTarget target = default;

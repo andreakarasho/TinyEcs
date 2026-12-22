@@ -1,7 +1,7 @@
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>The pass of a <see cref="WgpuDevice"/>: one object for all of them, as one is open at a time.</summary>
 internal sealed unsafe class WgpuPass : PassEncoder

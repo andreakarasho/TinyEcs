@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>What the frame of a <see cref="WgpuDevice"/> records its commands into, sent to the GPU once at its end.</summary>
 internal sealed unsafe class WgpuFrame(WgpuDevice device)

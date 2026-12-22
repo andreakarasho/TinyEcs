@@ -2,7 +2,7 @@ using TinyEcs.Bevy.Windowing;
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>The window that a <see cref="WgpuDevice"/> draws to.</summary>
 internal sealed unsafe class WgpuWindow(WgpuDevice device)

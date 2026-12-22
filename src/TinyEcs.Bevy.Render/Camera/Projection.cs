@@ -68,7 +68,7 @@ public struct Projection
 	}
 
 	/// <summary>
-	/// From the camera's space to wgpu clip space, for row vectors: X right and Y up in -1..1, depth 1 at
+	/// From the camera's space to clip space, for row vectors: X right and Y up in -1..1, depth 1 at
 	/// <see cref="Near"/> to 0 at <see cref="Far"/>, so a higher Z has a greater depth. In a perspective it is 0
 	/// infinitely far away, and X, Y and depth are to be divided by W.
 	/// </summary>

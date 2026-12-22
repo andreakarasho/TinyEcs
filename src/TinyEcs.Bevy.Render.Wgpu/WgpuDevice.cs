@@ -4,7 +4,7 @@ using TinyEcs.Bevy.Windowing;
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>
 /// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>. For code that calls
@@ -532,7 +532,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	protected override void Free(PipelineId pipeline) => wgpuRenderPipelineRelease(Native(pipeline));
 
-	internal static WGPUTextureFormat Native(TextureFormat format) => format switch
+	/// <summary>The format as wgpu names it, as for a pipeline of your own that draws into a <see cref="RenderPass"/> of that format.</summary>
+	public static WGPUTextureFormat Native(TextureFormat format) => format switch
 	{
 		TextureFormat.R8Unorm => WGPUTextureFormat.R8Unorm,
 		TextureFormat.Rgba8Unorm => WGPUTextureFormat.RGBA8Unorm,

@@ -889,15 +889,183 @@ public class RenderCoreTests
 		app.GetResource<RenderApp>().Dispose();
 	}
 
-	[GpuFact]
-	public void PluginWithoutADeviceMakesAndFreesItsOwn()
+	[Fact]
+	public void RenderPluginWithoutADeviceNamesTheOneThatHasIt()
 	{
 		var app = new App(ThreadingMode.Single);
-		app.AddPlugin(new RenderPlugin());
-		var render = app.GetResource<RenderApp>();
+		Assert.Contains("WgpuPlugin", Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new RenderPlugin())).Message);
+		Assert.False(app.HasResource<RenderApp>());
+	}
+
+	[Fact]
+	public void DrawingBringsNoGraphicsLibrary()
+	{
+		Type[] drawing = [typeof(RenderPlugin), typeof(Pbr.PbrPlugin), typeof(UiRenderPlugin), typeof(Gltf.GltfFile)];
+		Assert.DoesNotContain(drawing.SelectMany(type => type.Assembly.GetReferencedAssemblies()),
+			used => used.Name!.Contains("WebGPU") || used.Name.Contains("Wgpu") || used.Name.Contains("Alimer"));
+	}
+
+	private static Handle<Image> SpawnRedCamera(App app)
+	{
+		var target = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(8, 8));
+		app.GetWorld().Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Image = target }, ClearColor = ClearColorConfig.Custom(Color.Red) });
+		return target;
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void DeviceIsDisposedLastAndOnceWhenTheRenderAppOwnsIt(bool owns)
+	{
+		var device = new BlankDevice();
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin { Device = device, OwnsDevice = owns });
+		SpawnRedCamera(app);
 		app.Update();
+		Assert.NotEmpty(device.Live);
+
+		app.GetResource<RenderApp>().Dispose();
+		app.GetResource<RenderApp>().Dispose();
+		app.Update();
+		Assert.Empty(device.Live);
+		Assert.Equal(owns ? [0] : [], device.Disposals);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void RenderPluginThatThrowsLeavesNothingOnTheDevice(bool owns)
+	{
+		var device = new BlankDevice();
+		var app = new App(ThreadingMode.Single);
+		app.AddSchedule(RenderStages.Extract); // so that it cannot be a stage
+		Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new RenderPlugin { Device = device, OwnsDevice = owns }));
+		Assert.Empty(device.Live);
+		Assert.NotEqual(1, device.CreateBuffer("", BufferUsage.Vertex, 4).Value); // it had made others before it threw
+		Assert.Equal(owns ? [0] : [], device.Disposals);
+		app.Update();
+	}
+
+	[Fact]
+	public void SecondRenderPluginLeavesItsDeviceToTheCaller()
+	{
+		BlankDevice first = new(), second = new();
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin { Device = first, OwnsDevice = true });
+		app.AddPlugin(new RenderPlugin { Device = second, OwnsDevice = true });
+		Assert.Same(first, app.GetResource<RenderApp>().Device);
+		app.GetResource<RenderApp>().Dispose();
+		Assert.Equal([0], first.Disposals);
+		Assert.Empty(second.Disposals);
+	}
+
+	public enum Ended { ThrewBeforeItsSystems, ThrewAfterItsSystems, Disposed }
+
+	/// <summary>Adds all that draws to an app whose <see cref="RenderApp"/> is disposed, by <see cref="RenderPlugin"/> when it threw or by the game, and runs it.</summary>
+	private static void DrawAfterTheEnd(IPlugin rendering, Ended how)
+	{
+		var app = new App(ThreadingMode.Single);
+		var errors = new List<string>();
+		app.SetErrorHandler((source, error) => errors.Add($"{source}: {error.Message}"));
+		if (how == Ended.ThrewBeforeItsSystems)
+			app.AddSchedule(RenderStages.Extract);
+		if (how == Ended.ThrewAfterItsSystems)
+			app.AddResource<Assets<Image>>(null!); // SpritePlugin adds an image
+		Assert.Equal(how != Ended.Disposed, Record.Exception(() => app.AddPlugin(rendering)) is not null);
+		if (how == Ended.ThrewAfterItsSystems)
+			app.AddResource(new Assets<Image>());
+		var render = app.GetResource<RenderApp>();
+		if (how == Ended.Disposed)
+			render.Dispose();
+
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
+		// They throw without what RenderPlugin had not added yet.
+		foreach (var plugin in new IPlugin[] { new Pbr.PbrPlugin(), new Material2dPlugin<DocExamples.StripeMaterial>() })
+			Assert.Equal(how != Ended.Disposed, Record.Exception(() => app.AddPlugin(plugin)) is not null);
+
+		var target = SpawnRedCamera(app);
+		app.GetWorld().Entity().Set(new Sprite()).Set(Transform.FromXY(0, 0));
+		app.GetWorld().Entity().Set(new Mesh2d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Circle(5)) });
+		app.GetWorld().Entity().Set(UI.Node.Default).Set(new UI.Text("after"));
+		app.AddResource(new UI.Markup.MarkupDocuments()); // its images are limited to what the device takes
+		app.Update();
+		app.Update();
+		Assert.Throws<ObjectDisposedException>(() => render.ReadImage(target));
+		Assert.Empty(errors);
+	}
+
+	[Theory]
+	[InlineData(Ended.ThrewBeforeItsSystems, true)]
+	[InlineData(Ended.ThrewBeforeItsSystems, false)]
+	[InlineData(Ended.ThrewAfterItsSystems, true)]
+	[InlineData(Ended.ThrewAfterItsSystems, false)]
+	[InlineData(Ended.Disposed, true)]
+	[InlineData(Ended.Disposed, false)]
+	public void NothingReachesTheDeviceOfADisposedRenderApp(Ended how, bool owns)
+	{
+		var device = new BlankDevice();
+		DrawAfterTheEnd(new RenderPlugin { Device = device, OwnsDevice = owns }, how);
+		Assert.Empty(device.LateCalls);
+		Assert.Empty(device.Live);
+	}
+
+	[GpuTheory]
+	[InlineData(Ended.ThrewBeforeItsSystems)]
+	[InlineData(Ended.ThrewAfterItsSystems)]
+	[InlineData(Ended.Disposed)]
+	public void DrawingAfterTheEndDoesNotEndTheProcess(Ended how) => DrawAfterTheEnd(new WgpuPlugin(), how);
+
+	// Those that were opened and not disposed, of the whole process.
+	private static int OpenGpus => LiveDevices(null).Count;
+
+	[System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "s_live")]
+	private static extern ref System.Collections.Concurrent.ConcurrentDictionary<nint, WgpuErrors> LiveDevices(WgpuErrors? _);
+
+	[GpuFact]
+	public void WgpuPluginDrawsWithoutAWindow()
+	{
+		var open = OpenGpus;
+		var app = new App(ThreadingMode.Single);
+		app.SetErrorHandler((source, error) => Assert.Fail($"{source}: {error.Message}"));
+		app.AddPlugin(new WgpuPlugin());
+		app.AddPlugin(new WgpuPlugin());
+		app.AddPlugin(new RenderPlugin());
+		Assert.Equal(open + 1, OpenGpus);
+
+		var target = SpawnRedCamera(app);
+		app.Update();
+		var render = app.GetResource<RenderApp>();
+		Assert.Equal([255, 0, 0, 255], render.ReadImage(target)[..4]);
+
 		render.Dispose();
+		Assert.Equal(open, OpenGpus);
 		render.Dispose();
+		render.Device.Dispose();
+		app.Update();
+	}
+
+	[GpuFact]
+	public void WgpuPluginAfterAnotherDeviceOpensNone()
+	{
+		var shared = RenderHarness.Device;
+		var open = OpenGpus;
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin { Device = shared });
+		app.AddPlugin(new WgpuPlugin());
+		Assert.Same(shared, app.GetResource<RenderApp>().Device);
+		Assert.Equal(open, OpenGpus);
+		app.GetResource<RenderApp>().Dispose();
+		Assert.Equal(open, OpenGpus);
+	}
+
+	[GpuFact]
+	public void WgpuPluginClosesItsGpuWhenRenderPluginThrows()
+	{
+		var open = OpenGpus;
+		var app = new App(ThreadingMode.Single);
+		app.AddSchedule(RenderStages.Extract);
+		Assert.Contains("Extract", Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new WgpuPlugin())).Message);
+		Assert.Equal(open, OpenGpus);
 		app.Update();
 	}
 

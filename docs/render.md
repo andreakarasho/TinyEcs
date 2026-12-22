@@ -10,7 +10,8 @@ rest. The whole of it in one program is `samples/TinyEcsRender`.
 |---|---|---|
 | `TinyEcs.Bevy` | `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
 
@@ -26,6 +27,7 @@ material of its own, and a label of the UI:
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
@@ -34,7 +36,7 @@ using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 var app = new App();
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
-app.AddPlugin(new RenderPlugin());
+app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
 
 var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = StripeMaterial.Shader });
@@ -96,7 +98,7 @@ struct StripeMaterial : IMaterial2d<StripeMaterial>
 }
 ```
 
-Add the plugins in this order: the window, `RenderPlugin`, then `UiRenderPlugin`, then
+Add the plugins in this order: the window, `WgpuPlugin`, then `UiRenderPlugin`, then
 `UiTextEditPlugin` if you want text fields. Do it before you spawn anything: the
 plugins add the components a `Transform`, a `Sprite` or a `Camera2d` needs as the entities get
 them, and pass over an entity that was there before.
@@ -108,12 +110,16 @@ them, and pass over an entity that was there before.
   `color.ToLinear()`. The UI has a `Color` type of its own, hence the `using`.
 - World units are logical pixels, Y is up, the origin is the centre of the window, and a
   higher Z is in front. The UI counts from the top left, Y down.
-- `RenderPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
+- `WgpuPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
   compile, never end the game: see [Errors](#errors).
 - `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
   `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it.
-  `RenderPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
-  `RenderPlugin` threw, add it again with that set.
+  `WgpuPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
+  `WgpuPlugin` threw, add it again with that set.
+- `WgpuPlugin` opens the GPU and adds `RenderPlugin` with it, which does the drawing. To choose the device yourself, add
+  `new RenderPlugin { Device = device }` instead, and dispose the device after the `RenderApp`. With `OwnsDevice = true`
+  the `RenderApp` does that. An app has one `RenderPlugin`: when it is there, `WgpuPlugin` opens nothing, and a second
+  `RenderPlugin` is skipped, so its device stays yours to dispose.
 - A server without drawing adds `TransformPlugin` alone, and `CameraPlugin` if it needs
   visibility.
 
@@ -739,7 +745,7 @@ A plugin for one references `TinyEcs.Bevy.Windowing` and `TinyEcs.Bevy.Input`, n
 and does what `SdlWindowPlugin` does:
 
 - In the plugin's `Build`, create the window and spawn the entity with `Window` and
-  `PrimaryWindow`, `Handle` already filled. Add the plugin before `RenderPlugin`, which picks a GPU
+  `PrimaryWindow`, `Handle` already filled. Add the plugin before `WgpuPlugin`, which picks a GPU
   that can present to that window.
 - Each frame, do what follows in one `.SingleThreaded()` system in `InputPlugin.FeedStage`, in
   `InputPlugin.FeedSet`, added on the thread that calls `App.Update`.
@@ -815,7 +821,7 @@ sealed class CountPlugin : IPlugin
 {
     public void Build(App app)
     {
-        var render = app.GetResource<RenderApp>().App;      // after RenderPlugin
+        var render = app.GetResource<RenderApp>().App;      // after WgpuPlugin
         render.AddResource(new SeenSprites());
 
         app.AddSystem((Query<View<ViewVisibility>, With<Sprite>> sprites, RenderRes<SeenSprites> seen) =>
@@ -841,7 +847,7 @@ sealed class CountPlugin : IPlugin
   Release nothing that you set before the pass has ended. The helpers the built-in drawers use are not public.
 - A pass of your own, as for a picture that you draw first: `RenderDevice.BeginPass` with a label, in a system of the
   render app from `RenderSteps.PrepareAssets` to before `FinishSets.Present`, while no other is open. `End` it there.
-- For what these two do not have, call wgpu itself: `RenderApp.Device` is a `WgpuDevice`, whose `Device` and `Queue` are
+- For what these two do not have, call wgpu itself: with `WgpuPlugin`, `RenderApp.Device` is a `WgpuDevice`, whose `Device` and `Queue` are
   wgpu's own, and `WgpuDevice.Native` gives the handle of each object and of an open pass. wgpu ends the process when it
   gets one that is null.
 - A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
@@ -898,6 +904,24 @@ app.RunSchedule(step);    // twice between two frames
   State changes and the observers of events wait for the next `Update`.
 - Call it between two updates. From a system or an observer of the same app it throws;
   from a system of another app it is fine.
+
+## Names that changed
+
+wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in projects of their own:
+
+| Before | Now |
+|---|---|
+| `new RenderPlugin()` | `new WgpuPlugin()`, in `TinyEcs.Bevy.Render.Wgpu`: reference that project |
+| `RenderPlugin.ForceFallbackAdapter` | `WgpuPlugin.ForceFallbackAdapter` |
+| `RenderDevice.Create`, `RenderDevice.IsAvailable` | `WgpuDevice.Create`, `WgpuDevice.IsAvailable` |
+| `Window`, `PrimaryWindow`, `PresentMode`, `WindowSystem`, `WindowHandle`, `WindowEvents` | The same names in `TinyEcs.Bevy.Windowing` |
+| `RenderApp.Device.Device`, `.Queue`; the same of `UiPaintContext.Device`: wgpu's own | `((WgpuDevice)renderApp.Device).Device`, `.Queue`; `((WgpuDevice)context.Device).Device` |
+| `RenderPass.Encoder`, `UiPaintContext.Pass`: wgpu's encoder | A `PassEncoder`; `WgpuDevice.Native` gives wgpu's |
+| `GpuImage.Texture`, `View`, `Sampler`: wgpu's handles | Ids; `WgpuDevice.Native` gives wgpu's |
+| `RenderPass.Format`: wgpu's format | A `TextureFormat`; `WgpuDevice.Native` gives wgpu's |
+
+`RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
+`RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
 ## Known limits
 

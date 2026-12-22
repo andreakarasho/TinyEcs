@@ -14,7 +14,7 @@ public sealed class RenderApp : IDisposable
 	private readonly List<(string Source, Exception Error)> _errors = [];
 	private readonly HashSet<(string Source, string Message)> _reported = [];
 	private readonly List<Action> _afterFrame = [];
-	private bool _disposed, _lost;
+	private bool _lost;
 
 	internal RenderApp(App game, RenderDevice device, bool ownsDevice)
 	{
@@ -30,8 +30,11 @@ public sealed class RenderApp : IDisposable
 	/// <summary>The app that draws. Its systems run on the thread that updates the game.</summary>
 	public App App { get; }
 
-	/// <summary>The GPU it draws with, also a resource of <see cref="App"/>.</summary>
+	/// <summary>The GPU it draws with, also a resource of <see cref="App"/>. After <see cref="Dispose"/>, make nothing with it.</summary>
 	public RenderDevice Device { get; }
+
+	/// <summary>Whether it draws no more: its device may be gone, so nothing is to be made with it.</summary>
+	internal bool IsDisposed { get; private set; }
 
 	/// <summary>Adds a resource to <see cref="App"/> that is disposed with it, before those added earlier.</summary>
 	internal T Own<T>(T resource) where T : class, IDisposable
@@ -50,7 +53,7 @@ public sealed class RenderApp : IDisposable
 	/// <summary>Draws the frame that was extracted. What goes wrong is reported to the game, never thrown.</summary>
 	internal void Render()
 	{
-		if (!_disposed && !_lost)
+		if (!IsDisposed && !_lost)
 			Draw();
 		foreach (var drop in _afterFrame)
 			drop();
@@ -91,7 +94,7 @@ public sealed class RenderApp : IDisposable
 	/// <exception cref="InvalidOperationException">The GPU did not give them.</exception>
 	public byte[] ReadImage(Handle<Image> image)
 	{
-		ObjectDisposedException.ThrowIf(_disposed, this);
+		ObjectDisposedException.ThrowIf(IsDisposed, this);
 		if (!App.GetResource<GpuImages>().TryGet(image, out var source))
 			throw new ArgumentException("The image is not on the GPU: it was removed, or not drawn a frame since it was added.", nameof(image));
 		if (source.Format == TextureFormat.R8Unorm)
@@ -100,12 +103,12 @@ public sealed class RenderApp : IDisposable
 		return Device.ReadTexture(source.Texture, source.Width, source.Height) ?? throw new InvalidOperationException("The GPU did not give the pixels of the image.");
 	}
 
-	/// <summary>Frees everything on the GPU, and the device when <see cref="RenderPlugin"/> made it. Later updates of the game draw nothing.</summary>
+	/// <summary>Frees everything on the GPU, then the device when it was given with <see cref="RenderPlugin.OwnsDevice"/>. Later updates of the game draw nothing.</summary>
 	public void Dispose()
 	{
-		if (_disposed)
+		if (IsDisposed)
 			return;
-		_disposed = true;
+		IsDisposed = true;
 		for (var i = _owned.Count - 1; i >= 0; i--)
 			_owned[i].Dispose();
 		if (_ownsDevice)
