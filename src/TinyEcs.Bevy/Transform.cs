@@ -101,10 +101,13 @@ public struct TransformPlugin : IPlugin
 			{
 				foreach (var child in node.Children)
 				{
-					if (!transforms.TryGet(child, out var row))
+					// Not TryGet: its row and filter took four fifths of the time. Columns are numbered as in Data.
+					var row = transforms.Inner.Iter(child);
+					if (!row.Next())
 						continue;
-					var (childTransform, childGlobal, _, grandchildren) = row;
-					var childWorld = childGlobal.Ref.Value = childTransform.Ref.ToMatrix() * node.World;
+					var local = row.GetColumn<Transform>(0).Value.Ref.ToMatrix();
+					var childWorld = row.GetColumn<GlobalTransform>(1).Value.Ref.Value = local * node.World;
+					var grandchildren = row.GetColumn<Children>(3).Value;
 					if (grandchildren.IsValid())
 						pending.Push((grandchildren.Ref, childWorld));
 				}

@@ -295,12 +295,12 @@ internal sealed class FastIdLookup<TValue> where TValue : notnull
         }
 
 #if NET
-        ref var val = ref CollectionsMarshal.GetValueRefOrAddDefault(_slowLookup, id, out exists);
+        ref TValue? val = ref CollectionsMarshal.GetValueRefOrAddDefault(_slowLookup, id, out exists);
 #else
         ref var val = ref _slowLookup.GetOrAddValueRef(id, out exists)!;
 #endif
 
-        return ref val;
+        return ref val!;
     }
 
 
@@ -319,7 +319,7 @@ internal sealed class FastIdLookup<TValue> where TValue : notnull
         }
 
 #if NET
-        ref var val = ref CollectionsMarshal.GetValueRefOrNullRef(_slowLookup, id);
+        ref TValue val = ref CollectionsMarshal.GetValueRefOrNullRef(_slowLookup, id);
         exists = !Unsafe.IsNullRef(ref val);
         return ref val;
 #else
