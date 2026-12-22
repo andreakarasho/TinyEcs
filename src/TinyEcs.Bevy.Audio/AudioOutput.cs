@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace TinyEcs.Bevy.Audio;
 
 /// <summary>
@@ -14,6 +16,8 @@ public sealed class AudioOutput : IDisposable
 		public Volume Volume;
 		public float Speed;
 		public PlaybackMode Mode;
+		public SpatialScale? Scale;
+		public EarGains Ears;
 		public bool Used, Spatial, Paused, Muted;
 
 		public readonly float Gain => !Muted && Volume.ToLinear() is var gain && float.IsFinite(gain) ? gain : 0;
@@ -26,7 +30,9 @@ public sealed class AudioOutput : IDisposable
 	private readonly List<Handle<AudioSource>> _changed = [], _removed = [];
 	private Slot[] _slots = [];
 	private int _length;
-	private bool _disposed;
+	private bool _disposed, _reportedListeners, _reportedPlace;
+	private Vector3 _leftEar, _rightEar;
+	private SpatialScale _scale;
 
 	internal AudioOutput(App app, AudioDevice device) => (_app, Device) = (app, device);
 
@@ -88,8 +94,40 @@ public sealed class AudioOutput : IDisposable
 		}
 	}
 
+	/// <summary>Finds the ears, and gives each sound that plays what they get of it.</summary>
+	internal void Hear(Query<Data<SpatialListener, GlobalTransform>> listeners, SpatialScale scale, Query<Data<GlobalTransform>> places)
+	{
+		if (_disposed)
+			return;
+		var listener = new SpatialListener();
+		(_leftEar, _rightEar, _scale) = (listener.LeftEarOffset, listener.RightEarOffset, scale);
+		var count = 0;
+		foreach (var (_, ears, place) in listeners)
+		{
+			if (count++ > 0)
+				continue;
+			_leftEar = Vector3.Transform(ears.Ref.LeftEarOffset, place.Ref.Value);
+			_rightEar = Vector3.Transform(ears.Ref.RightEarOffset, place.Ref.Value);
+		}
+		if (count > 1)
+			ReportOnce(ref _reportedListeners, $"There are {count} entities with a SpatialListener, and only one of them is heard with.");
+
+		for (var i = 0; i < _length; i++)
+		{
+			ref var slot = ref _slots[i];
+			if (!slot.Spatial || slot.Voice.IsNull)
+				continue;
+			var gains = EarsAt(slot.Entity, slot.Scale, places);
+			if (gains == slot.Ears)
+				continue;
+			slot.Ears = gains;
+			Device.SetEars(slot.Voice, gains);
+		}
+	}
+
 	/// <summary>Starts a sound; false when it cannot be played, or not yet.</summary>
-	internal bool TryStart(ulong entity, Handle<AudioSource> source, Assets<AudioSource> sources, in PlaybackSettings settings, Volume global, out AudioSink sink)
+	internal bool TryStart(ulong entity, Handle<AudioSource> source, Assets<AudioSource> sources, in PlaybackSettings settings, Volume global,
+		Query<Data<GlobalTransform>> places, out AudioSink sink)
 	{
 		sink = default;
 		if (_disposed || !TryGetClip(source, sources, out var clip))
@@ -101,6 +139,8 @@ public sealed class AudioOutput : IDisposable
 			Used = true,
 			Spatial = settings.Spatial,
 			Mode = settings.Mode,
+			Scale = settings.SpatialScale,
+			Ears = settings.Spatial ? EarsAt(entity, settings.SpatialScale, places) : default,
 			Volume = settings.Volume * global,
 			Speed = UsableSpeed(settings.Speed),
 			Paused = settings.Paused,
@@ -114,6 +154,7 @@ public sealed class AudioOutput : IDisposable
 				Start = NotNegative(settings.StartPosition ?? default),
 				Duration = settings.Duration is { } duration ? NotNegative(duration) : null,
 				Gain = slot.Gain,
+				Ears = slot.Spatial ? slot.Ears : null,
 				Speed = slot.Speed,
 				Paused = slot.Paused,
 			});
@@ -141,6 +182,17 @@ public sealed class AudioOutput : IDisposable
 	internal static float UsableSpeed(float speed) => float.IsNaN(speed) ? 1 : Math.Clamp(speed, 0.01f, 100);
 
 	internal static TimeSpan NotNegative(TimeSpan time) => time < TimeSpan.Zero ? TimeSpan.Zero : time;
+
+	private EarGains EarsAt(ulong entity, SpatialScale? own, Query<Data<GlobalTransform>> places)
+	{
+		var at = Vector3.Zero;
+		if (places.TryGet(entity, out var place))
+			at = Take(place).Translation;
+		else
+			ReportOnce(ref _reportedPlace, $"Entity {entity} has a sound with PlaybackSettings.Spatial, but no Transform: it is heard from the origin.");
+		var scale = (own ?? _scale).Value;
+		return Spatial.Gains(at * scale, _leftEar * scale, _rightEar * scale);
+	}
 
 	private static T Take<T>(Data<T> data) where T : struct
 	{
@@ -178,6 +230,14 @@ public sealed class AudioOutput : IDisposable
 	{
 		var name = sources.TryGet(handle, out var source) ? source.Name : null;
 		Report(new InvalidOperationException($"{name ?? "A sound without a name"} cannot be played: {error.Message}", error));
+	}
+
+	private void ReportOnce(ref bool reported, string message)
+	{
+		if (reported)
+			return;
+		reported = true;
+		Report(new InvalidOperationException(message));
 	}
 
 	private void Report(Exception error) => _app.ReportError("Audio", error);

@@ -34,14 +34,18 @@ public struct AudioPlugin : IPlugin
 			app.AddResource(new Assets<AudioSource>());
 		app.AddResource(new AudioOutput(app, Device));
 		app.AddResource(new GlobalVolume(GlobalVolume ?? Volume.Linear(1)));
+		app.AddResource(new DefaultSpatialScale(DefaultSpatialScale ?? SpatialScale.New(1)));
+		app.RequireComponent<SpatialListener, Transform>(static () => new());
 		app.RequireComponent<AudioPlayer, PlaybackSettings>(static () => new());
 
 		// Alone: it may enlarge the table that sinks reach into.
 		app.AddSystem((Commands commands, Res<AudioOutput> output, ResMut<Assets<AudioSource>> sources, Res<GlobalVolume> volume,
 			Query<Data<AudioPlayer>, Filter<Without<AudioSink>, Without<SpatialAudioSink>>> waiting, Query<Data<PlaybackSettings>> settings,
-			Query<Data<AudioSink>> sinks, Query<Data<SpatialAudioSink>> spatialSinks) =>
+			Query<Data<AudioSink>> sinks, Query<Data<SpatialAudioSink>> spatialSinks,
+			Res<DefaultSpatialScale> scale, Query<Data<SpatialListener, GlobalTransform>> listeners, Query<Data<GlobalTransform>> places) =>
 		{
 			output.Value.Finish(sources.Value, commands, sinks, spatialSinks);
+			output.Value.Hear(listeners, scale.Value.Scale, places);
 			foreach (var (entity, player) in waiting)
 			{
 				var chosen = PlaybackSettings.Once;
@@ -50,7 +54,7 @@ public struct AudioPlugin : IPlugin
 					given.Deconstruct(out Ptr<PlaybackSettings> own);
 					chosen = own.Ref;
 				}
-				if (!output.Value.TryStart(entity.Ref, player.Ref.Source, sources.Value, chosen, volume.Value.Volume, out var sink))
+				if (!output.Value.TryStart(entity.Ref, player.Ref.Source, sources.Value, chosen, volume.Value.Volume, places, out var sink))
 					continue;
 				if (chosen.Spatial)
 					commands.Entity(entity.Ref).Insert(new SpatialAudioSink(sink));
