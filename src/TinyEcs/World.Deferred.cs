@@ -247,32 +247,21 @@ public sealed partial class World
 
 
 	// Clear costs the capacity, and one large flush leaves that behind for every small one after it: a few entries
-	// are removed one by one instead. The capacity stays, so large and small ones by turns allocate nothing.
-	private void ForgetDeferred()
+	// are removed with their operations instead (each has one), not by a walk, which would meet the place of every entry
+	// since the last Clear. The capacity stays, so large and small ones by turns allocate nothing.
+	private void ForgetManyDeferred()
 	{
 		const int Sparse = 64;
 
-		// Without entries there may still be places to walk.
 		if (_deferredComponentCache.Count >= _deferredComponentCache.EnsureCapacity(0) / Sparse)
 			_deferredComponentCache.Clear();
-		else if (_deferredComponentCache.Count > 0)
-		{
-			foreach (var (key, _) in _deferredComponentCache)
-				_deferredComponentCache.Remove(key);
-		}
-
 		if (_deferredUnsets.Count >= _deferredUnsets.EnsureCapacity(0) / Sparse)
 			_deferredUnsets.Clear();
-		else if (_deferredUnsets.Count > 0)
-		{
-			foreach (var key in _deferredUnsets)
-				_deferredUnsets.Remove(key);
-		}
 	}
 
 	private void Merge()
 	{
-		ForgetDeferred();
+		ForgetManyDeferred();
 
 		while (_operations.TryDequeue(out var op))
 		{
@@ -285,6 +274,9 @@ public sealed partial class World
 
 				case DeferredOpTypes.SetComponent:
 					{
+						if (_deferredComponentCache.Count > 0)
+							_deferredComponentCache.Remove((op.Entity, op.ComponentInfo.ID));
+
 						if (!Exists(op.Entity))
 							break;
 
@@ -299,6 +291,9 @@ public sealed partial class World
 
 				case DeferredOpTypes.UnsetComponent:
 					{
+						if (_deferredUnsets.Count > 0)
+							_deferredUnsets.Remove((op.Entity, op.ComponentInfo.ID));
+
 						if (!Exists(op.Entity))
 							break;
 

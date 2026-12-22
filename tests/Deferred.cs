@@ -341,6 +341,96 @@ namespace TinyEcs.Tests
 			}
 		}
 
+		// Flushes of every size, with sets between them that show what an earlier one left behind.
+		[Theory]
+		[InlineData(1)]
+		[InlineData(2)]
+		[InlineData(3)]
+		public void Deferred_RandomOperationsEndAsIfAppliedInOrder(int seed)
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var random = new Random(seed);
+			var entities = new EntityView[2000];
+			var alive = new bool[entities.Length];
+			var numbers = new int?[entities.Length];
+			var tags = new bool[entities.Length];
+
+			for (var round = 0; round < 300; round++)
+			{
+				for (var i = 0; i < entities.Length; i++)
+				{
+					if (!alive[i])
+						(entities[i], alive[i], numbers[i], tags[i]) = (world.Entity(), true, null, false);
+				}
+
+				var count = random.Next(10) switch { 0 => 10_000, 1 or 2 => random.Next(30, 300), _ => random.Next(1, 30) };
+				// Few entities, so that one often meets several operations.
+				var some = random.Next(1, count + 1);
+				world.BeginDeferred();
+				Operations(count, Math.Min(some, entities.Length));
+				world.EndDeferred();
+				Check();
+				Operations(random.Next(10), entities.Length);
+			}
+			Check();
+
+			void Operations(int count, int among)
+			{
+				var first = random.Next(entities.Length - among + 1);
+				for (var n = 0; n < count; n++)
+				{
+					var i = first + random.Next(among);
+					var entity = entities[i];
+					if (!alive[i])
+						continue;
+					switch (random.Next(21))
+					{
+						case < 8:
+							var value = random.Next();
+							entity.Set(new Number { Value = value });
+							numbers[i] = value;
+							break;
+						case < 13:
+							entity.Unset<Number>();
+							numbers[i] = null;
+							break;
+						case < 15:
+							entity.Set<NormalTag>();
+							tags[i] = true;
+							break;
+						case < 17:
+							entity.Unset<NormalTag>();
+							tags[i] = false;
+							break;
+						case < 20:
+							if (numbers[i] is not { } expected)
+								break;
+							ref var number = ref entity.Get<Number>();
+							Assert.Equal(expected, number.Value);
+							numbers[i] = number.Value = random.Next();
+							break;
+						default:
+							entity.Delete();
+							alive[i] = false;
+							break;
+					}
+				}
+			}
+
+			void Check()
+			{
+				for (var i = 0; i < entities.Length; i++)
+				{
+					Assert.Equal(alive[i], entities[i].Exists());
+					if (!alive[i])
+						continue;
+					Assert.Equal(tags[i], entities[i].Has<NormalTag>());
+					Assert.Equal(numbers[i], entities[i].Has<Number>() ? entities[i].Get<Number>().Value : null);
+				}
+			}
+		}
+
 		// By time, as nothing else shows it: 1.0 to 1.3 times as long, over 200 times when what is left of the large one counts.
 		[Fact]
 		public void Deferred_SmallFlushesTakeNoLongerAfterALargeOne()
@@ -353,6 +443,9 @@ namespace TinyEcs.Tests
 
 			var before = Small();
 			Flush(entities);
+			Assert.InRange(Small() / before, 0, 10);
+			// Too few of the places the tables have now to clear them all.
+			Flush(entities.AsSpan(0, 6_000));
 			Assert.InRange(Small() / before, 0, 10);
 
 			// The best of 10 times 1,000 flushes.
