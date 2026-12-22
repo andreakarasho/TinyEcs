@@ -36,7 +36,7 @@ internal sealed class BindGroupShape(string name) : IDisposable
 
 	public string Name => name;
 
-	/// <summary>Null before the first bind group.</summary>
+	/// <summary>Null before the first bind group, and when the GPU refused its bindings, which was reported.</summary>
 	public WGPUBindGroupLayout Layout { get; internal set; }
 
 	public void Dispose()
@@ -104,18 +104,22 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 
 	/// <summary>
 	/// Puts what was bound since <see cref="Begin"/> into <paramref name="group"/>, reusing what it has. False
-	/// when an image is not there; its group is null then.
+	/// when an image is not there, or the GPU refused it, which was reported; its group is null then.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">The bindings are others than those that made the shape.</exception>
 	public bool End(BindGroupShape shape, BoundGroup group)
 	{
 		Match(shape);
+		if (shape.Layout.IsNull)
+			return false;
 
 		if (_uniformSize != group.UniformSize)
 		{
 			group.Dispose();
 			if (_uniformSize > 0)
 				group.Uniforms = device.CreateBuffer(shape.Name, WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst, (ulong)_uniformSize);
+			if (_uniformSize > 0 && group.Uniforms.IsNull)
+				return false;
 			group.UniformSize = _uniformSize;
 		}
 		if (_uniformSize > 0)
@@ -149,8 +153,8 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 				entry.sampler = image.Sampler;
 		}
 		if (ready)
-			group.Group = device.CreateBindGroup(shape.Layout, entries);
-		return ready;
+			group.Group = device.CreateBindGroup(shape.Name, shape.Layout, entries);
+		return group.Group.IsNotNull;
 	}
 
 	internal void AddUniform(uint binding, ReadOnlySpan<byte> value)
@@ -200,11 +204,14 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 			entry = new() { binding = shape.Bindings[i].Binding, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment };
 			switch (shape.Bindings[i].Kind)
 			{
-				case BindingKind.Uniform: entry.buffer = new() { type = WGPUBufferBindingType.Uniform }; break;
+				case BindingKind.Uniform:
+					// A shader that wants more then fails by name when its pipeline is made, not the whole frame at the draw.
+					entry.buffer = new() { type = WGPUBufferBindingType.Uniform, minBindingSize = (ulong)_bindings[i].Size };
+					break;
 				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
 		}
-		shape.Layout = device.CreateLayout(entries);
+		shape.Layout = device.CreateLayout(shape.Name, entries);
 	}
 }

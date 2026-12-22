@@ -304,8 +304,11 @@ public sealed unsafe class SdlWindowTests : IDisposable
 	{
 		Open();
 		var window = _app.GetResource<SdlWindow>();
+		// The dummy driver has no native window.
+		_app.GetWorld().Get<Window>(Primary().Entity).Handle = new(WindowSystem.Win32, 1, 2);
 		window.Dispose();
 		window.Dispose();
+		Assert.Equal(default, Primary().Window.Handle);
 		Assert.False(SDL_WasInit(SDL_InitFlags.SDL_INIT_VIDEO) != 0);
 		_app.Update();
 		Assert.Equal("", SdlClipboard.Get());

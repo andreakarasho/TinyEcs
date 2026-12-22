@@ -119,7 +119,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	public ViewUniforms(RenderDevice device)
 	{
 		_device = device;
-		Layout = device.CreateLayout(
+		Layout = device.CreateLayout("views",
 		[
 			new()
 			{
@@ -141,7 +141,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 			return;
 		ReleaseGroup();
 		_bound = _uniforms.Buffer;
-		_group = _device.CreateBindGroup(Layout, [new() { binding = 0, buffer = _bound, size = (ulong)sizeof(Matrix4x4) }]);
+		_group = _device.CreateBindGroup("views", Layout, [new() { binding = 0, buffer = _bound, size = (ulong)sizeof(Matrix4x4) }]);
 	}
 
 	/// <summary>Sets <c>@group(0)</c> to a view.</summary>

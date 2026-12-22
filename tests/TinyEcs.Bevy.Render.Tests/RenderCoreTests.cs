@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using WebGPU;
 using static WebGPU.WebGPU;
@@ -210,7 +209,9 @@ public class RenderCoreTests
 		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red), target: h.Images.Add(Image.FromPixels(1, 1, new byte[4])));
 		for (var i = 0; i < 3; i++)
 			h.Frame();
-		Assert.Contains("IsRenderTarget", Assert.Single(h.Errors).Error.Message);
+		var message = Assert.Single(h.Errors).Error.Message;
+		Assert.Contains("IsRenderTarget", message);
+		Assert.DoesNotContain("camera", message); // the UI draws to images too
 		Assert.Equal(Black, h.Pixel(32, 32));
 	}
 
@@ -254,6 +255,81 @@ public class RenderCoreTests
 		Assert.Single(h.Errors);
 	}
 
+	// A uniform of 32 bytes in WGSL, of 16 in the bind group.
+	[GpuFact]
+	public void UniformSmallerThanItsShaderSkipsOnlyItsItems()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Center = new(20, 0), Size = new(8), Color = new(1, 0, 0, 1) });
+		var shader = h.Shaders.Add(new Shader
+		{
+			ImportName = "test::greedy",
+			Source = QuadPlugin.Vertex + """
+				struct Params { a: vec4f, b: vec4f }
+				@group(1) @binding(0) var<uniform> params: Params;
+				@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return params.a + params.b; }
+				""",
+		});
+		h.Spawn(new Quad { Size = new(16), Shader = shader });
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Equal(Red, h.Pixel(52, 32));
+		Assert.Equal(Black, h.Pixel(32, 32));
+		Assert.Contains("test::greedy", Assert.Single(h.Errors).Source);
+	}
+
+	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 1 << 20)]
+	private struct Huge;
+
+	[GpuFact]
+	public void WrongBindGroupIsReportedByNameAndNotMade()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Color = new(1, 0, 0, 1) });
+		var groups = h.Render.App.GetResource<BindGroups>();
+		using BindGroupShape twice = new("TwiceMaterial"), huge = new("HugeMaterial");
+		using BoundGroup first = new(), second = new();
+		var value = new byte[1 << 20]; // no array of a struct this large, and little room on the stack
+		for (var i = 0; i < 2; i++)
+		{
+			var builder = groups.Begin();
+			builder.Uniform(0, Vector4.One);
+			builder.Uniform(0, Vector4.One);
+			Assert.False(groups.End(twice, first));
+			Assert.True(first.Group.IsNull);
+
+			builder = groups.Begin();
+			builder.Uniform(0, in System.Runtime.CompilerServices.Unsafe.As<byte, Huge>(ref value[0]));
+			Assert.False(groups.End(huge, second));
+			Assert.True(second.Group.IsNull);
+		}
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+		Assert.Equal(["HugeMaterial", "TwiceMaterial"], h.Errors.Select(e => e.Source).Distinct().Order());
+
+		// A pipeline with the layout that failed is not made either.
+		var pipelines = h.Render.App.GetResource<PipelineCache>();
+		var shader = h.Shaders.Add(new Shader { Source = QuadPlugin.Vertex + "@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return in.color; }" });
+		h.Frame();
+		var errors = h.Errors.Count;
+		var layout = pipelines.AddLayout([h.Render.App.GetResource<ViewUniforms>().Layout, twice.Layout]);
+		Assert.False(pipelines.TryGet(new(shader, shader, 0, layout, WGPUTextureFormat.RGBA8UnormSrgb, 1, PipelineCache.Opaque), out _));
+		h.Frame();
+		Assert.Equal(errors + 1, h.Errors.Count);
+	}
+
+	[GpuFact]
+	public void BufferTheGpuRefusesIsReportedByName()
+	{
+		var errors = RenderHarness.Device.Errors;
+		var seen = new List<(string Source, Exception Error)>();
+		errors.Drain(seen);
+		seen.Clear();
+		Assert.True(RenderHarness.Device.CreateBuffer("too much", WGPUBufferUsage.Vertex, 1UL << 60).IsNull);
+		errors.Drain(seen);
+		Assert.Equal("too much", Assert.Single(seen).Source);
+	}
+
 	[GpuFact]
 	public void ChangedImportRebuildsThePipeline()
 	{
@@ -293,7 +369,7 @@ public class RenderCoreTests
 		h.Spawn(new Quad());
 		for (var i = 0; i < 4; i++)
 			h.Frame();
-		Assert.Single(h.Errors);
+		Assert.Equal("camera pass", Assert.Single(h.Errors).Source);
 		Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
 	}
 
@@ -360,6 +436,35 @@ public class RenderCoreTests
 		Assert.False(h.GpuImages.TryGet(image, out _));
 		Assert.False(h.GpuImages.TryGet(huge, out _));
 		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void AnotherBadImageInAUsedSlotIsReportedToo()
+	{
+		using var h = new RenderHarness();
+		for (var i = 0; i < 2; i++)
+		{
+			var bad = h.Images.Add(new Image { Width = 2, Height = 2, Data = new byte[3] });
+			h.Frame();
+			h.Images.Remove(bad);
+			h.Frame();
+			Assert.Equal(i + 1, h.Errors.Count);
+		}
+	}
+
+	// Cameras and the UI write sRGB bytes, which it would be sampled without decoding.
+	[GpuFact]
+	public void LinearImageAsRenderTargetIsReported()
+	{
+		using var h = new RenderHarness();
+		var linear = Image.NewRenderTarget(8, 8);
+		linear.Format = ImageFormat.Rgba8Unorm;
+		var target = h.Images.Add(linear);
+		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red), target: target);
+		h.Frame();
+		h.Frame();
+		Assert.Contains("Rgba8UnormSrgb", Assert.Single(h.Errors).Error.Message);
+		Assert.False(h.GpuImages.TryGet(target, out _));
 	}
 
 	[GpuFact]
@@ -444,6 +549,27 @@ public class RenderCoreTests
 		h.Frame();
 		Assert.InRange(h.Pixel(32, 32).R, 127, 128);
 		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void WrongPassIsTheSourceOfItsError()
+	{
+		using var h = new RenderHarness();
+		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame) =>
+		{
+			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
+			foreach (var label in new[] { "good pass", "bad pass", "last pass" })
+			{
+				var pass = frame.Value.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
+				if (label == "bad pass")
+					wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+				wgpuRenderPassEncoderEnd(pass);
+				wgpuRenderPassEncoderRelease(pass);
+			}
+		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Equal("bad pass", Assert.Single(h.Errors).Source);
 	}
 
 	[GpuFact]
@@ -554,6 +680,25 @@ public class RenderCoreTests
 	}
 
 	[GpuFact]
+	public unsafe void NoSystemRunsWhenTheDeviceWasLostBetweenFrames()
+	{
+		using var device = RenderDevice.Create();
+		var app = new App(ThreadingMode.Single);
+		var errors = new List<string>();
+		var drawn = 0;
+		app.SetErrorHandler((source, error) => errors.Add(error.Message));
+		app.AddPlugin(new RenderPlugin { Device = device });
+		app.GetResource<RenderApp>().App.AddSystem(() => { drawn++; }).InStage(RenderSteps.Queue).Build();
+		app.Update();
+		wgpuDeviceDestroy(device.Device);
+		app.Update();
+		app.Update();
+		Assert.Equal(1, drawn);
+		Assert.Contains("lost", Assert.Single(errors));
+		app.GetResource<RenderApp>().Dispose();
+	}
+
+	[GpuFact]
 	public void PluginWithoutADeviceMakesAndFreesItsOwn()
 	{
 		var app = new App(ThreadingMode.Single);
@@ -565,18 +710,14 @@ public class RenderCoreTests
 		app.Update();
 	}
 
-	[GpuFact]
+	[WindowsGpuFact]
 	public void BackendVariable()
 	{
-		if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable(ChildVariable) is not null)
-			return;
 		Assert.Equal("D3D12", ReadBackend("dx12"));
 		Assert.Equal("Vulkan", ReadBackend("vulkan"));
 		// An unknown value is ignored, with a message.
 		Assert.Single(System.Text.RegularExpressions.Regex.Matches(ReadBackend("quantum"), "quantum"));
 	}
-
-	private const string ChildVariable = "TINYECS_BACKEND_CHILD";
 
 	// Another process: a device reads the variable once, when it is made.
 	private static string ReadBackend(string backend)
@@ -584,15 +725,7 @@ public class RenderCoreTests
 		var file = Path.GetTempFileName();
 		try
 		{
-			var start = new ProcessStartInfo("dotnet", ["vstest", typeof(RenderCoreTests).Assembly.Location, $"/Tests:{nameof(BackendChild)}"])
-			{
-				RedirectStandardOutput = true,
-				Environment = { ["WGPU_BACKEND"] = backend, [ChildVariable] = file },
-			};
-			using var child = Process.Start(start)!;
-			var output = child.StandardOutput.ReadToEnd();
-			child.WaitForExit();
-			Assert.True(child.ExitCode == 0, output);
+			ChildProcess.Run(nameof(BackendChild), file, backend);
 			return File.ReadAllText(file);
 		}
 		finally
@@ -601,18 +734,16 @@ public class RenderCoreTests
 		}
 	}
 
-	/// <summary>Does something only in the child process of <see cref="BackendVariable"/>.</summary>
-	[Fact]
+	/// <summary>Writes the backend and the errors to the file it is given.</summary>
+	[ChildFact]
 	public void BackendChild()
 	{
-		if (Environment.GetEnvironmentVariable(ChildVariable) is not { } file)
-			return;
 		using var h = new RenderHarness();
 		h.Frame();
 		h.Frame();
 		var text = $"{RenderHarness.Device.Backend}";
 		foreach (var (source, error) in h.Errors)
 			text += $" {source} {error.Message}";
-		File.WriteAllText(file, text);
+		File.WriteAllText(ChildProcess.Argument!, text);
 	}
 }
