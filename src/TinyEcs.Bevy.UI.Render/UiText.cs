@@ -7,7 +7,7 @@ using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 namespace TinyEcs.Bevy.UI.Render;
 
 /// <summary>A rectangle to paint, in physical pixels.</summary>
-internal struct UiQuad
+internal struct UiPiece
 {
 	public Rect Rect;
 	/// <summary>What of the texture it shows, in texels: a glyph page may still grow after the quad is made. Empty: a
@@ -31,11 +31,11 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 	public static void RequireMultilineCommand(App app) => app.RequireComponent<MultilineText, UiCustom>();
 
 	/// <summary>Adds the glyphs of a text command, over the selection and under the caret of a field whose text it is.</summary>
-	/// <param name="scale">Physical pixels per layout unit.</param>
+	/// <param name="clip">Lines and glyphs outside it may be left out.</param>
 	// shortcut: glyphs take the vertical scale, so an output stretched one way spaces them wrong, stretch the quads if one ever is.
-	public void Text(in RenderCommand command, ReadOnlySpan<TextSpan> spans, SelfEditOverlay overlay, Vector2 scale, List<UiQuad> to)
+	public void Text(in RenderCommand command, ReadOnlySpan<TextSpan> spans, SelfEditOverlay overlay, in UiSpace space, in UiScissor clip, List<UiPiece> to)
 	{
-		Selection(overlay, command.Id, scale, to);
+		Selection(overlay, command.Id, space, to);
 		ref readonly var data = ref command.Text;
 		if (measurer.Find(data.FontId) is { } font && !string.IsNullOrEmpty(data.Text))
 		{
@@ -56,34 +56,34 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 					_ => 0,
 				};
 				Run(font, data.Text, line.Start, line.Start + line.Length, data.FontSize, data.LetterSpacing,
-					new Vector2(MathF.Truncate(box.X) + room, baseline), scale, data.TextColor, spans, ref colors, to);
+					new Vector2(MathF.Truncate(box.X) + room, baseline), space, clip, data.TextColor, spans, ref colors, to);
 				baseline += lineHeight;
 			}
 		}
-		Caret(overlay, command.Id, scale, to);
+		Caret(overlay, command.Id, space, to);
 	}
 
 	/// <summary>Adds the selection of the focused self-editable field, when it goes on this command: the field's
 	/// rectangle, else its text.</summary>
-	public static void Selection(SelfEditOverlay overlay, uint commandId, Vector2 scale, List<UiQuad> to)
+	public static void Selection(SelfEditOverlay overlay, uint commandId, in UiSpace space, List<UiPiece> to)
 	{
 		if (!overlay.Active || !overlay.SelOn || overlay.SelPaintId != commandId)
 			return;
 		foreach (ref readonly var r in overlay.SelRects.AsSpan(0, overlay.SelRectCount))
-			Fill(r.X, r.Y, r.W, r.H, SelfEditGeometry.SelectionColor, scale, to);
+			Fill(r.X, r.Y, r.W, r.H, SelfEditGeometry.SelectionColor, space, to);
 	}
 
 	/// <summary>Adds the caret of the focused self-editable field, when it goes on this command: the field's text, else
 	/// its rectangle.</summary>
-	public static void Caret(SelfEditOverlay overlay, uint commandId, Vector2 scale, List<UiQuad> to)
+	public static void Caret(SelfEditOverlay overlay, uint commandId, in UiSpace space, List<UiPiece> to)
 	{
 		if (overlay.Active && overlay.CaretOn && overlay.CaretPaintId == commandId)
-			Fill(overlay.CaretX, overlay.CaretY, overlay.CaretW, overlay.CaretH, overlay.CaretColor, scale, to);
+			Fill(overlay.CaretX, overlay.CaretY, overlay.CaretW, overlay.CaretH, overlay.CaretColor, space, to);
 	}
 
 	/// <summary>Adds the selection, value and caret of a wrapped field, whose command has this box.</summary>
-	/// <param name="scale">Physical pixels per layout unit.</param>
-	public void Multiline(in MultilineText field, in TextFont font, UiColor color, in BoundingBox box, Vector2 scale, List<UiQuad> to)
+	/// <param name="clip">Lines and glyphs outside it may be left out.</param>
+	public void Multiline(in MultilineText field, in TextFont font, UiColor color, in BoundingBox box, in UiSpace space, in UiScissor clip, List<UiPiece> to)
 	{
 		if (measurer.Find(font.FontId) is not { } face)
 			return;
@@ -111,24 +111,28 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 				if (field.SelEnd >= next)
 					end += SelfEditGeometry.NewlineStubWidth;
 				if (SelfEditGeometry.SelectionSpan(x, from, end, x, right, out var left, out var width))
-					Fill(left, y + i * lineHeight + inkTop, width, inkHeight, SelfEditGeometry.SelectionColor, scale, to);
+					Fill(left, y + i * lineHeight + inkTop, width, inkHeight, SelfEditGeometry.SelectionColor, space, to);
 			}
 
 		var colors = new TextSpanCursor();
 		for (var i = 0; i < _lines.Count; i++)
 			Run(face, text, _lines[i].Start, _lines[i].Start + _lines[i].Length, font.Size, 0,
-				new Vector2(x, y + i * lineHeight + face.Ascent(font.Size)), scale, color, default, ref colors, to);
+				new Vector2(x, y + i * lineHeight + face.Ascent(font.Size)), space, clip, color, default, ref colors, to);
 
 		if (field.CaretOn && SelfEditGeometry.CaretX(x, field.CaretX, x, right, out var caret))
-			Fill(caret, y + field.CaretY, SelfEditGeometry.CaretWidth, field.CaretH, color, scale, to);
+			Fill(caret, y + field.CaretY, SelfEditGeometry.CaretWidth, field.CaretH, color, space, to);
 	}
 
 	/// <summary>The glyphs of a line, from the pen <paramref name="at"/> on its baseline: advances as in
 	/// <see cref="LineBreaker"/>.</summary>
-	private void Run(Font font, ReadOnlySpan<char> text, int start, int end, float size, float letterSpacing, Vector2 at, Vector2 scale,
-		UiColor color, ReadOnlySpan<TextSpan> spans, ref TextSpanCursor colors, List<UiQuad> to)
+	private void Run(Font font, ReadOnlySpan<char> text, int start, int end, float size, float letterSpacing, Vector2 at, in UiSpace space,
+		in UiScissor clip, UiColor color, ReadOnlySpan<TextSpan> spans, ref TextSpanCursor colors, List<UiPiece> to)
 	{
-		var baseline = MathF.Round(at.Y * scale.Y);
+		// Ink is taken to stay within two heights of the pen: a letter with accents reaches over the ascender.
+		var reach = 2 * size * space.PixelsPerUnit;
+		var baseline = UiPaintList.Whole(space.ToPixels(at)).Y;
+		if (baseline + reach.Y < clip.Y || baseline - reach.Y > clip.Y + clip.Height)
+			return;
 		var (width, previous) = (0f, -1);
 		for (var i = start; i < end;)
 		{
@@ -137,10 +141,13 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 			if (previous >= 0)
 				width += letterSpacing + font.Kerning(previous, glyph, size);
 			var ink = colors.TryColor(spans, i, out var own) ? own : color;
-			if (ink.IsVisible && atlas.TryGet(font, glyph, size * scale.Y, out var slot))
+			var pen = UiPaintList.Whole(space.ToPixels(new Vector2(at.X + width, 0))).X;
+			var advance = font.Advance(glyph, size);
+			var shows = pen + advance * space.PixelsPerUnit.X + reach.X >= clip.X && pen - reach.X <= clip.X + clip.Width;
+			if (shows && ink.IsVisible && atlas.TryGet(font, glyph, size * space.PixelsPerUnit.Y, out var slot))
 			{
-				var min = new Vector2(MathF.Round((at.X + width) * scale.X) + slot.Left, baseline + slot.Top);
-				to.Add(new UiQuad
+				var min = new Vector2(pen + slot.Left, baseline + slot.Top);
+				to.Add(new UiPiece
 				{
 					Rect = new Rect { Min = min, Max = min + new Vector2(slot.QuadWidth, slot.QuadHeight) },
 					Texels = new Rect { Min = new Vector2(slot.X, slot.Y), Max = new Vector2(slot.X + slot.Width, slot.Y + slot.Height) },
@@ -148,17 +155,17 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 					Page = slot.Page,
 				});
 			}
-			width += font.Advance(glyph, size);
+			width += advance;
 			previous = glyph;
 			i += count;
 		}
 	}
 
 	/// <summary>A flat rectangle on whole pixels, one at least.</summary>
-	private static void Fill(float x, float y, float width, float height, UiColor color, Vector2 scale, List<UiQuad> to)
+	private static void Fill(float x, float y, float width, float height, UiColor color, in UiSpace space, List<UiPiece> to)
 	{
-		var min = new Vector2(MathF.Round(x * scale.X), MathF.Round(y * scale.Y));
-		var size = new Vector2(MathF.Max(1, MathF.Round(width * scale.X)), MathF.Max(1, MathF.Round(height * scale.Y)));
-		to.Add(new UiQuad { Rect = new Rect { Min = min, Max = min + size }, Color = color });
+		var min = UiPaintList.Whole(space.ToPixels(new Vector2(x, y)));
+		var size = Vector2.Max(Vector2.One, UiPaintList.Whole(new Vector2(width, height) * space.PixelsPerUnit));
+		to.Add(new UiPiece { Rect = new Rect { Min = min, Max = min + size }, Color = color });
 	}
 }

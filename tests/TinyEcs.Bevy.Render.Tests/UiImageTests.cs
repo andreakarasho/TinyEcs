@@ -21,10 +21,10 @@ public class UiImageTests
 		Image = new ImageRenderData { ImageData = data },
 	};
 
-	private static (UiQuad[] Quads, UiImageShape Shape) Paint(RenderCommand command, int width, int height, float scale = 1, float uiScale = 1)
+	private static (UiPiece[] Quads, UiImageShape Shape) Paint(RenderCommand command, int width, int height, float scale = 1, float uiScale = 1)
 	{
-		var quads = new List<UiQuad>();
-		var shape = UiImages.Add(command, width, height, new Vector2(scale), uiScale, Scratch, quads);
+		var quads = new List<UiPiece>();
+		var shape = UiImages.Add(command, width, height, new() { PixelsPerUnit = new(scale) }, uiScale, Scratch, quads);
 		return (quads.ToArray(), shape);
 	}
 
@@ -66,14 +66,11 @@ public class UiImageTests
 	}
 
 	[Fact]
-	public void ShapeCarriesRoundingAndRotation()
+	public void ShapeCarriesTheRotation()
 	{
 		var draw = new UiImageDraw { Image = Handle, Fit = ImageFit.Stretch with { Rotate = 1.2f } };
 		var command = Command(draw, new BoundingBox(10, 20, 100, 50));
-		command.Image.CornerRadius = new CornerRadius(1, 2, 3, 4);
 		var shape = Paint(command, 4, 4, 2).Shape;
-		Assert.Equal(R(20, 40, 220, 140), shape.Box);
-		Assert.Equal(new CornerRadius(2, 4, 6, 8), shape.Radius);
 		Assert.Equal((1.2f, new Vector2(120, 90), false), (shape.Rotate, shape.Pivot, shape.Repeat));
 
 		// It turns around the image, not the box: here at the left.
@@ -162,7 +159,7 @@ public class UiImageTests
 	[Fact]
 	public void ImagesAllocateNothingOnceWarm()
 	{
-		var quads = new List<UiQuad>();
+		var quads = new List<UiPiece>();
 		var commands = new[]
 		{
 			Command(Handle, new BoundingBox(0, 0, 50, 50)),
@@ -178,7 +175,7 @@ public class UiImageTests
 			foreach (ref readonly var command in commands.AsSpan())
 			{
 				UiImages.HandleOf(command.Image.ImageData);
-				UiImages.Add(command, 16, 16, Vector2.One, 1, Scratch, quads);
+				UiImages.Add(command, 16, 16, new() { PixelsPerUnit = Vector2.One }, 1, Scratch, quads);
 			}
 		}
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);

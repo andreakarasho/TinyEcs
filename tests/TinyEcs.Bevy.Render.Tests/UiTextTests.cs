@@ -10,6 +10,11 @@ public class UiTextTests
 {
 	private static readonly Font Roboto = FontTests.Roboto;
 
+	/// Clips nothing.
+	private static readonly UiScissor All = new(-1 << 24, -1 << 24, 1 << 25, 1 << 25);
+
+	private static UiSpace Space(float scale) => new() { PixelsPerUnit = new Vector2(scale) };
+
 	/// The text painter with Roboto as font 0.
 	private sealed class Painter
 	{
@@ -18,7 +23,7 @@ public class UiTextTests
 		public readonly GlyphAtlas Atlas;
 		public readonly UiText Text;
 		public readonly SelfEditOverlay Overlay = new();
-		public readonly List<UiQuad> Quads = new();
+		public readonly List<UiPiece> Quads = new();
 
 		public Painter(int largest = 1024)
 		{
@@ -29,10 +34,10 @@ public class UiTextTests
 			Text = new UiText(Measurer, Atlas);
 		}
 
-		public UiQuad[] Paint(RenderCommand command, float scale = 1, TextSpan[]? spans = null)
+		public UiPiece[] Paint(RenderCommand command, float scale = 1, TextSpan[]? spans = null, UiScissor? clip = null)
 		{
 			Quads.Clear();
-			Text.Text(command, spans, Overlay, new Vector2(scale), Quads);
+			Text.Text(command, spans, Overlay, Space(scale), clip ?? All, Quads);
 			return Quads.ToArray();
 		}
 
@@ -55,14 +60,14 @@ public class UiTextTests
 	private static float Width(string text) => new Painter().Measurer.MeasureWidth(text, 0, 20);
 
 	/// The baseline of a quad, from its glyph's own offset.
-	private static float Baseline(UiQuad quad, char c, float px)
+	private static float Baseline(UiPiece quad, char c, float px)
 	{
 		Roboto.Rasterize(Roboto.Glyph(c), px, out var bitmap);
 		return quad.Rect.Min.Y - bitmap.Top;
 	}
 
 	/// What the quads put on a surface.
-	private static byte[] Picture(GlyphAtlas atlas, IEnumerable<UiQuad> quads, int width, int height)
+	private static byte[] Picture(GlyphAtlas atlas, IEnumerable<UiPiece> quads, int width, int height)
 	{
 		var picture = new byte[width * height];
 		foreach (var q in quads)
@@ -502,7 +507,7 @@ public class UiTextTests
 						foreach (var quad in p.Paint(command, scale))
 							Assert.True(float.IsFinite(quad.Rect.Min.X) && float.IsFinite(quad.Rect.Max.Y));
 						p.Text.Multiline(new MultilineText((int)size, text!) { SelStart = 0, SelEnd = 99, CaretOn = true },
-							new TextFont { Size = fontSize }, UiColor.White, command.BoundingBox, new Vector2(scale), p.Quads);
+							new TextFont { Size = fontSize }, UiColor.White, command.BoundingBox, Space(scale), All, p.Quads);
 					}
 	}
 
@@ -511,6 +516,30 @@ public class UiTextTests
 	{
 		var p = new Painter();
 		Assert.Equal(200_000, p.Paint(p.Measured(new string('a', 200_000))).Length);
+	}
+
+	[Fact]
+	public void WhatIsOutsideTheClipIsLeftOut()
+	{
+		var p = new Painter();
+		var command = p.Measured(string.Join('\n', Enumerable.Repeat("Ågj, words of a line, and more of them", 60)));
+		foreach (var scale in new[] { 1f, 1.5f })
+			foreach (var clip in new UiScissor[] { new(0, 0, 60, 40), new(75, 333, 41, 27), new(200, 600, 100, 100) })
+			{
+				byte[] Shown(UiPiece[] quads)
+				{
+					var picture = Picture(p.Atlas, quads, 300, 700);
+					for (var i = 0; i < picture.Length; i++)
+						if (i % 300 < clip.X || i % 300 >= clip.X + clip.Width || i / 300 < clip.Y || i / 300 >= clip.Y + clip.Height)
+							picture[i] = 0;
+					return picture;
+				}
+				var all = p.Paint(command, scale);
+				var some = p.Paint(command, scale, clip: clip);
+				Assert.True(some.Length < all.Length / 5);
+				Assert.Equal(Shown(all), Shown(some));
+				Assert.Contains((byte)255, Shown(some));
+			}
 	}
 
 	// ── selection and caret ─────────────────────────────────────────────────
@@ -528,10 +557,10 @@ public class UiTextTests
 		var quads = p.Paint(command, 1.5f);
 		Assert.Equal(4, quads.Length);
 		Assert.Equal(SelfEditGeometry.SelectionColor, quads[0].Color);
-		Assert.Equal(new Rect { Min = new Vector2(15, 17), Max = new Vector2(15 + 13, 17 + 22) }, quads[0].Rect);
+		Assert.Equal(new Rect { Min = new Vector2(15, 17), Max = new Vector2(15 + 13, 17 + 23) }, quads[0].Rect);
 		Assert.Equal(Vector2.Zero, quads[0].Texels.Size);
 		Assert.Equal(UiColor.Red, quads[3].Color);
-		Assert.Equal(new Rect { Min = new Vector2(37, 17), Max = new Vector2(40, 39) }, quads[3].Rect);
+		Assert.Equal(new Rect { Min = new Vector2(37, 17), Max = new Vector2(40, 40) }, quads[3].Rect);
 
 		// Never thinner than a pixel.
 		Assert.Equal(1, p.Paint(command, 0.1f)[^1].Rect.Size.X);
@@ -540,8 +569,8 @@ public class UiTextTests
 		o.SelPaintId = 6;
 		Assert.Equal(3, p.Paint(command).Length);
 		p.Quads.Clear();
-		UiText.Selection(o, 6, Vector2.One, p.Quads);
-		UiText.Caret(o, 6, Vector2.One, p.Quads);
+		UiText.Selection(o, 6, Space(1), p.Quads);
+		UiText.Caret(o, 6, Space(1), p.Quads);
 		Assert.Equal(SelfEditGeometry.SelectionColor, Assert.Single(p.Quads).Color);
 
 		// An empty field still has its caret; another field, or none, has nothing.
@@ -553,10 +582,10 @@ public class UiTextTests
 		Assert.Empty(p.Paint(command));
 	}
 
-	private static UiQuad[] Field(Painter p, MultilineText field, float scale = 1)
+	private static UiPiece[] Field(Painter p, MultilineText field, float scale = 1)
 	{
 		p.Quads.Clear();
-		p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.Red, new BoundingBox(10.6f, 20.6f, field.WrapWidth, 80), new Vector2(scale), p.Quads);
+		p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.Red, new BoundingBox(10.6f, 20.6f, field.WrapWidth, 80), Space(scale), All, p.Quads);
 		return p.Quads.ToArray();
 	}
 
@@ -668,8 +697,8 @@ public class UiTextTests
 				before = GC.GetAllocatedBytesForCurrentThread();
 			p.Atlas.BeginFrame();
 			p.Quads.Clear();
-			p.Text.Text(command, spans, o, new Vector2(1.5f), p.Quads);
-			p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.White, new BoundingBox(0, 0, 60, 80), new Vector2(1.5f), p.Quads);
+			p.Text.Text(command, spans, o, Space(1.5f), All, p.Quads);
+			p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.White, new BoundingBox(0, 0, 60, 80), Space(1.5f), All, p.Quads);
 			foreach (var page in p.Atlas.Pages)
 				page.TakeChanged();
 		}

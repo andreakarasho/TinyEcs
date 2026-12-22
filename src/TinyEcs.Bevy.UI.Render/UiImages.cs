@@ -25,13 +25,11 @@ public sealed class UiImageDraw
 /// <summary>What the quads of an image share, in physical pixels.</summary>
 internal struct UiImageShape
 {
-	/// <summary>The element, whose corners cut the quads.</summary>
-	public Rect Box;
-	public CornerRadius Radius;
-	/// <summary>Radians, clockwise, the quads and their cut corners are turned by around <see cref="Pivot"/>.</summary>
+	/// <summary>Radians, clockwise, the quads and the element's corners, which cut them, are turned by around
+	/// <see cref="Pivot"/>.</summary>
 	public float Rotate;
 	public Vector2 Pivot;
-	/// <summary>Texels go past the image: sample it repeating, whatever its own address mode.</summary>
+	/// <summary>Texels go past the image, which starts again there.</summary>
 	public bool Repeat;
 }
 
@@ -43,21 +41,15 @@ internal static class UiImages
 		=> data is UiImageDraw draw ? draw.Image : data is Handle<Image> handle ? handle : default;
 
 	/// <summary>Adds the quads of an image command, <paramref name="width"/> x <paramref name="height"/> being the size of its
-	/// image. They touch but do not overlap: only the edge of <see cref="UiImageShape.Box"/> may be smoothed.</summary>
-	/// <param name="scale">Physical pixels per layout unit.</param>
+	/// image. They touch but do not overlap: only the edge of them all may be smoothed.</summary>
 	/// <param name="uiScale"><see cref="UiScale"/>: layout units per CSS pixel.</param>
 	/// <param name="scratch">Reused between calls.</param>
-	public static UiImageShape Add(in RenderCommand command, int width, int height, Vector2 scale, float uiScale, List<FitRects> scratch, List<UiQuad> to)
+	public static UiImageShape Add(in RenderCommand command, int width, int height, in UiSpace space, float uiScale, List<FitRects> scratch, List<UiPiece> to)
 	{
 		var box = command.BoundingBox;
 		var origin = new Vector2(box.X, box.Y);
-		var radius = command.Image.CornerRadius;
-		var shape = new UiImageShape
-		{
-			Box = new Rect { Min = origin * scale, Max = new Vector2(box.Right, box.Bottom) * scale },
-			Radius = new CornerRadius(radius.TopLeft * scale.Y, radius.TopRight * scale.Y, radius.BottomLeft * scale.Y, radius.BottomRight * scale.Y),
-		};
-		shape.Pivot = (shape.Box.Min + shape.Box.Max) / 2;
+		var toPixels = space;
+		var shape = new UiImageShape { Pivot = space.ToPixels(origin + new Vector2(box.Width, box.Height) / 2) };
 
 		var draw = command.Image.ImageData as UiImageDraw;
 		var tint = command.Image.BackgroundColor.IsVisible ? command.Image.BackgroundColor : UiColor.White;
@@ -84,7 +76,7 @@ internal static class UiImages
 		}
 		if (scratch.Count == 0)
 		{
-			shape.Pivot = (origin + new Vector2(placed.X + placed.Z / 2, placed.Y + placed.W / 2)) * scale;
+			shape.Pivot = space.ToPixels(origin + new Vector2(placed.X + placed.Z / 2, placed.Y + placed.W / 2));
 			if (fit.Rects(box.Width, box.Height, width, height, uiScale) is { } whole)
 				scratch.Add(whole);
 		}
@@ -94,9 +86,9 @@ internal static class UiImages
 		return shape;
 
 		void Quad(Vector2 min, Vector2 max, Vector2 texelMin, Vector2 texelMax)
-			=> to.Add(new UiQuad
+			=> to.Add(new UiPiece
 			{
-				Rect = new Rect { Min = (origin + min) * scale, Max = (origin + max) * scale },
+				Rect = new Rect { Min = toPixels.ToPixels(origin + min), Max = toPixels.ToPixels(origin + max) },
 				Texels = new Rect { Min = texelMin, Max = texelMax },
 				Color = tint,
 			});

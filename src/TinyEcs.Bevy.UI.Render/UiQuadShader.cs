@@ -55,6 +55,14 @@ internal static class UiQuadShader
 		const LINEAR_GRADIENT = 2u;
 		const RADIAL_GRADIENT = 3u;
 		const SHADOW = 4u;
+		const IMAGE = 5u;
+		const GLYPH = 6u;
+		// UiImageFlags
+		const REPEAT = 1u;
+		const PREMULTIPLIED = 2u;
+
+		@group(1) @binding(0) var picture: texture_2d<f32>;
+		@group(1) @binding(1) var picture_sampler: sampler;
 
 		struct Varyings { @builtin(position) position: vec4f, @location(0) @interpolate(flat) index: u32 }
 
@@ -64,6 +72,15 @@ internal static class UiQuadShader
 			if (quad.kind == SHADOW) {
 				let reach = ceil(3.0 * quad.sigma);
 				box += vec4f(-reach, -reach, reach, reach);
+			}
+			let turn = quad.right_color;
+			if (quad.kind == IMAGE && turn.w != 0.0) {
+				// What it covers once turned; the fragments outside of it are empty.
+				let half = (box.zw - box.xy) * 0.5;
+				let from_pivot = box.xy + half - turn.xy;
+				let center = turn.xy + vec2f(turn.z * from_pivot.x - turn.w * from_pivot.y, turn.w * from_pivot.x + turn.z * from_pivot.y);
+				let reach = vec2f(dot(abs(turn.zw), half), dot(abs(turn.wz), half));
+				box = vec4f(center - reach, center + reach);
 			}
 			let corner = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1))[i];
 			// Only what is on the output: a box may be millions of pixels long.
@@ -130,6 +147,26 @@ internal static class UiQuadShader
 			return saturate(sum * 0.5 * height / (2.50662827 * sigma));
 		}
 
+		fn to_srgb(c: vec3f) -> vec3f {
+			let l = saturate(c);
+			return select(1.055 * pow(l, vec3f(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3f(0.0031308));
+		}
+		// An image is sampled as linear values, whatever its format, and the UI blends sRGB ones.
+		fn image(at: vec2f, quad: Quad) -> vec4f {
+			let turn = quad.right_color; // the pivot, cosine and sine
+			let limits = quad.bottom_color;
+			let d = at - turn.xy;
+			let p = select(turn.xy + vec2f(turn.z * d.x + turn.w * d.y, turn.z * d.y - turn.w * d.x), at, turn.w == 0.0);
+			if (any(p < quad.box.xy) || any(p >= quad.box.zw)) { return vec4f(0); }
+			let size = vec2f(textureDimensions(picture));
+			var texel = quad.gradient.xy + (p - quad.box.xy) * quad.gradient.zw;
+			if ((quad.first_stop & REPEAT) != 0u) { texel = fract(texel / size) * size; }
+			var color = textureSampleLevel(picture, picture_sampler, max(min(texel, limits.zw), limits.xy) / size, 0.0);
+			if ((quad.first_stop & PREMULTIPLIED) != 0u) { color = vec4f(color.rgb / max(color.a, 1e-4), color.a); }
+			let shown = min(coverage(p, quad.widths, quad.radii, quad.radii), coverage(p, quad.left_color, vec4f(0), vec4f(0)));
+			return vec4f(to_srgb(color.rgb) * color.a, color.a) * quad.color * shown;
+		}
+
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
 			let quad = quads[in.index];
 			let p = in.position.xy;
@@ -140,7 +177,8 @@ internal static class UiQuadShader
 				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, quad) * coverage(p, quad.box, quad.radii, quad.radii); }
 				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
 				case SHADOW: { return quad.color * shadow(p, quad); }
-				// Images and glyphs go here, with their texture in @group(1).
+				case IMAGE: { return image(p, quad); }
+				case GLYPH: { return quad.color * textureSampleLevel(picture, picture_sampler, (g.xy + inside * g.zw) / vec2f(textureDimensions(picture)), 0.0).r; }
 				default: { return quad.color * coverage(p, quad.box, quad.radii, quad.radii); }
 			}
 		}
