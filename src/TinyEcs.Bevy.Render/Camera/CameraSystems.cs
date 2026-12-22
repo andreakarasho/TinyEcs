@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render;
 

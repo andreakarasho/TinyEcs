@@ -1,3 +1,5 @@
+using TinyEcs.Bevy.Windowing;
+
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>The stages of rendering in the game's <see cref="App"/>, after <see cref="Stage.Last"/>.</summary>

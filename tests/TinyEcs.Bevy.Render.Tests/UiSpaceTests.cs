@@ -2,6 +2,7 @@ using System.Numerics;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
 

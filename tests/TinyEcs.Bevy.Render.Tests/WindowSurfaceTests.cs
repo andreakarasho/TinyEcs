@@ -1,6 +1,7 @@
 using SDL;
 using TinyEcs.Bevy.UI.Render;
 using WebGPU;
+using TinyEcs.Bevy.Windowing;
 using static SDL.SDL3;
 using static WebGPU.WebGPU;
 

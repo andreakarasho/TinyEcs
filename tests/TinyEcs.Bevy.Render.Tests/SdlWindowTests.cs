@@ -2,6 +2,7 @@ using System.Numerics;
 using SDL;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.Windowing;
 using static SDL.SDL3;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -13,6 +14,10 @@ public sealed unsafe class SdlWindowTests : IDisposable
 
 	private static void UseDriver(ReadOnlySpan<byte> name)
 		=> Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, name, SDL_HintPriority.SDL_HINT_OVERRIDE));
+
+	[Fact]
+	public void SdlBringsNoRenderer()
+		=> Assert.DoesNotContain(typeof(SdlWindowPlugin).Assembly.GetReferencedAssemblies(), a => a.Name!.Contains("Render"));
 
 	private readonly App _app = new(new World(), ThreadingMode.Single);
 	private readonly List<char> _chars = [];

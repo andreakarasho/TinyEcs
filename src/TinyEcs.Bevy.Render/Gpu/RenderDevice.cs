@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Unicode;
+using TinyEcs.Bevy.Windowing;
 using WebGPU;
 using static WebGPU.WebGPU;
 

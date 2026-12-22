@@ -6,6 +6,7 @@ using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 using Color = TinyEcs.Bevy.Render.Color;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
