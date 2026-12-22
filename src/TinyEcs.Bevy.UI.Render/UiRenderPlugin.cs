@@ -79,8 +79,9 @@ public sealed class UiRenderPlugin : IPlugin
 		app.AddSystem((ResMut<Assets<Image>> images) =>
 		{
 			if (app.HasResource<MarkupDocuments>())
-				(markup ??= new(app.GetResource<MarkupDocuments>(), images.Value, app.ReportError)).SetHooks();
-		}).InStage(InputPlugin.FeedStage).Build();
+				(markup ??= new(app.GetResource<MarkupDocuments>(), images.Value,
+					app.HasResource<RenderApp>() ? app.GetResource<RenderApp>().Device.MaxTextureSize : int.MaxValue, app.ReportError)).SetHooks();
+		}).InStage(InputPlugin.FeedStage).SingleThreaded().Build();
 
 		if (app.HasResource<RenderApp>())
 			AddPainting(app, target, measurer, LargestGlyphPage);

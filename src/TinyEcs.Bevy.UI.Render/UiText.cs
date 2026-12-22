@@ -25,6 +25,8 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 	// Layout arithmetic can leave a box this much smaller than the width its text was measured to.
 	private const float WidthMargin = 0.01f;
 
+	// shortcut: line breaks are found again each frame, for all of a text (8.4 ms for 100,000 characters), keep them by
+	// text, font, size and width when a UI shows such texts.
 	private readonly List<TextLine> _lines = new();
 
 	/// <summary>Gives every <see cref="MultilineText"/> a render command of its own: the layout makes none for it.</summary>
@@ -142,6 +144,9 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 				width += letterSpacing + font.Kerning(previous, glyph, size);
 			var ink = colors.TryColor(spans, i, out var own) ? own : color;
 			var pen = UiPaintList.Whole(space.ToPixels(new Vector2(at.X + width, 0))).X;
+			// Letters set closer than they are wide may run back into the clip.
+			if (letterSpacing >= 0 && pen - reach.X > clip.X + clip.Width)
+				return;
 			var advance = font.Advance(glyph, size);
 			var shows = pen + advance * space.PixelsPerUnit.X + reach.X >= clip.X && pen - reach.X <= clip.X + clip.Width;
 			if (shows && ink.IsVisible && atlas.TryGet(font, glyph, size * space.PixelsPerUnit.Y, out var slot))

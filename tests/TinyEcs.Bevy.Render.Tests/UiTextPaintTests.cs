@@ -249,8 +249,29 @@ public sealed class UiTextPaintTests : UiScene
 		Is(Red, ((int)MathF.Round(caret.CaretX), (int)caret.CaretY + 1), ((int)MathF.Round(caret.CaretX) + 1, (int)(caret.CaretY + caret.CaretH) - 1));
 	}
 
+	// A field's gradients and image are painted after its background.
+	[GpuTheory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void SelectionIsOverAllThatFillsItsField(bool withImage)
+	{
+		Start();
+		var field = Box(10, 10, 80, 24, Red);
+		field.Set(new UiGradient { Value = [new Gradient { Stops = [(0, Blue), (1, Blue)] }] });
+		if (withImage)
+			field.Set(new UiImage { ImageData = _h.Images.Add(Image.FromPixels(1, 1, [0, 255, 0, 128])), Tint = White });
+		var under = withImage ? new UiColor(0, 128, 127) : Blue;
+		Field(field, "HH", 0, 2);
+		IsGlyph('H', 20, 10, 10 + Ascent(20), Selected(under), from: 15);
+		Is(under, (80, 20));
+		// Without a selection there is none.
+		Focus(field.ID, 2, 2);
+		IsGlyph('H', 20, 10, 10 + Ascent(20), under, from: 15);
+	}
+
 	[GpuTheory]
 	[InlineData(1)]
+	[InlineData(1.25f)]
 	[InlineData(1.5f)]
 	public void CaretXMatchesThePrefixWidth(float zoom)
 	{
@@ -387,15 +408,19 @@ public sealed class UiTextPaintTests : UiScene
 	public void HostileTextLeavesTheRest()
 	{
 		Start();
+		var rest = Rest();
 		foreach (var bad in new[] { float.NaN, float.PositiveInfinity, 3e38f })
 		{
-			Label(Node(bad, 10, 40, 20), "bad");
-			Label(Node(10, 10, bad, 20), "bad").Set(new TextSpacing { LineHeight = bad, Letters = bad });
-			Label(Node(10, -bad, 40, bad), "bad").Set(new TextJustify(TextAlignment.Right));
+			Label(Node(bad, 10, 40, 20), "bad", 12);
+			Label(Node(10, 10, bad, 20), "bad", 12).Set(new TextSpacing { LineHeight = bad, Letters = bad });
+			Label(Node(10, -bad, 40, bad), "bad", 12).Set(new TextJustify(TextAlignment.Right));
 		}
-		Label(Node(10, 60, 40, 20), "bad", ushort.MaxValue);
-		Box(80, 80, 20, 20, Green);
 		Frames(3);
-		Is(Green, (90, 90));
+		IsUnchanged(rest);
+
+		// Far larger than the output.
+		Label(Node(10, 10, 40, 20), "bad", ushort.MaxValue);
+		Frames();
+		IsSound();
 	}
 }

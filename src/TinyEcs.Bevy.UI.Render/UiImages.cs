@@ -1,4 +1,5 @@
 using System.Numerics;
+using StbImageSharp;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Markup;
 using TinyEcs.Bevy.UI.Paint;
@@ -7,7 +8,8 @@ using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 namespace TinyEcs.Bevy.UI.Render;
 
 /// <summary>An image and how it lies in its element, as the <see cref="UiImage.ImageData"/> of a <see cref="UiImage"/>. A
-/// plain <see cref="Handle{T}"/> there is stretched over the element.</summary>
+/// plain <see cref="Handle{T}"/> there is stretched over the element.
+/// <para>As in Bevy, scaling also mixes in the colour of transparent pixels: black ones leave a darker edge.</para></summary>
 public sealed class UiImageDraw
 {
 	/// <summary>The image.</summary>
@@ -53,7 +55,7 @@ internal static class UiImages
 
 		var draw = command.Image.ImageData as UiImageDraw;
 		var tint = command.Image.BackgroundColor.IsVisible ? command.Image.BackgroundColor : UiColor.White;
-		tint.A *= draw?.Opacity ?? 1;
+		tint.A *= Math.Clamp(draw?.Opacity ?? 1, 0, 1);
 		var fit = draw?.Fit ?? ImageFit.Stretch;
 		if (!tint.IsVisible || fit.Placed(box.Width, box.Height, width, height, uiScale) is not { } placed)
 			return shape;
@@ -96,8 +98,9 @@ internal static class UiImages
 }
 
 /// <summary>Draws the images of markup pages from their files, each read once.</summary>
+/// <param name="largest">The width and height the GPU takes: a file that claims more is not decoded.</param>
 /// <param name="report">Gets what failed and why, once for each file.</param>
-internal sealed class MarkupImages(MarkupDocuments pages, Assets<Image> images, Action<string, Exception> report)
+internal sealed class MarkupImages(MarkupDocuments pages, Assets<Image> images, int largest, Action<string, Exception> report)
 {
 	// Null: it could not be read.
 	private readonly Dictionary<string, (Handle<Image> Handle, Vector2 Size)?> _files = new();
@@ -140,13 +143,17 @@ internal sealed class MarkupImages(MarkupDocuments pages, Assets<Image> images, 
 		{
 			// False for a device name too, which would block when read.
 			if (!File.Exists(path))
-				throw new FileNotFoundException($"{path}: no such image file.");
-			var image = Image.FromFile(path);
+				throw new FileNotFoundException("no such image file.");
+			var bytes = File.ReadAllBytes(path);
+			if (ImageInfo.FromStream(new MemoryStream(bytes)) is { } info && Math.Max(info.Width, info.Height) > largest)
+				throw new InvalidDataException($"it is {info.Width}x{info.Height}, and this GPU takes up to {largest} pixels on a side.");
+			var image = Image.FromEncoded(bytes);
 			loaded = (images.Add(image), new Vector2(image.Width, image.Height));
 		}
-		catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+		// All, OutOfMemoryException too: what leaves this hook costs the whole page.
+		catch (Exception e)
 		{
-			report("markup image", e);
+			report("markup image", new InvalidDataException($"{path}: {e.Message}", e));
 		}
 		_files.Add(path, loaded);
 		return loaded;
