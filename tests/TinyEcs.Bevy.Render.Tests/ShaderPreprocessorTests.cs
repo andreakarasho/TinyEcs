@@ -38,6 +38,12 @@ public class ShaderPreprocessorTests
 		Assert.Contains("line 2", e.Message);
 	}
 
+	[Theory]
+	[InlineData("x\n  #import nothing here", "#import nothing here")]
+	[InlineData("#ifdef A // why\nx", "#ifdef A // why")]
+	public void MessageQuotesTheLine(string source, string line)
+		=> Assert.Contains(line, Assert.Throws<InvalidDataException>(() => Process(source)).Message);
+
 	[Fact]
 	public void IfdefElse()
 	{

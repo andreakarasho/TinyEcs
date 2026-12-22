@@ -1,0 +1,202 @@
+using SDL;
+using WebGPU;
+using static SDL.SDL3;
+using static WebGPU.WebGPU;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>Presents to a hidden window. Each test has its own device, as some lose it.</summary>
+public sealed unsafe class WindowSurfaceTests
+{
+	private sealed class Presenter : IDisposable
+	{
+		private readonly SDL_Window* _window;
+		private readonly ulong _entity;
+
+		public readonly WindowHandle Handle;
+		public readonly RenderDevice Device = RenderDevice.Create();
+		public readonly App App = new(ThreadingMode.Single);
+		public readonly List<string> Errors = [];
+
+		public Presenter()
+		{
+			// SdlWindowTests chooses the dummy driver.
+			Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "windows"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
+			Assert.True(SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO));
+			_window = SDL_CreateWindow("test", 320, 200, SDL_WindowFlags.SDL_WINDOW_HIDDEN | SDL_WindowFlags.SDL_WINDOW_RESIZABLE);
+			var props = SDL_GetWindowProperties(_window);
+			Handle = new(WindowSystem.Win32, SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0),
+				SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, 0));
+
+			App.SetErrorHandler((source, error) => Errors.Add($"{source}: {error.Message}"));
+			_entity = App.GetWorld().Entity().Set(new Window { LogicalSize = new(320, 200), Handle = Handle }).Set<PrimaryWindow>().ID;
+			App.AddPlugin(new RenderPlugin { Device = Device });
+			App.GetWorld().Entity().Set(new Camera2d());
+		}
+
+		public ref Window Window => ref App.GetWorld().Get<Window>(_entity);
+		public RenderApp Render => App.GetResource<RenderApp>();
+		public T Resource<T>() where T : notnull => Render.App.GetResource<T>();
+
+		public void Resize(int width, int height)
+		{
+			SDL_SetWindowSize(_window, width, height);
+			Window.LogicalSize = new(width, height);
+		}
+
+		/// <summary>Runs frames, and returns how many of them reached the window.</summary>
+		public int Frames(int count = 6)
+		{
+			var before = Resource<WindowSurface>().Presented;
+			for (var i = 0; i < count; i++)
+			{
+				SDL_PumpEvents();
+				App.Update();
+			}
+			return Resource<WindowSurface>().Presented - before;
+		}
+
+		public void Dispose()
+		{
+			Render.Dispose();
+			Device.Dispose();
+			SDL_DestroyWindow(_window);
+			SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
+		}
+	}
+
+	[WindowsGpuFact]
+	public void PresentsAtEverySize()
+	{
+		using var p = new Presenter();
+		Assert.Equal(6, p.Frames());
+		foreach (var (width, height) in new[] { (500, 300), (150, 80), (640, 480) })
+		{
+			p.Resize(width, height);
+			Assert.InRange(p.Frames(), 5, 6); // one may find the surface outdated
+			Assert.True(p.Resource<Outputs>().TryGetSize(default, out var w, out var h));
+			Assert.Equal((width, height), (w, h));
+		}
+		Assert.Empty(p.Errors);
+	}
+
+	[WindowsGpuFact]
+	public void ZeroSizeAndNoHandleSkipPresentingUntilTheyAreBack()
+	{
+		using var p = new Presenter();
+		p.Frames();
+		p.Window.LogicalSize = default;
+		Assert.Equal(0, p.Frames());
+		p.Resize(400, 300);
+		Assert.InRange(p.Frames(), 5, 6);
+
+		p.Window.Handle = default;
+		Assert.Equal(0, p.Frames());
+		p.Window.Handle = p.Handle;
+		Assert.Equal(6, p.Frames());
+		Assert.Empty(p.Errors);
+	}
+
+	[WindowsGpuFact]
+	public void AnotherWindowAndBack()
+	{
+		using var p = new Presenter();
+		using var other = new Presenter();
+		foreach (var handle in new[] { p.Handle, other.Handle, p.Handle })
+		{
+			p.Window.Handle = handle;
+			Assert.InRange(p.Frames(), 5, 6);
+		}
+		Assert.Empty(p.Errors);
+	}
+
+	[WindowsGpuFact]
+	public void PresentModeChanges()
+	{
+		using var p = new Presenter();
+		foreach (var mode in new[] { PresentMode.AutoNoVsync, PresentMode.AutoVsync, PresentMode.AutoNoVsync })
+		{
+			p.Window.PresentMode = mode;
+			Assert.InRange(p.Frames(), 5, 6);
+		}
+		Assert.Empty(p.Errors);
+	}
+
+	private sealed class NoIndicesDrawer : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => wgpuRenderPassEncoderDrawIndexed(pass.Encoder, 3, 1, 0, 0, 0);
+	}
+
+	[WindowsGpuFact]
+	public void DroppedFramesDoNotStopTheNextOnes()
+	{
+		using var p = new Presenter();
+		var bad = false;
+		var drawer = p.Resource<RenderPhases>().AddDrawer(new NoIndicesDrawer());
+		p.Render.App.AddSystem((ResMut<RenderPhases> phases) =>
+		{
+			if (bad)
+				phases.Value[0].Transparent.Add(new() { Drawer = drawer });
+		}).InStage(RenderSteps.Queue).Build();
+		p.Frames();
+
+		bad = true;
+		var began = System.Diagnostics.Stopwatch.GetTimestamp();
+		Assert.Equal(0, p.Frames());
+		Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalSeconds < 1); // DirectX 12 waited a second for each
+		bad = false;
+		Assert.InRange(p.Frames(), 5, 6);
+		Assert.StartsWith("camera pass", Assert.Single(p.Errors));
+	}
+
+	[WindowsGpuFact]
+	public void LostDeviceIsReportedOnceAndTheGameGoesOn()
+	{
+		using var p = new Presenter();
+		p.Frames();
+		wgpuDeviceDestroy(p.Device.Device);
+		Assert.Equal(0, p.Frames());
+		Assert.Contains("lost", Assert.Single(p.Errors));
+	}
+
+	// In its own process: after it, Vulkan crashes when another device presents.
+	[WindowsGpuFact]
+	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild), "run");
+
+	/// <summary>What the Present system does, with the loss in the middle of it.</summary>
+	[ChildFact]
+	public void LostInPresentChild()
+	{
+		using var p = new Presenter();
+		p.Frames();
+		var frame = p.Resource<RenderFrame>();
+		var surface = p.Resource<WindowSurface>();
+		frame.Begin();
+		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
+		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>(), frame));
+		wgpuDeviceDestroy(p.Device.Device);
+		surface.Finish(frame.Submit());
+
+		Assert.Equal(0, p.Frames());
+		Assert.Contains("lost", Assert.Single(p.Errors));
+	}
+
+	[WindowsGpuFact]
+	public void WarmFrameAllocatesNothing()
+	{
+		using var p = new Presenter();
+		p.Window.PresentMode = PresentMode.AutoNoVsync;
+		long before = 0, allocated = 0;
+		Stage first = Stage.Custom("BeforeExtract"), last = Stage.Custom("AfterRender");
+		p.App.AddStage(first).After(Stage.Last).Before(RenderStages.Extract);
+		p.App.AddStage(last).After(RenderStages.Render);
+		p.App.AddSystem(() => { before = GC.GetAllocatedBytesForCurrentThread(); }).InStage(first).Build();
+		p.App.AddSystem(() => { allocated += GC.GetAllocatedBytesForCurrentThread() - before; }).InStage(last).Build();
+		p.Frames(60);
+		allocated = 0;
+		Assert.InRange(p.Frames(100), 90, 100);
+		Assert.Equal(0, allocated);
+		Assert.Empty(p.Errors);
+	}
+}
