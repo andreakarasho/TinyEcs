@@ -298,10 +298,12 @@ public sealed class ActiveTextEdit : ITextEditHandler
     private string _keptText = string.Empty;
     private readonly TextEditState _kept = new(singleLine: true);
 
+    // The buffer is no longer the text the field has.
+    internal bool Edited => Value != _keptText;
+
     // The field took the buffer's text, or gave it a new one.
-    internal void KeepHistory(bool rebound = false)
+    internal void KeepHistory()
     {
-        if (!rebound && Value == _keptText) return;
         _keptText = Value;
         State.CopyHistoryTo(_kept);
     }
@@ -311,7 +313,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     internal void Revert(string value)
     {
         var (cursor, start, end) = (State.Cursor, State.SelectStart, State.SelectEnd);
-        if (Value == _keptText)
+        if (!Edited)
         {
             // No edit: the limit is another now, and may refuse the texts the undo steps lead to.
             SetBuffer(value);

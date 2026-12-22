@@ -538,7 +538,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.State.Initialize(singleLine: !wantMulti);
             a.State.RowCountPerPage = ActiveTextEdit.RowsPerPage;
             a.State.Cursor = a.Buffer.Length;
-            a.KeepHistory(rebound: true);
+            a.KeepHistory();
             a.Held = hold ? a.Caret : null;
             if (newField)
             {
@@ -1375,6 +1375,8 @@ public sealed class UiTextEditPlugin : IPlugin
                 value = kept;
             }
         }
+        // Nothing was edited: a text that differs is one the program set since SyncActiveEditor, which takes it next frame.
+        if (!a.Edited) return;
         // Read-only: undo whatever the keys did to the buffer, keep caret + selection.
         if (readOnlyQ.Contains(a.Entity) && textQ.TryGet(a.Entity, out var roRow))
         {

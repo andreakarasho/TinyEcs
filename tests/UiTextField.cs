@@ -1301,6 +1301,54 @@ public class UiTextFieldTests
 		Assert.InRange(world.Get<ScrollPosition>(ids.Page).OffsetY, 0, 80);
 	}
 
+	// The program may set the text of the focused field before or after the editor puts back what was typed.
+	[Theory]
+	[InlineData(true, "plain")]
+	[InlineData(false, "plain")]
+	[InlineData(true, "read-only")]
+	[InlineData(false, "read-only")]
+	[InlineData(true, "masked")]
+	[InlineData(false, "masked")]
+	[InlineData(true, "lines")]
+	[InlineData(false, "lines")]
+	public void A_text_the_program_sets_in_Update_stays(bool beforeWriteBack, string kind)
+	{
+		var app = MakeApp();
+		ulong field;
+		if (kind == "lines")
+			field = SpawnWrapped(app, "old", 180).Glyph;
+		else
+			field = SpawnField(app, "old", masked: kind == "masked");
+		var world = app.GetWorld();
+		if (kind == "read-only") world.Entity(field).Set(new ReadOnlyText());
+		var set = false;
+		var system = app.AddSystem((Query<Data<UiText>> texts, Query<Data<MaskedText>> masks, Query<Data<MultilineText>> lines) =>
+		{
+			if (!set) return;
+			set = false;
+			if (kind == "masked") { masks.Get(field).Deconstruct(out _, out var mask); mask.Ref.Value = "new text"; }
+			else if (kind == "lines") { lines.Get(field).Deconstruct(out _, out var multi); multi.Ref.Value = "new text"; }
+			else { texts.Get(field).Deconstruct(out _, out var text); text.Ref.Value = "new text"; texts.SetChanged<UiText>(field); }
+		}).InStage(BevyStage.Update).SingleThreaded();
+		(beforeWriteBack ? system.Before(UiTextEditPlugin.WriteBackLabel) : system.After(UiTextEditPlugin.WriteBackLabel)).Build();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		Assert.Equal(field, edit.Entity);
+		SetCaret(edit, 1);
+		app.Update();
+
+		set = true;
+		app.Update();
+		app.Update();
+		string Now() => kind switch { "masked" => world.Get<MaskedText>(field).Value, "lines" => world.Get<MultilineText>(field).Value, _ => Value(app, field) };
+		Assert.Equal("new text", Now());
+		Assert.Equal(8, edit.State.Cursor);
+		Type(app, "!");
+		Assert.Equal(kind == "read-only" ? "new text" : "new text!", Now());
+	}
+
 	private sealed class CountedWraps : ITextEditMeasurer
 	{
 		public int Count;
