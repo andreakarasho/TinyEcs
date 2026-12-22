@@ -71,6 +71,23 @@ public sealed class FxaaPassTests : IDisposable
 		Assert.Equal(1, Finished);
 	}
 
+	internal static Handle<Shader> ShaderOf(RenderHarness h)
+		=> Enumerable.Range(0, h.Shaders.Count).Select(i => new Handle<Shader>((uint)i, 1)).Single(shader => h.Shaders.GetMut(shader).ImportName == "tinyecs::fxaa");
+
+	[Fact]
+	public void RefusedPipelineMakesNoTexture()
+	{
+		Camera.Set<Hdr>();
+		Passes(); // the first frame clears a new target sooner
+		var without = Passes();
+		_h.Shaders.GetMut(ShaderOf(_h)).Source = "#import test::nowhere";
+		Camera.Set(new Fxaa());
+		_h.Frame();
+		Assert.Equal(without, _device.Passes);
+		Assert.Equal(0, Finished);
+		Assert.Contains("tinyecs::fxaa", Assert.Single(_h.Errors).Source);
+	}
+
 	[Fact]
 	public void TexturesFollowTheSize()
 	{
@@ -242,7 +259,7 @@ public sealed class FxaaTests : LitScene
 		Assert.Equal(0, Smoothed(new() { EdgeThreshold = sensitivity }));
 	}
 
-	// On black. What Ultra and Extreme tell apart there is less than a step of 8 bits.
+	// On black. For Ultra and Extreme that is less than a step of 8 bits.
 	[GpuTheory]
 	[InlineData(Sensitivity.Low, 0.0833f)]
 	[InlineData(Sensitivity.Medium, 0.0625f)]
@@ -252,6 +269,18 @@ public sealed class FxaaTests : LitScene
 		var quad = Quad(Unlit(Grey(GreyOf(threshold * 1.25f))));
 		Assert.True(Smoothed(new() { EdgeThresholdMin = sensitivity }) > 40);
 		Standard.GetMut(quad).BaseColor = Grey(GreyOf(threshold * 0.75f));
+		Assert.Equal(0, Smoothed(new() { EdgeThresholdMin = sensitivity }));
+	}
+
+	[GpuTheory]
+	[InlineData(Sensitivity.Ultra, 6, 4)] // brighter by 0.018 and 0.010
+	[InlineData(Sensitivity.Extreme, 4, 3)] // by 0.010 and 0.006
+	public void ThresholdNearBlack(Sensitivity sensitivity, int seen, int unseen)
+	{
+		Clear(_camera, ClearColorConfig.Custom(Grey(2)));
+		var quad = Quad(Unlit(Grey(seen)));
+		Assert.True(Smoothed(new() { EdgeThresholdMin = sensitivity }) > 20);
+		Standard.GetMut(quad).BaseColor = Grey(unseen);
 		Assert.Equal(0, Smoothed(new() { EdgeThresholdMin = sensitivity }));
 	}
 
@@ -292,10 +321,15 @@ public sealed class FxaaTests : LitScene
 	}
 
 	// Each pixel is what is below, the square, or a mix of the two: no darker or brighter fringe.
+	// What is dark is told from the transparent background by its alpha alone.
 	[GpuTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void OverAnotherCamera(bool isHdr)
+	[InlineData(false, 255, 0)]
+	[InlineData(true, 255, 0)]
+	[InlineData(false, 0, 0)]
+	[InlineData(true, 0, 0)]
+	[InlineData(false, 3, 3)]
+	[InlineData(true, 3, 3)]
+	public void OverAnotherCamera(bool isHdr, int red, int other)
 	{
 		Clear(_camera, ClearColorConfig.Custom(Grey(188)));
 		World.Entity(_camera).Set(RenderLayers.Layer(1)); // sees no square
@@ -304,21 +338,21 @@ public sealed class FxaaTests : LitScene
 		World.Entity(upper).Set(Msaa.Off).Set(new Fxaa());
 		if (isHdr)
 			World.Entity(upper).Set<Hdr>();
-		Quad(Unlit(Color.Red));
+		var color = (red, other, other, 255);
+		Quad(Unlit(Color.Srgb(red / 255f, other / 255f, other / 255f)));
 		Frame();
-		var below = LinearOf((188, 188, 188, 255)).X;
+		var (below, square) = (LinearOf((188, 188, 188, 255)).X, LinearOf(color));
 		var mixed = 0;
 		for (var y = 0; y < 64; y++)
 		for (var x = 0; x < 64; x++)
 		{
 			var pixel = Pixel(x, y);
-			var light = LinearOf(pixel);
-			var share = 1 - light.Y / below;
-			Assert.True(pixel.G == pixel.B && pixel.A == 255 && Math.Abs(pixel.R - Srgb(below + (1 - below) * share)) <= 2, $"({x}, {y}): {pixel}");
+			var share = (below - LinearOf(pixel).Y) / (below - square.Y);
+			Assert.True(pixel.G == pixel.B && pixel.A == 255 && Math.Abs(pixel.R - Srgb(below + (square.X - below) * share)) <= 2, $"({x}, {y}): {pixel}");
 			mixed += share is > 0.1f and < 0.9f ? 1 : 0;
 		}
 		Assert.True(mixed > 40, $"{mixed}");
-		Assert.Equal((Red, (188, 188, 188, 255)), (Pixel(), Pixel(2, 2)));
+		Assert.Equal((color, (188, 188, 188, 255)), (Pixel(), Pixel(2, 2)));
 	}
 
 	[GpuTheory]
@@ -359,10 +393,10 @@ public sealed class FxaaTests : LitScene
 	[GpuFact]
 	public void ResizedWithEverythingOn()
 	{
-		// In a picture of one pixel all four samples miss the square.
-		Clear(_camera, ClearColorConfig.Custom(Grey(128)));
 		Quad(new() { BaseColor = Color.Black, Emissive = new(5) });
-		World.Entity(_camera).Set(Msaa.Sample4).Set(Tonemapping.TonyMcMapface).Set(new Bloom()).Set(new Fxaa());
+		// In a picture of one pixel all four samples miss the square, and show the sky.
+		World.Entity(_camera).Set(Msaa.Sample4).Set(Tonemapping.TonyMcMapface).Set(new Bloom()).Set(new Fxaa())
+			.Set(new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) });
 		var first = Picture();
 		foreach (var (width, height) in new[] { (1, 1), (1920, 30), (300, 2000), (64, 64) })
 		{
@@ -401,6 +435,25 @@ public sealed class FxaaTests : LitScene
 		{
 			RenderHarness.Device.Refuses = null;
 		}
+	}
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void RefusedPipeline(bool isHdr)
+	{
+		if (isHdr)
+			World.Entity(_camera).Set<Hdr>();
+		Quad(Unlit(Color.White));
+		var without = With(null);
+		_h.Shaders.GetMut(FxaaPassTests.ShaderOf(_h)).Source += "oops";
+		World.Entity(_camera).Set(new Fxaa());
+		for (var i = 0; i < 3; i++)
+		{
+			_h.Frame();
+			Assert.Equal(without, _h.Render.ReadImage(_h.Target));
+		}
+		Assert.Contains("tinyecs::fxaa", Assert.Single(_h.Errors).Source);
 	}
 }
 

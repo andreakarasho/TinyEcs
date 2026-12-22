@@ -136,13 +136,13 @@ internal sealed class FinalPass : IDisposable
 			return textureSampleLevel(picture, bilinear, place / vec2f(textureDimensions(picture)), 0);
 		}
 
-		// Brightness about as the eye sees it.
-		fn luma_of(color: vec4f) -> f32 {
-			return sqrt(dot(color.rgb, vec3f(0.299, 0.587, 0.114)));
+		// What edges are looked for in: brightness about as the eye sees it, and the alpha.
+		fn look_of(color: vec4f) -> vec2f {
+			return vec2f(sqrt(dot(color.rgb, vec3f(0.299, 0.587, 0.114))), color.a);
 		}
 
-		fn luma_at(place: vec2f) -> f32 {
-			return luma_of(color_at(place));
+		fn look_at(place: vec2f) -> vec2f {
+			return look_of(color_at(place));
 		}
 
 		// How many pixels a step of the search goes.
@@ -160,21 +160,30 @@ internal sealed class FinalPass : IDisposable
 			let pixel = floor(uv * vec2f(textureDimensions(picture)));
 			let center = pixel + 0.5;
 			let color = textureLoad(picture, vec2i(pixel), 0);
-			let luma = luma_of(color);
-			let up = luma_at(center + vec2f(0, -1));
-			let down = luma_at(center + vec2f(0, 1));
-			let left = luma_at(center + vec2f(-1, 0));
-			let right = luma_at(center + vec2f(1, 0));
-			let brightest = max(luma, max(max(up, down), max(left, right)));
-			let range = brightest - min(luma, min(min(up, down), min(left, right)));
-			if (range < max(edge_threshold_min, brightest * edge_threshold)) {
+			let looks = look_of(color);
+			let looks_up = look_at(center + vec2f(0, -1));
+			let looks_down = look_at(center + vec2f(0, 1));
+			let looks_left = look_at(center + vec2f(-1, 0));
+			let looks_right = look_at(center + vec2f(1, 0));
+			let most = max(looks, max(max(looks_up, looks_down), max(looks_left, looks_right)));
+			let ranges = most - min(looks, min(min(looks_up, looks_down), min(looks_left, looks_right)));
+
+			// From here on the one that differs more. Black in front of nothing is as dark as that, but not over what is below the camera.
+			let by = select(0u, 1u, ranges.y > ranges.x);
+			let range = ranges[by];
+			if (range < max(edge_threshold_min, most[by] * edge_threshold)) {
 				return color;
 			}
 
-			let up_left = luma_at(center + vec2f(-1, -1));
-			let up_right = luma_at(center + vec2f(1, -1));
-			let down_left = luma_at(center + vec2f(-1, 1));
-			let down_right = luma_at(center + vec2f(1, 1));
+			let luma = looks[by];
+			let up = looks_up[by];
+			let down = looks_down[by];
+			let left = looks_left[by];
+			let right = looks_right[by];
+			let up_left = look_at(center + vec2f(-1, -1))[by];
+			let up_right = look_at(center + vec2f(1, -1))[by];
+			let down_left = look_at(center + vec2f(-1, 1))[by];
+			let down_right = look_at(center + vec2f(1, 1))[by];
 			let horizontal = abs(up_left + down_left - 2 * left) + abs(up + down - 2 * luma) * 2 + abs(up_right + down_right - 2 * right);
 			let vertical = abs(up_left + up_right - 2 * up) + abs(left + right - 2 * luma) * 2 + abs(down_left + down_right - 2 * down);
 			let is_horizontal = horizontal >= vertical;
@@ -195,10 +204,10 @@ internal sealed class FinalPass : IDisposable
 			var reached = vec2<bool>(false);
 			for (var step = 1; step < steps; step++) {
 				if (!reached.x) {
-					differences.x = luma_at(border - along * distances.x) - average;
+					differences.x = look_at(border - along * distances.x)[by] - average;
 				}
 				if (!reached.y) {
-					differences.y = luma_at(border + along * distances.y) - average;
+					differences.y = look_at(border + along * distances.y)[by] - average;
 				}
 				reached = abs(differences) >= vec2f(gradient);
 				if (all(reached)) {
@@ -269,10 +278,12 @@ internal sealed class FinalPass : IDisposable
 	// False when the GPU refuses any of it, which was reported: nothing was drawn over the target then.
 	private bool TrySmooth(in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId target, TextureFormat format, in Viewport viewport)
 	{
-		var picture = view.IsHdr ? from.Finished() : from.View;
 		// A number that is no sensitivity is the highest.
 		var defines = _sensitivities[Math.Min((int)view.Fxaa.EdgeThreshold, _sensitivities.Length - 1)][Math.Min((int)view.Fxaa.EdgeThresholdMin, _sensitivities.Length - 1)];
-		if (picture.IsNull || !_pipelines.TryGet(new(_vertex, _fxaa, defines, _layoutOfFxaa, format, 1, BlendMode.Blend), out var pipeline))
+		if (!_pipelines.TryGet(new(_vertex, _fxaa, defines, _layoutOfFxaa, format, 1, BlendMode.Blend), out var pipeline))
+			return false;
+		var picture = view.IsHdr ? from.Finished() : from.View;
+		if (picture.IsNull)
 			return false;
 		var group = _device.CreateBindGroup("fxaa", _groupOfFxaa, [new(0, picture), new(1, _table.Sampler)]);
 		if (group.IsNull)
