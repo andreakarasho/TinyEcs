@@ -16,6 +16,8 @@ public struct Quad
 	public QuadPhase Phase;
 	/// <summary>Draws with a shader of its own, instead of the plugin's.</summary>
 	public Handle<Shader> Shader;
+	/// <summary>The fragment shader, when that is another asset than <see cref="Shader"/>.</summary>
+	public Handle<Shader> Fragment;
 	public Handle<Image> Image;
 
 	public Quad()
@@ -163,10 +165,10 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 	{
 		var quad = _drawn[batch[0].Instance];
 		var shader = quad.Shader == default ? _shader : quad.Shader;
-		var key = new PipelineKey(shader, shader, 0, _layout, pass.Format, pass.Samples,
+		var key = new PipelineKey(shader, quad.Fragment == default ? shader : quad.Fragment, 0, _layout, pass.Format, pass.Samples,
 			quad.Phase == QuadPhase.Transparent ? PipelineCache.BlendWithDepth : PipelineCache.Opaque);
 		var group = _groups[quad.Image == default ? _white : quad.Image].Group;
-		if (group.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
+		if (group.IsNull || _instances.Buffer.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
 			return;
 
 		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);

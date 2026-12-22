@@ -318,6 +318,27 @@ public class RenderCoreTests
 		Assert.Equal(errors + 1, h.Errors.Count);
 	}
 
+	// wgpu-native ends the process when it is given an entry with nothing in it.
+	[GpuFact]
+	public void BindGroupWithNothingInAnEntryIsReportedAndNotMade()
+	{
+		using var h = new RenderHarness();
+		var views = h.Render.App.GetResource<ViewUniforms>();
+		Assert.True(h.Render.Device.CreateBindGroup("no buffer", views.Layout, [new() { binding = 3, size = 64 }]).IsNull);
+		Assert.True(h.Render.Device.CreateBindGroup("no layout", default, []).IsNull);
+
+		// What draws with such a group draws nothing, and the frame goes on.
+		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame, ResMut<Blitter> blitter) =>
+		{
+			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
+			blitter.Value.Draw(frame.Value, default, output.Srgb, WGPUTextureFormat.RGBA8UnormSrgb, PipelineCache.Blend, WGPULoadOp.Load, new() { Width = 64, Height = 64 });
+		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+		h.Frame();
+		Assert.Equal(["blit", "no buffer", "no layout"], h.Errors.Select(e => e.Source).Order());
+		Assert.Contains("3", h.Errors.Single(e => e.Source == "no buffer").Error.Message);
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
 	[GpuFact]
 	public void BufferTheGpuRefusesIsReportedByName()
 	{
@@ -351,6 +372,29 @@ public class RenderCoreTests
 		h.Frame();
 		Assert.Equal(Green, h.Pixel(32, 32));
 		Assert.Single(h.Errors);
+	}
+
+	// The module declares what goes from the vertex to the fragment shader, as that of a material's mesh does.
+	[GpuFact]
+	public void VertexAndFragmentShaderCanImportTheSameModule()
+	{
+		using var h = new RenderHarness();
+		var start = QuadPlugin.Vertex.IndexOf("struct Varyings");
+		var varyings = QuadPlugin.Vertex[start..(QuadPlugin.Vertex.IndexOf('}', start) + 1)];
+		var vertex = h.Shaders.Add(new Shader { Source = QuadPlugin.Vertex.Replace(varyings, "\n#import test::shared\n") });
+		var fragment = h.Shaders.Add(new Shader { Source = "#import test::shared\n@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return in.color * color(); }" });
+		h.Spawn(new Quad { Shader = vertex, Fragment = fragment });
+		h.Frame();
+		Assert.Equal(2, h.Errors.Count); // the module is not there yet: one for each shader
+
+		var shared = h.Shaders.Add(new Shader { ImportName = "test::shared", Source = varyings + "\nfn color() -> vec4f { return vec4f(1, 0, 0, 1); }" });
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+
+		h.Shaders.GetMut(shared).Source = varyings + "\nfn color() -> vec4f { return vec4f(0, 1, 0, 1); }";
+		h.Frame();
+		Assert.Equal(Green, h.Pixel(32, 32));
+		Assert.Equal(2, h.Errors.Count);
 	}
 
 	[GpuFact]
@@ -720,21 +764,9 @@ public class RenderCoreTests
 	}
 
 	// Another process: a device reads the variable once, when it is made.
-	private static string ReadBackend(string backend)
-	{
-		var file = Path.GetTempFileName();
-		try
-		{
-			ChildProcess.Run(nameof(BackendChild), file, backend);
-			return File.ReadAllText(file);
-		}
-		finally
-		{
-			File.Delete(file);
-		}
-	}
+	private static string ReadBackend(string backend) => ChildProcess.Run(nameof(BackendChild), backend);
 
-	/// <summary>Writes the backend and the errors to the file it is given.</summary>
+	/// <summary>Writes the backend and the errors.</summary>
 	[ChildFact]
 	public void BackendChild()
 	{
@@ -744,6 +776,6 @@ public class RenderCoreTests
 		var text = $"{RenderHarness.Device.Backend}";
 		foreach (var (source, error) in h.Errors)
 			text += $" {source} {error.Message}";
-		File.WriteAllText(ChildProcess.Argument!, text);
+		File.WriteAllText(ChildProcess.Result!, text);
 	}
 }

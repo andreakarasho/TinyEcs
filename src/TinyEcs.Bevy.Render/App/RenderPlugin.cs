@@ -150,7 +150,8 @@ public struct RenderPlugin : IPlugin
 		}
 		views.RemoveRange(kept, views.Count - kept);
 
-		uniforms.Upload(views);
+		if (!uniforms.Upload(views))
+			views.Clear();
 		phases.Begin(views.Count);
 	}
 

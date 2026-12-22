@@ -182,14 +182,20 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 	{
 		var name = Name(shader);
 		byte[] source;
+		// Of its own: an import is expanded once in each shader.
+		var included = new HashSet<string>();
 		try
 		{
-			source = Encoding.UTF8.GetBytes(ShaderPreprocessor.Process(_shaders[shader].Source, _imports, _defines[defines], imports));
+			source = Encoding.UTF8.GetBytes(ShaderPreprocessor.Process(_shaders[shader].Source, _imports, _defines[defines], included));
 		}
 		catch (InvalidDataException e)
 		{
 			device.Errors.Add(name, e);
 			return default;
+		}
+		finally
+		{
+			imports.UnionWith(included);
 		}
 
 		var label = Encoding.UTF8.GetBytes(name);
