@@ -132,6 +132,9 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.Equal(errors, device.Errors.Count);
 	}
 
+	[GpuFact]
+	public void DisposedDeviceDoesNothing() => BlankDeviceTests.UseAfterDispose(WgpuDevice.Create());
+
 	private sealed class NoPipelineDrawer : IDrawer
 	{
 		public void Prepare(int view, Span<PhaseItem> run) { }

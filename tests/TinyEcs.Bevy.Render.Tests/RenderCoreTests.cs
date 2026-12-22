@@ -941,7 +941,7 @@ public class RenderCoreTests
 		app.AddSchedule(RenderStages.Extract); // so that it cannot be a stage
 		Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new RenderPlugin { Device = device, OwnsDevice = owns }));
 		Assert.Empty(device.Live);
-		Assert.NotEqual(1, device.CreateBuffer("", BufferUsage.Vertex, 4).Value); // it had made others before it threw
+		Assert.Contains("MakeLayout", device.Calls); // it had made some before it threw
 		Assert.Equal(owns ? [0] : [], device.Disposals);
 		app.Update();
 	}

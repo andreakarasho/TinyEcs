@@ -40,7 +40,7 @@ public abstract class RenderDevice : IDisposable
 
 	private readonly RefusedPass _refused = new();
 	private PassEncoder? _open;
-	private bool _isInFrame, _isWrong, _isChecked, _hasWindow;
+	private bool _isInFrame, _isWrong, _isChecked, _hasWindow, _isDisposed;
 
 	/// <summary>What went wrong; the game is told after each frame.</summary>
 	public RenderErrors Errors { get; } = new();
@@ -55,7 +55,11 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="usage">All that it is for.</param>
 	/// <param name="size">In bytes.</param>
-	public BufferId CreateBuffer(string label, BufferUsage usage, ulong size) => IsRefused(label) ? default : MakeBuffer(label, usage, size);
+	public BufferId CreateBuffer(string label, BufferUsage usage, ulong size)
+	{
+		ThrowIfDisposed();
+		return IsRefused(label) ? default : MakeBuffer(label, usage, size);
+	}
 
 	/// <summary>A buffer for <paramref name="count"/> items, or for <paramref name="needed"/> when the GPU refuses that: only a refusal of those is reported.</summary>
 	/// <param name="count">Gets how many there is room for.</param>
@@ -75,6 +79,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="texture">What to make.</param>
 	public TextureId CreateTexture(string label, in TextureDescriptor texture)
 	{
+		ThrowIfDisposed();
 		if (IsRefused(label))
 			return default;
 		if (texture.Format != TextureFormat.None)
@@ -88,18 +93,26 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="texture">What it shows.</param>
 	/// <param name="view">How it shows it.</param>
 	public TextureViewId CreateView(string label, TextureId texture, in ViewDescriptor view)
-		=> texture.IsNull || IsRefused(label) ? default : MakeView(label, texture, view);
+	{
+		ThrowIfDisposed();
+		return texture.IsNull || IsRefused(label) ? default : MakeView(label, texture, view);
+	}
 
 	/// <summary>Makes a sampler.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="sampler">What to make.</param>
-	public SamplerId CreateSampler(string label, in SamplerDescriptor sampler) => IsRefused(label) ? default : MakeSampler(label, sampler);
+	public SamplerId CreateSampler(string label, in SamplerDescriptor sampler)
+	{
+		ThrowIfDisposed();
+		return IsRefused(label) ? default : MakeSampler(label, sampler);
+	}
 
 	/// <summary>Makes the layout of bind groups.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="bindings">What they have.</param>
 	public BindGroupLayoutId CreateLayout(string label, ReadOnlySpan<BindingLayout> bindings)
 	{
+		ThrowIfDisposed();
 		foreach (ref readonly var binding in bindings)
 		{
 			if (binding.Size < 0)
@@ -117,6 +130,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="bindings">What is in it, all that the layout has.</param>
 	public BindGroupId CreateBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings)
 	{
+		ThrowIfDisposed();
 		if (IsRefused(label))
 			return default;
 		if (layout.IsNull)
@@ -140,6 +154,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="pipeline">What to make.</param>
 	public PipelineId CreatePipeline(string label, in PipelineDescriptor pipeline)
 	{
+		ThrowIfDisposed();
 		if (WhatIsWrongWith(pipeline) is not { } wrong)
 			return MakePipeline(label, pipeline);
 		Errors.Add(label, wrong);
@@ -149,49 +164,49 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Lets go of a buffer; of none it does nothing.</summary>
 	public void Release(BufferId buffer)
 	{
-		if (buffer.IsNotNull)
+		if (buffer.IsNotNull && !_isDisposed)
 			Free(buffer);
 	}
 
 	/// <summary>Lets go of a texture; of none it does nothing.</summary>
 	public void Release(TextureId texture)
 	{
-		if (texture.IsNotNull)
+		if (texture.IsNotNull && !_isDisposed)
 			Free(texture);
 	}
 
 	/// <summary>Lets go of a view; of none it does nothing.</summary>
 	public void Release(TextureViewId view)
 	{
-		if (view.IsNotNull)
+		if (view.IsNotNull && !_isDisposed)
 			Free(view);
 	}
 
 	/// <summary>Lets go of a sampler; of none it does nothing.</summary>
 	public void Release(SamplerId sampler)
 	{
-		if (sampler.IsNotNull)
+		if (sampler.IsNotNull && !_isDisposed)
 			Free(sampler);
 	}
 
 	/// <summary>Lets go of a layout; of none it does nothing.</summary>
 	public void Release(BindGroupLayoutId layout)
 	{
-		if (layout.IsNotNull)
+		if (layout.IsNotNull && !_isDisposed)
 			Free(layout);
 	}
 
 	/// <summary>Lets go of a bind group; of none it does nothing.</summary>
 	public void Release(BindGroupId group)
 	{
-		if (group.IsNotNull)
+		if (group.IsNotNull && !_isDisposed)
 			Free(group);
 	}
 
 	/// <summary>Lets go of a pipeline; of none it does nothing.</summary>
 	public void Release(PipelineId pipeline)
 	{
-		if (pipeline.IsNotNull)
+		if (pipeline.IsNotNull && !_isDisposed)
 			Free(pipeline);
 	}
 
@@ -201,7 +216,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="data">What. Its length is a multiple of 4.</param>
 	public void WriteBuffer(BufferId buffer, ulong offset, ReadOnlySpan<byte> data)
 	{
-		if (buffer.IsNotNull)
+		if (buffer.IsNotNull && !_isDisposed)
 			Write(buffer, offset, data);
 	}
 
@@ -215,7 +230,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="bytesPerRow">Bytes from one row to the next.</param>
 	public void WriteTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow)
 	{
-		if (texture.IsNull || width == 0 || height == 0)
+		if (texture.IsNull || width == 0 || height == 0 || _isDisposed)
 			return;
 		if (bytesPerRow == 0)
 			Errors.Add("texture", "it was written with 0 bytes per row");
@@ -228,11 +243,12 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="width">Its width.</param>
 	/// <param name="height">Its height.</param>
 	public byte[]? ReadTexture(TextureId texture, int width, int height)
-		=> texture.IsNull || width <= 0 || height <= 0 || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
+		=> texture.IsNull || width <= 0 || height <= 0 || _isDisposed || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
 
 	/// <summary>Begins a frame: what is recorded goes to the GPU with <see cref="SubmitFrame"/>. A device that was lost says so here.</summary>
 	public void BeginFrame()
 	{
+		ThrowIfDisposed();
 		if (_isInFrame)
 			Errors.Add("frame", "it began before the last one was submitted or dropped");
 		DropFrame();
@@ -365,11 +381,21 @@ public abstract class RenderDevice : IDisposable
 	public void ReleaseWindow()
 	{
 		PresentWindow();
-		FreeWindow();
+		if (!_isDisposed)
+			FreeWindow();
 	}
 
-	/// <summary>Closes the device. What was made with it goes first. Who implements it calls <see cref="DropFrame"/> and then <see cref="ReleaseWindow"/>, before the device goes.</summary>
-	public abstract void Dispose();
+	/// <summary>Drops the frame, lets go of the window and closes the device; a second time it does nothing. What was made with it is released before. Afterwards
+	/// the <c>Create</c> methods and <see cref="BeginFrame"/> throw an <see cref="ObjectDisposedException"/>, and the rest does nothing, as outside of a frame.</summary>
+	public void Dispose()
+	{
+		if (_isDisposed)
+			return;
+		DropFrame();
+		ReleaseWindow();
+		_isDisposed = true;
+		Close();
+	}
 
 	/// <summary>Makes what <see cref="CreateBuffer(string, BufferUsage, ulong)"/> gives. None when it is refused, after adding that to <see cref="Errors"/>; the same for all of these.</summary>
 	protected abstract BufferId MakeBuffer(string label, BufferUsage usage, ulong size);
@@ -454,6 +480,9 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
 	protected abstract void FreeWindow();
 
+	/// <summary>Closes the device: the last call that it gets, once, with no frame, pass or window. It may be lost.</summary>
+	protected abstract void Close();
+
 	/// <summary>Reports a mistake in what is recorded, for which the frame is not sent.</summary>
 	internal void AddMistake(string source, string mistake)
 	{
@@ -497,6 +526,8 @@ public abstract class RenderDevice : IDisposable
 		}
 		return null;
 	}
+
+	private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_isDisposed, this);
 
 	private bool IsRefused(string label)
 	{

@@ -1,0 +1,553 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Markup;
+using TinyEcs.Bevy.UI.Paint;
+using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>What needs no GPU to be known: that the renderer keeps the rules of <see cref="RenderDevice"/>, and what the base of all devices does itself.</summary>
+public sealed class BlankDeviceTests
+{
+	private static readonly WindowHandle s_window = new(WindowSystem.Win32, 1, 1);
+
+	private static readonly ShaderStage s_shader = new("test", null, """
+		@vertex fn vertex() -> @builtin(position) vec4f { return vec4f(); }
+		@fragment fn fragment() -> @location(0) vec4f { return vec4f(); }
+		""", []);
+
+	private static string[] ErrorsOf(RenderDevice device)
+	{
+		List<(string Source, Exception Error)> errors = [];
+		device.Errors.Drain(errors);
+		return [.. errors.Select(e => $"{e.Source}: {e.Error.Message}")];
+	}
+
+	/// <summary>Disposes a device in a pass, twice, and then calls all that is public.</summary>
+	internal static void UseAfterDispose(RenderDevice device)
+	{
+		TextureDescriptor described = new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget);
+		ViewDescriptor viewed = new(TextureFormat.Rgba8Unorm);
+		SamplerDescriptor sampled = new(ImageFilter.Nearest, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: false);
+		BindingLayout[] bindings = [new(0, BindingKind.Texture, ShaderStages.Fragment)];
+		PipelineDescriptor drawn = new(s_shader, s_shader, [], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Replace, CullMode.None, false, 0);
+
+		var buffer = device.CreateBuffer("test", BufferUsage.Vertex, 16);
+		var texture = device.CreateTexture("test", described);
+		var view = device.CreateView("test", texture, viewed);
+		var sampler = device.CreateSampler("test", sampled);
+		var layout = device.CreateLayout("test", bindings);
+		var group = device.CreateBindGroup("test", layout, [new(0, view)]);
+		var pipeline = device.CreatePipeline("test", drawn);
+		Assert.All((nint[])[buffer.Value, texture.Value, view.Value, sampler.Value, layout.Value, group.Value, pipeline.Value], id => Assert.NotEqual(0, id));
+		device.BeginFrame();
+		var pass = device.BeginPass("open", new(view, LoadOp.Clear));
+		device.Dispose();
+		device.Dispose();
+		Assert.Empty(ErrorsOf(device));
+
+		Assert.Throws<ObjectDisposedException>(() => device.CreateBuffer("late", BufferUsage.Vertex, 16));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateTexture("late", described));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateView("late", texture, viewed));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateView("late", default, viewed));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateSampler("late", sampled));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateLayout("late", bindings));
+		Assert.Throws<ObjectDisposedException>(() => device.CreateBindGroup("late", layout, [new(0, view)]));
+		Assert.Throws<ObjectDisposedException>(() => device.CreatePipeline("late", drawn));
+		Assert.Throws<ObjectDisposedException>(device.BeginFrame);
+
+		device.WriteBuffer(buffer, 0, new byte[16]);
+		device.WriteTexture(texture, 0, 0, 4, 4, new byte[64], 16);
+		device.WriteTexture(texture, 0, 0, 4, 4, new byte[64], 0);
+		Assert.Null(device.ReadTexture(texture, 4, 4));
+		device.Release(buffer);
+		device.Release(texture);
+		device.Release(view);
+		device.Release(sampler);
+		device.Release(layout);
+		device.Release(group);
+		device.Release(pipeline);
+		Assert.False(device.CheckFrame());
+		Assert.False(device.ConfigureWindow(s_window, 4, 4, PresentMode.AutoVsync, out _));
+		Assert.False(device.AcquireWindow(out var none));
+		Assert.True(none.IsNull);
+		Assert.False(device.SubmitFrame());
+		device.DropFrame();
+		device.PresentWindow();
+		device.ReleaseWindow();
+		Assert.True(device.MaxTextureSize > 0);
+		Assert.NotEmpty(device.GraphicsApi);
+		Assert.Empty(ErrorsOf(device));
+
+		// As outside of any frame.
+		pass.Draw(3);
+		pass.End();
+		device.BeginPass("late", new(view, LoadOp.Clear)).End();
+		device.CopyTexture(texture, 0, 0, texture, 4, 4);
+		Assert.Equal(["open: it was used after it ended", "late: it began outside of a frame", "texture: it was copied in a pass or outside of a frame"], ErrorsOf(device));
+	}
+
+	[Fact]
+	public void DisposedDeviceDoesNothing()
+	{
+		var device = new BlankDevice();
+		UseAfterDispose(device);
+		Assert.Equal([7], device.Disposals);
+		Assert.Equal(["MaxTextureSize"], device.LateCalls); // the test's own
+		Assert.Empty(device.Mistakes);
+	}
+
+	/// <summary>One of each kind of object, for one mistake with them.</summary>
+	public sealed class Bench
+	{
+		public readonly BlankDevice Device = new();
+		public readonly BufferId Uniform, Vertices, Indices;
+		public readonly TextureId Texture, Target;
+		public readonly TextureViewId View, TargetView;
+		public readonly BindGroupLayoutId Layout;
+		public readonly BindGroupId Group;
+		public readonly PipelineId Pipeline;
+
+		public Bench()
+		{
+			Uniform = Device.CreateBuffer("uniform", BufferUsage.Uniform, 16);
+			Vertices = Device.CreateBuffer("vertices", BufferUsage.Vertex, 16);
+			Indices = Device.CreateBuffer("indices", BufferUsage.Index, 16);
+			Texture = Device.CreateTexture("texture", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget));
+			Target = Device.CreateTexture("target", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource));
+			View = Device.CreateView("view", Texture, new(TextureFormat.Rgba8Unorm));
+			TargetView = Device.CreateView("target view", Target, new(TextureFormat.Rgba8Unorm));
+			Layout = Device.CreateLayout("layout", [new(0, BindingKind.Uniform, ShaderStages.Vertex, 16), new(1, BindingKind.Texture, ShaderStages.Fragment)]);
+			Group = Device.CreateBindGroup("group", Layout, [new(0, Uniform), new(1, View)]);
+			Pipeline = MakePipeline(TextureFormat.Rgba8Unorm);
+		}
+
+		public PipelineId MakePipeline(TextureFormat format) => Device.CreatePipeline("pipeline",
+			new(s_shader, s_shader, [Layout], [new(16, false, [new(VertexFormat.Float32x4, 0, 0)])], format, 1, BlendMode.Replace, CullMode.None, false, 0));
+
+		/// <summary>In a frame, begun when there is none.</summary>
+		public PassEncoder Begin()
+		{
+			if (Device.Calls.LastIndexOf("StartFrame") <= Device.Calls.FindLastIndex(call => call is "Submit" or "Drop"))
+				Device.BeginFrame();
+			return Device.BeginPass("pass", new(TargetView, LoadOp.Clear));
+		}
+
+		/// <summary>A pass that has all it needs for a draw.</summary>
+		public PassEncoder Ready()
+		{
+			var pass = Begin();
+			pass.SetPipeline(Pipeline);
+			pass.SetBindGroup(0, Group);
+			pass.SetVertexBuffer(0, Vertices);
+			pass.SetIndexBuffer(Indices);
+			return pass;
+		}
+
+		/// <summary>The same, drawn and ended.</summary>
+		public void Draw()
+		{
+			var pass = Ready();
+			pass.DrawIndexed(3);
+			pass.End();
+		}
+	}
+
+	private static readonly BufferId s_unknown = new(99);
+
+	private static T Released<T>(T id, Action<T> release)
+	{
+		release(id);
+		return id;
+	}
+
+	/// <summary>What it says of a mistake, and the mistake. The first ones are what the base of all devices sees itself.</summary>
+	public static TheoryData<string, Action<Bench>> Kinds => new()
+	{
+		{ "pass: it was given a pipeline that is none", b => b.Begin().SetPipeline(default) },
+		{ "group: its bind group has nothing at binding 1", b => b.Device.CreateBindGroup("group", b.Layout, [new(0, b.Uniform), new(1, default(TextureViewId))]) },
+		{ "second: it began before the last one ended", b => { b.Begin(); b.Device.BeginPass("second", new(b.TargetView, LoadOp.Clear)); } },
+		{ "pass: it was used after it ended", b => { var pass = b.Begin(); pass.End(); pass.End(); } },
+		{ "frame: it began before the last one was submitted or dropped", b => { b.Device.BeginFrame(); b.Device.BeginFrame(); } },
+
+		{ "release of a buffer that is unknown or released", b => b.Device.Release(s_unknown) },
+		{ "release of a buffer that is unknown or released", b => { b.Device.Release(b.Vertices); b.Device.Release(b.Vertices); } },
+		{ "release of a texture that is unknown or released", b => { b.Device.Release(b.Texture); b.Device.Release(b.Texture); } },
+		{ "release of a view that is unknown or released", b => { b.Device.Release(b.View); b.Device.Release(b.View); } },
+		{ "release of a sampler that is unknown or released", b => b.Device.Release(new SamplerId(99)) },
+		{ "release of a layout that is unknown or released", b => { b.Device.Release(b.Layout); b.Device.Release(b.Layout); } },
+		{ "release of a bind group that is unknown or released", b => { b.Device.Release(b.Group); b.Device.Release(b.Group); } },
+		{ "release of a pipeline that is unknown or released", b => { b.Device.Release(b.Pipeline); b.Device.Release(b.Pipeline); } },
+		{ "write into a buffer that is unknown or released", b => b.Device.WriteBuffer(Released(b.Vertices, b.Device.Release), 0, new byte[4]) },
+		{ "write into a texture that is unknown or released", b => b.Device.WriteTexture(Released(b.Texture, b.Device.Release), 0, 0, 1, 1, new byte[4], 4) },
+		{ "read of a texture that is unknown or released", b => b.Device.ReadTexture(Released(b.Texture, b.Device.Release), 1, 1) },
+		{ "late: a view of a texture that is unknown or released", b => b.Device.CreateView("late", Released(b.Texture, b.Device.Release), new(TextureFormat.Rgba8Unorm)) },
+		{ "late: a bind group with a layout that is unknown or released", b => b.Device.CreateBindGroup("late", Released(b.Layout, b.Device.Release), [new(0, b.Uniform), new(1, b.View)]) },
+		{ "late: a bind group with something at binding 1 that is unknown or released", b => b.Device.CreateBindGroup("late", b.Layout, [new(0, b.Uniform), new(1, Released(b.View, b.Device.Release))]) },
+		{ "pipeline: a pipeline with a layout that is unknown or released", b => { b.Device.Release(b.Layout); b.MakePipeline(TextureFormat.Rgba8Unorm); } },
+		{ "copy from a texture that is unknown or released", b => { b.Device.BeginFrame(); b.Device.CopyTexture(Released(b.Target, b.Device.Release), 0, 0, b.Texture, 4, 4); } },
+		{ "copy to a texture that is unknown or released", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Target, 0, 0, Released(b.Texture, b.Device.Release), 4, 4); } },
+		{ "pass: a target that is unknown or released", b => { b.Device.Release(b.TargetView); b.Begin(); } },
+		{ "pass: a target to resolve to that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Resolve: new(99))); } },
+		{ "pass: a depth buffer that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Depth: new(99))); } },
+		{ "pass: a pipeline that is unknown or released", b => b.Begin().SetPipeline(Released(b.Pipeline, b.Device.Release)) },
+		{ "pass: a bind group that is unknown or released", b => b.Begin().SetBindGroup(0, Released(b.Group, b.Device.Release)) },
+		{ "pass: a vertex buffer that is unknown or released", b => b.Begin().SetVertexBuffer(0, Released(b.Vertices, b.Device.Release)) },
+		{ "pass: an index buffer that is unknown or released", b => b.Begin().SetIndexBuffer(Released(b.Indices, b.Device.Release)) },
+
+		{ "pipeline: a pipeline was released in the pass that uses it", b => { b.Ready(); b.Device.Release(b.Pipeline); } },
+		{ "group: a bind group was released in the pass that uses it", b => { b.Ready(); b.Device.Release(b.Group); } },
+		{ "vertices: a buffer was released in the pass that uses it", b => { b.Ready(); b.Device.Release(b.Vertices); } },
+		{ "indices: a buffer was released in the pass that uses it", b => { b.Ready(); b.Device.Release(b.Indices); } },
+		{ "target view: a view was released in the pass that uses it", b => { b.Ready(); b.Device.Release(b.TargetView); } },
+
+		{ "vertices: a buffer was written after a command of the frame used it", b => { b.Draw(); b.Device.WriteBuffer(b.Vertices, 0, new byte[4]); } },
+		{ "indices: a buffer was written after a command of the frame used it", b => { b.Draw(); b.Device.WriteBuffer(b.Indices, 0, new byte[4]); } },
+		{ "uniform: a buffer was written after a command of the frame used it", b => { b.Draw(); b.Device.WriteBuffer(b.Uniform, 0, new byte[4]); } },
+		{ "texture: a texture was written after a command of the frame used it", b => { b.Draw(); b.Device.WriteTexture(b.Texture, 0, 0, 1, 1, new byte[4], 4); } },
+		{ "target: a texture was written after a command of the frame used it", b => { b.Begin().End(); b.Device.WriteTexture(b.Target, 0, 0, 1, 1, new byte[4], 4); } },
+		{ "target: a texture was written after a command of the frame used it", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Target, 0, 0, b.Texture, 4, 4); b.Device.WriteTexture(b.Target, 0, 0, 1, 1, new byte[4], 4); } },
+		{ "texture: a texture was written after a command of the frame used it", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Target, 0, 0, b.Texture, 4, 4); b.Device.WriteTexture(b.Texture, 0, 0, 1, 1, new byte[4], 4); } },
+
+		{ "pass: a draw without a pipeline", b => b.Begin().Draw(3) },
+		{ "pass: a draw without bind group 0 of its pipeline", b => { var pass = b.Begin(); pass.SetPipeline(b.Pipeline); pass.SetVertexBuffer(0, b.Vertices); pass.Draw(3); } },
+		{ "pass: a draw without bind group 0 of its pipeline", b =>
+			{
+				var other = b.Device.CreateLayout("other", [new(0, BindingKind.Uniform, ShaderStages.Vertex, 16)]);
+				var pass = b.Ready();
+				pass.SetBindGroup(0, b.Device.CreateBindGroup("other", other, [new(0, b.Uniform)]));
+				pass.Draw(3);
+			} },
+		{ "pass: a draw without vertex buffer 0 of its pipeline", b => { var pass = b.Begin(); pass.SetPipeline(b.Pipeline); pass.SetBindGroup(0, b.Group); pass.Draw(3); } },
+		{ "pass: a draw without an index buffer", b => { var pass = b.Begin(); pass.SetPipeline(b.Pipeline); pass.SetBindGroup(0, b.Group); pass.SetVertexBuffer(0, b.Vertices); pass.DrawIndexed(3); } },
+		{ "pass: a pipeline for R8Unorm in a pass over Rgba8Unorm", b => b.Begin().SetPipeline(b.MakePipeline(TextureFormat.R8Unorm)) },
+	};
+
+	[Theory]
+	[MemberData(nameof(Kinds))]
+	public void ItFindsMistakes(string expected, Action<Bench> mistake)
+	{
+		var bench = new Bench();
+		mistake(bench);
+		Assert.Equal([expected], [.. ErrorsOf(bench.Device), .. bench.Device.Mistakes]);
+	}
+
+	[Fact]
+	public void WhatIsAllowedIsNoMistake()
+	{
+		var b = new Bench();
+		var device = b.Device;
+		device.Release(b.View); // the bind group keeps it
+		device.Release(b.Texture);
+		for (var frame = 0; frame < 3; frame++)
+		{
+			device.WriteBuffer(b.Vertices, 0, new byte[4]);
+			device.BeginFrame();
+			var pass = b.Ready();
+			device.WriteBuffer(b.Uniform, 0, new byte[4]); // set, but not drawn with yet
+			pass.Draw(3);
+			pass.End();
+			b.Draw();
+			if (frame == 1)
+				device.DropFrame();
+			else
+				Assert.True(device.SubmitFrame());
+		}
+		var used = b.Ready();
+		used.Draw(3);
+		used.End();
+		device.Release(b.Pipeline); // its pass has ended, the frame has not
+		device.Release(b.Group);
+		Assert.True(device.SubmitFrame());
+		Assert.Empty(ErrorsOf(device));
+		Assert.Empty(device.Mistakes);
+		Assert.Equal(["pass"], device.Passes);
+		Assert.Equal(1, device.Draws);
+	}
+
+	public enum UiTarget { Window, Image, ImageOfACamera }
+
+	// Fills its element, with objects of its own.
+	private sealed class Painter : IUiPainter
+	{
+		private BindGroupLayoutId _layout;
+		private BufferId _color;
+		private BindGroupId _group;
+		private PipelineId _pipeline;
+
+		public void Paint(ref UiPaintContext context)
+		{
+			var device = context.Device;
+			if (_layout.IsNull)
+			{
+				_layout = device.CreateLayout("painter", [new(0, BindingKind.Uniform, ShaderStages.Fragment, 16)]);
+				_color = device.CreateBuffer("painter", BufferUsage.Uniform, 16);
+				_group = device.CreateBindGroup("painter", _layout, [new(0, _color)]);
+				_pipeline = device.CreatePipeline("painter", new(s_shader, s_shader, [_layout], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Blend, CullMode.None, false, 0));
+			}
+			device.WriteBuffer(_color, 0, MemoryMarshal.AsBytes<Vector4>([Vector4.One]));
+			context.Pass.SetPipeline(_pipeline);
+			context.Pass.SetBindGroup(0, _group);
+			context.Pass.Draw(3);
+		}
+
+		public void Release(RenderDevice device)
+		{
+			device.Release(_layout);
+			device.Release(_color);
+			device.Release(_group);
+			device.Release(_pipeline);
+		}
+	}
+
+	/// <summary>One of all that is drawn: in a window, in images, and by a UI over one of them.</summary>
+	private sealed class Scene
+	{
+		private readonly RenderHarness _h;
+		private readonly BlankDevice _device;
+		private readonly Painter _painter = new();
+		private readonly List<ulong> _things = [];
+		private readonly ulong _window;
+		private readonly Handle<Image> _page;
+		private int _z;
+
+		private World World => _h.App.GetWorld();
+
+		public List<(string Source, Exception Error)> Errors => _h.Errors;
+
+		/// <summary>The labels of all passes there were.</summary>
+		public readonly HashSet<string> Passes = [];
+
+		public Scene(BlankDevice device, UiTarget where)
+		{
+			_device = device;
+			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+			var app = _h.App;
+			_window = World.Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
+			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
+			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
+			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
+
+			var photo = _h.Images.Add(new Image { Width = 8, Height = 8, Data = new byte[256], Mipmaps = true });
+			var small = _h.Images.Add(Image.FromPixels(4, 4, new byte[64]));
+			var picture = _h.Images.Add(Image.NewRenderTarget(32, 32));
+
+			// Cameras: to an image that others show, to the window in 2D and 3D, and to the harness's own image.
+			_h.SpawnCamera(-1, ClearColorConfig.Default, target: picture);
+			if (where == UiTarget.ImageOfACamera)
+				_h.SpawnCamera(-1, ClearColorConfig.Default, target: _page);
+			World.Entity().Set(new Camera2d());
+			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
+			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
+				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None });
+
+			Sprites(photo, small, picture, _page);
+			Meshes(photo, picture);
+			Cubes(photo, picture);
+			_h.Spawn(new Quad());
+			_h.Spawn(new Quad { Image = small, Phase = QuadPhase.Opaque });
+			Ui(photo, picture);
+		}
+
+		private void Sprites(Handle<Image> photo, Handle<Image> small, Handle<Image> picture, Handle<Image> page)
+		{
+			void Add(Sprite sprite) => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(sprite).ID);
+			var layout = _h.App.GetResource<Assets<TextureAtlasLayout>>().Add(TextureAtlasLayout.FromGrid(new(2, 2), 2, 2));
+			Add(Sprite.FromColor(Color.Red, new(10, 10)));
+			Add(new() { Image = photo });
+			Add(new() { Image = photo, AlphaMode = SpriteAlphaMode.Opaque });
+			Add(new() { Image = photo, AlphaMode = SpriteAlphaMode.Mask(0.5f) });
+			Add(new() { Image = small, CustomSize = new(20, 20), ImageMode = SpriteImageMode.Sliced(new() { Border = BorderRect.All(1) }) });
+			Add(new() { Image = small, CustomSize = new(20, 20), ImageMode = SpriteImageMode.Tiled(true, true, 1) });
+			Add(new() { Image = small, Atlas = new() { Layout = layout, Index = 1 } });
+			Add(new() { Image = picture });
+			Add(new() { Image = page });
+		}
+
+		private void Meshes(Handle<Image> photo, Handle<Image> picture)
+		{
+			void Add<T>(Mesh mesh, T material) where T : struct, IMaterial2d<T> => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z))
+				.Set(new Mesh2d { Mesh = Assets<Mesh>().Add(mesh) }).Set(new MeshMaterial2d<T> { Material = Assets<T>().Add(material) }).ID);
+			Add(Mesh.Rectangle(10, 10), new ColorMaterial { Texture = photo });
+			Add(Mesh.Circle(10), new ColorMaterial { AlphaMode = AlphaMode2d.Blend });
+			Add(new() { Positions = [new(0, 0, 0), new(9, 0, 0), new(0, 9, 0)] }, new ColorMaterial { Texture = picture, AlphaMode = AlphaMode2d.Mask(0.5f) });
+			Add(Mesh.Rectangle(5, 5), new DocExamples.StripeMaterial { Color = Color.Green, Stripes = 2 });
+		}
+
+		private void Cubes(Handle<Image> photo, Handle<Image> picture)
+		{
+			void Add(StandardMaterial material, float mirror = 1) => _things.Add(World.Entity().Set(new Transform { Scale = new(mirror, 1, 1) })
+				.Set(new Mesh3d { Mesh = Assets<Mesh>().Add(Mesh.Cuboid()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);
+			Add(photo);
+			Add(photo, mirror: -1);
+			Add(new() { BaseColorTexture = picture, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None });
+			Add(new() { AlphaMode = AlphaMode.Mask(0.5f), DepthBias = 1 });
+		}
+
+		private void Ui(Handle<Image> photo, Handle<Image> picture)
+		{
+			EntityView Add(float x, float y, float width = 60, float height = 20)
+			{
+				var node = World.Entity().Set(new GlobalZIndex(++_z))
+					.Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(x), Top = Val.Px(y), Width = Val.Px(width), Height = Val.Px(height) });
+				_things.Add(node.ID);
+				return node;
+			}
+			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
+			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
+			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
+			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });
+			Add(20, 40).Set(new UiImage { ImageData = photo });
+			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
+			Add(20, 60).Set(new UiCustom { Data = _painter });
+			var field = Add(20, 80).Set(new Text("Field")).Set(new TextFont { Size = 16 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction());
+			_h.App.GetResource<InputFocus>().Entity = field.ID;
+		}
+
+		private Assets<T> Assets<T>() where T : notnull => _h.App.GetResource<Assets<T>>();
+
+		private IEnumerable<Handle<T>> All<T>() where T : notnull
+			=> Enumerable.Range(0, Assets<T>().Count).Select(i => new Handle<T>((uint)i, 1)).Where(handle => Assets<T>().TryGet(handle, out _)).ToArray();
+
+		/// <summary>Another size for all that has one, and more of everything.</summary>
+		public void ChangeEverything()
+		{
+			World.Get<Window>(_window).LogicalSize = new(400, 300);
+			foreach (var handle in All<Image>())
+			{
+				var image = Assets<Image>().GetMut(handle);
+				(image.Width, image.Height) = (image.Width * 2, image.Height * 2);
+				if (image.Data is not null)
+					image.Data = new byte[image.Data.Length * 4];
+			}
+			foreach (var handle in All<Mesh>())
+				Assets<Mesh>().GetMut(handle) = Mesh.Sphere(2, 10);
+			foreach (var handle in All<Shader>())
+				Assets<Shader>().GetMut(handle).Source += "\n// changed";
+			foreach (var handle in All<ColorMaterial>())
+				Assets<ColorMaterial>().GetMut(handle).Color = Color.Blue;
+			foreach (var handle in All<StandardMaterial>())
+				Assets<StandardMaterial>().GetMut(handle).BaseColor = Color.Blue;
+			foreach (var handle in All<DocExamples.StripeMaterial>())
+				Assets<DocExamples.StripeMaterial>().GetMut(handle).Stripes = 9;
+			foreach (var thing in _things.Where(World.Has<TextFont>).ToArray())
+			{
+				World.Get<TextFont>(thing).Size = 60;
+				World.Get<Text>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
+			}
+			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
+			{
+				World.Get<UiNode>(thing).Width = Val.Px(100);
+				World.Get<BackdropBlur>(thing).Radius = 9;
+			}
+			for (var i = 0; i < 100; i++)
+				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
+			var edit = _h.App.GetResource<ActiveTextEdit>();
+			(edit.State.SelectStart, edit.State.SelectEnd, edit.State.Cursor) = (1, 4, 4);
+		}
+
+		/// <summary>Every second thing, and every second asset but the image that the UI is drawn into.</summary>
+		public void RemoveHalf()
+		{
+			static IEnumerable<T> Half<T>(IEnumerable<T> all) => all.Where((_, i) => i % 2 == 1).ToArray();
+			foreach (var thing in Half(_things))
+				World.Delete(thing);
+			foreach (var handle in Half(All<Image>().Where(image => image != _page)))
+				Assets<Image>().Remove(handle);
+			foreach (var handle in Half(All<Mesh>()))
+				Assets<Mesh>().Remove(handle);
+			foreach (var handle in Half(All<ColorMaterial>()))
+				Assets<ColorMaterial>().Remove(handle);
+			foreach (var handle in Half(All<StandardMaterial>()))
+				Assets<StandardMaterial>().Remove(handle);
+		}
+
+		public void Frame()
+		{
+			_device.Calls.Clear();
+			_h.Frame();
+			Assert.Empty(_h.Errors);
+			Assert.Empty(_device.Mistakes);
+			Assert.True(_device.Draws > 0);
+			Assert.Contains("Present", _device.Calls);
+			Passes.UnionWith(_device.Passes);
+		}
+
+		public void Update() => _h.Frame();
+
+		public void Run()
+		{
+			Frame();
+			Frame();
+			ChangeEverything();
+			Frame();
+			RemoveHalf();
+			Frame();
+			Frame();
+		}
+
+		public void Dispose()
+		{
+			_painter.Release(_device);
+			_h.Dispose();
+		}
+	}
+
+	[Theory]
+	[InlineData(UiTarget.Window)]
+	[InlineData(UiTarget.Image)]
+	[InlineData(UiTarget.ImageOfACamera)]
+	public void SceneKeepsTheRules(UiTarget ui)
+	{
+		var device = new BlankDevice();
+		var scene = new Scene(device, ui);
+		scene.Run();
+		// Nothing of it was left out without a word.
+		Assert.Equal(["blit pass", "camera pass", "clear pass", "mipmap", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material", "test::stripes"])
+			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
+		Assert.Contains("ui", device.Passes); // in the last frame too
+	}
+
+	[Theory]
+	[InlineData(UiTarget.Window)]
+	[InlineData(UiTarget.Image)]
+	public void EverythingIsReleased(UiTarget ui)
+	{
+		var device = new BlankDevice();
+		var scene = new Scene(device, ui);
+		scene.Run();
+		Assert.NotEmpty(device.Live);
+		scene.Dispose();
+		Assert.Empty(device.Live);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Fact]
+	public void LostDeviceIsReportedOnce()
+	{
+		var device = new BlankDevice();
+		var scene = new Scene(device, UiTarget.Window);
+		scene.Frame();
+		device.Errors.Lost = "gone";
+		device.Calls.Clear();
+		for (var i = 0; i < 3; i++)
+			scene.Update();
+		Assert.Equal(("GPU", "gone"), (Assert.Single(scene.Errors).Source, scene.Errors[0].Error.Message));
+		Assert.Equal(["StartFrame", "Drop"], device.Calls); // where a lost device says so
+
+		device.Calls.Clear();
+		scene.Dispose();
+		device.Dispose();
+		Assert.Empty(device.Live);
+		Assert.Single(scene.Errors);
+		Assert.All(device.Calls, call => Assert.Contains(call, (string[])["Free", "FreeWindow", "Close"]));
+	}
+}

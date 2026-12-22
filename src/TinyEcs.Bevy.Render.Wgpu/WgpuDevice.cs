@@ -39,7 +39,6 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	internal readonly WgpuWindow Window;
 
 	private readonly WgpuFrame _frame;
-	private bool _disposed;
 
 	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
 	public override string GraphicsApi => Backend switch
@@ -110,13 +109,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	}
 
 	/// <inheritdoc/>
-	public override void Dispose()
+	protected override void Close()
 	{
-		if (_disposed)
-			return;
-		_disposed = true;
-		DropFrame();
-		ReleaseWindow();
 		Calls.Detach();
 		wgpuQueueRelease(Queue);
 		wgpuDeviceRelease(Device);
