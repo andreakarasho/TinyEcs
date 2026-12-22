@@ -306,8 +306,9 @@ public class DocExamples
 	{
 		using var h = new RenderHarness(100, 100);
 		var app = h.App;
-		var stripes = h.Shaders.Add(new Shader { Source = StripeMaterial.Shader });
-		var sway = app.GetResource<Assets<Shader>>().Add(new Shader
+		var shaders = app.GetResource<Assets<Shader>>();
+		var stripes = shaders.Add(new Shader { Source = StripeMaterial.Shader });
+		var sway = shaders.Add(new Shader
 		{
 			Source = """
 				#import tinyecs::mesh2d
@@ -823,6 +824,23 @@ public class DocExamples
 		Assert.Equal((0, 0, 0, 255), h.Pixel(148, 28));
 		Assert.Equal((255, 0, 0, 255), h.Pixel(152, 28));
 		Assert.Equal((0, 0, 0, 255), h.Pixel(182, 28));
+	}
+
+	[GpuFact]
+	public void UiPluginOfTheApp()
+	{
+		using var h = new RenderHarness();
+		var app = h.App;
+		var fonts = new UiFontRegistry();
+		app.AddPlugin(new UiPlugin { TextMeasurer = new FontTextMeasurer(fonts) });
+		app.AddResource(fonts);   // after UiPlugin, in place of the empty one it adds
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+
+		var label = app.GetWorld().Entity().Set(new Node { AlignSelf = AlignSelf.Start }).Set(new Text("Hello")).Set(new TextFont { Size = 20 }).ID;
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Equal(new FontTextMeasurer(fonts).MeasureText("Hello", 0, 20, 0).Width, app.GetWorld().Get<ComputedNode>(label).Size.X, 1f);
 	}
 
 	[GpuFact]

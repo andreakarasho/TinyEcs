@@ -59,6 +59,8 @@ sealed class ScenePlugin : IPlugin
 	private const float MinimapMargin = 20;
 
 	public RenderTarget Target;
+	/// <summary>Logical size of an image as <see cref="Target"/>. A window knows its own.</summary>
+	public Vector2 Size;
 	/// <summary>Physical pixels per logical one of an image as <see cref="Target"/>. A window knows its own.</summary>
 	public float Scale = 1;
 
@@ -119,19 +121,18 @@ sealed class ScenePlugin : IPlugin
 		{
 			foreach (var (_, window) in windows)
 			{
+				var (size, scale) = Target.Image == default ? (window.Ref.LogicalSize, window.Ref.ScaleFactor) : (Size, Scale);
 				// A viewport is in physical pixels.
-				var scale = Target.Image == default ? window.Ref.ScaleFactor : Scale;
-				var width = Target.Image == default ? window.Ref.LogicalSize.X : 1280;
 				foreach (var (_, camera) in minimaps)
 					camera.Ref.Viewport = new Viewport
 					{
-						X = (int)((width - MinimapMargin - MinimapSize.X) * scale),
+						X = (int)((size.X - MinimapMargin - MinimapSize.X) * scale),
 						Y = (int)(MinimapMargin * scale),
 						Width = (int)(MinimapSize.X * scale),
 						Height = (int)(MinimapSize.Y * scale),
 					};
 				foreach (var (_, marker) in markers)
-					marker.Ref.CustomSize = Target.Image == default ? window.Ref.LogicalSize : new Vector2(1280, 720);
+					marker.Ref.CustomSize = size;
 			}
 		}).InStage(Stage.Update).Build();
 	}
@@ -145,7 +146,7 @@ sealed class ScenePlugin : IPlugin
 			.Insert(new Projection { Scale = 1 / Scale });
 		var marker = commands.Spawn()
 			.Insert(new ViewMarker())
-			.Insert(Sprite.FromColor(Color.White with { A = 0.05f }, new(1280, 720)))
+			.Insert(Sprite.FromColor(Color.White with { A = 0.05f }, Size))
 			.Insert(Transform.FromXYZ(0, 0, 10))
 			.Insert(RenderLayers.Layer(1));
 		commands.AddChild(camera, marker);

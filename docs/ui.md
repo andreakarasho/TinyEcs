@@ -399,6 +399,8 @@ var p = app.GetResource<UiPointer>();
 p.Position = mousePos;
 p.Down     = leftButtonHeld;
 // `WasDown` is maintained internally — don't touch.
+// Only when the layout has other units than MouseInput, here a zoomed one: layout units per unit of the mouse.
+app.GetResource<UiClayContext>().MouseToLayout = new Vector2(1 / zoom);
 
 var s = app.GetResource<UiSurface>();
 s.LogicalSize  = new Vector2(1280, 720);   // what your code positions in
@@ -497,6 +499,9 @@ element. Other objects are skipped.
 | `Fit` | An `ImageFit`: size (`Contain`, `Cover` or lengths), position, rotation, slices. Stretched unless set. |
 | `Repeat`, `OneRow`, `OneColumn` | Tiles the element with the image, or a single row or column of it. |
 | `Opacity` | Multiplies the image's alpha; 1 unless set. |
+
+A renderer of your own gets the rectangle of the image in its box from `ImageFit.Placed`, what sticks
+out included.
 
 Images of markup pages are loaded from files, relative to the page, by the hooks the plugin sets when
 `MarkupHooks.Image` and `ClearImage` are null. A hook of your own that reads files too gets
@@ -707,7 +712,7 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 | `EditableText { Multiline }` | the shared editor edits it; `Multiline` = code-editor mode on a plain `Text` (hard newline rows only — pair with `TextWrap.None`) |
 | `MaskedText { Value, MaskChar }` | password: the real value; `Text` mirrors the mask |
 | `ReadOnlyText` | select + copy only, edits revert |
-| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content |
+| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. A `TextColor` on the same entity colours it |
 | `TextSpans` | per-range colours of a `Text`, resolved per glyph by the renderer |
 | `TextCaret { Target }` | blinking "_" glyph for bespoke fields without `EditableText` |
 | `UiNoBlur` / `UiKeepFocusOnClickAway` | a press here does not blur the focused self-editable field / the field is not blurred by presses elsewhere |
@@ -796,6 +801,6 @@ Companions:
 
 ## Sample
 
-`samples/TinyEcsGame/UiDemoPlugin.cs` exercises the entire surface against
-a Raylib renderer, and in `samples/TinyEcsRender` against `UiRenderPlugin`: layout, scroll + overlay scrollbar, ZIndex layering,
-sliders, checkboxes, a popover menu, hover styling, and pointer event observers.
+`samples/TinyEcsGame/UiDemoPlugin.cs` exercises the entire surface: layout, scroll + overlay
+scrollbar, ZIndex layering, sliders, checkboxes, a popover menu, hover styling, and pointer event
+observers. TinyEcsGame draws it with Raylib, `samples/TinyEcsRender` with `UiRenderPlugin`.

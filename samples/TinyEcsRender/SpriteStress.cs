@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
+using WebGPU;
+using static WebGPU.WebGPU;
 
 namespace TinyEcsRender;
 
@@ -45,19 +48,25 @@ sealed class SpriteStress : IPlugin
 
 	public int Count;
 	public RenderTarget Target;
+	/// <summary>Where they move, in logical pixels.</summary>
+	public Vector2 Size;
+	/// <summary>Pixels per logical one of an image as <see cref="Target"/>.</summary>
+	public float Scale = 1;
 
 	private readonly List<double> _frames = new(100_000), _cpu = new(100_000);
 	private long _recorded;
-	private int _done;
+	private int _done, _undrawn;
+	private string _output = "";
 
 	public void Build(App app)
 	{
-		var area = new Vector2(1280, 720);
+		var area = Size;
 		app.AddPlugin(new DriftPlugin { Area = area });
+		_output = Describe(app);
 		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
 		{
 			var pepe = images.Value.Add(Image.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png")));
-			commands.Spawn().Insert(new Camera2d()).Insert(new Camera { Target = Target });
+			commands.Spawn().Insert(new Camera2d()).Insert(new Camera { Target = Target }).Insert(new Projection { Scale = 1 / Scale });
 			var random = new Random(1);
 			for (var i = 0; i < Count; i++)
 			{
@@ -78,12 +87,21 @@ sealed class SpriteStress : IPlugin
 	{
 		if (++_done <= WarmUp)
 			return;
+		// No frame is drawn after the GPU was lost.
+		if (_recorded < start)
+		{
+			_undrawn++;
+			return;
+		}
 		_frames.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 		_cpu.Add(Stopwatch.GetElapsedTime(start, _recorded).TotalMilliseconds);
 	}
 
 	public void Print()
 	{
+		Console.WriteLine(_output);
+		if (_undrawn > 0)
+			Console.WriteLine($"{_undrawn} frames were not drawn, and are not counted.");
 		if (_frames.Count == 0)
 		{
 			Console.WriteLine($"No numbers: the first {WarmUp} frames are not counted.");
@@ -93,6 +111,37 @@ sealed class SpriteStress : IPlugin
 		Print("frame", _frames);
 		Print("CPU until the frame is recorded", _cpu);
 	}
+
+	// The size and backend it draws with, and whether the window can do without vertical sync.
+	private unsafe string Describe(App app)
+	{
+		var device = app.GetResource<RenderApp>().Device;
+		var size = Size * Scale;
+		var vsync = "";
+		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
+		{
+			if (Target.Image == default)
+				size = new(window.Ref.PhysicalSize.Width, window.Ref.PhysicalSize.Height);
+			var surface = CreateSurface(device, window.Ref.Handle);
+			if (surface.IsNull)
+				continue;
+			wgpuSurfaceGetCapabilities(surface, Adapter(device), out WGPUSurfaceCapabilities can);
+			var modes = new ReadOnlySpan<WGPUPresentMode>(can.presentModes, (int)can.presentModeCount);
+			if (!modes.Contains(WGPUPresentMode.Immediate) && !modes.Contains(WGPUPresentMode.Mailbox))
+				vsync = ". Vertical sync stays ON, this window has no mode without it: the frame times are those of the display";
+			wgpuSurfaceCapabilitiesFreeMembers(can);
+			wgpuSurfaceRelease(surface);
+		}
+		return $"{size.X}x{size.Y} pixels, {Backend(device)}{vsync}";
+	}
+
+	// shortcut: internals of the renderer, until RenderDevice tells its backend and the window its present mode.
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "Backend")]
+	private static extern ref readonly WGPUBackendType Backend(RenderDevice device);
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "Adapter")]
+	private static extern ref readonly WGPUAdapter Adapter(RenderDevice device);
+	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "CreateSurface")]
+	private static extern WGPUSurface CreateSurface(RenderDevice device, WindowHandle window);
 
 	private static void Print(string what, List<double> times)
 	{

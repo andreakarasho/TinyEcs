@@ -17,8 +17,9 @@ Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 
 ## Quick start
 
-Reference the last three projects. An image, a TTF file, and this program make a window with
-a sprite, a mesh with a material of its own, and a label of the UI:
+Reference the last three projects. A plain clone has all they need: the git submodule is only for
+modding. An image, a TTF file, and this program make a window with a sprite, a mesh with a
+material of its own, and a label of the UI:
 
 ```csharp
 using System.Numerics;
@@ -98,6 +99,11 @@ Add the plugins in this order: the window, `RenderPlugin`, then `UiRenderPlugin`
 plugins add the components a `Transform`, a `Sprite` or a `Camera2d` needs as the entities get
 them, and pass over an entity that was there before.
 
+- A path such as `Content/pepe.png` starts at the current directory. Copy the files to the output, with
+  `<Content Include="Content\**" CopyToOutputDirectory="PreserveNewest" />` in the project, and put
+  `AppContext.BaseDirectory` before the path to find them from everywhere.
+- A `Color` is sRGB, as in a paint program. Shaders, and the colours of a mesh, want linear ones:
+  `color.ToLinear()`. The UI has a `Color` type of its own, hence the `using`.
 - World units are logical pixels, Y is up, the origin is the centre of the window, and a
   higher Z is in front. The UI counts from the top left, Y down.
 - `RenderPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
@@ -202,8 +208,8 @@ var panel = new Sprite
 };
 ```
 
-- **Order.** A higher Z is in front. At an equal Z the order is that of spawning, but only among
-  entities with the same components: give what overlaps a Z of its own.
+- **Order.** A higher Z is in front. Do not rely on the order at an equal Z, as it changes when entities
+  are despawned or get other components: give what overlaps a Z of its own.
 - **Speed.** Neighbours in depth with the same image and alpha mode are one draw. Many blended
   sprites of different images, mixed in depth, are a draw each: put their pictures in one
   atlas, or use `Opaque` or `Mask`. Those are sorted by image and tested with a depth
@@ -276,8 +282,13 @@ Entry points are named `fragment` and `vertex`. Return a linear colour, not mult
 alpha, as in Bevy. For an `Opaque` material it needs alpha 1, and for a `Mask` one a
 `discard`: `apply_alpha_mode` does both.
 
+For a vertex shader too, give both to the one `Material2dPlugin` of the type, in place of the
+`AddPlugin` of the quick start. A second one for the same type is skipped:
+
 ```csharp
-var sway = app.GetResource<Assets<Shader>>().Add(new Shader
+var shaders = app.GetResource<Assets<Shader>>();
+var stripes = shaders.Add(new Shader { Source = StripeMaterial.Shader });
+var sway = shaders.Add(new Shader
 {
     Source = """
         #import tinyecs::mesh2d
@@ -294,8 +305,8 @@ app.AddPlugin(new Material2dPlugin<StripeMaterial> { FragmentShader = stripes, V
 What a vertex shader moves out of the mesh's rectangle is still culled by that rectangle: give
 such an entity `NoFrustumCulling`.
 
-Entities with the same mesh and material are one draw. Between a sprite and a mesh, or meshes
-with two types of material, the order at an equal Z is not defined.
+Entities with the same mesh and material are one draw; with `Blend` only those that are neighbours in
+depth. The order at an equal Z is not to be relied on, as with sprites.
 
 ## Assets and handles
 
@@ -586,7 +597,18 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
   other than 1, dragging windows and the carets of text fields are off.
 - `Target` paints it into an image instead of the window, which then also gives the layout its
   size.
-- Add your own `UiPlugin` before it if you need other settings: one added later is skipped.
+- For your own hit tests: the mouse times `UiClayContext.MouseToLayout` is a point of the layout.
+
+To set up `UiPlugin` yourself, add it first: one added later is skipped. Give it the measurer that knows
+the fonts. Without one it guesses the widths, so text does not fit and carets are off;
+that is reported at startup.
+
+```csharp
+var fonts = new UiFontRegistry();
+app.AddPlugin(new UiPlugin { TextMeasurer = new FontTextMeasurer(fonts) });
+app.AddResource(fonts);   // after UiPlugin, in place of the empty one it adds
+app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile("Content/fonts/Roboto-Regular.ttf") });
+```
 
 ### Images
 
@@ -693,6 +715,9 @@ app.AddPlugin(new UiTextEditPlugin());
 app.GetResource<UiClipboard>().Backend = new OsClipboard();
 ```
 
+A system of your own that calls `SdlClipboard` needs `.SingleThreaded()`: it has to run on the thread
+that updates the app.
+
 Set the backend of the resource that is there. The editor keeps the `UiClipboard` it found
 when the plugin was added, so with a new one added later, copy and paste stay inside the app.
 
@@ -777,7 +802,7 @@ sealed class CountPlugin : IPlugin
 
 **How fast.** `samples/TinyEcsRender --stress 100000` moves that many sprites, without vertical
 sync, and prints the time of the frames and the part the CPU takes. On an RTX 4080 they take
-between 7 and 12 ms.
+between 7 and 12 ms on average.
 
 ## Required components
 
@@ -840,8 +865,6 @@ app.RunSchedule(step);    // twice between two frames
   in a field with a CSS `line-height` or `letter-spacing`. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, and a missing one
   is not tried again.
-- **Startup.** Spawning very many entities that get required components in one stage takes
-  time that grows with the square of their number: 100,000 sprites about 10 seconds.
 - **Lost GPU.** On Vulkan, opening a second device in a process that lost its first in the
   middle of a frame can crash.
 - **Tests.** Those that need a GPU are skipped where there is none, as in the GitHub workflow. Run
