@@ -877,7 +877,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 ### What the library must have
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
-- Views of one mip level, and a pass that draws into it.
+- Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps are made.
 - Storage buffers that the vertex shader reads.
 - An instance index that counts from the first instance of the draw.
 - Bind groups, one buffer of which gets its offset when the group is set.
@@ -925,8 +925,8 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 - **Nothing throws or ends the process** for a mistake in what is drawn. Add it to `Errors`, under the label that you were given, and return
   none or false. What was refused has to be in `Errors` before the `Make...` method returns.
-- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check` or `Submit`. The game is told once, and then nothing is asked of
-  the device but to free its objects and to close.
+- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check` or `Submit`. The game is told once, and then the renderer asks
+  nothing of the device but to free its objects, to let go of the window (`FreeWindow`) and to close.
 - **A frame is sent whole or not at all.** `Check` and `Submit` say whether it is good. If your library cannot tell, say true.
 - **Views and bind groups keep what they were made with.** The renderer releases a texture and goes on drawing with a bind group that shows it.
 - **What was released may still be in use by the GPU.** It is released after its pass, often before the frame is sent: keep it until the GPU is done.
@@ -938,13 +938,19 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 
-Three of these decide how you build it:
+- **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
+  or its stride to bind a buffer, waits for the draw.
+- **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
+- **`Copy`** takes `Rgba8Unorm` and `Rgba8UnormSrgb` for the same format, and leaves the bytes as they are.
+- **`GraphicsApi` and `MaxTextureSize`** are still read after `Close`.
+
+Three things decide how you build it:
 
 - Writes also come outside of a frame, and while a pass is open, from an `IUiPainter`. No command of the frame has used the target of a write yet, so all writes can go into a
   list of commands of their own that runs before the frame, and that is sent when the frame is dropped as well.
 - `Free` puts what it gets on a list with the number of the frame, which you empty when the GPU has finished that frame.
-- `Acquire` comes last, when all else has succeeded, so that what it gives can be shown. `Present` follows each `Acquire` that was true, also when `Submit` was
-  false or the frame was dropped.
+- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the copy to the window and
+  `Submit` come after it. `Present` follows each `Acquire` that was true, also when `Submit` was false or the frame was dropped.
 
 ### What you are promised
 
@@ -987,9 +993,11 @@ window plugin: see [Another window library](#another-window-library). A device t
 
 ### Check it
 
-Take your device for a run through the tests of the renderer: `new RenderHarness(device: yours)` draws into an image, and `ReadImage` gives its pixels.
+In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
+`WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU: its `Mistakes` is empty when the promises above are kept.
+does wrong, without a GPU, and lists it in `Mistakes`. It does not look at sizes, samples, depth, shaders, and what buffers and textures were made for,
+except textures that are copied.
 
 ## Required components
 

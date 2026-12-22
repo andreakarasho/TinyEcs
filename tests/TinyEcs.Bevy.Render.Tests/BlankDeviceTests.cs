@@ -127,8 +127,10 @@ public sealed class BlankDeviceTests
 			Pipeline = MakePipeline(TextureFormat.Rgba8Unorm);
 		}
 
-		public PipelineId MakePipeline(TextureFormat format) => Device.CreatePipeline("pipeline",
-			new(s_shader, s_shader, [Layout], [new(16, false, [new(VertexFormat.Float32x4, 0, 0)])], format, 1, BlendMode.Replace, CullMode.None, false, 0));
+		public PipelineId MakePipeline(TextureFormat format, BindGroupLayoutId layout = default) => Device.CreatePipeline("pipeline",
+			new(s_shader, s_shader, [layout.IsNull ? Layout : layout], [new(16, false, [new(VertexFormat.Float32x4, 0, 0)])], format, 1, BlendMode.Replace, CullMode.None, false, 0));
+
+		public TextureId MakeTexture(TextureFormat format, TextureUsage usage) => Device.CreateTexture("other", new(4, 4, format, usage));
 
 		/// <summary>In a frame, begun when there is none.</summary>
 		public PassEncoder Begin()
@@ -192,6 +194,13 @@ public sealed class BlankDeviceTests
 		{ "pipeline: a pipeline with a layout that is unknown or released", b => { b.Device.Release(b.Layout); b.MakePipeline(TextureFormat.Rgba8Unorm); } },
 		{ "copy from a texture that is unknown or released", b => { b.Device.BeginFrame(); b.Device.CopyTexture(Released(b.Target, b.Device.Release), 0, 0, b.Texture, 4, 4); } },
 		{ "copy to a texture that is unknown or released", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Target, 0, 0, Released(b.Texture, b.Device.Release), 4, 4); } },
+		{ "copy of R8Unorm into Rgba8Unorm", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.MakeTexture(TextureFormat.R8Unorm, TextureUsage.CopySource), 0, 0, b.Texture, 4, 4); } },
+		{ "texture: a copy from a texture without CopySource", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Texture, 0, 0, b.MakeTexture(TextureFormat.Rgba8Unorm, TextureUsage.CopyTarget), 4, 4); } },
+		{ "target: a copy to a texture without CopyTarget", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.MakeTexture(TextureFormat.Rgba8Unorm, TextureUsage.CopySource), 0, 0, b.Target, 4, 4); } },
+		{ "vertices: a buffer was written at 2, not at a multiple of 4", b => b.Device.WriteBuffer(b.Vertices, 2, new byte[4]) },
+		{ "vertices: a buffer was written with 3 bytes, not a multiple of 4", b => b.Device.WriteBuffer(b.Vertices, 0, new byte[3]) },
+		{ "late: a bind group with a buffer from 4 on, not from a multiple of 256", b => b.Device.CreateBindGroup("late", b.Layout, [new(0, b.Uniform, 4), new(1, b.View)]) },
+		{ "pass: a bind group with the offset 4, not a multiple of 256", b => b.Begin().SetBindGroup(0, b.Group, 4) },
 		{ "pass: a target that is unknown or released", b => { b.Device.Release(b.TargetView); b.Begin(); } },
 		{ "pass: a target to resolve to that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Resolve: new(99))); } },
 		{ "pass: a depth buffer that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Depth: new(99))); } },
@@ -237,6 +246,26 @@ public sealed class BlankDeviceTests
 		Assert.Equal([expected], [.. ErrorsOf(bench.Device), .. bench.Device.Mistakes]);
 	}
 
+	// Draws with a pipeline whose layout for the camera's view is its own, as docs/render.md says.
+	private sealed class OwnViewDrawer : IDrawer
+	{
+		private readonly PipelineId _pipeline;
+
+		public OwnViewDrawer(RenderDevice device)
+		{
+			var view = device.CreateLayout("own view", [new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, 160, HasOffset: true)]);
+			_pipeline = device.CreatePipeline("own view", new(s_shader, s_shader, [view], [], TextureFormat.Rgba8UnormSrgb, 4, BlendMode.BlendWithDepth, CullMode.None, false, 0));
+		}
+
+		public void Prepare(int view, Span<PhaseItem> run) { }
+
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
+		{
+			pass.Encoder.SetPipeline(_pipeline);
+			pass.Encoder.Draw(3);
+		}
+	}
+
 	[Fact]
 	public void WhatIsAllowedIsNoMistake()
 	{
@@ -264,10 +293,29 @@ public sealed class BlankDeviceTests
 		device.Release(b.Pipeline); // its pass has ended, the frame has not
 		device.Release(b.Group);
 		Assert.True(device.SubmitFrame());
-		Assert.Empty(ErrorsOf(device));
-		Assert.Empty(device.Mistakes);
 		Assert.Equal(["pass"], device.Passes);
 		Assert.Equal(1, device.Draws);
+
+		// Set before the pipeline, whose layout is another one with the same bindings.
+		b = new Bench();
+		var same = b.Device.CreateLayout("same", [new(1, BindingKind.Texture, ShaderStages.Fragment), new(0, BindingKind.Uniform, ShaderStages.Vertex, 16)]);
+		var early = b.Begin();
+		early.SetBindGroup(0, b.Group);
+		early.SetVertexBuffer(0, b.Vertices);
+		early.SetPipeline(b.MakePipeline(TextureFormat.Rgba8Unorm, same));
+		early.Draw(3);
+		early.End();
+		Assert.Empty(ErrorsOf(b.Device));
+		Assert.Empty(b.Device.Mistakes);
+
+		using var h = new RenderHarness(device: device);
+		var number = h.Render.App.GetResource<RenderPhases>().AddDrawer(new OwnViewDrawer(device));
+		h.Render.App.AddSystem((ResMut<RenderPhases> phases) => phases.Value[0].Transparent.Add(new() { Drawer = number })).InStage(RenderSteps.Queue).Build();
+		h.Frame();
+		Assert.Equal(2, device.Draws); // its own, and the camera's picture over the target
+		Assert.Empty(h.Errors);
+		Assert.Empty(ErrorsOf(device));
+		Assert.Empty(device.Mistakes);
 	}
 
 	public enum UiTarget { Window, Image, ImageOfACamera }
@@ -484,6 +532,8 @@ public sealed class BlankDeviceTests
 
 		public void Update() => _h.Frame();
 
+		public byte[] Read() => _h.Render.ReadImage(_h.Target);
+
 		public void Run()
 		{
 			Frame();
@@ -546,6 +596,9 @@ public sealed class BlankDeviceTests
 		Assert.Equal(["StartFrame", "Drop"], device.Calls); // where a lost device says so
 
 		device.Calls.Clear();
+		Assert.Equal("The GPU did not give the pixels of the image.", Assert.Throws<InvalidOperationException>(scene.Read).Message);
+		Assert.Empty(device.Calls);
+
 		scene.Dispose();
 		device.Dispose();
 		Assert.Empty(device.Live);

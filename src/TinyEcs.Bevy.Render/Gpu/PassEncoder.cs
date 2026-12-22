@@ -21,6 +21,7 @@ public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, 
 
 /// <summary>
 /// Records the draws of one pass of a <see cref="RenderDevice"/>. It begins with nothing set, and with a viewport and a scissor of the whole target.
+/// Bind groups and buffers may be set before any pipeline, and stay set when the pipeline changes: only a draw needs all of them.
 /// <para>A mistake, such as an object that is none, is reported once under the label of the pass. Nothing more is recorded in that pass then, and the frame is not drawn.</para>
 /// <para>The device may give the same object for each pass: do not keep it after <see cref="End"/>.</para>
 /// </summary>

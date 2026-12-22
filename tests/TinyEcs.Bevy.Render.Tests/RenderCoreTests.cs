@@ -929,6 +929,7 @@ public class RenderCoreTests
 		app.Update();
 		Assert.Empty(device.Live);
 		Assert.Equal(owns ? [0] : [], device.Disposals);
+		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]
@@ -944,6 +945,7 @@ public class RenderCoreTests
 		Assert.Contains("MakeLayout", device.Calls); // it had made some before it threw
 		Assert.Equal(owns ? [0] : [], device.Disposals);
 		app.Update();
+		Assert.Empty(device.Mistakes);
 	}
 
 	[Fact]
@@ -957,6 +959,8 @@ public class RenderCoreTests
 		app.GetResource<RenderApp>().Dispose();
 		Assert.Equal([0], first.Disposals);
 		Assert.Empty(second.Disposals);
+		Assert.Empty(first.Mistakes);
+		Assert.Empty(second.Mistakes);
 	}
 
 	public enum Ended { ThrewBeforeItsSystems, ThrewAfterItsSystems, Disposed }
@@ -1001,12 +1005,13 @@ public class RenderCoreTests
 	[InlineData(Ended.ThrewAfterItsSystems, false)]
 	[InlineData(Ended.Disposed, true)]
 	[InlineData(Ended.Disposed, false)]
-	public void NothingReachesTheDeviceOfADisposedRenderApp(Ended how, bool owns)
+	public void DrawingAfterTheEndLeavesNothingOnTheDevice(Ended how, bool owns)
 	{
 		var device = new BlankDevice();
 		DrawAfterTheEnd(new RenderPlugin { Device = device, OwnsDevice = owns }, how);
 		Assert.Empty(device.LateCalls);
 		Assert.Empty(device.Live);
+		Assert.Empty(device.Mistakes);
 	}
 
 	[GpuTheory]

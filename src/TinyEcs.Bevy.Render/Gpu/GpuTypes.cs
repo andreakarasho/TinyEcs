@@ -181,7 +181,7 @@ public readonly record struct TextureDescriptor(int Width, int Height, TextureFo
 
 /// <summary>A view of a texture to make.</summary>
 /// <param name="Format">What its pixels are taken for.</param>
-/// <param name="Level">The mip level it shows; all when null.</param>
+/// <param name="Level">The mip level it shows; all when null. A pass may read one level of a texture while it draws into another.</param>
 public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null);
 
 /// <summary>A sampler to make.</summary>

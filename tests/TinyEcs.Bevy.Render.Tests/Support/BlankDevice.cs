@@ -5,8 +5,9 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
-/// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It uses
-/// what every other project can use too, so it is also the example for another implementation: see docs/render.md.
+/// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
+/// sizes, samples, depth, shaders, and what buffers and textures were made for, except textures that are copied. It uses what every other project
+/// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
 public sealed class BlankDevice : RenderDevice
 {
@@ -14,8 +15,12 @@ public sealed class BlankDevice : RenderDevice
 	private sealed class Item(string label)
 	{
 		public readonly string Label = label;
-		/// <summary>Of a view, and of what a pipeline draws into.</summary>
+		/// <summary>Of a texture, of a view, and of what a pipeline draws into.</summary>
 		public TextureFormat Format;
+		/// <summary>Of a texture.</summary>
+		public TextureUsage Usage;
+		/// <summary>Of a layout, by their slots.</summary>
+		public BindingLayout[] Bindings = [];
 		/// <summary>Of a pipeline by their number, and the one of a bind group.</summary>
 		public Item?[] Layouts = [];
 		/// <summary>The vertex buffers of a pipeline.</summary>
@@ -103,7 +108,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture)
 	{
 		Called();
-		return new(Add(new(label)));
+		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage }));
 	}
 
 	protected override TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view)
@@ -121,7 +126,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings)
 	{
 		Called();
-		return new(Add(new(label)));
+		return new(Add(new(label) { Bindings = [.. bindings.ToArray().OrderBy(binding => binding.Slot)] }));
 	}
 
 	protected override BindGroupId MakeBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings)
@@ -132,6 +137,8 @@ public sealed class BlankDevice : RenderDevice
 		List<Item> memory = [];
 		foreach (ref readonly var binding in bindings)
 		{
+			if (binding.Offset % 256 != 0)
+				Mistakes.Add($"{label}: a bind group with a buffer from {binding.Offset} on, not from a multiple of 256");
 			var id = binding.Buffer.IsNotNull ? binding.Buffer.Value : binding.View.IsNotNull ? binding.View.Value : binding.Sampler.Value;
 			if (Find(id, $"{label}: a bind group with something at binding {binding.Slot}") is not { } item)
 				isGood = false;
@@ -168,14 +175,25 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{item.Label}: {what} was released in the pass that uses it");
 	}
 
-	protected override void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data) => Write(buffer.Value, "a buffer");
+	protected override void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data)
+	{
+		if (Write(buffer.Value, "a buffer") is not { } item)
+			return;
+		if (offset % 4 != 0)
+			Mistakes.Add($"{item.Label}: a buffer was written at {offset}, not at a multiple of 4");
+		if (data.Length % 4 != 0)
+			Mistakes.Add($"{item.Label}: a buffer was written with {data.Length} bytes, not a multiple of 4");
+	}
+
 	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow) => Write(texture.Value, "a texture");
 
-	private void Write(nint id, string what)
+	private Item? Write(nint id, string what)
 	{
 		Called();
-		if (Find(id, $"write into {what}") is { } item && _used.Contains(item))
+		var item = Find(id, $"write into {what}");
+		if (item is not null && _used.Contains(item))
 			Mistakes.Add($"{item.Label}: {what} was written after a command of the frame used it");
+		return item;
 	}
 
 	protected override byte[]? Read(TextureId texture, int width, int height)
@@ -202,10 +220,21 @@ public sealed class BlankDevice : RenderDevice
 	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height)
 	{
 		Called();
-		if (Find(from.Value, "copy from a texture") is { } source)
-			Use(source);
-		if (Find(to.Value, "copy to a texture") is { } target)
-			Use(target);
+		var source = Find(from.Value, "copy from a texture");
+		var target = Find(to.Value, "copy to a texture");
+		if (source is null || target is null)
+			return;
+		Use(source);
+		Use(target);
+		if (!source.Usage.HasFlag(TextureUsage.CopySource))
+			Mistakes.Add($"{source.Label}: a copy from a texture without CopySource");
+		if (!target.Usage.HasFlag(TextureUsage.CopyTarget))
+			Mistakes.Add($"{target.Label}: a copy to a texture without CopyTarget");
+		if (Bytes(source.Format) != Bytes(target.Format))
+			Mistakes.Add($"copy of {source.Format} into {target.Format}");
+
+		// The two of RGBA8 count as one.
+		static TextureFormat Bytes(TextureFormat format) => format == TextureFormat.Rgba8UnormSrgb ? TextureFormat.Rgba8Unorm : format;
 	}
 
 	protected override bool Check()
@@ -293,6 +322,8 @@ public sealed class BlankDevice : RenderDevice
 
 		protected override void RecordBindGroup(int index, BindGroupId group, uint? offset)
 		{
+			if (offset % 256 is > 0)
+				Mistake($"a bind group with the offset {offset}, not a multiple of 256");
 			if (Take(group.Value, "a bind group") is { } item)
 				_groups[index] = item;
 		}
@@ -329,8 +360,8 @@ public sealed class BlankDevice : RenderDevice
 			}
 			for (var i = 0; i < _pipeline.Layouts.Length; i++)
 			{
-				// One with another layout is not the pipeline's.
-				if (_groups.TryGetValue(i, out var group) && group.Layouts[0] == _pipeline.Layouts[i])
+				// One whose layout has other bindings is not the pipeline's.
+				if (_groups.TryGetValue(i, out var group) && group.Layouts[0]!.Bindings.AsSpan().SequenceEqual(_pipeline.Layouts[i]!.Bindings))
 					device.Use(group);
 				else
 					Mistake($"a draw without bind group {i} of its pipeline");

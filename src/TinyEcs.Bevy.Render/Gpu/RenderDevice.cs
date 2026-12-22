@@ -107,7 +107,7 @@ public abstract class RenderDevice : IDisposable
 		return IsRefused(label) ? default : MakeSampler(label, sampler);
 	}
 
-	/// <summary>Makes the layout of bind groups.</summary>
+	/// <summary>Makes the layout of bind groups. Layouts with the same bindings are interchangeable: a group made with one fits a pipeline made with another.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="bindings">What they have.</param>
 	public BindGroupLayoutId CreateLayout(string label, ReadOnlySpan<BindingLayout> bindings)
@@ -238,12 +238,12 @@ public abstract class RenderDevice : IDisposable
 			Write(texture, x, y, width, height, data, bytesPerRow);
 	}
 
-	/// <summary>The pixels of the first level of a texture with four bytes for each: rows from the top, without gaps. Waits for the GPU. Null when it gave none or has no room for them.</summary>
+	/// <summary>The pixels of the first level of a texture with four bytes for each: rows from the top, without gaps. Waits for the GPU. Null when it gave none, was lost, or has no room for them.</summary>
 	/// <param name="texture">One with <see cref="TextureUsage.CopySource"/>.</param>
 	/// <param name="width">Its width.</param>
 	/// <param name="height">Its height.</param>
 	public byte[]? ReadTexture(TextureId texture, int width, int height)
-		=> texture.IsNull || width <= 0 || height <= 0 || _isDisposed || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
+		=> texture.IsNull || width <= 0 || height <= 0 || _isDisposed || Errors.Lost is not null || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
 
 	/// <summary>Begins a frame: what is recorded goes to the GPU with <see cref="SubmitFrame"/>. A device that was lost says so here.</summary>
 	public void BeginFrame()
@@ -280,7 +280,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="from">One with <see cref="TextureUsage.CopySource"/>.</param>
 	/// <param name="x">Left edge in it.</param>
 	/// <param name="y">Upper edge in it.</param>
-	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format.</param>
+	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format; <see cref="TextureFormat.Rgba8Unorm"/> and <see cref="TextureFormat.Rgba8UnormSrgb"/> count as the same, and the bytes stay as they are.</param>
 	/// <param name="width">Width.</param>
 	/// <param name="height">Height.</param>
 	public void CopyTexture(TextureId from, int x, int y, TextureId to, int width, int height)
@@ -386,7 +386,7 @@ public abstract class RenderDevice : IDisposable
 	}
 
 	/// <summary>Drops the frame, lets go of the window and closes the device; a second time it does nothing. What was made with it is released before. Afterwards
-	/// the <c>Create</c> methods and <see cref="BeginFrame"/> throw an <see cref="ObjectDisposedException"/>, and the rest does nothing, as outside of a frame.</summary>
+	/// the <c>Create</c> methods and <see cref="BeginFrame"/> throw an <see cref="ObjectDisposedException"/>, and the rest does nothing, as outside of a frame. <see cref="GraphicsApi"/> and <see cref="MaxTextureSize"/> stay as they were.</summary>
 	public void Dispose()
 	{
 		if (_isDisposed)
@@ -480,7 +480,8 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
 	protected abstract void FreeWindow();
 
-	/// <summary>Closes the device: the last call that it gets, once, with no frame, pass or window. It may be lost.</summary>
+	/// <summary>Closes the device: the last call that it gets, once, with no frame, pass or window. It may be lost.
+	/// <see cref="GraphicsApi"/> and <see cref="MaxTextureSize"/> are still read after it.</summary>
 	protected abstract void Close();
 
 	/// <summary>Reports a mistake in what is recorded, for which the frame is not sent.</summary>
