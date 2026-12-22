@@ -62,7 +62,6 @@ public sealed class UiWindowPlugin : IPlugin
 	private static void DismissPopups(
 		Commands commands,
 		Res<MouseInput> mouse,
-		Res<UiClayContext> clay,
 		UiGesturePick pick,
 		Query<Data<UiPopup>> popups,
 		Query<Data<Widgets.Popover>> popovers,
@@ -84,7 +83,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ulong hitEntity = 0;
 		if (left)
 		{
-			var hit = pick.Topmost(mouse.Value.Position * clay.Value.MouseToLayout);
+			var hit = pick.Topmost(mouse.Value.Position * pick.MouseToLayout);
 			hitEntity = hit.Found ? hit.Entity : 0UL;
 		}
 
@@ -127,7 +126,6 @@ public sealed class UiWindowPlugin : IPlugin
 		Commands commands,
 		ResMut<MouseInput> mouse,
 		Res<UiWindowModifiers> mods,
-		Res<UiClayContext> clay,
 		Local<ulong> pressTarget,
 		UiGesturePick pick,
 		Query<Data<UiNoRightClickClose>> noCloseQ,
@@ -139,7 +137,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		if (!once && !held && !released && pressTarget.Value == 0)
 			return;
-		var pos = mouse.Value.Position * clay.Value.MouseToLayout;
+		var pos = mouse.Value.Position * pick.MouseToLayout;
 
 		// Press: latch the window under the cursor (don't close yet) and consume so
 		// world systems don't see the right press — EXCEPT for windows that own a
@@ -250,7 +248,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * clay.Value.MouseToLayout;
+		var pos = mouse.Value.Position * pick.MouseToLayout;
 
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is

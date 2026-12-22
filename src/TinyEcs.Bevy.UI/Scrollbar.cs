@@ -379,7 +379,6 @@ public sealed class UiScrollbarPlugin : IPlugin
 
 	private static void DragBar(
 		Res<MouseInput> mouse,
-		Res<UiClayContext> ctx,
 		ResMut<UiGestureGate> gate,
 		ResMut<ScrollbarOverlays> overlays,
 		ResMut<UiPointer> pointer,
@@ -401,7 +400,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
+		var pos = mouse.Value.Position * pick.MouseToLayout;
 		if (mouse.Value.IsPressedOnce(MouseButton.Left))
 			Latch(pos, gate.Value, overlays.Value, ref anchor.Value, pick, scrollQ);
 

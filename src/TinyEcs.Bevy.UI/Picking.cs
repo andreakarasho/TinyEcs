@@ -232,6 +232,22 @@ public sealed class UiGesturePick : CompositeSystemParam
 		base.Initialize(app);
 	}
 
+	/// <summary><see cref="UiClayContext.MouseToLayout"/>; (1, 1) in an app without a layout, where gestures run too.</summary>
+	internal Vector2 MouseToLayout { get; private set; } = Vector2.One;
+
+	public override void Fetch(App app)
+	{
+		base.Fetch(app);
+		MouseToLayout = app.HasResource<UiClayContext>() ? app.GetResource<UiClayContext>().MouseToLayout : Vector2.One;
+	}
+
+	public override SystemParamAccess GetAccess()
+	{
+		var access = base.GetAccess();
+		access.ReadResources.Add(typeof(UiClayContext));
+		return access;
+	}
+
 	/// <summary>The pixel hook the cache last mirrored from <see cref="UiClayContext.PixelHitTest"/>.</summary>
 	public UiPixelHitTest? PixelHitTest => Cache.Value.PixelHitTest;
 

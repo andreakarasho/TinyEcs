@@ -44,7 +44,6 @@ public sealed class UiResizablePlugin : IPlugin
 
 	private static void ResizeDrag(
 		Res<MouseInput> mouse,
-		Res<UiClayContext> clay,
 		ResMut<UiGestureGate> gate,
 		Local<Anchor> anchor,
 		UiGesturePick pick,
@@ -59,7 +58,7 @@ public sealed class UiResizablePlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * clay.Value.MouseToLayout;
+		var pos = mouse.Value.Position * pick.MouseToLayout;
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
 		{
 			foreach (var (ent, node, rs) in windowsQ)
