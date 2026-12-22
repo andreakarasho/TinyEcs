@@ -34,13 +34,13 @@ public struct Projection
 	}
 
 	/// <summary>
-	/// From the camera's space to wgpu clip space, for row vectors: X right and Y up in -1..1, depth 0 at
-	/// <see cref="Near"/> to 1 at <see cref="Far"/>, so a higher Z has a smaller depth.
+	/// From the camera's space to wgpu clip space, for row vectors: X right and Y up in -1..1, depth 1 at
+	/// <see cref="Near"/> to 0 at <see cref="Far"/>, so a higher Z has a greater depth.
 	/// </summary>
 	public readonly Matrix4x4 Matrix(Vector2 logicalSize)
 	{
 		var area = Area(logicalSize);
-		return Matrix4x4.CreateOrthographicOffCenter(area.Min.X, area.Max.X, area.Min.Y, area.Max.Y, Near, Far);
+		return Matrix4x4.CreateOrthographicOffCenter(area.Min.X, area.Max.X, area.Min.Y, area.Max.Y, Far, Near);
 	}
 }
 

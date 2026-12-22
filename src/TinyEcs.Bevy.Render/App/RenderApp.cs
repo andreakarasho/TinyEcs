@@ -278,7 +278,7 @@ internal sealed unsafe class RenderFrame(RenderDevice device)
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(clear.X, clear.Y, clear.Z, clear.W),
 		};
-		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = depth, depthLoadOp = WGPULoadOp.Clear, depthStoreOp = WGPUStoreOp.Discard, depthClearValue = 1 };
+		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = depth, depthLoadOp = WGPULoadOp.Clear, depthStoreOp = WGPUStoreOp.Discard, depthClearValue = 0 };
 		WGPURenderPassDescriptor descriptor = new()
 		{
 			label = RenderDevice.Label(label, name),

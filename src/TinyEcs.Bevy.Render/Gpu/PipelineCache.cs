@@ -236,7 +236,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		{
 			format = DepthFormat,
 			depthWriteEnabled = key.Blend == Opaque ? WGPUOptionalBool.True : WGPUOptionalBool.False,
-			depthCompare = WGPUCompareFunction.LessEqual,
+			depthCompare = WGPUCompareFunction.GreaterEqual,
 			stencilFront = stencil,
 			stencilBack = stencil,
 		};

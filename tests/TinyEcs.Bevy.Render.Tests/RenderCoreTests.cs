@@ -175,6 +175,21 @@ public class RenderCoreTests
 	}
 
 	[GpuFact]
+	public void HigherZIsStillInFront()
+	{
+		foreach (var greenFirst in new[] { false, true })
+		{
+			using var h = new RenderHarness();
+			var back = new Quad { Z = 0, Color = new(1, 0, 0, 1), Phase = QuadPhase.Opaque };
+			var front = new Quad { Z = 5, Color = new(0, 1, 0, 1), Phase = QuadPhase.Opaque };
+			h.Spawn(greenFirst ? front : back);
+			h.Spawn(greenFirst ? back : front);
+			h.Frame();
+			Assert.Equal(Green, h.Pixel(32, 32));
+		}
+	}
+
+	[GpuFact]
 	public void TransparentBlendsInLinearSpaceOverWhatIsBelow()
 	{
 		using var h = new RenderHarness();

@@ -115,7 +115,7 @@ public struct Camera
 			return null;
 
 		var clip = (viewport - LogicalViewportOffset) / LogicalViewportSize * 2 - Vector2.One;
-		var world = Vector3.Transform(new Vector3(clip.X, -clip.Y, 0), viewFromClip * camera.Value);
+		var world = Vector3.Transform(new Vector3(clip.X, -clip.Y, 1), viewFromClip * camera.Value);
 		return new(world.X, world.Y);
 	}
 }
