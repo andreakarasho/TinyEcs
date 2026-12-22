@@ -75,7 +75,7 @@ public struct RenderPlugin : IPlugin
 		AddAssets<Mesh>(app);
 		AddAssets<TextureAtlasLayout>(app);
 
-		var device = Device ?? RenderDevice.Create(ForceFallbackAdapter, PrimaryWindowOf(app));
+		var device = Device ?? WgpuDevice.Create(ForceFallbackAdapter, PrimaryWindowOf(app));
 		var render = new RenderApp(app, device, ownsDevice: Device is null);
 		app.AddResource(render);
 		AddResources(render, app.GetResource<Assets<Shader>>());
@@ -116,7 +116,7 @@ public struct RenderPlugin : IPlugin
 		render.Own(new ViewUniforms(device));
 		render.Own(new Outputs(device, images, views, frame));
 		render.Own(new CameraTextures(device));
-		render.Own(new WindowSurface(device));
+		render.Own(new WindowSurface(render.Wgpu));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		render.Own(new Blitter(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource })));

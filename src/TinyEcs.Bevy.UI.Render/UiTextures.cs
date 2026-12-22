@@ -1,42 +1,35 @@
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.UI.Render;
 
 /// <summary>The textures the UI's quads show, as bind groups: the images, and the pages of the glyph atlas, which it
 /// copies to the GPU.</summary>
-internal sealed unsafe class UiTextures : IDisposable
+internal sealed class UiTextures : IDisposable
 {
 	private const string Label = "ui texture";
 
 	private struct Page
 	{
-		public WGPUTexture Texture;
-		public WGPUBindGroup Group;
+		public TextureId Texture;
+		public BindGroupId Group;
 		public int Generation;
 	}
 
 	private readonly RenderDevice _device;
 	private readonly GpuImages _images;
 	private readonly List<Page> _pages = new();
-	private readonly Dictionary<Handle<Image>, (WGPUBindGroup Group, uint Version, int Frame)> _groups = new();
-	private readonly WGPUSampler _sampler;
+	private readonly Dictionary<Handle<Image>, (BindGroupId Group, uint Version, int Frame)> _groups = new();
 	private int _frame;
 
 	public UiTextures(RenderDevice device, GpuImages images)
 	{
-		(_device, _images, _sampler) = (device, images, images.Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge));
-		Layout = device.CreateLayout(Label,
-		[
-			new() { binding = 0, visibility = WGPUShaderStage.Fragment, texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D } },
-			new() { binding = 1, visibility = WGPUShaderStage.Fragment, sampler = new() { type = WGPUSamplerBindingType.Filtering } },
-		]);
+		(_device, _images) = (device, images);
+		Layout = device.CreateLayout(Label, [new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Sampler, ShaderStages.Fragment)]);
 	}
 
 	/// <summary>Null when the GPU refused it.</summary>
-	public WGPUBindGroupLayout Layout { get; private set; }
+	public BindGroupLayoutId Layout { get; private set; }
 
 	/// <summary>Lets go of the images that the last frame did not show.</summary>
 	public void BeginFrame()
@@ -45,7 +38,7 @@ internal sealed unsafe class UiTextures : IDisposable
 		{
 			if (bound.Frame == _frame)
 				continue;
-			Release(bound.Group);
+			_device.Release(bound.Group);
 			_groups.Remove(image);
 		}
 		_frame++;
@@ -75,17 +68,14 @@ internal sealed unsafe class UiTextures : IDisposable
 			if (page.Group.IsNull || changed.IsEmpty)
 				continue;
 
-			WGPUTexelCopyTextureInfo to = new() { texture = page.Texture, aspect = WGPUTextureAspect.All, origin = new() { x = (uint)changed.Left, y = (uint)changed.Top } };
-			WGPUTexelCopyBufferLayout layout = new() { bytesPerRow = (uint)source.Size, rowsPerImage = (uint)source.Size };
 			var (width, height) = (changed.Right - changed.Left, changed.Bottom - changed.Top);
-			WGPUExtent3D size = new((uint)width, (uint)height, 1);
-			fixed (byte* first = &source.Coverage[changed.Top * source.Size + changed.Left])
-				wgpuQueueWriteTexture(_device.Queue, &to, first, (nuint)((height - 1) * source.Size + width), &layout, &size);
+			_device.WriteTexture(page.Texture, changed.Left, changed.Top, width, height,
+				source.Coverage.AsSpan(changed.Top * source.Size + changed.Left, (height - 1) * source.Size + width), source.Size);
 		}
 	}
 
 	/// <summary>The bind group of a texture; for quads without one any will do. Null when the GPU refused it.</summary>
-	public WGPUBindGroup Get(UiTexture? texture)
+	public BindGroupId Get(UiTexture? texture)
 	{
 		if (texture is not { } wanted || wanted.Image == default)
 			return _pages[texture?.Page ?? 0].Group;
@@ -95,7 +85,7 @@ internal sealed unsafe class UiTextures : IDisposable
 		ref var bound = ref CollectionsMarshal.GetValueRefOrAddDefault(_groups, wanted.Image, out _);
 		if (bound.Group.IsNull || bound.Version != image.Version)
 		{
-			Release(bound.Group);
+			_device.Release(bound.Group);
 			bound.Group = Bind(image.View, image.Sampler);
 			bound.Version = image.Version;
 		}
@@ -106,41 +96,31 @@ internal sealed unsafe class UiTextures : IDisposable
 	public void Dispose()
 	{
 		foreach (var bound in _groups.Values)
-			Release(bound.Group);
+			_device.Release(bound.Group);
 		_groups.Clear();
 		foreach (var page in _pages)
 			Release(page);
 		_pages.Clear();
-		if (Layout.IsNotNull)
-			wgpuBindGroupLayoutRelease(Layout);
+		_device.Release(Layout);
 		Layout = default;
 	}
 
 	private Page Create(GlyphPage source)
 	{
 		var page = new Page { Generation = source.Generation };
-		page.Texture = _device.CreateTexture("ui glyphs", source.Size, source.Size, WGPUTextureFormat.R8Unorm, WGPUTextureUsage.TextureBinding | WGPUTextureUsage.CopyDst);
-		if (page.Texture.IsNull)
-			return page;
-		var view = RenderDevice.CreateView(page.Texture, WGPUTextureFormat.R8Unorm);
-		page.Group = Bind(view, _sampler);
-		wgpuTextureViewRelease(view);
+		page.Texture = _device.CreateTexture("ui glyphs", new(source.Size, source.Size, TextureFormat.R8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget));
+		var view = _device.CreateView("ui glyphs view", page.Texture, new(TextureFormat.R8Unorm));
+		if (view.IsNotNull && _images.Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge) is { IsNotNull: true } sampler)
+			page.Group = Bind(view, sampler);
+		_device.Release(view);
 		return page;
 	}
 
-	private WGPUBindGroup Bind(WGPUTextureView view, WGPUSampler sampler)
-		=> _device.CreateBindGroup(Label, Layout, [new() { binding = 0, textureView = view }, new() { binding = 1, sampler = sampler }]);
+	private BindGroupId Bind(TextureViewId view, SamplerId sampler) => _device.CreateBindGroup(Label, Layout, [new(0, view), new(1, sampler)]);
 
-	private static void Release(in Page page)
+	private void Release(in Page page)
 	{
-		Release(page.Group);
-		if (page.Texture.IsNotNull)
-			wgpuTextureRelease(page.Texture);
-	}
-
-	private static void Release(WGPUBindGroup group)
-	{
-		if (group.IsNotNull)
-			wgpuBindGroupRelease(group);
+		_device.Release(page.Group);
+		_device.Release(page.Texture);
 	}
 }

@@ -1,7 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -26,26 +24,25 @@ public readonly ref struct BindGroupBuilder
 	public void Sampler(uint binding, Handle<Image> image) => _groups.Add(binding, BindingKind.Sampler, image);
 }
 
-internal enum BindingKind { Uniform, Texture, Sampler }
-
 /// <summary>The layout of a kind of bind group: that of the first one that the GPU took.</summary>
 /// <param name="name">Names it in errors.</param>
 /// <param name="uiAsBytes">Its shader takes images with <see cref="GpuImage.IsUi"/> as they are, not converted to linear.</param>
 internal sealed class BindGroupShape(string name, bool uiAsBytes = false) : IDisposable
 {
 	internal (uint Binding, BindingKind Kind)[]? Bindings;
+	/// <summary>Has the layout.</summary>
+	internal RenderDevice? Device;
 
 	public string Name => name;
 
 	public bool UiAsBytes => uiAsBytes;
 
 	/// <summary>Null before the first bind group, and when the GPU refused its bindings, which was reported.</summary>
-	public WGPUBindGroupLayout Layout { get; internal set; }
+	public BindGroupLayoutId Layout { get; internal set; }
 
 	public void Dispose()
 	{
-		if (Layout.IsNotNull)
-			wgpuBindGroupLayoutRelease(Layout);
+		Device?.Release(Layout);
 		Layout = default;
 	}
 }
@@ -58,9 +55,11 @@ internal sealed class BoundGroup : IDisposable
 	internal int Offset;
 	internal int UniformSize;
 	internal readonly List<(Handle<Image> Image, uint Version)> Images = [];
+	/// <summary>Has the group.</summary>
+	internal RenderDevice? Device;
 
 	/// <summary>Null while an image of it is not there: what needs it is skipped.</summary>
-	public WGPUBindGroup Group { get; internal set; }
+	public BindGroupId Group { get; internal set; }
 
 	/// <summary>False when it has to be built again, as an image of it was uploaded, added or removed.</summary>
 	public bool IsCurrent(GpuImages images)
@@ -83,16 +82,15 @@ internal sealed class BoundGroup : IDisposable
 
 	internal void ReleaseGroup()
 	{
-		if (Group.IsNotNull)
-			wgpuBindGroupRelease(Group);
+		Device?.Release(Group);
 		Group = default;
 	}
 }
 
 /// <summary>A buffer that bind groups of one size have their uniforms in, and what is to be in it.</summary>
-internal sealed class UniformPage(WGPUBuffer buffer, int size)
+internal sealed class UniformPage(BufferId buffer, int size)
 {
-	public readonly WGPUBuffer Buffer = buffer;
+	public readonly BufferId Buffer = buffer;
 	public readonly byte[] Bytes = new byte[size];
 	/// <summary>Offsets that no bind group has.</summary>
 	public readonly Stack<int> Free = new();
@@ -174,27 +172,21 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 		group.ReleaseGroup();
 		group.Images.Clear();
 		var ready = true;
-		Span<WGPUBindGroupEntry> entries = stackalloc WGPUBindGroupEntry[_bindings.Count];
+		Span<Binding> entries = stackalloc Binding[_bindings.Count];
 		for (var i = 0; i < _bindings.Count; i++)
 		{
 			var (binding, kind, handle, offset, size) = _bindings[i];
-			ref var entry = ref entries[i];
-			entry = new() { binding = binding };
 			if (kind == BindingKind.Uniform)
 			{
-				entry.buffer = group.Page!.Buffer;
-				entry.offset = (ulong)(group.Offset + offset);
-				entry.size = (ulong)size;
+				entries[i] = new(binding, group.Page!.Buffer, (ulong)(group.Offset + offset), (ulong)size);
 				continue;
 			}
 
 			ready &= images.TryGet(handle, out var image);
 			group.Images.Add((handle, image.Version));
-			if (kind == BindingKind.Texture)
-				entry.textureView = image.IsUi && shape.UiAsBytes ? image.Unorm : image.View;
-			else
-				entry.sampler = image.Sampler;
+			entries[i] = kind == BindingKind.Texture ? new(binding, image.IsUi && shape.UiAsBytes ? image.Unorm : image.View) : new(binding, image.Sampler);
 		}
+		group.Device = device;
 		if (ready)
 			group.Group = device.CreateBindGroup(shape.Name, shape.Layout, entries);
 		return group.Group.IsNotNull;
@@ -204,7 +196,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 	/// Copies the uniforms of the frame to the GPU, before its passes. A page at a time: a write costs microseconds
 	/// however small it is, six of them on DirectX 12. Releases the pages that no bind group is in, but for one of each size.
 	/// </summary>
-	public unsafe void Upload()
+	public void Upload()
 	{
 		foreach (var (size, pages) in _pages)
 		{
@@ -216,7 +208,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 				{
 					if (keptEmpty)
 					{
-						wgpuBufferRelease(page.Buffer);
+						device.Release(page.Buffer);
 						pages.RemoveAt(i);
 						continue;
 					}
@@ -224,8 +216,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 				}
 				if (page.From >= page.To)
 					continue;
-				fixed (byte* bytes = page.Bytes)
-					wgpuQueueWriteBuffer(device.Queue, page.Buffer, (ulong)page.From, bytes + page.From, (nuint)(page.To - page.From));
+				device.WriteBuffer(page.Buffer, (ulong)page.From, page.Bytes.AsSpan(page.From, page.To - page.From));
 				(page.From, page.To) = (page.Bytes.Length, 0);
 			}
 		}
@@ -237,7 +228,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 		foreach (var pages in _pages.Values)
 		{
 			foreach (var page in pages)
-				wgpuBufferRelease(page.Buffer);
+				device.Release(page.Buffer);
 		}
 		_pages.Clear();
 	}
@@ -255,7 +246,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 		}
 
 		var length = Math.Max(PageSize / size, 1) * size;
-		var buffer = device.CreateBuffer(name, WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst, (ulong)length);
+		var buffer = device.CreateBuffer(name, BufferUsage.Uniform, (ulong)length);
 		if (buffer.IsNull)
 			return null;
 		var page = new UniformPage(buffer, length);
@@ -304,21 +295,11 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 			return;
 		}
 
-		Span<WGPUBindGroupLayoutEntry> entries = stackalloc WGPUBindGroupLayoutEntry[_bindings.Count];
+		// With the size of each uniform: a shader that wants more then fails by name when its pipeline is made, not the whole frame at the draw.
+		Span<BindingLayout> entries = stackalloc BindingLayout[_bindings.Count];
 		for (var i = 0; i < entries.Length; i++)
-		{
-			ref var entry = ref entries[i];
-			entry = new() { binding = _bindings[i].Binding, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment };
-			switch (_bindings[i].Kind)
-			{
-				case BindingKind.Uniform:
-					// A shader that wants more then fails by name when its pipeline is made, not the whole frame at the draw.
-					entry.buffer = new() { type = WGPUBufferBindingType.Uniform, minBindingSize = (ulong)_bindings[i].Size };
-					break;
-				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
-				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
-			}
-		}
+			entries[i] = new(_bindings[i].Binding, _bindings[i].Kind, ShaderStages.Vertex | ShaderStages.Fragment, _bindings[i].Size);
+		shape.Device = device;
 		shape.Layout = device.CreateLayout(shape.Name, entries);
 		// A refused one is not the shape: the next bind group may be right.
 		if (shape.Layout.IsNotNull)

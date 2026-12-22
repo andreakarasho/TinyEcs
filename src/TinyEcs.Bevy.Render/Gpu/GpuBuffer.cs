@@ -1,16 +1,16 @@
-using WebGPU;
-using static WebGPU.WebGPU;
+using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>Values collected each frame, then copied to the GPU at once. It grows and never shrinks.</summary>
-internal sealed class GpuBuffer<T>(string label, WGPUBufferUsage usage) : IDisposable where T : unmanaged
+internal sealed class GpuBuffer<T>(string label, BufferUsage usage) : IDisposable where T : unmanaged
 {
 	private T[] _items = [];
 	private int _capacity;
+	private RenderDevice? _device;
 
-	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported: draw nothing then, as wgpu-native ends the process when a pass gets a null buffer. Another one after it grew: it goes into no bind group kept longer.</summary>
-	public WGPUBuffer Buffer { get; private set; }
+	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported: draw nothing then, as no pass may get a null buffer. Another one after it grew: it goes into no bind group kept longer.</summary>
+	public BufferId Buffer { get; private set; }
 
 	public int Count { get; private set; }
 
@@ -29,32 +29,26 @@ internal sealed class GpuBuffer<T>(string label, WGPUBufferUsage usage) : IDispo
 	{
 		if (Count == 0)
 			return;
+		_device = device;
 		if (_capacity < Count)
 		{
 			_capacity = _items.Length;
 			var old = Buffer;
-			Buffer = device.CreateBuffer(label, usage | WGPUBufferUsage.CopyDst, (ulong)_capacity * (ulong)sizeof(T));
-			Release(old);
+			Buffer = device.CreateBuffer(label, usage, (ulong)_capacity * (ulong)sizeof(T));
+			device.Release(old);
 			if (Buffer.IsNull)
 			{
 				_capacity = 0;
 				return;
 			}
 		}
-		fixed (T* data = _items)
-			wgpuQueueWriteBuffer(device.Queue, Buffer, 0, data, (nuint)Count * (nuint)sizeof(T));
+		device.WriteBuffer(Buffer, 0, MemoryMarshal.AsBytes(_items.AsSpan(0, Count)));
 	}
 
 	public void Dispose()
 	{
-		Release(Buffer);
+		_device?.Release(Buffer);
 		Buffer = default;
 		_capacity = 0;
-	}
-
-	private static void Release(WGPUBuffer buffer)
-	{
-		if (buffer.IsNotNull)
-			wgpuBufferRelease(buffer);
 	}
 }

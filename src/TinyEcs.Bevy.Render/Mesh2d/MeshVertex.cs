@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -9,8 +8,8 @@ namespace TinyEcs.Bevy.Render;
 internal struct MeshVertex
 {
 	/// <summary>How a shader reads them.</summary>
-	public static readonly VertexBuffer Buffer = new(36, WGPUVertexStepMode.Vertex,
-		[new(WGPUVertexFormat.Float32x3, 0, 0), new(WGPUVertexFormat.Float32x2, 12, 1), new(WGPUVertexFormat.Float32x4, 20, 2)]);
+	public static readonly VertexBuffer Buffer = new(36, PerInstance: false,
+		[new(VertexFormat.Float32x3, 0, 0), new(VertexFormat.Float32x2, 12, 1), new(VertexFormat.Float32x4, 20, 2)]);
 
 	public Vector3 Position;
 	public Vector2 Uv;
@@ -49,7 +48,7 @@ internal struct MeshVertex
 internal struct MeshSurface
 {
 	/// <summary>How a shader reads them.</summary>
-	public static readonly VertexBuffer Buffer = new(28, WGPUVertexStepMode.Vertex, [new(WGPUVertexFormat.Float32x3, 0, 7), new(WGPUVertexFormat.Float32x4, 12, 8)]);
+	public static readonly VertexBuffer Buffer = new(28, PerInstance: false, [new(VertexFormat.Float32x3, 0, 7), new(VertexFormat.Float32x4, 12, 8)]);
 
 	public Vector3 Normal;
 	/// <summary>Zero for a mesh without.</summary>

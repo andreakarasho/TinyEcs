@@ -5,7 +5,7 @@ public class GpuFactAttribute : FactAttribute
 {
 	public GpuFactAttribute()
 	{
-		if (!RenderDevice.IsAvailable)
+		if (!WgpuDevice.IsAvailable)
 			Skip = "no GPU adapter";
 	}
 }
@@ -15,7 +15,7 @@ public sealed class GpuTheoryAttribute : TheoryAttribute
 {
 	public GpuTheoryAttribute()
 	{
-		if (!RenderDevice.IsAvailable)
+		if (!WgpuDevice.IsAvailable)
 			Skip = "no GPU adapter";
 	}
 }

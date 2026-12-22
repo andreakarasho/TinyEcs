@@ -832,9 +832,9 @@ sealed class CountPlugin : IPlugin
 - `Extract` is the only place that touches both apps. Clear what you extracted last frame, and
   allocate nothing.
 - To draw things of a new kind, implement `IDrawer`, give it to `RenderPhases.AddDrawer`, and add its
-  items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. The helpers the built-in
-  drawers use (pipelines, buffers, bind groups) are not public yet: with a new `IDrawer` you call
-  wgpu yourself.
+  items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. `RenderApp.Device` makes
+  buffers, textures, bind groups and pipelines. The pass, `RenderPass.Encoder`, is wgpu's own:
+  `WgpuDevice.Native` gives the handles it takes. The helpers the built-in drawers use are not public.
 - A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
   own that tests depth compares with `GreaterEqual`.
 - In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:

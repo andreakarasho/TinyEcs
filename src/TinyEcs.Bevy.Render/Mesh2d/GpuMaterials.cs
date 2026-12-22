@@ -1,5 +1,3 @@
-using WebGPU;
-
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>What a material does with alpha. The last two are of 3D alone.</summary>
@@ -54,7 +52,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly PipelineCache _pipelines;
 	private readonly BindGroups _bindGroups;
 	private readonly GpuImages _images;
-	private readonly WGPUBindGroupLayout _viewLayout;
+	private readonly BindGroupLayoutId _viewLayout;
 	private readonly VertexBuffer[] _buffers;
 	// By AlphaKind.
 	private readonly int[] _defines;
@@ -91,7 +89,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
 
 	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
-	public bool TryGetPipeline(in PipelineKey key, out WGPURenderPipeline pipeline)
+	public bool TryGetPipeline(in PipelineKey key, out PipelineId pipeline)
 	{
 		var errors = _device.Errors.Count;
 		if (_pipelines.TryGet(key, out pipeline))

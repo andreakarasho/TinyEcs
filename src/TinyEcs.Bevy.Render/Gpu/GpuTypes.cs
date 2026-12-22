@@ -1,0 +1,259 @@
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>A buffer of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct BufferId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>A texture of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct TextureId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>A view of a texture of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct TextureViewId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>A sampler of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct SamplerId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>The layout of a bind group of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct BindGroupLayoutId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>A bind group of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct BindGroupId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>A pipeline of a <see cref="RenderDevice"/>; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct PipelineId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
+/// <summary>How the pixels of a texture are stored.</summary>
+public enum TextureFormat : byte
+{
+	/// <summary>No format.</summary>
+	None,
+	/// <summary>One byte.</summary>
+	R8Unorm,
+	/// <summary>Four bytes, taken as they are.</summary>
+	Rgba8Unorm,
+	/// <summary>Four bytes of sRGB: a shader reads and writes linear values.</summary>
+	Rgba8UnormSrgb,
+	/// <summary>As <see cref="Rgba8Unorm"/>, blue first. For windows.</summary>
+	Bgra8Unorm,
+	/// <summary>As <see cref="Rgba8UnormSrgb"/>, blue first. For windows.</summary>
+	Bgra8UnormSrgb,
+	/// <summary>A depth buffer.</summary>
+	Depth32Float,
+}
+
+/// <summary>What a buffer is for. Each can be written with <see cref="RenderDevice.WriteBuffer"/>.</summary>
+[Flags]
+public enum BufferUsage : byte
+{
+	/// <summary>Vertices or instances.</summary>
+	Vertex = 1,
+	/// <summary>Indices of 32 bits.</summary>
+	Index = 2,
+	/// <summary>A <c>var&lt;uniform&gt;</c>.</summary>
+	Uniform = 4,
+	/// <summary>A <c>var&lt;storage&gt;</c>.</summary>
+	Storage = 8,
+}
+
+/// <summary>What a texture is for.</summary>
+[Flags]
+public enum TextureUsage : byte
+{
+	/// <summary>Shaders read it.</summary>
+	Sampled = 1,
+	/// <summary>Passes draw into it.</summary>
+	Target = 2,
+	/// <summary>It is copied from.</summary>
+	CopySource = 4,
+	/// <summary>It is copied to, also by <see cref="RenderDevice.WriteTexture"/>.</summary>
+	CopyTarget = 8,
+}
+
+/// <summary>The stages of a shader that see a binding.</summary>
+[Flags]
+public enum ShaderStages : byte
+{
+	/// <summary>The vertex shader.</summary>
+	Vertex = 1,
+	/// <summary>The fragment shader.</summary>
+	Fragment = 2,
+}
+
+/// <summary>What a binding is.</summary>
+public enum BindingKind : byte
+{
+	/// <summary>A <c>var&lt;uniform&gt;</c>.</summary>
+	Uniform,
+	/// <summary>A <c>var&lt;storage, read&gt;</c>.</summary>
+	Storage,
+	/// <summary>A <c>texture_2d&lt;f32&gt;</c>.</summary>
+	Texture,
+	/// <summary>A <c>sampler</c>.</summary>
+	Sampler,
+}
+
+/// <summary>What a vertex attribute is in the buffer.</summary>
+public enum VertexFormat : byte
+{
+	/// <summary>An <c>f32</c>.</summary>
+	Float32,
+	/// <summary>A <c>vec2f</c>.</summary>
+	Float32x2,
+	/// <summary>A <c>vec3f</c>.</summary>
+	Float32x3,
+	/// <summary>A <c>vec4f</c>.</summary>
+	Float32x4,
+	/// <summary>A <c>u32</c>.</summary>
+	Uint32,
+}
+
+/// <summary>How a pipeline blends and uses depth.</summary>
+public enum BlendMode : byte
+{
+	/// <summary>Covers what is below; tests and writes depth. For the opaque and alpha mask phases.</summary>
+	Opaque,
+	/// <summary>Premultiplied alpha; tests depth. For the transparent phase.</summary>
+	BlendWithDepth,
+	/// <summary>Premultiplied alpha, in a pass without a depth buffer.</summary>
+	Blend,
+	/// <summary>Covers what is below, in a pass without a depth buffer.</summary>
+	Replace,
+	/// <summary>As <see cref="BlendWithDepth"/>, for a shader that returns straight alpha; what is drawn is premultiplied all the same.</summary>
+	BlendStraightWithDepth,
+}
+
+/// <summary>A 2D texture to make. One with <see cref="TextureFormat.Rgba8Unorm"/> or <see cref="TextureFormat.Rgba8UnormSrgb"/> can be viewed as both.</summary>
+/// <param name="Width">In pixels.</param>
+/// <param name="Height">In pixels.</param>
+/// <param name="Format">How its pixels are stored.</param>
+/// <param name="Usage">All that it is for.</param>
+/// <param name="MipLevels">Its levels, each half as wide and high as the one before.</param>
+/// <param name="Samples">Samples per pixel.</param>
+public readonly record struct TextureDescriptor(int Width, int Height, TextureFormat Format, TextureUsage Usage, int MipLevels = 1, int Samples = 1);
+
+/// <summary>A view of a texture to make.</summary>
+/// <param name="Format">What its pixels are taken for.</param>
+/// <param name="Level">The mip level it shows; all when null.</param>
+public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null);
+
+/// <summary>A sampler to make.</summary>
+/// <param name="Filter">Between pixels.</param>
+/// <param name="U">Past the left and right edge.</param>
+/// <param name="V">Past the upper and lower edge.</param>
+/// <param name="Mipmaps">Whether it mixes the two nearest mip levels, instead of taking the nearest.</param>
+public readonly record struct SamplerDescriptor(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps);
+
+/// <summary>One binding of a bind group's layout.</summary>
+/// <param name="Slot">Its <c>@binding</c>.</param>
+/// <param name="Kind">What it is.</param>
+/// <param name="Stages">Where it is seen.</param>
+/// <param name="Size">Of a buffer: the bytes that there are at least. A shader that wants more has no pipeline.</param>
+/// <param name="HasOffset">Of a buffer: whether the offset is given when the group is set. One binding of a layout has it at most.</param>
+public readonly record struct BindingLayout(uint Slot, BindingKind Kind, ShaderStages Stages, int Size = 0, bool HasOffset = false);
+
+/// <summary>What a bind group has at one binding: a buffer, a view or a sampler.</summary>
+public readonly record struct Binding
+{
+	/// <summary>Its <c>@binding</c>.</summary>
+	public uint Slot { get; }
+	/// <summary>The buffer; none when it is something else.</summary>
+	public BufferId Buffer { get; }
+	/// <summary>Where the part of the buffer begins, in bytes.</summary>
+	public ulong Offset { get; }
+	/// <summary>The bytes of that part; the rest of the buffer when null.</summary>
+	public ulong? Size { get; }
+	/// <summary>The view; none when it is something else.</summary>
+	public TextureViewId View { get; }
+	/// <summary>The sampler; none when it is something else.</summary>
+	public SamplerId Sampler { get; }
+
+	/// <summary>A part of a buffer.</summary>
+	public Binding(uint slot, BufferId buffer, ulong offset = 0, ulong? size = null) => (Slot, Buffer, Offset, Size) = (slot, buffer, offset, size);
+
+	/// <summary>A texture.</summary>
+	public Binding(uint slot, TextureViewId view) => (Slot, View) = (slot, view);
+
+	/// <summary>A sampler.</summary>
+	public Binding(uint slot, SamplerId sampler) => (Slot, Sampler) = (slot, sampler);
+}
+
+/// <summary>An input of the vertex shader.</summary>
+/// <param name="Format">What it is in the buffer.</param>
+/// <param name="Offset">Where it begins in each vertex, in bytes.</param>
+/// <param name="Location">Its <c>@location</c>.</param>
+public readonly record struct VertexAttribute(VertexFormat Format, int Offset, int Location);
+
+/// <summary>One vertex buffer of a pipeline.</summary>
+/// <param name="Stride">Bytes from one vertex or instance to the next.</param>
+/// <param name="PerInstance">Whether it goes on with each instance, not with each vertex.</param>
+/// <param name="Attributes">What is in it.</param>
+public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexAttribute[] Attributes);
+
+/// <summary>One stage of a pipeline. Its function is called <c>vertex</c> or <c>fragment</c>.</summary>
+/// <param name="Label">Names it in errors.</param>
+/// <param name="Name">The <see cref="Shader.ImportName"/> of the asset, for a device that has its own version of the shader.</param>
+/// <param name="Source">The finished WGSL: without <c>#import</c> and <c>#ifdef</c>.</param>
+/// <param name="Defines">What was defined for <c>#ifdef</c>.</param>
+public readonly record struct ShaderStage(string Label, string? Name, string Source, string[] Defines);
+
+/// <summary>A pipeline to make. It draws triangles into one colour target.</summary>
+/// <param name="Vertex">The vertex shader.</param>
+/// <param name="Fragment">The fragment shader.</param>
+/// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. None of them may be none.</param>
+/// <param name="Buffers">Its vertex buffers, from 0.</param>
+/// <param name="Format">Format of the colour target.</param>
+/// <param name="Samples">Samples per pixel of the targets.</param>
+/// <param name="Blend">How it blends and uses depth, which is <see cref="TextureFormat.Depth32Float"/> and greater when nearer.</param>
+/// <param name="Cull">The side that is not drawn.</param>
+/// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
+/// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
+public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
+	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias);

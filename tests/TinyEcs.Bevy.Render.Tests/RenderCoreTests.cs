@@ -329,7 +329,7 @@ public class RenderCoreTests
 		h.Frame();
 		var errors = h.Errors.Count;
 		var layout = pipelines.AddLayout([h.Render.App.GetResource<ViewUniforms>().Layout, twice.Layout]);
-		Assert.False(pipelines.TryGet(new(shader, shader, 0, layout, WGPUTextureFormat.RGBA8UnormSrgb, 1, PipelineCache.Opaque), out _));
+		Assert.False(pipelines.TryGet(new(shader, shader, 0, layout, TextureFormat.Rgba8UnormSrgb, 1, BlendMode.Opaque), out _));
 		h.Frame();
 		Assert.Equal(errors + 1, h.Errors.Count);
 	}
@@ -340,14 +340,14 @@ public class RenderCoreTests
 	{
 		using var h = new RenderHarness();
 		var views = h.Render.App.GetResource<ViewUniforms>();
-		Assert.True(h.Render.Device.CreateBindGroup("no buffer", views.Layout, [new() { binding = 3, size = 64 }]).IsNull);
+		Assert.True(h.Render.Device.CreateBindGroup("no buffer", views.Layout, [new(3, default(BufferId), size: 64)]).IsNull);
 		Assert.True(h.Render.Device.CreateBindGroup("no layout", default, []).IsNull);
 
 		// What draws with such a group draws nothing, and the frame goes on.
 		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame, ResMut<Blitter> blitter) =>
 		{
 			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
-			blitter.Value.Draw(frame.Value, default, output.Srgb, WGPUTextureFormat.RGBA8UnormSrgb, PipelineCache.Blend, WGPULoadOp.Load, new() { Width = 64, Height = 64 });
+			blitter.Value.Draw(frame.Value, default, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, WGPULoadOp.Load, new() { Width = 64, Height = 64 });
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();
 		Assert.Equal(["blit", "no buffer", "no layout"], h.Errors.Select(e => e.Source).Order());
@@ -388,7 +388,7 @@ public class RenderCoreTests
 		var seen = new List<(string Source, Exception Error)>();
 		errors.Drain(seen);
 		seen.Clear();
-		Assert.True(RenderHarness.Device.CreateBuffer("too much", WGPUBufferUsage.Vertex, 1UL << 60).IsNull);
+		Assert.True(RenderHarness.Device.CreateBuffer("too much", BufferUsage.Vertex, 1UL << 60).IsNull);
 		errors.Drain(seen);
 		Assert.Equal("too much", Assert.Single(seen).Source);
 	}
@@ -443,16 +443,16 @@ public class RenderCoreTests
 		foreach (var (wanted, made) in new[] { (100, 100), (int.MaxValue, 10) })
 		{
 			var count = wanted;
-			var buffer = device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, 10, ref count);
-			Assert.Equal((made, (ulong)made * 1024), (count, wgpuBufferGetSize(buffer)));
-			wgpuBufferRelease(buffer);
+			var buffer = device.CreateBuffer("room", BufferUsage.Vertex, 1024, 10, ref count);
+			Assert.Equal((made, (ulong)made * 1024), (count, wgpuBufferGetSize(WgpuDevice.Native(buffer))));
+			device.Release(buffer);
 		}
 		device.Errors.Drain(errors);
 		Assert.Empty(errors);
 
 		var none = int.MaxValue;
-		Assert.True(device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, int.MaxValue, ref none).IsNull);
-		Assert.True(device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, int.MaxValue - 1, ref none).IsNull);
+		Assert.True(device.CreateBuffer("room", BufferUsage.Vertex, 1024, int.MaxValue, ref none).IsNull);
+		Assert.True(device.CreateBuffer("room", BufferUsage.Vertex, 1024, int.MaxValue - 1, ref none).IsNull);
 		device.Errors.Drain(errors);
 		Assert.Equal(["room", "room"], errors.Select(e => e.Source));
 	}
@@ -738,7 +738,7 @@ public class RenderCoreTests
 			Assert.Equal((64, 64), (output.Width, output.Height));
 			var color = new WGPURenderPassColorAttachment
 			{
-				view = output.Unorm, loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store,
+				view = WgpuDevice.Native(output.Unorm), loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store,
 				depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, clearValue = new(0.5, 0, 0, 1),
 			};
 			WGPURenderPassDescriptor pass = new() { colorAttachmentCount = 1, colorAttachments = &color };
@@ -860,7 +860,7 @@ public class RenderCoreTests
 	[GpuFact]
 	public void LostDeviceIsReportedOnceAndTheGameGoesOn()
 	{
-		using var device = RenderDevice.Create();
+		using var device = WgpuDevice.Create();
 		var app = new App(ThreadingMode.Single);
 		var errors = new List<string>();
 		var updates = 0;
@@ -882,7 +882,7 @@ public class RenderCoreTests
 	[GpuFact]
 	public unsafe void NoSystemRunsWhenTheDeviceWasLostBetweenFrames()
 	{
-		using var device = RenderDevice.Create();
+		using var device = WgpuDevice.Create();
 		var app = new App(ThreadingMode.Single);
 		var errors = new List<string>();
 		var drawn = 0;

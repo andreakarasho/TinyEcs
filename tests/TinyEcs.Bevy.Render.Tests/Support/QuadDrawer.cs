@@ -92,7 +92,7 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 	private readonly RenderApp _render;
 	private readonly Handle<Shader> _shader;
 	private readonly Handle<Image> _white;
-	private readonly GpuBuffer<Instance> _instances = new("quads", WGPUBufferUsage.Vertex);
+	private readonly GpuBuffer<Instance> _instances = new("quads", BufferUsage.Vertex);
 	private readonly BindGroupShape _shape = new("Quad");
 	private readonly Dictionary<Handle<Image>, BoundGroup> _groups = [];
 	private readonly int _drawer;
@@ -154,10 +154,10 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 		if (_layout < 0)
 			_layout = _render.App.GetResource<PipelineCache>().AddLayout(
 				[_render.App.GetResource<ViewUniforms>().Layout, _shape.Layout],
-				new VertexBuffer(sizeof(Instance), WGPUVertexStepMode.Instance,
+				new VertexBuffer(sizeof(Instance), PerInstance: true,
 				[
-					new(WGPUVertexFormat.Float32x3, 0, 0), new(WGPUVertexFormat.Float32, 12, 1),
-					new(WGPUVertexFormat.Float32x2, 16, 2), new(WGPUVertexFormat.Float32x4, 24, 3),
+					new(VertexFormat.Float32x3, 0, 0), new(VertexFormat.Float32, 12, 1),
+					new(VertexFormat.Float32x2, 16, 2), new(VertexFormat.Float32x4, 24, 3),
 				]));
 	}
 
@@ -166,14 +166,14 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 		var quad = _drawn[batch[0].Instance];
 		var shader = quad.Shader == default ? _shader : quad.Shader;
 		var key = new PipelineKey(shader, quad.Fragment == default ? shader : quad.Fragment, 0, _layout, pass.Format, pass.Samples,
-			quad.Phase == QuadPhase.Transparent ? PipelineCache.BlendWithDepth : PipelineCache.Opaque);
+			quad.Phase == QuadPhase.Transparent ? BlendMode.BlendWithDepth : BlendMode.Opaque);
 		var group = _groups[quad.Image == default ? _white : quad.Image].Group;
 		if (group.IsNull || _instances.Buffer.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
 			return;
 
-		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, group, 0, null);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, _instances.Buffer, 0, WGPU_WHOLE_SIZE);
+		wgpuRenderPassEncoderSetPipeline(pass.Encoder, WgpuDevice.Native(pipeline));
+		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, WgpuDevice.Native(group), 0, null);
+		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, WgpuDevice.Native(_instances.Buffer), 0, WGPU_WHOLE_SIZE);
 		wgpuRenderPassEncoderDraw(pass.Encoder, 6, (uint)batch.Length, 0, (uint)batch[0].Instance);
 	}
 

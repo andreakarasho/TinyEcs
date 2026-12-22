@@ -69,7 +69,7 @@ internal static unsafe class Core2d
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			blitter.Draw(frame, texture.View, output.Srgb, CameraTexture.Format, PipelineCache.Blend, WGPULoadOp.Load, view.Viewport);
+			blitter.Draw(frame, texture.View, output.Srgb, CameraTexture.Format, BlendMode.Blend, WGPULoadOp.Load, view.Viewport);
 	}
 }
 
@@ -93,51 +93,43 @@ internal sealed unsafe class Blitter : IDisposable
 	private readonly PipelineCache _pipelines;
 	private readonly Handle<Shader> _shader;
 	private readonly int _layout;
-	private WGPUBindGroupLayout _group;
+	private BindGroupLayoutId _group;
 
 	public Blitter(RenderDevice device, PipelineCache pipelines, Handle<Shader> shader)
 	{
 		(_device, _pipelines, _shader) = (device, pipelines, shader);
-		_group = device.CreateLayout("blit",
-		[
-			new()
-			{
-				binding = 0,
-				visibility = WGPUShaderStage.Fragment,
-				texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D },
-			},
-		]);
+		_group = device.CreateLayout("blit", [new(0, BindingKind.Texture, ShaderStages.Fragment)]);
 		_layout = pipelines.AddLayout([_group]);
 	}
 
 	/// <summary>Records a pass that draws all of <paramref name="source"/> into the viewport, which has its size.</summary>
-	/// <param name="blend">A constant of <see cref="PipelineCache"/> for a pass without depth.</param>
-	public void Draw(RenderFrame frame, WGPUTextureView source, WGPUTextureView target, WGPUTextureFormat format, int blend, WGPULoadOp load, in Viewport viewport)
+	/// <param name="blend">One for a pass without depth.</param>
+	public void Draw(RenderFrame frame, TextureViewId source, TextureViewId target, TextureFormat format, BlendMode blend, WGPULoadOp load, in Viewport viewport)
 	{
 		if (!TryBind(source, format, blend, out var pipeline, out var group))
 			return;
 		Draw(frame, pipeline, group, target, load, viewport);
-		wgpuBindGroupRelease(group);
+		_device.Release(group);
 	}
 
-	/// <summary>All of <see cref="Draw(RenderFrame, WGPUTextureView, WGPUTextureView, WGPUTextureFormat, int, WGPULoadOp, in Viewport)"/> that the GPU may refuse. The caller releases the group.</summary>
-	public bool TryBind(WGPUTextureView source, WGPUTextureFormat format, int blend, out WGPURenderPipeline pipeline, out WGPUBindGroup group)
+	/// <summary>All of <see cref="Draw(RenderFrame, TextureViewId, TextureViewId, TextureFormat, BlendMode, WGPULoadOp, in Viewport)"/> that the GPU may refuse. The caller releases the group.</summary>
+	public bool TryBind(TextureViewId source, TextureFormat format, BlendMode blend, out PipelineId pipeline, out BindGroupId group)
 	{
 		group = default;
 		if (!_pipelines.TryGet(new(_shader, _shader, 0, _layout, format, 1, blend), out pipeline))
 			return false;
 
 		// Made each time: it costs little, and nothing has to notice that a texture was replaced.
-		group = _device.CreateBindGroup("blit", _group, [new() { binding = 0, textureView = source }]);
+		group = _device.CreateBindGroup("blit", _group, [new(0, source)]);
 		return group.IsNotNull;
 	}
 
-	public static void Draw(RenderFrame frame, WGPURenderPipeline pipeline, WGPUBindGroup group, WGPUTextureView target, WGPULoadOp load, in Viewport viewport)
+	public static void Draw(RenderFrame frame, PipelineId pipeline, BindGroupId group, TextureViewId target, WGPULoadOp load, in Viewport viewport)
 	{
 		var pass = frame.BeginPass(target, load, default, label: "blit pass");
 		wgpuRenderPassEncoderSetViewport(pass, viewport.X, viewport.Y, viewport.Width, viewport.Height, 0, 1);
-		wgpuRenderPassEncoderSetPipeline(pass, pipeline);
-		wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, null);
+		wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
+		wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
 		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 		wgpuRenderPassEncoderEnd(pass);
 		wgpuRenderPassEncoderRelease(pass);
@@ -145,8 +137,7 @@ internal sealed unsafe class Blitter : IDisposable
 
 	public void Dispose()
 	{
-		if (_group.IsNotNull)
-			wgpuBindGroupLayoutRelease(_group);
+		_device.Release(_group);
 		_group = default;
 	}
 }

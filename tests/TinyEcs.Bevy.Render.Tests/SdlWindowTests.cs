@@ -261,7 +261,7 @@ public sealed unsafe class SdlWindowTests : IDisposable
 	{
 		UseDriver("windows"u8);
 		_app.SetErrorHandler((source, error) => Assert.Fail($"{source}: {error.Message}"));
-		using var device = RenderDevice.Create();
+		using var device = WgpuDevice.Create();
 		_app.AddPlugin(new SdlWindowPlugin { Hidden = true });
 		_app.AddPlugin(new RenderPlugin { Device = device });
 		using var render = _app.GetResource<RenderApp>();

@@ -31,11 +31,12 @@ internal sealed class ExtractedWindow
 }
 
 /// <summary>Resource of the render app: shows the window's output in the window.</summary>
-internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
+internal sealed unsafe class WindowSurface(WgpuDevice device) : IDisposable
 {
 	private WGPUSurface _surface;
 	private WindowHandle _handle;
 	private WGPUSurfaceConfiguration _configuration;
+	private TextureFormat _format;
 	private PresentMode _presentMode;
 	private WGPUPresentMode _withoutVsync;
 	private WGPUTexture _texture;
@@ -64,8 +65,8 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		if (!outputs.TryGet(default, out var output) || !frame.Check() || !Configure(window))
 			return false;
 		// An sRGB window encodes what it gets, another one takes the bytes as they are.
-		var source = _configuration.format is WGPUTextureFormat.BGRA8UnormSrgb or WGPUTextureFormat.RGBA8UnormSrgb ? output.Srgb : output.Unorm;
-		if (!blitter.TryBind(source, _configuration.format, PipelineCache.Replace, out var pipeline, out var group))
+		var source = _format is TextureFormat.Bgra8UnormSrgb or TextureFormat.Rgba8UnormSrgb ? output.Srgb : output.Unorm;
+		if (!blitter.TryBind(source, _format, BlendMode.Replace, out var pipeline, out var group))
 			return false;
 
 		wgpuSurfaceGetCurrentTexture(_surface, out WGPUSurfaceTexture current);
@@ -73,7 +74,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		{
 			if (current.texture.IsNotNull)
 				wgpuTextureRelease(current.texture);
-			wgpuBindGroupRelease(group);
+			device.Release(group);
 			if (current.status == WGPUSurfaceGetCurrentTextureStatus.Outdated)
 				_configuration.width = 0; // configured again in the next frame
 			else if (current.status == WGPUSurfaceGetCurrentTextureStatus.Lost)
@@ -83,9 +84,9 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 
 		_texture = current.texture;
 		var view = wgpuTextureCreateView(_texture, null);
-		Blitter.Draw(frame, pipeline, group, view, WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
+		Blitter.Draw(frame, pipeline, group, new(view.Handle), WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
 		wgpuTextureViewRelease(view);
-		wgpuBindGroupRelease(group);
+		device.Release(group);
 		return true;
 	}
 
@@ -112,6 +113,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		_surface = default;
 		_handle = default;
 		_configuration = default;
+		_format = default;
 	}
 
 	private bool Configure(ExtractedWindow window)
@@ -124,7 +126,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 			if (_surface.IsNotNull)
 				Choose();
 		}
-		if (_surface.IsNull || _configuration.format == WGPUTextureFormat.Undefined)
+		if (_surface.IsNull || _format == TextureFormat.None)
 			return false;
 
 		if (_configuration.width == window.Width && _configuration.height == window.Height && _presentMode == window.PresentMode)
@@ -145,24 +147,34 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		wgpuSurfaceGetCapabilities(_surface, device.Adapter, out WGPUSurfaceCapabilities capabilities);
 		var formats = new ReadOnlySpan<WGPUTextureFormat>(capabilities.formats, (int)capabilities.formatCount);
 		var modes = new ReadOnlySpan<WGPUPresentMode>(capabilities.presentModes, (int)capabilities.presentModeCount);
-		if (formats.IsEmpty)
+		foreach (var offered in formats)
+		{
+			var format = offered switch
+			{
+				WGPUTextureFormat.BGRA8Unorm => TextureFormat.Bgra8Unorm,
+				WGPUTextureFormat.RGBA8Unorm => TextureFormat.Rgba8Unorm,
+				WGPUTextureFormat.BGRA8UnormSrgb => TextureFormat.Bgra8UnormSrgb,
+				WGPUTextureFormat.RGBA8UnormSrgb => TextureFormat.Rgba8UnormSrgb,
+				_ => TextureFormat.None,
+			};
+			if (_format == TextureFormat.None)
+				_format = format;
+			if (format is TextureFormat.Bgra8Unorm or TextureFormat.Rgba8Unorm)
+			{
+				_format = format;
+				break;
+			}
+		}
+		if (_format == TextureFormat.None)
 			device.Errors.Add("window", $"the GPU cannot present to this {_handle.System} window");
 
 		_configuration = new()
 		{
 			device = device.Device,
-			format = formats.IsEmpty ? WGPUTextureFormat.Undefined : formats[0],
+			format = WgpuDevice.Native(_format),
 			usage = WGPUTextureUsage.RenderAttachment,
 			alphaMode = WGPUCompositeAlphaMode.Auto,
 		};
-		foreach (var format in formats)
-		{
-			if (format is WGPUTextureFormat.BGRA8Unorm or WGPUTextureFormat.RGBA8Unorm)
-			{
-				_configuration.format = format;
-				break;
-			}
-		}
 
 		_withoutVsync = modes.Contains(WGPUPresentMode.Immediate) ? WGPUPresentMode.Immediate
 			: modes.Contains(WGPUPresentMode.Mailbox) ? WGPUPresentMode.Mailbox
