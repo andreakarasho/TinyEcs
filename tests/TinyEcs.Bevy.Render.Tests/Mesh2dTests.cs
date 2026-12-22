@@ -210,6 +210,16 @@ public class Mesh2dTests
 	}
 
 	[Fact]
+	public void BoundsLeaveOutBadPositions()
+	{
+		var some = Spawn(Meshes.Add(new() { Positions = [new(float.NaN, 0, 0), new(10, 20, 0), new(0, float.PositiveInfinity, 0), new(30, 40, 5), new(-90, 0, float.NaN), new(float.NegativeInfinity)] }));
+		var none = Spawn(Meshes.Add(new() { Positions = [new(float.NaN), new(float.PositiveInfinity)] }));
+		_app.Update();
+		Assert.Equal((new(10, 20), new(30, 40)), Bounds(some));
+		Assert.Equal(default, Bounds(none));
+	}
+
+	[Fact]
 	public void BoundsAreOrdered() => Assert.Empty(_app.FindAmbiguities());
 
 	private static Mesh Triangle() => new() { Positions = [new(1, 2, 3), new(4, 5, 6), new(7, 8, 9)] };

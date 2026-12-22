@@ -7,11 +7,11 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>Meshes and their materials on the GPU. The target is 64x64 with its centre at the origin; 1 unit is 1 pixel.</summary>
 public class MaterialTests : IDisposable
 {
-	/// <summary>Its shader returns its uniform; with <see cref="Image"/>, times that. <see cref="Second"/> gives it another shape.</summary>
+	/// <summary>Its shader returns its uniform. <see cref="Second"/> gives it another shape, <see cref="Twice"/> one that the GPU refuses.</summary>
 	private struct TestMaterial : IMaterial2d<TestMaterial>
 	{
 		public Vector4 Value;
-		public bool Second, Throws;
+		public bool Second, Twice, Throws;
 
 		public AlphaMode2d AlphaMode { readonly get; set; }
 
@@ -22,11 +22,14 @@ public class MaterialTests : IDisposable
 			builder.Uniform(0, Value);
 			if (Second)
 				builder.Uniform(1, Value);
+			if (Twice)
+				builder.Uniform(0, Value);
 		}
 	}
 
 	private struct ImageMaterial : IMaterial2d<ImageMaterial>
 	{
+		public static int Binds;
 		public Vector4 Tint;
 		public Handle<Image> Image;
 
@@ -34,6 +37,7 @@ public class MaterialTests : IDisposable
 
 		public readonly void Bind(ref BindGroupBuilder builder)
 		{
+			Binds++;
 			builder.Texture(3, Image);
 			builder.Sampler(5, Image);
 			builder.Uniform(7, Tint);
@@ -218,6 +222,31 @@ public class MaterialTests : IDisposable
 		Assert.Equal(0, _h.Pixel(32, 32).B);
 	}
 
+	// Each kind has a drawer of its own, but Z alone decides.
+	[GpuFact]
+	public void BlendMaterialsOfTwoTypesSortWithASpriteBetween()
+	{
+		UseTestMaterial();
+		var square = Square();
+		var blue = Spawn(square, new ColorMaterial { Color = Color.Srgb(0, 0, 1, 0.5f), AlphaMode = AlphaMode2d.Blend }, z: 2);
+		var red = Spawn(square, new TestMaterial { Value = new(1, 0, 0, 0.5f), AlphaMode = AlphaMode2d.Blend });
+		_h.Spawn(Sprite.FromColor(Color.Srgb(0, 1, 0, 0.5f), new(16, 16)), Transform.FromXYZ(0, 0, 1));
+
+		// In linear space the front one is a half, the next a quarter, the last an eighth.
+		Frame();
+		var (r, g, b, _) = _h.Pixel(32, 32);
+		Assert.InRange(r, 97, 101);
+		Assert.InRange(g, 135, 139);
+		Assert.InRange(b, 186, 190);
+
+		(_h.Get<Transform>(blue).Translation.Z, _h.Get<Transform>(red).Translation.Z) = (0, 2);
+		Frame();
+		(r, g, b, _) = _h.Pixel(32, 32);
+		Assert.InRange(r, 186, 190);
+		Assert.InRange(g, 135, 139);
+		Assert.InRange(b, 97, 101);
+	}
+
 	[GpuFact]
 	public void OpaqueWritesDepth()
 	{
@@ -248,6 +277,33 @@ public class MaterialTests : IDisposable
 		Spawn(Square(), new ImageMaterial { Tint = Vector4.One, Image = Add(2, 1, 255, 0, 0, 255, 0, 0, 255, 255) });
 		Frame();
 		Assert.Equal((Red, Blue), (_h.Pixel(28, 32), _h.Pixel(35, 32)));
+	}
+
+	[GpuFact]
+	public void BindIsCalledOnlyOnAChange()
+	{
+		_h.App.AddPlugin(new Material2dPlugin<ImageMaterial> { FragmentShader = _h.Shaders.Add(new() { Source = ImageFragment }) });
+		var image = Add(1, 1, 255, 0, 0, 255);
+		var material = Materials<ImageMaterial>().Add(new() { Tint = Vector4.One, Image = image });
+		Spawn(Square(), material, new Transform());
+		ImageMaterial.Binds = 0;
+
+		int BindsOfFrames()
+		{
+			var before = ImageMaterial.Binds;
+			for (var i = 0; i < 4; i++)
+				Frame();
+			return ImageMaterial.Binds - before;
+		}
+
+		Assert.Equal(1, BindsOfFrames());
+		Assert.Equal(0, BindsOfFrames());
+		Materials<ImageMaterial>().GetMut(material).Tint.X = 0.5f;
+		Assert.Equal(1, BindsOfFrames());
+		_h.Images.GetMut(image);
+		Assert.Equal(1, BindsOfFrames());
+		_h.Images.Remove(image);
+		Assert.Equal(1, BindsOfFrames());
 	}
 
 	[GpuFact]
@@ -468,6 +524,43 @@ public class MaterialTests : IDisposable
 		Meshes.GetMut(mesh) = new() { Positions = [new(-8, -8, 0), new(8, -8, 0), new(8, 8, 0), new(-8, -8, 0), new(8, 8, 0), new(-8, 8, 0)] };
 		Frame();
 		IsFilled(24, 24, 40, 40, Red);
+
+		// Fewer, in the buffers there are: what is left in them from before is not drawn.
+		Meshes.GetMut(mesh) = new() { Positions = [new(-8, -8, 0), new(8, -8, 0), new(8, 8, 0)] };
+		Frame();
+		Assert.Equal((Red, Black), (_h.Pixel(37, 37), _h.Pixel(26, 26)));
+		Meshes.GetMut(mesh) = Mesh.Rectangle(8, 8);
+		Frame();
+		IsFilled(28, 28, 36, 36, Red);
+	}
+
+	[GpuFact]
+	public void BadVertexTakesOnlyItsTrianglesAway()
+	{
+		var mesh = Mesh.Rectangle(16, 16);
+		mesh.Positions = [.. mesh.Positions, new(float.NaN), new(float.PositiveInfinity, 0, 0)];
+		(mesh.Uvs, mesh.Normals) = (null, null);
+		mesh.Indices = [.. mesh.Indices!, 0, 1, 4, 0, 4, 5];
+		Spawn(Meshes.Add(mesh), new ColorMaterial { Color = Color.Red });
+		Frame();
+		Assert.Equal(Red, _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void RoomOfALargeMeshIsGivenBack()
+	{
+		Frame();
+		var before = GC.GetTotalMemory(forceFullCollection: true);
+		Meshes.Remove(AddLarge());
+		Frame();
+		Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 10_000_000);
+
+		Handle<Mesh> AddLarge()
+		{
+			var large = Meshes.Add(new() { Positions = new Vector3[900_000] }); // 32 MB of vertices
+			Frame();
+			return large;
+		}
 	}
 
 	[GpuFact]
@@ -537,6 +630,26 @@ public class MaterialTests : IDisposable
 		_h.Frame();
 		Assert.Equal(Green, _h.Pixel(48, 32));
 		Assert.Single(_h.Errors);
+	}
+
+	// What the GPU refused is not the shape that the others must have.
+	[GpuFact]
+	public void RefusedFirstShapeCanBeCorrected()
+	{
+		UseTestMaterial();
+		var materials = Materials<TestMaterial>();
+		var material = materials.Add(new() { Value = LinearGreen, Twice = true });
+		Spawn(Square(), material, new Transform());
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		IsEmpty();
+		var errors = _h.Errors.Count;
+		Assert.Contains(_h.Errors, e => e.Source == nameof(TestMaterial));
+
+		materials.GetMut(material).Twice = false;
+		_h.Frame();
+		IsFilled(24, 24, 40, 40, Green);
+		Assert.Equal(errors, _h.Errors.Count);
 	}
 
 	[GpuFact]
@@ -755,12 +868,15 @@ public class MaterialTests : IDisposable
 		_h.SpawnCamera(1, ClearColorConfig.None, new() { Width = 20, Height = 20 });
 		var (square, circle) = (Square(), Meshes.Add(Mesh.Circle(4)));
 		var changing = Materials<TestMaterial>().Add(new() { Value = LinearRed });
+		Mesh[] shapes = [Mesh.Circle(4, 5), Mesh.Circle(4, 50), new() { Positions = new Vector3[9] }];
+		var (resized, frame) = (Meshes.Add(shapes[0]), 0);
 		var textured = Materials<ColorMaterial>().Add(new() { Texture = Add(1, 1, 255, 0, 0, 255), AlphaMode = AlphaMode2d.Blend });
 		var mask = Materials<ColorMaterial>().Add(new() { AlphaMode = AlphaMode2d.Mask(0.5f) });
 		for (var i = 0; i < 100; i++)
 		{
 			Spawn(square, changing, Transform.FromXYZ(i % 50 - 25, 0, i % 7));
 			Spawn(circle, textured, Transform.FromXYZ(i % 50 - 25, 9, i % 7));
+			Spawn(resized, textured, Transform.FromXYZ(i % 50 - 25, -9, i % 7));
 			_h.App.GetWorld().Entity(Spawn(square, mask, Transform.FromXYZ(i % 50 - 25, 20, i % 7))).Set(new NoFrustumCulling());
 			_h.Spawn(Sprite.FromColor(Color.Red, new(3, 3)));
 		}
@@ -769,6 +885,7 @@ public class MaterialTests : IDisposable
 		{
 			Materials<TestMaterial>().GetMut(changing).Value.X *= 0.99f;
 			Meshes.GetMut(circle).Positions[0].Y += 0.01f;
+			Meshes.GetMut(resized) = shapes[++frame % shapes.Length];
 			_h.App.Update();
 		}
 

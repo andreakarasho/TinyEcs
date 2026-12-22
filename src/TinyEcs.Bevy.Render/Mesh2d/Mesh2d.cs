@@ -95,12 +95,16 @@ internal struct Mesh2dPlugin : IPlugin
 
 	private static Bounds2d BoundsOf(Mesh mesh)
 	{
-		if (mesh.Positions is not { Length: > 0 } positions)
+		if (mesh.Positions is not { } positions)
 			return default;
 
-		var (min, max) = (positions[0], positions[0]);
+		Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
 		foreach (var position in positions)
-			(min, max) = (Vector3.Min(min, position), Vector3.Max(max, position));
-		return new() { Min = new(min.X, min.Y), Max = new(max.X, max.Y) };
+		{
+			// The triangles of a position that is none do not show; the others do.
+			if (float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z))
+				(min, max) = (Vector3.Min(min, position), Vector3.Max(max, position));
+		}
+		return min.X <= max.X ? new() { Min = new(min.X, min.Y), Max = new(max.X, max.Y) } : default;
 	}
 }

@@ -31,17 +31,22 @@ internal struct GpuMesh
 {
 	public uint Generation;
 	public WGPUBuffer Vertices;
-	/// <summary>Null when the vertices are in triangle order.</summary>
 	public WGPUBuffer Indices;
+	/// <summary>What is drawn. Without indices, the vertices are in triangle order.</summary>
 	public int VertexCount, IndexCount;
+	/// <summary>What the buffers have room for.</summary>
+	public int VertexCapacity, IndexCapacity;
 }
 
 /// <summary>Resource of the render app: every mesh that can be drawn, by the index of its handle.</summary>
 /// <param name="vertexShader">For materials that bring none.</param>
 internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> vertexShader) : IDisposable
 {
+	// Vertices of a mesh that is no longer usual: half a megabyte.
+	private const int Large = 1 << 14;
+
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
-	private readonly List<MeshVertex> _vertices = [];
+	private List<MeshVertex> _vertices = [];
 
 	public Handle<Shader> VertexShader => vertexShader;
 
@@ -56,6 +61,10 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			Remove(handle.Index);
 		for (var i = 0; i < extracted.Changed.Count; i++)
 			Upload(extracted.Changed[i], extracted.Values[i]);
+
+		// Kept while meshes change each frame.
+		if (extracted.Changed.Count == 0 && _vertices.Capacity > Large)
+			_vertices = [];
 	}
 
 	public void Dispose()
@@ -77,26 +86,15 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			return;
 		}
 
-		if (!_meshes.TryGetValue(handle.Index, out var mesh) || mesh.VertexCount != vertexCount || mesh.IndexCount != indexCount)
+		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
+		(mesh.Generation, mesh.VertexCount, mesh.IndexCount) = (handle.Generation, vertexCount, indexCount);
+		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), WGPUBufferUsage.Vertex, handle)
+			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), WGPUBufferUsage.Index, handle))
 		{
 			Remove(handle.Index);
-			var name = NameOf(handle);
-			mesh = new()
-			{
-				Vertices = device.CreateBuffer(name, WGPUBufferUsage.Vertex | WGPUBufferUsage.CopyDst, (ulong)vertexCount * (ulong)sizeof(MeshVertex)),
-				Indices = indexCount == 0 ? default : device.CreateBuffer(name, WGPUBufferUsage.Index | WGPUBufferUsage.CopyDst, (ulong)indexCount * sizeof(uint)),
-				VertexCount = vertexCount,
-				IndexCount = indexCount,
-			};
-			if (mesh.Vertices.IsNull || (indexCount > 0 && mesh.Indices.IsNull))
-			{
-				Release(mesh);
-				return;
-			}
+			return;
 		}
 
-		mesh.Generation = handle.Generation;
-		_meshes[handle.Index] = mesh;
 		fixed (MeshVertex* vertices = CollectionsMarshal.AsSpan(_vertices))
 			wgpuQueueWriteBuffer(device.Queue, mesh.Vertices, 0, vertices, (nuint)vertexCount * (nuint)sizeof(MeshVertex));
 		if (indexCount > 0)
@@ -104,6 +102,18 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			fixed (uint* indices = source.Indices)
 				wgpuQueueWriteBuffer(device.Queue, mesh.Indices, 0, indices, (nuint)indexCount * sizeof(uint));
 		}
+	}
+
+	// Makes a buffer large enough, twice as large as before if it was not; false when the GPU refused it, which was reported.
+	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle)
+	{
+		if (count <= capacity)
+			return true;
+		if (buffer.IsNotNull)
+			wgpuBufferRelease(buffer);
+		capacity = Math.Max(count, capacity * 2);
+		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, (ulong)capacity * (ulong)stride);
+		return buffer.IsNotNull;
 	}
 
 	private static string NameOf(Handle<Mesh> handle) => $"mesh {handle.Index} (generation {handle.Generation})";
@@ -186,7 +196,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		public uint Generation;
 		public T Value;
 		public bool Changed;
-		public AlphaMode2d.Mode Alpha;
+		public AlphaMode2d Alpha;
 		public BoundGroup Threshold = new(), Bindings = new();
 
 		public bool IsReady => Threshold.Group.IsNotNull && Bindings.Group.IsNotNull;
@@ -246,7 +256,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 			{
 				if (!VisibilitySystems.Sees(views[view].WorldArea, views[view].Layers, mesh.Layers, mesh.Bounds, mesh.World))
 					continue;
-				var phase = material.Alpha switch
+				var phase = material.Alpha.Kind switch
 				{
 					AlphaMode2d.Mode.Opaque => phases[view].Opaque,
 					AlphaMode2d.Mode.Mask => phases[view].AlphaMask,
@@ -270,13 +280,13 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 	{
 		var material = _materials[(uint)(batch[0].Group >> 32)];
 		var mesh = _meshes[(uint)batch[0].Group];
-		var defines = material.Alpha switch
+		var defines = material.Alpha.Kind switch
 		{
 			AlphaMode2d.Mode.Opaque => _opaque,
 			AlphaMode2d.Mode.Mask => _mask,
 			_ => 0,
 		};
-		var blend = material.Alpha == AlphaMode2d.Mode.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
+		var blend = material.Alpha.Kind == AlphaMode2d.Mode.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
 		var errors = _device.Errors.Count;
 		if (_instances.Buffer.IsNull || !_pipelines.TryGet(new(_vertexShader, _fragmentShader, defines, _layout, pass.Format, pass.Samples, blend), out var pipeline))
 		{
@@ -339,10 +349,13 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		try
 		{
 			var alpha = material.Value.AlphaMode;
-			material.Alpha = alpha.Kind;
-			var threshold = _bindGroups.Begin();
-			threshold.Uniform(0, alpha.Threshold);
-			_bindGroups.End(_thresholdShape, material.Threshold);
+			if (material.Threshold.Group.IsNull || !alpha.Threshold.Equals(material.Alpha.Threshold))
+			{
+				var threshold = _bindGroups.Begin();
+				threshold.Uniform(0, alpha.Threshold);
+				_bindGroups.End(_thresholdShape, material.Threshold);
+			}
+			material.Alpha = alpha;
 
 			var bindings = _bindGroups.Begin();
 			material.Value.Bind(ref bindings);
