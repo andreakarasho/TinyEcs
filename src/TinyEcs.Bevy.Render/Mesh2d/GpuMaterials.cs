@@ -12,6 +12,8 @@ internal struct MaterialTraits
 	public CullMode Cull;
 	/// <summary>Higher is nearer to the camera.</summary>
 	public float DepthBias;
+	/// <summary>Whether something of it is left out on a mesh without tangents.</summary>
+	public bool NeedsTangents;
 
 	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
 	{
@@ -53,6 +55,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly BindGroups _bindGroups;
 	private readonly GpuImages _images;
 	private readonly BindGroupLayoutId _viewLayout;
+	private readonly BindGroupLayoutId[] _more;
 	private readonly VertexBuffer[] _buffers;
 	// By AlphaKind.
 	private readonly int[] _defines;
@@ -62,14 +65,16 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly Dictionary<uint, Material> _materials = [];
 
 	/// <param name="render">The render app.</param>
+	/// <param name="more">The layouts of the bind groups after the material's, which whoever draws sets.</param>
 	/// <param name="buffers">The vertex buffers it is drawn with.</param>
-	public GpuMaterials(App render, params VertexBuffer[] buffers)
+	public GpuMaterials(App render, BindGroupLayoutId[] more, params VertexBuffer[] buffers)
 	{
 		_device = render.GetResource<RenderDevice>();
 		_pipelines = render.GetResource<PipelineCache>();
 		_bindGroups = render.GetResource<BindGroups>();
 		_images = render.GetResource<GpuImages>();
 		_viewLayout = render.GetResource<ViewUniforms>().Layout;
+		_more = more;
 		_buffers = buffers;
 		_defines = [_pipelines.AddDefines(MeshShader.Opaque), _pipelines.AddDefines(MeshShader.Mask), 0,
 			_pipelines.AddDefines("PREMULTIPLIED"), _pipelines.AddDefines("ADD")];
@@ -173,7 +178,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
 
 		if (Layout < 0 && IsReady(material))
-			Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout], _buffers);
+			Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. _more], _buffers);
 	}
 
 	// What the GPU refuses is reported under the label of the object. This adds which material it was for.

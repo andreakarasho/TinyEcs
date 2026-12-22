@@ -57,7 +57,7 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 		var box = s_box ??= default(T);
 		Unsafe.Unbox<T>(box) = material;
 		var alpha = box.AlphaMode;
-		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias };
+		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents };
 	}
 
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
@@ -71,11 +71,14 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 
 	private readonly RenderDevice _device;
 	private readonly GpuMeshes _meshes;
+	private readonly LightUniforms _lights;
 	private readonly GpuMaterials<T, Kind3d<T>> _materials;
 	private readonly Handle<Shader> _vertexShader, _fragmentShader;
 	private readonly int _drawer;
 	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", BufferUsage.Vertex);
 	private List<ExtractedMesh3d<T>> _extracted = [];
+	// Meshes without tangents that were reported.
+	private readonly HashSet<Handle<Mesh>> _bare = [];
 
 	/// <param name="render">The render app.</param>
 	/// <param name="vertexShader">default for the built-in one.</param>
@@ -84,7 +87,8 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 	{
 		_device = render.Device;
 		_meshes = render.App.GetResource<GpuMeshes>();
-		_materials = new(render.App, MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
+		_lights = render.App.GetResource<LightUniforms>();
+		_materials = new(render.App, [_lights.Layout], MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
 		_vertexShader = vertexShader == default ? render.App.GetResource<Mesh3dShaders>().Vertex : vertexShader;
 		_fragmentShader = fragmentShader;
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
@@ -103,6 +107,8 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 			ref readonly var mesh = ref all[i];
 			if (!_materials.TryGet(mesh.Material, out var material) || !_meshes.Contains(mesh.Mesh))
 				continue;
+			if (material.Traits.NeedsTangents && !_meshes[mesh.Mesh.Index].HasTangents && _bare.Add(mesh.Mesh))
+				_device.Errors.Add(GpuMeshes.NameOf(mesh.Mesh), "It has no tangents, so the normal map of its material is left out. Mesh.GenerateTangents makes them.");
 
 			PhaseItem item = new()
 			{
@@ -143,7 +149,7 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 		var blend = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask ? BlendMode.Opaque : BlendMode.BlendWithDepth;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
 			new(_vertexShader, _fragmentShader, _materials.DefinesOf(material), _materials.Layout, pass.Format, pass.Samples, blend,
-				traits.Cull, (group & Mirrored) != 0, (int)traits.DepthBias), out var pipeline))
+				traits.Cull, (group & Mirrored) != 0, (int)traits.DepthBias), out var pipeline) || !_lights.TryBind(pass.State, view))
 			return;
 
 		var mesh = _meshes[(uint)group & ~Mirrored];

@@ -15,7 +15,23 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	private struct Uniform
 	{
 		public Vector4 BaseColor;
+		public Vector3 Emissive;
+		public float EmissiveExposureWeight;
+		public Vector3 Reflectance;
+		public float PerceptualRoughness;
 		public Matrix3x2 UvTransform;
+		public float Metallic;
+		public Flags Flags;
+	}
+
+	// As in the shader.
+	[Flags]
+	private enum Flags : uint
+	{
+		Unlit = 1,
+		DoubleSided = 2,
+		NormalMap = 4,
+		FlipNormalMapY = 8,
 	}
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
@@ -46,7 +62,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public Handle<Image> OcclusionTexture;
 	/// <summary>Whether the back is lit from its own side. It shows with <see cref="CullMode.None"/>.</summary>
 	public bool DoubleSided;
-	/// <summary>Whether it shows its base colour as it is, without light.</summary>
+	/// <summary>Whether it shows its base colour alone, whatever light there is. The <see cref="Tonemapping"/> of the camera still changes it, as in Bevy.</summary>
 	public bool Unlit;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
@@ -78,13 +94,34 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	/// <summary>One of this image.</summary>
 	public static implicit operator StandardMaterial(Handle<Image> image) => new() { BaseColorTexture = image };
 
+	readonly bool IMaterial<StandardMaterial>.NeedsTangents => !Unlit && NormalMapTexture != default;
+
 	/// <inheritdoc/>
-	// shortcut: the fields that only light needs are not bound, as there are no lights yet; bind them with the first one.
 	public readonly void Bind(ref BindGroupBuilder builder)
 	{
-		var texture = BaseColorTexture == default ? White : BaseColorTexture;
-		builder.Uniform(0, new Uniform { BaseColor = BaseColor.ToLinear(), UvTransform = UvTransform });
-		builder.Texture(1, texture);
-		builder.Sampler(2, texture);
+		builder.Uniform(0, new Uniform
+		{
+			BaseColor = BaseColor.ToLinear(),
+			Emissive = Emissive,
+			EmissiveExposureWeight = EmissiveExposureWeight,
+			Reflectance = SpecularTint.ToLinear().AsVector3() * Reflectance,
+			PerceptualRoughness = PerceptualRoughness,
+			UvTransform = UvTransform,
+			Metallic = Metallic,
+			Flags = (Unlit ? Flags.Unlit : 0) | (DoubleSided ? Flags.DoubleSided : 0)
+				| (NormalMapTexture != default ? Flags.NormalMap : 0) | (FlipNormalMapY ? Flags.FlipNormalMapY : 0),
+		});
+		BindTexture(ref builder, 1, BaseColorTexture);
+		BindTexture(ref builder, 3, MetallicRoughnessTexture);
+		BindTexture(ref builder, 5, EmissiveTexture);
+		BindTexture(ref builder, 7, OcclusionTexture);
+		BindTexture(ref builder, 9, NormalMapTexture);
+	}
+
+	private readonly void BindTexture(ref BindGroupBuilder builder, uint binding, Handle<Image> image)
+	{
+		var texture = image == default ? White : image;
+		builder.Texture(binding, texture);
+		builder.Sampler(binding + 1, texture);
 	}
 }

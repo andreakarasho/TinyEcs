@@ -24,6 +24,9 @@ public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
 	/// </summary>
 	float DepthBias => 0;
 
+	/// <summary>Whether something of it is left out on a mesh without tangents, which is to be reported.</summary>
+	internal bool NeedsTangents => false;
+
 	/// <summary>
 	/// Binds what the shader reads, as <c>@group(2)</c>. The numbers, kinds and order of the bindings are the same
 	/// for every material of the type; another shape is reported, and the material not drawn. While an image
@@ -71,13 +74,27 @@ public struct AlphaMode
 /// <list type="bullet">
 /// <item><c>VertexOutput { position, world_position, world_normal, uv, world_tangent, color }</c>: what the fragment shader
 /// gets. The normal and the tangent are to be normalised there. They may be zero: at a vertex whose normal is, and for
-/// a mesh without tangents. The colour is the mesh's own, linear.</item>
+/// a mesh without tangents. The colour is the mesh's own, linear. Take this struct: inputs that a shader declares itself do not fit those of the
+/// vertex shader, and are refused.</item>
 /// <item><c>view</c>, with <c>clip_from_world</c>, <c>view_from_world</c>, <c>world_position</c>, <c>exposure</c> and
 /// <c>tonemapping</c>.</item>
 /// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. It does what the
-/// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha.</item>
+/// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha. <c>alpha_discard(color: vec4f) -> vec4f</c> is the part of it that
+/// comes before the multiplying.</item>
 /// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
 /// what the vertex shader gets, and what it returns when none is given.</item>
+/// </list>
+/// Give no function of your own the name of one that is declared here.
+/// A fragment shader that is to be lit starts with <c>#import tinyecs::pbr</c> instead, which declares all of the above and:
+/// <list type="bullet">
+/// <item><c>pbr_input_new() -> PbrInput</c>: a white surface to change. Its <c>material</c> has <c>base_color</c>, <c>emissive</c>
+/// (its alpha is the <see cref="StandardMaterial.EmissiveExposureWeight"/>), <c>perceptual_roughness</c>, <c>metallic</c> and
+/// <c>reflectance</c>; beside it are <c>world_position</c>, <c>world_normal</c> (of the mesh), <c>N</c> (the normal that is lit) and <c>V</c> (to the camera), both of
+/// length 1, and <c>diffuse_occlusion</c>.</item>
+/// <item><c>calculate_view(world_position: vec4f) -> vec3f</c>: the <c>V</c>.</item>
+/// <item><c>apply_pbr_lighting(in: PbrInput) -> vec4f</c>: the colour in the light of the camera's lights.</item>
+/// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the <see cref="Tonemapping"/> of the camera, then
+/// <c>apply_alpha_mode</c>. Return what it gives.</item>
 /// </list>
 /// </remarks>
 public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>

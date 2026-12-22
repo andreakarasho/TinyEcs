@@ -4,7 +4,8 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcs.Bevy.Pbr;
 
 /// <summary>
-/// Draws every <see cref="Mesh3d"/> with a <see cref="StandardMaterial"/> for the 3D cameras that see it. Add it after
+/// Draws every <see cref="Mesh3d"/> with a <see cref="StandardMaterial"/> for the 3D cameras that see it, in the light of <see cref="PointLight"/>,
+/// <see cref="SpotLight"/>, <see cref="DirectionalLight"/> and <see cref="GlobalAmbientLight"/>. Add it after
 /// <see cref="RenderPlugin"/> and before the first frame; other materials add a <see cref="MaterialPlugin{T}"/> after it.
 /// </summary>
 public struct PbrPlugin : IPlugin
@@ -16,14 +17,16 @@ public struct PbrPlugin : IPlugin
 		var render = app.GetResource<RenderApp>();
 		render.App.GetResource<GpuMeshes>().HasSurfaces = true;
 		Mesh3dBounds.AddTo(app);
+		LightPlugin.AddTo(app);
 
 		var shaders = app.GetResource<Assets<Shader>>();
 		shaders.Add(new() { ImportName = "tinyecs::mesh3d", Source = Mesh3dShader.Import });
+		shaders.Add(new() { ImportName = "tinyecs::pbr", Source = PbrShader.Import });
 		render.App.AddResource(new Mesh3dShaders { Vertex = shaders.Add(new() { ImportName = "tinyecs::mesh3d_vertex", Source = Mesh3dShader.Vertex }) });
 
 		app.AddPlugin(new MaterialPlugin<StandardMaterial>
 		{
-			FragmentShader = shaders.Add(new() { ImportName = "tinyecs::standard_material", Source = Mesh3dShader.Standard }),
+			FragmentShader = shaders.Add(new() { ImportName = "tinyecs::standard_material", Source = PbrShader.Standard }),
 		});
 		// Handles belong to one app, so the material cannot know this one by itself.
 		var white = app.GetResource<Assets<Image>>().Add(Image.FromPixels(1, 1, [255, 255, 255, 255]));

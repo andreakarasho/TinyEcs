@@ -11,6 +11,8 @@ internal struct GpuMesh
 	public BufferId Indices;
 	/// <summary>A <see cref="MeshSurface"/> for each vertex; null unless <see cref="GpuMeshes.HasSurfaces"/>.</summary>
 	public BufferId Surfaces;
+	/// <summary>Whether the mesh brought tangents; without, they are zero.</summary>
+	public bool HasTangents;
 	/// <summary>What is drawn. Without indices, the vertices are in triangle order.</summary>
 	public int VertexCount, IndexCount;
 	/// <summary>What the buffers have room for.</summary>
@@ -105,7 +107,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		}
 
 		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
-		(mesh.Generation, mesh.VertexCount, mesh.IndexCount) = (handle.Generation, vertexCount, indexCount);
+		(mesh.Generation, mesh.VertexCount, mesh.IndexCount, mesh.HasTangents) = (handle.Generation, vertexCount, indexCount, source.Tangents is not null);
 		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), BufferUsage.Vertex, handle)
 			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), BufferUsage.Index, handle)
 			|| HasSurfaces && !Fit(ref mesh.Surfaces, ref mesh.SurfaceCapacity, vertexCount, sizeof(MeshSurface), BufferUsage.Vertex, handle, " surfaces"))
@@ -137,7 +139,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		return buffer.IsNotNull;
 	}
 
-	private static string NameOf(Handle<Mesh> handle) => $"mesh {handle.Index} (generation {handle.Generation})";
+	/// <summary>Names it in errors.</summary>
+	public static string NameOf(Handle<Mesh> handle) => $"mesh {handle.Index} (generation {handle.Generation})";
 
 	private void Remove(uint index)
 	{
@@ -244,7 +247,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 	{
 		_device = render.Device;
 		_meshes = render.App.GetResource<GpuMeshes>();
-		_materials = new(render.App, MeshVertex.Buffer, MeshInstance.Buffer);
+		_materials = new(render.App, [], MeshVertex.Buffer, MeshInstance.Buffer);
 		_vertexShader = vertexShader == default ? _meshes.VertexShader : vertexShader;
 		_fragmentShader = fragmentShader;
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);

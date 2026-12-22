@@ -398,6 +398,7 @@ public sealed class BlankDeviceTests
 			Sprites(photo, small, picture, _page);
 			Meshes(photo, picture);
 			Cubes(photo, picture);
+			Lights();
 			_h.Spawn(new Quad());
 			_h.Spawn(new Quad { Image = small, Phase = QuadPhase.Opaque });
 			Ui(photo, picture);
@@ -438,6 +439,20 @@ public sealed class BlankDeviceTests
 			Add(new() { AlphaMode = AlphaMode.Mask(0.5f), DepthBias = 1 });
 			Add(new() { AlphaMode = AlphaMode.Premultiplied });
 			Add(new() { AlphaMode = AlphaMode.Add });
+			Add(new() { BaseColorTexture = photo, MetallicRoughnessTexture = photo, EmissiveTexture = photo, OcclusionTexture = photo });
+
+			var withTangents = Mesh.Cuboid();
+			withTangents.GenerateTangents();
+			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) })
+				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
+		}
+
+		private void Lights()
+		{
+			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
+			Add(new PointLight());
+			Add(new SpotLight());
+			Add(new DirectionalLight());
 		}
 
 		private void Ui(Handle<Image> photo, Handle<Image> picture)
@@ -477,8 +492,10 @@ public sealed class BlankDeviceTests
 				if (image.Data is not null)
 					image.Data = new byte[image.Data.Length * 4];
 			}
+			var ball = Mesh.Sphere(2, 10);
+			ball.GenerateTangents();
 			foreach (var handle in All<Mesh>())
-				Assets<Mesh>().GetMut(handle) = Mesh.Sphere(2, 10);
+				Assets<Mesh>().GetMut(handle) = ball;
 			foreach (var handle in All<Shader>())
 				Assets<Shader>().GetMut(handle).Source += "\n// changed";
 			foreach (var handle in All<ColorMaterial>())

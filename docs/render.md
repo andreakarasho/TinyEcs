@@ -12,6 +12,7 @@ rest. The whole of it in one program is `samples/TinyEcsRender`.
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
 
@@ -317,6 +318,86 @@ such an entity `NoFrustumCulling`.
 
 Entities with the same mesh and material are one draw; with `Blend` only those that are neighbours in
 depth. The order at an equal Z is not to be relied on, as with sprites.
+
+## 3D and light
+
+`PbrPlugin`, of `TinyEcs.Bevy.Pbr`, draws meshes in 3D. Add it after `WgpuPlugin`. A red ball in
+the light of a sun:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
+commands.Spawn()
+    .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
+    .Insert(new MeshMaterial3d<StandardMaterial>
+    {
+        Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
+    });
+commands.Spawn()
+    .Insert(new DirectionalLight { Illuminance = 3000 })
+    .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+```
+
++Y is up, and a camera and a light look along their -Z: `LookingAt` turns them. The unit is a metre.
+`samples/TinyEcsRender3d` has a light of each kind and materials from smooth to rough.
+
+### Lights
+
+| Component | Shines | Strength |
+|---|---|---|
+| `DirectionalLight` | Along its -Z, everywhere the same: the sun | `Illuminance`, in lux: 10,000 |
+| `PointLight` | From its place in every direction | `Intensity`, in lumens: 1,000,000 |
+| `SpotLight` | From its place along its -Z, in a cone | The same. `OuterAngle` is from the middle to the edge, 45 degrees; the light fades from `InnerAngle` on |
+| `AmbientLight`, on a camera | From everywhere | `Brightness`: 80 |
+
+- Without an `AmbientLight` a camera takes the resource `GlobalAmbientLight`, white with a brightness of 80. Set that to 0 for none.
+- `Range`, 20 metres, is where a point or spot light ends. A larger `Radius` makes its highlights larger.
+- A light needs no more than its component. A hidden one is dark, and one with `RenderLayers` lights only what the cameras of
+  these layers see: all of it, as in Bevy.
+- 64 point and spot lights together and 4 directional ones shine for each camera. Of more, the 64 nearest to it that reach into
+  its view do, and that is reported once for each camera.
+- **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
+  by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off.
+- There are no shadows yet: `ShadowMapsEnabled` and the fields next to it do nothing.
+
+### StandardMaterial
+
+`BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
+
+- Each texture multiplies its value: `BaseColorTexture`, `EmissiveTexture`, `MetallicRoughnessTexture` (green is the roughness,
+  blue the metal), `OcclusionTexture` (red, for ambient light only). While one is missing, nothing is drawn.
+- `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
+- Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion and normal maps.
+- `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else.
+- `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
+- `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
+- A metal in ambient light alone looks dull: there are no reflections of the surroundings.
+
+### A 3D material of your own
+
+It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or
+`tinyecs::pbr` to be lit as the built-in one:
+
+```wgsl
+#import tinyecs::pbr
+@group(2) @binding(0) var<uniform> color: vec4f;
+
+@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+    var pbr_input = pbr_input_new();
+    pbr_input.material.base_color = color * step(0.5, fract(in.uv.x * 8.0));
+    pbr_input.world_position = in.world_position;
+    pbr_input.world_normal = normalize(in.world_normal);
+    pbr_input.N = pbr_input.world_normal;
+    pbr_input.V = calculate_view(in.world_position);
+    return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+}
+```
+
+`pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
+`MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
+refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 
 ## Assets and handles
 
@@ -855,7 +936,7 @@ sealed class CountPlugin : IPlugin
 - In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
   `struct View { clip_from_world: mat4x4f, view_from_world: mat4x4f, world_position: vec3f, exposure: f32, tonemapping: u32 }`.
   Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
-  offset and a `minBindingSize` of 160. The other groups are yours.
+  offset and a `minBindingSize` of 160. The other groups are yours, but for the fragment shaders of a 3D material: group 3 is the lights.
 - The views of `ExtractedViews` are those of 2D and 3D cameras. Queue into the ones you draw in: `Is3d` tells.
 - **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
   `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
@@ -1092,5 +1173,6 @@ wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in p
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no HDR, no 3D.
+- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no shadows,
+  no models from files and no reflections of the surroundings.
 - Linux and macOS: written for, never run.

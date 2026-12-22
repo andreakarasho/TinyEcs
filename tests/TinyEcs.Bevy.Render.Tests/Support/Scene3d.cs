@@ -62,7 +62,7 @@ public abstract class Scene3d : IDisposable
 			$"expected {(Srgb(r), Srgb(g), Srgb(b), 255)}, got {(pr, pg, pb, a)}");
 	}
 
-	private static int Srgb(float linear)
+	protected static int Srgb(float linear)
 	{
 		linear = Math.Clamp(linear, 0, 1);
 		return (int)MathF.Round(255 * (linear <= 0.0031308f ? linear * 12.92f : 1.055f * MathF.Pow(linear, 1 / 2.4f) - 0.055f));
