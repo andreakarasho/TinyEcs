@@ -286,7 +286,7 @@ app.AddSystem((Query<View<MeshMaterial2d<WaveMaterial>>> waves, ResMut<Assets<Wa
 | | |
 |---|---|
 | `VertexOutput` | What the fragment shader gets: `position`, `world_position`, `uv`, `color` (of the mesh, linear, white without). |
-| `apply_alpha_mode(color)` | For the colour you return. `Opaque`: sets alpha to 1. `Mask`: that too, and discards what is below the threshold. `Blend`: nothing. |
+| `apply_alpha_mode(color)` | For the colour you return. `Opaque`: sets alpha to 1. `Mask`: that too, and discards what is below the threshold. `Blend`: keeps alpha within 0 and 1. |
 | `VertexInput`, `mesh2d_vertex(in)` | For a vertex shader of your own, `Material2dPlugin.VertexShader`. |
 | `view.clip_from_world` | The camera's matrix. |
 
@@ -1267,8 +1267,9 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit`, `tinyecs::mipmap` | none | both |
-| `tinyecs::final_pass`, with the vertex shader of `tinyecs::blit` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE` or `ACES_FITTED` | fragment |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass` when it is the vertex shader of that | both |
+| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE` or `ACES_FITTED` | fragment |
+| `tinyecs::mipmap` | none | both |
 
 The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.

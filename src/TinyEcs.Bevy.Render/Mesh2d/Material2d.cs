@@ -66,7 +66,8 @@ public struct AlphaMode2d
 /// the mesh's own, linear.</item>
 /// <item><c>view</c>, with <c>clip_from_world</c>, <c>view_from_world</c> and <c>world_position</c>.</item>
 /// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. Sets alpha to 1 for
-/// <see cref="AlphaMode2d.Opaque"/> and <see cref="AlphaMode2d.Mask"/>, and discards below the threshold of the latter.</item>
+/// <see cref="AlphaMode2d.Opaque"/> and <see cref="AlphaMode2d.Mask"/>, and discards below the threshold of the latter. For
+/// <see cref="AlphaMode2d.Blend"/> it keeps alpha within 0 and 1.</item>
 /// <item><c>VertexInput { position, uv, color, .. }</c> and <c>mesh2d_vertex(in: VertexInput) -> VertexOutput</c>:
 /// what the vertex shader gets, and what it returns when none is given.</item>
 /// </list>

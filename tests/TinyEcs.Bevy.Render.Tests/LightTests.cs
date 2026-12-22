@@ -420,6 +420,18 @@ public class LightTests : LitScene
 		}
 	}
 
+	// Far brighter than a camera with Hdr could keep: one without it does not, so the curve sees all of it.
+	[GpuFact]
+	public void BrightGoldKeepsItsColour()
+	{
+		World.Get<Tonemapping>(_camera) = Tonemapping.ReinhardLuminance;
+		Wall(new() { BaseColor = Color.Srgb(1, 0.8f, 0.3f), Metallic = 1, PerceptualRoughness = 0 });
+		// A metre from what the middle pixel shows, where that mirrors it.
+		Light(new PointLight(), new() { Translation = OnWall(32, 32) + Vector3.Reflect(RayOf(32, 32), Vector3.UnitZ) });
+		Frame();
+		Assert.Equal((255, 247, 94, 255), Pixel()); // as before there was Hdr
+	}
+
 	// Light can be taken away, and what is less than none is none: the curve would turn it around.
 	[GpuFact]
 	public void LessThanNoLightIsBlack()

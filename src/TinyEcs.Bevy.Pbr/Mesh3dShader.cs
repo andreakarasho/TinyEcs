@@ -82,16 +82,16 @@ internal static class Mesh3dShader
 		#endif
 		}
 
-		// Of a linear colour, the result multiplied by its alpha.
+		// Of a linear colour, the result multiplied by its alpha. A texture of floats does not cut that off at 1.
 		fn apply_alpha_mode(color: vec4f) -> vec4f {
 			let shown = alpha_discard(color);
 		#ifdef PREMULTIPLIED
-			return shown;
+			return vec4f(shown.rgb, saturate(shown.a));
 		#else
 		#ifdef ADD
 			return vec4f(shown.rgb * shown.a, 0);
 		#else
-			return vec4f(shown.rgb * shown.a, shown.a);
+			return vec4f(shown.rgb * shown.a, saturate(shown.a));
 		#endif
 		#endif
 		}

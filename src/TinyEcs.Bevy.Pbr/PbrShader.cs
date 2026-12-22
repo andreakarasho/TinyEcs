@@ -272,7 +272,9 @@ internal static class PbrShader
 		}
 
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
-			return apply_alpha_mode(tone_mapping(vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a)));
+			// What a camera with Hdr can keep. Before a curve only infinity is too much: less would change the hue.
+			let most = select(1e15, tinyecs_most_light, view.tonemapping == 0);
+			return apply_alpha_mode(tone_mapping(vec4f(min(color.rgb, vec3f(most)), color.a)));
 		}
 		""";
 

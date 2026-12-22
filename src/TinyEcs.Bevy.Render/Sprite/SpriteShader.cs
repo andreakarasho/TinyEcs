@@ -122,7 +122,8 @@ internal static class SpriteShader
 			}
 			return vec4f(color.rgb, 1);
 		#else
-			return vec4f(color.rgb * color.a, color.a);
+			// A texture of floats does not cut alpha off at 1.
+			return vec4f(color.rgb * color.a, saturate(color.a));
 		#endif
 		#endif
 		}

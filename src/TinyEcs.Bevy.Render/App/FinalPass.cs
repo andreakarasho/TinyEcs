@@ -4,7 +4,7 @@ namespace TinyEcs.Bevy.Render;
 internal sealed class FinalPass : IDisposable
 {
 	/// <summary><c>tinyecs::tonemapping</c>. The curves are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org).</summary>
-	public const string Tonemapping = """
+	public const string TonemappingSource = """
 		// The most that Rgba16Float holds. More would be infinity, which ends as black.
 		const tinyecs_most_light = 65504.0;
 

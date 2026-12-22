@@ -129,7 +129,7 @@ public struct RenderPlugin : IPlugin
 		render.Own(new WindowSurface(device));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
-		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.Tonemapping });
+		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
 		render.Own(new FinalPass(device, pipelines, blitter, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource })));
