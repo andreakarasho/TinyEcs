@@ -1,0 +1,448 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Numerics;
+using System.Text;
+using TinyEcs.Bevy.Gltf;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+public sealed class GltfDamageTests : IDisposable
+{
+	private readonly GltfBuilder _gltf = new();
+
+	public void Dispose() => _gltf.Dispose();
+
+	/// <summary>The file must be refused with a message that starts with its name and holds <paramref name="place"/>.</summary>
+	private static void Refused(string path, string place)
+	{
+		var e = Assert.Throws<InvalidDataException>(() => GltfFile.Read(path));
+		Assert.StartsWith($"{Path.GetFileName(path)}: ", e.Message);
+		Assert.Contains(place, e.Message);
+	}
+
+	private void Refused(string place) => Refused(_gltf.WriteGlb(), place);
+
+	private void RefusedBytes(byte[] bytes, string place) => Refused(_gltf.Write("damaged.glb", bytes), place);
+
+	private void RefusedJson(string json, string place) => Refused(_gltf.Write("damaged.gltf", Encoding.UTF8.GetBytes(json)), place);
+
+	private int Triangle() => _gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
+
+	/// <summary>A small file that uses most of what is read.</summary>
+	private byte[] GoodGlb()
+	{
+		var (position, index) = (Triangle(), _gltf.Indices(0, 1, 2));
+		var uv = _gltf.Accessor<ushort>([0, 0, 65535, 0, 0, 65535], GltfBuilder.UShort, "VEC2", 3, ",\"normalized\":true");
+		var (at, values) = (_gltf.View([1]), _gltf.View(new byte[12]));
+		var sparse = _gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""");
+		_gltf.Images.Add($$"""{"mimeType":"image/png","bufferView":{{_gltf.View([1, 2, 3, 4])}}}""");
+		_gltf.Samplers.Add("""{"magFilter":9728,"wrapS":33071}""");
+		_gltf.Textures.Add("""{"source":0,"sampler":0}""");
+		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]}}""");
+		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv}", $",\"indices\":{index},\"material\":0");
+		_gltf.Mesh($"\"POSITION\":{position}", ",\"mode\":5");
+		_gltf.Cameras.Add("""{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}""");
+		_gltf.Nodes.Add("""{"name":"root","children":[1,2],"rotation":[0,0,0,1]}""");
+		_gltf.Nodes.Add("""{"mesh":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}""");
+		_gltf.Nodes.Add("""{"mesh":1,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}""");
+		_gltf.Scenes.Add("""{"nodes":[0]}""");
+		_gltf.Root.Add("""  "scene":0,"extensions":{"KHR_lights_punctual":{"lights":[{"type":"spot","spot":{"outerConeAngle":0.5}}]}}""");
+		return File.ReadAllBytes(_gltf.WriteGlb());
+	}
+
+	[Fact]
+	public void EmptyFile() => RefusedBytes([], "neither");
+
+	[Fact]
+	public void NotJson()
+	{
+		RefusedJson("hello", "neither");
+		RefusedJson("{\"asset\":", "neither");
+		RefusedJson("[]", "not an object");
+		RefusedJson("{}", "asset");
+		RefusedJson("""{"asset":{"version":"2.0"},"nodes":{}}""", "nodes");
+		RefusedJson("""{"asset":{"version":"2.0"},"nodes":[7]}""", "nodes[0]");
+		RefusedJson("""{"asset":{"version":"2.0"},"nodes":[{"name":7}]}""", "nodes[0].name");
+		RefusedJson(string.Concat(Enumerable.Repeat("[", 100_000)), "neither");
+		// Half a surrogate pair cannot become a string, neither as a value nor as a name.
+		RefusedJson("""{"asset":{"version":"2.0"},"nodes":[{"name":"\ud800"}]}""", "nodes[0].name");
+		RefusedJson("""{"asset":{"version":"2.0"},"nodes":[{"\ud800":1}]}""", "nodes[0]");
+	}
+
+	[Fact]
+	public void WrongMagic()
+	{
+		var bytes = GoodGlb();
+		bytes[3] = (byte)'X';
+		RefusedBytes(bytes, "neither");
+	}
+
+	[Fact]
+	public void TruncatedGlb()
+	{
+		var bytes = GoodGlb();
+		foreach (var length in new[] { 4, 11, 12, 19, 20, 100, bytes.Length - 1 })
+			RefusedBytes(bytes[..length], "GLB");
+	}
+
+	[Fact]
+	public void ChunkLongerThanTheFile()
+	{
+		var bytes = GoodGlb();
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12), uint.MaxValue);
+		RefusedBytes(bytes, "GLB chunk 0");
+	}
+
+	[Fact]
+	public void FirstChunkIsNotJson()
+	{
+		var bytes = GoodGlb();
+		bytes[16] = (byte)'X';
+		RefusedBytes(bytes, "GLB chunk 0");
+	}
+
+	[Fact]
+	public void Version1()
+	{
+		var bytes = GoodGlb();
+		bytes[4] = 1;
+		RefusedBytes(bytes, "version 1");
+		RefusedJson("""{"asset":{"version":"1.0"}}""", "asset");
+		RefusedJson("""{"asset":{"version":"2.5","minVersion":"2.1"}}""", "asset");
+	}
+
+	[Fact]
+	public void BufferShorterThanDeclared()
+	{
+		Triangle();
+		_gltf.StatedLength = 100;
+		Refused("buffers[0]");
+		Refused(_gltf.WriteGltf(), "buffers[0]");
+		Refused(_gltf.WriteGltf(null), "buffers[0]");
+		RefusedJson("""{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}""", "buffers[0]");
+		RefusedJson("""{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"data:;base64,####"}]}""", "buffers[0]");
+		RefusedJson("""{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"data:,abcd"}]}""", "buffers[0]");
+	}
+
+	[Fact]
+	public void ViewBeyondItsBuffer()
+	{
+		Triangle();
+		_gltf.Views[0] = """{"buffer":0,"byteOffset":2147483647,"byteLength":2147483647}""";
+		Refused("bufferViews[0]");
+		_gltf.Views[0] = """{"buffer":1,"byteLength":4}""";
+		Refused("bufferViews[0].buffer");
+		_gltf.Views[0] = """{"buffer":0,"byteLength":36,"byteStride":0}""";
+		Refused("bufferViews[0].byteStride");
+	}
+
+	[Fact]
+	public void AccessorBeyondItsView()
+	{
+		var view = _gltf.View(new byte[36]);
+		_gltf.Mesh("\"POSITION\":0");
+		_gltf.AccessorOf($"\"bufferView\":{view},\"componentType\":5126,\"type\":\"VEC3\",\"count\":4");
+		Refused("accessors[0]");
+		_gltf.Accessors[0] = $$"""{"bufferView":{{view}},"byteOffset":4,"componentType":5126,"type":"VEC3","count":3}""";
+		Refused("accessors[0]");
+		_gltf.Accessors[0] = $$$$"""{"componentType":5126,"type":"VEC3","count":3,"sparse":{"count":3,"indices":{"bufferView":{{{{view}}}},"byteOffset":34,"componentType":5121},"values":{"bufferView":{{{{view}}}}}}}""";
+		Refused("accessors[0].sparse.indices");
+		_gltf.Accessors[0] = $$$$"""{"componentType":5126,"type":"VEC3","count":3,"sparse":{"count":3,"indices":{"bufferView":{{{{view}}}},"componentType":5121},"values":{"bufferView":{{{{view}}}},"byteOffset":12}}}""";
+		Refused("accessors[0].sparse.values");
+	}
+
+	[Fact]
+	public void SparseIndexBeyondItsAccessor()
+	{
+		var view = _gltf.View([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+		_gltf.Mesh("\"POSITION\":0");
+		_gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{view}}},"componentType":5121},"values":{"bufferView":{{{view}}}}}""");
+		Refused("accessors[0].sparse");
+	}
+
+	[Fact]
+	public void CountThatOverflows()
+	{
+		var view = _gltf.View(new byte[64], 16);
+		_gltf.Mesh("\"POSITION\":0");
+		foreach (var count in new[] { "2147483647", "268435456", "4294967296", "1e300", "0", "-1", "1.5", "\"3\"" })
+		{
+			_gltf.Accessors.Clear();
+			_gltf.AccessorOf($"\"bufferView\":{view},\"componentType\":5126,\"type\":\"VEC3\",\"count\":{count}");
+			Refused("accessors[0]");
+		}
+	}
+
+	[Fact]
+	public void AccessorOfTheWrongType()
+	{
+		_gltf.Mesh("\"POSITION\":0");
+		var view = _gltf.View(new byte[64]);
+		foreach (var type in new[] { "\"VEC2\"", "\"VEC4\"", "\"MAT4\"", "\"\"", "3" })
+		{
+			_gltf.Accessors.Clear();
+			_gltf.AccessorOf($"\"bufferView\":{view},\"componentType\":5126,\"type\":{type},\"count\":3");
+			Refused("accessors[0]");
+		}
+		_gltf.Accessors[0] = $$"""{"bufferView":{{view}},"componentType":5124,"type":"VEC3","count":3}""";
+		Refused("accessors[0].componentType");
+
+		// The array of the colour is not taken for the tangent, which needs four parts.
+		_gltf.Accessors.Clear();
+		_gltf.Meshes.Clear();
+		var position = Triangle();
+		_gltf.Mesh($"\"POSITION\":{position},\"COLOR_0\":{position}");
+		_gltf.Mesh($"\"POSITION\":{position},\"TANGENT\":{position}");
+		Refused("accessors[0]");
+	}
+
+	[Fact]
+	public void NegativeOffset()
+	{
+		Triangle();
+		_gltf.Mesh("\"POSITION\":0");
+		var (view, accessor) = (_gltf.Views[0], _gltf.Accessors[0]);
+		_gltf.Accessors[0] = """{"bufferView":0,"byteOffset":-12,"componentType":5126,"type":"VEC3","count":3}""";
+		Refused("accessors[0].byteOffset");
+		_gltf.Accessors[0] = accessor;
+		_gltf.Views[0] = view.Replace("\"byteOffset\":0", "\"byteOffset\":-4");
+		Refused("bufferViews[0].byteOffset");
+	}
+
+	[Fact]
+	public void IndexBeyondTheVertices()
+	{
+		var (position, index) = (Triangle(), _gltf.Indices(0, 1, 3));
+		var largest = _gltf.Accessor<uint>([0, 1, uint.MaxValue], GltfBuilder.UInt, "SCALAR", 3);
+		foreach (var indices in new[] { index, largest })
+		{
+			_gltf.Meshes.Clear();
+			_gltf.Mesh($"\"POSITION\":{position}", $",\"indices\":{indices}");
+			Refused("meshes[0].primitives[0]");
+		}
+	}
+
+	[Fact]
+	public void IndicesThatMakeNoTriangles()
+	{
+		var (position, index) = (Triangle(), _gltf.Indices(0, 1));
+		foreach (var mode in new[] { 4, 5, 6, 7 })
+		{
+			_gltf.Meshes.Clear();
+			_gltf.Mesh($"\"POSITION\":{position}", $",\"mode\":{mode},\"indices\":{index}");
+			Refused("meshes[0].primitives[0]");
+		}
+	}
+
+	[Fact]
+	public void AttributesOfDifferentLength()
+	{
+		var (position, uv) = (Triangle(), _gltf.Floats<Vector2>(new(0), new(1)));
+		_gltf.Mesh($"\"POSITION\":{position},\"TEXCOORD_0\":{uv}");
+		Refused("meshes[0].primitives[0].attributes");
+	}
+
+	[Fact]
+	public void MissingPosition()
+	{
+		_gltf.Mesh($"\"NORMAL\":{Triangle()}");
+		Refused("meshes[0].primitives[0]");
+		_gltf.Meshes[0] = """{"primitives":[{}]}""";
+		Refused("meshes[0].primitives[0]");
+	}
+
+	[Fact]
+	public void ReferencesThatAreMissing()
+	{
+		_gltf.Nodes.Add("");
+		foreach (var kind in new[] { "mesh", "camera", "extensions\":{\"KHR_lights_punctual\":{\"light" })
+		{
+			_gltf.Nodes[0] = $"{{\"{kind}\":0{(kind.Contains('{') ? "}}" : "")}}}";
+			Refused("nodes[0]");
+		}
+		_gltf.Nodes.Clear();
+		_gltf.Materials.Add("""{"normalTexture":{"index":0}}""");
+		Refused("materials[0].normalTexture.index");
+		_gltf.Materials.Clear();
+		_gltf.Textures.Add("""{"source":0}""");
+		Refused("textures[0].source");
+		_gltf.Textures.Clear();
+		_gltf.Root.Add("\"scene\":1");
+		Refused("scene");
+	}
+
+	[Fact]
+	public void NodeCycle()
+	{
+		_gltf.Nodes.AddRange(["{}", """{"children":[2]}""", """{"children":[1]}"""]);
+		Refused("nodes[1]");
+		_gltf.Nodes[2] = """{"children":[2]}""";
+		_gltf.Nodes[1] = "{}";
+		Refused("nodes[2]");
+	}
+
+	[Fact]
+	public void NodeWithTwoParents()
+	{
+		_gltf.Nodes.AddRange(["""{"children":[2]}""", """{"children":[2]}""", "{}"]);
+		Refused("nodes[2]");
+		_gltf.Nodes[1] = "{}";
+		_gltf.Nodes[0] = """{"children":[2,2]}""";
+		Refused("nodes[2]");
+	}
+
+	[Fact]
+	public void SceneOfAChildOrOfTheSameNodeTwice()
+	{
+		_gltf.Nodes.AddRange(["""{"children":[1]}""", "{}"]);
+		_gltf.Scenes.Add("""{"nodes":[1]}""");
+		Refused("scenes[0]");
+		_gltf.Scenes[0] = """{"nodes":[0,0]}""";
+		Refused("scenes[0]");
+	}
+
+	[Fact]
+	public void ChildThatIsMissing()
+	{
+		_gltf.Nodes.Add("""{"children":[1]}""");
+		Refused("nodes[0].children");
+		_gltf.Nodes[0] = """{"children":[-1]}""";
+		Refused("nodes[0].children");
+		_gltf.Nodes[0] = "{}";
+		_gltf.Scenes.Add("""{"nodes":[5]}""");
+		Refused("scenes[0].nodes");
+	}
+
+	[Fact]
+	public void NumbersOutOfRange()
+	{
+		_gltf.Nodes.Add("");
+		foreach (var node in new[] { """{"translation":[1e39,0,0]}""", """{"translation":[0,0]}""", """{"rotation":[0,0,0,0]}""", """{"scale":[1,1,"1"]}""", """{"matrix":[1e30,0,0,0,0,1e30,0,0,0,0,1e30,0,0,0,0,1]}""" })
+		{
+			_gltf.Nodes[0] = node;
+			Refused("nodes[0]");
+		}
+		_gltf.Nodes.Clear();
+		_gltf.Cameras.Add("");
+		foreach (var camera in new[]
+		{
+			"""{"type":"perspective","perspective":{"yfov":0,"znear":0.1}}""", """{"type":"perspective","perspective":{"yfov":1,"znear":0}}""", """{"type":"perspective","perspective":{"yfov":4,"znear":0.1}}""",
+			"""{"type":"perspective","perspective":{"yfov":1,"znear":1,"zfar":1}}""", """{"type":"perspective","perspective":{"yfov":1,"znear":1,"aspectRatio":0}}""", """{"type":"perspective"}""", """{"type":"fisheye"}""",
+			"""{"type":"orthographic","orthographic":{"xmag":1,"ymag":0,"znear":0,"zfar":1}}""", """{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0}}""",
+		})
+		{
+			_gltf.Cameras[0] = camera;
+			Refused("cameras[0]");
+		}
+		_gltf.Cameras.Clear();
+		_gltf.Root.Add("");
+		foreach (var light in new[] { "{}", """{"type":"area"}""", """{"type":"point","range":0}""", """{"type":"point","intensity":-1}""", """{"type":"spot","spot":{"innerConeAngle":0.5,"outerConeAngle":0.4}}""", """{"type":"spot","spot":{"outerConeAngle":3}}""" })
+		{
+			_gltf.Root[0] = $$$""" "extensions":{"KHR_lights_punctual":{"lights":[{{{light}}}]}}""";
+			Refused("lights[0]");
+		}
+	}
+
+	[Fact]
+	public void DeepNodes()
+	{
+		const int depth = 100_000;
+		for (var i = 1; i < depth; i++)
+			_gltf.Nodes.Add($$"""{"children":[{{i}}]}""");
+		_gltf.Nodes.Add("{}");
+		var file = GltfFile.Read(_gltf.WriteGlb());
+		Assert.Equal(depth, file.Nodes.Count);
+		Assert.Equal([0], file.Scenes[0].Nodes);
+	}
+
+	[Fact]
+	public void ZerosWithoutABufferView()
+	{
+		_gltf.Mesh("\"POSITION\":0");
+		_gltf.AccessorOf("\"componentType\":5126,\"type\":\"VEC3\",\"count\":16777217");
+		Refused("accessors[0]");
+		_gltf.Accessors[0] = """{"componentType":5126,"type":"VEC3","count":3}""";
+		Assert.Equal(new Vector3[3], GltfFile.Read(_gltf.WriteGlb()).Meshes[0].Primitives[0].Positions);
+	}
+
+	[Fact]
+	public void ManyAccessorsOfTheSameDataAreRefused()
+	{
+		// 100 KB of file that would become 500 * 100 MB.
+		for (var i = 0; i < 500; i++)
+			_gltf.Mesh($"\"POSITION\":{_gltf.AccessorOf("\"componentType\":5126,\"type\":\"VEC3\",\"count\":8388606")}");
+		var path = _gltf.WriteGlb();
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		Refused(path, "accessors[");
+		Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1L << 30);
+	}
+
+	[Fact]
+	public void ManyBuffersOfTheSameFileAreRefused()
+	{
+		// Naming a file of 1 MB a thousand times does not explain 1000 MB of vertices.
+		_gltf.Write("big.bin", new byte[1 << 20]);
+		var buffers = string.Join(',', Enumerable.Repeat("""{"byteLength":1048576,"uri":"big.bin"}""", 1000));
+		var accessors = string.Join(',', Enumerable.Repeat("""{"bufferView":0,"componentType":5126,"type":"VEC3","count":87381}""", 1000));
+		var meshes = string.Join(',', Enumerable.Range(0, 1000).Select(i => $$$"""{"primitives":[{"attributes":{"POSITION":{{{i}}}}}]}"""));
+		RefusedJson($$"""{"asset":{"version":"2.0"},"buffers":[{{buffers}}],"bufferViews":[{"buffer":0,"byteLength":1048576}],"accessors":[{{accessors}}],"meshes":[{{meshes}}]}""", "accessors[");
+	}
+
+	[Fact]
+	public void AbsolutePath()
+	{
+		var outside = _gltf.Write("outside.bin", new byte[4]).Replace('\\', '/');
+		foreach (var uri in new[] { outside, Uri.EscapeDataString(outside), "/outside.bin", "//server/share/a.bin", @"\\\\server\\share\\a.bin", "%5C%5Cserver%5Cshare%5Ca.bin", "C:outside.bin", "a%00.bin" })
+			RefusedJson($$"""{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"{{uri}}"}]}""", "buffers[0]");
+	}
+
+	[Fact]
+	public void UrlPath()
+	{
+		foreach (var uri in new[] { "http://localhost/a.png", "https://localhost/a.png", "file:///a.png", "FILE:a.png" })
+			RefusedJson($$"""{"asset":{"version":"2.0"},"images":[{"uri":"{{uri}}"}]}""", "images[0]");
+	}
+
+	[Fact]
+	public void TenThousandDamagedFiles()
+	{
+		var good = GoodGlb();
+		var digits = Enumerable.Range(0, good.Length).Where(at => char.IsAsciiDigit((char)good[at])).ToArray();
+		var random = new Random(1234);
+		var (read, refused, most) = (0, 0, 0L);
+		var time = Stopwatch.StartNew();
+		for (var i = 0; i < 10_000; i++)
+		{
+			var bytes = good.ToArray();
+			if (random.Next(4) == 0)
+				bytes = bytes[..random.Next(bytes.Length)];
+			else
+				for (var n = random.Next(1, 9); n > 0; n--)
+					// Digit for digit in half of the files: they stay JSON, and get further.
+					if (i % 2 == 0)
+						bytes[digits[random.Next(digits.Length)]] = (byte)random.Next('0', '9' + 1);
+					else
+						bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			try
+			{
+				// Not through the disk: a virus scanner takes 3 ms for each new file.
+				GltfFile.Read("fuzz.glb", bytes);
+				read++;
+			}
+			catch (InvalidDataException)
+			{
+				refused++;
+			}
+			catch (Exception e)
+			{
+				Assert.Fail($"File {i} threw {e}");
+			}
+			most = Math.Max(most, GC.GetAllocatedBytesForCurrentThread() - before);
+		}
+		Assert.True(read > 100 && refused > 100, $"{read} read, {refused} refused");
+		Assert.True(most < 1L << 30, $"{most} bytes for one file");
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(60), $"{time.Elapsed}");
+	}
+}

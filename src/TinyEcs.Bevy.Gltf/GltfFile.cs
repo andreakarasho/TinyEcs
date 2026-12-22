@@ -1,0 +1,180 @@
+using System.Numerics;
+
+namespace TinyEcs.Bevy.Gltf;
+
+/// <summary>
+/// What a .gltf or .glb file holds, as plain data. All indices are checked: they point into the lists here, the nodes
+/// form trees, and every index of a primitive has its vertex.
+/// </summary>
+internal sealed class GltfFile
+{
+	public List<SceneData> Scenes = [];
+	public int DefaultScene;
+	public List<NodeData> Nodes = [];
+	public List<MeshData> Meshes = [];
+	public List<MaterialData> Materials = [];
+	public List<TextureData> Textures = [];
+	public List<ImageData> Images = [];
+	public List<CameraData> Cameras = [];
+	public List<LightData> Lights = [];
+	/// <summary>What the file asks for and is not read.</summary>
+	public List<string> Warnings = [];
+
+	/// <summary>Reads a file, and the buffers and images it names.</summary>
+	/// <exception cref="InvalidDataException">The file is damaged or needs what is not read; the message names file and place.</exception>
+	/// <exception cref="IOException">The file, or one it names, cannot be read.</exception>
+	public static GltfFile Read(string path) => Read(path, GltfResources.ReadFile(path));
+
+	/// <summary>As <see cref="Read(string)"/>, for a file whose bytes are read already.</summary>
+	public static GltfFile Read(string path, byte[] bytes)
+	{
+		var name = Path.GetFileName(path);
+		try
+		{
+			return new GltfReader(new(path)).Read(bytes);
+		}
+		catch (InvalidDataException e)
+		{
+			throw new InvalidDataException($"{name}: {e.Message}", e);
+		}
+		catch (IOException e)
+		{
+			throw new IOException($"{name}: {e.Message}", e);
+		}
+	}
+}
+
+internal sealed class SceneData
+{
+	public string? Name;
+	/// <summary>The roots.</summary>
+	public int[] Nodes = [];
+}
+
+internal sealed class NodeData
+{
+	public string? Name;
+	public Vector3 Translation;
+	public Quaternion Rotation = Quaternion.Identity;
+	public Vector3 Scale = Vector3.One;
+	public int[] Children = [];
+	public int? Mesh, Camera, Light;
+}
+
+internal sealed class MeshData
+{
+	public string? Name;
+	/// <summary>Only those of triangles: empty when the mesh is all lines or points.</summary>
+	public List<PrimitiveData> Primitives = [];
+}
+
+/// <summary>Triangles of one material. Primitives that use the same accessor share its array.</summary>
+internal sealed class PrimitiveData
+{
+	public required Vector3[] Positions;
+	public Vector3[]? Normals;
+	public Vector4[]? Tangents, Colors;
+	public Vector2[]? Uvs;
+	/// <summary>A list of triangles; null when the positions are one already.</summary>
+	public uint[]? Indices;
+	/// <summary>Null for the material that the format calls default: a <see cref="MaterialData"/> as it is made.</summary>
+	public int? Material;
+}
+
+internal enum GltfAlphaMode { Opaque, Mask, Blend }
+
+internal sealed class MaterialData
+{
+	public string? Name;
+	/// <summary>Linear.</summary>
+	public Vector4 BaseColor = Vector4.One;
+	public float Metallic = 1, Roughness = 1;
+	public Vector3 Emissive;
+	/// <summary>Of KHR_materials_emissive_strength.</summary>
+	public float EmissiveStrength = 1;
+	public float NormalScale = 1, OcclusionStrength = 1;
+	public GltfAlphaMode AlphaMode;
+	public float AlphaCutoff = .5f;
+	public bool DoubleSided;
+	/// <summary>Of KHR_materials_unlit.</summary>
+	public bool Unlit;
+	public TextureSlot? BaseColorTexture, MetallicRoughnessTexture, NormalTexture, OcclusionTexture, EmissiveTexture;
+}
+
+/// <summary>A texture where a material uses it, with its KHR_texture_transform: scaled, then rotated, then moved.</summary>
+internal sealed class TextureSlot
+{
+	public int Texture;
+	public Vector2 Offset;
+	/// <summary>Radians, counter-clockwise.</summary>
+	public float Rotation;
+	public Vector2 Scale = Vector2.One;
+}
+
+/// <summary>The values are those of the format.</summary>
+internal enum GltfFilter
+{
+	Nearest = 9728,
+	Linear = 9729,
+	NearestMipmapNearest = 9984,
+	LinearMipmapNearest = 9985,
+	NearestMipmapLinear = 9986,
+	LinearMipmapLinear = 9987,
+}
+
+/// <summary>The values are those of the format.</summary>
+internal enum GltfWrap
+{
+	Repeat = 10497,
+	ClampToEdge = 33071,
+	MirroredRepeat = 33648,
+}
+
+/// <summary>An image with its sampler.</summary>
+internal sealed class TextureData
+{
+	public string? Name;
+	/// <summary>Null when only an extension that is not read has it.</summary>
+	public int? Image;
+	public GltfFilter? MagFilter, MinFilter;
+	public GltfWrap WrapS = GltfWrap.Repeat, WrapT = GltfWrap.Repeat;
+}
+
+/// <summary>A picture as it is in the file: not decoded, not checked.</summary>
+internal sealed class ImageData
+{
+	public string? Name, MimeType;
+	public ReadOnlyMemory<byte> Bytes;
+}
+
+internal sealed class CameraData
+{
+	public string? Name;
+	public bool Orthographic;
+	/// <summary>Radians, of a perspective camera.</summary>
+	public float YFov;
+	/// <summary>Null for that of the viewport.</summary>
+	public float? AspectRatio;
+	/// <summary>Half the width and height that an orthographic camera shows.</summary>
+	public float XMag, YMag;
+	public float ZNear;
+	/// <summary>Null for no end.</summary>
+	public float? ZFar;
+}
+
+internal enum GltfLightType { Directional, Point, Spot }
+
+/// <summary>A light of KHR_lights_punctual, shining along -Z of its node.</summary>
+internal sealed class LightData
+{
+	public string? Name;
+	public GltfLightType Type;
+	/// <summary>Linear.</summary>
+	public Vector3 Color = Vector3.One;
+	/// <summary>Lux for a directional light, candela for the others.</summary>
+	public float Intensity = 1;
+	/// <summary>Null for no end.</summary>
+	public float? Range;
+	/// <summary>Radians from the middle of the cone.</summary>
+	public float InnerConeAngle, OuterConeAngle = MathF.PI / 4;
+}

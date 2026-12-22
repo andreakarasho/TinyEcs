@@ -1,0 +1,439 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace TinyEcs.Bevy.Gltf;
+
+/// <summary>Turns the JSON of one file into a <see cref="GltfFile"/>.</summary>
+internal sealed class GltfReader(GltfResources resources)
+{
+	private const string Lights = "KHR_lights_punctual", Unlit = "KHR_materials_unlit", EmissiveStrength = "KHR_materials_emissive_strength", TextureTransform = "KHR_texture_transform";
+
+	private readonly GltfFile _file = new();
+	private readonly HashSet<string> _warned = [];
+
+	public GltfFile Read(byte[] bytes)
+	{
+		var (json, binary) = Split(bytes);
+		JsonDocument document;
+		try
+		{
+			document = JsonDocument.Parse(json);
+		}
+		catch (JsonException e)
+		{
+			throw new InvalidDataException($"neither GLB nor JSON: {e.Message}", e);
+		}
+		using (document)
+			Read(new GltfJson(document.RootElement, ""), binary, bytes.Length);
+		return _file;
+	}
+
+	/// <summary>The JSON, and the data that comes with it in a GLB.</summary>
+	private static (ReadOnlyMemory<byte> Json, ReadOnlyMemory<byte>? Binary) Split(byte[] bytes)
+	{
+		if (!bytes.AsSpan().StartsWith("glTF"u8))
+			return (bytes.AsSpan().StartsWith("\uFEFF"u8) ? bytes.AsMemory(3) : bytes, null);
+
+		uint At(long at) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan((int)at));
+		if (bytes.Length < 20)
+			throw new InvalidDataException("the GLB ends in its header");
+		if (At(4) != 2)
+			throw new InvalidDataException($"GLB version {At(4)} is not read, only 2");
+		var length = At(8);
+		if (length > bytes.Length)
+			throw new InvalidDataException($"the GLB has {bytes.Length} bytes of its {length}");
+
+		ReadOnlyMemory<byte> json = default;
+		ReadOnlyMemory<byte>? binary = null;
+		var at = 12L;
+		for (var chunk = 0; at + 8 <= length; chunk++)
+		{
+			var size = At(at);
+			var type = At(at + 4);
+			at += 8;
+			if (size > length - at)
+				throw new InvalidDataException($"GLB chunk {chunk} has {size} bytes, and the file {length - at} more");
+			var data = bytes.AsMemory((int)at, (int)size);
+			at += size;
+			if (chunk == 0)
+				json = type == 0x4E4F534A ? data : throw new InvalidDataException("GLB chunk 0 is not the JSON");
+			else if (chunk == 1 && type == 0x004E4942)
+				binary = data;
+		}
+		return (json, binary);
+	}
+
+	private void Read(GltfJson root, ReadOnlyMemory<byte>? binary, int size)
+	{
+		var asset = root.RequiredObject("asset");
+		var (version, minVersion) = (asset.RequiredText("version"), asset.Text("minVersion"));
+		if (!version.StartsWith("2.", StringComparison.Ordinal) || minVersion is not (null or "2.0"))
+			throw asset.Fail($"glTF {minVersion ?? version} is not read, only 2.0");
+
+		foreach (var extension in root.Items("extensionsRequired"))
+			if (!IsRead(extension.Text()))
+				throw extension.Fail($"the extension {extension.Text()} is not read");
+		foreach (var extension in root.Items("extensionsUsed"))
+			if (!IsRead(extension.Text()))
+				Warn($"the extension {extension.Text()} is not read");
+		if (root.Count("animations") > 0)
+			Warn("animations are not read");
+		if (root.Count("skins") > 0)
+			Warn("skins are not read");
+
+		var buffers = ReadBuffers(root, binary);
+		var accessors = new GltfAccessors(root, buffers, size + resources.Size, Warn);
+
+		foreach (var item in root.Items("images"))
+			_file.Images.Add(new()
+			{
+				Name = item.Text("name"),
+				MimeType = item.Text("mimeType"),
+				Bytes = item.Text("uri") is { } uri ? resources.Read(item, uri) : accessors.ViewData(item),
+			});
+		ReadTextures(root);
+		foreach (var item in root.Items("materials"))
+			_file.Materials.Add(ReadMaterial(item));
+		foreach (var item in root.Items("meshes"))
+			_file.Meshes.Add(ReadMesh(item, accessors));
+		foreach (var item in root.Items("cameras"))
+			_file.Cameras.Add(ReadCamera(item));
+		if (root.Extension(Lights) is { } lights)
+			foreach (var item in lights.Items("lights"))
+				_file.Lights.Add(ReadLight(item));
+
+		var nodes = root.Count("nodes");
+		foreach (var item in root.Items("nodes"))
+			_file.Nodes.Add(ReadNode(item, nodes));
+		ReadScenes(root, CheckTree());
+	}
+
+	private static bool IsRead(string extension) => extension is Lights or Unlit or EmissiveStrength or TextureTransform;
+
+	private void Warn(string message)
+	{
+		if (_warned.Add(message))
+			_file.Warnings.Add(message);
+	}
+
+	private List<ReadOnlyMemory<byte>> ReadBuffers(GltfJson root, ReadOnlyMemory<byte>? binary)
+	{
+		List<ReadOnlyMemory<byte>> buffers = [];
+		foreach (var item in root.Items("buffers"))
+		{
+			var length = item.RequiredInt("byteLength");
+			var data = item.Text("uri") is { } uri ? resources.Read(item, uri)
+				: buffers.Count == 0 && binary is { } chunk ? chunk
+				: throw item.Fail("has no data");
+			if (data.Length < length)
+				throw item.Fail($"has {data.Length} bytes of its {length}");
+			buffers.Add(data[..length]);
+		}
+		return buffers;
+	}
+
+	private void ReadTextures(GltfJson root)
+	{
+		List<GltfJson> samplers = [.. root.Items("samplers")];
+		foreach (var item in root.Items("textures"))
+		{
+			var texture = new TextureData { Name = item.Text("name"), Image = item.Index("source", _file.Images.Count) };
+			if (item.Index("sampler", samplers.Count) is { } index)
+			{
+				var sampler = samplers[index];
+				texture.MagFilter = (GltfFilter?)Code(sampler, "magFilter", 9728, 9729);
+				texture.MinFilter = (GltfFilter?)Code(sampler, "minFilter", 9728, 9729, 9984, 9985, 9986, 9987);
+				texture.WrapS = (GltfWrap?)Code(sampler, "wrapS", 10497, 33071, 33648) ?? GltfWrap.Repeat;
+				texture.WrapT = (GltfWrap?)Code(sampler, "wrapT", 10497, 33071, 33648) ?? GltfWrap.Repeat;
+			}
+			_file.Textures.Add(texture);
+		}
+	}
+
+	private static int? Code(GltfJson owner, string name, params ReadOnlySpan<int> allowed)
+	{
+		var code = owner.Int(name);
+		return code is null || allowed.Contains(code.Value) ? code : throw owner.Fail($"has the unknown {name} {code}");
+	}
+
+	private MaterialData ReadMaterial(GltfJson item)
+	{
+		var material = new MaterialData
+		{
+			Name = item.Text("name"),
+			AlphaMode = item.Text("alphaMode") switch
+			{
+				null or "OPAQUE" => GltfAlphaMode.Opaque,
+				"MASK" => GltfAlphaMode.Mask,
+				"BLEND" => GltfAlphaMode.Blend,
+				var other => throw item.Fail($"has the unknown alphaMode '{other}'"),
+			},
+			AlphaCutoff = item.Float("alphaCutoff") ?? .5f,
+			DoubleSided = item.Bool("doubleSided"),
+			Unlit = item.Extension(Unlit) is not null,
+			EmissiveStrength = item.Extension(EmissiveStrength)?.Float("emissiveStrength") ?? 1,
+			NormalTexture = ReadSlot(item, "normalTexture"),
+			NormalScale = item.Object("normalTexture")?.Float("scale") ?? 1,
+			OcclusionTexture = ReadSlot(item, "occlusionTexture"),
+			OcclusionStrength = item.Object("occlusionTexture")?.Float("strength") ?? 1,
+			EmissiveTexture = ReadSlot(item, "emissiveTexture"),
+		};
+		Fill(item, "emissiveFactor", ref material.Emissive);
+		if (item.Object("pbrMetallicRoughness") is { } pbr)
+		{
+			Fill(pbr, "baseColorFactor", ref material.BaseColor);
+			material.Metallic = pbr.Float("metallicFactor") ?? 1;
+			material.Roughness = pbr.Float("roughnessFactor") ?? 1;
+			material.BaseColorTexture = ReadSlot(pbr, "baseColorTexture");
+			material.MetallicRoughnessTexture = ReadSlot(pbr, "metallicRoughnessTexture");
+		}
+		return material;
+	}
+
+	private TextureSlot? ReadSlot(GltfJson owner, string name)
+	{
+		if (owner.Object(name) is not { } item)
+			return null;
+		var slot = new TextureSlot { Texture = item.RequiredIndex("index", _file.Textures.Count) };
+		var uvs = item.Int("texCoord") ?? 0;
+		if (item.Extension(TextureTransform) is { } transform)
+		{
+			uvs = transform.Int("texCoord") ?? uvs;
+			Fill(transform, "offset", ref slot.Offset);
+			slot.Rotation = transform.Float("rotation") ?? 0;
+			Fill(transform, "scale", ref slot.Scale);
+		}
+		if (uvs == 0)
+			return slot;
+		Warn($"{item.Place}: is left out, as it uses TEXCOORD_{uvs} and only TEXCOORD_0 is read");
+		return null;
+	}
+
+	/// <summary>Overwrites a vector or matrix when the file has one.</summary>
+	private static bool Fill<T>(GltfJson owner, string name, ref T value) where T : unmanaged =>
+		owner.Floats(name, MemoryMarshal.Cast<T, float>(new Span<T>(ref value)));
+
+	private MeshData ReadMesh(GltfJson item, GltfAccessors accessors)
+	{
+		var mesh = new MeshData { Name = item.Text("name") };
+		foreach (var primitive in item.Items("primitives"))
+		{
+			var mode = primitive.Int("mode", 0, 6) ?? 4;
+			if (mode < 4)
+			{
+				Warn($"{primitive.Place}: is left out, as lines and points are not read");
+				continue;
+			}
+			if (primitive.Count("targets") > 0)
+				Warn("morph targets are not read");
+
+			var attributes = primitive.RequiredObject("attributes");
+			if (attributes.Has("TEXCOORD_1"))
+				Warn("TEXCOORD_1 and those after it are not read");
+			var positions = accessors.Vectors3(attributes, "POSITION") ?? throw attributes.Fail("has no POSITION");
+			T[]? Checked<T>(T[]? values, string name) => values is null || values.Length == positions.Length ? values
+				: throw attributes.Fail($"has {positions.Length} POSITION and {values.Length} {name}");
+
+			mesh.Primitives.Add(new()
+			{
+				Positions = positions,
+				Normals = Checked(accessors.Vectors3(attributes, "NORMAL"), "NORMAL"),
+				Tangents = Checked(accessors.Vectors4(attributes, "TANGENT"), "TANGENT"),
+				Colors = Checked(accessors.Colors(attributes, "COLOR_0"), "COLOR_0"),
+				Uvs = Checked(accessors.Vectors2(attributes, "TEXCOORD_0"), "TEXCOORD_0"),
+				Indices = ToTriangles(primitive, mode, accessors.Indices(primitive, positions.Length), positions.Length, accessors),
+				Material = primitive.Index("material", _file.Materials.Count),
+			});
+		}
+		return mesh;
+	}
+
+	/// <summary>The indices of a list of triangles, made from those of a list (4), strip (5) or fan (6).</summary>
+	private static uint[]? ToTriangles(GltfJson primitive, int mode, uint[]? indices, int vertices, GltfAccessors accessors)
+	{
+		var count = indices?.Length ?? vertices;
+		if (mode == 4 ? count % 3 != 0 : count < 3)
+			throw primitive.Fail($"has {count} corners, which make no whole triangles");
+		if (mode == 4)
+			return indices;
+
+		uint Corner(int i) => indices is null ? (uint)i : indices[i];
+		accessors.Allow(primitive, (count - 2) * 12L);
+		var triangles = new uint[(count - 2) * 3];
+		for (var i = 0; i < count - 2; i++)
+		{
+			// Every second triangle of a strip runs the other way round.
+			var (a, b, c) = mode == 6 ? (i + 1, i + 2, 0) : i % 2 == 0 ? (i, i + 1, i + 2) : (i, i + 2, i + 1);
+			(triangles[i * 3], triangles[i * 3 + 1], triangles[i * 3 + 2]) = (Corner(a), Corner(b), Corner(c));
+		}
+		return triangles;
+	}
+
+	private static CameraData ReadCamera(GltfJson item)
+	{
+		var type = item.RequiredText("type");
+		if (type is not ("perspective" or "orthographic"))
+			throw item.Fail($"has the unknown type '{type}'");
+		var lens = item.RequiredObject(type);
+		var camera = new CameraData
+		{
+			Name = item.Text("name"),
+			Orthographic = type == "orthographic",
+			ZNear = lens.RequiredFloat("znear"),
+			ZFar = lens.Float("zfar"),
+		};
+		bool good;
+		if (camera.Orthographic)
+		{
+			(camera.XMag, camera.YMag) = (lens.RequiredFloat("xmag"), lens.RequiredFloat("ymag"));
+			good = camera is { XMag: not 0, YMag: not 0, ZNear: >= 0, ZFar: not null };
+		}
+		else
+		{
+			(camera.YFov, camera.AspectRatio) = (lens.RequiredFloat("yfov"), lens.Float("aspectRatio"));
+			good = camera is { YFov: > 0 and < MathF.PI, AspectRatio: null or > 0, ZNear: > 0 };
+		}
+		return good && !(camera.ZFar <= camera.ZNear) ? camera : throw lens.Fail("has numbers that make no picture");
+	}
+
+	private static LightData ReadLight(GltfJson item)
+	{
+		var light = new LightData
+		{
+			Name = item.Text("name"),
+			Type = item.RequiredText("type") switch
+			{
+				"directional" => GltfLightType.Directional,
+				"point" => GltfLightType.Point,
+				"spot" => GltfLightType.Spot,
+				var other => throw item.Fail($"has the unknown type '{other}'"),
+			},
+			Intensity = item.Float("intensity") ?? 1,
+			Range = item.Float("range"),
+		};
+		Fill(item, "color", ref light.Color);
+		if (light.Type == GltfLightType.Spot && item.Object("spot") is { } spot)
+		{
+			light.InnerConeAngle = spot.Float("innerConeAngle") ?? 0;
+			light.OuterConeAngle = spot.Float("outerConeAngle") ?? MathF.PI / 4;
+		}
+		// Tools round a quarter turn up, and give both angles as the same for a hard edge.
+		if (light.InnerConeAngle < 0 || light.InnerConeAngle > light.OuterConeAngle || light.OuterConeAngle > MathF.PI / 2 + 1e-3f)
+			throw item.Fail("has angles that make no cone");
+		if (light.Intensity < 0 || light.Range <= 0)
+			throw item.Fail("has a negative intensity or no range");
+		return light;
+	}
+
+	private NodeData ReadNode(GltfJson item, int nodes)
+	{
+		var node = new NodeData
+		{
+			Name = item.Text("name"),
+			Children = item.Indices("children", nodes),
+			Mesh = item.Index("mesh", _file.Meshes.Count),
+			Camera = item.Index("camera", _file.Cameras.Count),
+			Light = item.Extension(Lights)?.Index("light", _file.Lights.Count),
+		};
+		// By columns for vectors that are columns: the same order as by rows for vectors that are rows.
+		var matrix = Matrix4x4.Identity;
+		if (Fill(item, "matrix", ref matrix))
+			TakeApart(item, matrix, node);
+		else
+		{
+			Fill(item, "translation", ref node.Translation);
+			Fill(item, "scale", ref node.Scale);
+			if (Fill(item, "rotation", ref node.Rotation))
+				node.Rotation = Quaternion.Normalize(node.Rotation);
+		}
+		if (!float.IsFinite(node.Rotation.LengthSquared()) || !float.IsFinite(node.Scale.LengthSquared()))
+			throw item.Fail("has a rotation or scale that is none");
+		return node;
+	}
+
+	/// <summary>
+	/// As Matrix4x4.Decompose, which takes a scale below 0.0001 for none and, in .NET 11, fails when one axis has none.
+	/// A mirrored matrix gets a negative scale along X, as in Bevy.
+	/// </summary>
+	private void TakeApart(GltfJson item, Matrix4x4 matrix, NodeData node)
+	{
+		Span<Vector3> axes = [matrix.X.AsVector3(), matrix.Y.AsVector3(), matrix.Z.AsVector3()];
+		node.Translation = matrix.Translation;
+		node.Scale = new(axes[0].Length(), axes[1].Length(), axes[2].Length());
+		var size = MathF.Max(node.Scale.X, MathF.Max(node.Scale.Y, node.Scale.Z));
+		if (size == 0)
+			return;
+
+		for (var i = 0; i < 3; i++)
+			axes[i] = node.Scale[i] <= size * 1e-6f ? default : axes[i] / node.Scale[i];
+		// An axis without length gets a direction that makes a rotation with the others.
+		for (var i = 0; i < 3; i++)
+		{
+			var (next, last) = (axes[(i + 1) % 3], axes[(i + 2) % 3]);
+			if (axes[i] != default)
+				continue;
+			var other = next == default ? last : last == default ? next : default;
+			axes[i] = Vector3.Normalize(other == default ? Vector3.Cross(next, last) : Vector3.Cross(other, MathF.Abs(other.X) < .9f ? Vector3.UnitX : Vector3.UnitY));
+		}
+		if (Vector3.Dot(Vector3.Cross(axes[0], axes[1]), axes[2]) < 0)
+			(axes[0], node.Scale.X) = (-axes[0], -node.Scale.X);
+		if (MathF.Abs(Vector3.Dot(axes[0], axes[1])) + MathF.Abs(Vector3.Dot(axes[1], axes[2])) + MathF.Abs(Vector3.Dot(axes[2], axes[0])) > 1e-3f)
+			Warn($"{item.Place}: has a slanted matrix, of which only translation, rotation and scale are read");
+
+		node.Rotation = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new(
+			axes[0].X, axes[0].Y, axes[0].Z, 0,
+			axes[1].X, axes[1].Y, axes[1].Z, 0,
+			axes[2].X, axes[2].Y, axes[2].Z, 0,
+			0, 0, 0, 1)));
+	}
+
+	/// <summary>Checks that the nodes form trees; true for each that is a child.</summary>
+	private bool[] CheckTree()
+	{
+		var nodes = _file.Nodes;
+		var isChild = new bool[nodes.Count];
+		foreach (var node in nodes)
+			foreach (var child in node.Children)
+			{
+				if (isChild[child])
+					throw new InvalidDataException($"nodes[{child}]: is a child twice");
+				isChild[child] = true;
+			}
+
+		// With one parent each, only a cycle cannot be reached from a root.
+		var reached = new bool[nodes.Count];
+		var open = new Stack<int>();
+		for (var root = 0; root < nodes.Count; root++)
+		{
+			if (isChild[root])
+				continue;
+			open.Push(root);
+			while (open.TryPop(out var node))
+			{
+				reached[node] = true;
+				foreach (var child in nodes[node].Children)
+					open.Push(child);
+			}
+		}
+		var lost = Array.IndexOf(reached, false);
+		return lost < 0 ? isChild : throw new InvalidDataException($"nodes[{lost}]: is below itself");
+	}
+
+	private void ReadScenes(GltfJson root, bool[] isChild)
+	{
+		foreach (var item in root.Items("scenes"))
+		{
+			var scene = new SceneData { Name = item.Text("name"), Nodes = item.Indices("nodes", isChild.Length) };
+			var seen = new HashSet<int>();
+			foreach (var node in scene.Nodes)
+				if (isChild[node] || !seen.Add(node))
+					throw item.Fail($"nodes[{node}] is a child of another node, or is named twice");
+			_file.Scenes.Add(scene);
+		}
+		if (_file.Scenes.Count == 0)
+			_file.Scenes.Add(new() { Nodes = [.. Enumerable.Range(0, isChild.Length).Where(i => !isChild[i])] });
+		_file.DefaultScene = root.Index("scene", _file.Scenes.Count) ?? 0;
+	}
+}

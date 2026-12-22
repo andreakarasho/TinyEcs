@@ -1,0 +1,284 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace TinyEcs.Bevy.Gltf;
+
+/// <summary>The bytes that a file names: beside it, or as data URIs.</summary>
+internal sealed class GltfResources(string path)
+{
+	private readonly string _folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+	private readonly Dictionary<string, byte[]> _files = [];
+
+	/// <summary>Bytes read so far, a file that is named twice counted once.</summary>
+	public long Size { get; private set; }
+
+	/// <summary>All bytes of a file; what goes wrong is an <see cref="IOException"/>.</summary>
+	public static byte[] ReadFile(string path)
+	{
+		try
+		{
+			return File.ReadAllBytes(path);
+		}
+		catch (UnauthorizedAccessException e)
+		{
+			throw new IOException(e.Message, e);
+		}
+	}
+
+	/// <summary>The bytes of the <paramref name="uri"/> of <paramref name="owner"/>.</summary>
+	public ReadOnlyMemory<byte> Read(GltfJson owner, string uri)
+	{
+		if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+			return Decode(owner, uri);
+
+		var relative = Uri.UnescapeDataString(uri);
+		// A colon starts a URL, a drive or a second stream of a file.
+		if (relative.AsSpan().ContainsAny(':', '\0') || relative.StartsWith('/') || relative.StartsWith('\\'))
+			throw owner.Fail($"'{uri}' is not a relative path");
+		var full = Path.GetFullPath(Path.Combine(_folder, relative));
+		// Older Windows turns names such as CON into devices, and reading one may wait forever.
+		if (full.StartsWith(@"\\.\", StringComparison.Ordinal))
+			throw owner.Fail($"'{uri}' is not a file");
+
+		if (_files.TryGetValue(full, out var bytes))
+			return bytes;
+		try
+		{
+			bytes = _files[full] = ReadFile(full);
+			Size += bytes.Length;
+			return bytes;
+		}
+		catch (IOException e)
+		{
+			throw new IOException($"{owner.Place}: {e.Message}", e);
+		}
+	}
+
+	private static ReadOnlyMemory<byte> Decode(GltfJson owner, string uri)
+	{
+		var comma = uri.IndexOf(',');
+		if (comma < 0 || !uri.AsSpan(0, comma).EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
+			throw owner.Fail("has a data URI that is not base64");
+		var text = uri.AsSpan(comma + 1);
+		var bytes = new byte[text.Length / 4 * 3 + 3];
+		if (!Convert.TryFromBase64Chars(text, bytes, out var length))
+			throw owner.Fail("has a data URI that is damaged");
+		return bytes.AsMemory(0, length);
+	}
+}
+
+/// <summary>Reads the accessors of a file, each once. Nothing is allocated before its size is checked.</summary>
+internal sealed class GltfAccessors
+{
+	private const int MaxZeros = 16_777_216;
+
+	private readonly record struct View(ReadOnlyMemory<byte> Data, int? Stride);
+
+	private readonly List<View> _views = [];
+	private readonly List<GltfJson> _accessors;
+	private readonly Array?[] _read;
+	private readonly uint[] _largest;
+	private readonly Action<string> _warn;
+	private long _allowance;
+
+	/// <param name="root">The root of the JSON.</param>
+	/// <param name="buffers">The buffers of the file.</param>
+	/// <param name="size">The bytes of the file and of the buffers beside it.</param>
+	/// <param name="warn">Takes a warning.</param>
+	public GltfAccessors(GltfJson root, List<ReadOnlyMemory<byte>> buffers, long size, Action<string> warn)
+	{
+		_warn = warn;
+		foreach (var item in root.Items("bufferViews"))
+		{
+			var buffer = buffers[item.RequiredIndex("buffer", buffers.Count)];
+			var (offset, length) = (item.Int("byteOffset") ?? 0, item.RequiredInt("byteLength"));
+			if ((long)offset + length > buffer.Length)
+				throw item.Fail($"ends at {(long)offset + length}, and its buffer at {buffer.Length}");
+			_views.Add(new(buffer.Slice(offset, length), item.Int("byteStride", 4, 252)));
+		}
+		_accessors = [.. root.Items("accessors")];
+		_read = new Array?[_accessors.Count];
+		_largest = new uint[_accessors.Count];
+
+		// Many accessors of the same bytes, or of none, could ask for any amount. The widest that honest data gets is 4
+		// times (a byte to a float or an index); the rest is room for data that is used more than once.
+		_allowance = (MaxZeros + size) * 16;
+	}
+
+	/// <summary>The accessor that <paramref name="attributes"/> has under <paramref name="name"/>; null when it has none.</summary>
+	public Vector2[]? Vectors2(GltfJson attributes, string name) => Vectors<Vector2>(attributes, name, "VEC2");
+
+	/// <inheritdoc cref="Vectors2"/>
+	public Vector3[]? Vectors3(GltfJson attributes, string name) => Vectors<Vector3>(attributes, name, "VEC3");
+
+	/// <inheritdoc cref="Vectors2"/>
+	public Vector4[]? Vectors4(GltfJson attributes, string name) => Vectors<Vector4>(attributes, name, "VEC4");
+
+	/// <summary>As <see cref="Vectors4"/>, with alpha 1 for colours without one.</summary>
+	public Vector4[]? Colors(GltfJson attributes, string name) => Vectors<Vector4>(attributes, name, "VEC4", "VEC3");
+
+	private T[]? Vectors<T>(GltfJson attributes, string name, string type, string? otherType = null) where T : unmanaged =>
+		attributes.Index(name, _accessors.Count) is { } index ? Read<T>(index, type, otherType) : null;
+
+	/// <summary>The indices of a primitive, all below <paramref name="vertices"/>; null when it has none.</summary>
+	public uint[]? Indices(GltfJson primitive, int vertices)
+	{
+		if (primitive.Index("indices", _accessors.Count) is not { } index)
+			return null;
+		var indices = Read<uint>(index, "SCALAR", null);
+		if (_largest[index] >= vertices)
+			throw primitive.Fail($"has the index {_largest[index]}, and {vertices} vertices");
+		return indices;
+	}
+
+	/// <summary>The bytes of a whole view.</summary>
+	public ReadOnlyMemory<byte> ViewData(GltfJson owner) => _views[owner.RequiredIndex("bufferView", _views.Count)].Data;
+
+	/// <summary>To be called before <paramref name="bytes"/> are allocated for <paramref name="owner"/>.</summary>
+	public void Allow(GltfJson owner, long bytes)
+	{
+		_allowance -= bytes;
+		if (_allowance < 0 || bytes > int.MaxValue)
+			throw owner.Fail("asks for more memory than the data of the file explains");
+	}
+
+	private T[] Read<T>(int index, string type, string? otherType) where T : unmanaged
+	{
+		var accessor = _accessors[index];
+		var stated = accessor.RequiredText("type");
+		if (stated != type && stated != otherType)
+			throw accessor.Fail($"has the type '{stated}' instead of {type}");
+		if (_read[index] is T[] done)
+			return done;
+
+		var whole = typeof(T) == typeof(uint);
+		var format = new Format(ComponentType(accessor, whole), accessor.Bool("normalized"), whole, stated == "SCALAR" ? 1 : stated[3] - '0');
+		var count = accessor.RequiredInt("count", 1);
+		var hasView = accessor.Has("bufferView");
+		var stride = 0;
+		var data = hasView ? Elements(accessor, format.Size, count, out stride) : default;
+		if (!hasView && count > MaxZeros)
+			throw accessor.Fail($"has {count} elements without data, and {MaxZeros} are the most");
+
+		var width = Unsafe.SizeOf<T>() / 4;
+		Allow(accessor, (long)count * width * 4);
+		var result = new T[count];
+		// Floats and indices both have four bytes.
+		var parts = MemoryMarshal.Cast<T, uint>(result.AsSpan());
+		for (var i = 0; hasView && i < count; i++)
+			format.Convert(data[(i * stride)..], parts[(i * width)..]);
+		if (accessor.Object("sparse") is { } sparse)
+			Replace(sparse, format, count, parts, width);
+		if (width > format.Components)
+			for (var i = 0; i < count; i++)
+				parts[i * width + 3] = BitConverter.SingleToUInt32Bits(1);
+
+		if (whole)
+		{
+			var largest = 0u;
+			foreach (var part in parts)
+				largest = Math.Max(largest, part);
+			_largest[index] = largest;
+		}
+		else if (ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts)))
+			_warn($"{accessor.Place}: what is not a number is read as 0");
+
+		_read[index] = result;
+		return result;
+	}
+
+	/// <summary>Puts the elements of a sparse accessor in their places.</summary>
+	private void Replace(GltfJson sparse, Format format, int count, Span<uint> parts, int width)
+	{
+		var changed = sparse.RequiredInt("count", 1, count);
+		var (indices, values) = (sparse.RequiredObject("indices"), sparse.RequiredObject("values"));
+		var indexFormat = new Format(ComponentType(indices, true), false, true, 1);
+		var places = Elements(indices, indexFormat.Size, changed, out var placeStride);
+		var data = Elements(values, format.Size, changed, out var stride);
+		Span<uint> place = stackalloc uint[1];
+		for (var i = 0; i < changed; i++)
+		{
+			indexFormat.Convert(places[(i * placeStride)..], place);
+			if (place[0] >= count)
+				throw sparse.Fail($"replaces element {place[0]} of {count}");
+			format.Convert(data[(i * stride)..], parts[((int)place[0] * width)..]);
+		}
+	}
+
+	/// <summary>The data from the first element on; there is enough of it for <paramref name="count"/>.</summary>
+	private ReadOnlySpan<byte> Elements(GltfJson owner, int size, int count, out int stride)
+	{
+		var view = _views[owner.RequiredIndex("bufferView", _views.Count)];
+		var offset = owner.Int("byteOffset") ?? 0;
+		stride = view.Stride ?? size;
+		var end = offset + (long)stride * (count - 1) + size;
+		if (end > view.Data.Length)
+			throw owner.Fail($"ends at {end}, and its buffer view at {view.Data.Length}");
+		return view.Data.Span[offset..];
+	}
+
+	private static int ComponentType(GltfJson owner, bool index)
+	{
+		var type = owner.RequiredInt("componentType");
+		if (type is 5121 or 5123 or 5125 || !index && type is 5120 or 5122 or 5126)
+			return type;
+		throw new InvalidDataException($"{owner.Place}.componentType: {type} is not one that is allowed here");
+	}
+
+	private static bool ClearWhatIsNoNumber(Span<float> values)
+	{
+		var found = false;
+		foreach (ref var value in values)
+		{
+			if (float.IsFinite(value))
+				continue;
+			value = 0;
+			found = true;
+		}
+		return found;
+	}
+
+	/// <summary>How an element lies in the data.</summary>
+	/// <param name="Type">The component type, by the number of the format.</param>
+	/// <param name="Normalized">Whether whole numbers stand for 0 to 1, or -1 to 1.</param>
+	/// <param name="Whole">Whether to read indices; floats otherwise.</param>
+	/// <param name="Components">Numbers per element.</param>
+	private readonly record struct Format(int Type, bool Normalized, bool Whole, int Components)
+	{
+		private int ComponentSize => Type switch { 5120 or 5121 => 1, 5122 or 5123 => 2, _ => 4 };
+
+		public int Size => ComponentSize * Components;
+
+		public void Convert(ReadOnlySpan<byte> from, Span<uint> to)
+		{
+			for (var i = 0; i < Components; i++)
+			{
+				var at = from[(i * ComponentSize)..];
+				to[i] = Whole ? Index(at) : BitConverter.SingleToUInt32Bits(Number(at));
+			}
+		}
+
+		private uint Index(ReadOnlySpan<byte> at) => Type switch
+		{
+			5121 => at[0],
+			5123 => BinaryPrimitives.ReadUInt16LittleEndian(at),
+			_ => BinaryPrimitives.ReadUInt32LittleEndian(at),
+		};
+
+		private float Number(ReadOnlySpan<byte> at)
+		{
+			var (value, most) = Type switch
+			{
+				5120 => ((sbyte)at[0], 127f),
+				5121 => (at[0], 255f),
+				5122 => (BinaryPrimitives.ReadInt16LittleEndian(at), 32767f),
+				5123 => (BinaryPrimitives.ReadUInt16LittleEndian(at), 65535f),
+				5125 => (BinaryPrimitives.ReadUInt32LittleEndian(at), 4294967295f),
+				_ => (BinaryPrimitives.ReadSingleLittleEndian(at), 0f),
+			};
+			return Normalized && most > 0 ? Math.Max(value / most, -1) : value;
+		}
+	}
+}

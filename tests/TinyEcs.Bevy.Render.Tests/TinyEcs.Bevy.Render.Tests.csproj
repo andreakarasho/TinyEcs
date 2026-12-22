@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Render\TinyEcs.Bevy.Render.csproj" />
+    <ProjectReference Include="..\..\src\TinyEcs.Bevy.Gltf\TinyEcs.Bevy.Gltf.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.UI.Render\TinyEcs.Bevy.UI.Render.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Sdl\TinyEcs.Bevy.Sdl.csproj" />
   </ItemGroup>
