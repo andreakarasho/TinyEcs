@@ -44,17 +44,6 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 		return _good;
 	}
 
-	/// <summary>
-	/// Whether the device is lost, also when it has not said so yet. Outside of a frame. An encoder makes it say so, which is ended
-	/// as well: else Vulkan ends the process when the device goes. The next frame sends it: wgpu-native never frees commands that were not sent.
-	/// </summary>
-	public bool IsLost()
-	{
-		Next("window");
-		End();
-		return device.Errors.Lost is not null;
-	}
-
 	/// <summary>Drops the commands, when they were not submitted.</summary>
 	public void Release()
 	{

@@ -448,7 +448,7 @@ public abstract class RenderDevice : IDisposable
 	protected abstract bool Acquire(out TextureViewId view);
 
 	/// <summary>Does what <see cref="PresentWindow"/> says, once after each <see cref="Acquire"/> that was true, and releases its view. Always outside of a frame, after a
-	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so.</summary>
+	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so: when that is why nothing was shown, it has said so afterwards.</summary>
 	protected abstract void Present();
 
 	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>

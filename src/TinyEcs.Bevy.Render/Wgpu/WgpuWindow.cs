@@ -5,7 +5,7 @@ using static WebGPU.WebGPU;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>The window that a <see cref="WgpuDevice"/> draws to.</summary>
-internal sealed unsafe class WgpuWindow(WgpuDevice device, WgpuFrame frame)
+internal sealed unsafe class WgpuWindow(WgpuDevice device)
 {
 	private WGPUSurface _surface;
 	private WindowHandle _handle;
@@ -78,15 +78,34 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device, WgpuFrame frame)
 	{
 		wgpuTextureViewRelease(_view);
 		_view = default;
-		if (!frame.IsLost())
-		{
-			// Also when the copy was wrong: Vulkan misses a texture that is only released, and DirectX 12 then ends the process.
-			wgpuSurfacePresent(_surface);
+		// Also when the copy was wrong: Vulkan misses a texture that is only released, and DirectX 12 then ends the process.
+		if (wgpuSurfacePresent(_surface) == WGPUStatus.Success)
 			wgpuTextureRelease(_texture);
-		}
-		// Else the device was lost since Acquire, and the texture is let go: to release it then ends the process.
-		// shortcut: that keeps the device open, next to which another one can crash an NVIDIA driver on Vulkan, until wgpu-native can drop such a texture.
+		else
+			LetGo();
 		_texture = default;
+	}
+
+	// The texture was not shown, and is not released: that ends the process then, whether the device is lost or not.
+	// shortcut: that keeps the device open, next to which another one can crash an NVIDIA driver on Vulkan, until wgpu-native can drop such a texture.
+	private void LetGo()
+	{
+		// Makes a lost device say so.
+		var commands = WgpuFrame.Finish(device, wgpuDeviceCreateCommandEncoder(device.Device, (WGPUCommandEncoderDescriptor*)null), "window");
+		if (commands.IsNotNull)
+		{
+			wgpuCommandBufferRelease(commands);
+			device.Errors.Add("window", "the GPU did not show the frame");
+		}
+		// Vulkan ends the process when the surface goes while the GPU still works for its texture. Not with the poll that waits: that one ends it
+		// when the driver lost the device. A driver ends work that takes longer than 2 seconds.
+		SpinWait.SpinUntil(IsIdle, 3000);
+	}
+
+	private bool IsIdle()
+	{
+		var isIdle = wgpuDevicePoll(device.Device, false, null);
+		return *(byte*)&isIdle != 0; // wgpu-native gives one byte of the four, and leaves the others as they were
 	}
 
 	public void Release()

@@ -67,7 +67,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	{
 		Calls = new(Errors);
 		_frame = new(this);
-		Window = new(this, _frame);
+		Window = new(this);
 		Instance = CreateInstance(out var unknown);
 		if (unknown is not null)
 			Errors.Add(BackendVariable, $"ignored: '{unknown}' is not vulkan, dx12, metal or gl");
@@ -117,9 +117,6 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		_disposed = true;
 		DropFrame();
 		ReleaseWindow();
-		// Sends what the last Present left for a next frame.
-		_frame.Begin();
-		_frame.Submit();
 		Calls.Detach();
 		wgpuQueueRelease(Queue);
 		wgpuDeviceRelease(Device);

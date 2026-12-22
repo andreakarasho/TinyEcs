@@ -300,6 +300,13 @@ public sealed unsafe class WindowSurfaceTests
 		var p = new Presenter();
 		p.Frames();
 		var (surface, before) = (p.Resource<WindowSurface>(), p.Resource<WindowSurface>().Presented);
+		// The loss finds the GPU at work, for a tenth of a second: Vulkan ends the process for what it has not finished.
+		TextureDescriptor large = new(4096, 4096, TextureFormat.Rgba8Unorm, TextureUsage.CopySource | TextureUsage.CopyTarget);
+		var (from, to) = (p.Device.CreateTexture("from", large), p.Device.CreateTexture("to", large));
+		p.Device.BeginFrame();
+		for (var i = 0; i < 40; i++)
+			p.Device.CopyTexture(from, 0, 0, to, 4096, 4096);
+		Assert.True(p.Device.SubmitFrame());
 		DrawToTheWindow(p);
 		if (ChildProcess.Case == "submitted after a mistake")
 			p.Device.BeginPass("test", default).End();
@@ -397,7 +404,7 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Empty(p.Errors);
 	}
 
-	// Each frame leaves commands for the next one, and wgpu-native never frees any that are not sent.
+	// wgpu-native never frees commands that were not sent, so this counts those of the frames as well.
 	[WindowsGpuFact]
 	public void NothingIsLeftOfADisposedDevice()
 	{
