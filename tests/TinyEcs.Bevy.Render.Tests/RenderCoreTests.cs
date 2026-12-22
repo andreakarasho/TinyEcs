@@ -352,6 +352,30 @@ public class RenderCoreTests
 	}
 
 	[GpuFact]
+	public void BufferIsAsLargeAsWantedOrAsNeeded()
+	{
+		var errors = new List<(string Source, Exception Error)>();
+		var device = RenderHarness.Device;
+		device.Errors.Drain(errors);
+		errors.Clear();
+		foreach (var (wanted, made) in new[] { (100, 100), (int.MaxValue, 10) })
+		{
+			var count = wanted;
+			var buffer = device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, 10, ref count);
+			Assert.Equal((made, (ulong)made * 1024), (count, wgpuBufferGetSize(buffer)));
+			wgpuBufferRelease(buffer);
+		}
+		device.Errors.Drain(errors);
+		Assert.Empty(errors);
+
+		var none = int.MaxValue;
+		Assert.True(device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, int.MaxValue, ref none).IsNull);
+		Assert.True(device.CreateBuffer("room", WGPUBufferUsage.Vertex, 1024, int.MaxValue - 1, ref none).IsNull);
+		device.Errors.Drain(errors);
+		Assert.Equal(["room", "room"], errors.Select(e => e.Source));
+	}
+
+	[GpuFact]
 	public void ChangedImportRebuildsThePipeline()
 	{
 		using var h = new RenderHarness();

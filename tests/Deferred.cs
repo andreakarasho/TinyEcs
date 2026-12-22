@@ -248,6 +248,139 @@ namespace TinyEcs.Tests
 			app.Update();
 			Assert.Equal(count + 1, world.EntityCount);
 		}
+
+		private struct Number { public int Value; }
+
+		// The tables a large flush grew are emptied in another way by the small ones after it.
+		[Fact]
+		public void Deferred_SmallFlushAfterALargeOneLeavesNothing()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var entities = new EntityView[1000];
+			for (var i = 0; i < entities.Length; i++)
+				entities[i] = world.Entity();
+			Set(entities, 1);
+			world.BeginDeferred();
+			foreach (var entity in entities)
+				entity.Unset<Number>();
+			world.EndDeferred();
+			Set(entities, 2);
+
+			for (var round = 0; round < 3; round++)
+			{
+				var few = entities.AsSpan(round, 3).ToArray();
+				world.BeginDeferred();
+				foreach (var entity in few)
+					entity.Unset<Number>();
+				world.EndDeferred();
+				Assert.All(few, entity => Assert.False(entity.Has<Number>()));
+				Set(few, 3);
+				foreach (var entity in few)
+					entity.Set(new Number { Value = 4 });
+
+				world.BeginDeferred();
+				foreach (var entity in few)
+				{
+					// Not what was queued before.
+					Assert.Equal(4, entity.Get<Number>().Value);
+					entity.Set(new Number { Value = 5 });
+					Assert.Equal(5, entity.Get<Number>().Value);
+				}
+				Assert.Equal(2, entities[^1].Get<Number>().Value);
+				// Set in place, as no unset is queued any more.
+				var inPlace = 0;
+				foreach (var (_, number) in world.Query<Data<Number>>())
+					inPlace += number.Ref.Value == 5 ? 1 : 0;
+				Assert.Equal(few.Length, inPlace);
+				world.EndDeferred();
+				Assert.All(few, entity => Assert.Equal(5, entity.Get<Number>().Value));
+				Set(few, 2);
+			}
+
+			void Set(EntityView[] all, int value)
+			{
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Set(new Number { Value = value });
+				world.EndDeferred();
+			}
+		}
+
+		[Fact]
+		public void Deferred_LargeAndSmallFlushesByTurnsAllocateOnlyTheValues()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var entities = new EntityView[10_000];
+			for (var i = 0; i < entities.Length; i++)
+				entities[i] = world.Entity();
+			for (var i = 0; i < 5; i++)
+				Round();
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			Round();
+			// A boxed value for each set; the tables for them would take three times as much.
+			Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 10_001 * 24 + 1000);
+
+			void Round()
+			{
+				Flush(entities);
+				Flush(entities.AsSpan(0, 1));
+			}
+
+			void Flush(ReadOnlySpan<EntityView> all)
+			{
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Set(new Number { Value = 1 });
+				world.EndDeferred();
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Unset<Number>();
+				world.EndDeferred();
+			}
+		}
+
+		// By time, as nothing else shows it: 1.0 to 1.3 times as long, over 200 times when what is left of the large one counts.
+		[Fact]
+		public void Deferred_SmallFlushesTakeNoLongerAfterALargeOne()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var entities = new EntityView[400_000];
+			for (var i = 0; i < entities.Length; i++)
+				entities[i] = world.Entity();
+
+			var before = Small();
+			Flush(entities);
+			Assert.InRange(Small() / before, 0, 10);
+
+			// The best of 10 times 1,000 flushes.
+			double Small()
+			{
+				var best = double.MaxValue;
+				for (var i = 0; i < 10; i++)
+				{
+					var start = System.Diagnostics.Stopwatch.GetTimestamp();
+					for (var j = 0; j < 500; j++)
+						Flush(entities.AsSpan(0, 1));
+					best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+				}
+				return best;
+			}
+
+			void Flush(ReadOnlySpan<EntityView> all)
+			{
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Set(new Number { Value = 1 });
+				world.EndDeferred();
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Unset<Number>();
+				world.EndDeferred();
+			}
+		}
     }
 }
 

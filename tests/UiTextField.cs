@@ -473,6 +473,48 @@ public class UiTextFieldTests
 		Assert.True(app.GetWorld().Get<ScrollPosition>(view).OffsetX < 20);
 	}
 
+	[Theory]
+	[InlineData("node")]
+	[InlineData("masked")]
+	[InlineData("lines")]
+	[InlineData("spawned")]
+	[InlineData("spawned masked")]
+	[InlineData("spawned lines")]
+	public void A_focused_field_allocates_nothing_once_warm(string kind)
+	{
+		var app = MakeApp();
+		var (masked, lines) = (kind.Contains("masked"), kind.Contains("lines"));
+		var text = lines ? "some words\nand a second line of them" : "some words";
+		ulong field = 0;
+		if (!kind.StartsWith("spawned"))
+			field = SpawnField(app, text, masked: masked, code: lines);
+		else
+		{
+			app.AddSystem((Commands c, Res<ActiveTextEdit> edit) =>
+			{
+				var frame = c.Spawn().Insert(new UiNode { PositionType = PositionType.Absolute, Width = Val.Px(200), Height = Val.Px(100) })
+					.Insert(new BackgroundColor(UiColor.White));
+				field = UiTextField.Spawn(c, edit.Value.Measurer, frame, new UiTextFieldOptions
+				{
+					Font = new TextFont { Size = 16 }, Color = UiColor.Black, Initial = text, Masked = masked, Multiline = lines, WrapWidth = 100,
+				});
+			}).InStage(BevyStage.Startup).SingleThreaded().Build();
+			app.RunStartup();
+		}
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+		var editor = app.GetResource<ActiveTextEdit>();
+		Assert.Equal(field, editor.Entity);
+		// The caret and both ends of the selection inside the text.
+		(editor.State.SelectStart, editor.State.SelectEnd, editor.State.Cursor) = (2, text.Length - 3, text.Length - 3);
+		for (var i = 0; i < 60; i++) app.Update();
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++) app.Update();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+	}
+
 	private sealed class FakeClipboard : IClipboardBackend
 	{
 		public string Text = string.Empty;

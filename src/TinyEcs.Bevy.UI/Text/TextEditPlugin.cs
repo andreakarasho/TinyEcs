@@ -510,7 +510,7 @@ public sealed class UiTextEditPlugin : IPlugin
         // `current` is already the real value for every path (masked reads
         // MaskedText.Value, not the rendered mask), so a plain buffer compare
         // detects external writes (a chat line cleared on submit).
-        bool externallyChanged = !newField && !string.Equals(current, a.Buffer.ToString(), StringComparison.Ordinal);
+        bool externallyChanged = !newField && !string.Equals(current, a.Value, StringComparison.Ordinal);
         // The owner can flip EditableText.Multiline on a field it already has; stb's
         // single-line mode is baked at Initialize, so treat it as a rebind.
         bool modeChanged = !newField && a.Multiline != wantMulti;
@@ -1338,7 +1338,7 @@ public sealed class UiTextEditPlugin : IPlugin
         var a = edit.Value;
         if (a.Entity == 0) return;
 
-        var value = a.Buffer.ToString();
+        var value = a.Value;
         if (limitQ.TryGet(a.Entity, out var limitRow))
         {
             var (_, limit) = limitRow;

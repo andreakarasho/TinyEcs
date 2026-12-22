@@ -44,9 +44,13 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 {
 	// Vertices of a mesh that is no longer usual: half a megabyte.
 	private const int Large = 1 << 14;
+	// Frames that the room for such a mesh is kept without need.
+	private const int KeptFrames = 60;
 
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
 	private List<MeshVertex> _vertices = [];
+	// Vertices of the largest mesh of the frame, and frames in a row that needed less than half the room.
+	private int _largest, _unneeded;
 
 	public Handle<Shader> VertexShader => vertexShader;
 
@@ -57,13 +61,15 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	public void Prepare(ExtractedAssets<Mesh> extracted)
 	{
+		_largest = 0;
 		foreach (var handle in extracted.Removed)
 			Remove(handle.Index);
 		for (var i = 0; i < extracted.Changed.Count; i++)
 			Upload(extracted.Changed[i], extracted.Values[i]);
 
-		// Kept while meshes change each frame.
-		if (extracted.Changed.Count == 0 && _vertices.Capacity > Large)
+		// A list has room for less than twice what it grew for.
+		_unneeded = _vertices.Capacity > Large && _vertices.Capacity / 2 > _largest ? _unneeded + 1 : 0;
+		if (_unneeded > KeptFrames)
 			_vertices = [];
 	}
 
@@ -80,6 +86,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		if (error is not null)
 			device.Errors.Add(NameOf(handle), error);
 		var (vertexCount, indexCount) = (_vertices.Count, source.Indices?.Length ?? 0);
+		_largest = Math.Max(_largest, vertexCount);
 		if (error is not null || vertexCount == 0 || source.Indices is { Length: 0 })
 		{
 			Remove(handle.Index);
@@ -104,7 +111,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		}
 	}
 
-	// Makes a buffer large enough, twice as large as before if it was not; false when the GPU refused it, which was reported.
+	// Makes a buffer large enough, twice as large as before if there is room; false when the GPU refused it, which was reported.
 	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle)
 	{
 		if (count <= capacity)
@@ -112,7 +119,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		if (buffer.IsNotNull)
 			wgpuBufferRelease(buffer);
 		capacity = Math.Max(count, capacity * 2);
-		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, (ulong)capacity * (ulong)stride);
+		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, stride, count, ref capacity);
 		return buffer.IsNotNull;
 	}
 
@@ -197,9 +204,9 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		public T Value;
 		public bool Changed;
 		public AlphaMode2d Alpha;
-		public BoundGroup Threshold = new(), Bindings = new();
-
-		public bool IsReady => Threshold.Group.IsNotNull && Bindings.Group.IsNotNull;
+		/// <summary>Only for a mask.</summary>
+		public BoundGroup Threshold = new();
+		public BoundGroup Bindings = new();
 
 		public void Dispose()
 		{
@@ -218,6 +225,8 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 	private readonly int _drawer, _opaque, _mask;
 	private readonly GpuBuffer<MeshInstance> _instances = new("meshes", WGPUBufferUsage.Vertex);
 	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
+	// Of all that is no mask, so that a pass sets it once.
+	private readonly BoundGroup _noThreshold = new();
 	private readonly Dictionary<uint, Material> _materials = [];
 	private List<ExtractedMesh<T>> _extracted = [];
 	private int _layout = -1;
@@ -248,7 +257,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		{
 			ref readonly var mesh = ref all[i];
 			if (!_materials.TryGetValue(mesh.Material.Index, out var material) || material.Generation != mesh.Material.Generation
-				|| !material.IsReady || !_meshes.Contains(mesh.Mesh))
+				|| !IsReady(material) || !_meshes.Contains(mesh.Mesh))
 				continue;
 
 			PhaseItem item = new() { Z = mesh.World.M43, Group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index, Drawer = _drawer, Instance = i };
@@ -294,18 +303,18 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 			return;
 		}
 
-		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, material.Threshold.Group, 0, null);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 2, material.Bindings.Group, 0, null);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, mesh.Vertices, 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 1, _instances.Buffer, 0, WGPU_WHOLE_SIZE);
+		pass.State.SetPipeline(pipeline);
+		pass.State.SetBindGroup(1, ThresholdOf(material).Group);
+		pass.State.SetBindGroup(2, material.Bindings.Group);
+		pass.State.SetVertexBuffer(0, mesh.Vertices);
+		pass.State.SetVertexBuffer(1, _instances.Buffer);
 		if (mesh.IndexCount == 0)
 		{
-			wgpuRenderPassEncoderDraw(pass.Encoder, (uint)mesh.VertexCount, (uint)batch.Length, 0, (uint)batch[0].Instance);
+			pass.State.Draw(mesh.VertexCount, batch.Length, batch[0].Instance);
 			return;
 		}
-		wgpuRenderPassEncoderSetIndexBuffer(pass.Encoder, mesh.Indices, WGPUIndexFormat.Uint32, 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderDrawIndexed(pass.Encoder, (uint)mesh.IndexCount, (uint)batch.Length, 0, 0, (uint)batch[0].Instance);
+		pass.State.SetIndexBuffer(mesh.Indices);
+		pass.State.DrawIndexed(mesh.IndexCount, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()
@@ -314,9 +323,14 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		foreach (var material in _materials.Values)
 			material.Dispose();
 		_materials.Clear();
+		_noThreshold.Dispose();
 		_thresholdShape.Dispose();
 		_shape.Dispose();
 	}
+
+	private BoundGroup ThresholdOf(Material material) => material.Alpha.Kind == AlphaMode2d.Mode.Mask ? material.Threshold : _noThreshold;
+
+	private bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
 
 	private void PrepareMaterials(ExtractedAssets<T> extracted)
 	{
@@ -348,14 +362,14 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		var errors = _device.Errors.Count;
 		try
 		{
-			var alpha = material.Value.AlphaMode;
-			if (material.Threshold.Group.IsNull || !alpha.Threshold.Equals(material.Alpha.Threshold))
+			material.Alpha = material.Value.AlphaMode;
+			var threshold = ThresholdOf(material);
+			if (threshold != _noThreshold || threshold.Group.IsNull)
 			{
-				var threshold = _bindGroups.Begin();
-				threshold.Uniform(0, alpha.Threshold);
-				_bindGroups.End(_thresholdShape, material.Threshold);
+				var builder = _bindGroups.Begin();
+				builder.Uniform(0, material.Alpha.Threshold);
+				_bindGroups.End(_thresholdShape, threshold);
 			}
-			material.Alpha = alpha;
 
 			var bindings = _bindGroups.Begin();
 			material.Value.Bind(ref bindings);
@@ -371,7 +385,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		}
 		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
 
-		if (_layout < 0 && material.IsReady)
+		if (_layout < 0 && IsReady(material))
 			_layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout],
 				new VertexBuffer(sizeof(MeshVertex), WGPUVertexStepMode.Vertex,
 					[new(WGPUVertexFormat.Float32x3, 0, 0), new(WGPUVertexFormat.Float32x2, 12, 1), new(WGPUVertexFormat.Float32x4, 20, 2)]),

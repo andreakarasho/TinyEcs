@@ -314,8 +314,8 @@ public static class SelfEditOverlaySystem
             if (rowEnd > rowStart && display[rowEnd - 1] == '\n') rowEnd--;
             var from = Math.Clamp(s0, rowStart, rowEnd);
             var to = Math.Clamp(s1, rowStart, rowEnd);
-            var x0 = from > rowStart ? a.MeasureWidth(display.Substring(rowStart, from - rowStart), a.FontId) : 0f;
-            var x1 = to > rowStart ? a.MeasureWidth(display.Substring(rowStart, to - rowStart), a.FontId) : 0f;
+            var x0 = from > rowStart ? a.MeasureWidth(a.Slice(display, rowStart, from - rowStart), a.FontId) : 0f;
+            var x1 = to > rowStart ? a.MeasureWidth(a.Slice(display, rowStart, to - rowStart), a.FontId) : 0f;
             // The row's own break is inside the selection: show it as a stub past
             // the last glyph, so a fully-selected (or empty) row still reads as
             // selected rather than as a gap.

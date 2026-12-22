@@ -246,11 +246,33 @@ public sealed partial class World
 	}
 
 
+	// Clear costs the capacity, and one large flush leaves that behind for every small one after it: a few entries
+	// are removed one by one instead. The capacity stays, so large and small ones by turns allocate nothing.
+	private void ForgetDeferred()
+	{
+		const int Sparse = 64;
+
+		// Without entries there may still be places to walk.
+		if (_deferredComponentCache.Count >= _deferredComponentCache.EnsureCapacity(0) / Sparse)
+			_deferredComponentCache.Clear();
+		else if (_deferredComponentCache.Count > 0)
+		{
+			foreach (var (key, _) in _deferredComponentCache)
+				_deferredComponentCache.Remove(key);
+		}
+
+		if (_deferredUnsets.Count >= _deferredUnsets.EnsureCapacity(0) / Sparse)
+			_deferredUnsets.Clear();
+		else if (_deferredUnsets.Count > 0)
+		{
+			foreach (var key in _deferredUnsets)
+				_deferredUnsets.Remove(key);
+		}
+	}
+
 	private void Merge()
 	{
-		// Clear deferred component cache
-		_deferredComponentCache.Clear();
-		_deferredUnsets.Clear();
+		ForgetDeferred();
 
 		while (_operations.TryDequeue(out var op))
 		{

@@ -509,6 +509,89 @@ public class MaterialTests : IDisposable
 		IsFilled(28, 28, 36, 36, Red);
 	}
 
+	// More than have room in one buffer: 256.
+	[GpuFact]
+	public void EachOfManyMaterialsKeepsItsOwnColor()
+	{
+		var materials = Materials<ColorMaterial>();
+		var square = Square(2);
+		var spawned = new ulong[600];
+		var colors = new Color[600];
+		var handles = new Handle<ColorMaterial>[600];
+		for (var i = 0; i < 600; i++)
+		{
+			colors[i] = Color.Srgb(i % 7 / 6f, i % 11 / 10f, i % 13 / 12f);
+			// A mask has a threshold of its own among them.
+			handles[i] = materials.Add(new() { Color = colors[i], AlphaMode = i % 5 == 0 ? AlphaMode2d.Mask(0.5f) : default });
+			spawned[i] = Spawn(square, handles[i], At(i));
+		}
+		Check();
+
+		foreach (var i in new[] { 0, 1, 255, 256, 599 })
+			materials.GetMut(handles[i]).Color = colors[i] = Color.Srgb(1, i / 599f, 0);
+		Check();
+
+		// The room of the removed ones goes to new ones.
+		for (var i = 100; i < 400; i++)
+		{
+			materials.Remove(handles[i]);
+			_h.App.GetWorld().Delete(spawned[i]);
+		}
+		for (var i = 399; i >= 100; i--)
+			Spawn(square, materials.Add(new() { Color = colors[i] = Color.Srgb(0, i % 3 / 2f, 1) }), At(i));
+		Check();
+
+		static Transform At(int i) => Transform.FromXY(i % 30 * 2 - 31, 31 - i / 30 * 2);
+
+		void Check()
+		{
+			Frame();
+			for (var i = 0; i < 600; i++)
+			{
+				var (r, g, b, _) = _h.Pixel(i % 30 * 2, i / 30 * 2);
+				Assert.True(MathF.Abs(r / 255f - colors[i].R) + MathF.Abs(g / 255f - colors[i].G) + MathF.Abs(b / 255f - colors[i].B) < 0.02f, $"material {i} is {(r, g, b)}, not {colors[i]}");
+			}
+		}
+	}
+
+	[GpuFact]
+	public void UniformsOfManyRemovedMaterialsAreGivenBack()
+	{
+		var materials = Materials<ColorMaterial>();
+		var square = Square();
+		Spawn(square, materials.Add(new() { Color = Color.Red }), new Transform());
+		Frame();
+		var before = OnTheGpu().Buffers;
+		for (var round = 0; round < 2; round++)
+		{
+			var many = Enumerable.Range(0, 2000).Select(_ => materials.Add(new() { Color = Color.Green })).ToArray();
+			Frame();
+			Assert.InRange(OnTheGpu().Buffers, before + 7, before + 8);
+			foreach (var material in many)
+				materials.Remove(material);
+			Frame();
+			Frame();
+			// One is kept for the next ones.
+			Assert.Equal(before + 1, OnTheGpu().Buffers);
+			Assert.Equal(Red, _h.Pixel(32, 32));
+		}
+	}
+
+	// The one it had as a mask is not what it has as the next one.
+	[GpuFact]
+	public void MaskThatWasSomethingElseBetweenHasItsNewThreshold()
+	{
+		var materials = Materials<ColorMaterial>();
+		var material = materials.Add(new() { Color = Color.Srgb(1, 0, 0, 0.5f), AlphaMode = AlphaMode2d.Mask(0.8f) });
+		Spawn(Square(), material, new Transform());
+		foreach (var (alpha, expected) in new[] { (AlphaMode2d.Mask(0.8f), Black), (AlphaMode2d.Opaque, Red), (AlphaMode2d.Mask(0), Red), (AlphaMode2d.Opaque, Red), (AlphaMode2d.Mask(0.8f), Black) })
+		{
+			materials.GetMut(material).AlphaMode = alpha;
+			Frame();
+			Assert.Equal(expected, _h.Pixel(32, 32));
+		}
+	}
+
 	[GpuFact]
 	public void ChangedMeshShows()
 	{
@@ -546,13 +629,20 @@ public class MaterialTests : IDisposable
 		Assert.Equal(Red, _h.Pixel(32, 32));
 	}
 
-	[GpuFact]
-	public void RoomOfALargeMeshIsGivenBack()
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void RoomOfALargeMeshIsGivenBack(bool anotherChanges)
 	{
+		var small = Square();
+		if (anotherChanges)
+			_h.App.AddSystem((ResMut<Assets<Mesh>> meshes) => { meshes.Value.GetMut(small); }).InStage(Stage.Update).Build();
 		Frame();
 		var before = GC.GetTotalMemory(forceFullCollection: true);
 		Meshes.Remove(AddLarge());
-		Frame();
+		// It may be needed again soon.
+		for (var i = 0; i < 70; i++)
+			_h.Frame();
 		Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 10_000_000);
 
 		Handle<Mesh> AddLarge()
@@ -561,6 +651,28 @@ public class MaterialTests : IDisposable
 			Frame();
 			return large;
 		}
+	}
+
+	[GpuTheory]
+	[InlineData(1, false)]
+	[InlineData(2, false)]
+	[InlineData(2, true)]
+	public void LargeMeshThatChangesOftenAllocatesNothing(int every, bool anotherBetween)
+	{
+		var large = Meshes.Add(new() { Positions = new Vector3[30_000] });
+		var small = Square();
+		var before = 0L;
+		for (var i = 0; i < 200; i++)
+		{
+			if (i == 100)
+				before = GC.GetAllocatedBytesForCurrentThread();
+			if (i % every == 0)
+				Meshes.GetMut(large).Positions[0].X++;
+			else if (anotherBetween)
+				Meshes.GetMut(small).Positions[0].X++;
+			_h.App.Update();
+		}
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 	}
 
 	[GpuFact]
@@ -828,7 +940,8 @@ public class MaterialTests : IDisposable
 			Assert.Equal(drawn, OnTheGpu());
 		}
 
-		// Two buffers of the mesh, a buffer and a group for each of the threshold and the bindings, and the image.
+		// Two buffers of the mesh, the group of the bindings, and the image. The page of uniforms and the threshold that
+		// all but masks share stay.
 		_h.Images.Remove(image);
 		Frame();
 		Frame();
@@ -837,7 +950,7 @@ public class MaterialTests : IDisposable
 		Materials<ColorMaterial>().Remove(material);
 		Frame();
 		Frame();
-		Assert.Equal(drawn with { Textures = drawn.Textures - 1, Groups = drawn.Groups - 2, Buffers = drawn.Buffers - 4 }, OnTheGpu());
+		Assert.Equal(drawn with { Textures = drawn.Textures - 1, Buffers = drawn.Buffers - 2, Groups = drawn.Groups - 1 }, OnTheGpu());
 	}
 
 	[GpuFact]

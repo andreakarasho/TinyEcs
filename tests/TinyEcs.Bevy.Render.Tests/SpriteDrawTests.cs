@@ -702,21 +702,18 @@ public class SpriteDrawTests : IDisposable
 		Assert.Empty(_h.Errors);
 	}
 
-	// Uploading an image makes a string for its name; showing it adds nothing to that.
 	[GpuFact]
 	public void ShowingAChangedImageAllocatesNothing()
 	{
 		var changing = One(255, 0, 0);
-		var sprite = _h.Spawn(new Sprite { Image = changing });
+		_h.Spawn(new Sprite { Image = changing });
 		void Change() => _h.Images.GetMut(changing).Data![0]++;
 		for (var i = 0; i < 60; i++)
 		{
 			Change();
 			_h.App.Update();
 		}
-		var shown = AllocatedByFrames(Change);
-		_h.Get<Sprite>(sprite).Image = default;
-		Assert.Equal(AllocatedByFrames(Change), shown);
+		Assert.Equal(0, AllocatedByFrames(Change));
 		Assert.Empty(_h.Errors);
 	}
 

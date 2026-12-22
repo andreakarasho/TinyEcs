@@ -60,6 +60,9 @@ public static class TextEditMeasurer
 			=> _m.MeasureText(text, fontId, fontSize, letterSpacing, maxWidth);
 
 		public float MeasureWidth(string text, ushort fontId, ushort fontSize)
+			=> MeasureWidth(text.AsSpan(), fontId, fontSize);
+
+		private float MeasureWidth(ReadOnlySpan<char> text, ushort fontId, ushort fontSize)
 			=> text.Length == 0 ? 0 : _m.MeasureText(text, fontId, fontSize, 0).Width;
 
 		public float LineHeight(ushort fontId, ushort fontSize)
@@ -86,14 +89,14 @@ public static class TextEditMeasurer
 				while (true)
 				{
 					var fit = lineEnd;
-					if (wrapWidth > 0 && MeasureWidth(text.Substring(rowStart, lineEnd - rowStart), fontId, fontSize) > wrapWidth)
+					if (wrapWidth > 0 && MeasureWidth(text.AsSpan(rowStart, lineEnd - rowStart), fontId, fontSize) > wrapWidth)
 					{
 						// Break after the last space that keeps the row inside the width;
 						// a single over-long word breaks at the last fitting char.
 						fit = rowStart;
 						for (var i = rowStart; i < lineEnd; i++)
 						{
-							if (MeasureWidth(text.Substring(rowStart, i - rowStart + 1), fontId, fontSize) > wrapWidth) break;
+							if (MeasureWidth(text.AsSpan(rowStart, i - rowStart + 1), fontId, fontSize) > wrapWidth) break;
 							fit = i + 1;
 						}
 						var space = text.LastIndexOf(' ', Math.Max(rowStart, fit - 1), Math.Max(0, fit - rowStart));
@@ -103,7 +106,7 @@ public static class TextEditMeasurer
 					var last = fit >= lineEnd;
 					var count = (last && nl >= 0 ? lineEnd + 1 : fit) - rowStart;
 					rows.Add(new TextRow(rowStart, count,
-						MeasureWidth(text.Substring(rowStart, fit - rowStart).TrimEnd(' '), fontId, fontSize), lh));
+						MeasureWidth(text.AsSpan(rowStart, fit - rowStart).TrimEnd(' '), fontId, fontSize), lh));
 					rowStart += count;
 					if (last) break;
 				}

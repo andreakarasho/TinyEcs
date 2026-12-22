@@ -62,6 +62,33 @@ public class VisibilityTests
 		Assert.True(Seen(grandchild));
 	}
 
+	private struct Extra { public int Value; }
+
+	// The columns are taken by number: they must not follow the order the components were registered in.
+	[Fact]
+	public void HierarchyIgnoresComponentOrder()
+	{
+		var world = new World();
+		world.AddChild(world.Entity().ID, world.Entity().ID); // Parent and Children first
+		world.Entity().Set(new InheritedVisibility());
+		world.Entity().Set(new Extra());
+		var app = new App(world, ThreadingMode.Single).AddPlugin(new CameraPlugin());
+		var (root, child, grandchild, shown) = (world.Entity().Set(Visibility.Hidden), world.Entity().Set(Visibility.Inherited),
+			world.Entity().Set(Visibility.Inherited), world.Entity().Set(Visibility.Visible));
+		world.AddChild(root.ID, child.ID);
+		world.AddChild(child.ID, grandchild.ID);
+		world.AddChild(child.ID, shown.ID);
+		child.Set(new Extra { Value = 1 });
+		foreach (var hidden in new[] { true, false })
+		{
+			root.Set(hidden ? Visibility.Hidden : Visibility.Inherited);
+			app.Update();
+			Assert.Equal((!hidden, !hidden, !hidden, true), (Shown(root), Shown(child), Shown(grandchild), Shown(shown)));
+		}
+
+		bool Shown(EntityView entity) => world.Get<InheritedVisibility>(entity.ID).Value;
+	}
+
 	[Fact]
 	public void InheritedRootIsVisible()
 	{
