@@ -276,7 +276,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 			AlphaMode2d.Mode.Mask => _mask,
 			_ => 0,
 		};
-		var blend = material.Alpha == AlphaMode2d.Mode.Blend ? PipelineCache.BlendWithDepth : PipelineCache.Opaque;
+		var blend = material.Alpha == AlphaMode2d.Mode.Blend ? PipelineCache.BlendStraightWithDepth : PipelineCache.Opaque;
 		var errors = _device.Errors.Count;
 		if (_instances.Buffer.IsNull || !_pipelines.TryGet(new(_vertexShader, _fragmentShader, defines, _layout, pass.Format, pass.Samples, blend), out var pipeline))
 		{

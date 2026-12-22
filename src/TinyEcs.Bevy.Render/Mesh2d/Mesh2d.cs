@@ -7,7 +7,8 @@ namespace TinyEcs.Bevy.Render;
 /// Component: draws a mesh in 2D, with the material of its <see cref="MeshMaterial2d{T}"/>. It gets a
 /// <see cref="Transform"/> and a <see cref="Visibility"/> when it has none, and <see cref="Bounds2d"/> that
 /// follow the mesh, also when it is changed through <see cref="Assets{T}.GetMut"/>. A mesh that was removed
-/// draws nothing.
+/// draws nothing. Higher Z is in front; at the same Z as a sprite, or as a mesh with another type of material, which
+/// one is in front is not defined.
 /// </summary>
 public struct Mesh2d
 {

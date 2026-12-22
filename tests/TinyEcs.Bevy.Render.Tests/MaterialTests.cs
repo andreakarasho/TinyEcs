@@ -332,6 +332,34 @@ public class MaterialTests : IDisposable
 		Frame();
 	}
 
+	// As in Bevy, a shader that blends returns its colour as it is, not premultiplied. The sprite shows what is right.
+	[GpuFact]
+	public void BlendShaderReturnsStraightAlpha()
+	{
+		UseTestMaterial("""
+			@fragment fn fragment() -> @location(0) vec4f { return vec4f(1, 1, 1, 0.5); }
+			""");
+		var mesh = Spawn(Square(), new TestMaterial { AlphaMode = AlphaMode2d.Blend }, 16);
+		var sprite = _h.Spawn(Sprite.FromColor(Color.Srgb(1, 1, 1, 0.5f), new(16, 16)), Transform.FromXY(-16, 0));
+		Frame();
+		var half = _h.Pixel(48, 32);
+		Assert.InRange(half.R, 186, 190);
+		Assert.Equal((half.R, half.R, half.R, 255), half);
+		// The GPU multiplies here, the shader there: they round apart.
+		Assert.InRange(half.G - _h.Pixel(16, 32).G, -1, 1);
+
+		// Through a camera that does not clear, over what another one drew.
+		_h.Get<Camera>(_h.Camera).ClearColor = ClearColorConfig.Custom(Color.Red);
+		_h.App.GetWorld().Entity(_h.SpawnCamera(1, ClearColorConfig.None)).Set(RenderLayers.Layer(1));
+		_h.App.GetWorld().Entity(mesh).Set(RenderLayers.Layer(1));
+		_h.App.GetWorld().Entity(sprite).Set(RenderLayers.Layer(1));
+		Frame();
+		half = _h.Pixel(48, 32);
+		Assert.InRange(half.G, 186, 190);
+		Assert.Equal((255, half.G, half.G, 255), half);
+		Assert.InRange(half.G - _h.Pixel(16, 32).G, -1, 1);
+	}
+
 	[GpuFact]
 	public void MaskMeshOverlapsSpritesByZ()
 	{

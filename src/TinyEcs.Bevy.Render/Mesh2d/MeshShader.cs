@@ -43,7 +43,7 @@ internal static class MeshShader
 			}
 			return vec4f(color.rgb, 1);
 		#else
-			return vec4f(color.rgb * color.a, color.a);
+			return color;
 		#endif
 		#endif
 		}

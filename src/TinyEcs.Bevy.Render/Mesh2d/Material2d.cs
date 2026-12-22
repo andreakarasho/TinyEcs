@@ -7,13 +7,19 @@ namespace TinyEcs.Bevy.Render;
 /// <typeparam name="TSelf">The material itself.</typeparam>
 public interface IMaterial2d<TSelf> where TSelf : struct, IMaterial2d<TSelf>
 {
-	/// <summary>What it does with alpha. The shader follows it by returning <c>apply_alpha_mode(color)</c>.</summary>
+	/// <summary>
+	/// What it does with alpha. The fragment shader returns a linear colour, not premultiplied, and has a part in it:
+	/// for <see cref="AlphaMode2d.Opaque"/> it should return alpha 1, and for <see cref="AlphaMode2d.Mask"/> it has to
+	/// <c>discard</c> what is cut away. Returning <c>apply_alpha_mode(color)</c> does both;
+	/// <see cref="AlphaMode2d.Blend"/> needs neither.
+	/// </summary>
 	AlphaMode2d AlphaMode { get; }
 
 	/// <summary>
 	/// Binds what the shader reads, as <c>@group(2)</c>. The numbers, kinds and order of the bindings are the same
-	/// for every material of the type; another shape is reported, and the material not drawn. Nor is it while an
-	/// image of it is missing. Called when the material or an image of it changed, not each frame.
+	/// for every material of the type; another shape is reported, and the material not drawn. While an image
+	/// of it is missing, was removed or is <c>default</c>, the material is skipped, without a report. Called when the
+	/// material or an image of it changed, not each frame.
 	/// </summary>
 	void Bind(ref BindGroupBuilder builder);
 }
@@ -25,7 +31,10 @@ public struct MeshMaterial2d<T> where T : struct, IMaterial2d<T>
 	public Handle<T> Material;
 }
 
-/// <summary>What a 2D material does with alpha. The default is <see cref="Opaque"/>.</summary>
+/// <summary>
+/// What a 2D material does with alpha. The default is <see cref="Opaque"/>. <see cref="ColorMaterial"/> does all of it;
+/// for the part of a shader of your own, see <see cref="IMaterial2d{TSelf}.AlphaMode"/>.
+/// </summary>
 public struct AlphaMode2d
 {
 	internal enum Mode : byte { Opaque, Mask, Blend }
@@ -33,10 +42,13 @@ public struct AlphaMode2d
 	internal Mode Kind;
 	internal float Threshold;
 
-	/// <summary>Alpha is ignored: every pixel covers what is behind it.</summary>
+	/// <summary>Every pixel covers what is behind it. A shader of your own should return alpha 1.</summary>
 	public static AlphaMode2d Opaque => default;
 
-	/// <summary>A pixel is opaque when its alpha is at least the threshold, and not drawn otherwise.</summary>
+	/// <summary>
+	/// A pixel is opaque when its alpha is at least the threshold, and not drawn otherwise. A shader of your own has to
+	/// call <c>apply_alpha_mode</c> for that, or <c>discard</c> by itself.
+	/// </summary>
 	public static AlphaMode2d Mask(float threshold) => new() { Kind = Mode.Mask, Threshold = threshold };
 
 	/// <summary>Mixed with what is behind it by its alpha.</summary>
@@ -53,8 +65,8 @@ public struct AlphaMode2d
 /// <item><c>VertexOutput { position, world_position, uv, color }</c>: what the fragment shader gets. The colour is
 /// the mesh's own, linear.</item>
 /// <item><c>view</c>, with <c>clip_from_world</c>.</item>
-/// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: turns a linear colour, not premultiplied, into what
-/// <see cref="IMaterial2d{TSelf}.AlphaMode"/> asks the fragment shader to return.</item>
+/// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. Sets alpha to 1 for
+/// <see cref="AlphaMode2d.Opaque"/> and <see cref="AlphaMode2d.Mask"/>, and discards below the threshold of the latter.</item>
 /// <item><c>VertexInput { position, uv, color, .. }</c> and <c>mesh2d_vertex(in: VertexInput) -> VertexOutput</c>:
 /// what the vertex shader gets, and what it returns when none is given.</item>
 /// </list>
