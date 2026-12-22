@@ -1321,16 +1321,7 @@ public class UiTextFieldTests
 			field = SpawnField(app, "old", masked: kind == "masked");
 		var world = app.GetWorld();
 		if (kind == "read-only") world.Entity(field).Set(new ReadOnlyText());
-		var set = false;
-		var system = app.AddSystem((Query<Data<UiText>> texts, Query<Data<MaskedText>> masks, Query<Data<MultilineText>> lines) =>
-		{
-			if (!set) return;
-			set = false;
-			if (kind == "masked") { masks.Get(field).Deconstruct(out _, out var mask); mask.Ref.Value = "new text"; }
-			else if (kind == "lines") { lines.Get(field).Deconstruct(out _, out var multi); multi.Ref.Value = "new text"; }
-			else { texts.Get(field).Deconstruct(out _, out var text); text.Ref.Value = "new text"; texts.SetChanged<UiText>(field); }
-		}).InStage(BevyStage.Update).SingleThreaded();
-		(beforeWriteBack ? system.Before(UiTextEditPlugin.WriteBackLabel) : system.After(UiTextEditPlugin.WriteBackLabel)).Build();
+		var set = SetsInUpdate(app, field, kind, beforeWriteBack);
 		app.Update();
 		app.GetResource<InputFocus>().Entity = field;
 		app.Update();
@@ -1339,14 +1330,89 @@ public class UiTextFieldTests
 		SetCaret(edit, 1);
 		app.Update();
 
-		set = true;
+		set.Enqueue("new text");
 		app.Update();
 		app.Update();
-		string Now() => kind switch { "masked" => world.Get<MaskedText>(field).Value, "lines" => world.Get<MultilineText>(field).Value, _ => Value(app, field) };
-		Assert.Equal("new text", Now());
+		Assert.Equal("new text", TextOf(app, field, kind));
 		Assert.Equal(8, edit.State.Cursor);
 		Type(app, "!");
-		Assert.Equal(kind == "read-only" ? "new text" : "new text!", Now());
+		Assert.Equal(kind == "read-only" ? "new text" : "new text!", TextOf(app, field, kind));
+	}
+
+	// A system that sets the next of the returned texts in the field, one each frame.
+	private static Queue<string> SetsInUpdate(App app, ulong field, string kind, bool beforeWriteBack)
+	{
+		var next = new Queue<string>();
+		var system = app.AddSystem((Query<Data<UiText>> texts, Query<Data<MaskedText>> masks, Query<Data<MultilineText>> lines) =>
+		{
+			if (!next.TryDequeue(out var value)) return;
+			if (kind == "masked") { masks.Get(field).Deconstruct(out _, out var mask); mask.Ref.Value = value; }
+			else if (kind == "lines") { lines.Get(field).Deconstruct(out _, out var multi); multi.Ref.Value = value; }
+			else { texts.Get(field).Deconstruct(out _, out var text); text.Ref.Value = value; texts.SetChanged<UiText>(field); }
+		}).InStage(BevyStage.Update).SingleThreaded();
+		(beforeWriteBack ? system.Before(UiTextEditPlugin.WriteBackLabel) : system.After(UiTextEditPlugin.WriteBackLabel)).Build();
+		return next;
+	}
+
+	private static string TextOf(App app, ulong field, string kind) => kind switch
+	{
+		"masked" => app.GetWorld().Get<MaskedText>(field).Value,
+		"lines" => app.GetWorld().Get<MultilineText>(field).Value,
+		_ => Value(app, field),
+	};
+
+	// Each text is over the limit: what the limit leaves of one never replaces the next.
+	[Theory]
+	[InlineData(2, false, "plain")]
+	[InlineData(4, false, "plain")]
+	[InlineData(2, true, "plain")]
+	[InlineData(4, true, "plain")]
+	[InlineData(2, false, "masked")]
+	[InlineData(2, false, "lines")]
+	public void The_last_of_the_texts_the_program_sets_over_the_limit_stays(int count, bool digitsOnly, string kind)
+	{
+		var app = MakeApp();
+		var changes = new List<string>();
+		app.AddObserver<On<TextEditChanged>>(t => changes.Add(t.Event.Value));
+		var field = kind == "lines" ? SpawnWrapped(app, "1", 180).Glyph : SpawnField(app, "1", masked: kind == "masked");
+		app.GetWorld().Set(field, new TextLimit { MaxChars = 5, DigitsOnly = digitsOnly });
+		var set = SetsInUpdate(app, field, kind, beforeWriteBack: true);
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+
+		foreach (var value in new[] { "129.996", "129.997", "129.998", "130.000" }[^count..]) set.Enqueue(value);
+		for (var i = 0; i < count + 3; i++) app.Update();
+		var last = digitsOnly ? "13000" : "130.0";
+		Assert.Equal(last, TextOf(app, field, kind));
+		Assert.Equal([last], changes);
+	}
+
+	// Typed and set in one frame: an undo of the refused letter does not lead behind the text set.
+	[Fact]
+	public void Undo_in_a_read_only_field_never_shows_the_text_before_the_programs()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, "old");
+		app.GetWorld().Set(field, new ReadOnlyText());
+		var set = SetsInUpdate(app, field, "read-only", beforeWriteBack: true);
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		set.Enqueue("new text");
+		app.SendEvent(new CharInput { Value = 'x' });
+		app.Update();
+		Assert.Equal("new text", edit.Buffer.ToString());
+
+		var kb = app.GetResource<KeyboardInput>();
+		foreach (var keys in new KeyCode[][] { [KeyCode.LeftControl], [KeyCode.LeftControl, KeyCode.Z], [] })
+		{
+			kb.SetSnapshot(keys);
+			kb.Update(0f);
+			app.Update();
+			Assert.Equal("new text", edit.Buffer.ToString());
+		}
 	}
 
 	private sealed class CountedWraps : ITextEditMeasurer

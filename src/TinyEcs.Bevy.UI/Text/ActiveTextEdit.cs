@@ -298,6 +298,8 @@ public sealed class ActiveTextEdit : ITextEditHandler
     private string _keptText = string.Empty;
     private readonly TextEditState _kept = new(singleLine: true);
 
+    internal string KeptText => _keptText;
+
     // The buffer is no longer the text the field has.
     internal bool Edited => Value != _keptText;
 
