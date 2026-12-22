@@ -430,8 +430,27 @@ public class LightTests : LitScene
 		Assert.Equal(Black, Pixel());
 	}
 
-	private struct LitMaterial : IMaterial<LitMaterial>
+	internal struct LitMaterial : IMaterial<LitMaterial>
 	{
+		public const string Shader = """
+			#import tinyecs::pbr
+			// A name that many shaders have.
+			const PI = 3.0;
+			@group(2) @binding(0) var<uniform> color: vec4f;
+			@group(2) @binding(1) var<uniform> roughness_and_metallic: vec4f;
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+				var pbr_input = pbr_input_new();
+				pbr_input.material.base_color = color;
+				pbr_input.material.perceptual_roughness = roughness_and_metallic.x;
+				pbr_input.material.metallic = roughness_and_metallic.y;
+				pbr_input.world_position = in.world_position;
+				pbr_input.world_normal = in.world_normal;
+				pbr_input.N = normalize(in.world_normal);
+				pbr_input.V = calculate_view(in.world_position);
+				return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+			}
+			""";
+
 		public Vector4 Color;
 		public Vector4 RoughnessAndMetallic;
 
@@ -449,24 +468,7 @@ public class LightTests : LitScene
 	{
 		_h.App.AddPlugin(new MaterialPlugin<LitMaterial>
 		{
-			FragmentShader = _h.Shaders.Add(new() { ImportName = "test::lit", Source = """
-				#import tinyecs::pbr
-				// A name that many shaders have.
-				const PI = 3.0;
-				@group(2) @binding(0) var<uniform> color: vec4f;
-				@group(2) @binding(1) var<uniform> roughness_and_metallic: vec4f;
-				@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
-					var pbr_input = pbr_input_new();
-					pbr_input.material.base_color = color;
-					pbr_input.material.perceptual_roughness = roughness_and_metallic.x;
-					pbr_input.material.metallic = roughness_and_metallic.y;
-					pbr_input.world_position = in.world_position;
-					pbr_input.world_normal = in.world_normal;
-					pbr_input.N = normalize(in.world_normal);
-					pbr_input.V = calculate_view(in.world_position);
-					return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
-				}
-				""" }),
+			FragmentShader = _h.Shaders.Add(new() { ImportName = "test::lit", Source = LitMaterial.Shader }),
 		});
 		World.Get<Tonemapping>(_camera) = Tonemapping.AcesFitted;
 		Ambient.Brightness = 300;

@@ -571,6 +571,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		TextureFormat.Bgra8Unorm => WGPUTextureFormat.BGRA8Unorm,
 		TextureFormat.Bgra8UnormSrgb => WGPUTextureFormat.BGRA8UnormSrgb,
 		TextureFormat.Depth32Float => WGPUTextureFormat.Depth32Float,
+		TextureFormat.Rgba16Float => WGPUTextureFormat.RGBA16Float,
 		_ => WGPUTextureFormat.Undefined,
 	};
 

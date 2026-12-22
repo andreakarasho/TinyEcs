@@ -41,8 +41,8 @@ internal static class Core2d
 				=> MainPass(current.Value.Index, views.Value, uniforms.Value, phases.Value, textures.Value, state.Value, device.Value))
 			.InStage(schedule).InSet(mainPass).Build();
 
-		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<Blitter> blitter)
-				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, blitter.Value))
+		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<FinalPass> final)
+				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, final.Value))
 			.InStage(schedule).InSet(Composited).After(mainPass).After(postProcess).Build();
 	}
 
@@ -57,16 +57,16 @@ internal static class Core2d
 			texture.Samples > 1 ? texture.View : default, texture.Depth));
 		state.Begin(pass);
 		uniforms.Bind(state, index);
-		var renderPass = new RenderPass(state, CameraTexture.Format, texture.Samples);
+		var renderPass = new RenderPass(state, texture.Format, texture.Samples);
 		phases.Draw(ref renderPass, index, device.Errors);
 		pass.End();
 	}
 
-	private static void Composite(in ExtractedView view, CameraTextures textures, Outputs outputs, Blitter blitter)
+	private static void Composite(in ExtractedView view, CameraTextures textures, Outputs outputs, FinalPass final)
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			blitter.Draw(texture.View, output.Srgb, CameraTexture.Format, BlendMode.Blend, LoadOp.Load, view.Viewport);
+			final.Draw(view, texture, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, view.Viewport);
 	}
 }
 

@@ -129,7 +129,10 @@ public struct RenderPlugin : IPlugin
 		render.Own(new WindowSurface(device));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
-		render.Own(new Blitter(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource })));
+		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.Tonemapping });
+		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
+		var blitter = render.Own(new Blitter(device, pipelines, blit));
+		render.Own(new FinalPass(device, pipelines, blitter, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
@@ -227,7 +230,7 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((
 				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping>,
 					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>>> cameras,
-				Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, clearColor.Value))
+				Query<Empty, With<Hdr>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
 		app.AddSystem((Res<RenderApp> render) => render.Value.Render())

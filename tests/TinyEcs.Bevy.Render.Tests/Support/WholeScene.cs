@@ -15,9 +15,10 @@ internal static class WholeScene
 {
 	public const int Size = 128;
 
-	public static RenderHarness Create()
+	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
+	public static RenderHarness Create(RenderDevice? device = null)
 	{
-		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
 		var (app, world) = (h.App, h.App.GetWorld());
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });

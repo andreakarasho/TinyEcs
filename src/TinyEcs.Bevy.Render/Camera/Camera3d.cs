@@ -22,7 +22,7 @@ public struct Exposure
 	internal readonly float Factor => MathF.Pow(2, -Ev100) / 1.2f;
 }
 
-/// <summary>Component of a 3D camera: the curve that brings light of any strength into the range of a screen.</summary>
+/// <summary>Component of a 3D camera, or of any camera with <see cref="Hdr"/>: the curve that brings light of any strength into the range of a screen.</summary>
 public enum Tonemapping : byte
 {
 	/// <summary>None: what is brighter than 1 is cut off.</summary>

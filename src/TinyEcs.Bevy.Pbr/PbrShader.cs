@@ -5,10 +5,11 @@ internal static class PbrShader
 	/// <summary><c>tinyecs::pbr</c>: what a shader imports to be lit.</summary>
 	public const string Import = """
 		#import tinyecs::mesh3d
+		#import tinyecs::tonemapping
 		#import tinyecs::shadows
 		#import tinyecs::point_shadows
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
-		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and its tone curves. Written anew, for few lights without cells.
+		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
 		struct DirectionalLight {
 			direction_to_light: vec3f,
@@ -267,28 +268,11 @@ internal static class PbrShader
 		}
 
 		fn tone_mapping(in: vec4f) -> vec4f {
-			var color = max(in.rgb, vec3f(0));
-			switch (view.tonemapping) {
-				case 1u: {
-					color /= 1 + color;
-				}
-				case 2u: {
-					color /= 1 + dot(color, vec3f(0.2126, 0.7152, 0.0722));
-				}
-				case 3u: {
-					let rgb_to_rrt = mat3x3f(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777);
-					let odt_to_rgb = mat3x3f(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602);
-					color = color * rgb_to_rrt;
-					color = (color * (color + 0.0245786) - 0.000090537) / (color * (0.983729 * color + 0.4329510) + 0.238081);
-					color = saturate(color * odt_to_rgb);
-				}
-				default: {}
-			}
-			return vec4f(color, in.a);
+			return vec4f(tinyecs_tone_curve(view.tonemapping, in.rgb), in.a);
 		}
 
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
-			return apply_alpha_mode(tone_mapping(color));
+			return apply_alpha_mode(tone_mapping(vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a)));
 		}
 		""";
 

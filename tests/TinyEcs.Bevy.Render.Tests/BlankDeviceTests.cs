@@ -494,6 +494,8 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
 				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(new Camera2d()).Set<Hdr>().Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None });
 
 			Sprites(photo, small, picture, _page);
 			Meshes(photo, picture);
@@ -685,12 +687,71 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "camera pass", "clear pass", "mipmap", "shadow pass", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
 		// Only where there is a near plane that is in the way.
 		Assert.Equal(hasDepthClamp, device.Clamping.Count > 0);
+	}
+
+	// Written down before there was Hdr: who does not use it gets no more passes for it.
+	[Fact]
+	public void CameraWithoutHdrRecordsWhatItDid()
+	{
+		var device = new BlankDevice();
+		using var h = WholeScene.Create(device);
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
+		string[] sun = [.. Enumerable.Repeat("shadow pass", 4)], points = [.. Enumerable.Repeat("shadow pass", 7)];
+		Assert.Equal(
+		[
+			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
+			.. sun, "camera pass", "clear pass", "blit pass",
+			.. sun, "camera pass", "blit pass",
+			"camera pass", "blit pass", "ui",
+		], device.Passes);
+	}
+
+	[Fact]
+	public void RefusedHdrTextureLeavesTheRest()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(camera: false, device: device);
+		h.App.GetWorld().Entity(h.SpawnCamera(0, ClearColorConfig.Default)).Set<Hdr>();
+		h.SpawnCamera(1, ClearColorConfig.None);
+		var asked = 0;
+		device.Refuses = label => label == "camera" && asked++ == 0; // that of the first camera
+		for (var i = 0; i < 3; i++)
+		{
+			h.Frame();
+			Assert.Equal(["blit pass", "camera pass", "clear pass"], device.Passes.Order());
+		}
+		Assert.Equal("camera", Assert.Single(h.Errors).Source);
+		Assert.Equal(2, asked);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Fact]
+	public void HdrSwitchedWhilePlayingFreesTheOtherTexture()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		var camera = h.App.GetWorld().Entity(h.Camera);
+		foreach (var isHdr in new[] { false, true, false, true })
+		{
+			if (isHdr)
+				camera.Set<Hdr>();
+			else
+				camera.Unset<Hdr>();
+			h.Frame();
+			Assert.Single(device.Live, label => label == "camera");
+			Assert.Single(device.Live, label => label == "camera depth");
+		}
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
 	}
 
 	private static RenderHarness ShadowScene(BlankDevice device)

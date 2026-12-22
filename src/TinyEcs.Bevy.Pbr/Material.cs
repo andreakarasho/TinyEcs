@@ -96,9 +96,10 @@ public struct AlphaMode
 /// length 1, and <c>diffuse_occlusion</c>.</item>
 /// <item><c>calculate_view(world_position: vec4f) -> vec3f</c>: the <c>V</c>.</item>
 /// <item><c>apply_pbr_lighting(in: PbrInput) -> vec4f</c>: the colour in the light of the camera's lights.</item>
-/// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the <see cref="Tonemapping"/> of the camera, then
+/// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the <see cref="Tonemapping"/> of the camera, which one with <see cref="Hdr"/> applies later, then
 /// <c>apply_alpha_mode</c>. Return what it gives.</item>
 /// </list>
+/// Names that begin with <c>tinyecs_</c> are taken as well.
 /// </remarks>
 public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 {

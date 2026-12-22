@@ -1155,6 +1155,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - An instance index that counts from the first instance of the draw.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
+- Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
 - For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
   layers with a sampler that compares.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
@@ -1267,6 +1268,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit`, `tinyecs::mipmap` | none | both |
+| `tinyecs::final_pass`, with the vertex shader of `tinyecs::blit` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE` or `ACES_FITTED` | fragment |
 
 The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.

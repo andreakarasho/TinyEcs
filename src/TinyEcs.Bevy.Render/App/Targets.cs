@@ -106,8 +106,7 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 internal sealed class CameraTexture : IDisposable
 {
 	/// <summary>Format of the colours.</summary>
-	public const TextureFormat Format = TextureFormat.Rgba8UnormSrgb;
-
+	public readonly TextureFormat Format;
 	public readonly int Width, Height, Samples;
 	public bool Used;
 	/// <summary>One sample per pixel, premultiplied alpha: what the passes after the main one read and write.</summary>
@@ -121,9 +120,9 @@ internal sealed class CameraTexture : IDisposable
 	/// <summary>False when the GPU refused any of it, as when it is too large, which was reported.</summary>
 	public bool IsUsable => View.IsNotNull && Depth.IsNotNull && (Samples == 1 || Multisampled.IsNotNull);
 
-	public CameraTexture(RenderDevice device, int width, int height, int samples)
+	public CameraTexture(RenderDevice device, int width, int height, int samples, TextureFormat format)
 	{
-		(_device, Width, Height, Samples) = (device, width, height, samples);
+		(_device, Width, Height, Samples, Format) = (device, width, height, samples, format);
 		Texture = device.CreateTexture("camera", new(width, height, Format,
 			TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
 		View = device.CreateView("camera view", Texture, new(Format));
@@ -148,7 +147,7 @@ internal sealed class CameraTexture : IDisposable
 }
 
 /// <summary>
-/// Resource of the render app: the textures cameras draw into. Cameras of one size share one, as each is
+/// Resource of the render app: the textures cameras draw into. Cameras of one size and format share one, as each is
 /// composited before the next draws. One that no camera used in a frame is freed.
 /// </summary>
 internal sealed class CameraTextures(RenderDevice device) : IDisposable
@@ -158,15 +157,16 @@ internal sealed class CameraTextures(RenderDevice device) : IDisposable
 	/// <summary>The texture for a view.</summary>
 	public CameraTexture Get(in ExtractedView view)
 	{
+		var format = view.IsHdr ? TextureFormat.Rgba16Float : TextureFormat.Rgba8UnormSrgb;
 		foreach (var texture in _textures)
 		{
-			if (texture.Width == view.Viewport.Width && texture.Height == view.Viewport.Height && texture.Samples == view.Samples)
+			if (texture.Width == view.Viewport.Width && texture.Height == view.Viewport.Height && texture.Samples == view.Samples && texture.Format == format)
 			{
 				texture.Used = true;
 				return texture;
 			}
 		}
-		var added = new CameraTexture(device, view.Viewport.Width, view.Viewport.Height, view.Samples) { Used = true };
+		var added = new CameraTexture(device, view.Viewport.Width, view.Viewport.Height, view.Samples, format) { Used = true };
 		_textures.Add(added);
 		return added;
 	}

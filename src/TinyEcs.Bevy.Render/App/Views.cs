@@ -28,6 +28,8 @@ public struct ExtractedView
 	internal Matrix4x4 ClipFromView, WorldFromView;
 	/// <summary>What light is multiplied by: <c>2^-Ev100 / 1.2</c> of its <see cref="Render.Exposure"/>.</summary>
 	public float Exposure;
+	/// <summary>Whether it has <see cref="Hdr"/>: it draws light into a <see cref="TextureFormat.Rgba16Float"/>, and the last pass applies <see cref="Tonemapping"/>.</summary>
+	public bool IsHdr;
 	/// <summary>The component; <see cref="Tonemapping.None"/> without one.</summary>
 	public Tonemapping Tonemapping;
 	/// <summary>The part of the target it draws to, within the target.</summary>
@@ -71,7 +73,7 @@ public sealed class ExtractedViews
 	internal void Extract(
 		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping>,
 			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>>> cameras,
-		ClearColor clearColor)
+		Query<Empty, With<Hdr>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
@@ -96,6 +98,7 @@ public sealed class ExtractedViews
 				WorldArea = camera.WorldArea,
 				Frustum = camera.Frustum,
 				Exposure = (exposure.IsValid() ? exposure.Ref : new()).Factor,
+				IsHdr = hdr.Contains(entity.Ref),
 				Tonemapping = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None,
 				Viewport = camera.PhysicalViewport,
 				Target = camera.Target,
@@ -150,7 +153,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 			world_position: vec3f,
 			// What light is multiplied by.
 			exposure: f32,
-			// 0 none, 1 Reinhard, 2 Reinhard by luminance, 3 ACES fitted.
+			// 0 none, 1 Reinhard, 2 Reinhard by luminance, 3 ACES fitted. 0 in a camera with Hdr too: its curve comes last.
 			tonemapping: u32,
 		}
 		@group(0) @binding(0) var<uniform> view: View;
@@ -195,7 +198,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 				ViewFromWorld = view.ViewFromWorld,
 				WorldPosition = view.WorldPosition,
 				Exposure = view.Exposure,
-				Tonemapping = (uint)view.Tonemapping,
+				Tonemapping = view.IsHdr ? 0 : (uint)view.Tonemapping,
 			});
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(extra))
 			_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, ViewFromWorld = view.ViewFromWorld, WorldPosition = view.WorldPosition });

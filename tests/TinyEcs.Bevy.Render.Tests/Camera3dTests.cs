@@ -340,7 +340,7 @@ public class Camera3dTests
 			var pass = h.Render.Device.BeginPass("extra", new(texture.View, LoadOp.Load, Depth: texture.Depth));
 			state.Value.Begin(pass);
 			uniforms.Value.Bind(state.Value, Last());
-			var renderPass = new RenderPass(state.Value, CameraTexture.Format, 1);
+			var renderPass = new RenderPass(state.Value, texture.Format, 1);
 			phases.Value.Draw(ref renderPass, Last(), h.Render.Device.Errors);
 			pass.End();
 			drawn++;

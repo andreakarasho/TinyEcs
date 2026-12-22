@@ -87,6 +87,8 @@ public enum TextureFormat : byte
 	Bgra8UnormSrgb,
 	/// <summary>A depth buffer.</summary>
 	Depth32Float,
+	/// <summary>Four half floats, linear: light of up to 65504. Sampled with a linear filter, drawn into and blended, also with 4 samples that are resolved.</summary>
+	Rgba16Float,
 }
 
 /// <summary>What a buffer is for. Each can be written with <see cref="RenderDevice.WriteBuffer"/>.</summary>
