@@ -65,7 +65,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		var wheel = mouse.Value.Wheel;
 		if (Math.Abs(wheel) < 0.001f) return;
 
-		var pos = mouse.Value.Position;
+		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
 
 		// Topmost scrollable container under the cursor, by its window's z (only
 		// the root carries one). Highest z wins so the front window scrolls, not an

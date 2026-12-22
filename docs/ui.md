@@ -419,6 +419,23 @@ multiply incoming mouse coordinates by the scale before writing to
 `UiPointer.Position`, or, equivalently, feed your renderer in scaled pixels
 and let the OS layer hand you scaled pointer coords already.
 
+The gestures on the raw mouse (scrollbars, wheel routing, window drag, resize and
+close, text selection) read `MouseInput.Position`, which must be in that space
+too. A host whose game needs the mouse in another one (window pixels, for a
+camera) leaves it there and sets `UiClayContext.MouseToLayout`, the factor from
+one to the other, when it feeds the pointer; it is `(1, 1)` by default:
+
+```csharp
+ctx.MouseToLayout = new Vector2(uiScale.Value);
+pointer.Position  = mouse.Position * ctx.MouseToLayout;
+```
+
+`UiRenderPlugin` does this, for `UiScale` and `UiZoom`.
+
+Known limit: `Node` values are not scaled, but window drag and resize use them as
+if they were in the layout's space. At a `UiScale` of 2 a dragged window moves
+twice as far as the mouse, and the resize grip is not where the corner is.
+
 ## Entity lifecycle
 
 Nodes can be despawned at any time — including while they are hovered or
@@ -583,8 +600,9 @@ derived post-layout from the layout engine's scroll data into `ScrollbarOverlays
 (`ByClayId` for the renderer, `Bars` for the gesture). The container reserves
 the lane as right padding so flow children never run under it.
 
-- Gesture (PreUpdate, raw `MouseInput`): thumb drag, track click pages one
-  viewport, skinned arrows step `ScrollbarGeometry.ArrowStep`. A press claims the
+- Gesture (PreUpdate, raw `MouseInput` times `UiClayContext.MouseToLayout`):
+  thumb drag, track click pages one viewport, skinned arrows step
+  `ScrollbarGeometry.ArrowStep`. A press claims the
   `UiGestureGate` (so the window under it doesn't drag) and holds
   `UiPointer.Down` low for the whole gesture (so no row under the lane clicks).
   A window stacked over the lane takes the press.
@@ -708,10 +726,10 @@ after a refused write, `OsRefusedWrite`) copies stay in-app.
 ## Windows
 
 `UiWindowPlugin` owns the window gestures. Every one resolves its press through
-`UiPick` over the raw `MouseInput` (UI-layout space; register the host's
-backend-fed instance before adding the plugin), so a press on ANY painted child
-of a window — pixel-perfect with `PixelHitTest` — counts; windows need no
-`Interaction`.
+`UiPick` over the raw `MouseInput` (UI-layout space, or brought there by
+`UiClayContext.MouseToLayout`; register the host's backend-fed instance before
+adding the plugin), so a press on ANY painted child of a window — pixel-perfect
+with `PixelHitTest` — counts; windows need no `Interaction`.
 
 | Gesture | Stage | Behaviour |
 |---------|-------|-----------|
