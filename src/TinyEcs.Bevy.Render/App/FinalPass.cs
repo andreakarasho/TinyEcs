@@ -65,6 +65,10 @@ internal sealed class FinalPass : IDisposable
 		// The colour is not divided by the alpha, as in Bevy.
 		@fragment fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
 			let color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
+			// Where nothing was drawn: the table has a little light for black too, which would be added to what is below.
+			if (all(color == vec4f(0))) {
+				return color;
+			}
 			return tinyecs_tone_mapping(curve, vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a), tone_table, tone_sampler);
 		}
 		""";

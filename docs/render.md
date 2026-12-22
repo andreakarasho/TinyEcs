@@ -1268,7 +1268,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass` when it is the vertex shader of that | both |
-| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE` or `ACES_FITTED` | fragment |
+| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE` | fragment |
 | `tinyecs::mipmap` | none | both |
 
 The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the

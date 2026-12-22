@@ -152,6 +152,22 @@ public sealed class TonyMcMapfaceTests : LitScene
 		}
 	}
 
+	// The table has a little light for black, which is nothing to add where nothing was drawn.
+	[GpuTheory]
+	[InlineData(0)]
+	[InlineData(5)]
+	[InlineData(26)]
+	[InlineData(128)]
+	public void EmptyHdrCameraLeavesWhatIsBelow(int grey)
+	{
+		World.Get<Camera>(_camera).ClearColor = ClearColorConfig.Custom(Color.Srgb(grey / 255f, grey / 255f, grey / 255f));
+		var upper = SpawnCamera(LookingFrom(0, 0, 5), 1);
+		World.Entity(upper).Set<Hdr>().Set(Tonemapping.TonyMcMapface);
+		World.Get<Camera>(upper).ClearColor = ClearColorConfig.Custom(Color.Srgb(0, 0, 0, 0));
+		Frame();
+		Assert.Equal((grey, grey, grey, 255), Pixel());
+	}
+
 	// A material without Hdr gives the curve all of its light.
 	[GpuFact]
 	public void LightBrighterThanHdrCanKeep()
