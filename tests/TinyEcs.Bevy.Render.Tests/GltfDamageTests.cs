@@ -316,6 +316,28 @@ public sealed class GltfDamageTests : IDisposable
 		Refused("scenes[0]");
 	}
 
+	// Every node of a mesh spawns all of its primitives: a small file could ask for a million entities.
+	[Fact]
+	public void SceneOfTooManyEntitiesIsRefused()
+	{
+		void AddMesh(int primitives) => _gltf.Meshes.Add($$$"""{"primitives":[{{{string.Join(',', Enumerable.Repeat("""{"attributes":{"POSITION":0}}""", primitives))}}}]}""");
+		Triangle();
+		AddMesh(999);
+		AddMesh(998);
+		// 200 nodes of 1000 entities, one of them the parent of the others, less one for the root that Spawn adds.
+		_gltf.Nodes.Add($$"""{"mesh":1,"children":[{{string.Join(',', Enumerable.Range(1, 199))}}]}""");
+		_gltf.Nodes.AddRange(Enumerable.Repeat("""{"mesh":0}""", 199));
+		_gltf.Nodes.Add("{}");
+		_gltf.Scenes.AddRange(["""{"nodes":[200]}""", """{"nodes":[0]}"""]);
+		Assert.Equal(2, GltfFile.Read(_gltf.WriteGlb()).Scenes.Count);
+
+		_gltf.Scenes[1] = """{"nodes":[0,200]}""";
+		Refused("scenes[1]: would spawn 200001 entities, and 200000 are the most");
+		// All nodes are the scene of a file that has none.
+		_gltf.Scenes.Clear();
+		Refused("scenes[0]: would spawn 200001 entities");
+	}
+
 	[Fact]
 	public void ChildThatIsMissing()
 	{

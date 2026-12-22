@@ -9,6 +9,8 @@ namespace TinyEcs.Bevy.Gltf;
 internal sealed class GltfReader(GltfResources resources)
 {
 	private const string Lights = "KHR_lights_punctual", Unlit = "KHR_materials_unlit", EmissiveStrength = "KHR_materials_emissive_strength", TextureTransform = "KHR_texture_transform";
+	// Of one scene. Many nodes can name one mesh of many parts: 46 KB of file could ask for a million.
+	private const int MaxEntities = 200_000;
 
 	private readonly GltfFile _file = new();
 	private readonly HashSet<string> _warned = [];
@@ -395,8 +397,9 @@ internal sealed class GltfReader(GltfResources resources)
 			0, 0, 0, 1)));
 	}
 
-	/// <summary>Checks that the nodes form trees; true for each that is a child.</summary>
-	private bool[] CheckTree()
+	/// <summary>Checks that the nodes form trees.</summary>
+	/// <returns>For each root, the entities that <see cref="Gltf.Spawn"/> makes of its tree; 0 for a node that is a child.</returns>
+	private long[] CheckTree()
 	{
 		var nodes = _file.Nodes;
 		var isChild = new bool[nodes.Count];
@@ -410,6 +413,7 @@ internal sealed class GltfReader(GltfResources resources)
 
 		// With one parent each, only a cycle cannot be reached from a root.
 		var reached = new bool[nodes.Count];
+		var entities = new long[nodes.Count];
 		var open = new Stack<int>();
 		for (var root = 0; root < nodes.Count; root++)
 		{
@@ -419,27 +423,35 @@ internal sealed class GltfReader(GltfResources resources)
 			while (open.TryPop(out var node))
 			{
 				reached[node] = true;
+				entities[root] += 1 + (nodes[node].Mesh is { } mesh ? _file.Meshes[mesh].Primitives.Count : 0);
 				foreach (var child in nodes[node].Children)
 					open.Push(child);
 			}
 		}
 		var lost = Array.IndexOf(reached, false);
-		return lost < 0 ? isChild : throw new InvalidDataException($"nodes[{lost}]: is below itself");
+		return lost < 0 ? entities : throw new InvalidDataException($"nodes[{lost}]: is below itself");
 	}
 
-	private void ReadScenes(GltfJson root, bool[] isChild)
+	private void ReadScenes(GltfJson root, long[] entities)
 	{
 		foreach (var item in root.Items("scenes"))
 		{
-			var scene = new SceneData { Name = item.Text("name"), Nodes = item.Indices("nodes", isChild.Length) };
+			var scene = new SceneData { Name = item.Text("name"), Nodes = item.Indices("nodes", entities.Length) };
 			var seen = new HashSet<int>();
 			foreach (var node in scene.Nodes)
-				if (isChild[node] || !seen.Add(node))
+				if (entities[node] == 0 || !seen.Add(node))
 					throw item.Fail($"nodes[{node}] is a child of another node, or is named twice");
 			_file.Scenes.Add(scene);
 		}
 		if (_file.Scenes.Count == 0)
-			_file.Scenes.Add(new() { Nodes = [.. Enumerable.Range(0, isChild.Length).Where(i => !isChild[i])] });
+			_file.Scenes.Add(new() { Nodes = [.. Enumerable.Range(0, entities.Length).Where(i => entities[i] > 0)] });
+		for (var i = 0; i < _file.Scenes.Count; i++)
+		{
+			// The first is the root over all.
+			var count = 1 + _file.Scenes[i].Nodes.Sum(node => entities[node]);
+			if (count > MaxEntities)
+				throw new InvalidDataException($"scenes[{i}]: would spawn {count} entities, and {MaxEntities} are the most");
+		}
 		_file.DefaultScene = root.Index("scene", _file.Scenes.Count) ?? 0;
 	}
 }

@@ -528,7 +528,8 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 - **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
 - Pictures always get mipmaps, also when the `minFilter` of the file asks for none. Only a nearest `magFilter` makes them blocky.
 - The files a model names must lie in its folder or below. Its meshes and pictures may take 4 GB on the GPU together: a picture beyond that is left
-  out, with a warning, and meshes beyond it throw.
+  out, with a warning, and meshes beyond it throw. So does a scene that would spawn more than 200,000 entities: one for each node and each part of
+  its mesh.
 - As the decoder is not made for malicious pictures, load only files you trust.
 
 ## Assets and handles
