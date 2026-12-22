@@ -50,7 +50,9 @@ internal sealed class BindGroupShape(string name) : IDisposable
 /// <summary>A bind group with its uniforms, and the images it was made with.</summary>
 internal sealed class BoundGroup : IDisposable
 {
-	internal WGPUBuffer Uniforms;
+	internal UniformPage? Page;
+	/// <summary>Where its uniforms begin in <see cref="Page"/>.</summary>
+	internal int Offset;
 	internal int UniformSize;
 	internal readonly List<(Handle<Image> Image, uint Version)> Images = [];
 
@@ -71,9 +73,8 @@ internal sealed class BoundGroup : IDisposable
 	public void Dispose()
 	{
 		ReleaseGroup();
-		if (Uniforms.IsNotNull)
-			wgpuBufferRelease(Uniforms);
-		Uniforms = default;
+		Page?.Free.Push(Offset);
+		Page = null;
 		UniformSize = 0;
 	}
 
@@ -85,11 +86,32 @@ internal sealed class BoundGroup : IDisposable
 	}
 }
 
+/// <summary>A buffer that bind groups of one size have their uniforms in, and what is to be in it.</summary>
+internal sealed class UniformPage(WGPUBuffer buffer, int size)
+{
+	public readonly WGPUBuffer Buffer = buffer;
+	public readonly byte[] Bytes = new byte[size];
+	/// <summary>Offsets that no bind group has.</summary>
+	public readonly Stack<int> Free = new();
+	/// <summary>What changed since the last <see cref="BindGroups.Upload"/>.</summary>
+	public int From = size, To;
+
+	public void Write(int offset, ReadOnlySpan<byte> bytes)
+	{
+		bytes.CopyTo(Bytes.AsSpan(offset));
+		(From, To) = (Math.Min(From, offset), Math.Max(To, offset + bytes.Length));
+	}
+}
+
 /// <summary>Resource of the render app: makes bind groups. One at a time, from <see cref="Begin"/> to <see cref="End"/>.</summary>
-internal sealed class BindGroups(RenderDevice device, GpuImages images)
+internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDisposable
 {
 	// What every GPU takes as the offset of a uniform.
 	private const int UniformAlignment = 256;
+	private const int PageSize = 1 << 16;
+
+	// By the size of what a bind group takes.
+	private readonly Dictionary<int, List<UniformPage>> _pages = [];
 
 	private readonly List<(uint Binding, BindingKind Kind, Handle<Image> Image, int Offset, int Size)> _bindings = [];
 	private byte[] _uniforms = [];
@@ -117,13 +139,14 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 		{
 			group.Dispose();
 			if (_uniformSize > 0)
-				group.Uniforms = device.CreateBuffer(shape.Name, WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst, (ulong)_uniformSize);
-			if (_uniformSize > 0 && group.Uniforms.IsNull)
-				return false;
+			{
+				if (PageFor(_uniformSize, shape.Name) is not { } page)
+					return false;
+				(group.Page, group.Offset) = (page, page.Free.Pop());
+			}
 			group.UniformSize = _uniformSize;
 		}
-		if (_uniformSize > 0)
-			wgpuQueueWriteBuffer(device.Queue, group.Uniforms, _uniforms.AsSpan(0, _uniformSize));
+		group.Page?.Write(group.Offset, _uniforms.AsSpan(0, _uniformSize));
 
 		if (group.Group.IsNotNull && SameImages(group) && group.IsCurrent(images))
 			return true;
@@ -139,8 +162,8 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 			entry = new() { binding = binding };
 			if (kind == BindingKind.Uniform)
 			{
-				entry.buffer = group.Uniforms;
-				entry.offset = (ulong)offset;
+				entry.buffer = group.Page!.Buffer;
+				entry.offset = (ulong)(group.Offset + offset);
 				entry.size = (ulong)size;
 				continue;
 			}
@@ -155,6 +178,59 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 		if (ready)
 			group.Group = device.CreateBindGroup(shape.Name, shape.Layout, entries);
 		return group.Group.IsNotNull;
+	}
+
+	/// <summary>
+	/// Copies the uniforms of the frame to the GPU, before its commands. A page at a time: a write costs microseconds
+	/// however small it is, six of them on DirectX 12.
+	/// </summary>
+	public unsafe void Upload()
+	{
+		foreach (var pages in _pages.Values)
+		{
+			foreach (var page in pages)
+			{
+				if (page.From >= page.To)
+					continue;
+				fixed (byte* bytes = page.Bytes)
+					wgpuQueueWriteBuffer(device.Queue, page.Buffer, (ulong)page.From, bytes + page.From, (nuint)(page.To - page.From));
+				(page.From, page.To) = (page.Bytes.Length, 0);
+			}
+		}
+	}
+
+	/// <summary>Releases the uniforms of every bind group.</summary>
+	public void Dispose()
+	{
+		foreach (var pages in _pages.Values)
+		{
+			foreach (var page in pages)
+				wgpuBufferRelease(page.Buffer);
+		}
+		_pages.Clear();
+	}
+
+	// One with a free place; null when the GPU refused another, which was reported.
+	private UniformPage? PageFor(int uniformSize, string name)
+	{
+		var size = (uniformSize + UniformAlignment - 1) / UniformAlignment * UniformAlignment;
+		if (!_pages.TryGetValue(size, out var pages))
+			_pages.Add(size, pages = []);
+		for (var i = pages.Count - 1; i >= 0; i--)
+		{
+			if (pages[i].Free.Count > 0)
+				return pages[i];
+		}
+
+		var length = Math.Max(PageSize / size, 1) * size;
+		var buffer = device.CreateBuffer(name, WGPUBufferUsage.Uniform | WGPUBufferUsage.CopyDst, (ulong)length);
+		if (buffer.IsNull)
+			return null;
+		var page = new UniformPage(buffer, length);
+		for (var offset = length - size; offset >= 0; offset -= size)
+			page.Free.Push(offset);
+		pages.Add(page);
+		return page;
 	}
 
 	internal void AddUniform(uint binding, ReadOnlySpan<byte> value)

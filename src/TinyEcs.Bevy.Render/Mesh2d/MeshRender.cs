@@ -201,9 +201,9 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		public T Value;
 		public bool Changed;
 		public AlphaMode2d Alpha;
-		public BoundGroup Threshold = new(), Bindings = new();
-
-		public bool IsReady => Threshold.Group.IsNotNull && Bindings.Group.IsNotNull;
+		/// <summary>Only for a mask.</summary>
+		public BoundGroup Threshold = new();
+		public BoundGroup Bindings = new();
 
 		public void Dispose()
 		{
@@ -222,6 +222,8 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 	private readonly int _drawer, _opaque, _mask;
 	private readonly GpuBuffer<MeshInstance> _instances = new("meshes", WGPUBufferUsage.Vertex);
 	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
+	// Of all that is no mask, so that a pass sets it once.
+	private readonly BoundGroup _noThreshold = new();
 	private readonly Dictionary<uint, Material> _materials = [];
 	private List<ExtractedMesh<T>> _extracted = [];
 	private int _layout = -1;
@@ -252,7 +254,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		{
 			ref readonly var mesh = ref all[i];
 			if (!_materials.TryGetValue(mesh.Material.Index, out var material) || material.Generation != mesh.Material.Generation
-				|| !material.IsReady || !_meshes.Contains(mesh.Mesh))
+				|| !IsReady(material) || !_meshes.Contains(mesh.Mesh))
 				continue;
 
 			PhaseItem item = new() { Z = mesh.World.M43, Group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index, Drawer = _drawer, Instance = i };
@@ -299,7 +301,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		}
 
 		pass.State.SetPipeline(pipeline);
-		pass.State.SetBindGroup(1, material.Threshold.Group);
+		pass.State.SetBindGroup(1, ThresholdOf(material).Group);
 		pass.State.SetBindGroup(2, material.Bindings.Group);
 		pass.State.SetVertexBuffer(0, mesh.Vertices);
 		pass.State.SetVertexBuffer(1, _instances.Buffer);
@@ -318,9 +320,14 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		foreach (var material in _materials.Values)
 			material.Dispose();
 		_materials.Clear();
+		_noThreshold.Dispose();
 		_thresholdShape.Dispose();
 		_shape.Dispose();
 	}
+
+	private BoundGroup ThresholdOf(Material material) => material.Alpha.Kind == AlphaMode2d.Mode.Mask ? material.Threshold : _noThreshold;
+
+	private bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
 
 	private void PrepareMaterials(ExtractedAssets<T> extracted)
 	{
@@ -352,14 +359,14 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		var errors = _device.Errors.Count;
 		try
 		{
-			var alpha = material.Value.AlphaMode;
-			if (material.Threshold.Group.IsNull || !alpha.Threshold.Equals(material.Alpha.Threshold))
+			material.Alpha = material.Value.AlphaMode;
+			var threshold = ThresholdOf(material);
+			if (threshold != _noThreshold || threshold.Group.IsNull)
 			{
-				var threshold = _bindGroups.Begin();
-				threshold.Uniform(0, alpha.Threshold);
-				_bindGroups.End(_thresholdShape, material.Threshold);
+				var builder = _bindGroups.Begin();
+				builder.Uniform(0, material.Alpha.Threshold);
+				_bindGroups.End(_thresholdShape, threshold);
 			}
-			material.Alpha = alpha;
 
 			var bindings = _bindGroups.Begin();
 			material.Value.Bind(ref bindings);
@@ -375,7 +382,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		}
 		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
 
-		if (_layout < 0 && material.IsReady)
+		if (_layout < 0 && IsReady(material))
 			_layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout],
 				new VertexBuffer(sizeof(MeshVertex), WGPUVertexStepMode.Vertex,
 					[new(WGPUVertexFormat.Float32x3, 0, 0), new(WGPUVertexFormat.Float32x2, 12, 1), new(WGPUVertexFormat.Float32x4, 20, 2)]),

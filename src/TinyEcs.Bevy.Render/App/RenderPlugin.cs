@@ -96,7 +96,7 @@ public struct RenderPlugin : IPlugin
 
 		var images = render.Own(new GpuImages(device));
 		var pipelines = render.Own(new PipelineCache(device));
-		render.App.AddResource(new BindGroups(device, images));
+		render.Own(new BindGroups(device, images));
 		render.Own(new ViewUniforms(device));
 		render.Own(new Outputs(device, images, views, frame));
 		render.Own(new CameraTextures(device));
@@ -130,8 +130,8 @@ public struct RenderPlugin : IPlugin
 
 		Render.Core2d.Build(render);
 
-		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures)
-				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value))
+		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<BindGroups> groups)
+				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, groups.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
@@ -155,8 +155,9 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count);
 	}
 
-	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures)
+	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, BindGroups groups)
 	{
+		groups.Upload();
 		var shown = surface.Draw(window, outputs, blitter, frame);
 		var submitted = frame.Submit();
 		if (shown)

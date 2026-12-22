@@ -50,8 +50,8 @@ public sealed class PassStateTests : IDisposable
 		for (var i = 0; i < 6; i++)
 			Mesh(square, Material(i % 2 == 0 ? Color.Red : Color.Green), i * 10 - 28, i);
 		Frame();
-		// The view, the pipeline, two vertex buffers and the indices once; two groups for each material.
-		Assert.Equal(5 + 6 * 2, Sets);
+		// The view, the pipeline, the threshold, two vertex buffers and the indices once.
+		Assert.Equal(6 + 6, Sets);
 		for (var i = 0; i < 6; i++)
 			Assert.Equal(i % 2 == 0 ? Red : Green, _h.Pixel(i * 10 + 4, 32));
 	}
