@@ -220,6 +220,26 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.True(HasText());
 	}
 
+	[GpuFact]
+	public void NewTargetOfADroppedFrameIsClearedInTheNextOne()
+	{
+		Start(clear: Color.Red);
+		var bad = true;
+		Add(new NoPipelineDrawer(), () => bad);
+		var target = _h.Images.Add(Image.NewRenderTarget(4, 4));
+		var other = _h.Images.Add(Image.NewRenderTarget(4, 4));
+		_h.Frame();
+		Assert.Equal("camera pass", Assert.Single(_h.Errors).Source);
+		Assert.Equal([0, 0, 0, 0], _h.Render.ReadImage(target)[..4]);
+
+		bad = false;
+		_h.Errors.Clear();
+		_h.Images.GetMut(other).IsRenderTarget = false; // no target any more, which is no mistake
+		_h.Frame();
+		Assert.Equal([255, 0, 0, 255], _h.Render.ReadImage(target)[..4]);
+		Assert.Empty(_h.Errors);
+	}
+
 	// wgpu keeps a copy of what is written until it is sent something.
 	[GpuFact]
 	public void WritesOfDroppedFramesDoNotPileUp()

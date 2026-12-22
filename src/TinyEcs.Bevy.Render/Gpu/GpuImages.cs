@@ -39,7 +39,7 @@ public sealed class GpuImages : IDisposable
 	private readonly Dictionary<Handle<Image>, int> _needMipmaps = [];
 	private uint _version;
 
-	/// <summary>Render targets whose texture was made this frame.</summary>
+	/// <summary>Render targets with a new texture, until a frame that cleared them was sent.</summary>
 	internal readonly List<Handle<Image>> NewTargets = [];
 
 	internal GpuImages(RenderDevice device) => _device = device;
@@ -67,7 +67,6 @@ public sealed class GpuImages : IDisposable
 
 	internal void Prepare(ExtractedAssets<Image> extracted)
 	{
-		NewTargets.Clear();
 		foreach (var handle in extracted.Removed)
 			Remove(handle);
 		for (var i = 0; i < extracted.Changed.Count; i++)
@@ -105,9 +104,10 @@ public sealed class GpuImages : IDisposable
 		}
 	}
 
-	/// <summary>The commands of the frame were sent to the GPU, those of <see cref="MakeMipmaps"/> with them.</summary>
+	/// <summary>The commands of the frame were sent to the GPU, those of <see cref="MakeMipmaps"/> and what clears <see cref="NewTargets"/> with them.</summary>
 	internal void Submitted()
 	{
+		NewTargets.Clear();
 		foreach (var (handle, refused) in _needMipmaps)
 		{
 			if (refused == 0)
@@ -128,6 +128,7 @@ public sealed class GpuImages : IDisposable
 
 	private void Remove(Handle<Image> handle)
 	{
+		NewTargets.Remove(handle);
 		if (_images.Remove(handle, out var image))
 			Release(image);
 	}
