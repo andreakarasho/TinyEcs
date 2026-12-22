@@ -50,7 +50,9 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		/// <summary>Premultiplied alpha, in a pass without a depth buffer.</summary>
 		Blend = 2,
 		/// <summary>Covers what is below, in a pass without a depth buffer.</summary>
-		Replace = 3;
+		Replace = 3,
+		/// <summary>As <see cref="BlendWithDepth"/>, for a shader that returns straight alpha; what is drawn is premultiplied all the same.</summary>
+		BlendStraightWithDepth = 4;
 
 	/// <summary>Format of the depth buffer.</summary>
 	public const WGPUTextureFormat DepthFormat = WGPUTextureFormat.Depth32Float;
@@ -182,14 +184,20 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 	{
 		var name = Name(shader);
 		byte[] source;
+		// Of its own: an import is expanded once in each shader.
+		var included = new HashSet<string>();
 		try
 		{
-			source = Encoding.UTF8.GetBytes(ShaderPreprocessor.Process(_shaders[shader].Source, _imports, _defines[defines], imports));
+			source = Encoding.UTF8.GetBytes(ShaderPreprocessor.Process(_shaders[shader].Source, _imports, _defines[defines], included));
 		}
 		catch (InvalidDataException e)
 		{
 			device.Errors.Add(name, e);
 			return default;
+		}
+		finally
+		{
+			imports.UnionWith(included);
 		}
 
 		var label = Encoding.UTF8.GetBytes(name);
@@ -230,6 +238,8 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 
 		WGPUBlendComponent over = new() { operation = WGPUBlendOperation.Add, srcFactor = WGPUBlendFactor.One, dstFactor = WGPUBlendFactor.OneMinusSrcAlpha };
 		WGPUBlendState blend = new() { color = over, alpha = over };
+		if (key.Blend == BlendStraightWithDepth)
+			blend.color.srcFactor = WGPUBlendFactor.SrcAlpha;
 		WGPUStencilFaceState stencil = new()
 		{
 			compare = WGPUCompareFunction.Always, failOp = WGPUStencilOperation.Keep, depthFailOp = WGPUStencilOperation.Keep, passOp = WGPUStencilOperation.Keep,
@@ -254,7 +264,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 			WGPUColorTargetState target = new()
 			{
 				format = key.Format,
-				blend = key.Blend is Blend or BlendWithDepth ? &blend : null,
+				blend = key.Blend is Blend or BlendWithDepth or BlendStraightWithDepth ? &blend : null,
 				writeMask = WGPUColorWriteMask.All,
 			};
 			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = 1, targets = &target };
@@ -265,7 +275,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 				vertex = new() { module = vertex, entryPoint = new(vertexEntry, "vertex"u8.Length), bufferCount = (nuint)buffers.Length, buffers = layouts },
 				// No culling: a negative scale turns the winding around.
 				primitive = new() { topology = WGPUPrimitiveTopology.TriangleList, frontFace = WGPUFrontFace.CCW, cullMode = WGPUCullMode.None },
-				depthStencil = key.Blend is Opaque or BlendWithDepth ? &depth : null,
+				depthStencil = key.Blend is Opaque or BlendWithDepth or BlendStraightWithDepth ? &depth : null,
 				multisample = new() { count = (uint)key.Samples, mask = ~0u },
 				fragment = &fragmentState,
 			};

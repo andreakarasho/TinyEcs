@@ -64,6 +64,8 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
+		app.AddPlugin(new SpritePlugin());
+		app.AddPlugin(new Mesh2dPlugin());
 	}
 
 	private static void AddAssets<T>(App app) where T : notnull
@@ -148,7 +150,8 @@ public struct RenderPlugin : IPlugin
 		}
 		views.RemoveRange(kept, views.Count - kept);
 
-		uniforms.Upload(views);
+		if (!uniforms.Upload(views))
+			views.Clear();
 		phases.Begin(views.Count);
 	}
 

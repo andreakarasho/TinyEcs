@@ -130,7 +130,8 @@ internal sealed unsafe class ViewUniforms : IDisposable
 		]);
 	}
 
-	public void Upload(List<ExtractedView> views)
+	/// <summary>False when the GPU refused it, which was reported: then no view can be drawn.</summary>
+	public bool Upload(List<ExtractedView> views)
 	{
 		_uniforms.Clear();
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
@@ -138,10 +139,13 @@ internal sealed unsafe class ViewUniforms : IDisposable
 		_uniforms.Upload(_device);
 
 		if (_uniforms.Buffer == _bound)
-			return;
+			return views.Count == 0 || _group.IsNotNull;
 		ReleaseGroup();
+		if (_uniforms.Buffer.IsNull)
+			return false;
 		_bound = _uniforms.Buffer;
 		_group = _device.CreateBindGroup("views", Layout, [new() { binding = 0, buffer = _bound, size = (ulong)sizeof(Matrix4x4) }]);
+		return _group.IsNotNull;
 	}
 
 	/// <summary>Sets <c>@group(0)</c> to a view.</summary>

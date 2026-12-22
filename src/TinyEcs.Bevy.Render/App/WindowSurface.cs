@@ -74,14 +74,16 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		return true;
 	}
 
-	/// <summary>After a <see cref="Draw"/> that was true: shows the frame.</summary>
+	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or an empty one when it was not sent to the GPU.</summary>
 	public void Finish(bool submitted)
 	{
-		if (submitted)
+		if (device.Errors.Lost is null)
 		{
+			// Also when the copy was wrong: Vulkan misses a texture that is only released, and DirectX 12 then ends the process.
 			wgpuSurfacePresent(_surface);
 			wgpuTextureRelease(_texture);
-			Presented++;
+			if (submitted)
+				Presented++;
 		}
 		// Else the device was lost since Draw, and the texture is let go: to release it then ends the process.
 		// shortcut: a later Vulkan device then crashes when it presents, until wgpu-native can drop such a texture.

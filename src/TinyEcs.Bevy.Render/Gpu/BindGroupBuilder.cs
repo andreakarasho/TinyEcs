@@ -28,7 +28,7 @@ public readonly ref struct BindGroupBuilder
 
 internal enum BindingKind { Uniform, Texture, Sampler }
 
-/// <summary>The layout of a kind of bind group: that of the first one built with it.</summary>
+/// <summary>The layout of a kind of bind group: that of the first one that the GPU took.</summary>
 /// <param name="name">Names it in errors.</param>
 internal sealed class BindGroupShape(string name) : IDisposable
 {
@@ -196,13 +196,12 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 			return;
 		}
 
-		shape.Bindings = _bindings.ConvertAll(b => (b.Binding, b.Kind)).ToArray();
-		Span<WGPUBindGroupLayoutEntry> entries = stackalloc WGPUBindGroupLayoutEntry[shape.Bindings.Length];
+		Span<WGPUBindGroupLayoutEntry> entries = stackalloc WGPUBindGroupLayoutEntry[_bindings.Count];
 		for (var i = 0; i < entries.Length; i++)
 		{
 			ref var entry = ref entries[i];
-			entry = new() { binding = shape.Bindings[i].Binding, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment };
-			switch (shape.Bindings[i].Kind)
+			entry = new() { binding = _bindings[i].Binding, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment };
+			switch (_bindings[i].Kind)
 			{
 				case BindingKind.Uniform:
 					// A shader that wants more then fails by name when its pipeline is made, not the whole frame at the draw.
@@ -213,5 +212,8 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images)
 			}
 		}
 		shape.Layout = device.CreateLayout(shape.Name, entries);
+		// A refused one is not the shape: the next bind group may be right.
+		if (shape.Layout.IsNotNull)
+			shape.Bindings = _bindings.ConvertAll(b => (b.Binding, b.Kind)).ToArray();
 	}
 }

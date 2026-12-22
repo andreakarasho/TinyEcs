@@ -90,6 +90,32 @@ public class AssetsTests
 	}
 
 	[Fact]
+	public void VersionRisesWithEveryChange()
+	{
+		var assets = new Assets<string>();
+		Assert.Equal(0ul, assets.Version(default));
+		var h = assets.Add("a");
+		var added = assets.Version(h);
+		Assert.NotEqual(0ul, added);
+
+		// Counts without a drain in between, and apart from it.
+		assets.GetMut(h) = "b";
+		assets.GetMut(h) = "c";
+		Assert.Equal(added + 2, assets.Version(h));
+		assets.DrainChanges([], []);
+		assets.TryGet(h, out _);
+		Assert.Equal(added + 2, assets.Version(h));
+
+		// The slot's next asset does not repeat a version.
+		assets.Remove(h);
+		Assert.Equal(0ul, assets.Version(h));
+		var next = assets.Add("d");
+		Assert.Equal(h.Index, next.Index);
+		Assert.True(assets.Version(next) > added + 2);
+		Assert.Equal(0ul, assets.Version(h));
+	}
+
+	[Fact]
 	public void DrainingAllocatesNothing()
 	{
 		var assets = new Assets<string>();

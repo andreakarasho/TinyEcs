@@ -262,6 +262,21 @@ public sealed unsafe class RenderDevice : IDisposable
 
 	internal WGPUBindGroup CreateBindGroup(string label, WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
 	{
+		// wgpu-native ends the process on these.
+		if (layout.IsNull)
+		{
+			Errors.Add(label, "its bind group has no layout");
+			return default;
+		}
+		foreach (ref readonly var entry in entries)
+		{
+			if (entry.buffer.IsNull && entry.textureView.IsNull && entry.sampler.IsNull)
+			{
+				Errors.Add(label, $"its bind group has nothing at binding {entry.binding}");
+				return default;
+			}
+		}
+
 		var name = stackalloc byte[LabelSize];
 		fixed (WGPUBindGroupEntry* first = entries)
 		{

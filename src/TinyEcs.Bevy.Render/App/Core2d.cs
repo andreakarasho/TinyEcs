@@ -110,6 +110,8 @@ internal sealed unsafe class Blitter : IDisposable
 
 		// Made each time: it costs little, and nothing has to notice that a texture was replaced.
 		var group = _device.CreateBindGroup("blit", _group, [new() { binding = 0, textureView = source }]);
+		if (group.IsNull)
+			return;
 		var pass = frame.BeginPass(target, load, default, label: "blit pass");
 		wgpuRenderPassEncoderSetViewport(pass, viewport.X, viewport.Y, viewport.Width, viewport.Height, 0, 1);
 		wgpuRenderPassEncoderSetPipeline(pass, pipeline);
