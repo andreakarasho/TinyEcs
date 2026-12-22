@@ -153,7 +153,14 @@ internal static class SpriteSlices
 		}
 
 		// 0 for what the shader cannot repeat by: then it stretches.
-		private static float Countable(float tiles) => tiles > 0 && float.IsFinite(tiles) ? tiles : 0;
+		private static float Countable(float tiles)
+		{
+			if (!(tiles > 0 && float.IsFinite(tiles)))
+				return 0;
+			// Rounding can put it a hair above a whole number: the last tile would be one that nobody sees, and the one before it no longer the end.
+			var whole = MathF.Max(MathF.Round(tiles), 1);
+			return MathF.Abs(tiles - whole) < 1e-4f + whole * 1e-6f ? whole : tiles;
+		}
 
 		public void Slice(Rect source, in TextureSlicer slicer)
 		{
@@ -170,8 +177,9 @@ internal static class SpriteSlices
 			var cornerScale = MathF.Min(MathF.Min(growth.X, growth.Y), MathF.Max(slicer.MaxCornerScale, 0));
 			ReadOnlySpan<Vector2> boxCuts = [Vector2.Zero, minInset * cornerScale, size - maxInset * cornerScale, size];
 			ReadOnlySpan<Vector2> sourceCuts = [source.Min, source.Min + minInset, source.Max - maxInset, source.Max];
-			var goesOn = (minInset.X > 0 ? SpriteFlags.GoesOnLeft : 0) | (minInset.Y > 0 ? SpriteFlags.GoesOnTop : 0)
-				| (maxInset.X > 0 ? SpriteFlags.GoesOnRight : 0) | (maxInset.Y > 0 ? SpriteFlags.GoesOnBottom : 0);
+			// Only where a border is drawn: one without a size is not.
+			var goesOn = (boxCuts[1].X > 0 ? SpriteFlags.GoesOnLeft : 0) | (boxCuts[1].Y > 0 ? SpriteFlags.GoesOnTop : 0)
+				| (boxCuts[2].X < size.X ? SpriteFlags.GoesOnRight : 0) | (boxCuts[2].Y < size.Y ? SpriteFlags.GoesOnBottom : 0);
 			for (var y = 0; y < 3; y++)
 			for (var x = 0; x < 3; x++)
 			{

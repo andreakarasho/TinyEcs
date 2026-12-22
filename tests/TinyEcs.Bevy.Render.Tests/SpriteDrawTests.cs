@@ -564,9 +564,11 @@ public class SpriteDrawTests : IDisposable
 
 	// Slices with one tile each are the picture itself, so nothing may show where a tiled one meets another.
 	[GpuTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void SmoothSlicesHaveNoSeam(bool flip)
+	[InlineData(false, 4)]
+	[InlineData(true, 4)]
+	[InlineData(false, 4.00002f)] // a hair more than one tile
+	[InlineData(true, 4.00002f)]
+	public void SmoothSlicesHaveNoSeam(bool flip, float size)
 	{
 		// None dark, where the 1/256 that a GPU weighs texels by is a large step.
 		var pixels = new byte[4 * 4 * 4];
@@ -574,7 +576,7 @@ public class SpriteDrawTests : IDisposable
 			pixels[i] = (byte)(i % 4 == 3 || i % 4 == i / 4 % 3 ? 255 : 120);
 		var image = Add(4, 4, pixels);
 		_h.Images.GetMut(image).Filter = ImageFilter.Linear;
-		var plain = Spawn(new() { Image = image, CustomSize = new(4, 4), FlipX = flip, FlipY = flip });
+		var plain = Spawn(new() { Image = image, CustomSize = new(size), FlipX = flip, FlipY = flip });
 		_h.Get<Transform>(plain).Scale = new(16);
 		Frame();
 		var expected = _h.Render.ReadImage(_h.Target);
@@ -585,6 +587,25 @@ public class SpriteDrawTests : IDisposable
 		var drawn = _h.Render.ReadImage(_h.Target);
 		var worst = expected.Zip(drawn, (a, b) => Math.Abs(a - b)).Max();
 		Assert.True(worst <= 6, $"off by {worst}");
+	}
+
+	// Borders of no size are not drawn, so the centre has no neighbour whose picture it may go on with.
+	[GpuFact]
+	public void SmoothCentreWithoutItsBordersDoesNotShowThem()
+	{
+		var pixels = new byte[6 * 6 * 4];
+		for (var i = 0; i < 36; i++)
+			(pixels[i * 4 + (i % 6 is 0 or 5 || i / 6 is 0 or 5 ? 0 : 1)], pixels[i * 4 + 3]) = (255, 255);
+		var image = Add(6, 6, pixels);
+		_h.Images.GetMut(image).Filter = ImageFilter.Linear;
+		Spawn(new()
+		{
+			Image = image, CustomSize = new(64, 64),
+			ImageMode = SpriteImageMode.Sliced(new() { Border = BorderRect.All(1), MaxCornerScale = 0, CenterScaleMode = SliceScaleMode.Tile(8) }),
+		});
+		Frame();
+		for (var i = 0; i < 64; i++)
+			Assert.Equal((i, Green, Green), (i, _h.Pixel(i, 32), _h.Pixel(32, i)));
 	}
 
 	[GpuFact]
