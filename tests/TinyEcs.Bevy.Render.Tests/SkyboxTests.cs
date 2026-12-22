@@ -11,15 +11,15 @@ public sealed class SkyboxTests : Scene3d
 	private static readonly float s_asItIs = 1 / LightMath.Exposure;
 
 	// Of the faces of SixColors: +X, -X, +Y, -Y, +Z, -Z. World -Z is seen on +Z.
-	private static readonly (int R, int G, int B, int A)[] s_sides = [Red, Green, Blue, (255, 255, 0, 255), (0, 255, 255, 255), (255, 0, 255, 255)];
+	internal static readonly (int R, int G, int B, int A)[] s_sides = [Red, Green, Blue, (255, 255, 0, 255), (0, 255, 255, 255), (255, 0, 255, 255)];
 
 	// Where the camera looks to see each face, and what is up then.
-	private static readonly (Vector3 To, Vector3 Up)[] s_looks =
+	internal static readonly (Vector3 To, Vector3 Up)[] s_looks =
 	[
 		(Vector3.UnitX, Vector3.UnitY), (-Vector3.UnitX, Vector3.UnitY), (Vector3.UnitY, Vector3.UnitZ), (-Vector3.UnitY, -Vector3.UnitZ), (-Vector3.UnitZ, Vector3.UnitY), (Vector3.UnitZ, Vector3.UnitY),
 	];
 
-	private static Image CubeOf(int size, Func<int, int, int, (int R, int G, int B, int A)> color)
+	internal static Image CubeOf(int size, Func<int, int, int, (int R, int G, int B, int A)> color)
 	{
 		var data = new byte[6 * size * size * 4];
 		for (var i = 0; i < data.Length / 4; i++)
@@ -30,7 +30,7 @@ public sealed class SkyboxTests : Scene3d
 		return new() { Width = size, Height = size, Data = data, IsCube = true, Filter = ImageFilter.Nearest };
 	}
 
-	private static Image SixColors() => CubeOf(4, (face, _, _) => s_sides[face]);
+	internal static Image SixColors() => CubeOf(4, (face, _, _) => s_sides[face]);
 
 	/// <summary>Every pixel says where it is: <see cref="PlaceOn"/>.</summary>
 	private static Image Places() => CubeOf(64, PlaceOn);
@@ -38,7 +38,7 @@ public sealed class SkyboxTests : Scene3d
 	private static (int R, int G, int B, int A) PlaceOn(int face, int x, int y) => (x * 4, y * 4, 40 + face * 40, 255);
 
 	/// <summary>The same light from everywhere.</summary>
-	private static Image Even(float r, float g, float b)
+	internal static Image Even(float r, float g, float b)
 	{
 		var pixels = new Half[6 * 4];
 		for (var face = 0; face < 6; face++)

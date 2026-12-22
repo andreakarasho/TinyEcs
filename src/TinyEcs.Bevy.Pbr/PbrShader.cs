@@ -9,7 +9,7 @@ internal static class PbrShader
 		#import tinyecs::shadows
 		#import tinyecs::point_shadows
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
-		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render. Written anew, for few lights without cells.
+		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
 		struct DirectionalLight {
 			direction_to_light: vec3f,
@@ -57,10 +57,18 @@ internal static class PbrShader
 			points: array<PointLight, 64>,
 			// ShadowMapNearZ by the cube of the point light, four in each.
 			point_near_z: array<vec4f, 2>,
+			// To where the map of the surroundings is looked up: a unit quaternion.
+			environment_rotation: vec4f,
+			environment_intensity: f32,
+			// Of the mirrored light. 0: there is no map.
+			environment_levels: u32,
 		}
 		@group(3) @binding(0) var<uniform> lights: Lights;
 		@group(3) @binding(4) var tinyecs_tone_table: texture_2d<f32>;
 		@group(3) @binding(5) var tinyecs_tone_sampler: sampler;
+		@group(3) @binding(6) var tinyecs_diffuse_map: texture_cube<f32>;
+		@group(3) @binding(7) var tinyecs_specular_map: texture_cube<f32>;
+		@group(3) @binding(8) var tinyecs_map_sampler: sampler;
 
 		struct StandardMaterial {
 			base_color: vec4f,
@@ -108,6 +116,10 @@ internal static class PbrShader
 			diffuse_color: vec3f,
 			F0: vec3f,
 			F_ab: vec2f,
+			// The two that F0 is mixed from, and how much of the second.
+			F0_dielectric: vec3f,
+			F0_metallic: vec3f,
+			metallic: f32,
 		}
 
 		struct DerivedLightingInput {
@@ -220,6 +232,44 @@ internal static class PbrShader
 			return (diffuse + EnvBRDFApprox(input.F0, input.F_ab) * F90(input.F0)) * lights.ambient_color * occlusion;
 		}
 
+		// Where the cubes of the surroundings are looked up for a direction in the world. Their space is left-handed.
+		fn tinyecs_to_environment(direction: vec3f) -> vec3f {
+			let turn = lights.environment_rotation;
+			return (direction + 2 * cross(turn.xyz, cross(turn.xyz, direction) + turn.w * direction)) * vec3f(1, 1, -1);
+		}
+
+		// The share of light that comes back only after it was reflected more than once in the rough of the surface.
+		// FssEss is what comes back at once, and Ems what a white surface would lose then.
+		fn tinyecs_multiscatter(F0: vec3f, FssEss: vec3f, Ems: f32) -> vec3f {
+			let Favg = F0 + (1 - F0) / 21;
+			return FssEss * Favg / (1 - Ems * Favg) * Ems;
+		}
+
+		// https://www.jcgt.org/published/0008/01/03/paper.pdf
+		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f) -> vec3f {
+			if (lights.environment_levels == 0) {
+				return vec3f(0);
+			}
+			// A rough surface mirrors more of what is ahead of it.
+			let smoothness = saturate(1 - input.roughness);
+			let towards = mix(input.N, input.R, smoothness * (sqrt(smoothness) + input.roughness));
+			let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
+			// Not between the levels by the sampler: one that does it is anisotropic, and what that makes of a given level is another thing on each graphics API.
+			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level)).rgb;
+			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level) + 1).rgb;
+			let radiance = mix(sharp, blurred, fract(level));
+			let irradiance = textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(input.N), 0).rgb;
+
+			// Of each by itself, as the formula is not linear in F0.
+			let Ems = 1 - (input.F_ab.x + input.F_ab.y);
+			let FssEss_dielectric = EnvBRDFApprox(input.F0_dielectric, input.F_ab) * F90(input.F0);
+			let FssEss_metallic = EnvBRDFApprox(input.F0_metallic, input.F_ab) * F90(input.F0);
+			let FmsEms_dielectric = tinyecs_multiscatter(input.F0_dielectric, FssEss_dielectric, Ems);
+			let FmsEms = mix(FmsEms_dielectric, tinyecs_multiscatter(input.F0_metallic, FssEss_metallic, Ems), input.metallic);
+			let kD = input.diffuse_color * (1 - (FssEss_dielectric + FmsEms_dielectric));
+			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance) * lights.environment_intensity;
+		}
+
 		fn apply_pbr_lighting(in: PbrInput) -> vec4f {
 			let base_color = in.material.base_color;
 			let metallic = in.material.metallic;
@@ -232,12 +282,15 @@ internal static class PbrShader
 			input.NdotV = NdotV;
 			input.roughness = perceptualRoughnessToRoughness(in.material.perceptual_roughness);
 			input.diffuse_color = base_color.rgb * (1 - metallic);
-			input.F0 = mix(0.16 * in.material.reflectance * in.material.reflectance, base_color.rgb, metallic);
+			input.F0_dielectric = 0.16 * in.material.reflectance * in.material.reflectance;
+			input.F0_metallic = base_color.rgb;
+			input.metallic = metallic;
+			input.F0 = mix(input.F0_dielectric, input.F0_metallic, metallic);
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
 			let world_normal = normalize_or_zero(in.world_normal);
 			let depth = -(view.view_from_world * in.world_position).z;
-			var light = ambient_light(input, in.diffuse_occlusion);
+			var light = ambient_light(input, in.diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, in.diffuse_occlusion);
 			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
 		#else

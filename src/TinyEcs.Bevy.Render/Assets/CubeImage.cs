@@ -114,6 +114,26 @@ public sealed partial class Image
 		return new() { Width = size, Height = size, Data = data, Format = ImageFormat.Rgba16Float, IsCube = true };
 	}
 
+	/// <summary>
+	/// The half floats of a cube as they go to the GPU: what is infinite is <see cref="MostLight"/>, and what is below that or no number 0, as in <see cref="PanoramaToCube"/>. Mipmaps, and
+	/// the light that is made from them, would spread it over all directions.
+	/// </summary>
+	/// <returns><paramref name="data"/> itself when there is none, else a copy.</returns>
+	internal static byte[] WithoutInfinity(byte[] data)
+	{
+		// By their bits, as many of them are searched at once.
+		var bits = MemoryMarshal.Cast<byte, char>(data);
+		if (!bits.ContainsAnyInRange('\u7C00', '\u7FFF') && !bits.ContainsAnyInRange('\uFC00', '\uFFFF'))
+			return data;
+		var finite = (byte[])data.Clone();
+		foreach (ref var value in MemoryMarshal.Cast<byte, Half>(finite.AsSpan()))
+		{
+			if (!Half.IsFinite(value))
+				value = Half.IsPositiveInfinity(value) ? (Half)MostLight : Half.Zero;
+		}
+		return finite;
+	}
+
 	/// <summary>What the format holds of it: 0 for what is below that or no number.</summary>
 	private static Vector4 Light(Vector4 color) => Vector4.MinNumber(Vector4.MaxNumber(color, Vector4.Zero), new(MostLight));
 

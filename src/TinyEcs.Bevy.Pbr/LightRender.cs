@@ -359,22 +359,29 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(544)] public Directionals Directional;
 		[FieldOffset(1888)] public Points Points;
 		[FieldOffset(NearZ)] public Floats8 PointNearZ;
+		[FieldOffset(NearZ + 32)] public Vector4 EnvironmentRotation;
+		[FieldOffset(NearZ + 48)] public float EnvironmentIntensity;
+		[FieldOffset(NearZ + 52)] public int EnvironmentLevels;
 	}
 
-	private const int NearZ = 1888 + LightChoice.Max * 64, LightsSize = NearZ + ShadowMaps.Max * sizeof(float);
+	private const int NearZ = 1888 + LightChoice.Max * 64, LightsSize = NearZ + 64;
 
 	private readonly RenderDevice _device;
 	private readonly ShadowMaps _maps;
 	private readonly ToneTable _table;
 	private readonly GpuBuffer<Uniform> _uniforms = new("lights", BufferUsage.Uniform);
+	private readonly EnvironmentMaps _environment;
 	private (BufferId Buffer, int Flat, int Cubes, uint Table) _bound;
-	private BindGroupId _group;
+	// One for each map of the surroundings that is in use, by its version, and that of each view: none when it is not 3D.
+	private readonly List<(uint Map, BindGroupId Group)> _groups = [];
+	private readonly List<BindGroupId> _ofView = [];
 
 	public LightUniforms(RenderApp render)
 	{
 		_device = render.Device;
 		_maps = render.App.GetResource<ShadowMaps>();
 		_table = render.App.GetResource<ToneTable>();
+		_environment = render.App.GetResource<EnvironmentMaps>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -384,6 +391,9 @@ internal sealed unsafe class LightUniforms : IDisposable
 			new(2, BindingKind.ComparisonSampler, ShaderStages.Fragment),
 			new(4, BindingKind.Texture, ShaderStages.Fragment),
 			new(5, BindingKind.Sampler, ShaderStages.Fragment),
+			new(6, BindingKind.CubeTexture, ShaderStages.Fragment),
+			new(7, BindingKind.CubeTexture, ShaderStages.Fragment),
+			new(8, BindingKind.Sampler, ShaderStages.Fragment),
 			new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment)]; // the last one, as not every GPU has it
 		Layout = _device.CreateLayout("lights", _maps.Cubes is null ? bindings[..^1] : bindings);
 	}
@@ -398,30 +408,51 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_uniforms.Add(views[i].Is3d ? Of(i, views[i].Camera, lights, choices) : default);
 		_uniforms.Upload(_device);
 
+		_ofView.Clear();
 		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version);
-		if (current == _bound)
-			return;
-		ReleaseGroup();
+		if (current != _bound)
+			ReleaseGroups();
+		for (var i = _groups.Count - 1; i >= 0; i--)
+		{
+			if (_environment.Has(_groups[i].Map))
+				continue;
+			_device.Release(_groups[i].Group);
+			_groups.RemoveAt(i);
+		}
 		if (_uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
 			return;
 		_bound = current;
-		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler),
-			new(4, _table.View), new(5, _table.Sampler), new(3, _maps.Cubes?.All ?? default)];
-		_group = _device.CreateBindGroup("lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
+		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
+			_ofView.Add(view.Is3d ? GroupOf(_environment.MapOf(view.Camera, out _)) : default);
+	}
+
+	// One that the GPU refused is kept as none, so it is reported once.
+	private BindGroupId GroupOf(in EnvironmentMap map)
+	{
+		foreach (var (version, there) in _groups)
+		{
+			if (version == map.Version)
+				return there;
+		}
+		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
+			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(3, _maps.Cubes?.All ?? default)];
+		var group = _device.CreateBindGroup("lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
+		_groups.Add((map.Version, group));
+		return group;
 	}
 
 	/// <summary>Sets <c>@group(3)</c> to the lights of a view. False when the GPU refused them, which was reported: nothing lit can be drawn.</summary>
 	public bool TryBind(PassState pass, int view)
 	{
-		if (_group.IsNull)
+		if (view >= _ofView.Count || _ofView[view].IsNull)
 			return false;
-		pass.SetBindGroup(3, _group, (uint)(view * sizeof(Uniform)));
+		pass.SetBindGroup(3, _ofView[view], (uint)(view * sizeof(Uniform)));
 		return true;
 	}
 
 	public void Dispose()
 	{
-		ReleaseGroup();
+		ReleaseGroups();
 		_uniforms.Dispose();
 		_device.Release(Layout);
 		Layout = default;
@@ -432,8 +463,12 @@ internal sealed unsafe class LightUniforms : IDisposable
 		// From the middle of a pixel to its corner.
 		const float Diagonal = 1.41421356f;
 
+		var environment = _environment.MapOf(camera, out var surroundings);
 		Uniform uniform = new()
 		{
+			EnvironmentRotation = Skybox.RotationOf(surroundings.Rotation),
+			EnvironmentIntensity = surroundings.Intensity,
+			EnvironmentLevels = environment.Levels,
 			Ambient = lights.AmbientOf(camera),
 			ShadowFilter = lights.Hardware2x2.Contains(camera) ? ShadowFilteringMethod.Hardware2x2 : ShadowFilteringMethod.Gaussian,
 		};
@@ -494,10 +529,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 		return uniform;
 	}
 
-	private void ReleaseGroup()
+	private void ReleaseGroups()
 	{
-		_device.Release(_group);
-		_group = default;
+		foreach (var (_, group) in _groups)
+			_device.Release(group);
+		_groups.Clear();
 		_bound = default;
 	}
 }

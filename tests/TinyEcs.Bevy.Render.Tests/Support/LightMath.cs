@@ -50,6 +50,31 @@ internal static class LightMath
 		return light * Linear(color) * brightness * occlusion * Exposure;
 	}
 
+	/// <summary>Light from a map of the surroundings, not times the exposure.</summary>
+	/// <param name="m">Its textures do not count.</param>
+	/// <param name="n">The normal.</param>
+	/// <param name="v">Towards the camera.</param>
+	/// <param name="irradiance">What the map has for diffuse light.</param>
+	/// <param name="radiance">What it has for mirrored light.</param>
+	/// <param name="occlusion">Of the diffuse part.</param>
+	public static Vector3 Environment(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 irradiance, Vector3 radiance, float occlusion = 1)
+	{
+		var ab = Fab(m.PerceptualRoughness, ToView(n, v));
+		var again = 1 - (ab.X + ab.Y);
+		var occluded = F90(F0(m));
+		var (once, more) = Scattered(F0(m with { Metallic = 0 }));
+		var (onceByMetal, moreByMetal) = Scattered(F0(m with { Metallic = 1 }));
+		var diffuse = DiffuseColor(m) * (Vector3.One - once - more);
+		return (Vector3.Lerp(more, moreByMetal, m.Metallic) + diffuse) * irradiance * occlusion + Vector3.Lerp(once, onceByMetal, m.Metallic) * radiance;
+
+		(Vector3 Once, Vector3 More) Scattered(Vector3 f0)
+		{
+			var once = (f0 * ab.X + new Vector3(ab.Y)) * occluded;
+			var mean = f0 + (Vector3.One - f0) / 21;
+			return (once, once * mean / (Vector3.One - again * mean) * again);
+		}
+	}
+
 	private static readonly Lazy<Vector3[]> s_table = new(() => ToneTable.Decode(ToneTable.Open()));
 
 	// The mean of the eight pixels of the table around a colour, by how near they are.

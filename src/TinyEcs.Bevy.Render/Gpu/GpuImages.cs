@@ -51,6 +51,9 @@ public sealed class GpuImages : IDisposable
 
 	internal GpuImages(RenderDevice device) => _device = device;
 
+	/// <summary>How many frames reached the GPU, for what is drawn once: it is there when this has changed since.</summary>
+	internal uint FramesSent { get; private set; }
+
 	/// <summary>Number of images on the GPU.</summary>
 	public int Count => _images.Count;
 
@@ -117,6 +120,11 @@ public sealed class GpuImages : IDisposable
 			ref var refused = ref CollectionsMarshal.GetValueRefOrNullRef(_needMipmaps, handle);
 			if (mipmaps.Make(image, Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge)))
 			{
+				if (refused > 0)
+				{
+					image.Version = ++_version; // what was made from it in an earlier frame has none of them
+					_images[handle] = image;
+				}
 				refused = 0;
 				continue;
 			}
@@ -138,6 +146,7 @@ public sealed class GpuImages : IDisposable
 	/// <summary>The commands of the frame were sent to the GPU, those of <see cref="MakeMipmaps"/> and what clears <see cref="NewTargets"/> with them.</summary>
 	internal void Submitted()
 	{
+		FramesSent++;
 		NewTargets.Clear();
 		foreach (var (handle, refused) in _needMipmaps)
 		{
@@ -230,6 +239,8 @@ public sealed class GpuImages : IDisposable
 
 		if (source.Data is not { } data)
 			return;
+		if (source is { IsCube: true, Format: ImageFormat.Rgba16Float })
+			data = Image.WithoutInfinity(data);
 		var length = data.Length / layers;
 		for (var layer = 0; layer < layers; layer++)
 			_device.WriteTexture(image.Texture, 0, 0, source.Width, source.Height, data.AsSpan(layer * length, length), length / source.Height, layer);

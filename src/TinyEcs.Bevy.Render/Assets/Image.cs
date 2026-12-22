@@ -61,7 +61,8 @@ public sealed partial class Image
 	public bool IsRenderTarget;
 	/// <summary>
 	/// Whether it is a cube, what is seen in every direction from one place: six square faces of <see cref="Width"/> by <see cref="Height"/> pixels, +X, -X, +Y, -Y, +Z and -Z,
-	/// that lie as <see cref="ViewKind.CubeArray"/> says. Its z is that of the world negated. It is no picture: what shows pictures reports it, and is not drawn.
+	/// that lie as <see cref="ViewKind.CubeArray"/> says. Its z is that of the world negated. Infinite light in <see cref="ImageFormat.Rgba16Float"/> counts as
+	/// 65504, and what is no number as none. It is no picture: what shows pictures reports it, and is not drawn.
 	/// </summary>
 	public bool IsCube;
 

@@ -458,7 +458,7 @@ commands.Spawn()
 - `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else.
 - `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
 - `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
-- A metal looks dull and dark but for its highlights: it lives from the reflections of its surroundings, and there are no environment maps yet.
+- A metal looks dull and dark but for its highlights: it lives from the reflections of its surroundings. Give the camera a `GeneratedEnvironmentMapLight`.
 
 ### A 3D material of your own
 
@@ -1158,8 +1158,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
 - For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
   layers with a sampler that compares.
-- For skies: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader that reads the six as a cube
-  (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
+- For skies and the light from them: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader
+  that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1268,6 +1268,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | `tinyecs::skybox` | none | both |
+| `tinyecs::environment_filter` | none or `DIFFUSE` | both |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass` or `tinyecs::bloom` when it is the vertex shader of that | both |
