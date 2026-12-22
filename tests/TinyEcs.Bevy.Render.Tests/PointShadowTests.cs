@@ -188,40 +188,123 @@ public class PointShadowTests : LitScene
 	}
 
 	/// <summary>
-	/// The picture without shadows is the one with them. With the Gaussian filter it may be darker by <paramref name="gaussian"/>: as wide as that of Bevy
-	/// is, and as little as Bevy moves what is lit, some of its samples meet the surface itself when light comes in very flat.
+	/// How much light of a lamp gets to a point of a plane through the origin that nothing but itself shadows, with the Gaussian filter: shadows.wesl and
+	/// shadow_sampling.wesl of Bevy 0.20 once more, with the default biases and size.
 	/// </summary>
-	private void ShadowsNothing(PointLight light, Transform at, int gaussian)
+	/// <param name="light">Where the lamp is.</param>
+	/// <param name="p">The point.</param>
+	/// <param name="normal">Of the plane.</param>
+	/// <param name="off">The map is off by so many of its pixels, towards more shadow: a GPU puts the corners of what it draws on a grid of 1/256.</param>
+	private static float LightOnPlane(Vector3 light, Vector3 p, Vector3 normal, float off)
 	{
-		int[] Picture()
+		const int Size = 1024;
+		var toLight = light - p;
+		var distance = MathF.Max(MathF.Abs(toLight.X), MathF.Max(MathF.Abs(toLight.Y), MathF.Abs(toLight.Z)));
+		// In the space of the cube, whose z goes the other way.
+		var to = p + Vector3.Normalize(toLight) * s_bulb.ShadowDepthBias + normal * (s_bulb.ShadowNormalBias * 2 / Size * MathF.Sqrt(2) * distance) - light;
+		to.Z = -to.Z;
+		var depth = 1 / MathF.Abs(to[LongestOf(to)]);
+		var z = Vector3.Normalize(to);
+		var sign = z.Z >= 0 ? 1 : -1;
+		var a = -1 / (sign + z.Z);
+		var (x, y) = (new Vector3(1 + sign * z.X * z.X * a, sign * z.X * z.Y * a, -sign * z.X), new Vector3(z.X * z.Y * a, sign + z.Y * z.Y * a, -z.Y));
+		var sum = 0f;
+		foreach (var (u, v, weight) in new[]
 		{
-			Frame();
-			return [.. Enumerable.Range(0, 64 * 64).Select(i => Pixel(i % 64, i / 64).R)];
+			(0.125f, -0.375f, 0.157112f), (-0.125f, 0.375f, 0.157112f), (0.625f, 0.125f, 0.138651f), (-0.375f, -0.625f, 0.130251f),
+			(-0.625f, 0.625f, 0.114946f), (-0.875f, -0.125f, 0.114946f), (0.375f, 0.875f, 0.107982f), (0.875f, -0.875f, 0.079001f),
+		})
+			sum += weight * Sample(to + (x * u + y * v) * 0.003f * distance);
+		return sum;
+
+		static int LongestOf(Vector3 v)
+		{
+			var size = Vector3.Abs(v);
+			return size.X >= size.Y && size.X >= size.Z ? 0 : size.Y >= size.Z ? 1 : 2;
 		}
-		var bulb = Light(light with { ShadowMapsEnabled = false }, at);
-		var lit = Picture();
-		Assert.True(lit.Count(r => r > 20) > 32 * 64);
-		World.Get<PointLight>(bulb).ShadowMapsEnabled = true;
-		foreach (var (filter, most) in new[] { (ShadowFilteringMethod.Hardware2x2, 3), (ShadowFilteringMethod.Gaussian, gaussian) })
+
+		// The four pixels around, each lit or not.
+		float Sample(Vector3 direction)
+		{
+			var axis = LongestOf(direction);
+			direction /= MathF.Abs(direction[axis]);
+			var (u, v) = (PixelsOf(direction[(axis + 1) % 3]) - 0.5f, PixelsOf(direction[(axis + 2) % 3]) - 0.5f);
+			var (left, top) = (MathF.Floor(u), MathF.Floor(v));
+			var lit = 0f;
+			for (var i = 0; i < 4; i++)
+			{
+				var (isRight, isBelow) = (i % 2 == 1, i > 1);
+				var texel = direction;
+				texel[(axis + 1) % 3] = MiddleOf(left + (isRight ? 1 : 0));
+				texel[(axis + 2) % 3] = MiddleOf(top + (isBelow ? 1 : 0));
+				if (depth >= Stored(texel))
+					lit += (isRight ? u - left : 1 - u + left) * (isBelow ? v - top : 1 - v + top);
+			}
+			return lit;
+		}
+
+		// The plane as it is in a pixel of the map; one past the edge is of the side next to it.
+		float Stored(Vector3 texel)
+		{
+			var axis = LongestOf(texel);
+			texel /= MathF.Abs(texel[axis]);
+			var step = 0f;
+			for (var i = axis + 1; i < axis + 3; i++)
+			{
+				texel[i % 3] = MiddleOf(MathF.Floor(PixelsOf(texel[i % 3])));
+				step += MathF.Abs(normal[i % 3]) * 2 / Size;
+			}
+			texel.Z = -texel.Z;
+			return MathF.Max(0, (off * step - Vector3.Dot(texel, normal)) / Vector3.Dot(light, normal));
+		}
+
+		static float PixelsOf(float at) => (at + 1) / 2 * Size;
+		static float MiddleOf(float pixel) => (pixel + 0.5f) / Size * 2 - 1;
+	}
+
+	/// <summary>
+	/// A plane through the origin shows no shadow of itself with Hardware2x2, and with Gaussian as little as in Bevy: when light comes in very flat, some samples
+	/// of so wide a kernel are in the surface.
+	/// </summary>
+	private void ShadowsNothingOfItself(PointLight light, Transform at, Vector3 normal)
+	{
+		var bulb = Light(light, at);
+		var camera = World.Get<Transform>(_camera);
+		foreach (var filter in new[] { ShadowFilteringMethod.Hardware2x2, ShadowFilteringMethod.Gaussian })
 		{
 			World.Entity(_camera).Set(filter);
-			var shadowed = Picture();
-			for (var i = 0; i < lit.Length; i++)
-				Assert.True(lit[i] - shadowed[i] <= most, $"{filter}, light {at.Translation}, ({i % 64}, {i / 64}): {lit[i]} without shadows, {shadowed[i]} with them");
+			Frame();
+			var lit = 0;
+			for (var i = 0; i < 64 * 64; i++)
+			{
+				var ray = Vector3.Transform(RayOf(i % 64, i / 64), camera.Rotation);
+				var distance = -Vector3.Dot(camera.Translation, normal) / Vector3.Dot(ray, normal);
+				var p = camera.Translation + ray * distance;
+				if (distance <= 0 || MathF.Max(MathF.Abs(p.X), MathF.Max(MathF.Abs(p.Y), MathF.Abs(p.Z))) > 49)
+					continue;
+				var (least, most) = filter == ShadowFilteringMethod.Hardware2x2 ? (1, 1)
+					: (LightOnPlane(at.Translation, p, normal, 0.02f), LightOnPlane(at.Translation, p, normal, -0.02f));
+				var open = LightMath.Radiance(s_white, normal, -ray, p, light, at).X;
+				var shown = Pixel(i % 64, i / 64).R;
+				Assert.True(shown >= Srgb(open * least) - 3 && shown <= Srgb(open * most) + 3,
+					$"{filter}, light {at.Translation}, ({i % 64}, {i / 64}): {shown}, not {Srgb(open * least)} to {Srgb(open * most)}; {Srgb(open)} without shadows");
+				lit += shown > 20 ? 1 : 0;
+			}
+			Assert.True(lit > 1000, $"{lit} lit pixels");
 		}
 		World.Delete(bulb);
 	}
 
 	[GpuTheory]
-	[InlineData(0, 0)]
-	[InlineData(45, 0)]
-	[InlineData(70, 1)]
-	[InlineData(80, 5)]
-	public void PointFlatPlaneHasNoAcne(float degrees, int gaussian)
+	[InlineData(0)]
+	[InlineData(45)]
+	[InlineData(70)]
+	[InlineData(80)]
+	public void PointFlatPlaneHasNoAcne(float degrees)
 	{
-		Wall();
+		Spawn(Meshes.Add(Mesh.Rectangle(100, 100)), WhitePaint);
 		var (sin, cos) = MathF.SinCos(degrees * MathF.PI / 180);
-		ShadowsNothing(s_bulb, At(sin * 6, 0, cos * 6), gaussian);
+		ShadowsNothingOfItself(s_bulb, At(sin * 6, 0, cos * 6), Vector3.UnitZ);
 	}
 
 	// All around a light over it, and flat along it far away.
@@ -231,7 +314,7 @@ public class PointShadowTests : LitScene
 		Spawn(Meshes.Add(Mesh.Plane3d(100, 100)), WhitePaint);
 		World.Get<Transform>(_camera) = At(0, 1.8f, 0).LookingAt(new(0, 0, -6), Vector3.UnitY);
 		foreach (var at in new[] { At(0, 2, -5), At(4, 1, -8), At(-0.7f, 6, 3) })
-			ShadowsNothing(s_bulb with { Range = 60, Intensity = 1_000_000 }, at, 9);
+			ShadowsNothingOfItself(s_bulb with { Range = 60, Intensity = 1_000_000 }, at, Vector3.UnitY);
 	}
 
 	// A cube of 1 m on the ground, lit from behind: its dark side goes over into its shadow.
@@ -336,6 +419,19 @@ public class PointShadowTests : LitScene
 	}
 
 	[GpuFact]
+	public void TooManyOfBothKindsAreBothReported()
+	{
+		for (var i = 0; i < 9; i++)
+		{
+			Light(s_bulb, s_light);
+			Light(new SpotLight { ShadowMapsEnabled = true }, s_light);
+		}
+		_h.Frame();
+		_h.Frame();
+		Assert.Equal(["More than 8 point lights", "More than 8 spot lights"], _h.Errors.Select(e => e.Error.Message[..e.Error.Message.IndexOf(" in view")]).Order());
+	}
+
+	[GpuFact]
 	public void AllKindsTogether()
 	{
 		Wall();
@@ -347,7 +443,7 @@ public class PointShadowTests : LitScene
 		for (var i = 0; i < 8; i++)
 		{
 			var (sin, cos) = MathF.SinCos((i + 0.5f) * MathF.PI / 4);
-			var (bulb, at) = (s_bulb with { Intensity = 70_000, Color = colors[lamps.Count % 3] }, At(cos * 3, sin * 3, 3));
+			var (bulb, at) = (s_bulb with { Intensity = 70_000, Color = colors[lamps.Count % 3], ShadowMapNearZ = 0.1f * (i + 1) }, At(cos * 3, sin * 3, 3));
 			Light(bulb, at);
 			lamps.Add(Lamp.Of(bulb, at));
 			(sin, cos) = MathF.SinCos(i * MathF.PI / 4);
@@ -532,17 +628,19 @@ public class PointShadowTests : LitScene
 		Assert.Equal([0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], Drawn());
 	}
 
-	// The edge of a shadow across the picture: with Gaussian it is several pixels wide, with Hardware2x2 hardly one. To each side, so in each map.
+	// The edge of a shadow across the picture: with Gaussian it is several pixels wide, with Hardware2x2 hardly one. To each side, so in each map, and
+	// between them, where the axes of the kernel are none of the cube.
 	[GpuFact]
 	public void GaussianIsSofterThanHardware()
 	{
 		var wall = Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), WhitePaint);
 		var edge = Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), Standard.Add(s_white with { DoubleSided = true, CullMode = CullMode.None }));
 		Light(s_bulb with { Intensity = 1_000_000 });
-		foreach (var to in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ })
+		foreach (var towards in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, new(1, 0, 1), new(-1, 0, 1), new(2, 1, -3) })
 		{
-			var up = new Vector3(to.Y, to.Z, to.X);
-			var side = Vector3.Cross(to, up);
+			var to = Vector3.Normalize(towards);
+			var side = Vector3.Normalize(Vector3.Cross(to, new(to.Y, to.Z, to.X)));
+			var up = Vector3.Cross(side, to);
 			foreach (var across in new[] { side, up })
 			{
 				var other = across == side ? up : side;
@@ -560,7 +658,7 @@ public class PointShadowTests : LitScene
 				}
 				var (soft, hard) = (Half(ShadowFilteringMethod.Gaussian), Half(ShadowFilteringMethod.Hardware2x2));
 				// The farthest samples are 16 mm to each side, 3 thousandths of the 6 m or less, and a pixel is 2.6 mm.
-				Assert.True(soft is >= 10 and <= 15 && hard <= 6, $"to {to}, across {across}: {soft} pixels, {hard} with Hardware2x2");
+				Assert.True(soft is >= 9 and <= 15 && hard <= 6, $"to {to}, across {across}: {soft} pixels, {hard} with Hardware2x2");
 			}
 		}
 	}

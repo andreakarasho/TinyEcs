@@ -820,6 +820,32 @@ public sealed class BlankDeviceTests
 		Assert.Empty(device.Mistakes);
 	}
 
+	// Although one of them was needed for a while after the others.
+	[Fact]
+	public void MapsAreGivenBack60FramesAfterTheLastLight()
+	{
+		var device = new BlankDevice();
+		using var h = ShadowScene(device);
+		var world = h.App.GetWorld();
+		void Spots(int casting)
+		{
+			foreach (var (_, spot) in world.Query<Data<SpotLight>>())
+				spot.Ref.ShadowMapsEnabled = casting-- > 0;
+		}
+		h.Frame();
+		foreach (var (_, sun) in world.Query<Data<DirectionalLight>>())
+			sun.Ref.ShadowMapsEnabled = false;
+		Spots(1);
+		Makes(device, h, 30);
+		Spots(0);
+		Makes(device, h, 59);
+		Assert.Contains("shadow map", device.Live);
+		h.Frame();
+		Assert.DoesNotContain("shadow map", device.Live);
+		Assert.Equal(1, h.Render.App.GetResource<ShadowMaps>().Flat.Size);
+		Assert.Equal(0, Makes(device, h, 180));
+	}
+
 	/// <summary>With one point light, and nothing else that casts shadows.</summary>
 	private static (RenderHarness H, EntityView Light) PointShadowScene(BlankDevice device)
 	{
