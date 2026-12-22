@@ -41,11 +41,13 @@ internal static class ViewSets
 	public static readonly SystemSet Upload = new("views:upload");
 }
 
-/// <summary>The set of <see cref="RenderSteps.Prepare"/>.</summary>
+/// <summary>The sets of <see cref="RenderSteps.Prepare"/>.</summary>
 public static class PrepareSets
 {
 	/// <summary>Calls <see cref="IDrawer.Prepare"/> for every run: a drawer uploads its instances after it.</summary>
 	public static readonly SystemSet Phases = new("prepare:phases");
+	/// <summary>Sends the uniforms of <see cref="BindGroups"/>, after all that binds: nothing is bound later in the frame.</summary>
+	internal static readonly SystemSet Uniforms = new("prepare:uniforms");
 }
 
 /// <summary>
@@ -149,12 +151,14 @@ public struct RenderPlugin : IPlugin
 			.InStage(RenderSteps.PhaseSort).Build();
 		render.AddSystem((Res<RenderPhases> phases, Res<RenderDevice> device) => phases.Value.Prepare(device.Value.Errors))
 			.InStage(RenderSteps.Prepare).InSet(PrepareSets.Phases).Build();
+		render.AddSystem((Res<BindGroups> groups) => groups.Value.Upload())
+			.InStage(RenderSteps.Prepare).InSet(PrepareSets.Uniforms).After(PrepareSets.Phases).Build();
 
 		Render.Core2d.Build(render);
 		Render.Core3d.Build(render);
 
-		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<BindGroups> groups, Res<GpuImages> images)
-				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, groups.Value, images.Value))
+		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<GpuImages> images)
+				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, images.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
@@ -185,9 +189,8 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count + extra.Count);
 	}
 
-	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, BindGroups groups, GpuImages images)
+	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, GpuImages images)
 	{
-		groups.Upload();
 		var shown = surface.Draw(window, outputs, blitter, frame);
 		var submitted = frame.Submit();
 		if (submitted)

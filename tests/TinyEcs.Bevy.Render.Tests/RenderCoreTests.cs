@@ -355,6 +355,32 @@ public class RenderCoreTests
 		Assert.Equal(Black, h.Pixel(32, 32));
 	}
 
+	// An API that draws at once has no later chance.
+	[GpuFact]
+	public void UniformsAreSentBeforeTheFirstPass()
+	{
+		using var h = new RenderHarness();
+		var unsent = new List<bool>();
+		h.Render.App.AddSystem((Res<BindGroups> groups) => { unsent.Add(groups.Value.HasUnsent); })
+			.InStage(RenderSteps.Prepare).After(PrepareSets.Uniforms).Build();
+		var materials = h.App.GetResource<Assets<ColorMaterial>>();
+		var material = materials.Add(new() { Color = Color.Red });
+		var mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(16, 16));
+		h.App.GetWorld().Entity().Set(Transform.FromXY(-16, 0)).Set(new Mesh2d { Mesh = mesh }).Set(new MeshMaterial2d<ColorMaterial> { Material = material });
+		var image = h.Images.Add(Image.FromPixels(1, 1, [0, 0, 255, 255]));
+		h.Spawn(new Sprite { Image = image, CustomSize = new Vector2(16, 16) }, Transform.FromXY(16, 0));
+
+		h.Frame();
+		Assert.Equal([false], unsent);
+		Assert.Equal((Red, Blue), (h.Pixel(16, 32), h.Pixel(48, 32)));
+
+		materials.GetMut(material).Color = Color.Green;
+		h.Frame();
+		Assert.Equal([false, false], unsent);
+		Assert.Equal((Green, Blue), (h.Pixel(16, 32), h.Pixel(48, 32)));
+		Assert.Empty(h.Errors);
+	}
+
 	[GpuFact]
 	public void BufferTheGpuRefusesIsReportedByName()
 	{
