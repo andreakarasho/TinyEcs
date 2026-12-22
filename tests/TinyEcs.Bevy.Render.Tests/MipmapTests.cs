@@ -320,6 +320,100 @@ public sealed class MipmapTests : IDisposable
 	}
 
 	[GpuFact]
+	public void FloatImageAveragesLight()
+	{
+		var image = CubeImageTests.Floats(256, 256, (x, y) => new(new Vector3((x + y) % 2 == 0 ? 0.25f : 0.5f), 1));
+		image.Mipmaps = true;
+		Show16(_h.Images.Add(image));
+		Frame();
+		AllAre(165, 1); // 0.375
+	}
+
+	/// <summary>Shows what a cube has straight ahead on each side, at one of its levels, by drawing it.</summary>
+	private Vector4[] SidesOf(TextureViewId cube, float level)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var target = device.CreateTexture("sides", new(6, 1, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource));
+		var view = device.CreateView("sides", target, new(TextureFormat.Rgba8Unorm));
+		var layout = device.CreateLayout("sides", [new(0, BindingKind.CubeTexture, ShaderStages.Fragment), new(1, BindingKind.Sampler, ShaderStages.Fragment)]);
+		var sampler = device.CreateSampler("sides", new(ImageFilter.Linear, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: true));
+		var group = device.CreateBindGroup("sides", layout, [new(0, cube), new(1, sampler)]);
+		var shader = new ShaderStage("sides", null, $$"""
+			@group(0) @binding(0) var cube: texture_cube<f32>;
+			@group(0) @binding(1) var smooth_sampler: sampler;
+			@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+				return vec4f(f32((i << 1u) & 2u) * 2 - 1, 1 - f32(i & 2u) * 2, 0, 1);
+			}
+			@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
+				var sides = array(vec3f(1, 0, 0), vec3f(-1, 0, 0), vec3f(0, 1, 0), vec3f(0, -1, 0), vec3f(0, 0, 1), vec3f(0, 0, -1));
+				return textureSampleLevel(cube, smooth_sampler, sides[u32(at.x)], {{level}});
+			}
+			""", []);
+		var pipeline = device.CreatePipeline("sides", new(shader, shader, [layout], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Replace, CullMode.None, false, 0));
+		device.BeginFrame();
+		var pass = device.BeginPass("sides", new(view, LoadOp.Clear));
+		pass.SetPipeline(pipeline);
+		pass.SetBindGroup(0, group);
+		pass.Draw(3);
+		pass.End();
+		Assert.True(device.SubmitFrame());
+		var pixels = device.ReadTexture(target, 6, 1)!;
+		device.Release(pipeline);
+		device.Release(group);
+		device.Release(sampler);
+		device.Release(layout);
+		device.Release(view);
+		device.Release(target);
+		return [.. Enumerable.Range(0, 6).Select(i => new Vector4(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) / 255)];
+	}
+
+	private static readonly Vector4[] s_sides = [new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1), new(1, 1, 0, 1), new(0, 1, 1, 1), new(1, 0, 1, 1)];
+
+	// Of each face a half has the colour of the side, and a half is black: on the last level it has half of the colour, and nothing of another.
+	private static Image SixColors(ImageFormat format)
+	{
+		var floats = CubeImageTests.Floats(8, 6 * 8, (x, y) => (x + y) % 2 == 0 ? s_sides[y / 8] : Vector4.UnitW);
+		var data = format == ImageFormat.Rgba16Float ? floats.Data!
+			: [.. Enumerable.Range(0, 8 * 48).SelectMany(i => (byte[])[.. Enumerable.Range(0, 4).Select(c => (byte)(CubeImageTests.At(floats, i % 8, i / 8)[c] * 255))])];
+		return new() { Width = 8, Height = 8, Format = format, Data = data, IsCube = true };
+	}
+
+	[GpuTheory]
+	[InlineData(ImageFormat.Rgba16Float)]
+	[InlineData(ImageFormat.Rgba8UnormSrgb)]
+	public void CubeMipmaps(ImageFormat format)
+	{
+		var image = _h.Images.Add(SixColors(format));
+		Frame();
+		Assert.True(_h.GpuImages.TryGetCube(image, out var cube));
+		Assert.Equal((4, 4), (cube.MipLevels, (int)wgpuTextureGetMipLevelCount(WgpuDevice.Native(cube.Texture))));
+		var shown = SidesOf(cube.View, 3);
+		for (var side = 0; side < 6; side++)
+			Assert.True(Vector4.Distance(s_sides[side] * new Vector4(0.5f, 0.5f, 0.5f, 1), shown[side]) < 0.01f, $"{side}: {shown[side]}");
+
+		// Uploaded again into the same texture.
+		var data = _h.Images.GetMut(image).Data!;
+		data.AsSpan(data.Length / 6 * 2).Clear();
+		Frame();
+		Assert.True(_h.GpuImages.TryGetCube(image, out var after) && after.Texture == cube.Texture);
+		shown = SidesOf(after.View, 3);
+		Assert.True(Vector4.Distance(s_sides[1] * new Vector4(0.5f, 0.5f, 0.5f, 1), shown[1]) < 0.01f, $"{shown[1]}");
+		Assert.Equal(Vector4.Zero, shown[2]);
+	}
+
+	[GpuFact]
+	public void CubeWhoseLevelsAreRefusedStaysACube()
+	{
+		var image = _h.Images.Add(SixColors(ImageFormat.Rgba16Float));
+		Assert.Equal(3, CountTries(_ => true, frames: 5));
+		OnlyIsReported("mipmap", GpuImages.NameOf(image));
+		Assert.True(_h.GpuImages.TryGetCube(image, out var cube) && cube.MipLevels == 1);
+		// The middle of a side is between four pixels, two of them black.
+		Assert.True(Vector4.Distance(new(0.5f, 0, 0, 1), SidesOf(cube.View, 0)[0]) < 0.01f);
+		Assert.Equal(2, _h.Errors.Count);
+	}
+
+	[GpuFact]
 	public void MirrorRepeat()
 	{
 		// Red, green / blue, white.

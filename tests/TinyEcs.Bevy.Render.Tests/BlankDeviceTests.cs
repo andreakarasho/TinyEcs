@@ -141,6 +141,12 @@ public sealed class BlankDeviceTests
 
 		public TextureId MakeTexture(TextureFormat format, TextureUsage usage) => Device.CreateTexture("other", new(4, 4, format, usage));
 
+		public TextureId MakeLayers(int layers) => Device.CreateTexture("layers", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget, Layers: layers));
+
+		public TextureViewId MakeCube() => Device.CreateView("cube", MakeLayers(6), new(TextureFormat.Rgba8Unorm, Kind: ViewKind.Cube));
+
+		public BindGroupLayoutId CubeLayout => Device.CreateLayout("cube layout", [new(0, BindingKind.CubeTexture, ShaderStages.Fragment)]);
+
 		/// <summary>A bind group whose buffer gets its offset when the group is set.</summary>
 		public BindGroupId MakeGroupWithOffset() => Device.CreateBindGroup("offset", Device.CreateLayout("offset", [new(0, BindingKind.Uniform, ShaderStages.Vertex, 16, HasOffset: true)]), [new(0, Uniform, 0, 16)]);
 
@@ -261,6 +267,12 @@ public sealed class BlankDeviceTests
 		{ "pass: a draw without vertex buffer 0 of its pipeline", b => { var pass = b.Begin(); pass.SetPipeline(b.Pipeline); pass.SetBindGroup(0, b.Group); pass.Draw(3); } },
 		{ "pass: a draw without an index buffer", b => { var pass = b.Begin(); pass.SetPipeline(b.Pipeline); pass.SetBindGroup(0, b.Group); pass.SetVertexBuffer(0, b.Vertices); pass.DrawIndexed(3); } },
 		{ "late: a view of layer 2 of a texture that has 2", b => b.Device.CreateView("late", b.Depth, new(TextureFormat.Depth32Float, Layer: 2)) },
+		{ "late: a view of a cube of a texture that has 5 layers, not six", b => b.Device.CreateView("late", b.MakeLayers(5), new(TextureFormat.Rgba8Unorm, Kind: ViewKind.Cube)) },
+		{ "layers: a texture was written in layer 6, and has 6", b => b.Device.WriteTexture(b.MakeLayers(6), 0, 0, 1, 1, new byte[4], 4, layer: 6) },
+		{ "texture: it was written to the layer -1", b => b.Device.WriteTexture(b.Texture, 0, 0, 1, 1, new byte[4], 4, layer: -1) },
+		{ "late: a bind group with a Texture at binding 0, which is a CubeTexture", b => b.Device.CreateBindGroup("late", b.CubeLayout, [new(0, b.View)]) },
+		{ "late: a bind group with a CubeTexture at binding 1, which is a Texture", b => b.Device.CreateBindGroup("late", b.Layout, [new(0, b.Uniform), new(1, b.MakeCube())]) },
+		{ "pass: it draws into all layers of a texture at once", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.MakeCube(), LoadOp.Clear)); } },
 		{ "late: a view of cubes of a texture that has 2 layers, not six for each", b => b.Device.CreateView("late", b.Depth, new(TextureFormat.Depth32Float, Kind: ViewKind.CubeArray)) },
 		{ "late: a bind group with a DepthTextureArray at binding 0, which is a DepthCubeArray", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("cubes", [new(0, BindingKind.DepthCubeArray, ShaderStages.Fragment)]), [new(0, b.DepthLayers)]) },
 		{ "late: a bind group with a Texture at binding 0, which is a DepthTextureArray", b => b.Device.CreateBindGroup("late", b.ShadowLayout, [new(0, b.DepthView), new(1, b.Compares)]) },
@@ -396,6 +408,15 @@ public sealed class BlankDeviceTests
 		Assert.True(b.Device.SubmitFrame());
 		Assert.Empty(b.Device.Mistakes);
 
+		// The faces of a cube, written one by one and read together.
+		b = new Bench();
+		var faces = b.MakeLayers(6);
+		for (var face = 0; face < 6; face++)
+			b.Device.WriteTexture(faces, 0, 0, 4, 4, new byte[64], 16, face);
+		b.Device.CreateBindGroup("cube", b.CubeLayout, [new(0, b.Device.CreateView("cube", faces, new(TextureFormat.Rgba8Unorm, Kind: ViewKind.Cube)))]);
+		Assert.Empty(ErrorsOf(b.Device));
+		Assert.Empty(b.Device.Mistakes);
+
 		// Set before the pipeline, whose layout is another one with the same bindings.
 		b = new Bench();
 		var same = b.Device.CreateLayout("same", [new(1, BindingKind.Texture, ShaderStages.Fragment), new(0, BindingKind.Uniform, ShaderStages.Vertex, 16)]);
@@ -498,6 +519,8 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None });
 
 			Sprites(photo, small, picture, _page);
+			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
+			_h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black));
 			Meshes(photo, picture);
 			Cubes(photo, picture);
 			Lights(hasPointShadows);

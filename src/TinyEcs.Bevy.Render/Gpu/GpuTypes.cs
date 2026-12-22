@@ -146,6 +146,8 @@ public enum BindingKind : byte
 	ComparisonSampler,
 	/// <summary>A <c>texture_depth_cube_array</c>. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
 	DepthCubeArray,
+	/// <summary>A <c>texture_cube&lt;f32&gt;</c>.</summary>
+	CubeTexture,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -160,6 +162,8 @@ public enum ViewKind : byte
 	/// them: in a left-handed space, where +X is on the right and +Y up for who looks along +Z. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.
 	/// </summary>
 	CubeArray,
+	/// <summary>Its six layers as one cube: a <c>texture_cube</c>, with the sides of a <see cref="CubeArray"/>. Every GPU can read it.</summary>
+	Cube,
 }
 
 /// <summary>What a vertex attribute is in the buffer.</summary>

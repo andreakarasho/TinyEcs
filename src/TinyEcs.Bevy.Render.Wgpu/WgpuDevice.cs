@@ -335,6 +335,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			{
 				ViewKind.Array => WGPUTextureViewDimension._2DArray,
 				ViewKind.CubeArray => WGPUTextureViewDimension.CubeArray,
+				ViewKind.Cube => WGPUTextureViewDimension.Cube,
 				_ => WGPUTextureViewDimension._2D,
 			},
 			baseMipLevel = (uint)(view.Level ?? 0),
@@ -410,6 +411,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
 				case BindingKind.DepthTextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2DArray }; break;
 				case BindingKind.DepthCubeArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension.CubeArray }; break;
+				case BindingKind.CubeTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension.Cube }; break;
 				case BindingKind.ComparisonSampler: entry.sampler = new() { type = WGPUSamplerBindingType.Comparison }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
@@ -458,9 +460,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	}
 
 	/// <inheritdoc/>
-	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow)
+	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer)
 	{
-		WGPUTexelCopyTextureInfo to = new() { texture = Native(texture), aspect = WGPUTextureAspect.All, origin = new((uint)x, (uint)y, 0) };
+		WGPUTexelCopyTextureInfo to = new() { texture = Native(texture), aspect = WGPUTextureAspect.All, origin = new((uint)x, (uint)y, (uint)layer) };
 		WGPUTexelCopyBufferLayout layout = new() { bytesPerRow = (uint)bytesPerRow, rowsPerImage = (uint)height };
 		WGPUExtent3D size = new((uint)width, (uint)height, 1);
 		fixed (byte* first = data)

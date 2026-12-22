@@ -24,6 +24,11 @@ public struct GpuImage
 	internal TextureFormat Format;
 	/// <summary>Those that <see cref="View"/> shows: 1 without mipmaps.</summary>
 	internal int MipLevels;
+	/// <summary>Whether <see cref="View"/> shows a cube, and <see cref="Width"/> and <see cref="Height"/> are those of a face.</summary>
+	internal bool IsCube;
+
+	/// <summary>What <see cref="View"/> is.</summary>
+	internal readonly ViewKind Kind => IsCube ? ViewKind.Cube : ViewKind.Single;
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
@@ -37,6 +42,8 @@ public sealed class GpuImages : IDisposable
 	private readonly Dictionary<SamplerDescriptor, SamplerId> _samplers = [];
 	// Images whose mipmaps did not get to the GPU yet, as a frame may be dropped, and how often in a row they were refused.
 	private readonly Dictionary<Handle<Image>, int> _needMipmaps = [];
+	// Those that were reported as asked for as what they are not, until they get another texture.
+	private readonly HashSet<Handle<Image>> _misused = [];
 	private uint _version;
 
 	/// <summary>Render targets with a new texture, until a frame that cleared them was sent.</summary>
@@ -47,8 +54,32 @@ public sealed class GpuImages : IDisposable
 	/// <summary>Number of images on the GPU.</summary>
 	public int Count => _images.Count;
 
-	/// <summary>False when the image was removed, was not added yet, or could not be uploaded.</summary>
-	public bool TryGet(Handle<Image> handle, out GpuImage image) => _images.TryGetValue(handle, out image);
+	/// <summary>How many of the errors so far say that an image was asked for as what it is not.</summary>
+	internal int Misuses { get; private set; }
+
+	/// <summary>A picture. False when the image was removed, was not added yet, or could not be uploaded, and when it is a cube, which is reported once.</summary>
+	public bool TryGet(Handle<Image> handle, out GpuImage image) => TryGet(handle, isCube: false, out image);
+
+	/// <summary>A cube. False as for <see cref="TryGet(Handle{Image}, out GpuImage)"/>, and when it is a picture, which is reported once.</summary>
+	internal bool TryGetCube(Handle<Image> handle, out GpuImage image) => TryGet(handle, isCube: true, out image);
+
+	/// <summary>A picture or a cube.</summary>
+	internal bool TryGetAny(Handle<Image> handle, out GpuImage image) => _images.TryGetValue(handle, out image);
+
+	private bool TryGet(Handle<Image> handle, bool isCube, out GpuImage image)
+	{
+		if (!_images.TryGetValue(handle, out image))
+			return false;
+		if (image.IsCube == isCube)
+			return true;
+		image = default;
+		if (_misused.Add(handle))
+		{
+			_device.Errors.Add(NameOf(handle), isCube ? "it is a picture, where a cube belongs: it is left out" : "it is a cube, where a picture belongs: what shows it is not drawn");
+			Misuses++;
+		}
+		return false;
+	}
 
 	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
 	internal static string NameOf(Handle<Image> handle) => $"image {handle.Index} (generation {handle.Generation})";
@@ -95,7 +126,7 @@ public sealed class GpuImages : IDisposable
 				continue;
 			_needMipmaps.Remove(handle);
 			_device.Release(image.View);
-			image.View = _device.CreateView(ViewNameOf(handle), image.Texture, new(image.Format, 0));
+			image.View = _device.CreateView(ViewNameOf(handle), image.Texture, new(image.Format, 0, image.Kind));
 			image.MipLevels = 1; // so the next change makes a new texture, and tries again
 			image.Version = ++_version;
 			_images[handle] = image;
@@ -129,6 +160,7 @@ public sealed class GpuImages : IDisposable
 	private void Remove(Handle<Image> handle)
 	{
 		NewTargets.Remove(handle);
+		_misused.Remove(handle);
 		if (_images.Remove(handle, out var image))
 			Release(image);
 	}
@@ -150,29 +182,32 @@ public sealed class GpuImages : IDisposable
 			return;
 		}
 
-		var (format, pixel) = source.Format switch
+		var format = source.Format switch
 		{
-			ImageFormat.Rgba8UnormSrgb => (TextureFormat.Rgba8UnormSrgb, 4),
-			ImageFormat.Rgba8Unorm => (TextureFormat.Rgba8Unorm, 4),
-			_ => (TextureFormat.R8Unorm, 1),
+			ImageFormat.Rgba8UnormSrgb => TextureFormat.Rgba8UnormSrgb,
+			ImageFormat.Rgba8Unorm => TextureFormat.Rgba8Unorm,
+			ImageFormat.Rgba16Float => TextureFormat.Rgba16Float,
+			_ => TextureFormat.R8Unorm,
 		};
+		var layers = source.IsCube ? 6 : 1;
 
 		if (source.IsRenderTarget && source.Mipmaps)
 			_device.Errors.Add(NameOf(handle), "its Mipmaps are ignored: a render target has none");
-		var levels = source.Mipmaps && !source.IsRenderTarget ? BitOperations.Log2((uint)Math.Max(source.Width, source.Height)) + 1 : 1;
+		var levels = (source.Mipmaps || source.IsCube) && !source.IsRenderTarget ? BitOperations.Log2((uint)Math.Max(source.Width, source.Height)) + 1 : 1;
 
 		if (!_images.TryGetValue(handle, out var image) || image.Width != source.Width || image.Height != source.Height
-			|| image.Format != format || image.MipLevels != levels || image.Srgb.IsNotNull != source.IsRenderTarget)
+			|| image.Format != format || image.MipLevels != levels || image.IsCube != source.IsCube || image.Srgb.IsNotNull != source.IsRenderTarget)
 		{
 			Remove(handle);
 			var usage = TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget;
 			if (source.IsRenderTarget || levels > 1)
 				usage |= TextureUsage.Target;
-			var texture = _device.CreateTexture(NameOf(handle), new(source.Width, source.Height, format, usage, levels));
+			var texture = _device.CreateTexture(NameOf(handle), new(source.Width, source.Height, format, usage, levels, Layers: layers));
 			if (texture.IsNull)
 				return;
 			var name = ViewNameOf(handle);
-			image = new() { Texture = texture, View = _device.CreateView(name, texture, new(format)), Width = source.Width, Height = source.Height, Format = format, MipLevels = levels };
+			image = new() { Texture = texture, Width = source.Width, Height = source.Height, Format = format, MipLevels = levels, IsCube = source.IsCube };
+			image.View = _device.CreateView(name, texture, new(format, Kind: image.Kind));
 			if (source.IsRenderTarget)
 			{
 				image.Srgb = _device.CreateView(name, texture, new(TextureFormat.Rgba8UnormSrgb));
@@ -193,8 +228,11 @@ public sealed class GpuImages : IDisposable
 		if (levels > 1)
 			_needMipmaps.TryAdd(handle, 0);
 
-		if (source.Data is { } data)
-			_device.WriteTexture(image.Texture, 0, 0, source.Width, source.Height, data, source.Width * pixel);
+		if (source.Data is not { } data)
+			return;
+		var length = data.Length / layers;
+		for (var layer = 0; layer < layers; layer++)
+			_device.WriteTexture(image.Texture, 0, 0, source.Width, source.Height, data.AsSpan(layer * length, length), length / source.Height, layer);
 	}
 
 	// Its fields are the user's to write, after the checks of its constructors too.
@@ -205,9 +243,13 @@ public sealed class GpuImages : IDisposable
 		// Cameras and the UI write sRGB bytes.
 		if (image.IsRenderTarget && image.Format != ImageFormat.Rgba8UnormSrgb)
 			return $"a render target has the format Rgba8UnormSrgb, not {image.Format}";
-		var expected = (long)image.Width * image.Height * (image.Format == ImageFormat.R8Unorm ? 1 : 4);
+		if (image.IsRenderTarget && image.IsCube)
+			return "a render target is no cube";
+		if (image.IsCube && image.Width != image.Height)
+			return $"a cube has square faces, not {image.Width}x{image.Height}";
+		var expected = (long)image.Width * image.Height * Image.BytesPerPixel(image.Format) * (image.IsCube ? 6 : 1);
 		if (image.Data is { } data && data.Length != expected)
-			return $"a {image.Width}x{image.Height} {image.Format} image takes {expected} bytes, not {data.Length}";
+			return $"a {(image.IsCube ? "cube of " : "")}{image.Width}x{image.Height} {image.Format} {(image.IsCube ? "faces" : "image")} takes {expected} bytes, not {data.Length}";
 		return null;
 	}
 

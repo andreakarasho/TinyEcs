@@ -137,10 +137,13 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{label}: a view of layer {view.Layer} of a texture that has {of.Layers}");
 		if (view.Kind == ViewKind.CubeArray && of.Layers % 6 != 0)
 			Mistakes.Add($"{label}: a view of cubes of a texture that has {of.Layers} layers, not six for each");
+		if (view.Kind == ViewKind.Cube && of.Layers != 6)
+			Mistakes.Add($"{label}: a view of a cube of a texture that has {of.Layers} layers, not six");
 		var kind = view.Kind switch
 		{
 			ViewKind.Array => BindingKind.DepthTextureArray,
 			ViewKind.CubeArray => BindingKind.DepthCubeArray,
+			ViewKind.Cube => BindingKind.CubeTexture,
 			_ => BindingKind.Texture,
 		};
 		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = kind }));
@@ -222,7 +225,11 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{item.Label}: a buffer was written with {data.Length} bytes, not a multiple of 4");
 	}
 
-	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow) => Write(texture.Value, "a texture");
+	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer)
+	{
+		if (Write(texture.Value, "a texture") is { } item && layer >= item.Layers)
+			Mistakes.Add($"{item.Label}: a texture was written in layer {layer}, and has {item.Layers}");
+	}
 
 	private Item? Write(nint id, string what)
 	{
@@ -341,7 +348,7 @@ public sealed class BlankDevice : RenderDevice
 			foreach (var target in _given)
 			{
 				device.Use(target);
-				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.DepthCubeArray)
+				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.DepthCubeArray or BindingKind.CubeTexture)
 					Mistake("it draws into all layers of a texture at once");
 			}
 		}

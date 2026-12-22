@@ -32,18 +32,19 @@ internal sealed class Mipmaps : IDisposable
 		_layout = pipelines.AddLayout([_group]);
 	}
 
-	/// <summary>Records a pass for each level below the first, which has the pixels. False when the GPU refused any of it: the rest is empty then.</summary>
+	/// <summary>Records a pass for each level below the first, which has the pixels, and for each face of a cube. False when the GPU refused any of it: the rest is empty then.</summary>
 	/// <param name="image">The image.</param>
 	/// <param name="bilinear">Clamps to the edge.</param>
 	public bool Make(in GpuImage image, SamplerId bilinear)
 	{
 		if (bilinear.IsNull || !_pipelines.TryGet(new(_shader, _shader, 0, _layout, image.Format, 1, BlendMode.Replace), out var pipeline))
 			return false;
+		for (var layer = 0; layer < (image.IsCube ? 6 : 1); layer++)
 		for (var level = 1; level < image.MipLevels; level++)
 		{
 			// Views of an sRGB image decode and encode, so that light is averaged.
-			var above = _device.CreateView(ViewLabel, image.Texture, new(image.Format, level - 1));
-			var target = _device.CreateView(ViewLabel, image.Texture, new(image.Format, level));
+			var above = _device.CreateView(ViewLabel, image.Texture, new(image.Format, level - 1, Layer: layer));
+			var target = _device.CreateView(ViewLabel, image.Texture, new(image.Format, level, Layer: layer));
 			var group = above.IsNull || target.IsNull ? default : _device.CreateBindGroup(Label, _group, [new(0, above), new(1, bilinear)]);
 			_device.Release(above);
 			if (group.IsNull)

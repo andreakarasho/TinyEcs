@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Numerics;
+using System.Text;
 using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -25,6 +27,8 @@ public class ImageTests
 		Assert.Throws<ArgumentException>(() => Image.FromPixels(2, 2, new byte[16], ImageFormat.R8Unorm));
 		Assert.Equal(2, Image.FromPixels(2, 2, new byte[16]).Width);
 		Assert.Equal(4, Image.FromPixels(2, 2, new byte[4], ImageFormat.R8Unorm).Data!.Length);
+		Assert.Throws<ArgumentException>(() => Image.FromPixels(2, 2, new byte[16], ImageFormat.Rgba16Float));
+		Assert.Equal(32, Image.FromPixels(2, 2, new byte[32], ImageFormat.Rgba16Float).Data!.Length);
 		Assert.Throws<ArgumentOutOfRangeException>(() => Image.FromPixels(0, 2, []));
 	}
 
@@ -51,6 +55,119 @@ public class ImageTests
 			File.Delete(path);
 		}
 	}
+
+	/// <summary>A Radiance file. A pixel is red, green, blue and the exponent: 128 is 1 with the exponent 129.</summary>
+	private static byte[] Hdr(int width, int height, bool isCompressed, Func<int, int, byte[]> pixel, string size = "", string kind = "#?RADIANCE")
+	{
+		var file = new MemoryStream();
+		file.Write(Encoding.ASCII.GetBytes($"{kind}\nEXPOSURE=1.0\nFORMAT=32-bit_rle_rgbe\n\n{(size.Length > 0 ? size : $"-Y {height} +X {width}")}\n"));
+		for (var y = 0; y < height; y++)
+		{
+			if (!isCompressed)
+			{
+				for (var x = 0; x < width; x++)
+					file.Write(pixel(x, y));
+				continue;
+			}
+			// Channel by channel: runs of what is the same, and what is alone.
+			file.Write([2, 2, (byte)(width >> 8), (byte)width]);
+			for (var channel = 0; channel < 4; channel++)
+			{
+				for (int x = 0, count; x < width; x += count)
+				{
+					var value = pixel(x, y)[channel];
+					for (count = 1; count < 127 && x + count < width && pixel(x + count, y)[channel] == value;)
+						count++;
+					file.Write([(byte)(count > 1 ? 128 + count : 1), value]);
+				}
+			}
+		}
+		return file.ToArray();
+	}
+
+	private static byte[] TwoRows(int x, int y) => [128, 64, 32, (byte)(129 + y)];
+
+	[Theory]
+	[InlineData(false, "#?RADIANCE")]
+	[InlineData(true, "#?RADIANCE")]
+	[InlineData(true, "#?RGBE")]
+	public void HdrIsRead(bool isCompressed, string kind)
+	{
+		var bytes = Hdr(16, 2, isCompressed, (x, y) => x == 3 ? [0, 255, 0, 128] : TwoRows(x, y), kind: kind);
+		var image = Image.FromEncoded(bytes);
+		Assert.Equal((16, 2, ImageFormat.Rgba16Float, 16 * 2 * 8), (image.Width, image.Height, image.Format, image.Data!.Length));
+		for (var x = 0; x < 16; x++)
+		{
+			Assert.Equal(x == 3 ? new(0, 255 / 256f, 0, 1) : new Vector4(1, 0.5f, 0.25f, 1), CubeImageTests.At(image, x, 0));
+			Assert.Equal(x == 3 ? new(0, 255 / 256f, 0, 1) : new Vector4(2, 1, 0.5f, 1), CubeImageTests.At(image, x, 1));
+		}
+
+		var path = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllBytes(path, bytes);
+			Assert.Equal(image.Data, Image.FromFile(path).Data);
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
+	// The decoder reads it wrongly.
+	[Fact]
+	public void TooNarrow()
+	{
+		Assert.Contains("8", Assert.Throws<InvalidDataException>(() => Image.FromEncoded(Hdr(7, 2, false, TwoRows))).Message);
+		Assert.Equal(new(2, 1, 0.5f, 1), CubeImageTests.At(Image.FromEncoded(Hdr(8, 2, false, TwoRows)), 7, 1));
+	}
+
+	[Fact]
+	public void TooBright()
+	{
+		// 128 * 2^23 is a little more than 1e9; the last exponent is the largest there is.
+		var image = Image.FromEncoded(Hdr(8, 2, true, (x, y) => [128, 255, 1, (byte)(y == 0 ? 159 : 255)]));
+		Assert.Equal(new(65504, 65504, 65504, 1), CubeImageTests.At(image, 0, 0));
+		Assert.Equal(new(65504, 65504, 65504, 1), CubeImageTests.At(image, 7, 1));
+	}
+
+	[Fact]
+	public void DamagedHdr() => DamagedPictures.InTime(() =>
+	{
+		foreach (var size in new[] { "-Y 60000 +X 60000", "-Y 8191 +X 16384", "-Y 2 +X 60000000", "-Y 0 +X 16", "-Y 2 +X 0", "+Y 2 +X 16" })
+		{
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			Assert.Throws<InvalidDataException>(() => Image.FromEncoded(Hdr(16, 2, false, TwoRows, size)));
+			Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+		}
+
+		var random = new Random(1);
+		var (loaded, refused, longest) = (0, 0, TimeSpan.Zero);
+		byte[][] files = [Hdr(16, 4, false, (x, y) => [(byte)(x * 9), (byte)y, 7, 130]), Hdr(16, 4, true, (x, y) => [(byte)(x / 5), (byte)x, 7, 130])];
+		for (var i = 0; i < 10_000; i++)
+		{
+			var bytes = files[i % 2].ToArray();
+			for (var damage = random.Next(4); damage >= 0; damage--)
+				bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+			if (random.Next(4) == 0)
+				bytes = bytes[..random.Next(bytes.Length)];
+			var began = Stopwatch.GetTimestamp();
+			try
+			{
+				var image = Image.FromEncoded(bytes);
+				Assert.Equal(image.Width * image.Height * (image.Format == ImageFormat.Rgba16Float ? 8 : 4), image.Data!.Length);
+				loaded++;
+			}
+			catch (InvalidDataException)
+			{
+				refused++;
+			}
+			var took = Stopwatch.GetElapsedTime(began);
+			longest = took > longest ? took : longest;
+		}
+		Assert.True(longest < TimeSpan.FromSeconds(1), $"{longest}");
+		Assert.True(loaded > 1000 && refused > 1000, $"{loaded} loaded, {refused} refused");
+	});
 
 	[Fact]
 	public void CutJpegEnds() => DamagedPictures.InTime(() =>

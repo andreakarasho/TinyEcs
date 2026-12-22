@@ -162,7 +162,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private void Bind(Material material)
 	{
 		material.Changed = false;
-		var errors = _device.Errors.Count;
+		var (errors, misuses) = (_device.Errors.Count, _images.Misuses);
 		try
 		{
 			material.Traits = TKind.Traits(material.Value);
@@ -186,7 +186,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 			material.Bindings = new();
 			return;
 		}
-		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
+		// A cube as its texture is no refusal, and was reported with the name of the image.
+		NameErrorsSince(errors + _images.Misuses - misuses, "The GPU refused what it binds: it is not drawn.");
 
 		if (Layout >= 0 || !IsReady(material))
 			return;
