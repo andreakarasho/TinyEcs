@@ -168,8 +168,8 @@ public unsafe struct On<TEvent> : ITrigger, IEntityTrigger, IPropagatingTrigger
 	}
 
 	/// <summary>
-	/// Returns a new trigger with propagation enabled.
-	/// When propagating, the trigger will also fire on all parent entities up the hierarchy.
+	/// Whether the trigger goes on to the parent of the entity whose observers run now. There only the observers tied to
+	/// that parent run: global ones ran once, for <see cref="EntityId"/>, before the first of them.
 	/// </summary>
 	public void Propagate(bool propagate = true)
 	{
