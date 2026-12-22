@@ -89,6 +89,8 @@ internal enum SpriteFlags : uint
 	Smooth = 1,
 	/// <summary>The image was drawn into, and its colours are multiplied by their alpha already.</summary>
 	Premultiplied = 2,
+	/// <summary>Past this end of a tiled part, as it is in the image, another part shows what follows there.</summary>
+	GoesOnLeft = 4, GoesOnTop = 8, GoesOnRight = 16, GoesOnBottom = 32,
 }
 
 internal struct ExtractedSpriteQuad
@@ -140,7 +142,7 @@ internal sealed class ExtractedSprites(Handle<Image> white)
 				to.Instance.Uv = quad.Uv;
 				to.Instance.Color = sprite.Color;
 				to.Instance.Tiles = quad.Tiles;
-				to.Instance.Flags = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? SpriteFlags.Smooth : 0;
+				to.Instance.Flags = quad.Tiles != Vector2.Zero && images.TryGet(sprite.Image, out var image) && image.Filter == ImageFilter.Linear ? SpriteFlags.Smooth | quad.GoesOn : 0;
 				to.Image = sprite.Image == default ? white : sprite.Image;
 				to.Layers = layers.IsValid() ? layers.Ref : new();
 				to.Alpha = sprite.AlphaMode.Mode;

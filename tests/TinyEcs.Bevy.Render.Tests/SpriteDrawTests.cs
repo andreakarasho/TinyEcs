@@ -546,6 +546,47 @@ public class SpriteDrawTests : IDisposable
 		}
 	}
 
+	// Texels of 4 pixels, and 5.25 rows of them: the tile that is cut, inside a texel, is at the top now.
+	[GpuFact]
+	public void CutTileIsAtTheTopWhenFlippedY()
+	{
+		var sprite = Spawn(new() { Image = Four(), CustomSize = new(4, 5.25f), ImageMode = SpriteImageMode.Tiled(true, true, 1), FlipY = true }, 0, 0.5f);
+		_h.Get<Transform>(sprite).Scale = new(4);
+		Frame();
+		for (var fromBottom = 0; fromBottom < 21; fromBottom++)
+		{
+			var (left, right) = fromBottom / 4 % 2 == 0 ? (Red, Green) : (Blue, White);
+			var y = 41 - fromBottom;
+			Assert.Equal((y, Black, left, right, left, right, Black), (y, _h.Pixel(23, y), _h.Pixel(27, y), _h.Pixel(28, y), _h.Pixel(35, y), _h.Pixel(36, y), _h.Pixel(40, y)));
+		}
+		Assert.Equal((Black, Black), (_h.Pixel(30, 20), _h.Pixel(30, 42)));
+	}
+
+	// Slices with one tile each are the picture itself, so nothing may show where a tiled one meets another.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SmoothSlicesHaveNoSeam(bool flip)
+	{
+		// None dark, where the 1/256 that a GPU weighs texels by is a large step.
+		var pixels = new byte[4 * 4 * 4];
+		for (var i = 0; i < pixels.Length; i++)
+			pixels[i] = (byte)(i % 4 == 3 || i % 4 == i / 4 % 3 ? 255 : 120);
+		var image = Add(4, 4, pixels);
+		_h.Images.GetMut(image).Filter = ImageFilter.Linear;
+		var plain = Spawn(new() { Image = image, CustomSize = new(4, 4), FlipX = flip, FlipY = flip });
+		_h.Get<Transform>(plain).Scale = new(16);
+		Frame();
+		var expected = _h.Render.ReadImage(_h.Target);
+
+		_h.Get<Sprite>(plain).ImageMode = SpriteImageMode.Sliced(new() { Border = BorderRect.All(1), CenterScaleMode = SliceScaleMode.Tile(1), SidesScaleMode = SliceScaleMode.Tile(1) });
+		Frame();
+		Assert.Equal(9, Items);
+		var drawn = _h.Render.ReadImage(_h.Target);
+		var worst = expected.Zip(drawn, (a, b) => Math.Abs(a - b)).Max();
+		Assert.True(worst <= 6, $"off by {worst}");
+	}
+
 	[GpuFact]
 	public void TileLargerThanTheSpriteIsCut()
 	{
@@ -603,6 +644,22 @@ public class SpriteDrawTests : IDisposable
 			Image = Between(filter), Rect = new Rect { Min = new(2, 1), Max = new(4, 3) }, CustomSize = new(40, 40), ImageMode = SpriteImageMode.Tiled(true, true, 3.7f),
 		});
 		_h.Get<Transform>(sprite).Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn);
+		Frame();
+		for (var y = 0; y < 64; y++)
+		for (var x = 0; x < 64; x++)
+			Assert.Equal((x, y, 0), (x, y, _h.Pixel(x, y).G));
+		Assert.NotEqual(Black, _h.Pixel(32, 32));
+	}
+
+	// A cut without a border on that side has nothing but the next tile of the atlas past it.
+	[GpuFact]
+	public void SmoothSlicesDoNotShowWhatIsBesideThem()
+	{
+		Spawn(new()
+		{
+			Image = Between(ImageFilter.Linear), Rect = new Rect { Min = new(2, 1), Max = new(4, 3) }, CustomSize = new(60, 60),
+			ImageMode = SpriteImageMode.Sliced(new() { CenterScaleMode = SliceScaleMode.Tile(7.3f) }),
+		});
 		Frame();
 		for (var y = 0; y < 64; y++)
 		for (var x = 0; x < 64; x++)

@@ -14,6 +14,7 @@ internal static class SpriteShader
 		// SpriteFlags
 		const SMOOTH = 1u;
 		const PREMULTIPLIED = 2u;
+		const GOES_ON = vec4u(4, 8, 16, 32); // left, top, right, bottom
 		struct Varyings {
 			@builtin(position) position: vec4f,
 			@location(0) @interpolate(perspective, centroid) place: vec2f,
@@ -78,7 +79,11 @@ internal static class SpriteShader
 			let smooth_tiles = (in.flags & SMOOTH) != 0;
 			let edge = min(vec2f(select(1.0 / 256.0, 0.5, smooth_tiles)), size / 2);
 			let at = (in.place - tile) * size;
-			let near = select(at, clamp(at, edge, size - edge), repeats);
+			// But for the ends where another part of a sliced sprite goes on with the picture.
+			let goes_on = (vec4u(in.flags) & GOES_ON) != vec4u(0);
+			let from_edge = select(edge, vec2f(0), goes_on.xy & (tile == vec2f(0)));
+			let to_edge = size - select(edge, vec2f(0), goes_on.zw & (tile == last));
+			let near = select(at, clamp(at, from_edge, to_edge), repeats);
 			if (!smooth_tiles) {
 				return texel(start + near / pixels);
 			}
