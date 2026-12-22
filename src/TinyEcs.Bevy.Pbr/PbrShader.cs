@@ -9,7 +9,7 @@ internal static class PbrShader
 		#import tinyecs::shadows
 		#import tinyecs::point_shadows
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
-		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
+		// pbr_functions.wesl, fog.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
 		struct DirectionalLight {
 			direction_to_light: vec3f,
@@ -62,6 +62,15 @@ internal static class PbrShader
 			environment_intensity: f32,
 			// Of the mirrored light. 0: there is no map.
 			environment_levels: u32,
+			fog_color: vec4f,
+			// What suns add to it: 0 for nothing.
+			fog_sun_color: vec3f,
+			fog_sun_exponent: f32,
+			// Per metre, but in mode 1: where the fog starts, and one over its length.
+			fog_extinction: vec3f,
+			// 0: there is no fog. 1 linear, 2 exponential, 3 exponential squared.
+			fog_mode: u32,
+			fog_inscattering: vec3f,
 		}
 		@group(3) @binding(0) var<uniform> lights: Lights;
 		@group(3) @binding(4) var tinyecs_tone_table: texture_2d<f32>;
@@ -89,11 +98,13 @@ internal static class PbrShader
 			N: vec3f,
 			// Towards the camera.
 			V: vec3f,
+			// Whether the fog of the camera hides it. Without a world_position it does not.
+			fog: bool,
 		}
 
 		fn pbr_input_new() -> PbrInput {
 			let material = StandardMaterial(vec4f(1), vec4f(0, 0, 0, 1), 0.5, 0, vec3f(0.5));
-			return PbrInput(material, vec3f(1), vec4f(0, 0, 0, 1), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0));
+			return PbrInput(material, vec3f(1), vec4f(0), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0), true);
 		}
 
 		fn calculate_view(world_position: vec4f) -> vec3f {
@@ -270,6 +281,10 @@ internal static class PbrShader
 			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance) * lights.environment_intensity;
 		}
 
+		// How much light of each sun gets to the surface, once it is lit: the fog need not look that up again.
+		var<private> tinyecs_sun_shadows: vec4f;
+		var<private> tinyecs_has_sun_shadows: bool = false;
+
 		fn apply_pbr_lighting(in: PbrInput) -> vec4f {
 			let base_color = in.material.base_color;
 			let metallic = in.material.metallic;
@@ -289,7 +304,7 @@ internal static class PbrShader
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
 			let world_normal = normalize_or_zero(in.world_normal);
-			let depth = -(view.view_from_world * in.world_position).z;
+			let depth = -(view.view_from_world * vec4f(input.P, 1)).z;
 			var light = ambient_light(input, in.diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, in.diffuse_occlusion);
 			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
@@ -308,12 +323,20 @@ internal static class PbrShader
 			for (; point < lights.point_count; point++) {
 				light += point_light(lights.points[point], input);
 			}
+		#ifdef NOT_SHADOW_RECEIVER
+		#else
+			tinyecs_sun_shadows = vec4f(0);
+			tinyecs_has_sun_shadows = true;
+		#endif
 			for (var i = 0u; i < lights.directional_count; i++) {
 				var shone = directional_light(i, input);
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
 				if (lights.directional[i].cascade_count > 0) {
-					shone *= fetch_directional_shadow(i, input.P, world_normal, depth);
+					let shadow = fetch_directional_shadow(i, input.P, world_normal, depth);
+					shone *= shadow;
+					// Not by an index: to write with one, the compiler of Direct3D may unroll the loop.
+					tinyecs_sun_shadows += select(vec4f(0), vec4f(shadow), vec4u(i) == vec4u(0, 1, 2, 3));
 				}
 		#endif
 				light += shone;
@@ -326,8 +349,69 @@ internal static class PbrShader
 			return tinyecs_tone_mapping(view.tonemapping, in, tinyecs_tone_table, tinyecs_tone_sampler);
 		}
 
+		// The light of the suns that fog sends to the camera, where that looks along a direction. Of a surface in the shadow of a sun there is none of that sun.
+		fn tinyecs_fog_scattering(world_position: vec3f, direction: vec3f) -> vec3f {
+			var light = vec3f(0);
+			if (all(lights.fog_sun_color == vec3f(0))) {
+				return light;
+			}
+			let depth = -(view.view_from_world * vec4f(world_position, 1)).z;
+			for (var i = 0u; i < lights.directional_count; i++) {
+				let ahead = dot(direction, lights.directional[i].direction_to_light);
+				if (ahead > 0) {
+					var shadow = 1.0;
+					if (lights.directional[i].cascade_count > 0) {
+						if (tinyecs_has_sun_shadows) {
+							shadow = tinyecs_sun_shadows[i];
+						} else {
+							// Not fetch_directional_shadow, which goes over into the next cascade: Direct3D takes much longer to compile every lit shader with a second one of it.
+							let cascade = tinyecs_cascade_at(i, depth);
+							if (cascade < lights.directional[i].cascade_count) {
+								shadow = sample_directional_cascade(i, cascade, world_position, -direction);
+							}
+						}
+					}
+					light += pow(ahead, lights.fog_sun_exponent) * shadow * lights.directional[i].color;
+				}
+			}
+			// Infinity times a colour without red would be no number.
+			return tinyecs_limited(light * view.exposure, view.tonemapping) * lights.fog_sun_color;
+		}
+
+		// Light on its way through the fog. The alpha is that of the surface.
+		fn tinyecs_fog(light: vec3f, alpha: f32, world_position: vec3f) -> vec3f {
+			let way = world_position - view.world_position;
+			let distance = length(way);
+			var lost = vec3f(saturate((distance - lights.fog_extinction.x) * lights.fog_extinction.y));
+			var added = lost;
+			if (lights.fog_mode == 2) {
+				lost = 1 - exp(-distance * lights.fog_extinction);
+				added = 1 - exp(-distance * lights.fog_inscattering);
+			} else if (lights.fog_mode == 3) {
+				let thickness = distance * lights.fog_extinction;
+				lost = 1 - exp(-thickness * thickness);
+				added = lost;
+			}
+			let left = light * (1 - lost * lights.fog_color.a);
+			// Only as much fog as there is surface: it would glow where nothing is.
+		#ifdef ADD
+			return left;
+		#else
+			let fog = (lights.fog_color.rgb + tinyecs_fog_scattering(world_position, normalize_or_zero(way))) * added * lights.fog_color.a;
+		#ifdef PREMULTIPLIED
+			return left + fog * saturate(alpha);
+		#else
+			return left + fog;
+		#endif
+		#endif
+		}
+
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
-			return apply_alpha_mode(tone_mapping(vec4f(tinyecs_limited(color.rgb, view.tonemapping), color.a)));
+			var light = tinyecs_limited(color.rgb, view.tonemapping);
+			if (lights.fog_mode != 0 && in.fog && in.world_position.w != 0) {
+				light = tinyecs_limited(tinyecs_fog(light, color.a, in.world_position.xyz), view.tonemapping);
+			}
+			return apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
 		}
 		""";
 
@@ -368,6 +452,7 @@ internal static class PbrShader
 		const DOUBLE_SIDED = 2u;
 		const NORMAL_MAP = 4u;
 		const FLIP_NORMAL_MAP_Y = 8u;
+		const FOG = 16u;
 
 		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
 		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
@@ -389,6 +474,8 @@ internal static class PbrShader
 			let uv = material.uv_transform * vec3f(in.uv, 1);
 			let base_color = material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv);
 			var pbr_input = pbr_input_new();
+			pbr_input.world_position = in.world_position;
+			pbr_input.fog = is_set(FOG);
 			if (is_set(UNLIT)) {
 				return main_pass_post_lighting_processing(pbr_input, base_color);
 			}
@@ -399,7 +486,6 @@ internal static class PbrShader
 			pbr_input.material.reflectance = material.reflectance;
 			pbr_input.material.emissive = material.emissive * vec4f(textureSample(emissive_texture, emissive_sampler, uv).rgb, 1);
 			pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
-			pbr_input.world_position = in.world_position;
 			pbr_input.V = calculate_view(in.world_position);
 
 			// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.

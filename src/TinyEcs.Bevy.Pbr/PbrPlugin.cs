@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.Pbr;
 /// <summary>
 /// Draws every <see cref="Mesh3d"/> with a <see cref="StandardMaterial"/> for the 3D cameras that see it, in the light of <see cref="PointLight"/>,
 /// <see cref="SpotLight"/>, <see cref="DirectionalLight"/> and <see cref="GlobalAmbientLight"/>, and in that of the <see cref="GeneratedEnvironmentMapLight"/> of cameras,
-/// with the shadows of the lights that ask for them, and the <see cref="Skybox"/> of cameras behind them. Add it after <see cref="RenderPlugin"/> and before the
+/// with the shadows of the lights that ask for them, the <see cref="Skybox"/> of cameras behind them, and their <see cref="DistanceFog"/>. Add it after <see cref="RenderPlugin"/> and before the
 /// first frame; other materials add a <see cref="MaterialPlugin{T}"/> after it.
 /// </summary>
 public struct PbrPlugin : IPlugin

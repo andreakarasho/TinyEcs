@@ -107,6 +107,8 @@ internal sealed class ExtractedLights
 	/// <summary>Of the cameras that have their own.</summary>
 	public readonly List<(ulong Camera, Vector3 Color)> Ambient = [];
 	public Vector3 GlobalAmbient;
+	/// <summary>Of the cameras that have one.</summary>
+	public readonly List<(ulong Camera, DistanceFog Fog)> Fogs = [];
 	/// <summary>The cameras with <see cref="ShadowFilteringMethod.Hardware2x2"/>.</summary>
 	public readonly List<ulong> Hardware2x2 = [];
 	/// <summary>As the game has it in <see cref="DirectionalLightShadowMap"/>.</summary>
@@ -122,7 +124,8 @@ internal sealed class ExtractedLights
 		Query<View<PointLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> points,
 		Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 		Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
-		Query<View<AmbientLight>> ambient, GlobalAmbientLight global, Query<View<ShadowFilteringMethod>> filters, DirectionalLightShadowMap shadowMap, PointLightShadowMap pointShadowMap)
+		Query<View<AmbientLight>> ambient, GlobalAmbientLight global, Query<View<DistanceFog>> fogs,
+		Query<View<ShadowFilteringMethod>> filters, DirectionalLightShadowMap shadowMap, PointLightShadowMap pointShadowMap)
 	{
 		HasFlatShadows = HasPointShadows = false;
 		(ShadowMapSize, PointShadowMapSize) = (shadowMap.Size, pointShadowMap.Size);
@@ -172,6 +175,10 @@ internal sealed class ExtractedLights
 		foreach (var (camera, light) in ambient)
 			Ambient.Add((camera.Ref, AmbientColor(light.Ref.Color, light.Ref.Brightness)));
 		GlobalAmbient = AmbientColor(global.Color, global.Brightness);
+
+		Fogs.Clear();
+		foreach (var (camera, fog) in fogs)
+			Fogs.Add((camera.Ref, fog.Ref));
 	}
 
 	public Vector3 AmbientOf(ulong camera)
@@ -182,6 +189,16 @@ internal sealed class ExtractedLights
 				return color;
 		}
 		return GlobalAmbient;
+	}
+
+	public FogUniform FogOf(ulong camera)
+	{
+		foreach (ref readonly var entry in CollectionsMarshal.AsSpan(Fogs))
+		{
+			if (entry.Camera == camera)
+				return FogUniform.Of(entry.Fog);
+		}
+		return default;
 	}
 
 	private static Vector3 AmbientColor(Color color, float brightness)
@@ -362,9 +379,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(NearZ + 32)] public Vector4 EnvironmentRotation;
 		[FieldOffset(NearZ + 48)] public float EnvironmentIntensity;
 		[FieldOffset(NearZ + 52)] public int EnvironmentLevels;
+		[FieldOffset(NearZ + 64)] public FogUniform Fog;
 	}
 
-	private const int NearZ = 1888 + LightChoice.Max * 64, LightsSize = NearZ + 64;
+	private const int NearZ = 1888 + LightChoice.Max * 64, LightsSize = NearZ + 128;
 
 	private readonly RenderDevice _device;
 	private readonly ShadowMaps _maps;
@@ -470,6 +488,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 			EnvironmentRotation = Skybox.RotationOf(surroundings.Rotation),
 			EnvironmentIntensity = surroundings.Intensity,
 			EnvironmentLevels = environment.Levels,
+			Fog = lights.FogOf(camera),
 			Ambient = lights.AmbientOf(camera),
 			ShadowFilter = lights.Hardware2x2.Contains(camera) ? ShadowFilteringMethod.Hardware2x2 : ShadowFilteringMethod.Gaussian,
 		};
@@ -571,8 +590,9 @@ internal static class LightPlugin
 			Query<View<PointLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> points,
 			Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 			Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
-			Query<View<AmbientLight>> ambient, Res<GlobalAmbientLight> global, Query<View<ShadowFilteringMethod>> filters, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
-			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, filters, shadowMap.Value, pointShadowMap.Value))
+			Query<View<AmbientLight>> ambient, Res<GlobalAmbientLight> global, Query<View<DistanceFog>> fogs,
+			Query<View<ShadowFilteringMethod>> filters, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
+			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, fogs, filters, shadowMap.Value, pointShadowMap.Value))
 			.InStage(RenderStages.Extract).InSet(Extracted).Build();
 		render.App.AddSystem((Res<ExtractedLights> lights, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<LightChoices> choices, Res<ShadowMaps> maps) =>
 			{

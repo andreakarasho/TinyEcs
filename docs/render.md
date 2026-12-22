@@ -480,7 +480,8 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 }
 ```
 
-`pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
+`pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the fog, the tone curve and the alpha. Without a `world_position` it
+has no fog.
 `MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 

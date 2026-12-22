@@ -93,10 +93,11 @@ public struct AlphaMode
 /// <item><c>pbr_input_new() -> PbrInput</c>: a white surface to change. Its <c>material</c> has <c>base_color</c>, <c>emissive</c>
 /// (its alpha is the <see cref="StandardMaterial.EmissiveExposureWeight"/>), <c>perceptual_roughness</c>, <c>metallic</c> and
 /// <c>reflectance</c>; beside it are <c>world_position</c>, <c>world_normal</c> (of the mesh), <c>N</c> (the normal that is lit) and <c>V</c> (to the camera), both of
-/// length 1, and <c>diffuse_occlusion</c>.</item>
+/// length 1, <c>diffuse_occlusion</c>, and <c>fog</c>, false for a surface that the
+/// <see cref="DistanceFog"/> of a camera does not hide. One that never fills in its <c>world_position</c> has no fog either.</item>
 /// <item><c>calculate_view(world_position: vec4f) -> vec3f</c>: the <c>V</c>.</item>
 /// <item><c>apply_pbr_lighting(in: PbrInput) -> vec4f</c>: the colour in the light of the camera's lights.</item>
-/// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the <see cref="Tonemapping"/> of the camera, which one with <see cref="Hdr"/> applies later, then
+/// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the fog and the <see cref="Tonemapping"/> of the camera, which one with <see cref="Hdr"/> applies later, then
 /// <c>apply_alpha_mode</c>. Return what it gives.</item>
 /// </list>
 /// Names that begin with <c>tinyecs_</c> are taken as well.

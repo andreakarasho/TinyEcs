@@ -518,7 +518,7 @@ public sealed class BlankDeviceTests
 				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky);
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
-				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image });
+				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(new Camera { Order = 6, ClearColor = ClearColorConfig.None, Viewport = new() { Width = 50, Height = 40 } });
 
 			Sprites(photo, small, picture, _page);

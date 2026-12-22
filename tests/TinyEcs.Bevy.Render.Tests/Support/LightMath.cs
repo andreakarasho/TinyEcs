@@ -75,6 +75,33 @@ internal static class LightMath
 		}
 	}
 
+	/// <summary>What is left of light on its way through a fog, and what the fog adds.</summary>
+	/// <param name="fog">The fog.</param>
+	/// <param name="light">At the far end.</param>
+	/// <param name="way">From the camera to there.</param>
+	/// <param name="suns">The sum of <see cref="SunInFog"/>.</param>
+	public static Vector3 Fog(in DistanceFog fog, Vector3 light, Vector3 way, Vector3 suns = default)
+	{
+		var (kind, a, b, distance) = (fog.Falloff.Kind, fog.Falloff.A, fog.Falloff.B, way.Length());
+		var color = Linear(fog.Color) + suns;
+		if (kind == FogFalloffKind.Atmospheric)
+			return light * (Vector3.One - Share(a) * fog.Color.A) + color * Share(b) * fog.Color.A;
+		var share = kind switch
+		{
+			FogFalloffKind.Linear => 1 - Saturate((a.Y - distance) / (a.Y - a.X)),
+			FogFalloffKind.Exponential => 1 - MathF.Exp(-distance * a.X),
+			_ => 1 - MathF.Exp(-MathF.Pow(distance * a.X, 2)),
+		};
+		return Vector3.Lerp(light, color, share * fog.Color.A);
+
+		Vector3 Share(Vector3 density) => Vector3.One - Vector3.Exp(-distance * density);
+	}
+
+	/// <summary>The light of a sun in a fog that nothing shadows.</summary>
+	public static Vector3 SunInFog(in DistanceFog fog, Vector3 way, in DirectionalLight light, in Transform at)
+		=> MathF.Pow(MathF.Max(Vector3.Dot(Vector3.Normalize(way), -at.Forward), 0), fog.DirectionalLightExponent) * light.Illuminance * Exposure
+			* Linear(light.Color) * Linear(fog.DirectionalLightColor) * fog.DirectionalLightColor.A;
+
 	private static readonly Lazy<Vector3[]> s_table = new(() => ToneTable.Decode(ToneTable.Open()));
 
 	// The mean of the eight pixels of the table around a colour, by how near they are.

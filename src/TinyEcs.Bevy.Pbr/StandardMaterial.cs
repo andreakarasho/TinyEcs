@@ -32,6 +32,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		DoubleSided = 2,
 		NormalMap = 4,
 		FlipNormalMapY = 8,
+		Fog = 16,
 	}
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
@@ -64,6 +65,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public bool DoubleSided;
 	/// <summary>Whether it shows its base colour alone, whatever light there is. The <see cref="Tonemapping"/> of the camera still changes it, as in Bevy.</summary>
 	public bool Unlit;
+	/// <summary>Whether it is hidden by the <see cref="DistanceFog"/> of a camera, <see cref="Unlit"/> or not. True.</summary>
+	public bool FogEnabled;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -76,6 +79,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		BaseColor = SpecularTint = Color.White;
 		PerceptualRoughness = Reflectance = 0.5f;
 		CullMode = CullMode.Back;
+		FogEnabled = true;
 		UvTransform = Matrix3x2.Identity;
 	}
 
@@ -109,7 +113,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			UvTransform = UvTransform,
 			Metallic = Metallic,
 			Flags = (Unlit ? Flags.Unlit : 0) | (DoubleSided ? Flags.DoubleSided : 0)
-				| (NormalMapTexture != default ? Flags.NormalMap : 0) | (FlipNormalMapY ? Flags.FlipNormalMapY : 0),
+				| (NormalMapTexture != default ? Flags.NormalMap : 0) | (FlipNormalMapY ? Flags.FlipNormalMapY : 0) | (FogEnabled ? Flags.Fog : 0),
 		});
 		BindTexture(ref builder, 1, BaseColorTexture);
 		BindTexture(ref builder, 3, MetallicRoughnessTexture);
