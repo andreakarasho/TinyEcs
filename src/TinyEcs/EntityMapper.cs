@@ -385,11 +385,11 @@ public static class TypedRelationshipEx
 
 	public static EcsID GetParent<TKind>(this World world, EcsID child)
 		where TKind : struct
-		=> world.GetTypedRelationshipMapper<TKind>().GetParent(child);
+		=> world.FindTypedRelationshipMapper<TKind>()?.GetParent(child) ?? 0;
 
 	public static List<EcsID>? GetChildren<TKind>(this World world, EcsID parent)
 		where TKind : struct
-		=> world.GetTypedRelationshipMapper<TKind>().GetChildren(parent);
+		=> world.FindTypedRelationshipMapper<TKind>()?.GetChildren(parent);
 
 	public static EntityView AddChild<TKind>(this EntityView entity, EcsID childId, int index = -1)
 		where TKind : struct

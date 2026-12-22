@@ -4,17 +4,23 @@ public sealed partial class World
 {
 	private readonly Dictionary<Type, object> _typedRelationshipMappers = new();
 
+	/// <summary>
+	/// Null when nothing has used the kind yet. For what only reads: systems that run in parallel do it, so it must not make one.
+	/// </summary>
+	internal TypedRelationshipMapper<TKind>? FindTypedRelationshipMapper<TKind>() where TKind : struct
+		=> _typedRelationshipMappers.TryGetValue(typeof(TKind), out var mapper) ? (TypedRelationshipMapper<TKind>)mapper : null;
+
 	internal TypedRelationshipMapper<TKind> GetTypedRelationshipMapper<TKind>(
 		CleanupPolicy policy = CleanupPolicy.UnlinkDescendants)
 		where TKind : struct
 	{
-		var type = typeof(TKind);
-		if (!_typedRelationshipMappers.TryGetValue(type, out var mapper))
+		var mapper = FindTypedRelationshipMapper<TKind>();
+		if (mapper == null)
 		{
 			mapper = new TypedRelationshipMapper<TKind>(this, policy);
-			_typedRelationshipMappers[type] = mapper;
+			_typedRelationshipMappers[typeof(TKind)] = mapper;
 		}
-		return (TypedRelationshipMapper<TKind>)mapper;
+		return mapper;
 	}
 
 	/// <summary>
