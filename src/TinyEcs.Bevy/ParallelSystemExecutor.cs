@@ -101,9 +101,9 @@ internal sealed class ParallelSystemExecutor : IDisposable
 		if (helpers > 0)
 			_done.Wait(); // always barrier before returning, even if the caller threw
 
-		// The worker threads root this pool for the process lifetime unless Dispose runs
-		// (App owns no Dispose path); holding the last batch/world here would pin a
-		// dropped App's whole World — a test suite of short-lived Apps grew to 11 GB.
+		// The worker threads root this pool until the app is collected; holding the last
+		// batch/world here would keep it from ever being, with its whole World — a test
+		// suite of short-lived Apps grew to 11 GB.
 		_batch = null;
 		_world = null;
 
@@ -151,10 +151,16 @@ internal sealed class ParallelSystemExecutor : IDisposable
 		}
 	}
 
-	public void Dispose()
+	/// <summary>Tells the workers to end, without waiting for them. No batch may be running.</summary>
+	internal void Stop()
 	{
 		_shutdown = true;
 		_wake.Release(_workers.Length);
+	}
+
+	public void Dispose()
+	{
+		Stop();
 		foreach (var t in _workers)
 			t.Join();
 		_wake.Dispose();

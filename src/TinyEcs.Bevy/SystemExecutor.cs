@@ -66,5 +66,13 @@ public sealed class ThreadedSystemExecutor : SystemExecutor, IDisposable
 		}
 	}
 
-	public void Dispose() => _pool?.Dispose();
+	public void Dispose()
+	{
+		_pool?.Dispose();
+		GC.SuppressFinalize(this);
+	}
+
+	// An app is dropped, not disposed: the workers keep only the pool alive, so this runs when the
+	// app is collected and ends them.
+	~ThreadedSystemExecutor() => _pool?.Stop();
 }

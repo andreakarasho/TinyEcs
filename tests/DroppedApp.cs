@@ -9,8 +9,7 @@ public class DroppedAppTests
 	private struct B { public int Value; }
 	private struct C { public int Value; }
 
-	// The worker threads outlive their app: nothing they keep, like the array a thread caches for
-	// ArrayPool.Shared, may lead to its world.
+	// Nothing a thread keeps, like the array it caches for ArrayPool.Shared, may lead to the world.
 	[Theory]
 	[InlineData(ThreadingMode.Single)]
 	[InlineData(ThreadingMode.Multi)]
@@ -45,5 +44,38 @@ public class DroppedAppTests
 		world.Entity().Set(new A()); // a new archetype: the queries match again, on the workers
 		app.Update();
 		return new WeakReference(world);
+	}
+
+	[Fact]
+	public void ADroppedAppEndsItsWorkerThreads()
+	{
+		var workers = RunAndDropForWorkers();
+		Assert.NotEmpty(workers);
+
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+
+		Assert.All(workers, t => Assert.True(t.Join(TimeSpan.FromSeconds(5)), t.Name + " still runs"));
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private static Thread[] RunAndDropForWorkers()
+	{
+		var caller = Thread.CurrentThread;
+		var workers = new HashSet<Thread>();
+		var app = new App(new World(), ThreadingMode.Multi);
+		for (var i = 0; i < 12; i++)
+		{
+			app.AddSystem((Local<int> _) =>
+			{
+				if (Thread.CurrentThread != caller)
+					lock (workers)
+						workers.Add(Thread.CurrentThread);
+				Thread.Sleep(1);
+			}).InStage(TinyEcs.Bevy.Stage.Update).Build();
+		}
+
+		app.Update();
+		return workers.ToArray();
 	}
 }
