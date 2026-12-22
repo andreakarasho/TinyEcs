@@ -44,11 +44,13 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 {
 	// Vertices of a mesh that is no longer usual: half a megabyte.
 	private const int Large = 1 << 14;
+	// Frames that the room for such a mesh is kept without need.
+	private const int KeptFrames = 60;
 
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
 	private List<MeshVertex> _vertices = [];
-	// Vertices of the largest mesh of the frame.
-	private int _largest;
+	// Vertices of the largest mesh of the frame, and frames in a row that needed less than half the room.
+	private int _largest, _unneeded;
 
 	public Handle<Shader> VertexShader => vertexShader;
 
@@ -65,8 +67,9 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		for (var i = 0; i < extracted.Changed.Count; i++)
 			Upload(extracted.Changed[i], extracted.Values[i]);
 
-		// Kept while one that needs it changes each frame: a list has room for less than twice what it grew for.
-		if (_vertices.Capacity > Large && _vertices.Capacity / 2 > _largest)
+		// A list has room for less than twice what it grew for.
+		_unneeded = _vertices.Capacity > Large && _vertices.Capacity / 2 > _largest ? _unneeded + 1 : 0;
+		if (_unneeded > KeptFrames)
 			_vertices = [];
 	}
 

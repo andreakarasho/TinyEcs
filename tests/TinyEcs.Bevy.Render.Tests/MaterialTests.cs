@@ -554,6 +554,29 @@ public class MaterialTests : IDisposable
 		}
 	}
 
+	[GpuFact]
+	public void UniformsOfManyRemovedMaterialsAreGivenBack()
+	{
+		var materials = Materials<ColorMaterial>();
+		var square = Square();
+		Spawn(square, materials.Add(new() { Color = Color.Red }), new Transform());
+		Frame();
+		var before = OnTheGpu().Buffers;
+		for (var round = 0; round < 2; round++)
+		{
+			var many = Enumerable.Range(0, 2000).Select(_ => materials.Add(new() { Color = Color.Green })).ToArray();
+			Frame();
+			Assert.InRange(OnTheGpu().Buffers, before + 7, before + 8);
+			foreach (var material in many)
+				materials.Remove(material);
+			Frame();
+			Frame();
+			// One is kept for the next ones.
+			Assert.Equal(before + 1, OnTheGpu().Buffers);
+			Assert.Equal(Red, _h.Pixel(32, 32));
+		}
+	}
+
 	// The one it had as a mask is not what it has as the next one.
 	[GpuFact]
 	public void MaskThatWasSomethingElseBetweenHasItsNewThreshold()
@@ -617,7 +640,9 @@ public class MaterialTests : IDisposable
 		Frame();
 		var before = GC.GetTotalMemory(forceFullCollection: true);
 		Meshes.Remove(AddLarge());
-		Frame();
+		// It may be needed again soon.
+		for (var i = 0; i < 70; i++)
+			_h.Frame();
 		Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 10_000_000);
 
 		Handle<Mesh> AddLarge()
@@ -628,22 +653,26 @@ public class MaterialTests : IDisposable
 		}
 	}
 
-	[GpuFact]
-	public void LargeMeshThatChangesEachFrameAllocatesNothing()
+	[GpuTheory]
+	[InlineData(1, false)]
+	[InlineData(2, false)]
+	[InlineData(2, true)]
+	public void LargeMeshThatChangesOftenAllocatesNothing(int every, bool anotherBetween)
 	{
 		var large = Meshes.Add(new() { Positions = new Vector3[30_000] });
-		void Update()
+		var small = Square();
+		var before = 0L;
+		for (var i = 0; i < 200; i++)
 		{
-			Meshes.GetMut(large).Positions[0].X++;
+			if (i == 100)
+				before = GC.GetAllocatedBytesForCurrentThread();
+			if (i % every == 0)
+				Meshes.GetMut(large).Positions[0].X++;
+			else if (anotherBetween)
+				Meshes.GetMut(small).Positions[0].X++;
 			_h.App.Update();
 		}
-
-		for (var i = 0; i < 20; i++)
-			Update();
-		var before = GC.GetAllocatedBytesForCurrentThread();
-		for (var i = 0; i < 20; i++)
-			Update();
-		Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1000);
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 	}
 
 	[GpuFact]

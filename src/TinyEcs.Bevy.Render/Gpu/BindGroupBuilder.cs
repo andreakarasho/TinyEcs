@@ -182,14 +182,26 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 
 	/// <summary>
 	/// Copies the uniforms of the frame to the GPU, before its commands. A page at a time: a write costs microseconds
-	/// however small it is, six of them on DirectX 12.
+	/// however small it is, six of them on DirectX 12. Releases the pages that no bind group is in, but for one of each size.
 	/// </summary>
 	public unsafe void Upload()
 	{
-		foreach (var pages in _pages.Values)
+		foreach (var (size, pages) in _pages)
 		{
-			foreach (var page in pages)
+			var keptEmpty = false;
+			for (var i = pages.Count - 1; i >= 0; i--)
 			{
+				var page = pages[i];
+				if (page.Free.Count * size == page.Bytes.Length)
+				{
+					if (keptEmpty)
+					{
+						wgpuBufferRelease(page.Buffer);
+						pages.RemoveAt(i);
+						continue;
+					}
+					keptEmpty = true;
+				}
 				if (page.From >= page.To)
 					continue;
 				fixed (byte* bytes = page.Bytes)

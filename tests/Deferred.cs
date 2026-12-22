@@ -340,6 +340,47 @@ namespace TinyEcs.Tests
 				world.EndDeferred();
 			}
 		}
+
+		// By time, as nothing else shows it: 1.0 to 1.3 times as long, over 200 times when what is left of the large one counts.
+		[Fact]
+		public void Deferred_SmallFlushesTakeNoLongerAfterALargeOne()
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var entities = new EntityView[400_000];
+			for (var i = 0; i < entities.Length; i++)
+				entities[i] = world.Entity();
+
+			var before = Small();
+			Flush(entities);
+			Assert.InRange(Small() / before, 0, 10);
+
+			// The best of 10 times 1,000 flushes.
+			double Small()
+			{
+				var best = double.MaxValue;
+				for (var i = 0; i < 10; i++)
+				{
+					var start = System.Diagnostics.Stopwatch.GetTimestamp();
+					for (var j = 0; j < 500; j++)
+						Flush(entities.AsSpan(0, 1));
+					best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+				}
+				return best;
+			}
+
+			void Flush(ReadOnlySpan<EntityView> all)
+			{
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Set(new Number { Value = 1 });
+				world.EndDeferred();
+				world.BeginDeferred();
+				foreach (var entity in all)
+					entity.Unset<Number>();
+				world.EndDeferred();
+			}
+		}
     }
 }
 

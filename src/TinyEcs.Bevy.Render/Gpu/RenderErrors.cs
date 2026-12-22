@@ -54,7 +54,11 @@ internal sealed unsafe class RenderErrors
 		}
 	}
 
-	/// <summary>Drops what was added since <see cref="Count"/> was <paramref name="count"/>, before the next <see cref="Drain"/>.</summary>
+	/// <summary>
+	/// Drops every error added since <see cref="Count"/> was <paramref name="count"/>, whatever its source, before the next
+	/// <see cref="Drain"/>. Only for right after a single call to wgpu on the render thread: wgpu reports inside the call and
+	/// the render app runs on one thread, so there is no other error to lose. A lost device stays in <see cref="Lost"/>.
+	/// </summary>
 	public void Forget(int count)
 	{
 		lock (_lock)

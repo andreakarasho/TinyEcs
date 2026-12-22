@@ -252,9 +252,10 @@ public sealed partial class World
 	{
 		const int Sparse = 64;
 
+		// Without entries there may still be places to walk.
 		if (_deferredComponentCache.Count >= _deferredComponentCache.EnsureCapacity(0) / Sparse)
 			_deferredComponentCache.Clear();
-		else
+		else if (_deferredComponentCache.Count > 0)
 		{
 			foreach (var (key, _) in _deferredComponentCache)
 				_deferredComponentCache.Remove(key);
@@ -262,7 +263,7 @@ public sealed partial class World
 
 		if (_deferredUnsets.Count >= _deferredUnsets.EnsureCapacity(0) / Sparse)
 			_deferredUnsets.Clear();
-		else
+		else if (_deferredUnsets.Count > 0)
 		{
 			foreach (var key in _deferredUnsets)
 				_deferredUnsets.Remove(key);
