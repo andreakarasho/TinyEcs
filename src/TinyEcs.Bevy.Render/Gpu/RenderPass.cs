@@ -1,6 +1,3 @@
-using WebGPU;
-using static WebGPU.WebGPU;
-
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>
@@ -11,9 +8,9 @@ namespace TinyEcs.Bevy.Render;
 /// </summary>
 public readonly ref struct RenderPass
 {
-	/// <summary>Records the draws; <see cref="WgpuDevice.Native(PipelineId)"/> and the like give the handles it takes. Read it in each <see cref="IDrawer.Draw"/>, and set all that you draw with: other drawers use it too.</summary>
+	/// <summary>Records the draws. Read it in each <see cref="IDrawer.Draw"/>, and set all that you draw with: other drawers use it too.</summary>
 	// Whoever gets it may set anything with it.
-	public WGPURenderPassEncoder Encoder => State.Forget();
+	public PassEncoder Encoder => State.Forget();
 	/// <summary>Format of the colour target.</summary>
 	public TextureFormat Format { get; }
 	/// <summary>Samples per pixel.</summary>
@@ -31,22 +28,22 @@ public readonly ref struct RenderPass
 }
 
 /// <summary>
-/// What is set in a pass: setting it again does nothing. By handle, so nothing that was set may be released before
-/// the pass ends.
+/// Resource of the render app: what is set in the camera's pass that is being recorded. Setting it again does nothing.
+/// By id, so nothing that was set may be released before the pass ends.
 /// </summary>
-internal sealed unsafe class PassState
+internal sealed class PassState
 {
 	private readonly (BindGroupId Group, uint? Offset)[] _groups = new (BindGroupId, uint?)[4];
-	private readonly (BufferId Buffer, ulong Offset, ulong Size)[] _vertices = new (BufferId, ulong, ulong)[8];
-	private (BufferId Buffer, ulong Offset, ulong Size) _indices;
+	private readonly (BufferId Buffer, ulong Offset, ulong? Size)[] _vertices = new (BufferId, ulong, ulong?)[8];
+	private (BufferId Buffer, ulong Offset, ulong? Size) _indices;
 	private PipelineId _pipeline;
-	private WGPURenderPassEncoder _encoder;
+	private PassEncoder _encoder = null!;
 
 	/// <summary>How often something was set in this pass.</summary>
 	public int Sets { get; private set; }
 
 	/// <summary>Starts with nothing set.</summary>
-	public void Begin(WGPURenderPassEncoder encoder)
+	public void Begin(PassEncoder encoder)
 	{
 		_encoder = encoder;
 		Sets = 0;
@@ -54,7 +51,7 @@ internal sealed unsafe class PassState
 	}
 
 	/// <summary>The encoder, for what may set anything with it.</summary>
-	public WGPURenderPassEncoder Forget()
+	public PassEncoder Forget()
 	{
 		Array.Clear(_groups);
 		Array.Clear(_vertices);
@@ -66,36 +63,32 @@ internal sealed unsafe class PassState
 	public void SetPipeline(PipelineId pipeline)
 	{
 		if (IsNew(ref _pipeline, pipeline))
-			wgpuRenderPassEncoderSetPipeline(_encoder, WgpuDevice.Native(pipeline));
+			_encoder.SetPipeline(pipeline);
 	}
 
 	/// <param name="offset">Of the uniform with a dynamic offset, when the group has one.</param>
-	public void SetBindGroup(uint index, BindGroupId group, uint? offset = null)
+	public void SetBindGroup(int index, BindGroupId group, uint? offset = null)
 	{
-		if (!IsNew(ref _groups[index], (group, offset)))
-			return;
-		var value = offset.GetValueOrDefault();
-		wgpuRenderPassEncoderSetBindGroup(_encoder, index, WgpuDevice.Native(group), offset.HasValue ? 1u : 0, offset.HasValue ? &value : null);
+		if (IsNew(ref _groups[index], (group, offset)))
+			_encoder.SetBindGroup(index, group, offset);
 	}
 
-	public void SetVertexBuffer(uint slot, BufferId buffer, ulong offset = 0, ulong size = WGPU_WHOLE_SIZE)
+	public void SetVertexBuffer(int slot, BufferId buffer, ulong offset = 0, ulong? size = null)
 	{
 		if (IsNew(ref _vertices[slot], (buffer, offset, size)))
-			wgpuRenderPassEncoderSetVertexBuffer(_encoder, slot, WgpuDevice.Native(buffer), offset, size);
+			_encoder.SetVertexBuffer(slot, buffer, offset, size);
 	}
 
 	/// <summary>Sets indices of 32 bits.</summary>
-	public void SetIndexBuffer(BufferId buffer, ulong offset = 0, ulong size = WGPU_WHOLE_SIZE)
+	public void SetIndexBuffer(BufferId buffer, ulong offset = 0, ulong? size = null)
 	{
 		if (IsNew(ref _indices, (buffer, offset, size)))
-			wgpuRenderPassEncoderSetIndexBuffer(_encoder, WgpuDevice.Native(buffer), WGPUIndexFormat.Uint32, offset, size);
+			_encoder.SetIndexBuffer(buffer, offset, size);
 	}
 
-	public void Draw(int vertices, int instances, int firstInstance)
-		=> wgpuRenderPassEncoderDraw(_encoder, (uint)vertices, (uint)instances, 0, (uint)firstInstance);
+	public void Draw(int vertices, int instances, int firstInstance) => _encoder.Draw(vertices, instances, firstInstance);
 
-	public void DrawIndexed(int indices, int instances, int firstInstance)
-		=> wgpuRenderPassEncoderDrawIndexed(_encoder, (uint)indices, (uint)instances, 0, 0, (uint)firstInstance);
+	public void DrawIndexed(int indices, int instances, int firstInstance) => _encoder.DrawIndexed(indices, instances, firstInstance);
 
 	private bool IsNew<T>(ref T set, T value) where T : struct, IEquatable<T>
 	{

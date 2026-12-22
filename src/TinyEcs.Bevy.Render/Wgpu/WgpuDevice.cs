@@ -35,6 +35,10 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <summary>Names what is being made in <see cref="RenderDevice.Errors"/>.</summary>
 	internal readonly WgpuErrors Calls;
 
+	/// <summary>What it draws to a window with.</summary>
+	internal readonly WgpuWindow Window;
+
+	private readonly WgpuFrame _frame;
 	private bool _disposed;
 
 	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
@@ -62,6 +66,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	private WgpuDevice(bool fallback, WindowHandle window)
 	{
 		Calls = new(Errors);
+		_frame = new(this);
+		Window = new(this);
 		Instance = CreateInstance(out var unknown);
 		if (unknown is not null)
 			Errors.Add(BackendVariable, $"ignored: '{unknown}' is not vulkan, dx12, metal or gl");
@@ -109,6 +115,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		if (_disposed)
 			return;
 		_disposed = true;
+		DropFrame();
+		ReleaseWindow();
 		Calls.Detach();
 		wgpuQueueRelease(Queue);
 		wgpuDeviceRelease(Device);
@@ -231,6 +239,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <summary>The pipeline as wgpu knows it. It stays the id's: release it there.</summary>
 	public static WGPURenderPipeline Native(PipelineId pipeline) => new(pipeline.Value);
 
+	/// <summary>The encoder of a pass as wgpu knows it, to record what <see cref="PassEncoder"/> does not have. Null when the pass has ended or could not begin. Do not end or release it.</summary>
+	public static WGPURenderPassEncoder Native(PassEncoder pass) => pass is WgpuPass own ? own.Encoder : default;
+
 	/// <inheritdoc/>
 	protected override BufferId MakeBuffer(string label, BufferUsage usage, ulong size)
 	{
@@ -246,8 +257,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		return new(MakeBuffer(label, native, size).Handle);
 	}
 
-	/// <summary>For uses that <see cref="BufferUsage"/> does not have.</summary>
-	internal WGPUBuffer MakeBuffer(string label, WGPUBufferUsage usage, ulong size)
+	private WGPUBuffer MakeBuffer(string label, WGPUBufferUsage usage, ulong size)
 	{
 		var name = stackalloc byte[LabelSize];
 		WGPUBufferDescriptor descriptor = new() { label = Label(label, name), usage = usage, size = size };
@@ -428,6 +438,79 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	}
 
 	/// <inheritdoc/>
+	protected override byte[]? Read(TextureId texture, int width, int height)
+	{
+		// wgpu copies rows that start at multiples of 256 bytes.
+		var row = width * 4;
+		var stride = (row + 255) / 256 * 256;
+		var size = (nuint)stride * (nuint)height;
+		var buffer = MakeBuffer("image readback", WGPUBufferUsage.MapRead | WGPUBufferUsage.CopyDst, size);
+		if (buffer.IsNull)
+			return null;
+		try
+		{
+			var encoder = wgpuDeviceCreateCommandEncoder(Device, (WGPUCommandEncoderDescriptor*)null);
+			WGPUTexelCopyTextureInfo from = new() { texture = Native(texture), aspect = WGPUTextureAspect.All };
+			WGPUTexelCopyBufferInfo to = new() { buffer = buffer, layout = new() { bytesPerRow = (uint)stride, rowsPerImage = (uint)height } };
+			WGPUExtent3D extent = new((uint)width, (uint)height, 1);
+			wgpuCommandEncoderCopyTextureToBuffer(encoder, &from, &to, &extent);
+
+			var mapped = false;
+			var commands = WgpuFrame.Finish(this, encoder, "image readback");
+			if (commands.IsNotNull)
+			{
+				wgpuQueueSubmit(Queue, 1, &commands);
+				wgpuCommandBufferRelease(commands);
+				wgpuBufferMapAsync(buffer, WGPUMapMode.Read, 0, size, new WGPUBufferMapCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnMapped, userdata1 = &mapped });
+				wgpuDevicePoll(Device, true, null);
+			}
+			if (!mapped)
+				return null;
+
+			var pixels = new byte[row * height];
+			var data = (byte*)wgpuBufferGetConstMappedRange(buffer, 0, size);
+			for (var y = 0; y < height; y++)
+				new ReadOnlySpan<byte>(data + (long)y * stride, row).CopyTo(pixels.AsSpan(y * row));
+			wgpuBufferUnmap(buffer);
+			return pixels;
+		}
+		finally
+		{
+			wgpuBufferRelease(buffer);
+		}
+	}
+
+	/// <inheritdoc/>
+	protected override void StartFrame() => _frame.Begin();
+
+	/// <inheritdoc/>
+	protected override PassEncoder StartPass(string label, in PassDescriptor pass) => _frame.BeginPass(label, pass);
+
+	/// <inheritdoc/>
+	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height) => _frame.Copy(from, x, y, to, width, height);
+
+	/// <inheritdoc/>
+	protected override bool Check() => _frame.Check();
+
+	/// <inheritdoc/>
+	protected override bool Submit() => _frame.Submit();
+
+	/// <inheritdoc/>
+	protected override void Drop() => _frame.Release();
+
+	/// <inheritdoc/>
+	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format) => Window.Configure(window, width, height, mode, out format);
+
+	/// <inheritdoc/>
+	protected override bool Acquire(out TextureViewId view) => Window.Acquire(out view);
+
+	/// <inheritdoc/>
+	protected override void Present() => Window.Present();
+
+	/// <inheritdoc/>
+	protected override void FreeWindow() => Window.Release();
+
+	/// <inheritdoc/>
 	protected override void Free(BufferId buffer) => wgpuBufferRelease(Native(buffer));
 
 	/// <inheritdoc/>
@@ -459,6 +542,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		TextureFormat.Depth32Float => WGPUTextureFormat.Depth32Float,
 		_ => WGPUTextureFormat.Undefined,
 	};
+
+	[UnmanagedCallersOnly]
+	private static void OnMapped(WGPUMapAsyncStatus status, WGPUStringView message, void* mapped, void* _) => *(bool*)mapped = status == WGPUMapAsyncStatus.Success;
 
 	[UnmanagedCallersOnly]
 	private static void OnAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* result, void* _) => *(WGPUAdapter*)result = adapter;

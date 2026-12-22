@@ -127,7 +127,7 @@ public sealed class UiRenderPlugin : IPlugin
 			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
 			.InStage(RenderStages.Extract).Build();
 
-		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs, Res<RenderFrame> frame) => painter.Paint(ui.Value, outputs.Value, frame.Value);
+		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.Paint(ui.Value, outputs.Value);
 		if (target.Image == default)
 		{
 			render.App.AddSystem(paint).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();

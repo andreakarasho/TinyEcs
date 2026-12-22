@@ -1,12 +1,31 @@
+using TinyEcs.Bevy.Windowing;
+
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>
-/// A GPU: what all drawing is made with. A class that derives from it draws with one graphics library.
-/// <para>What it promises: nothing throws for a mistake in what is drawn. That is added to <see cref="Errors"/> under the label of the object,
-/// before the call returns; a lost device sets <see cref="RenderErrors.Lost"/>. A view keeps its texture alive, and a bind group
-/// everything it was made with. What is released while the GPU still uses it is freed when the GPU is done. What was written stays written
-/// when the frame is dropped. After it is warm, a frame allocates nothing.</para>
-/// <para>What it wants: calls from the thread that updates the app, and no write to what a command recorded in the same frame uses.</para>
+/// A GPU: what all drawing is made with. A class that derives from it draws with one graphics library. The public methods look at what they
+/// are given and call the protected ones, which get no object that is none, no pass or copy outside of a frame, and one pass at a time.
+/// <para>What an implementation promises:</para>
+/// <list type="number">
+/// <item>Nothing throws, or ends the process, for a mistake in what is drawn. It is added to <see cref="Errors"/> under the label of the object
+/// or pass, and the call returns none or false. A write has no label: what is wrong with it is not reported under that of an object. A lost
+/// device sets <see cref="RenderErrors.Lost"/> with its reason, at the latest in the next <see cref="BeginFrame"/>, <see cref="CheckFrame"/> or
+/// <see cref="SubmitFrame"/>.</item>
+/// <item>An object that is refused is reported before the call that makes it returns: callers take a smaller buffer then, or learn which material is wrong.
+/// To find mistakes in draws is best effort: a library that cannot tell says true in <see cref="CheckFrame"/> and <see cref="SubmitFrame"/>.</item>
+/// <item>A view keeps its texture alive, and a bind group everything it was made with, however long it lives. Anything else may be released once the pass
+/// that used it has ended, also before the frame is submitted: the implementation keeps it until the GPU is done.</item>
+/// <item>What was written stays written when the frame is dropped: assets are sent once.</item>
+/// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
+/// <item>After it is warm, a frame allocates nothing.</item>
+/// </list>
+/// <para>What callers promise:</para>
+/// <list type="number">
+/// <item>No call with an object that is none, but for a release or a write, which do nothing then. Others are reported.</item>
+/// <item>Nothing that was set in a pass is released before the pass ends.</item>
+/// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
+/// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>
+/// </list>
 /// </summary>
 public abstract class RenderDevice : IDisposable
 {
@@ -18,6 +37,10 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>What is reported when <see cref="CanWrite"/> says no.</summary>
 	internal const string TooLarge = "its data is larger than 2 GB";
+
+	private readonly RefusedPass _refused = new();
+	private PassEncoder? _open;
+	private bool _isInFrame, _isWrong, _isChecked, _hasWindow;
 
 	/// <summary>What went wrong; the game is told after each frame.</summary>
 	public RenderErrors Errors { get; } = new();
@@ -200,7 +223,152 @@ public abstract class RenderDevice : IDisposable
 			Write(texture, x, y, width, height, data, bytesPerRow);
 	}
 
-	/// <summary>Closes the device. What was made with it goes first.</summary>
+	/// <summary>The pixels of the first level of a texture with four bytes for each: rows from the top, without gaps. Waits for the GPU. Null when it gave none or has no room for them.</summary>
+	/// <param name="texture">One with <see cref="TextureUsage.CopySource"/>.</param>
+	/// <param name="width">Its width.</param>
+	/// <param name="height">Its height.</param>
+	public byte[]? ReadTexture(TextureId texture, int width, int height)
+		=> texture.IsNull || width <= 0 || height <= 0 || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
+
+	/// <summary>Begins a frame: what is recorded goes to the GPU with <see cref="SubmitFrame"/>. A device that was lost says so here.</summary>
+	public void BeginFrame()
+	{
+		if (_isInFrame)
+			Errors.Add("frame", "it began before the last one was submitted or dropped");
+		DropFrame();
+		PresentWindow(); // of an earlier frame: one that is held in a frame is then always its own
+		(_isInFrame, _isWrong) = (true, false);
+		StartFrame();
+	}
+
+	/// <summary>Begins a pass over one colour target. The caller ends it before the next one begins.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="pass">What it draws into.</param>
+	/// <returns>Never null: one that records nothing when it could not begin, which was reported.</returns>
+	public PassEncoder BeginPass(string label, in PassDescriptor pass)
+	{
+		var mistake = !_isInFrame ? "it began outside of a frame"
+			: _open is not null ? "it began before the last one ended"
+			: pass.Target.IsNull ? "its target is none"
+			: null;
+		var encoder = mistake is null ? StartPass(label, pass) : _refused;
+		encoder.Open(this, label);
+		if (mistake is null)
+			_open = encoder;
+		else
+			encoder.Refuse(mistake);
+		return encoder;
+	}
+
+	/// <summary>Records a copy to the top left of another texture, between two passes. An empty one does nothing.</summary>
+	/// <param name="from">One with <see cref="TextureUsage.CopySource"/>.</param>
+	/// <param name="x">Left edge in it.</param>
+	/// <param name="y">Upper edge in it.</param>
+	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format.</param>
+	/// <param name="width">Width.</param>
+	/// <param name="height">Height.</param>
+	public void CopyTexture(TextureId from, int x, int y, TextureId to, int width, int height)
+	{
+		if (!_isInFrame || _open is not null)
+			AddMistake("texture", "it was copied in a pass or outside of a frame");
+		else if (from.IsNull || to.IsNull)
+			AddMistake("texture", "it was copied from or to one that is none");
+		else if (width > 0 && height > 0)
+			Copy(from, x, y, to, width, height);
+	}
+
+	/// <summary>Whether all that was recorded so far is good and the device is there; else nothing of the frame is drawn. More may be recorded after it.</summary>
+	public bool CheckFrame()
+	{
+		if (!_isInFrame)
+			return false;
+		EndOpenPass();
+		return _isChecked = Check() && !_isWrong;
+	}
+
+	/// <summary>Sends the frame to the GPU, all at once. False when something in it was wrong, which was reported: then nothing of it is sent.</summary>
+	public bool SubmitFrame()
+	{
+		if (!_isInFrame)
+			return false;
+		EndOpenPass();
+		if (_isWrong)
+		{
+			Check(); // makes a lost device say so, which tells the caller why it failed
+			DropFrame();
+			return false;
+		}
+		_isInFrame = _isChecked = false;
+		return Submit();
+	}
+
+	/// <summary>Drops what was recorded in the frame. After <see cref="SubmitFrame"/> it does nothing.</summary>
+	public void DropFrame()
+	{
+		if (!_isInFrame)
+			return;
+		_open?.Close();
+		_isInFrame = _isChecked = false;
+		Drop();
+	}
+
+	/// <summary>Makes ready to draw to a window of that size; the same one again costs nothing. False when it cannot be drawn to, and unless
+	/// <see cref="CheckFrame"/> was true in this frame.</summary>
+	/// <param name="window">The window, which exists. Another one than before lets go of that.</param>
+	/// <param name="width">In pixels.</param>
+	/// <param name="height">In pixels.</param>
+	/// <param name="mode">Whether it waits for the screen.</param>
+	/// <param name="format">Gets the format of the views that <see cref="AcquireWindow"/> gives.</param>
+	public bool ConfigureWindow(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format)
+	{
+		PresentWindow();
+		format = TextureFormat.None;
+		if (!_isChecked || window.System == WindowSystem.None || width <= 0 || height <= 0)
+			return false;
+		if (Math.Max(width, height) <= MaxTextureSize)
+			return Configure(window, width, height, mode, out format);
+		Errors.Add("window", $"it is larger than the {MaxTextureSize} pixels on a side that this GPU can draw to");
+		return false;
+	}
+
+	/// <summary>Gives the view that the window shows next. False without an error when there is none in this frame, as while
+	/// it is being resized, and as for <see cref="ConfigureWindow"/>, which comes first.</summary>
+	/// <param name="view">Gets the view, as large as the window. It is the device's, until <see cref="PresentWindow"/>. Until then, this, <see cref="ConfigureWindow"/> and
+	/// <see cref="ReleaseWindow"/> give it back as that does, which in the same frame is a mistake.</param>
+	public bool AcquireWindow(out TextureViewId view)
+	{
+		PresentWindow();
+		view = default;
+		return _hasWindow = _isChecked && Acquire(out view);
+	}
+
+	/// <summary>Shows what was drawn to the view of <see cref="AcquireWindow"/>. It comes after <see cref="SubmitFrame"/> or <see cref="DropFrame"/>, for each view, also when
+	/// the frame was not sent: then the window shows an older picture. Before them it is a mistake, for which the frame is dropped.</summary>
+	public void PresentWindow()
+	{
+		if (!_hasWindow)
+			return;
+		if (_isInFrame)
+		{
+			const string mistake = "the view of the window was given back before the frame was submitted or dropped";
+			if (_open is not null)
+				_open.Refuse(mistake);
+			else
+				AddMistake("window", mistake);
+			DropFrame();
+		}
+		_hasWindow = false;
+		Present();
+	}
+
+	/// <summary>Lets go of the window, before it is closed. It can be configured again.</summary>
+	public void ReleaseWindow()
+	{
+		PresentWindow();
+		FreeWindow();
+	}
+
+	/// <summary>Closes the device. What was made with it goes first. Who implements it calls <see cref="DropFrame"/> and then <see cref="ReleaseWindow"/>, before the device goes.</summary>
 	public abstract void Dispose();
 
 	/// <summary>Makes what <see cref="CreateBuffer(string, BufferUsage, ulong)"/> gives. None when it is refused, after adding that to <see cref="Errors"/>; the same for all of these.</summary>
@@ -250,6 +418,61 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none, and the rectangle never empty.</summary>
 	protected abstract void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow);
+
+	/// <summary>Does what <see cref="ReadTexture"/> says. The texture is never none, and the size never empty.</summary>
+	protected abstract byte[]? Read(TextureId texture, int width, int height);
+
+	/// <summary>Does what <see cref="BeginFrame"/> says. No frame has begun.</summary>
+	protected abstract void StartFrame();
+
+	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open and with a target. It may give the same object each time.</summary>
+	protected abstract PassEncoder StartPass(string label, in PassDescriptor pass);
+
+	/// <summary>Does what <see cref="CopyTexture"/> says: in a frame, with no pass open. No texture is none, and the rectangle never empty.</summary>
+	protected abstract void Copy(TextureId from, int x, int y, TextureId to, int width, int height);
+
+	/// <summary>Does what <see cref="CheckFrame"/> says: in a frame, with no pass open. It makes a lost device say so.</summary>
+	protected abstract bool Check();
+
+	/// <summary>Does what <see cref="SubmitFrame"/> says: in a frame, with no pass open. It ends the frame also when it is false: it lets go of all that was recorded,
+	/// as <see cref="Drop"/> is not called then, and a lost device has said so.</summary>
+	protected abstract bool Submit();
+
+	/// <summary>Does what <see cref="DropFrame"/> says: in a frame, with no pass open, and never after <see cref="Submit"/>. The device may be lost, also without having said so.</summary>
+	protected abstract void Drop();
+
+	/// <summary>Does what <see cref="ConfigureWindow"/> says. After a <see cref="Check"/> that was true, with a size that a texture can have, and with no view of a window held.</summary>
+	protected abstract bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format);
+
+	/// <summary>Does what <see cref="AcquireWindow"/> says, after a <see cref="Check"/> that was true. It may be called without a <see cref="Configure"/> before.</summary>
+	protected abstract bool Acquire(out TextureViewId view);
+
+	/// <summary>Does what <see cref="PresentWindow"/> says, once after each <see cref="Acquire"/> that was true, and releases its view. Always outside of a frame, after a
+	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so: when that is why nothing was shown, it has said so afterwards.</summary>
+	protected abstract void Present();
+
+	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
+	protected abstract void FreeWindow();
+
+	/// <summary>Reports a mistake in what is recorded, for which the frame is not sent.</summary>
+	internal void AddMistake(string source, string mistake)
+	{
+		_isWrong = true;
+		Errors.Add(source, mistake);
+	}
+
+	/// <summary>A pass has ended.</summary>
+	internal void Closed(PassEncoder pass)
+	{
+		if (_open == pass)
+			_open = null;
+	}
+
+	private void EndOpenPass()
+	{
+		_open?.Refuse("it was not ended");
+		_open?.Close();
+	}
 
 	/// <summary>Whether <paramref name="count"/> items can be written at once.</summary>
 	internal bool CanWrite(int count, int stride) => (long)count * stride <= MaxWrite;

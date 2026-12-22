@@ -1,6 +1,5 @@
 using System.Numerics;
 using TinyEcs.Bevy.UI.Render;
-using WebGPU;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -331,18 +330,17 @@ public class Camera3dTests
 			Assert.Empty(phases.Value[Last()].Transparent);
 			phases.Value[Last()].Transparent.AddRange(phases.Value[0].Transparent);
 		}).InStage(RenderSteps.PhaseSort).Build();
-		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<RenderFrame> frame, Res<ViewUniforms> uniforms, Res<RenderPhases> phases) =>
+		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<PassState> state, Res<ViewUniforms> uniforms, Res<RenderPhases> phases) =>
 		{
 			if (current.Value.Index != 0 || count == 0)
 				return;
 			var texture = textures.Value.Get(views.Value.Views[0]);
-			var pass = frame.Value.BeginPass(texture.View, WGPULoadOp.Load, default, depth: texture.Depth, label: "extra");
-			frame.Value.Pass.Begin(pass);
-			uniforms.Value.Bind(frame.Value.Pass, Last());
-			var renderPass = new RenderPass(frame.Value.Pass, CameraTexture.Format, 1);
+			var pass = h.Render.Device.BeginPass("extra", new(texture.View, LoadOp.Load, Depth: texture.Depth));
+			state.Value.Begin(pass);
+			uniforms.Value.Bind(state.Value, Last());
+			var renderPass = new RenderPass(state.Value, CameraTexture.Format, 1);
 			phases.Value.Draw(ref renderPass, Last(), h.Render.Device.Errors);
-			WebGPU.WebGPU.wgpuRenderPassEncoderEnd(pass);
-			WebGPU.WebGPU.wgpuRenderPassEncoderRelease(pass);
+			pass.End();
 			drawn++;
 		}).InStage(RenderSteps.Core2d).InSet(Core2dSets.PostProcess).Build();
 

@@ -540,12 +540,12 @@ public sealed class UiPaintTests : UiScene
 		public void Paint(ref UiPaintContext context)
 		{
 			if (Wrong)
-				wgpuRenderPassEncoderDraw(context.Pass, 3, 1, 0, 0); // without a pipeline
+				context.Pass.Draw(3); // without a pipeline
 		}
 	}
 
 	// Gives the test what it was called with, and fills its box with green when it has a pipeline.
-	private sealed unsafe class Painter(Action<BoundingBox> called) : IUiPainter
+	private sealed class Painter(Action<BoundingBox> called) : IUiPainter
 	{
 		private readonly App? _render;
 		private readonly Handle<Shader> _shader;
@@ -577,10 +577,10 @@ public sealed class UiPaintTests : UiScene
 			if (_layout < 0)
 				_layout = pipelines.AddLayout([]);
 			Assert.True(pipelines.TryGet(new(_shader, _shader, 0, _layout, TextureFormat.Rgba8Unorm, 1, BlendMode.Blend), out var pipeline));
-			wgpuRenderPassEncoderSetPipeline(context.Pass, WgpuDevice.Native(pipeline));
-			wgpuRenderPassEncoderDraw(context.Pass, 3, 1, 0, 0);
+			context.Pass.SetPipeline(pipeline);
+			context.Pass.Draw(3);
 			// The next thing the UI paints is not to notice.
-			wgpuRenderPassEncoderSetScissorRect(context.Pass, 0, 0, 1, 1);
+			context.Pass.SetScissor(0, 0, 1, 1);
 		}
 	}
 
@@ -676,7 +676,7 @@ public sealed class UiPaintTests : UiScene
 		var device = RenderHarness.Device;
 		using var backdrop = new UiBackdrop(device, _h.Render.App.GetResource<PipelineCache>(), _h.GpuImages, _h.Shaders, default);
 		backdrop.Fit(device.MaxTextureSize + 1, 10);
-		Assert.False(backdrop.Begin(_h.Render.App.GetResource<RenderFrame>(), default, new(0, 0, 10, 10), default, 0));
+		Assert.False(backdrop.Begin(default, new(0, 0, 10, 10), default, 0));
 		_h.Frame();
 		Assert.StartsWith("ui backdrop", _h.Errors[0].Source);
 	}

@@ -1,6 +1,4 @@
 using System.Numerics;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -18,7 +16,7 @@ internal struct Output
 }
 
 /// <summary>Resource of the render app: the outputs. The first use of one in a frame clears it to <see cref="ClearColor"/>.</summary>
-internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, ExtractedViews views, RenderFrame frame) : IDisposable
+internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedViews views) : IDisposable
 {
 	private readonly List<RenderTarget> _cleared = [];
 	private Output _window;
@@ -69,7 +67,7 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 				return true;
 		}
 		_cleared.Add(target);
-		End(frame.BeginPass(output.IsUi ? output.Unorm : output.Srgb, WGPULoadOp.Clear, output.IsUi ? views.ClearColorOfUi : views.ClearColor, label: "clear pass"));
+		device.BeginPass("clear pass", new(output.IsUi ? output.Unorm : output.Srgb, LoadOp.Clear, output.IsUi ? views.ClearColorOfUi : views.ClearColor)).End();
 		return true;
 	}
 
@@ -101,12 +99,6 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 		device.Release(_window.Unorm);
 		device.Release(_window.Texture);
 		_window = default;
-	}
-
-	private static void End(WGPURenderPassEncoder pass)
-	{
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
 	}
 }
 

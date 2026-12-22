@@ -11,7 +11,7 @@ public sealed class PassStateTests : IDisposable
 
 	public void Dispose() => _h.Dispose();
 
-	private int Sets => _h.Render.App.GetResource<RenderFrame>().Pass.Sets;
+	private int Sets => _h.Render.App.GetResource<PassState>().Sets;
 
 	private Handle<Image> One(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));
 

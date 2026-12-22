@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
@@ -171,10 +169,10 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 		if (group.IsNull || _instances.Buffer.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
 			return;
 
-		wgpuRenderPassEncoderSetPipeline(pass.Encoder, WgpuDevice.Native(pipeline));
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, WgpuDevice.Native(group), 0, null);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, WgpuDevice.Native(_instances.Buffer), 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderDraw(pass.Encoder, 6, (uint)batch.Length, 0, (uint)batch[0].Instance);
+		pass.Encoder.SetPipeline(pipeline);
+		pass.Encoder.SetBindGroup(1, group);
+		pass.Encoder.SetVertexBuffer(0, _instances.Buffer);
+		pass.Encoder.Draw(6, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()

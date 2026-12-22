@@ -75,7 +75,7 @@ public sealed class GpuImages : IDisposable
 	}
 
 	/// <summary>Records the mipmaps of what was uploaded, after <see cref="Prepare"/>; again each frame until <see cref="Submitted"/>.</summary>
-	internal void MakeMipmaps(Mipmaps mipmaps, RenderFrame frame)
+	internal void MakeMipmaps(Mipmaps mipmaps)
 	{
 		foreach (var handle in _needMipmaps.Keys)
 		{
@@ -85,7 +85,7 @@ public sealed class GpuImages : IDisposable
 				continue;
 			}
 			ref var refused = ref CollectionsMarshal.GetValueRefOrNullRef(_needMipmaps, handle);
-			if (mipmaps.Make(frame, image, Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge)))
+			if (mipmaps.Make(image, Sampler(ImageFilter.Linear, ImageAddressMode.ClampToEdge)))
 			{
 				refused = 0;
 				continue;
