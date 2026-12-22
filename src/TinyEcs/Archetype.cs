@@ -544,7 +544,7 @@ public sealed class Archetype : IComparable<Archetype>
 					{
 						var newStack = ArrayPool<Archetype>.Shared.Rent(stack.Length << 1);
 						Array.Copy(stack, 0, newStack, 0, top);
-						ArrayPool<Archetype>.Shared.Return(stack, clearArray: false);
+						ArrayPool<Archetype>.Shared.Return(stack, clearArray: true);
 						stack = newStack;
 					}
 
@@ -554,7 +554,8 @@ public sealed class Archetype : IComparable<Archetype>
 		}
 		finally
 		{
-			ArrayPool<Archetype>.Shared.Return(stack, clearArray: false);
+			// The pool caches the array for this thread: an archetype left in it keeps its world alive.
+			ArrayPool<Archetype>.Shared.Return(stack, clearArray: true);
 		}
 	}
 
