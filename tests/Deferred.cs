@@ -317,16 +317,11 @@ namespace TinyEcs.Tests
 				entities[i] = world.Entity();
 			for (var i = 0; i < 5; i++)
 				Round();
-			// The least of a few: see SchedulesTests.AllocatedByWarmUpdates.
-			var least = long.MaxValue;
-			for (var i = 0; i < 5; i++)
-			{
-				var before = GC.GetAllocatedBytesForCurrentThread();
-				Round();
-				least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-			}
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			Round();
+			var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 			// A boxed value for each set; the tables for them would take three times as much.
-			Assert.InRange(least, 0, 10_001 * 24 + 1000);
+			Assert.InRange(allocated, 0, 10_001 * 24 + 1000);
 
 			void Round()
 			{
