@@ -64,7 +64,7 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
 }
 
-/// <summary>Draws the 3D meshes with a material of one type: those with the same mesh and material in one draw, mirrored ones in another.</summary>
+/// <summary>Draws the 3D meshes with a material of one type: those with the same mesh and material in one draw, those the view shows mirrored in another.</summary>
 internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, IMaterial<T>
 {
 	// In PhaseItem.Group, between the material and the mesh: no mesh has an index as high.
@@ -107,16 +107,19 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 
 			PhaseItem item = new()
 			{
-				Group = (ulong)mesh.Material.Index << 32 | (IsMirrored(mesh.World) ? Mirrored : 0) | mesh.Mesh.Index,
 				Drawer = _drawer,
 				Instance = i,
 			};
+			var group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index;
+			var mirrored = IsMirrored(mesh.World);
 			var center = Vector3.Transform(mesh.Box.Center, mesh.World);
 			for (var view = 0; view < cameras.Length; view++)
 			{
 				ref readonly var camera = ref cameras[view];
 				if (!camera.Is3d || !camera.Layers.Intersects(mesh.Layers) || mesh.Culled && !camera.Frustum.Intersects(mesh.Box, mesh.World))
 					continue;
+				// Mirrored twice is not mirrored.
+				item.Group = group | (mirrored != camera.Mirrored ? Mirrored : 0);
 				item.Z = Vector3.Transform(center, camera.ViewFromWorld).Z + material.Traits.DepthBias;
 				material.Traits.PhaseOf(phases[view]).Add(item);
 			}

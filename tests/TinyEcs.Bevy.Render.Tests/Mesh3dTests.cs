@@ -162,6 +162,53 @@ public class Mesh3dTests : Scene3d
 		}
 	}
 
+	[GpuTheory]
+	[InlineData(false, false)]
+	[InlineData(false, true)]
+	[InlineData(true, false)]
+	[InlineData(true, true)]
+	public void MirroredCameraDoesNotTurnObjectsInsideOut(bool byParent, bool mirroredObject)
+	{
+		DirectionMaterial.AddTo(_h);
+		Vector3 mirrored = new(-1, 1, 1);
+		var parent = World.Entity().Set(new Transform()).ID;
+		World.AddChild(parent, _camera);
+		World.Get<Transform>(byParent ? parent : _camera).Scale = mirrored;
+
+		var own = new Transform { Scale = mirroredObject ? mirrored : Vector3.One };
+		var cube = Spawn(Meshes.Add(ColouredCube()), Unlit(Color.White) with { CullMode = CullMode.Back }, own);
+		Frame();
+		Shows(Sides[4].Color);
+
+		// Normals and tangents are of the world, whoever looks.
+		World.Get<Visibility>(cube) = Visibility.Hidden;
+		var normal = Vector3.Normalize(new(0.6f, 0.2f, 0.8f));
+		var mesh = Mesh.Rectangle(2, 2);
+		mesh.Normals = [normal, normal, normal, normal];
+		var tilted = Spawn(Meshes.Add(mesh), new DirectionMaterial(), own);
+		PointsAlong(normal * own.Scale);
+		World.Get<Visibility>(tilted) = Visibility.Hidden;
+		mesh = Mesh.Rectangle(2, 2);
+		mesh.Tangents = [new(1, 0, 0, 1), new(1, 0, 0, 1), new(1, 0, 0, 1), new(1, 0, 0, 1)];
+		Spawn(Meshes.Add(mesh), new DirectionMaterial { Bitangent = 1 }, own);
+		PointsAlong(Vector3.UnitY);
+	}
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void MirroredCameraBesideAnother(bool mirroredFirst)
+	{
+		World.Get<Camera>(_camera).Viewport = new() { Width = 32, Height = 64 };
+		var other = SpawnCamera(LookingFrom(0, 0, 5), 1, new() { X = 32, Width = 32, Height = 64 });
+		World.Get<Transform>(mirroredFirst ? _camera : other).Scale = new(-1, 1, 1);
+		Spawn(Meshes.Add(ColouredCube()), Unlit(Color.White) with { CullMode = CullMode.Back });
+		Frame();
+		var near = Sides[4].Color.ToLinear();
+		ShowsLinear(near.X, near.Y, near.Z, 16);
+		ShowsLinear(near.X, near.Y, near.Z, 48);
+	}
+
 	[GpuFact]
 	public void MirroredFlatPlaneShows()
 	{
@@ -439,7 +486,7 @@ public class Mesh3dTests : Scene3d
 	public void WarmFrameAllocatesNothing()
 	{
 		DirectionMaterial.AddTo(_h);
-		SpawnCamera(LookingFrom(5, 1, 0), 1, new() { Width = 20, Height = 20 });
+		SpawnCamera(LookingFrom(5, 1, 0) with { Scale = new(-1, 1, 1) }, 1, new() { Width = 20, Height = 20 });
 		var cube = Meshes.Add(Mesh.Cuboid());
 		var bare = Mesh.Sphere(0.5f, 2);
 		(bare.Normals, bare.Tangents) = (null, null);

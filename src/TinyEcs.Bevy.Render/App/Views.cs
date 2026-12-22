@@ -18,6 +18,8 @@ public struct ExtractedView
 	public Matrix4x4 ClipFromWorld;
 	/// <summary>From the world to the camera's space, for row vectors.</summary>
 	public Matrix4x4 ViewFromWorld;
+	/// <summary>Whether it mirrors what it shows, by a negative scale: fronts go round the other way then.</summary>
+	internal bool Mirrored;
 	/// <summary>Where the camera is.</summary>
 	public Vector3 WorldPosition;
 	/// <summary>The rectangle of the world around what it shows, for 2D; without end for a perspective.</summary>
@@ -87,6 +89,7 @@ public sealed class ExtractedViews
 				Is3d = camera.Is3d,
 				ClipFromWorld = camera.ViewFromWorld * camera.ClipFromView,
 				ViewFromWorld = camera.ViewFromWorld,
+				Mirrored = camera.ViewFromWorld.GetDeterminant() < 0,
 				WorldPosition = global.Ref.Translation,
 				WorldArea = camera.WorldArea,
 				Frustum = camera.Frustum,

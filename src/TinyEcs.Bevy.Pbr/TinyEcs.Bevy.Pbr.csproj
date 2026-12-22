@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TinyEcs.Bevy.Render.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Gltf" />
   </ItemGroup>
 
   <ItemGroup>
