@@ -86,9 +86,10 @@ internal sealed class GlyphAtlas
 		GlyphBitmap bitmap;
 		while (true)
 		{
-			if (!font.Rasterize(glyph, made, out bitmap))
+			// With an empty texel on each side.
+			if (!font.Rasterize(glyph, made, out bitmap, _largest - 2))
 				return default;
-			if (Math.Max(bitmap.Width, bitmap.Height) + 2 <= _largest)
+			if (bitmap.Coverage is not null)
 				break;
 			made /= 2;
 		}
