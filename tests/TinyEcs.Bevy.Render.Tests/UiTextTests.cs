@@ -542,7 +542,7 @@ public class UiTextTests
 						foreach (var quad in p.Paint(command, scale))
 							Assert.True(float.IsFinite(quad.Rect.Min.X) && float.IsFinite(quad.Rect.Max.Y));
 						p.Text.Multiline(new MultilineText((int)size, text!) { SelStart = 0, SelEnd = 99, CaretOn = true },
-							new TextFont { Size = fontSize }, UiColor.White, command.BoundingBox, Space(scale), All, p.Quads);
+							new TextFont { Size = fontSize }, UiColor.White, command.BoundingBox, 1, Space(scale), All, p.Quads);
 					}
 	}
 
@@ -632,7 +632,7 @@ public class UiTextTests
 	private static UiPiece[] Field(Painter p, MultilineText field, float scale = 1)
 	{
 		p.Quads.Clear();
-		p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.Red, new BoundingBox(10.6f, 20.6f, field.WrapWidth, 80), Space(scale), All, p.Quads);
+		p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.Red, new BoundingBox(10.6f, 20.6f, field.WrapWidth, 80), 1, Space(scale), All, p.Quads);
 		return p.Quads.ToArray();
 	}
 
@@ -745,7 +745,7 @@ public class UiTextTests
 			p.Atlas.BeginFrame();
 			p.Quads.Clear();
 			p.Text.Text(command, spans, o, Space(1.5f), All, p.Quads);
-			p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.White, new BoundingBox(0, 0, 60, 80), Space(1.5f), All, p.Quads);
+			p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.White, new BoundingBox(0, 0, 60, 80), 1, Space(1.5f), All, p.Quads);
 			foreach (var page in p.Atlas.Pages)
 				page.TakeChanged();
 		}

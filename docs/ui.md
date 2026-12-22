@@ -715,7 +715,7 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 | `EditableText { Multiline }` | the shared editor edits it; `Multiline` = code-editor mode on a plain `Text` (hard newline rows only — pair with `TextWrap.None`) |
 | `MaskedText { Value, MaskChar }` | password: the real value; `Text` mirrors the mask |
 | `ReadOnlyText` | select + copy only, edits revert |
-| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. A `TextColor` on the same entity colours it, with `UiRenderPlugin` only: a host of your own has to read it |
+| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. `WrapWidth` and the caret are in the pixels of the styles, as `TextFont.Size` is: a host multiplies them by `UiScale`. A `TextColor` on the same entity colours it, with `UiRenderPlugin` only: a host of your own has to read it |
 | `TextSpans` | per-range colours of a `Text`, resolved per glyph by the renderer |
 | `TextCaret { Target }` | blinking "_" glyph for bespoke fields without `EditableText` |
 | `UiNoBlur` / `UiKeepFocusOnClickAway` | a press here does not blur the focused self-editable field / the field is not blurred by presses elsewhere |
@@ -729,7 +729,11 @@ Delete by word, typematic repeat on `Res<Time>` (`KeyRepeat`), multiline Enter /
 Tab-indent / Shift+Tab-outdent / column-preserving Up/Down, completion offers
 (`TextCompletion { Entity, Prefix, Items }`: Up/Down walk, Tab inserts), and
 horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
-`CharInput`.
+`CharInput`. An emoji, two UTF-16 units and two `CharInput`s, is one character: the
+caret steps over it and it is typed, deleted and undone whole. A typed half without
+the other is dropped. What a `TextLimit` or a `ReadOnlyText` refuses is no undo step; a text
+the program sets drops the steps. What is made of several code points (a family joined by ZWJ,
+a flag, a letter with a combining accent) is several characters.
 
 **Two field shapes.**
 - `UiTextField.Spawn(commands, measurer, frame, options)` builds a field on a
@@ -745,11 +749,23 @@ horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
   (`SelPaintId` under the glyphs, `CaretPaintId` over them).
   `SelfEditCaretScroll` keeps a multiline caret inside its scroll container.
 
+A wrapped `UiTextField` keeps its caret in view too: give the frame `Overflow.Scroll` and a
+`ScrollPosition` and it is scrolled when the caret moves (the wheel scrolls it freely in
+between); in a frame with `Overflow.Clip` the text moves up, as a single line moves left.
+The scroll containers around it follow the caret as well, a page that a form is in. Only what the
+user does and gaining the focus scrolls: a text the program sets does not, except that a
+self-editable node still scrolls the nearest container to its end.
+
 **Metrics.** `ITextEditMeasurer : ITextMeasurer` adds `MeasureWidth`,
 `LineHeight`, `CaretMetrics` (the ink band: Top / Height / Cell) and
-`WrapRows(text, font, size, wrapWidth, style, rows)`. If the
+`WrapRows(text, font, size, wrapWidth, style, rows)`. Implement its overload with
+`letterSpacing` too if wrapped fields have a `TextSpacing`. If the
 `UiPlugin.TextMeasurer` implements it, carets match the glyphs exactly;
-otherwise `TextEditMeasurer.For` derives them from `MeasureText`.
+otherwise `TextEditMeasurer.For` derives them from `MeasureText`. A `TextSpacing` on the
+entity with the `Text` counts for the caret, the selection and clicks as it does for the
+letters: a caret between two letters is in the middle of the space between them, and
+there is none behind the last letter, which `MeasureText` has to leave out. A
+`MultilineText` is drawn without it.
 
 **Clipboard.** `UiClipboard` resource; the host sets `Backend`
 (`IClipboardBackend { Get, Set }`) to reach the OS clipboard. Without one (or

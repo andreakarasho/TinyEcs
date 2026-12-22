@@ -200,7 +200,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 					if (command.Custom.CustomData is null && ui.Multiline.TryGetValue(command.Id, out var multiline))
 					{
 						_pieces.Clear();
-						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, Space, _clip, _pieces);
+						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, UiSpace.Usable(ui.UiScale), Space, _clip, _pieces);
 						AddPieces();
 					}
 					else if (command.Custom.CustomData is IUiPainter painter && TryShape(command.BoundingBox, default, out var custom))

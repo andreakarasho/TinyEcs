@@ -22,9 +22,6 @@ internal struct UiPiece
 /// are made at, and moved to whole, physical pixels.</summary>
 internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 {
-	// Layout arithmetic can leave a box this much smaller than the width its text was measured to.
-	private const float WidthMargin = 0.01f;
-
 	// shortcut: line breaks are found again each frame, for all of a text (8.4 ms for 100,000 characters), keep them by
 	// text, font, size and width when a UI shows such texts.
 	private readonly List<TextLine> _lines = new();
@@ -42,7 +39,7 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 		if (measurer.Find(data.FontId) is { } font && !string.IsNullOrEmpty(data.Text))
 		{
 			var box = command.BoundingBox;
-			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, box.Width > 0 ? box.Width + WidthMargin : 0, data.WrapMode, _lines);
+			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, box.Width > 0 ? box.Width + SelfEditGeometry.WidthMargin : 0, data.WrapMode, _lines);
 
 			var natural = font.LineHeight(data.FontSize);
 			var lineHeight = data.LineHeight > 0 ? data.LineHeight : natural;
@@ -84,18 +81,21 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 	}
 
 	/// <summary>Adds the selection, value and caret of a wrapped field, whose command has this box.</summary>
+	/// <param name="scale"><see cref="UiScale"/>: the field and its font are in the pixels of the styles, the box is not.</param>
 	/// <param name="clip">Lines and glyphs outside it may be left out.</param>
-	public void Multiline(in MultilineText field, in TextFont font, UiColor color, in BoundingBox box, in UiSpace space, in UiScissor clip, List<UiPiece> to)
+	public void Multiline(in MultilineText field, in TextFont font, UiColor color, in BoundingBox box, float scale, in UiSpace space, in UiScissor clip, List<UiPiece> to)
 	{
 		if (measurer.Find(font.FontId) is not { } face)
 			return;
 		var text = field.Value ?? "";
-		LineBreaker.Break(face, text, font.Size, 0, field.WrapWidth, TextWrapMode.Words, _lines);
+		// As the layout sizes other texts.
+		var size = font.Size > 0 ? (ushort)MathF.Max(1, font.Size * scale) : TextConfig.Default.FontSize;
+		LineBreaker.Break(face, text, size, 0, field.WrapWidth * scale, TextWrapMode.Words, _lines);
 
-		var (inkTop, inkHeight, _) = measurer.CaretMetrics(font.FontId, font.Size);
-		var lineHeight = face.LineHeight(font.Size);
+		var (inkTop, inkHeight, _) = measurer.CaretMetrics(font.FontId, size);
+		var lineHeight = face.LineHeight(size);
 		var (x, y) = (MathF.Truncate(box.X), MathF.Truncate(box.Y));
-		var right = field.WrapWidth > 0 ? x + field.WrapWidth : float.PositiveInfinity;
+		var right = field.WrapWidth > 0 ? x + field.WrapWidth * scale : float.PositiveInfinity;
 
 		// The same bands as those of a self-editable field (SelfEditOverlaySystem).
 		if (field.SelStart >= 0 && field.SelEnd > field.SelStart)
@@ -108,21 +108,22 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 				var row = text.AsSpan(start, Math.Min(next, text.Length) - start);
 				if (row.EndsWith("\n"))
 					row = row[..^(row.EndsWith("\r\n") ? 2 : 1)];
-				var from = measurer.MeasureWidth(row[..Math.Clamp(field.SelStart - start, 0, row.Length)], font.FontId, font.Size);
-				var end = measurer.MeasureWidth(row[..Math.Clamp(field.SelEnd - start, 0, row.Length)], font.FontId, font.Size);
+				var from = measurer.MeasureWidth(row[..Math.Clamp(field.SelStart - start, 0, row.Length)], font.FontId, size);
+				var end = measurer.MeasureWidth(row[..Math.Clamp(field.SelEnd - start, 0, row.Length)], font.FontId, size);
 				if (field.SelEnd >= next)
-					end += SelfEditGeometry.NewlineStubWidth;
+					end += SelfEditGeometry.NewlineStubWidth * scale;
 				if (SelfEditGeometry.SelectionSpan(x, from, end, x, right, out var left, out var width))
 					Fill(left, y + i * lineHeight + inkTop, width, inkHeight, SelfEditGeometry.SelectionColor, space, to);
 			}
 
 		var colors = new TextSpanCursor();
 		for (var i = 0; i < _lines.Count; i++)
-			Run(face, text, _lines[i].Start, _lines[i].Start + _lines[i].Length, font.Size, 0,
-				new Vector2(x, y + i * lineHeight + face.Ascent(font.Size)), space, clip, color, default, ref colors, to);
+			Run(face, text, _lines[i].Start, _lines[i].Start + _lines[i].Length, size, 0,
+				new Vector2(x, y + i * lineHeight + face.Ascent(size)), space, clip, color, default, ref colors, to);
 
-		if (field.CaretOn && SelfEditGeometry.CaretX(x, field.CaretX, x, right, out var caret))
-			Fill(caret, y + field.CaretY, SelfEditGeometry.CaretWidth, field.CaretH, color, space, to);
+		var caretWidth = SelfEditGeometry.CaretWidth * scale;
+		if (field.CaretOn && SelfEditGeometry.CaretX(x, field.CaretX * scale, x, right + SelfEditGeometry.CaretWidth - caretWidth, out var caret))
+			Fill(caret, y + field.CaretY * scale, caretWidth, field.CaretH * scale, color, space, to);
 	}
 
 	/// <summary>The glyphs of a line, from the pen <paramref name="at"/> on its baseline: advances as in
