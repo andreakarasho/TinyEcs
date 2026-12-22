@@ -33,14 +33,30 @@ public class FontTests
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(new byte[64]));
 	}
 
+	private static Span<byte> Table(byte[] font, ReadOnlySpan<byte> name)
+	{
+		var entry = 12;
+		while (!font.AsSpan(entry, 4).SequenceEqual(name))
+			entry += 16;
+		return font.AsSpan((int)BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(entry + 8)));
+	}
+
+	// As the symbol fonts of Windows: no table maps from Unicode.
+	[Fact]
+	public void FontWithoutAUnicodeTableThrows()
+	{
+		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var cmap = Table(bytes, "cmap"u8);
+		for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(cmap[2..]); i++)
+			BinaryPrimitives.WriteUInt32BigEndian(cmap[(4 + i * 8)..], 3 << 16); // Windows, symbol
+		Assert.NotNull(Assert.Throws<InvalidDataException>(() => Font.FromBytes(bytes)).InnerException);
+	}
+
 	// Roboto with another ascender and descender: a size is divided by their distance.
 	private static byte[] WithLine(short ascender, short descender)
 	{
 		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
-		var entry = 12;
-		while (!bytes.AsSpan(entry, 4).SequenceEqual("hhea"u8))
-			entry += 16;
-		var table = bytes.AsSpan((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(entry + 8)));
+		var table = Table(bytes, "hhea"u8);
 		BinaryPrimitives.WriteInt16BigEndian(table[4..], ascender);
 		BinaryPrimitives.WriteInt16BigEndian(table[6..], descender);
 		return bytes;
