@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -240,10 +239,10 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		if (image.IsNull || _instances.Buffer.IsNull || !_pipelines.TryGet(new(_shader, _shader, defines, _layout, pass.Format, pass.Samples, blend), out var pipeline))
 			return;
 
-		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, image, 0, null);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, _instances.Buffer, 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderDraw(pass.Encoder, 6, (uint)batch.Length, 0, (uint)batch[0].Instance);
+		pass.State.SetPipeline(pipeline);
+		pass.State.SetBindGroup(1, image);
+		pass.State.SetVertexBuffer(0, _instances.Buffer);
+		pass.State.Draw(6, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()

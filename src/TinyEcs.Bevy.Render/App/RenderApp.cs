@@ -173,6 +173,9 @@ internal sealed unsafe class RenderFrame(RenderDevice device)
 	private string _label = "";
 	private bool _good;
 
+	/// <summary>Of the camera's pass that is being recorded.</summary>
+	public readonly PassState Pass = new();
+
 	/// <summary>
 	/// Good from <see cref="RenderSteps.PrepareAssets"/> to before <see cref="FinishSets.Present"/>. Another one after
 	/// each <see cref="BeginPass"/>: read it where it is used.

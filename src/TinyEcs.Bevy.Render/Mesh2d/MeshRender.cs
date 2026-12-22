@@ -294,18 +294,18 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 			return;
 		}
 
-		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 1, material.Threshold.Group, 0, null);
-		wgpuRenderPassEncoderSetBindGroup(pass.Encoder, 2, material.Bindings.Group, 0, null);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 0, mesh.Vertices, 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderSetVertexBuffer(pass.Encoder, 1, _instances.Buffer, 0, WGPU_WHOLE_SIZE);
+		pass.State.SetPipeline(pipeline);
+		pass.State.SetBindGroup(1, material.Threshold.Group);
+		pass.State.SetBindGroup(2, material.Bindings.Group);
+		pass.State.SetVertexBuffer(0, mesh.Vertices);
+		pass.State.SetVertexBuffer(1, _instances.Buffer);
 		if (mesh.IndexCount == 0)
 		{
-			wgpuRenderPassEncoderDraw(pass.Encoder, (uint)mesh.VertexCount, (uint)batch.Length, 0, (uint)batch[0].Instance);
+			pass.State.Draw(mesh.VertexCount, batch.Length, batch[0].Instance);
 			return;
 		}
-		wgpuRenderPassEncoderSetIndexBuffer(pass.Encoder, mesh.Indices, WGPUIndexFormat.Uint32, 0, WGPU_WHOLE_SIZE);
-		wgpuRenderPassEncoderDrawIndexed(pass.Encoder, (uint)mesh.IndexCount, (uint)batch.Length, 0, 0, (uint)batch[0].Instance);
+		pass.State.SetIndexBuffer(mesh.Indices);
+		pass.State.DrawIndexed(mesh.IndexCount, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()

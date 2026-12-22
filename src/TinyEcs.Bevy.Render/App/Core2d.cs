@@ -49,8 +49,9 @@ internal static unsafe class Core2d
 
 		var pass = frame.BeginPass(texture.Samples > 1 ? texture.Multisampled : texture.View, WGPULoadOp.Clear, views.ClearOf(view),
 			texture.Samples > 1 ? texture.View : default, texture.Depth, "camera pass");
-		uniforms.Bind(pass, index);
-		var renderPass = new RenderPass(pass, CameraTexture.Format, texture.Samples);
+		frame.Pass.Begin(pass);
+		uniforms.Bind(frame.Pass, index);
+		var renderPass = new RenderPass(frame.Pass, CameraTexture.Format, texture.Samples);
 		phases.Draw(ref renderPass, index, device.Errors);
 		wgpuRenderPassEncoderEnd(pass);
 		wgpuRenderPassEncoderRelease(pass);
