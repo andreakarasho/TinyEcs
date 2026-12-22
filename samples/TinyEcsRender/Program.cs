@@ -1,66 +1,77 @@
-using SDL;
+using System.Diagnostics;
+using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Sdl;
-using static SDL.SDL3;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Render;
+using TinyEcsMonogameSample;
+using TinyEcsRender;
 
-// `--frames N` exits after N frames. `--resize-test` puts the window through a resize, a minimise and a restore at
-// another size, then closes it, as a user would. What goes wrong while drawing is written to standard error.
-var framesArg = Array.IndexOf(args, "--frames");
-var maxFrames = framesArg >= 0 ? int.Parse(args[framesArg + 1]) : int.MaxValue;
-var resizeTest = args.Contains("--resize-test");
+// --frames N         stops after N frames
+// --stress N         N moving sprites instead of the scene, without vertical sync; prints how long the frames took
+// --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG
+// --scale S          with --screenshot: the picture as a window has it on a display scaled by S
+var maxFrames = Option("--frames") is { } n ? int.Parse(n) : int.MaxValue;
+var stress = Option("--stress") is { } count ? new SpriteStress { Count = int.Parse(count) } : null;
+var screenshot = Option("--screenshot");
+var scale = Option("--scale") is { } s ? float.Parse(s) : 1;
+var size = new Vector2(1280, 720);
 
 var app = new App();
-app.AddPlugin(new SdlWindowPlugin { Title = "TinyEcsRender", Size = new(1280, 720) });
+app.AddPlugin(new SdlWindowPlugin
+{
+	Title = "TinyEcs",
+	Size = size,
+	PresentMode = stress is null ? PresentMode.AutoVsync : PresentMode.AutoNoVsync,
+});
 app.AddPlugin(new RenderPlugin());
 
-app.AddSystem((Commands commands) =>
-{
-	commands.Spawn().Insert(new Camera2d());
-	commands.Spawn().Insert(new Camera2d()).Insert(new Camera
-	{
-		Order = 1,
-		Viewport = new() { X = 20, Y = 20, Width = 200, Height = 120 },
-		ClearColor = ClearColorConfig.Custom(Color.FromHex(0x4C8DFFFF)),
-	});
-}).InStage(Stage.Startup).Build();
+RenderTarget target = default;
+if (screenshot is not null)
+	target.Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget((int)(size.X * scale), (int)(size.Y * scale)));
 
-var events = app.GetResource<WindowEvents>();
-var frame = 0;
-while (!events.CloseRequested && frame < maxFrames)
+if (stress is not null)
 {
-	if (resizeTest)
-		ResizeTest(frame);
-	app.Update();
-	frame++;
+	stress.Target = target;
+	app.AddPlugin(stress);
+}
+else
+{
+	app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile(ContentFile("fonts/Roboto-Regular.ttf")), Target = target });
+	app.AddPlugin(new UiTextEditPlugin());
+	app.GetResource<UiClipboard>().Backend = new OsClipboard();
+	if (screenshot is not null)
+		app.GetResource<UiZoom>().Value = scale;
+	app.AddPlugin(new ScenePlugin { Target = target, Scale = scale });
+	app.AddPlugin(new UiDemoPlugin());
 }
 
-app.GetResource<RenderApp>().Dispose();
-app.GetResource<SdlWindow>().Dispose();
-Console.WriteLine($"{frame} frames, last logical size {events.Resized}, closed {events.CloseRequested}");
-return resizeTest && !events.CloseRequested ? 1 : 0;
-
-static unsafe void ResizeTest(int frame)
+var events = app.GetResource<WindowEvents>();
+for (var frame = 0; frame < maxFrames && !events.CloseRequested; frame++)
 {
-	int count;
-	var windows = SDL_GetWindows(&count);
-	var window = windows[0];
-	SDL_free(windows);
-	switch (frame)
-	{
-		case 20:
-			SDL_SetWindowSize(window, 900, 500);
-			break;
-		case 40:
-			SDL_MinimizeWindow(window);
-			break;
-		case 70:
-			SDL_RestoreWindow(window);
-			SDL_SetWindowSize(window, 640, 480);
-			break;
-		case 110:
-			SDL_Event close = new() { window = new() { type = SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED, windowID = SDL_GetWindowID(window) } };
-			SDL_PushEvent(&close);
-			break;
-	}
+	var start = Stopwatch.GetTimestamp();
+	app.Update();
+	stress?.FrameDone(start);
+}
+stress?.Print();
+
+var render = app.GetResource<RenderApp>();
+if (screenshot is not null)
+	Png.Write(screenshot, render.ReadImage(target.Image), (int)(size.X * scale));
+render.Dispose();
+app.GetResource<SdlWindow>().Dispose();
+
+string? Option(string name)
+{
+	var i = Array.IndexOf(args, name);
+	return i < 0 ? null : args.ElementAtOrDefault(i + 1) ?? throw new ArgumentException($"{name} needs a value");
+}
+
+static string ContentFile(string name) => Path.Combine(AppContext.BaseDirectory, "Content", name);
+
+sealed class OsClipboard : IClipboardBackend
+{
+	public string? Get() => SdlClipboard.Get();
+	public bool Set(string text) => SdlClipboard.Set(text);
 }
