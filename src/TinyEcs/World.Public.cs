@@ -74,6 +74,12 @@ public sealed partial class World
 
 
 	public event Action<World, EcsID>? OnEntityCreated, OnEntityDeleted;
+
+	/// <summary>
+	/// Raised last of a deletion, after <see cref="OnEntityDeleted"/> and the <see cref="OnComponentUnset"/> of each component: the entity is gone.
+	/// </summary>
+	public event Action<World, EcsID>? OnEntityRemoved;
+
 	public event Action<World, EcsID, ComponentInfo>? OnComponentSet, OnComponentUnset;
 	public event Action<World, EcsID, ComponentInfo>? OnComponentAdded;
 	/// <summary>A component the entity already has is about to be set again: the old value is still readable.</summary>
@@ -376,6 +382,8 @@ public sealed partial class World
 			for (var i = 0; i < EntityMappers.Count; i++)
 				EntityMappers[i].Forget(entity);
 		}
+
+		OnEntityRemoved?.Invoke(this, entity);
 	}
 
 	/// <summary>
