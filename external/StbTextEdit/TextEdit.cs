@@ -785,38 +785,32 @@ public static class TextEdit
         if (state.UndoPoint == 0)
             return;
 
+        // TinyEcs, a local change: the redo step is written once its place is known. One whose text does not fit is
+        // dropped, and those after it with it: they are of a text that a redo no longer reaches.
         UndoRecord u = state.UndoRec[state.UndoPoint - 1];
-        ref UndoRecord r = ref state.UndoRec[state.RedoPoint - 1];
-        r.CharStorage = -1;
-        r.InsertLength = u.DeleteLength;
-        r.DeleteLength = u.InsertLength;
-        r.Where = u.Where;
+        if (state.UndoCharPoint + u.DeleteLength > TextEditState.UndoCharCount)
+        {
+            FlushRedo(state);
+        }
+        else
+        {
+            while (state.UndoCharPoint + u.DeleteLength > state.RedoCharPoint)
+                DiscardRedo(state);
+
+            state.RedoCharPoint -= u.DeleteLength;
+            for (int i = 0; i < u.DeleteLength; ++i)
+                state.UndoChar[state.RedoCharPoint + i] = handler.GetChar(u.Where + i);
+            state.UndoRec[--state.RedoPoint] = new UndoRecord
+            {
+                Where = u.Where,
+                InsertLength = u.DeleteLength,
+                DeleteLength = u.InsertLength,
+                CharStorage = u.DeleteLength > 0 ? state.RedoCharPoint : -1,
+            };
+        }
 
         if (u.DeleteLength > 0)
-        {
-            if (state.UndoCharPoint + u.DeleteLength >= TextEditState.UndoCharCount)
-            {
-                r.InsertLength = 0;
-            }
-            else
-            {
-                while (state.UndoCharPoint + u.DeleteLength > state.RedoCharPoint)
-                {
-                    if (state.RedoPoint == TextEditState.UndoStateCount)
-                        return;
-                    DiscardRedo(state);
-                }
-
-                r = ref state.UndoRec[state.RedoPoint - 1];
-                r.CharStorage = state.RedoCharPoint - u.DeleteLength;
-                state.RedoCharPoint = state.RedoCharPoint - u.DeleteLength;
-
-                for (int i = 0; i < u.DeleteLength; ++i)
-                    state.UndoChar[r.CharStorage + i] = handler.GetChar(u.Where + i);
-            }
-
             handler.DeleteChars(u.Where, u.DeleteLength);
-        }
 
         if (u.InsertLength > 0)
         {
@@ -827,7 +821,6 @@ public static class TextEdit
         // TinyEcs, a local change: no selection, one from before lies elsewhere in the text now. As in Redo.
         state.Cursor = state.SelectStart = state.SelectEnd = u.Where + u.InsertLength;
         state.UndoPoint--;
-        state.RedoPoint--;
     }
 
     private static void Redo(ITextEditHandler handler, TextEditState state)

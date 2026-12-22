@@ -719,6 +719,88 @@ public class UiTextFieldTests
 		Assert.Equal("a" + Emoji + "b", Value(app, field));
 	}
 
+	// Against every text there was: an undo and a redo give the one before and the one after, or nothing when the
+	// history had no room for it, and then nothing beyond it either.
+	[Theory]
+	[InlineData(6)]
+	[InlineData(120)]
+	[InlineData(400)]
+	[InlineData(1100)]
+	public void Undo_and_redo_give_the_texts_there_were(int longest)
+	{
+		var undone = 0;
+		for (var seed = 0; seed < 300; seed++)
+		{
+			var random = new Random(seed);
+			var edit = new ActiveTextEdit();
+			var texts = new System.Collections.Generic.List<string> { "" };
+			var at = 0;
+			void Edited()
+			{
+				texts.RemoveRange(at + 1, texts.Count - at - 1);
+				texts.Add(edit.Value);
+				at++;
+			}
+			for (var step = 0; step < 60; step++)
+			{
+				var before = edit.Value;
+				switch (random.Next(8))
+				{
+					case 0 or 1 or 2:
+						if (edit.State.HasSelection)
+						{
+							TextEdit.Key(edit, edit.State, TextEditKey.Delete);
+							Edited();
+						}
+						var piece = string.Concat(Enumerable.Range(0, 1 + random.Next(longest)).Select(_ => random.Next(9) == 0 ? Emoji : ((char)('a' + random.Next(26))).ToString()));
+						TextEdit.Paste(edit, edit.State, piece);
+						Edited();
+						break;
+					case 3 when edit.Length > 0:
+						int Place() => random.Next(edit.Length + 1) is var i && i > 0 && i < edit.Length && char.IsLowSurrogate(edit.Buffer[i]) ? i - 1 : i;
+						(edit.State.SelectStart, edit.State.SelectEnd) = (Place(), Place());
+						edit.State.Cursor = edit.State.SelectEnd;
+						break;
+					case 4:
+						TextEdit.Key(edit, edit.State, random.Next(2) == 0 ? TextEditKey.Backspace : TextEditKey.Delete);
+						if (edit.Value != before) Edited();
+						break;
+					case 5 or 6:
+						TextEdit.Key(edit, edit.State, TextEditKey.Undo);
+						if (edit.Value == before) { texts.RemoveRange(0, at); at = 0; break; }
+						Assert.True(at > 0 && edit.Value == texts[--at], $"seed {seed}, step {step}: undo of a text that was dropped, or to a wrong one");
+						undone++;
+						break;
+					default:
+						TextEdit.Key(edit, edit.State, TextEditKey.Redo);
+						if (edit.Value == before) { texts.RemoveRange(at + 1, texts.Count - at - 1); break; }
+						Assert.True(at + 1 < texts.Count && edit.Value == texts[++at], $"seed {seed}, step {step}: redo of a text that was dropped, or to a wrong one");
+						break;
+				}
+			}
+		}
+		Assert.True(undone > 300 * 5, $"{undone} undone");
+	}
+
+	[Fact]
+	public void A_long_insert_that_is_undone_can_be_redone_as_far_as_there_is_room()
+	{
+		var edit = new ActiveTextEdit();
+		string Text(int length) => new('x', length);
+		TextEdit.Paste(edit, edit.State, Text(999));
+		TextEdit.Key(edit, edit.State, TextEditKey.Undo);
+		Assert.Equal("", edit.Value);
+		TextEdit.Key(edit, edit.State, TextEditKey.Redo);
+		Assert.Equal(Text(999), edit.Value);
+		TextEdit.Paste(edit, edit.State, Text(1000));
+		TextEdit.Key(edit, edit.State, TextEditKey.Undo);
+		Assert.Equal(Text(999), edit.Value);
+		TextEdit.Key(edit, edit.State, TextEditKey.Redo);
+		Assert.Equal(Text(999), edit.Value);
+		TextEdit.Key(edit, edit.State, TextEditKey.Undo);
+		Assert.Equal("", edit.Value);
+	}
+
 	[Fact]
 	public void Lone_halves_are_edited_like_letters()
 	{
