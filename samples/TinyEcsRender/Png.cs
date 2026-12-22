@@ -31,6 +31,21 @@ static class Png
 		Chunk(file, "IEND"u8, []);
 	}
 
+	/// <summary>False when <paramref name="write"/> cannot write the screenshot, which is printed.</summary>
+	public static bool TryWrite(string path, Action write)
+	{
+		try
+		{
+			write();
+			return true;
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+		{
+			Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
+			return false;
+		}
+	}
+
 	/// <summary>Throws when the file could not be written. What it holds stays, and a new one is not left behind.</summary>
 	public static void CheckWritable(string path)
 	{

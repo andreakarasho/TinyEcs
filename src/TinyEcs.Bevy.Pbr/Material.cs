@@ -21,6 +21,7 @@ public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
 	/// <summary>
 	/// Draws it as if it were nearer to the camera, when above 0: of two opaque surfaces in one place the higher one shows,
 	/// each whole number being the least step of depth. What is transparent is sorted as if it were nearer by so many units.
+	/// Do not animate it: each whole number is a pipeline of its own, which is kept.
 	/// </summary>
 	float DepthBias => 0;
 

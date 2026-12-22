@@ -90,7 +90,7 @@ public sealed class GpuImages : IDisposable
 				continue;
 			}
 
-			_device.Errors.Add(NameOf(handle), $"its mipmaps could not be made: after {MipmapTries} tries it is drawn without them");
+			_device.Errors.Add(NameOf(handle), $"its mipmaps could not be made. That is tried {MipmapTries} times, one in each frame, and then it is drawn without them");
 			if (++refused < MipmapTries)
 				continue;
 			_needMipmaps.Remove(handle);

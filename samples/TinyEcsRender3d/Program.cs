@@ -16,7 +16,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 }
 var (maxFrames, screenshot, scale, model) = options;
 var size = new Vector2(1280, 720);
-if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 
 var app = new App();
@@ -45,7 +45,7 @@ if (!complete)
 else if (screenshot is not null)
 {
 	var pixels = app.GetResource<RenderApp>().ReadImage(target.Image);
-	complete = TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+	complete = Png.TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
 }
 Close();
 return complete ? 0 : 1;
@@ -54,18 +54,4 @@ void Close()
 {
 	app.GetResource<RenderApp>().Dispose();
 	app.GetResource<SdlWindow>().Dispose();
-}
-
-static bool TryWrite(string path, Action write)
-{
-	try
-	{
-		write();
-		return true;
-	}
-	catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-	{
-		Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
-		return false;
-	}
 }

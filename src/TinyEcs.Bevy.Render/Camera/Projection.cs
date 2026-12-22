@@ -56,7 +56,9 @@ public struct Projection
 			if (!(Near > 0))
 				return "it sees nothing, as the Near of its Projection is not above 0, which a perspective needs";
 		}
-		return is3d && !(Far > Near) ? "it sees nothing, as the Far of its Projection is not above its Near" : null;
+		if (is3d && !(Far > Near))
+			return "it sees nothing, as the Far of its Projection is not above its Near";
+		return is3d && Kind == ProjectionKind.Orthographic && !float.IsFinite(Far - Near) ? "it sees nothing, as the Near or Far of its Projection is infinite, and an orthographic one needs both to be numbers" : null;
 	}
 
 	/// <summary>What an orthographic one shows, relative to the camera, in a viewport of a size in logical pixels.</summary>
