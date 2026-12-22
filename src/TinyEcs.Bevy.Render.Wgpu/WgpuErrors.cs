@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>
 /// Adds what wgpu finds wrong to the errors of a device. wgpu-native reports an error inside the call that made it, so

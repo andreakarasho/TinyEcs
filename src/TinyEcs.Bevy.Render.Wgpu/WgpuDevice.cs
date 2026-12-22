@@ -4,7 +4,7 @@ using TinyEcs.Bevy.Windowing;
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>
 /// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>. For code that calls

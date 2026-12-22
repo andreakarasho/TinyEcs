@@ -100,7 +100,7 @@ public sealed class RenderApp : IDisposable
 		return Device.ReadTexture(source.Texture, source.Width, source.Height) ?? throw new InvalidOperationException("The GPU did not give the pixels of the image.");
 	}
 
-	/// <summary>Frees everything on the GPU, and the device when <see cref="RenderPlugin"/> made it. Later updates of the game draw nothing.</summary>
+	/// <summary>Frees everything on the GPU, then the device when it was given with <see cref="RenderPlugin.OwnsDevice"/>. Later updates of the game draw nothing.</summary>
 	public void Dispose()
 	{
 		if (_disposed)

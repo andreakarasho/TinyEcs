@@ -53,21 +53,41 @@ public static class PrepareSets
 }
 
 /// <summary>
-/// Draws what cameras see, with wgpu: to the primary window and to images. Adds <see cref="TransformPlugin"/>,
+/// Draws what cameras see, to the primary window and to images, with a <see cref="RenderDevice"/>. The plugin of an implementation, such as
+/// <c>WgpuPlugin</c> of <c>TinyEcs.Bevy.Render.Wgpu</c>, opens one and adds this. Adds <see cref="TransformPlugin"/>,
 /// <see cref="CameraPlugin"/> and the asset resources. Add it after the plugin that opens the window, and before
-/// anything with a <see cref="Transform"/> is spawned. Throws when there is no GPU; later mistakes go to the
-/// handler of <see cref="App.SetErrorHandler"/>, each once.
+/// anything with a <see cref="Transform"/> is spawned. Mistakes in what is drawn go to the handler of
+/// <see cref="App.SetErrorHandler"/>, each once.
 /// </summary>
 public struct RenderPlugin : IPlugin
 {
-	/// <summary>Uses the software adapter.</summary>
-	public bool ForceFallbackAdapter;
-	/// <summary>The GPU to use; one is opened when null. It stays the caller's to dispose.</summary>
+	/// <summary>The GPU to use. It stays the caller's to dispose, after the <see cref="RenderApp"/>, unless <see cref="OwnsDevice"/> is set.</summary>
 	public RenderDevice? Device;
+	/// <summary>
+	/// Whether the plugin takes the <see cref="Device"/> over: <see cref="RenderApp.Dispose"/> disposes it last, and so does the plugin when it throws.
+	/// An app that has this plugin already skips another one, whose device is then still the caller's: it is not that of <see cref="RenderApp.Device"/>.
+	/// </summary>
+	public bool OwnsDevice;
 
 	/// <inheritdoc/>
-	/// <exception cref="InvalidOperationException">There is no GPU adapter.</exception>
+	/// <exception cref="InvalidOperationException">There is no <see cref="Device"/>.</exception>
 	public readonly void Build(App app)
+	{
+		if (Device is null)
+			throw new InvalidOperationException("RenderPlugin needs a Device. Add WgpuPlugin of TinyEcs.Bevy.Render.Wgpu instead, which opens one.");
+		var render = new RenderApp(app, Device, OwnsDevice);
+		try
+		{
+			Build(app, render);
+		}
+		catch
+		{
+			render.Dispose();
+			throw;
+		}
+	}
+
+	private static void Build(App app, RenderApp render)
 	{
 		app.AddPlugin(new TransformPlugin());
 		app.AddPlugin(new CameraPlugin());
@@ -75,8 +95,6 @@ public struct RenderPlugin : IPlugin
 		AddAssets<Mesh>(app);
 		AddAssets<TextureAtlasLayout>(app);
 
-		var device = Device ?? WgpuDevice.Create(ForceFallbackAdapter, PrimaryWindowOf(app));
-		var render = new RenderApp(app, device, ownsDevice: Device is null);
 		app.AddResource(render);
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
@@ -89,13 +107,6 @@ public struct RenderPlugin : IPlugin
 	{
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
-	}
-
-	private static WindowHandle PrimaryWindowOf(App app)
-	{
-		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
-			return window.Ref.Handle;
-		return default;
 	}
 
 	private static void AddResources(RenderApp render, Assets<Shader> shaders)

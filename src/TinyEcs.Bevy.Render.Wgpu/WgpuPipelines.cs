@@ -2,7 +2,7 @@ using System.Text;
 using WebGPU;
 using static WebGPU.WebGPU;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>Makes the pipelines of a <see cref="WgpuDevice"/>.</summary>
 internal static unsafe class WgpuPipelines

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
@@ -27,7 +28,7 @@ app.AddPlugin(new SdlWindowPlugin
 	Size = size,
 	PresentMode = count is null ? PresentMode.AutoVsync : PresentMode.AutoNoVsync,
 });
-app.AddPlugin(new RenderPlugin());
+app.AddPlugin(new WgpuPlugin());
 
 RenderTarget target = default;
 if (screenshot is not null)

@@ -13,6 +13,7 @@
     <Project Path="src/TinyEcs.Bevy.Windowing/TinyEcs.Bevy.Windowing.csproj" />
     <Project Path="src/TinyEcs.Bevy.Modding/TinyEcs.Bevy.Modding.csproj" />
     <Project Path="src/TinyEcs.Bevy.Render/TinyEcs.Bevy.Render.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Render.Wgpu/TinyEcs.Bevy.Render.Wgpu.csproj" />
     <Project Path="src/TinyEcs.Bevy.Pbr/TinyEcs.Bevy.Pbr.csproj" />
     <Project Path="src/TinyEcs.Bevy.Gltf/TinyEcs.Bevy.Gltf.csproj" />
     <Project Path="src/TinyEcs.Bevy.UI.Render/TinyEcs.Bevy.UI.Render.csproj" />
