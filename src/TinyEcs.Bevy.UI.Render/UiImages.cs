@@ -1,5 +1,4 @@
 using System.Numerics;
-using StbImageSharp;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Markup;
 using TinyEcs.Bevy.UI.Paint;
@@ -145,8 +144,9 @@ internal sealed class MarkupImages(MarkupDocuments pages, Assets<Image> images, 
 			if (!File.Exists(path))
 				throw new FileNotFoundException("no such image file.");
 			var bytes = File.ReadAllBytes(path);
-			if (ImageInfo.FromStream(new MemoryStream(bytes)) is { } info && Math.Max(info.Width, info.Height) > largest)
-				throw new InvalidDataException($"it is {info.Width}x{info.Height}, and this GPU takes up to {largest} pixels on a side.");
+			var (width, height) = Image.SizeOf(bytes);
+			if (Math.Max(width, height) > largest)
+				throw new InvalidDataException($"it is {width}x{height}, and this GPU takes up to {largest} pixels on a side.");
 			var image = Image.FromEncoded(bytes);
 			loaded = (images.Add(image), new Vector2(image.Width, image.Height));
 		}

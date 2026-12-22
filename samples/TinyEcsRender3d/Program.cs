@@ -14,7 +14,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, screenshot, scale) = options;
+var (maxFrames, screenshot, scale, model) = options;
 var size = new Vector2(1280, 720);
 if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
@@ -28,24 +28,33 @@ RenderTarget target = default;
 if (screenshot is not null)
 	target.Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget((int)(size.X * scale), (int)(size.Y * scale)));
 app.AddPlugin(new ScenePlugin { Target = target });
+if (model is not null && !Model.TryAdd(app, model))
+{
+	Close();
+	return 1;
+}
 
 var events = app.GetResource<WindowEvents>();
 var done = 0;
 for (; done < maxFrames && !events.CloseRequested; done++)
 	app.Update();
 
-var render = app.GetResource<RenderApp>();
 var complete = maxFrames == int.MaxValue || done == maxFrames;
 if (!complete)
 	Console.Error.WriteLine($"The window was closed after {done} of {maxFrames} frames{(screenshot is null ? "" : ", so there is no screenshot")}.");
 else if (screenshot is not null)
 {
-	var pixels = render.ReadImage(target.Image);
+	var pixels = app.GetResource<RenderApp>().ReadImage(target.Image);
 	complete = TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
 }
-render.Dispose();
-app.GetResource<SdlWindow>().Dispose();
+Close();
 return complete ? 0 : 1;
+
+void Close()
+{
+	app.GetResource<RenderApp>().Dispose();
+	app.GetResource<SdlWindow>().Dispose();
+}
 
 static bool TryWrite(string path, Action write)
 {

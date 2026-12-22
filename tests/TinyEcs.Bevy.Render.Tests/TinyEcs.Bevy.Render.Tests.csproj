@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\samples\TinyEcsRender3d\FlyCamera.cs" Link="FlyCamera.cs" />
+    <Compile Include="..\..\samples\TinyEcsRender\Png.cs" Link="Support\Png.cs" />
     <Content Include="..\..\samples\TinyEcsGame\Content\**\*.*" LinkBase="Content" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using TinyEcs.Bevy.Gltf;
+using TinyEcs.Bevy.Pbr;
+using TinyEcsRender;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
@@ -35,10 +37,14 @@ public sealed class GltfDamageTests : IDisposable
 		var uv = _gltf.Accessor<ushort>([0, 0, 65535, 0, 0, 65535], GltfBuilder.UShort, "VEC2", 3, ",\"normalized\":true");
 		var (at, values) = (_gltf.View([1]), _gltf.View(new byte[12]));
 		var sparse = _gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""");
-		_gltf.Images.Add($$"""{"mimeType":"image/png","bufferView":{{_gltf.View([1, 2, 3, 4])}}}""");
+		var picture = Path.Combine(_gltf.Folder, "picture.png");
+		Png.Write(picture, new byte[4 * 4 * 4], 4);
+		_gltf.Images.Add($$"""{"mimeType":"image/png","bufferView":{{_gltf.View(File.ReadAllBytes(picture))}}}""");
+		_gltf.Images.Add($$"""{"mimeType":"image/jpeg","bufferView":{{_gltf.View(DamagedPictures.Jpeg)}}}""");
 		_gltf.Samplers.Add("""{"magFilter":9728,"wrapS":33071}""");
 		_gltf.Textures.Add("""{"source":0,"sampler":0}""");
-		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]}}""");
+		_gltf.Textures.Add("""{"source":1}""");
+		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]},"normalTexture":{"index":0},"emissiveTexture":{"index":1}}""");
 		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv}", $",\"indices\":{index},\"material\":0");
 		_gltf.Mesh($"\"POSITION\":{position}", ",\"mode\":5");
 		_gltf.Cameras.Add("""{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}""");
@@ -524,9 +530,11 @@ public sealed class GltfDamageTests : IDisposable
 	public void TenThousandDamagedFiles()
 	{
 		var good = GoodGlb();
+		Assert.Equal(3, Gltf.Gltf.From(GltfFile.Read("good.glb", good), "good.glb", new(), new(), new()).Images.Count);
 		var digits = Enumerable.Range(0, good.Length).Where(at => char.IsAsciiDigit((char)good[at])).ToArray();
 		var random = new Random(1234);
 		var (read, refused, most) = (0, 0, 0L);
+		var (images, meshes, materials) = (new Assets<Image>(), new Assets<Mesh>(), new Assets<StandardMaterial>());
 		var time = Stopwatch.StartNew();
 		for (var i = 0; i < 10_000; i++)
 		{
@@ -545,8 +553,9 @@ public sealed class GltfDamageTests : IDisposable
 			try
 			{
 				// Not through the disk: a virus scanner takes 3 ms for each new file.
-				GltfFile.Read("fuzz.glb", bytes);
+				var file = GltfFile.Read("fuzz.glb", bytes);
 				read++;
+				Gltf.Gltf.From(file, "fuzz.glb", images, meshes, materials).Unload(images, meshes, materials);
 			}
 			catch (InvalidDataException)
 			{
@@ -558,6 +567,7 @@ public sealed class GltfDamageTests : IDisposable
 			}
 			most = Math.Max(most, GC.GetAllocatedBytesForCurrentThread() - before);
 		}
+		Assert.Equal((0, 0, 0), (images.Count, meshes.Count, materials.Count));
 		Assert.True(read > 100 && refused > 100, $"{read} read, {refused} refused");
 		Assert.True(most < 1L << 30, $"{most} bytes for one file");
 		Assert.True(time.Elapsed < TimeSpan.FromSeconds(60), $"{time.Elapsed}");

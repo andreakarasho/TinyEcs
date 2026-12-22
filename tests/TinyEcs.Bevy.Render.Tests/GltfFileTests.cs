@@ -453,6 +453,17 @@ public sealed class GltfFileTests : IDisposable
 	}
 
 	[Fact]
+	public void SecondColorsWarnAndAreLeftOut()
+	{
+		var (position, first, second) = (_gltf.Floats(Corners), _gltf.Floats<Vector4>(new(.1f), new(.2f), new(.3f)), _gltf.Floats<Vector4>(new(.7f), new(.8f), new(.9f)));
+		for (var i = 0; i < 2; i++)
+			_gltf.Mesh($"\"POSITION\":{position},\"COLOR_0\":{first},\"COLOR_1\":{second}");
+		var file = Read();
+		Assert.Equal([new(.1f), new(.2f), new(.3f)], file.Meshes[0].Primitives[0].Colors);
+		Assert.Equal("COLOR_1 is not read, only COLOR_0", Assert.Single(file.Warnings));
+	}
+
+	[Fact]
 	public void SecondUvsWarnAndAreLeftOut()
 	{
 		var (position, first, second) = (_gltf.Floats(Corners), _gltf.Floats<Vector2>(new(0), new(.1f), new(.2f)), _gltf.Floats<Vector2>(new(.7f), new(.8f), new(.9f)));

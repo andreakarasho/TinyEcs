@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using StbImageSharp;
 
 namespace TinyEcs.Bevy.Render;
@@ -75,6 +76,7 @@ public sealed class Image
 	/// <exception cref="InvalidDataException">The bytes are not an image that can be decoded.</exception>
 	public static Image FromEncoded(byte[] bytes)
 	{
+		SizeOf(bytes);
 		ImageResult? result;
 		try
 		{
@@ -89,6 +91,48 @@ public sealed class Image
 		if (result is null || result.Width <= 0 || result.Height <= 0)
 			throw new InvalidDataException("Could not decode the image: unknown format or no pixels.");
 		return FromPixels(result.Width, result.Height, result.Data);
+	}
+
+	/// <summary>
+	/// The size that the header of an encoded file states, before anything is decoded. What throws here would keep the decoder busy
+	/// without end, or have it take memory that the file does not need.
+	/// </summary>
+	/// <exception cref="InvalidDataException">The bytes are not an image that can be decoded.</exception>
+	internal static (int Width, int Height) SizeOf(ArraySegment<byte> bytes)
+	{
+		CheckPngLengths(bytes);
+		try
+		{
+			if (ImageInfo.FromStream(new EndingStream(bytes)) is { } info)
+				return (info.Width, Math.Abs(info.Height)); // negative in a BMP whose rows go from the top
+		}
+		catch (Exception e) when (e is not OutOfMemoryException)
+		{
+			throw new InvalidDataException($"Could not decode the image: {e.Message}", e);
+		}
+		throw new InvalidDataException("Could not decode the image: unknown format or no pixels.");
+	}
+
+	/// <summary>The decoder allocates what a chunk states before it reads it, and takes a length above 2 GB as a step back.</summary>
+	private static void CheckPngLengths(ReadOnlySpan<byte> bytes)
+	{
+		if (!bytes.StartsWith((ReadOnlySpan<byte>)[0x89, .. "PNG\r\n\x1a\n"u8]))
+			return;
+		bytes = bytes[8..];
+		// Each chunk: its length, its type, its data, a checksum. After the last one anything may follow.
+		while (bytes.Length >= 8 && !bytes[4..].StartsWith("IEND"u8))
+		{
+			var length = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+			if (length > bytes.Length - 8)
+				throw new InvalidDataException("Could not decode the image: a PNG chunk is longer than the file.");
+			bytes = bytes[Math.Min(8 + (int)length + 4, bytes.Length)..];
+		}
+	}
+
+	/// <summary>Throws at its end, where the decoder reads zeros: it looks for the header of a cut JPEG without end.</summary>
+	private sealed class EndingStream(ArraySegment<byte> bytes) : MemoryStream(bytes.Array!, bytes.Offset, bytes.Count)
+	{
+		public override int ReadByte() => base.ReadByte() is >= 0 and var value ? value : throw new EndOfStreamException("it ends within its header.");
 	}
 
 	/// <summary>An image over <paramref name="data"/>, which is not copied.</summary>
