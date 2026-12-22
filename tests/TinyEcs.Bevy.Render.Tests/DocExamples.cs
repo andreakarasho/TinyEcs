@@ -1,5 +1,6 @@
 using System.Numerics;
 using SDL;
+using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Sdl;
@@ -411,6 +412,38 @@ public class DocExamples
 		app.GetWorld().Delete(sun);
 		h.Frame();
 		Assert.True(h.Pixel(41, 32).G < stripe.G - 50);
+	}
+
+	[Fact]
+	public void Models()
+	{
+		using var file = new GltfBuilder();
+		file.Mesh($"\"POSITION\":{file.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0))}");
+		file.Nodes.Add("""{"mesh":0}""");
+		File.Move(file.WriteGlb(), "Content/tree.glb", true);
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var tree = gltf.Load("Content/tree.glb");
+			foreach (var warning in tree.Warnings)
+				Console.WriteLine(warning);
+			tree.Spawn(commands).Insert(Transform.FromXYZ(-2, 0, 0));
+			tree.Spawn(commands).Insert(Transform.FromXYZ(2, 0, 0) with { Scale = new(1.5f) });
+			commands.InsertResource(tree);    // to spawn more of it, and to unload it
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((GltfLoader gltf, Res<Gltf.Gltf> tree) => gltf.Unload(tree.Value)).InStage(Stage.Last).Build();
+		app.Update();
+		File.Delete("Content/tree.glb");
+
+		List<float> places = [];
+		foreach (var (_, global) in app.GetWorld().Query<Data<GlobalTransform>, With<Mesh3d>>())
+			places.Add(global.Ref.Translation.X);
+		Assert.Equal([-2, 2], places.Order());
+		Assert.Equal(0, app.GetResource<Assets<Mesh>>().Count);
+		Assert.Empty(h.Errors);
 	}
 
 	[Fact]

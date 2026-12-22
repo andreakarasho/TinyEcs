@@ -13,7 +13,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 ## Repository Layout
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
-- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, UI painting, SDL 3 window, window types (see "Rendering")
+- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
 - `samples/` — Example programs (TinyEcsGame with Raylib, TinyEcsRender with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites (115+ tests covering all features)
 - `benchmarks/` — Performance evaluation scenarios
@@ -369,6 +369,7 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 - `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
 - `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; no shadows yet. Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`); `Support/LightMath.cs` in the tests is the same formulas on the CPU.
+- `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
 - `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.

@@ -3,13 +3,14 @@ using System.Globalization;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, string? Screenshot, float Scale)
+readonly record struct Options(int Frames, string? Screenshot, float Scale, string? Model)
 {
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--screenshot PATH [--scale S]]
+		Usage: TinyEcsRender3d [--frames N] [--screenshot PATH [--scale S]] [--model PATH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
+		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
 		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around
 		""";
 
@@ -17,7 +18,7 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale)
 	public static Options? Parse(string[] args, out string wrong)
 	{
 		int? frames = null;
-		string? screenshot = null;
+		string? screenshot = null, model = null;
 		float? scale = null;
 		for (var i = 0; i < args.Length; i += 2)
 		{
@@ -34,6 +35,12 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale)
 				case "--screenshot":
 					if (value is not "" && !value.StartsWith("--"))
 						screenshot = value;
+					else
+						needs = "a path";
+					break;
+				case "--model":
+					if (value is not "" && !value.StartsWith("--"))
+						model = value;
 					else
 						needs = "a path";
 					break;
@@ -55,6 +62,6 @@ readonly record struct Options(int Frames, string? Screenshot, float Scale)
 		}
 
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), screenshot, scale ?? 1) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), screenshot, scale ?? 1, model) : null;
 	}
 }

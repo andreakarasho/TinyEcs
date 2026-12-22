@@ -13,6 +13,7 @@ rest. The whole of it in one program is `samples/TinyEcsRender`.
 | `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
 
@@ -20,7 +21,7 @@ Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 
 ## Quick start
 
-Reference the last three projects. A plain clone has all they need: the git submodule is only for
+Reference `TinyEcs.Bevy.Render.Wgpu`, `TinyEcs.Bevy.Sdl` and `TinyEcs.Bevy.UI.Render`. A plain clone has all they need: the git submodule is only for
 modding. An image, a TTF file, and this program make a window with a sprite, a mesh with a
 material of its own, and a label of the UI:
 
@@ -398,6 +399,39 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 `pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
 `MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
+
+### Models
+
+`TinyEcs.Bevy.Gltf` loads glTF 2.0 files, `.gltf` and `.glb`. A system takes a `GltfLoader`, and needs no plugin besides `PbrPlugin`:
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf) =>
+{
+    var tree = gltf.Load("Content/tree.glb");
+    foreach (var warning in tree.Warnings)
+        Console.WriteLine(warning);
+    tree.Spawn(commands).Insert(Transform.FromXYZ(-2, 0, 0));
+    tree.Spawn(commands).Insert(Transform.FromXYZ(2, 0, 0) with { Scale = new(1.5f) });
+    commands.InsertResource(tree);    // to spawn more of it, and to unload it
+})
+.InStage(Stage.Startup).Build();
+```
+
+- `Spawn` returns the root, a new entity over the nodes of the scene: move, hide or despawn it, and the whole model follows. Without a number it takes the
+  file's default scene. All that is spawned of a model shares its assets.
+- A node has a `Transform`, its name as `GltfName`, and its light or camera. Each part of its mesh is a child of it, with a `Mesh3d` and a
+  `MeshMaterial3d<StandardMaterial>`. Cameras are spawned with `IsActive = false`.
+- `Nodes`, `Meshes`, `Materials` and `Images` hold what the file has, with names and handles, to use a part by itself.
+- `gltf.Unload(tree)` removes the assets, as handles are not counted. What was spawned draws nothing then: despawn it too. Outside of systems
+  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`.
+- **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
+  throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
+- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs, pictures other than PNG and JPEG, and extensions but
+  `KHR_lights_punctual`, `KHR_materials_unlit`, `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The
+  scale of a normal map and the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
+- The files a model names must lie in its folder or below. Its meshes and pictures may take 4 GB on the GPU together: a picture beyond that is left
+  out, with a warning, and meshes beyond it throw.
+- As the decoder is not made for malicious pictures, load only files you trust.
 
 ## Assets and handles
 
@@ -1187,6 +1221,8 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no shadows,
-  no models from files and no reflections of the surroundings.
+- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no shadows
+  and no reflections of the surroundings.
+- **Deep hierarchies.** Despawning an entity with more than about 1,000 levels of children below it overflows the stack, which ends the
+  process. Spawning and drawing them works. No honest model is that deep.
 - Linux and macOS: written for, never run.
