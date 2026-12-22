@@ -35,7 +35,7 @@ public sealed unsafe class SdlWindow : IDisposable
 	private Vector2 _mouse;
 	private long _firstPump, _lastPump;
 
-	internal SdlWindow(World world, Window window)
+	internal SdlWindow(World world, Window window, bool hidden)
 	{
 		if (!SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO))
 			throw new InvalidOperationException($"SDL could not start video: {SDL_GetError()}");
@@ -46,7 +46,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		var (width, height) = ToCoordinates(window.LogicalSize);
 		_window = SDL_CreateWindow(_title, width, height,
 			SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY
-			| (driver == "cocoa" ? SDL_WindowFlags.SDL_WINDOW_METAL : 0));
+			| (driver == "cocoa" ? SDL_WindowFlags.SDL_WINDOW_METAL : 0) | (hidden ? SDL_WindowFlags.SDL_WINDOW_HIDDEN : 0));
 		if (_window == null)
 			throw Failed("SDL could not open a window");
 

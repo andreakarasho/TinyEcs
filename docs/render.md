@@ -682,7 +682,7 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
   after the last one, once the `RenderApp` is disposed.
 - With a window from another library, spawn an entity with `Window` and `PrimaryWindow` yourself
   and keep its size, scale and `Handle` right. Set `Handle` to `default` before you destroy the
-  window.
+  window; the second `App.Update` after that lets go of it, and so does `RenderApp.Dispose`.
 
 ### Input, text and time
 

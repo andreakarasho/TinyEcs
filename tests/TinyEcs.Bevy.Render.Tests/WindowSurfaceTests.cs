@@ -98,6 +98,29 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Empty(p.Errors);
 	}
 
+	// A frame later, as a game that inserts a new Window has none for one.
+	[WindowsGpuFact]
+	public void SurfaceIsFreedInTheSecondFrameWithoutAHandle()
+	{
+		using var p = new Presenter();
+		var surface = p.Resource<WindowSurface>();
+		p.Frames();
+		p.Window = new() { LogicalSize = new(320, 200) };
+		p.Frames(1);
+		Assert.True(surface.HasSurface);
+		p.Window.Handle = p.Handle;
+		Assert.Equal(1, p.Frames(1));
+
+		p.Window.Handle = default;
+		p.Frames(1);
+		Assert.True(surface.HasSurface);
+		p.Frames(1);
+		Assert.False(surface.HasSurface);
+		p.Window.Handle = p.Handle;
+		Assert.Equal(6, p.Frames());
+		Assert.Empty(p.Errors);
+	}
+
 	[WindowsGpuFact]
 	public void AnotherWindowAndBack()
 	{

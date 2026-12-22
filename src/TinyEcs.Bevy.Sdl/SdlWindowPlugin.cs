@@ -17,6 +17,8 @@ public struct SdlWindowPlugin : IPlugin
 	public Vector2 Size;
 	/// <summary>Vertical sync.</summary>
 	public PresentMode PresentMode;
+	/// <summary>For tests: the window never shows.</summary>
+	internal bool Hidden;
 
 	/// <inheritdoc/>
 	public readonly void Build(App app)
@@ -26,7 +28,7 @@ public struct SdlWindowPlugin : IPlugin
 			window.Title = Title;
 		if (Size != default)
 			window.LogicalSize = Size;
-		var sdl = new SdlWindow(app.GetWorld(), window);
+		var sdl = new SdlWindow(app.GetWorld(), window, Hidden);
 
 		app.AddPlugin(new InputPlugin());
 		if (!app.HasResource<Time>())

@@ -38,6 +38,10 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	private PresentMode _presentMode;
 	private WGPUPresentMode _withoutVsync;
 	private WGPUTexture _texture;
+	private bool _hadNoHandle;
+
+	/// <summary>Whether it holds on to a native window.</summary>
+	public bool HasSurface => _surface.IsNotNull;
 
 	/// <summary>Frames shown so far.</summary>
 	public int Presented { get; private set; }
@@ -48,6 +52,12 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	/// </summary>
 	public bool Draw(ExtractedWindow window, Outputs outputs, Blitter blitter, RenderFrame frame)
 	{
+		// Not in the first frame without one: that may be a new Window, whose host puts the handle back.
+		var hasNoHandle = window.Handle.System == WindowSystem.None;
+		if (hasNoHandle && _hadNoHandle)
+			Dispose();
+		_hadNoHandle = hasNoHandle;
+
 		// First what can fail. A texture that is not shown is not given back by Vulkan, makes DirectX 12 wait, and
 		// asking a lost device for one ends the process.
 		if (!outputs.TryGet(default, out var output) || !frame.Check() || !Configure(window))
@@ -92,9 +102,8 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 
 	public void Dispose()
 	{
-		if (_surface.IsNull)
-			return;
-		wgpuSurfaceRelease(_surface);
+		if (_surface.IsNotNull)
+			wgpuSurfaceRelease(_surface);
 		_surface = default;
 		_handle = default;
 		_configuration = default;
