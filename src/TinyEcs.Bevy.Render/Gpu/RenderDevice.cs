@@ -236,6 +236,7 @@ public abstract class RenderDevice : IDisposable
 		if (_isInFrame)
 			Errors.Add("frame", "it began before the last one was submitted or dropped");
 		DropFrame();
+		PresentWindow(); // of an earlier frame: one that is held in a frame is then always its own
 		(_isInFrame, _isWrong) = (true, false);
 		StartFrame();
 	}
@@ -332,7 +333,8 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Gives the view that the window shows next. False without an error when there is none in this frame, as while
 	/// it is being resized, and as for <see cref="ConfigureWindow"/>, which comes first.</summary>
-	/// <param name="view">Gets the view, as large as the window. It is the device's, until <see cref="PresentWindow"/>.</param>
+	/// <param name="view">Gets the view, as large as the window. It is the device's, until <see cref="PresentWindow"/>. Until then, this, <see cref="ConfigureWindow"/> and
+	/// <see cref="ReleaseWindow"/> give it back as that does, which in the same frame is a mistake.</param>
 	public bool AcquireWindow(out TextureViewId view)
 	{
 		PresentWindow();
@@ -340,11 +342,21 @@ public abstract class RenderDevice : IDisposable
 		return _hasWindow = _isChecked && Acquire(out view);
 	}
 
-	/// <summary>Shows what was drawn to the view of <see cref="AcquireWindow"/>. After each one that was true, also when the frame was not sent: then the window shows an older picture.</summary>
+	/// <summary>Shows what was drawn to the view of <see cref="AcquireWindow"/>. It comes after <see cref="SubmitFrame"/> or <see cref="DropFrame"/>, for each view, also when
+	/// the frame was not sent: then the window shows an older picture. Before them it is a mistake, for which the frame is dropped.</summary>
 	public void PresentWindow()
 	{
 		if (!_hasWindow)
 			return;
+		if (_isInFrame)
+		{
+			const string mistake = "the view of the window was given back before the frame was submitted or dropped";
+			if (_open is not null)
+				_open.Refuse(mistake);
+			else
+				AddMistake("window", mistake);
+			DropFrame();
+		}
 		_hasWindow = false;
 		Present();
 	}
@@ -356,7 +368,7 @@ public abstract class RenderDevice : IDisposable
 		FreeWindow();
 	}
 
-	/// <summary>Closes the device. What was made with it goes first.</summary>
+	/// <summary>Closes the device. What was made with it goes first. Who implements it calls <see cref="DropFrame"/> and then <see cref="ReleaseWindow"/>, before the device goes.</summary>
 	public abstract void Dispose();
 
 	/// <summary>Makes what <see cref="CreateBuffer(string, BufferUsage, ulong)"/> gives. None when it is refused, after adding that to <see cref="Errors"/>; the same for all of these.</summary>
@@ -422,10 +434,11 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="CheckFrame"/> says: in a frame, with no pass open. It makes a lost device say so.</summary>
 	protected abstract bool Check();
 
-	/// <summary>Does what <see cref="SubmitFrame"/> says: in a frame, with no pass open. When it is false, a lost device has said so.</summary>
+	/// <summary>Does what <see cref="SubmitFrame"/> says: in a frame, with no pass open. It ends the frame also when it is false: it lets go of all that was recorded,
+	/// as <see cref="Drop"/> is not called then, and a lost device has said so.</summary>
 	protected abstract bool Submit();
 
-	/// <summary>Does what <see cref="DropFrame"/> says: in a frame, with no pass open.</summary>
+	/// <summary>Does what <see cref="DropFrame"/> says: in a frame, with no pass open, and never after <see cref="Submit"/>. The device may be lost, also without having said so.</summary>
 	protected abstract void Drop();
 
 	/// <summary>Does what <see cref="ConfigureWindow"/> says. After a <see cref="Check"/> that was true, with a size that a texture can have, and with no view of a window held.</summary>
@@ -434,10 +447,11 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="AcquireWindow"/> says, after a <see cref="Check"/> that was true. It may be called without a <see cref="Configure"/> before.</summary>
 	protected abstract bool Acquire(out TextureViewId view);
 
-	/// <summary>Does what <see cref="PresentWindow"/> says, once after each <see cref="Acquire"/> that was true, and releases its view.</summary>
+	/// <summary>Does what <see cref="PresentWindow"/> says, once after each <see cref="Acquire"/> that was true, and releases its view. Always outside of a frame, after a
+	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so.</summary>
 	protected abstract void Present();
 
-	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none.</summary>
+	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
 	protected abstract void FreeWindow();
 
 	/// <summary>Reports a mistake in what is recorded, for which the frame is not sent.</summary>

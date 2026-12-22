@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
 using TinyEcs.Bevy.Windowing;
+using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
@@ -468,7 +469,7 @@ public sealed class WgpuDeviceTests : UiScene
 			var pass = device.BeginPass("kept", new(output.Unorm, LoadOp.Load));
 			pass.SetPipeline(pipeline);
 			pass.SetBindGroup(0, group);
-			pass.Draw(3);
+			wgpuRenderPassEncoderDraw(WgpuDevice.Native(pass), 3, 1, 0, 0); // as docs/render.md says
 			pass.End();
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();

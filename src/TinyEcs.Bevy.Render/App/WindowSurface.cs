@@ -67,9 +67,9 @@ internal sealed class WindowSurface(RenderDevice device) : IDisposable
 	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or what the window's texture had before when it was not sent to the GPU.</summary>
 	public void Finish(bool submitted)
 	{
+		device.PresentWindow(); // makes a lost device say so
 		if (submitted && device.Errors.Lost is null)
 			Presented++;
-		device.PresentWindow();
 	}
 
 	public void Dispose() => device.ReleaseWindow();

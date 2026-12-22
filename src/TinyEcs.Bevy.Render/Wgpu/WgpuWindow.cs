@@ -5,7 +5,7 @@ using static WebGPU.WebGPU;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>The window that a <see cref="WgpuDevice"/> draws to.</summary>
-internal sealed unsafe class WgpuWindow(WgpuDevice device)
+internal sealed unsafe class WgpuWindow(WgpuDevice device, WgpuFrame frame)
 {
 	private WGPUSurface _surface;
 	private WindowHandle _handle;
@@ -78,7 +78,7 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device)
 	{
 		wgpuTextureViewRelease(_view);
 		_view = default;
-		if (device.Errors.Lost is null)
+		if (!frame.IsLost())
 		{
 			// Also when the copy was wrong: Vulkan misses a texture that is only released, and DirectX 12 then ends the process.
 			wgpuSurfacePresent(_surface);

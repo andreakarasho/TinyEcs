@@ -268,32 +268,160 @@ public sealed unsafe class WindowSurfaceTests
 	[WindowsGpuFact]
 	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
-	// The frame is not sent then, which is another way to the same end.
-	[WindowsGpuFact]
-	public void DeviceLostAfterAMistakeWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentOfAWrongFrameChild));
+	// The loss is not known when the texture is given back, but for the first, whose frame is not sent.
+	[WindowsGpuTheory]
+	[InlineData("submitted after a mistake")]
+	[InlineData("submitted before the loss")]
+	[InlineData("dropped")]
+	[InlineData("presented in its frame")]
+	[InlineData("the window released")]
+	[InlineData("the next frame begun")]
+	[InlineData("the device disposed")]
+	public void DeviceLostBeforeTheWindowsTextureIsGivenBack(string then) => ChildProcess.Run(nameof(LostWhileHeldChild), @case: then);
 
 	/// <summary>What the Present system does, with the loss in the middle of it.</summary>
 	[ChildFact]
-	public void LostInPresentChild() => LostInPresent(_ => { });
-
-	/// <summary>The same, after a pass was given something that is none.</summary>
-	[ChildFact]
-	public void LostInPresentOfAWrongFrameChild() => LostInPresent(device => device.BeginPass("test", default).End());
-
-	private static void LostInPresent(Action<RenderDevice> before)
+	public void LostInPresentChild()
 	{
 		using (var p = new Presenter())
 		{
 			p.Frames();
-			Present(p, () =>
-			{
-				before(p.Device);
-				wgpuDeviceDestroy(p.Device.Device);
-			});
+			Present(p, () => wgpuDeviceDestroy(p.Device.Device));
 			Assert.Equal(0, p.Frames());
 			Assert.Contains("lost", Assert.Single(p.Errors));
 		}
 		File.WriteAllText(ChildProcess.Result!, "done");
+	}
+
+	/// <summary>Loses the device while the window's texture is held, and gives that back as <see cref="ChildProcess.Case"/> says.</summary>
+	[ChildFact]
+	public void LostWhileHeldChild()
+	{
+		var p = new Presenter();
+		p.Frames();
+		var (surface, before) = (p.Resource<WindowSurface>(), p.Resource<WindowSurface>().Presented);
+		DrawToTheWindow(p);
+		if (ChildProcess.Case == "submitted after a mistake")
+			p.Device.BeginPass("test", default).End();
+		else if (ChildProcess.Case == "submitted before the loss")
+			Assert.True(p.Device.SubmitFrame());
+		wgpuDeviceDestroy(p.Device.Device);
+		switch (ChildProcess.Case)
+		{
+			case "submitted after a mistake":
+				Assert.False(p.Device.SubmitFrame());
+				surface.Finish(false);
+				break;
+			case "submitted before the loss":
+				surface.Finish(true);
+				break;
+			case "dropped":
+				p.Device.DropFrame();
+				p.Device.PresentWindow();
+				break;
+			case "presented in its frame":
+				p.Device.PresentWindow();
+				Assert.False(p.Device.SubmitFrame());
+				break;
+			case "the window released":
+				p.Device.ReleaseWindow();
+				break;
+			case "the next frame begun":
+				p.Device.BeginFrame();
+				Assert.False(p.Device.CheckFrame());
+				break;
+			case "the device disposed":
+				p.Device.Dispose();
+				File.WriteAllText(ChildProcess.Result!, "done");
+				return;
+			default:
+				Assert.Fail($"No case {ChildProcess.Case}");
+				break;
+		}
+		Assert.Equal(before, surface.Presented);
+		Assert.Equal(0, p.Frames());
+		Assert.Contains("lost", Assert.Single(p.Errors));
+		p.Dispose();
+		File.WriteAllText(ChildProcess.Result!, "done");
+	}
+
+	// The texture goes with its view, and wgpu ends the process when the frame that draws to it is sent.
+	[WindowsGpuTheory]
+	[InlineData("present")]
+	[InlineData("present in a pass")]
+	[InlineData("acquire")]
+	[InlineData("configure")]
+	[InlineData("release")]
+	public void ViewOfTheWindowGivenBackInItsFrame(string how)
+	{
+		using var p = new Presenter();
+		p.Frames();
+		var pass = AcquireAndBeginPass(p);
+		if (how != "present in a pass")
+			pass.End();
+		switch (how)
+		{
+			case "acquire":
+				Assert.False(p.Device.AcquireWindow(out var view));
+				Assert.True(view.IsNull);
+				break;
+			case "configure": Assert.False(p.Device.ConfigureWindow(p.Handle, 300, 200, PresentMode.AutoVsync, out _)); break;
+			case "release": p.Device.ReleaseWindow(); break;
+			default: p.Device.PresentWindow(); break;
+		}
+		if (how == "present in a pass")
+			pass.End();
+		Assert.False(p.Device.SubmitFrame());
+		p.Device.PresentWindow();
+		Assert.InRange(p.Frames(), 5, 6);
+		var source = how == "present in a pass" ? "to the window" : "window";
+		Assert.Equal($"{source}: the view of the window was given back before the frame was submitted or dropped", Assert.Single(p.Errors));
+	}
+
+	[WindowsGpuTheory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void ViewOfTheWindowThatWasNotGivenBackIsBeforeTheNextFrame(bool submitted)
+	{
+		using var p = new Presenter();
+		p.Frames();
+		for (var i = 0; i < 8; i++) // more than a window has textures
+		{
+			AcquireAndBeginPass(p).End();
+			if (submitted)
+				Assert.True(p.Device.SubmitFrame());
+			else
+				p.Device.DropFrame();
+		}
+		Assert.InRange(p.Frames(), 5, 6);
+		Assert.Empty(p.Errors);
+	}
+
+	// Each frame leaves commands for the next one, and wgpu-native never frees any that are not sent.
+	[WindowsGpuFact]
+	public void NothingIsLeftOfADisposedDevice()
+	{
+		WGPUInstance instance;
+		using (var p = new Presenter())
+		{
+			Assert.InRange(p.Frames(), 5, 6);
+			instance = p.Device.Instance;
+			wgpuInstanceAddRef(instance);
+		}
+		WGPUGlobalReport report;
+		wgpuGenerateReport(instance, &report);
+		wgpuInstanceRelease(instance);
+		Assert.Equal(0u, report.hub.commandBuffers.numAllocated);
+		Assert.Equal(0u, report.hub.devices.numAllocated);
+	}
+
+	private static PassEncoder AcquireAndBeginPass(Presenter p)
+	{
+		p.Device.BeginFrame();
+		Assert.True(p.Device.CheckFrame());
+		Assert.True(p.Device.ConfigureWindow(p.Handle, 320, 200, PresentMode.AutoVsync, out _));
+		Assert.True(p.Device.AcquireWindow(out var view));
+		return p.Device.BeginPass("to the window", new(view, LoadOp.Clear));
 	}
 
 	[WindowsGpuFact]
@@ -342,14 +470,18 @@ public sealed unsafe class WindowSurfaceTests
 	// The steps of the Present system, with something between the acquire and the submit.
 	private static void Present(Presenter p, Action between)
 	{
-		var surface = p.Resource<WindowSurface>();
-		p.Device.BeginFrame();
-		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
-		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>()));
+		DrawToTheWindow(p);
 		between();
 		var submitted = p.Device.SubmitFrame();
 		Assert.False(submitted);
-		surface.Finish(submitted);
+		p.Resource<WindowSurface>().Finish(submitted);
+	}
+
+	private static void DrawToTheWindow(Presenter p)
+	{
+		p.Device.BeginFrame();
+		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
+		Assert.True(p.Resource<WindowSurface>().Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>()));
 	}
 
 	[WindowsGpuFact]
