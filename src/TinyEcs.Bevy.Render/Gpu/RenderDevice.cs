@@ -13,6 +13,12 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>For tests: whether the GPU is to refuse the buffer, texture, view, sampler or bind group with this label.</summary>
 	internal Func<string, bool>? Refuses;
 
+	/// <summary>The most bytes of one write: a span has no more. Less for tests.</summary>
+	internal int MaxWrite = int.MaxValue;
+
+	/// <summary>What is reported when <see cref="CanWrite"/> says no.</summary>
+	internal const string TooLarge = "its data is larger than 2 GB";
+
 	/// <summary>What went wrong; the game is told after each frame.</summary>
 	public RenderErrors Errors { get; } = new();
 
@@ -36,7 +42,7 @@ public abstract class RenderDevice : IDisposable
 		var buffer = CreateBuffer(label, usage, (ulong)count * (ulong)stride);
 		if (buffer.IsNotNull || count == needed)
 			return buffer;
-		Errors.Forget(began);
+		Errors.Forget(began, label);
 		count = needed;
 		return CreateBuffer(label, usage, (ulong)count * (ulong)stride);
 	}
@@ -44,7 +50,15 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes a 2D texture.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="texture">What to make.</param>
-	public TextureId CreateTexture(string label, in TextureDescriptor texture) => IsRefused(label) ? default : MakeTexture(label, texture);
+	public TextureId CreateTexture(string label, in TextureDescriptor texture)
+	{
+		if (IsRefused(label))
+			return default;
+		if (texture.Format != TextureFormat.None)
+			return MakeTexture(label, texture);
+		Errors.Add(label, "it has no format");
+		return default;
+	}
 
 	/// <summary>Makes a view of a texture; none, without an error, of none.</summary>
 	/// <param name="label">Names it in errors.</param>
@@ -61,7 +75,18 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes the layout of bind groups.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="bindings">What they have.</param>
-	public BindGroupLayoutId CreateLayout(string label, ReadOnlySpan<BindingLayout> bindings) => MakeLayout(label, bindings);
+	public BindGroupLayoutId CreateLayout(string label, ReadOnlySpan<BindingLayout> bindings)
+	{
+		foreach (ref readonly var binding in bindings)
+		{
+			if (binding.Size < 0)
+			{
+				Errors.Add(label, $"its binding {binding.Slot} has the size {binding.Size}");
+				return default;
+			}
+		}
+		return MakeLayout(label, bindings);
+	}
 
 	/// <summary>Makes a bind group. None as well, with an error, without a layout or with nothing at a binding.</summary>
 	/// <param name="label">Names it in errors.</param>
@@ -78,7 +103,7 @@ public abstract class RenderDevice : IDisposable
 		}
 		foreach (ref readonly var binding in bindings)
 		{
-			if (binding.Buffer.IsNull && binding.View.IsNull && binding.Sampler.IsNull)
+			if (binding.Buffer.IsNull && binding.View.IsNull && binding.Sampler.IsNull || binding.Size == 0)
 			{
 				Errors.Add(label, $"its bind group has nothing at binding {binding.Slot}");
 				return default;
@@ -87,10 +112,16 @@ public abstract class RenderDevice : IDisposable
 		return MakeBindGroup(label, layout, bindings);
 	}
 
-	/// <summary>Makes a pipeline. A shader that does not compile is reported under the label of its stage.</summary>
+	/// <summary>Makes a pipeline. None as well, with an error, when a layout is none. A shader that does not compile is reported under the label of its stage.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="pipeline">What to make.</param>
-	public PipelineId CreatePipeline(string label, in PipelineDescriptor pipeline) => MakePipeline(label, pipeline);
+	public PipelineId CreatePipeline(string label, in PipelineDescriptor pipeline)
+	{
+		if (WhatIsWrongWith(pipeline) is not { } wrong)
+			return MakePipeline(label, pipeline);
+		Errors.Add(label, wrong);
+		return default;
+	}
 
 	/// <summary>Lets go of a buffer; of none it does nothing.</summary>
 	public void Release(BufferId buffer)
@@ -151,7 +182,7 @@ public abstract class RenderDevice : IDisposable
 			Write(buffer, offset, data);
 	}
 
-	/// <summary>Writes a rectangle of the first level of a texture; into none it does nothing.</summary>
+	/// <summary>Writes a rectangle of the first level of a texture; into none, or an empty one, it does nothing.</summary>
 	/// <param name="texture">The texture.</param>
 	/// <param name="x">Left edge.</param>
 	/// <param name="y">Upper edge.</param>
@@ -161,7 +192,11 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="bytesPerRow">Bytes from one row to the next.</param>
 	public void WriteTexture(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow)
 	{
-		if (texture.IsNotNull)
+		if (texture.IsNull || width == 0 || height == 0)
+			return;
+		if (bytesPerRow == 0)
+			Errors.Add("texture", "it was written with 0 bytes per row");
+		else
 			Write(texture, x, y, width, height, data, bytesPerRow);
 	}
 
@@ -171,7 +206,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateBuffer(string, BufferUsage, ulong)"/> gives. None when it is refused, after adding that to <see cref="Errors"/>; the same for all of these.</summary>
 	protected abstract BufferId MakeBuffer(string label, BufferUsage usage, ulong size);
 
-	/// <summary>Makes what <see cref="CreateTexture"/> gives.</summary>
+	/// <summary>Makes what <see cref="CreateTexture"/> gives. It has a format.</summary>
 	protected abstract TextureId MakeTexture(string label, in TextureDescriptor texture);
 
 	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none.</summary>
@@ -186,7 +221,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>
 	protected abstract BindGroupId MakeBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings);
 
-	/// <summary>Makes what <see cref="CreatePipeline"/> gives.</summary>
+	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, and no layout is none.</summary>
 	protected abstract PipelineId MakePipeline(string label, in PipelineDescriptor pipeline);
 
 	/// <summary>Lets go of a buffer, never none; the same for all of these.</summary>
@@ -213,8 +248,32 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="WriteBuffer"/> says. The buffer is never none.</summary>
 	protected abstract void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data);
 
-	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none.</summary>
+	/// <summary>Does what <see cref="WriteTexture"/> says. The texture is never none, and the rectangle never empty.</summary>
 	protected abstract void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow);
+
+	/// <summary>Whether <paramref name="count"/> items can be written at once.</summary>
+	internal bool CanWrite(int count, int stride) => (long)count * stride <= MaxWrite;
+
+	private static string? WhatIsWrongWith(in PipelineDescriptor pipeline)
+	{
+		if (pipeline.Vertex.Source is null || pipeline.Vertex.Label is null)
+			return "it has no vertex shader";
+		if (pipeline.Fragment.Source is null || pipeline.Fragment.Label is null)
+			return "it has no fragment shader";
+		if (pipeline.Groups is null)
+			return "its Groups are null";
+		var none = Array.IndexOf(pipeline.Groups, default);
+		if (none >= 0)
+			return $"its bind group {none} has no layout";
+		if (pipeline.Buffers is null)
+			return "its Buffers are null";
+		foreach (ref readonly var buffer in pipeline.Buffers.AsSpan())
+		{
+			if (buffer.Attributes is null)
+				return "a vertex buffer of it has no Attributes";
+		}
+		return null;
+	}
 
 	private bool IsRefused(string label)
 	{

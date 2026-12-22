@@ -247,7 +247,7 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 /// <summary>A pipeline to make. It draws triangles into one colour target.</summary>
 /// <param name="Vertex">The vertex shader.</param>
 /// <param name="Fragment">The fragment shader.</param>
-/// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. None of them may be none.</param>
+/// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
 /// <param name="Buffers">Its vertex buffers, from 0.</param>
 /// <param name="Format">Format of the colour target.</param>
 /// <param name="Samples">Samples per pixel of the targets.</param>

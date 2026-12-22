@@ -121,9 +121,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			device.WriteBuffer(mesh.Indices, 0, MemoryMarshal.AsBytes(source.Indices.AsSpan()));
 	}
 
-	// Makes a buffer large enough, twice as large as before if there is room; false when the GPU refused it, which was reported.
+	// Makes a buffer large enough, twice as large as before if there is room; false when it is too large, which was reported.
 	private bool Fit(ref BufferId buffer, ref int capacity, int count, int stride, BufferUsage usage, Handle<Mesh> handle, string part = "")
 	{
+		if (!device.CanWrite(count, stride))
+		{
+			device.Errors.Add(NameOf(handle) + part, RenderDevice.TooLarge);
+			return false;
+		}
 		if (count <= capacity)
 			return true;
 		device.Release(buffer);

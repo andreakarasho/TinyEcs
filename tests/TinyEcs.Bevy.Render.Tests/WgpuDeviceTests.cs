@@ -207,4 +207,199 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.All(h.Errors, e => Assert.Contains("wrong", e.Error.Message));
 		Assert.Equal((0, 0, 0, 255), h.Pixel(32, 32));
 	}
+
+	private static (string Source, string Message)[] ErrorsOf(Action action)
+	{
+		var errors = RenderHarness.Device.Errors;
+		List<(string Source, Exception Error)> all = [];
+		errors.Drain(all);
+		all.Clear();
+		action();
+		errors.Drain(all);
+		return [.. all.Select(e => (e.Source, e.Error.Message))];
+	}
+
+	private static readonly ShaderStage s_shader = new("test", null, """
+		@vertex fn vertex() -> @builtin(position) vec4f { return vec4f(); }
+		@fragment fn fragment() -> @location(0) vec4f { return vec4f(); }
+		""", []);
+
+	private static readonly PipelineDescriptor s_pipeline = new(s_shader, s_shader, [], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Replace, CullMode.None, false, 0);
+
+	public static TheoryData<string, PipelineDescriptor> IncompletePipelines => new()
+	{
+		{ "its bind group 0 has no layout", s_pipeline with { Groups = [default] } },
+		{ "its Groups are null", s_pipeline with { Groups = null! } },
+		{ "its Buffers are null", s_pipeline with { Buffers = null! } },
+		{ "a vertex buffer of it has no Attributes", s_pipeline with { Buffers = [default] } },
+		{ "it has no vertex shader", default },
+		{ "it has no fragment shader", s_pipeline with { Fragment = default } },
+	};
+
+	[GpuTheory]
+	[MemberData(nameof(IncompletePipelines))]
+	public void IncompletePipelineIsReported(string message, PipelineDescriptor pipeline)
+	{
+		PipelineId made = new(1);
+		Assert.Equal([("lacking", message)], ErrorsOf(() => made = RenderHarness.Device.CreatePipeline("lacking", pipeline)));
+		Assert.True(made.IsNull);
+	}
+
+	[GpuFact]
+	public void TextureWithoutAFormatIsReported()
+	{
+		TextureId made = new(1);
+		Assert.Equal([("lacking", "it has no format")], ErrorsOf(() => made = RenderHarness.Device.CreateTexture("lacking", default)));
+		Assert.True(made.IsNull);
+	}
+
+	[GpuFact]
+	public void LayoutWithANegativeSizeIsReported()
+	{
+		BindGroupLayoutId made = new(1);
+		Assert.Equal([("lacking", "its binding 3 has the size -1")],
+			ErrorsOf(() => made = RenderHarness.Device.CreateLayout("lacking", [new(3, BindingKind.Uniform, ShaderStages.Vertex, -1)])));
+		Assert.True(made.IsNull);
+	}
+
+	[GpuFact]
+	public void NoBytesOfABufferAreNothingToBind()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var layout = device.CreateLayout("test", [new(0, BindingKind.Uniform, ShaderStages.Vertex)]);
+		var buffer = device.CreateBuffer("test", BufferUsage.Uniform, 16);
+		BindGroupId made = new(1);
+		Assert.Equal([("lacking", "its bind group has nothing at binding 0")],
+			ErrorsOf(() => made = device.CreateBindGroup("lacking", layout, [new(0, buffer, 0, 0)])));
+		Assert.True(made.IsNull);
+		device.Release(buffer);
+		device.Release(layout);
+	}
+
+	[GpuTheory]
+	[InlineData(0, 0)]
+	[InlineData(0, 1)]
+	[InlineData(1, 0)]
+	[InlineData(1, 1)]
+	public void TextureWriteWithoutARow(int width, int height)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var texture = device.CreateTexture("test", new(1, 1, TextureFormat.Rgba8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget));
+		var errors = ErrorsOf(() => device.WriteTexture(texture, 0, 0, width, height, [1, 2, 3, 4], 0));
+		Assert.Equal(width * height == 0 ? [] : [("texture", "it was written with 0 bytes per row")], errors);
+		device.Release(texture);
+	}
+
+	[Fact]
+	public void ErrorOfAnotherThreadIsNotOfTheCall()
+	{
+		RenderErrors errors = new();
+		WgpuErrors calls = new(errors);
+		var began = calls.Begin("good");
+		errors.Add("another thread", "wrong");
+		Assert.True(calls.End(began));
+	}
+
+	[GpuFact]
+	public void ErrorOfAnotherThreadIsKeptWhenARefusalIsForgotten()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var asked = 0;
+		device.Refuses = _ =>
+		{
+			if (asked++ > 0)
+				return false;
+			device.Errors.Add("another thread", "wrong");
+			return true;
+		};
+		try
+		{
+			var (count, before) = (8, device.Errors.Count);
+			BufferId buffer = default;
+			Assert.Equal([("another thread", "wrong")], ErrorsOf(() => buffer = device.CreateBuffer("test", BufferUsage.Vertex, 4, 4, ref count)));
+			Assert.Equal((4, before + 1), (count, device.Errors.Count));
+			Assert.True(buffer.IsNotNull);
+			device.Release(buffer);
+		}
+		finally
+		{
+			device.Refuses = null;
+		}
+	}
+
+	[GpuFact]
+	public void MostThatIsWrittenAtOnce()
+	{
+		var device = RenderHarness.Device;
+		MeshVertex vertex = default;
+		var most = int.MaxValue / 36;
+		Assert.True(device.CanWrite(most, 36));
+		Assert.Equal(most * 36, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref vertex, most)).Length);
+		Assert.False(device.CanWrite(most + 1, 36));
+		Assert.Throws<OverflowException>(() =>
+		{
+			MeshVertex other = default;
+			_ = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref other, most + 1)).Length;
+		});
+	}
+
+	// 1000 bytes stand for the 2 GB.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void MeshTooLargeToWriteIsLeftOut(bool isIndices)
+	{
+		using var h = new RenderHarness();
+		var meshes = h.App.GetResource<Assets<Mesh>>();
+		var materials = h.App.GetResource<Assets<ColorMaterial>>();
+		var mesh = isIndices ? Mesh.Rectangle(20, 20) : Mesh.RegularPolygon(10, 64);
+		if (isIndices)
+			mesh.Indices = [.. Enumerable.Repeat(mesh.Indices!, 50).SelectMany(i => i)];
+		var large = meshes.Add(mesh);
+		var small = meshes.Add(Mesh.Triangle(new(-10, -10), new(10, -10), new(0, 10)));
+		h.App.GetWorld().Set(h.Spawn(new Mesh2d { Mesh = large }, new MeshMaterial2d<ColorMaterial> { Material = materials.Add(new()) }), Transform.FromXY(-20, 0));
+		h.App.GetWorld().Set(h.Spawn(new Mesh2d { Mesh = small }, new MeshMaterial2d<ColorMaterial> { Material = materials.Add(new()) }), Transform.FromXY(20, 0));
+		RenderHarness.Device.MaxWrite = 1000;
+		try
+		{
+			h.Frame();
+			h.Frame();
+			var (source, error) = Assert.Single(h.Errors);
+			Assert.Equal(($"mesh {large.Index} (generation {large.Generation})", "its data is larger than 2 GB"), (source, error.Message));
+			Assert.Equal((0, 0, 0, 255), h.Pixel(12, 32));
+			Assert.Equal((255, 255, 255, 255), h.Pixel(52, 32));
+		}
+		finally
+		{
+			RenderHarness.Device.MaxWrite = int.MaxValue;
+		}
+		meshes.GetMut(large);
+		h.Frame();
+		Assert.Equal((255, 255, 255, 255), h.Pixel(12, 32));
+	}
+
+	[GpuFact]
+	public void InstancesTooLargeToWriteAreLeftOut()
+	{
+		Start();
+		for (var i = 0; i < 20; i++)
+			_h.Spawn(new Sprite { CustomSize = new(40) }, new Transform());
+		_h.Frame();
+		Is(White, (50, 45));
+		RenderHarness.Device.MaxWrite = 1000;
+		try
+		{
+			_h.Frame();
+			_h.Frame();
+			Is(Black, (50, 45));
+			var (source, error) = Assert.Single(_h.Errors);
+			Assert.Equal(("sprites", "its data is larger than 2 GB"), (source, error.Message));
+		}
+		finally
+		{
+			RenderHarness.Device.MaxWrite = int.MaxValue;
+		}
+		_h.Frame();
+		Is(White, (50, 45));
+	}
 }

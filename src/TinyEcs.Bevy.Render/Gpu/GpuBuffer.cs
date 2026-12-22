@@ -9,7 +9,7 @@ internal sealed class GpuBuffer<T>(string label, BufferUsage usage) : IDisposabl
 	private int _capacity;
 	private RenderDevice? _device;
 
-	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported: draw nothing then, as no pass may get a null buffer. Another one after it grew: it goes into no bind group kept longer.</summary>
+	/// <summary>Null until the first <see cref="Upload"/> of anything, and when it is too large, which was reported: draw nothing then, as no pass may get a null buffer. Another one after it grew: it goes into no bind group kept longer.</summary>
 	public BufferId Buffer { get; private set; }
 
 	public int Count { get; private set; }
@@ -30,6 +30,12 @@ internal sealed class GpuBuffer<T>(string label, BufferUsage usage) : IDisposabl
 		if (Count == 0)
 			return;
 		_device = device;
+		if (!device.CanWrite(Count, sizeof(T)))
+		{
+			device.Errors.Add(label, RenderDevice.TooLarge);
+			Dispose();
+			return;
+		}
 		if (_capacity < Count)
 		{
 			_capacity = _items.Length;

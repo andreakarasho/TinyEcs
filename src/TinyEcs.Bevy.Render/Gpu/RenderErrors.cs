@@ -8,7 +8,7 @@ public sealed class RenderErrors
 	private volatile int _count;
 	private volatile string? _lost;
 
-	/// <summary>Number of errors so far: comparing it tells whether a call failed.</summary>
+	/// <summary>Number of errors so far, of all threads.</summary>
 	public int Count => _count;
 
 	/// <summary>Why the device was lost, as the game is told; null while it works.</summary>
@@ -36,16 +36,23 @@ public sealed class RenderErrors
 	}
 
 	/// <summary>
-	/// Drops every error added since <see cref="Count"/> was <paramref name="count"/>, whatever its source, before the next
-	/// <see cref="Drain"/>. Only for right after a single call to the device on the render thread: it reports what it refuses inside
-	/// the call and the render app runs on one thread, so there is no other error to lose. A lost device stays in <see cref="Lost"/>.
+	/// Drops the errors of <paramref name="source"/> added since <see cref="Count"/> was <paramref name="count"/>, before the next
+	/// <see cref="Drain"/>: what a call to the device reported under its label. A lost device stays in <see cref="Lost"/>.
 	/// </summary>
-	internal void Forget(int count)
+	internal void Forget(int count, string source)
 	{
 		lock (_lock)
 		{
-			_pending.RemoveRange(_pending.Count - (_count - count), _count - count);
-			_count = count;
+			for (var i = _pending.Count - (_count - count); i < _pending.Count;)
+			{
+				if (_pending[i].Source != source)
+				{
+					i++;
+					continue;
+				}
+				_pending.RemoveAt(i);
+				_count--;
+			}
 		}
 	}
 
