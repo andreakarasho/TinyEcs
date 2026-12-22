@@ -132,6 +132,40 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.Equal(errors, device.Errors.Count);
 	}
 
+	[GpuFact]
+	public void LayoutsWithTheSameBindingsAreInterchangeable()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		BindingLayout uniform = new(0, BindingKind.Uniform, ShaderStages.Fragment, 16), sampler = new(1, BindingKind.Sampler, ShaderStages.Fragment);
+		BindGroupLayoutId one = device.CreateLayout("one", [uniform, sampler]), other = device.CreateLayout("other", [sampler, uniform]);
+		var buffer = device.CreateBuffer("test", BufferUsage.Uniform, 16);
+		var sampled = device.CreateSampler("test", new(ImageFilter.Nearest, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: false));
+		var group = device.CreateBindGroup("test", one, [new(0, buffer), new(1, sampled)]);
+		var pipeline = device.CreatePipeline("test", new(s_shader, s_shader, [other], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Replace, CullMode.None, false, 0));
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			var pass = device.BeginPass("test", new(view, LoadOp.Clear));
+			pass.SetBindGroup(0, group); // before the pipeline
+			pass.SetPipeline(pipeline);
+			pass.Draw(3);
+			pass.End();
+			Assert.True(device.SubmitFrame());
+		}));
+		device.Release(pipeline);
+		device.Release(group);
+		device.Release(sampled);
+		device.Release(buffer);
+		device.Release(one);
+		device.Release(other);
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void DisposedDeviceDoesNothing() => BlankDeviceTests.UseAfterDispose(WgpuDevice.Create());
+
 	private sealed class NoPipelineDrawer : IDrawer
 	{
 		public void Prepare(int view, Span<PhaseItem> run) { }

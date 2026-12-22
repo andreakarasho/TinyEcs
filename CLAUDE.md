@@ -387,6 +387,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 **Rules**:
 - Errors while drawing never throw into the game: `RenderDevice.Errors` → `App.ReportError`, each message once. One invalid draw drops the frame.
 - Cameras draw into their own premultiplied texture, which is put over the output; the UI is blended on top in sRGB bytes.
+- A buffer or texture is written before the first command of the frame that uses it: `BlankDeviceTests` finds what breaks this and the other rules of `RenderDevice`, without a GPU. Another device: `docs/render.md`, "Another implementation".
 - `Changed<GlobalTransform>` is not maintained. Handles are not counted: `Assets<T>.Remove` frees.
 - Every example of `docs/render.md` is a test in `tests/TinyEcs.Bevy.Render.Tests/DocExamples.cs`: change both.
 - GPU tests use `[GpuFact]` and `RenderHarness`. They are skipped without a GPU, as in the GitHub workflow: run them locally, for both frameworks.

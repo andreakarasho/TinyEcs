@@ -66,7 +66,7 @@ public class Material3dTests : Scene3d
 	// Red, green / blue, white; (0, 0) of the UVs is the top left.
 	private Handle<Image> FourColours() => Picture(2, 2, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255);
 
-	[Fact]
+	[GpuFact]
 	public void Defaults()
 	{
 		var material = new StandardMaterial();
@@ -78,7 +78,7 @@ public class Material3dTests : Scene3d
 		Assert.Equal(Matrix3x2.Identity, material.UvTransform);
 	}
 
-	[Fact]
+	[GpuFact]
 	public void ConversionFromColor()
 	{
 		StandardMaterial half = Color.Srgb(1, 0, 0, 0.5f), full = Color.Green;

@@ -933,6 +933,28 @@ public class DocExamples
 		Assert.Empty(h.Errors);
 	}
 
+	private struct MyGpuPlugin(BlankDevice device) : IPlugin
+	{
+		public void Build(App app)
+		{
+			if (app.IsPluginAdded<RenderPlugin>())
+				return;                             // or the device you open would be nobody's
+			app.AddPlugin(new RenderPlugin { Device = device, OwnsDevice = true });
+		}
+	}
+
+	[Fact]
+	public void PluginOfAnotherImplementation()
+	{
+		var device = new BlankDevice();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new MyGpuPlugin(device));
+		app.Update();
+		Assert.Same(device, app.GetResource<RenderApp>().Device);
+		app.GetResource<RenderApp>().Dispose();
+		Assert.Equal([0], device.Disposals);
+	}
+
 	// The limits the page names.
 	[Fact]
 	public void ChangedDoesNotSeeGlobalTransform()

@@ -181,7 +181,7 @@ public readonly record struct TextureDescriptor(int Width, int Height, TextureFo
 
 /// <summary>A view of a texture to make.</summary>
 /// <param name="Format">What its pixels are taken for.</param>
-/// <param name="Level">The mip level it shows; all when null.</param>
+/// <param name="Level">The mip level it shows; all when null. A pass may read one level of a texture while it draws into another.</param>
 public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null);
 
 /// <summary>A sampler to make.</summary>
@@ -206,7 +206,7 @@ public readonly record struct Binding
 	public uint Slot { get; }
 	/// <summary>The buffer; none when it is something else.</summary>
 	public BufferId Buffer { get; }
-	/// <summary>Where the part of the buffer begins, in bytes.</summary>
+	/// <summary>Where the part of the buffer begins, in bytes: a multiple of 256.</summary>
 	public ulong Offset { get; }
 	/// <summary>The bytes of that part; the rest of the buffer when null.</summary>
 	public ulong? Size { get; }

@@ -21,7 +21,8 @@ public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, 
 
 /// <summary>
 /// Records the draws of one pass of a <see cref="RenderDevice"/>. It begins with nothing set, and with a viewport and a scissor of the whole target.
-/// <para>A mistake, such as an object that is none, is reported once under the label of the pass. Nothing more is recorded in that pass then, and the frame is not drawn.</para>
+/// Bind groups and buffers may be set before any pipeline, and stay set when the pipeline changes: only a draw needs all of them.
+/// <para>A mistake, such as an object that is none, is reported once under the label of the pass. Nothing more is recorded in that pass then, and the frame is dropped.</para>
 /// <para>The device may give the same object for each pass: do not keep it after <see cref="End"/>.</para>
 /// </summary>
 public abstract class PassEncoder
@@ -42,7 +43,7 @@ public abstract class PassEncoder
 	/// <summary>Sets a bind group.</summary>
 	/// <param name="index">Its <c>@group</c>.</param>
 	/// <param name="group">The bind group.</param>
-	/// <param name="offset">Where its buffer with <see cref="BindingLayout.HasOffset"/> begins, in bytes; null when it has none.</param>
+	/// <param name="offset">Where its buffer with <see cref="BindingLayout.HasOffset"/> begins, in bytes, a multiple of 256; null when it has none.</param>
 	public void SetBindGroup(int index, BindGroupId group, uint? offset = null)
 	{
 		if (_records && group.IsNotNull)

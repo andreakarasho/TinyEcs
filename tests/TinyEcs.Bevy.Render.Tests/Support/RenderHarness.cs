@@ -1,6 +1,6 @@
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary>An app that renders to an image, on the device all tests share.</summary>
+/// <summary>An app that renders to an image, on the device all tests share unless it is given another.</summary>
 public sealed class RenderHarness : IDisposable
 {
 	private static readonly Lazy<WgpuDevice> s_device = new(() => WgpuDevice.Create());
@@ -16,11 +16,11 @@ public sealed class RenderHarness : IDisposable
 	/// <summary>The camera on black over the whole target; 0 without one.</summary>
 	public readonly ulong Camera;
 
-	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null)
+	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null, RenderDevice? device = null)
 	{
 		_width = w;
 		App.SetErrorHandler((source, error) => Errors.Add((source, error)));
-		App.AddPlugin(new RenderPlugin { Device = Device });
+		App.AddPlugin(new RenderPlugin { Device = device ?? Device });
 		App.AddPlugin(new QuadPlugin());
 		plugins?.Invoke(App);
 		Target = Images.Add(Image.NewRenderTarget(w, h));
