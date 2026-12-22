@@ -287,14 +287,41 @@ public sealed class ActiveTextEdit : ITextEditHandler
         _version++;
     }
 
-    // Puts back a text the field allows; the caret and the selection stay where that has them. The undo steps are of
-    // the text it replaces: one taken back would cut into this one, or past its end.
+    // The text the field has, and the undo steps that lead to it.
+    private string _keptText = string.Empty;
+    private readonly TextEditState _kept = new(singleLine: true);
+
+    // The field took the buffer's text, or gave it a new one.
+    internal void KeepHistory(bool rebound = false)
+    {
+        if (!rebound && Value == _keptText) return;
+        _keptText = Value;
+        State.CopyHistoryTo(_kept);
+    }
+
+    // The edits since KeepHistory become `value`, a text the field allows, as one undo step; none when it is the text
+    // the field had. The caret and the selection stay where that text has them.
     internal void Revert(string value)
     {
         var (cursor, start, end) = (State.Cursor, State.SelectStart, State.SelectEnd);
-        SetBuffer(value);
-        State.Initialize(State.SingleLine);
-        State.RowCountPerPage = RowsPerPage;
+        if (Value == _keptText)
+        {
+            // No edit: the limit is another now, and may refuse the texts the undo steps lead to.
+            SetBuffer(value);
+            State.Initialize(State.SingleLine);
+            State.RowCountPerPage = RowsPerPage;
+        }
+        else
+        {
+            SetBuffer(_keptText);
+            _kept.CopyHistoryTo(State);
+            int same = _keptText.AsSpan().CommonPrefixLength(value), most = Math.Min(_keptText.Length, value.Length) - same, tail = 0;
+            while (tail < most && _keptText[^(tail + 1)] == value[^(tail + 1)]) tail++;
+            // Whole pairs: the caret of an undo is put at the ends of its step.
+            if (same > 0 && char.IsHighSurrogate(value[same - 1])) same--;
+            if (tail > 0 && char.IsLowSurrogate(value[^tail])) tail--;
+            TextEdit.Replace(this, State, same, _keptText.Length - tail, value.AsSpan(same, value.Length - tail - same));
+        }
         int At(int index) => Whole(Math.Min(index, value.Length));
         (State.Cursor, State.SelectStart, State.SelectEnd) = (At(cursor), At(start), At(end));
     }

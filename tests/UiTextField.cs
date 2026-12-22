@@ -698,6 +698,56 @@ public class UiTextFieldTests
 			Assert.Equal(Emoji, Value(app, field));
 			Assert.NotEqual(1, edit.State.Cursor);
 		}
+		app.GetWorld().Entity(field).Unset<ReadOnlyText>().Set(new TextLimit { MaxChars = 4 });
+		SetCaret(edit, 2);
+		Type(app, "a");
+		app.GetWorld().Set(field, readOnly ? new TextLimit() : new TextLimit { MaxChars = 3 });
+		if (readOnly) app.GetWorld().Set(field, new ReadOnlyText());
+		Type(app, "x");
+		PressKey(app, KeyCode.Delete);
+		app.GetWorld().Entity(field).Unset<ReadOnlyText>();
+		Assert.Equal(Emoji + "a", Value(app, field));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal(Emoji, Value(app, field));
+		PressKey(app, KeyCode.Y, KeyCode.LeftControl);
+		Assert.Equal(Emoji + "a", Value(app, field));
+	}
+
+	// What the limit refuses is no undo step, and what it lets in of an edit is one.
+	[Fact]
+	public void A_text_limit_keeps_the_undo_steps()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, code: true);
+		app.GetWorld().Set(field, new TextLimit { MaxChars = 5 });
+		Click(app, 110, 110);
+		foreach (var letter in "abcdef") Type(app, letter.ToString());
+		Assert.Equal("abcde", Value(app, field));
+		PressKey(app, KeyCode.Enter);
+		PressKey(app, KeyCode.Tab);
+		PressKey(app, KeyCode.Enter, KeyCode.LeftControl);
+		PressKey(app, KeyCode.Down, KeyCode.LeftAlt, KeyCode.LeftShift);
+		Assert.Equal("abcde", Value(app, field));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("abc", Value(app, field));
+
+		app.GetResource<UiClipboard>().Backend = new FakeClipboard { Text = "x" + Emoji + "y" };
+		SetCaret(app.GetResource<ActiveTextEdit>(), 1);
+		PressKey(app, KeyCode.V, KeyCode.LeftControl);
+		Assert.Equal("axbc", Value(app, field)); // half an emoji would have fitted
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("abc", Value(app, field));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("ab", Value(app, field));
+
+		app.GetWorld().Set(field, new TextLimit { DigitsOnly = true });
+		app.Update();
+		Assert.Equal("", Value(app, field));
+		foreach (var letter in "123x") Type(app, letter.ToString());
+		Assert.Equal("123", Value(app, field));
+		PressKey(app, KeyCode.Z, KeyCode.LeftControl);
+		Assert.Equal("12", Value(app, field));
 	}
 
 	[Fact]

@@ -72,6 +72,16 @@ public sealed class TextEditState
         RedoPoint = UndoStateCount;
         RedoCharPoint = UndoCharCount;
     }
+
+    // TinyEcs, a local addition.
+    /// <summary>Copies the undo and redo steps to another state, nothing else.</summary>
+    public void CopyHistoryTo(TextEditState other)
+    {
+        UndoRec.CopyTo(other.UndoRec, 0);
+        UndoChar.CopyTo(other.UndoChar, 0);
+        (other.UndoPoint, other.RedoPoint) = (UndoPoint, RedoPoint);
+        (other.UndoCharPoint, other.RedoCharPoint) = (UndoCharPoint, RedoCharPoint);
+    }
 }
 
 internal struct UndoRecord

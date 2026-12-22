@@ -535,6 +535,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.State.Initialize(singleLine: !wantMulti);
             a.State.RowCountPerPage = ActiveTextEdit.RowsPerPage;
             a.State.Cursor = a.Buffer.Length;
+            a.KeepHistory(rebound: true);
             if (newField)
             {
                 // A click that moves focus here must not pair with a click on the
@@ -1370,6 +1371,7 @@ public sealed class UiTextEditPlugin : IPlugin
                 a.Revert(text);
             return;
         }
+        a.KeepHistory();
         if (a.CustomMultiline)
         {
             if (multiQ.TryGet(a.Entity, out var multiRow))
