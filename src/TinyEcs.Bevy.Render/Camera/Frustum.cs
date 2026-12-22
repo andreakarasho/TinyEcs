@@ -13,6 +13,21 @@ public struct Aabb
 	public Vector3 Center;
 	/// <summary>From the middle to the sides.</summary>
 	public Vector3 HalfExtents;
+
+	/// <summary>False when all of it is farther from a point than that. True also for some boxes that are turned and barely farther.</summary>
+	/// <param name="world">The entity's <see cref="GlobalTransform"/>.</param>
+	/// <param name="point">In the world.</param>
+	/// <param name="range">The distance.</param>
+	internal readonly bool IsWithin(in Matrix4x4 world, Vector3 point, float range)
+	{
+		// Of the box around it that is not turned. An infinite side would be multiplied by 0.
+		var half = Vector3.Min(HalfExtents, new(1e30f));
+		half = Vector3.Abs(new Vector3(world.M11, world.M12, world.M13) * half.X) + Vector3.Abs(new Vector3(world.M21, world.M22, world.M23) * half.Y)
+			+ Vector3.Abs(new Vector3(world.M31, world.M32, world.M33) * half.Z);
+		var beyond = Vector3.Max(Vector3.Abs(Vector3.Transform(Center, world) - point) - half, Vector3.Zero);
+		// What is not a number is outside.
+		return beyond.LengthSquared() <= range * range;
+	}
 }
 
 /// <summary>What a camera or a light sees: the space on the inner side of six planes.</summary>

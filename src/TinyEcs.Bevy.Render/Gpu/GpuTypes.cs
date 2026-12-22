@@ -142,6 +142,8 @@ public enum BindingKind : byte
 	DepthTextureArray,
 	/// <summary>A <c>sampler_comparison</c>.</summary>
 	ComparisonSampler,
+	/// <summary>A <c>texture_depth_cube_array</c>. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
+	DepthCubeArray,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -151,6 +153,11 @@ public enum ViewKind : byte
 	Single,
 	/// <summary>All of them: a <c>texture_depth_2d_array</c>.</summary>
 	Array,
+	/// <summary>
+	/// All of them, six for each cube: a <c>texture_depth_cube_array</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has
+	/// them: in a left-handed space, where +X is on the right and +Y up for who looks along +Z. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.
+	/// </summary>
+	CubeArray,
 }
 
 /// <summary>What a vertex attribute is in the buffer.</summary>
@@ -198,7 +205,7 @@ public readonly record struct TextureDescriptor(int Width, int Height, TextureFo
 /// <summary>A view of a texture to make.</summary>
 /// <param name="Format">What its pixels are taken for.</param>
 /// <param name="Level">The mip level it shows; all when null. A pass may read one level of a texture while it draws into another.</param>
-/// <param name="Kind">Whether it shows one layer or all of them.</param>
+/// <param name="Kind">Whether it shows one layer or all of them, and as what.</param>
 /// <param name="Layer">Which one, for <see cref="ViewKind.Single"/>. A pass may draw into one layer that others of the frame, before or after it, draw into or read.</param>
 public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null, ViewKind Kind = ViewKind.Single, int Layer = 0);
 

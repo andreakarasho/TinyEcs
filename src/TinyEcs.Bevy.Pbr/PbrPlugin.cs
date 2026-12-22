@@ -22,6 +22,7 @@ public struct PbrPlugin : IPlugin
 		var shaders = app.GetResource<Assets<Shader>>();
 		shaders.Add(new() { ImportName = "tinyecs::mesh3d", Source = Mesh3dShader.Import });
 		shaders.Add(new() { ImportName = "tinyecs::shadows", Source = ShadowShader.Import });
+		shaders.Add(new() { ImportName = "tinyecs::point_shadows", Source = render.Device.CanReadCubeArrays ? ShadowShader.PointShadows : ShadowShader.NoPointShadows });
 		shaders.Add(new() { ImportName = "tinyecs::pbr", Source = PbrShader.Import });
 		render.App.AddResource(new Mesh3dShaders { Vertex = shaders.Add(new() { ImportName = "tinyecs::mesh3d_vertex", Source = Mesh3dShader.Vertex }) });
 

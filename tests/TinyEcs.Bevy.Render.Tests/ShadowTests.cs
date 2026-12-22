@@ -77,7 +77,7 @@ public class ShadowTests : LitScene
 		Light(s_sun with { ShadowMapsEnabled = false }, s_light);
 		Frame();
 		IsLit(s_shadow);
-		Assert.Equal((1, 0), (Maps.Size, Maps.Views.Count));
+		Assert.Equal((1, 0), (Maps.Flat.Size, Maps.Views.Count));
 	}
 
 	[GpuFact]
@@ -348,7 +348,7 @@ public class ShadowTests : LitScene
 	{
 		var light = Light(s_sun, s_light);
 		Frame();
-		Assert.Equal((2048, 4), (Maps.Size, Maps.Views.Count));
+		Assert.Equal((2048, 4), (Maps.Flat.Size, Maps.Views.Count));
 		World.Get<DirectionalLight>(light).ShadowMapsEnabled = false;
 		var spot = Light(s_spot, s_light);
 		Caster();
@@ -362,7 +362,7 @@ public class ShadowTests : LitScene
 		World.Delete(spot);
 		for (var i = 0; i < 61; i++)
 			Frame();
-		Assert.Equal((1, 0), (Maps.Size, Maps.Views.Count));
+		Assert.Equal((1, 0), (Maps.Flat.Size, Maps.Views.Count));
 	}
 
 	[GpuFact]
@@ -758,7 +758,7 @@ public class ShadowTests : LitScene
 			map.Size = size;
 			Frame();
 			IsDark(s_shadow);
-			Assert.Equal(size, Maps.Size);
+			Assert.Equal(size, Maps.Flat.Size);
 		}
 		var reported = 0;
 		foreach (var size in new[] { 0, 100_000, -1 })

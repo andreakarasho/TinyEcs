@@ -455,6 +455,90 @@ public sealed class WgpuDeviceTests : UiScene
 		device.Release(target);
 	}
 
+	// Two cubes, a triangle over the upper right of each side alone: every direction that is on it hits, and the one beside it does not.
+	[GpuFact]
+	public void CubesHaveTheirSidesInOrder()
+	{
+		RenderDevice device = RenderHarness.Device;
+		Assert.True(device.CanReadCubeArrays);
+		var (target, targetView) = Target();
+		var texture = device.CreateTexture("cubes", new(8, 8, TextureFormat.Depth32Float, TextureUsage.Target | TextureUsage.Sampled, Layers: 12));
+		var all = device.CreateView("cubes", texture, new(TextureFormat.Depth32Float, Kind: ViewKind.CubeArray));
+		var sampler = device.CreateSampler("cubes", new(ImageFilter.Nearest, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: false, Compares: true));
+		var layout = device.CreateLayout("cubes", [new(0, BindingKind.DepthCubeArray, ShaderStages.Fragment), new(1, BindingKind.ComparisonSampler, ShaderStages.Fragment)]);
+		var group = device.CreateBindGroup("cubes", layout, [new(0, all), new(1, sampler)]);
+		var draws = device.CreatePipeline("cubes", s_pipeline with
+		{
+			Vertex = new("cubes", null, """
+				@vertex fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) side: u32) -> @builtin(position) vec4f {
+					return vec4f(f32(i >> 1u) * 2, f32(i & 1u) * 2, f32(side + 1) / 16, 1);
+				}
+				""", []),
+			Fragment = default, Format = TextureFormat.None, Blend = BlendMode.DepthOnly, Cull = CullMode.None,
+		});
+		// As a cube is read everywhere: right and up on each side, z going into the picture.
+		var shows = device.CreatePipeline("shows", s_pipeline with
+		{
+			Groups = [layout],
+			Vertex = new("shows", null, """
+				@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+					return vec4f(f32(i >> 1u) * 4 - 1, f32(i & 1u) * 4 - 1, 0, 1);
+				}
+				""", []),
+			Fragment = new("shows", null, """
+				@group(0) @binding(0) var cubes: texture_depth_cube_array;
+				@group(0) @binding(1) var compares: sampler_comparison;
+				fn shows(cube: i32, to: vec3f, side: i32) -> bool {
+					let depth = f32(cube * 6 + side + 1) / 16;
+					return textureSampleCompareLevel(cubes, compares, to, cube, depth - 0.01) == 0 && textureSampleCompareLevel(cubes, compares, to, cube, depth + 0.01) == 1;
+				}
+				@fragment fn fragment() -> @location(0) vec4f {
+					let to = array(vec3f(1, 0, 0), vec3f(-1, 0, 0), vec3f(0, 1, 0), vec3f(0, -1, 0), vec3f(0, 0, 1), vec3f(0, 0, -1));
+					let right = array(vec3f(0, 0, -1), vec3f(0, 0, 1), vec3f(1, 0, 0), vec3f(1, 0, 0), vec3f(1, 0, 0), vec3f(-1, 0, 0));
+					let up = array(vec3f(0, 1, 0), vec3f(0, 1, 0), vec3f(0, 0, -1), vec3f(0, 0, 1), vec3f(0, 1, 0), vec3f(0, 1, 0));
+					var hits = 0;
+					var misses = 0;
+					for (var i = 0; i < 12; i++) {
+						let side = i % 6;
+						hits += select(0, 1, shows(i / 6, to[side] + 0.3 * right[side] + 0.3 * up[side], side));
+						misses += select(0, 1, shows(i / 6, to[side] - 0.3 * right[side] + 0.3 * up[side], side) || shows(i / 6, to[side] + 0.3 * right[side] - 0.3 * up[side], side));
+					}
+					return vec4f(f32(hits), f32(misses), 0, 255) / 255;
+				}
+				""", []),
+		});
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			for (var side = 0; side < 12; side++)
+			{
+				var view = device.CreateView("cubes", texture, new(TextureFormat.Depth32Float, Layer: side));
+				var pass = device.BeginPass("cubes", new(default, LoadOp.Clear, Depth: view, KeepDepth: true));
+				pass.SetPipeline(draws);
+				pass.Draw(3, 1, side);
+				pass.End();
+				device.Release(view);
+			}
+			var last = device.BeginPass("shows", new(targetView, LoadOp.Clear));
+			last.SetPipeline(shows);
+			last.SetBindGroup(0, group);
+			last.Draw(3);
+			last.End();
+			Assert.True(device.SubmitFrame());
+		}));
+		Assert.Equal((byte[])[12, 0, 0, 255], device.ReadTexture(target, 4, 4)![..4]);
+
+		device.Release(all);
+		device.Release(targetView);
+		device.Release(draws);
+		device.Release(shows);
+		device.Release(group);
+		device.Release(layout);
+		device.Release(sampler);
+		device.Release(texture);
+		device.Release(target);
+	}
+
 	[GpuFact]
 	public void PassThatWasNotEndedIsEndedWithTheFrame()
 	{

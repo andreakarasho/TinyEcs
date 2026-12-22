@@ -565,6 +565,9 @@ public class LightTests : LitScene
 				World.Get<Visibility>(points[i]) = frame % 3 == 0 ? Visibility.Hidden : Visibility.Inherited;
 				World.Get<PointLight>(points[30 + i]).Range = frame % 4 == 0 ? 0 : 20;
 			}
+			// More of them than there are cubes, and then fewer.
+			for (var i = 0; i < 10; i++)
+				World.Get<PointLight>(points[40 + i]).ShadowMapsEnabled = frame % 6 != 0 || i < 3;
 			foreach (var mover in movers)
 				World.Get<Transform>(mover).Translation.X += frame % 2 == 0 ? 0.1f : -0.1f;
 			World.Get<SpotLight>(spots[0]).ShadowMapsEnabled = frame % 3 != 0;
@@ -586,8 +589,8 @@ public class LightTests : LitScene
 			least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
 		}
 		Assert.Equal(0, least);
-		Assert.True(_h.Render.App.GetResource<ShadowMaps>().Views.Count > 10);
-		Assert.Equal(5, _h.Errors.Count); // too many of both for each camera, and the mesh without tangents
+		Assert.True(_h.Render.App.GetResource<ShadowMaps>().Views.Count > 50);
+		Assert.Equal(6, _h.Errors.Count); // too many of both for each camera, the mesh without tangents, and too many cubes
 	}
 
 	[GpuFact]

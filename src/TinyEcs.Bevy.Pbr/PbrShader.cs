@@ -6,6 +6,7 @@ internal static class PbrShader
 	public const string Import = """
 		#import tinyecs::mesh3d
 		#import tinyecs::shadows
+		#import tinyecs::point_shadows
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
 		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and its tone curves. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
@@ -34,7 +35,7 @@ internal static class PbrShader
 			direction: vec3f,
 			cone_scale: f32,
 			cone_offset: f32,
-			// -1: it casts no shadow.
+			// -1: it casts no shadow. Of a point light its cube.
 			shadow_layer: i32,
 			shadow_depth_bias: f32,
 			// Per metre of distance.
@@ -51,6 +52,8 @@ internal static class PbrShader
 			spot_clip_from_world: array<mat4x4f, 8>,
 			directional: array<DirectionalLight, 4>,
 			points: array<PointLight, 64>,
+			// ShadowMapNearZ by the cube of the point light, four in each.
+			point_near_z: array<vec4f, 2>,
 		}
 		@group(3) @binding(0) var<uniform> lights: Lights;
 
@@ -235,7 +238,11 @@ internal static class PbrShader
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
 				if (lights.points[i].shadow_layer >= 0) {
-					shone *= fetch_spot_shadow(i, input.P, world_normal);
+					if (lights.points[i].cone_scale == 0) {
+						shone *= fetch_point_shadow(i, input.P, world_normal);
+					} else {
+						shone *= fetch_spot_shadow(i, input.P, world_normal);
+					}
 				}
 		#endif
 				light += shone;
