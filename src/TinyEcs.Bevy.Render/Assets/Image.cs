@@ -29,6 +29,8 @@ public enum ImageAddressMode
 	ClampToEdge,
 	/// <summary>The image again.</summary>
 	Repeat,
+	/// <summary>The image again, every other time mirrored.</summary>
+	MirrorRepeat,
 }
 
 /// <summary>An image asset: pixels, and how to sample them.</summary>
@@ -42,8 +44,15 @@ public sealed class Image
 	public ImageFormat Format;
 	/// <summary>Sampling filter.</summary>
 	public ImageFilter Filter;
-	/// <summary>Sampling outside the image.</summary>
+	/// <summary>Sampling outside the image, along both axes unless <see cref="AddressModeV"/> is set.</summary>
 	public ImageAddressMode AddressMode;
+	/// <summary>Sampling above and below the image; null for the same as <see cref="AddressMode"/>.</summary>
+	public ImageAddressMode? AddressModeV;
+	/// <summary>
+	/// Whether smaller copies are made of it on the GPU, so that it does not shimmer on a mesh that shows it much smaller
+	/// than it is. They take a third more memory. Sprites and the UI do not use them. Render targets have none: that is reported.
+	/// </summary>
+	public bool Mipmaps;
 	/// <summary>Whether cameras can draw into it.</summary>
 	public bool IsRenderTarget;
 

@@ -343,12 +343,14 @@ var screen = images.Add(Image.NewRenderTarget(320, 180));                     //
 ```
 
 Rows go from the top. A decoded file is `Rgba8UnormSrgb`. `Filter` is `Linear` (smooth)
-unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge` or
-`Repeat`. A file that cannot be decoded throws `InvalidDataException`.
+unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`,
+`Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
+cannot be decoded throws `InvalidDataException`.
 
 - A file is read and decoded in the call: load large ones before the game starts. Load only files you
   trust; the decoder is not made for malicious ones.
-- There are no mipmaps: an image shown much smaller than it is shimmers.
+- An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
+  copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
 - Filtering mixes colours without regard to alpha, as in Bevy: when the invisible pixels of
   an image are black, its edges are darker once it is scaled.
 - `Image.NewRenderTarget` makes the only kind a camera can draw to, an `Rgba8UnormSrgb`. Another

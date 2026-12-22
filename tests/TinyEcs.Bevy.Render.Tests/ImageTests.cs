@@ -92,6 +92,15 @@ public class ImageTests
 	}
 
 	[Fact]
+	public void SamplingDefaults()
+	{
+		foreach (var image in new[] { Image.FromPixels(1, 1, new byte[4]), Image.NewRenderTarget(1, 1) })
+			Assert.Equal((false, ImageAddressMode.ClampToEdge, (ImageAddressMode?)null), (image.Mipmaps, image.AddressMode, image.AddressModeV));
+		// Existing numbers stay.
+		Assert.Equal([ImageAddressMode.ClampToEdge, ImageAddressMode.Repeat, ImageAddressMode.MirrorRepeat], Enum.GetValues<ImageAddressMode>());
+	}
+
+	[Fact]
 	public void GridCountsPadding()
 	{
 		var layout = TextureAtlasLayout.FromGrid(new(16, 16), 3, 2, padding: new(2, 2));
