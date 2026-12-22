@@ -546,9 +546,14 @@ public class MaterialTests : IDisposable
 		Assert.Equal(Red, _h.Pixel(32, 32));
 	}
 
-	[GpuFact]
-	public void RoomOfALargeMeshIsGivenBack()
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void RoomOfALargeMeshIsGivenBack(bool anotherChanges)
 	{
+		var small = Square();
+		if (anotherChanges)
+			_h.App.AddSystem((ResMut<Assets<Mesh>> meshes) => { meshes.Value.GetMut(small); }).InStage(Stage.Update).Build();
 		Frame();
 		var before = GC.GetTotalMemory(forceFullCollection: true);
 		Meshes.Remove(AddLarge());
@@ -561,6 +566,24 @@ public class MaterialTests : IDisposable
 			Frame();
 			return large;
 		}
+	}
+
+	[GpuFact]
+	public void LargeMeshThatChangesEachFrameAllocatesNothing()
+	{
+		var large = Meshes.Add(new() { Positions = new Vector3[30_000] });
+		void Update()
+		{
+			Meshes.GetMut(large).Positions[0].X++;
+			_h.App.Update();
+		}
+
+		for (var i = 0; i < 20; i++)
+			Update();
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 20; i++)
+			Update();
+		Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1000);
 	}
 
 	[GpuFact]

@@ -54,6 +54,16 @@ internal sealed unsafe class RenderErrors
 		}
 	}
 
+	/// <summary>Drops what was added since <see cref="Count"/> was <paramref name="count"/>, before the next <see cref="Drain"/>.</summary>
+	public void Forget(int count)
+	{
+		lock (_lock)
+		{
+			_pending.RemoveRange(_pending.Count - (_count - count), _count - count);
+			_count = count;
+		}
+	}
+
 	/// <summary>Moves what was added since the last call.</summary>
 	public void Drain(List<(string Source, Exception Error)> errors)
 	{

@@ -245,6 +245,19 @@ public sealed unsafe class RenderDevice : IDisposable
 		return default;
 	}
 
+	/// <summary>A buffer for <paramref name="count"/> items, or for <paramref name="needed"/> when the GPU refuses that: only a refusal of those is reported.</summary>
+	/// <param name="count">Gets how many there is room for.</param>
+	internal WGPUBuffer CreateBuffer(string label, WGPUBufferUsage usage, int stride, int needed, ref int count)
+	{
+		var began = Errors.Count;
+		var buffer = CreateBuffer(label, usage, (ulong)count * (ulong)stride);
+		if (buffer.IsNotNull || count == needed)
+			return buffer;
+		Errors.Forget(began);
+		count = needed;
+		return CreateBuffer(label, usage, (ulong)count * (ulong)stride);
+	}
+
 	internal WGPUBindGroupLayout CreateLayout(string label, ReadOnlySpan<WGPUBindGroupLayoutEntry> entries)
 	{
 		var name = stackalloc byte[LabelSize];

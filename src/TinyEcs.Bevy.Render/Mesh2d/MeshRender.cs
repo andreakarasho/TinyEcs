@@ -47,6 +47,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
 	private List<MeshVertex> _vertices = [];
+	// Vertices of the largest mesh of the frame.
+	private int _largest;
 
 	public Handle<Shader> VertexShader => vertexShader;
 
@@ -57,13 +59,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	public void Prepare(ExtractedAssets<Mesh> extracted)
 	{
+		_largest = 0;
 		foreach (var handle in extracted.Removed)
 			Remove(handle.Index);
 		for (var i = 0; i < extracted.Changed.Count; i++)
 			Upload(extracted.Changed[i], extracted.Values[i]);
 
-		// Kept while meshes change each frame.
-		if (extracted.Changed.Count == 0 && _vertices.Capacity > Large)
+		// Kept while one that needs it changes each frame: a list has room for less than twice what it grew for.
+		if (_vertices.Capacity > Large && _vertices.Capacity / 2 > _largest)
 			_vertices = [];
 	}
 
@@ -80,6 +83,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		if (error is not null)
 			device.Errors.Add(NameOf(handle), error);
 		var (vertexCount, indexCount) = (_vertices.Count, source.Indices?.Length ?? 0);
+		_largest = Math.Max(_largest, vertexCount);
 		if (error is not null || vertexCount == 0 || source.Indices is { Length: 0 })
 		{
 			Remove(handle.Index);
@@ -104,7 +108,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		}
 	}
 
-	// Makes a buffer large enough, twice as large as before if it was not; false when the GPU refused it, which was reported.
+	// Makes a buffer large enough, twice as large as before if there is room; false when the GPU refused it, which was reported.
 	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle)
 	{
 		if (count <= capacity)
@@ -112,7 +116,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		if (buffer.IsNotNull)
 			wgpuBufferRelease(buffer);
 		capacity = Math.Max(count, capacity * 2);
-		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, (ulong)capacity * (ulong)stride);
+		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, stride, count, ref capacity);
 		return buffer.IsNotNull;
 	}
 
