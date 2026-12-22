@@ -245,10 +245,9 @@ public sealed class UiScrollbarPlugin : IPlugin
 		UiGesturePick pick,
 		Query<Data<ScrollPosition, UiScrollbar, UiScrollbarLane>, Filter<Optional<UiScrollbarLane>>> barsQ,
 		Query<Data<GlobalZIndex>> zQ,
-		Query<Data<UiScrollbarColors>> colorsQ,
-		Res<UiScale> uiScale)
+		Query<Data<UiScrollbarColors>> colorsQ)
 	{
-		var scale = LayoutSystem.Usable(uiScale.Value);
+		var scale = pick.Scale.Boxes;
 		var store = overlays.Value;
 		store.Clear();
 
@@ -371,8 +370,10 @@ public sealed class UiScrollbarPlugin : IPlugin
 		public bool ClaimedGate;
 		public ulong ScrollEntity;
 		public bool Horizontal;
-		/// The pointer and the offset at the press, along the bar.
+		/// The pointer at the press, along the bar, in px of a Node.
 		public float Mouse0;
+		/// The bar at the press, in units of the layout at Scale.
+		public float Scale;
 		public float Offset0;
 		public float Travel;
 		public float MaxScroll;
@@ -413,8 +414,15 @@ public sealed class UiScrollbarPlugin : IPlugin
 		if (anchor.Value.Active && anchor.Value.Travel > 0f)
 		{
 			var a = anchor.Value;
-			var along = a.Horizontal ? pos.X : pos.Y;
-			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, Math.Clamp(a.Offset0 + (along - a.Mouse0) * (a.MaxScroll / a.Travel), 0f, a.MaxScroll));
+			var node = mouse.Value.Position * pick.MouseToNode;
+			var moved = ((a.Horizontal ? node.X : node.Y) - a.Mouse0) * a.Scale;
+			var want = Math.Clamp(a.Offset0 + moved * (a.MaxScroll / a.Travel), 0f, a.MaxScroll);
+			// A new scale: as far along the range there is now, in units of the layout to come.
+			var (now, boxes) = (pick.Scale.Mouse, pick.Scale.Boxes);
+			if ((now != a.Scale || boxes != a.Scale) && a.MaxScroll > 0f
+				&& (a.Horizontal ? overlays.Value.HorizontalByClayId : overlays.Value.ByClayId).TryGetValue(UiClayId.Of(a.ScrollEntity).Id, out var bar))
+				want = want / a.MaxScroll * bar.MaxScroll * (now / boxes);
+			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, want);
 		}
 	}
 
@@ -471,7 +479,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 		{
 			// Arrow: one step per press.
 			sbyte dir = along < start ? (sbyte)-1 : (sbyte)1;
-			SetOffset(scrollQ, bar.Entity, bar.Horizontal, Math.Clamp(offset + dir * ScrollbarGeometry.ArrowStep * pick.Scale.Now, 0f, bar.MaxScroll));
+			SetOffset(scrollQ, bar.Entity, bar.Horizontal, Math.Clamp(offset + dir * ScrollbarGeometry.ArrowStep * pick.Scale.Boxes, 0f, bar.MaxScroll));
 			overlays.PressedArrowEntity = bar.Entity;
 			overlays.PressedArrowDir = dir;
 			anchor = new BarDragAnchor { ClaimedGate = true };
@@ -494,7 +502,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 			ClaimedGate = true,
 			ScrollEntity = bar.Entity,
 			Horizontal = bar.Horizontal,
-			Mouse0 = along,
+			Mouse0 = along / pick.Scale.Mouse,
+			Scale = pick.Scale.Boxes,
 			Offset0 = offset,
 			Travel = Math.Max(0f, length - bar.ThumbHeight),
 			MaxScroll = bar.MaxScroll,

@@ -39,7 +39,7 @@ public class UiScaleGestureTests
 		{
 			Mouse.SetSnapshot(new Vector2(x, y), down ? MouseButtons.Left : MouseButtons.None, wheel);
 			Mouse.Update(_time += 16f);
-			Layout.MouseToLayout = MouseInLayout ? Vector2.One : new Vector2(App.GetResource<UiScale>().Value);
+			Layout.MouseToLayout = MouseInLayout ? Vector2.One : new Vector2(LayoutSystem.Usable(App.GetResource<UiScale>()));
 			var p = App.GetResource<UiPointer>();
 			(p.Position, p.Down) = (Mouse.Position * Layout.MouseToLayout, down);
 			App.Update();
@@ -86,6 +86,95 @@ public class UiScaleGestureTests
 			return (Px(c.Position.X), Px(c.Position.Y), Px(c.Size.X), Px(c.Size.Y));
 			float Px(float v) => MathF.Round(v / s, 2);
 		}
+	}
+
+	/// Sets the scale to what <paramref name="next"/> returns (0: leaves it) in a system of the stage.
+	private static void SetScaleIn(Rig rig, string stage, Func<float> next)
+	{
+		var system = rig.App.AddSystem((ResMut<UiScale> s) => { if (next() is not 0 and var v) s.Value.Value = v; })
+			.InStage(stage switch { "First" => Stage.First, "PreUpdate" => Stage.PreUpdate, _ => Stage.Update });
+		(stage == "Update" ? system.Before(UiWindowPlugin.DragLabel) : system).Build();
+	}
+
+	[Theory]
+	[InlineData("First", false)]
+	[InlineData("PreUpdate", false)]
+	[InlineData("Update", false)]
+	[InlineData("First", true)]
+	public void A_scale_set_after_the_mouse_was_fed_does_not_move_a_held_window(string stage, bool hostFeedsAgain)
+	{
+		float next = 0;
+		var rig = new Rig(1);
+		SetScaleIn(rig, stage, () => next);
+		// A host of its own system in First, which already sees the new scale.
+		if (hostFeedsAgain)
+			rig.App.AddSystem((ResMut<UiClayContext> c, Res<UiScale> s) => { c.Value.MouseToLayout = new Vector2(s.Value.Value); }).InStage(Stage.First).Build();
+		var win = rig.Window(100, 50, 80, 80);
+		rig.Step(140, 90);
+		rig.Step(140, 90, down: true);
+		rig.Step(150, 90, down: true);
+		next = 2;
+		rig.Step(151, 90, down: true);
+		Assert.Equal((111f, 50f, 80f, 80f), rig.OnSurface(win));
+		rig.Step(151, 90, down: true);
+		Assert.Equal((111f, 50f, 80f, 80f), rig.OnSurface(win));
+	}
+
+	[Theory]
+	[InlineData("First")]
+	[InlineData("PreUpdate")]
+	[InlineData("Update")]
+	public void A_slider_that_sets_the_scale_follows_the_mouse_and_settles(string stage)
+	{
+		var rig = new Rig(1, new SliderPlugin());
+		var track = rig.Box(At(100, 100, 220, 20));
+		rig.World.Set(track, new Interaction());
+		rig.World.Set(track, new SelfUpdate());
+		rig.World.Set(track, new SliderRange(0.5f, 2.5f));
+		rig.World.Set(track, new SliderValue(1));
+		rig.World.Set(track, new Slider { ThumbLength = 20 });
+		var thumb = rig.Box(UiNode.Default, track);
+		rig.World.Set<SliderThumb>(thumb);
+		rig.World.Set(thumb, new Interaction());
+		rig.Settle();
+		SetScaleIn(rig, stage, () => rig.World.Get<SliderValue>(track).Value);
+
+		rig.Step(160, 110);
+		rig.Step(160, 110, down: true);
+		for (var x = 170; x <= 210; x += 10) // 0.01 a px
+		{
+			rig.Step(x, 110, down: true);
+			Assert.Equal(1 + (x - 160) * 0.01f, rig.World.Get<SliderValue>(track).Value, 0.001f);
+		}
+		for (var i = 0; i < 4; i++)
+			rig.Step(210, 110, down: true);
+		var laidOut = rig.Layout.LayoutGeneration;
+		rig.Step(210, 110, down: true);
+		Assert.Equal(laidOut, rig.Layout.LayoutGeneration);
+		Assert.Equal(1.5f, rig.App.GetResource<UiScale>().Value, 0.001f);
+	}
+
+	// The layout takes 0.01 for a scale it cannot use, and so does the mouse.
+	[Theory]
+	[InlineData(0f)]
+	[InlineData(-1f)]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	public void An_unusable_scale_does_no_harm_to_a_held_window(float bad)
+	{
+		var rig = new Rig(1);
+		var win = rig.Window(100, 50, 80, 80);
+		rig.Step(140, 90);
+		rig.Step(140, 90, down: true);
+		rig.App.GetResource<UiScale>().Value = bad;
+		for (var i = 0; i < 4; i++) rig.Step(150, 90, down: true);
+		var laidOut = rig.Layout.LayoutGeneration;
+		rig.Step(150, 90, down: true);
+		Assert.Equal(laidOut, rig.Layout.LayoutGeneration);
+		rig.Step(150, 90);
+		rig.App.GetResource<UiScale>().Value = 1;
+		rig.Settle();
+		Assert.Equal((110f, 50f, 80f, 80f), rig.OnSurface(win));
 	}
 
 	private static UiNode At(float x, float y, float w, float h)
@@ -296,6 +385,96 @@ public class UiScaleGestureTests
 
 		rig.Drag(293, 186, 0, 0); // the track under the thumb: a page
 		Assert.Equal(side.MaxScroll / 2 + side.PageHeight, rig.World.Get<ScrollPosition>(view).OffsetY, 0.1f);
+	}
+
+	[Theory]
+	[InlineData(1f, 2f, false)]
+	[InlineData(2f, 0.5f, false)]
+	[InlineData(1f, 2f, true)]
+	public void A_new_scale_keeps_a_held_thumb_under_the_mouse(float first, float second, bool sideways)
+	{
+		var rig = new Rig(first, new UiScrollbarPlugin());
+		var view = List(rig);
+		ScrollbarBar Bar() => sideways ? Bars(rig).Bottom : Bars(rig).Side;
+		void Hold(float along) => rig.Step(sideways ? along : 293, sideways ? 193 : along, down: true);
+		float Offset() => rig.World.Get<ScrollPosition>(view) is var at && sideways ? at.OffsetX : at.OffsetY;
+		rig.Step(sideways ? 105 : 293, sideways ? 193 : 105);
+		Hold(105);
+		Hold(112);
+		Assert.Equal(107, Bar().ThumbTop / first, 0.1f);
+
+		rig.App.GetResource<UiScale>().Value = second;
+		for (var i = 0; i < 2; i++)
+		{
+			Hold(112);
+			Assert.Equal(107, Bar().ThumbTop / second, 0.1f);
+		}
+		Hold(113);
+		Assert.Equal(108, Bar().ThumbTop / second, 0.1f);
+		Hold(400);
+		Assert.Equal(Bar().MaxScroll, Offset(), 0.01f);
+		Hold(112);
+		Assert.Equal(107, Bar().ThumbTop / second, 0.1f);
+		Hold(105);
+		Assert.Equal(0, Offset(), 0.01f);
+	}
+
+	// Fonts have whole sizes: 13 px are 19 at 1.5, so the list is longer at 1 than the scales say.
+	[Fact]
+	public void A_held_thumb_reaches_the_end_of_text_that_a_new_scale_made_longer()
+	{
+		var rig = new Rig(1.5f, new UiScrollbarPlugin());
+		var view = List(rig);
+		var text = rig.World.Entity().Set(UiNode.Default with { FlexShrink = 0 })
+			.Set(new Text(string.Join('\n', Enumerable.Repeat("line", 200)))).Set(new TextFont { Size = 13 });
+		rig.World.AddChild(view, text.ID);
+		rig.Settle();
+		rig.Step(293, 105);
+		rig.Step(293, 105, down: true);
+		rig.App.GetResource<UiScale>().Value = 1;
+		for (var i = 0; i < 2; i++) rig.Step(293, 400, down: true);
+		Assert.Equal(Bars(rig).Side.MaxScroll, rig.World.Get<ScrollPosition>(view).OffsetY, 0.01f);
+	}
+
+	// The drag keeps the travel and the range of the press.
+	[Fact]
+	public void Content_that_grows_under_a_held_thumb_does_not_move_it_at_scale_1()
+	{
+		var rig = new Rig(1, new UiScrollbarPlugin());
+		var view = List(rig);
+		var max = Bars(rig).Side.MaxScroll;
+		rig.Step(293, 105);
+		rig.Step(293, 105, down: true);
+		rig.Step(293, 121, down: true);
+		Assert.Equal(max / 4, rig.World.Get<ScrollPosition>(view).OffsetY);
+		rig.World.AddChild(view, rig.World.Entity().Set(UiNode.Default with { Width = Val.Px(10), Height = Val.Px(1000), FlexShrink = 0 }).ID);
+		for (var i = 0; i < 2; i++) rig.Step(293, 121, down: true);
+		Assert.True(Bars(rig).Side.MaxScroll > max * 2);
+		Assert.Equal(max / 4, rig.World.Get<ScrollPosition>(view).OffsetY);
+		rig.Step(293, 400, down: true);
+		Assert.Equal(max, rig.World.Get<ScrollPosition>(view).OffsetY);
+	}
+
+	// Offset and range are those of the last layout until the next one.
+	[Fact]
+	public void A_step_in_the_frame_of_a_new_scale_has_the_units_of_the_offset()
+	{
+		var rig = new Rig(1, new UiWheelRoutingPlugin(), new UiScrollbarPlugin());
+		rig.App.GetResource<UiScrollbarSkin>().Skinned = () => new UiScrollbarArt { ArrowDown = 12 };
+		var view = List(rig);
+		rig.World.Set(view, new UiScrollbar { Style = UiScrollbarStyle.Skinned });
+		rig.Settle();
+		rig.App.GetResource<UiScale>().Value = 2;
+		rig.Step(75, 75, wheel: -1);
+		Assert.Equal(90, rig.World.Get<ScrollPosition>(view).OffsetY, 0.01f);
+
+		rig.App.GetResource<UiScale>().Value = 1;
+		rig.Settle();
+		var side = Bars(rig).Side;
+		rig.App.GetResource<UiScale>().Value = 2;
+		var arrow = new Vector2(side.TrackX + 5, side.TrackY + side.TrackHeight + 5) / 2;
+		rig.Step(arrow.X, arrow.Y, down: true);
+		Assert.Equal(130, rig.World.Get<ScrollPosition>(view).OffsetY, 0.01f);
 	}
 
 	[Theory]

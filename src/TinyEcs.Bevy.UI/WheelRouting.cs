@@ -141,7 +141,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		// Shift, or a box that only scrolls sideways: along x. wheel > 0 (up) -> the offset decreases.
 		var sideways = max.X > 0f && (shift || max.Y <= 0f);
 		ref var offset = ref sideways ? ref sp.Ref.OffsetX : ref sp.Ref.OffsetY;
-		var want = Math.Clamp(offset - wheel * step * pick.Scale.Now, 0f, sideways ? max.X : max.Y);
+		var want = Math.Clamp(offset - wheel * step * pick.Scale.Boxes, 0f, sideways ? max.X : max.Y);
 		if (offset != want)
 		{
 			offset = want;

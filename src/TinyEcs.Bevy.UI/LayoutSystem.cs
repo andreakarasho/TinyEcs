@@ -245,7 +245,8 @@ internal record struct GridSpec(GridTemplate Template, GridPlacement? Place, Gri
 
 internal static class LayoutSystem
 {
-	public static float Usable(UiScale scale) => MathF.Max(0.01f, scale.Value);
+	/// UiSpace.Usable in the renderer is the same: what is painted must be what was laid out.
+	public static float Usable(UiScale scale) => scale.Value is > 0.01f and < float.PositiveInfinity ? scale.Value : 0.01f;
 
 	public static void Run(
 		Res<UiSurface> surface,

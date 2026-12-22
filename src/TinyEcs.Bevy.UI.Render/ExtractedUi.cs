@@ -16,8 +16,8 @@ internal struct UiSpace
 	public static UiSpace From(Vector2 logical, Vector2 physical, float uiScale)
 		=> new() { PixelsPerUnit = physical / (logical * Usable(uiScale)) };
 
-	/// <summary>A scale as the layout takes it, which allows no 0.</summary>
-	public static float Usable(float scale) => MathF.Max(0.01f, scale);
+	/// <summary>A scale as the layout takes it (its LayoutSystem.Usable): 0.01 for 0, a NaN and what is endless.</summary>
+	public static float Usable(float scale) => scale is > 0.01f and < float.PositiveInfinity ? scale : 0.01f;
 }
 
 /// <summary>What the UI publishes in a frame, copied for the painter. Boxes are in the layout's space.</summary>

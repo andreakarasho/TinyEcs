@@ -23,6 +23,8 @@ public sealed class UiPlugin : IPlugin
 	/// UiPickCache refresh for the frame's gestures: after input (Stage.First,
 	/// where hosts feed UiPointer), before PreUpdate.
 	public static readonly Stage UiPickPreGestureStage = Stage.Custom("UiPickPreGesture");
+	/// The input is fed, no system of Stage.First has run.
+	private static readonly Stage s_pointerScaleStage = Stage.Custom("UiPointerScale");
 
 	public void Build(App app)
 	{
@@ -75,6 +77,17 @@ public sealed class UiPlugin : IPlugin
 			.InStage(UiStage).InSet(LayoutSet).Chain().SingleThreaded().Build();
 
 		app.AddPlugin(new UiPickCachePlugin());
+
+		// Systems may set UiScale at any time: the gestures of the frame go by the scale its mouse was fed at.
+		app.AddStage(s_pointerScaleStage).After(Input.InputPlugin.FeedStage).Before(Stage.First);
+		app.AddSystem((Res<UiScale> scale, ResMut<UiClayContext> c) => LatchPointerScale(scale.Value, c.Value))
+			.InStage(s_pointerScaleStage).SingleThreaded().Build();
+		// A host that feeds in Stage.First: a new factor means it did so with the scale there is now.
+		app.AddSystem((Res<UiScale> scale, ResMut<UiClayContext> c) =>
+		{
+			if (c.Value.MouseToLayout != c.Value.PointerFactor)
+				LatchPointerScale(scale.Value, c.Value);
+		}).InStage(UiPickPreGestureStage).SingleThreaded().Build();
 
 		app.AddSystem((Commands cmd, ResMut<UiPointer> p, ResMut<UiClayContext> c,
 			Res<Time> time,
@@ -143,6 +156,9 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnInsert<UiSizedByContent>>(app);
 		DirtyOn<OnRemove<UiSizedByContent>>(app);
 	}
+
+	private static void LatchPointerScale(UiScale scale, UiClayContext context)
+		=> (context.PointerScale, context.PointerFactor) = (LayoutSystem.Usable(scale), context.MouseToLayout);
 
 	private static void DirtyOn<TTrigger>(App app) where TTrigger : ITrigger, IEntityTrigger
 		=> app.AddObserver<TTrigger, ResMut<UiClayContext>>((t, ctx) => ctx.Value.DirtyEntities.Add(t.EntityId));

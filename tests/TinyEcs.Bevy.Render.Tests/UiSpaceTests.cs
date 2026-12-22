@@ -144,6 +144,35 @@ public class UiSpaceTests
 		Assert.Equal((new Vector2(40 * zoom + 20, 40 * zoom + 10), new Vector2(80 * zoom + 20, 80 * zoom + 10)), Seen());
 	}
 
+	[Theory]
+	[InlineData(2)]
+	[InlineData(0)]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	public void AHeldWindowStaysUnderTheMouseWhenTheScaleChangesInFirst(float next)
+	{
+		Start(new Window { LogicalSize = new(640, 360), Handle = Open });
+		_app.AddPlugin(new UiWindowPlugin());
+		var change = false;
+		_app.AddSystem((ResMut<UiScale> scale) => { if (change) scale.Value.Value = next; }).InStage(Stage.First).Build();
+		var window = _app.GetWorld().Entity()
+			.Set(TinyEcs.Bevy.UI.Node.Default with { PositionType = PositionType.Absolute, Left = Val.Px(40), Top = Val.Px(40), Width = Val.Px(80), Height = Val.Px(80) })
+			.Set(new BackgroundColor(UI.Paint.Color.White)).Set(new GlobalZIndex(1)).Set<UiMovable>();
+		_mouse.Position = new(60, 60);
+		for (var i = 0; i < 3; i++)
+			_app.Update();
+		_mouse.Down = MouseButtons.Left;
+		_app.Update();
+		change = true;
+		_mouse.Position = new(70, 65);
+		for (var i = 0; i < 2; i++)
+		{
+			_app.Update();
+			var toOutput = UiSpace.From(Surface.LogicalSize, Surface.PhysicalSize, next).PixelsPerUnit;
+			Assert.Equal(new Vector2(50, 45), Vector2.Round(_app.GetWorld().Get<ComputedNode>(window.ID).Position * toOutput * 100) / 100);
+		}
+	}
+
 	[Fact]
 	public void WindowWithoutHandleKeepsTheLastSize()
 	{

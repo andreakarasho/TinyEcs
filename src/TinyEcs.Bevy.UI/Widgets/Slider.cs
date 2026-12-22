@@ -263,7 +263,7 @@ public sealed class SliderPlugin : IPlugin
 		var track = Track(computed.Ref, node.Ref, q.Scale.Boxes);
 		float origin = Along(track.At, vertical);
 		float size = Along(track.Size, vertical);
-		float at = Along(pointer / q.Scale.Now, vertical);
+		float at = Along(pointer / q.Scale.Mouse, vertical);
 		if (size <= 0f)
 			return;
 
@@ -320,7 +320,7 @@ public sealed class SliderPlugin : IPlugin
 		var (_, sl, _, range) = row;
 		if (drag.TrackPixels <= 0f) return;
 		bool vertical = sl.Ref.Orientation == ScrollbarOrientation.Vertical;
-		float delta = Along(pointer.Position / q.Scale.Now, vertical) - drag.StartPointer;
+		float delta = Along(pointer.Position / q.Scale.Mouse, vertical) - drag.StartPointer;
 		float want = range.Ref.Clamp(drag.StartValue + delta / drag.TrackPixels * range.Ref.Span);
 		if (want == drag.Last) return;
 		drag.Last = want;

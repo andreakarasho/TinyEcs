@@ -238,7 +238,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	internal Vector2 MouseToLayout { get; private set; } = Vector2.One;
 
 	/// <summary>What the raw mouse is multiplied by to be in the px of a <see cref="Node"/>.</summary>
-	internal Vector2 MouseToNode => MouseToLayout / Scale.Now;
+	internal Vector2 MouseToNode => MouseToLayout / Scale.Mouse;
 
 	public override void Fetch(App app)
 	{
@@ -357,8 +357,8 @@ public sealed class UiGesturePick : CompositeSystemParam
 /// </summary>
 internal sealed class UiNodeScale : ISystemParam
 {
-	/// <summary>This frame's, for the mouse and the pointer.</summary>
-	public float Now { get; private set; } = 1f;
+	/// <summary>The one the frame's mouse and pointer were fed at.</summary>
+	public float Mouse { get; private set; } = 1f;
 
 	/// <summary>The last layout's, for its boxes: before the layout runs, a new scale has not reached them.</summary>
 	public float Boxes { get; private set; } = 1f;
@@ -367,8 +367,10 @@ internal sealed class UiNodeScale : ISystemParam
 
 	public void Fetch(App app)
 	{
-		Now = app.HasResource<UiScale>() ? LayoutSystem.Usable(app.GetResource<UiScale>()) : 1f;
-		Boxes = app.HasResource<UiClayContext>() && app.GetResource<UiClayContext>().LastScale is > 0 and var last ? last : Now;
+		var context = app.HasResource<UiClayContext>() ? app.GetResource<UiClayContext>() : null;
+		Mouse = context is { PointerScale: > 0 and var fed } ? fed
+			: app.HasResource<UiScale>() ? LayoutSystem.Usable(app.GetResource<UiScale>()) : 1f;
+		Boxes = context is { LastScale: > 0 and var last } ? last : Mouse;
 	}
 
 	public SystemParamAccess GetAccess()
