@@ -640,9 +640,11 @@ the namespace `TinyEcs.Bevy.UI.Markup`.
 
 ### Your own drawing
 
-An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, with wgpu, over its
-background and under its children. It gets a pass whose clip space is the box of the element.
-Set your own pipeline first: none is set. It needs one `RGBA8Unorm` target, one sample and no depth;
+An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, over its background and
+under its children. It gets a `RenderDevice`, to make buffers, bind groups and pipelines with, and a
+`PassEncoder` that draws: a pass whose clip space is the box of the element. Leave it open, and begin
+no other.
+Set your own pipeline first: none is set. It needs one `Rgba8Unorm` target, one sample and no depth;
 colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examples.
 
 ### Fonts
@@ -768,8 +770,10 @@ app.SetErrorHandler((source, error) => log.Add($"{source}: {error.Message}"));
 - A shader that does not compile is reported with wgpu's message, which quotes the line. What
   uses it is not drawn until the shader changes through `GetMut`; then it is built again. A
   material's shader is reported twice, the second time with the name of the material's type.
-- A draw that wgpu refuses costs the whole frame, not only that draw. When you call wgpu
-  yourself, look there first if nothing is drawn.
+- A draw that is wrong costs the whole frame, not only that draw. When you draw something
+  yourself, look there first if nothing is drawn. The source is the label of the pass: `camera pass` for an
+  `IDrawer`, `ui painter` for an `IUiPainter`. An object that is none, as a refused one is, counts as a mistake too:
+  check what a `Create...` returned, and draw nothing with it.
 - When the GPU is lost (a driver update or crash), that is reported once and nothing is drawn any
   more. The game runs on; restart it to draw again.
 
@@ -832,9 +836,14 @@ sealed class CountPlugin : IPlugin
 - `Extract` is the only place that touches both apps. Clear what you extracted last frame, and
   allocate nothing.
 - To draw things of a new kind, implement `IDrawer`, give it to `RenderPhases.AddDrawer`, and add its
-  items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. `RenderApp.Device` makes
-  buffers, textures, bind groups and pipelines. The pass, `RenderPass.Encoder`, is wgpu's own:
-  `WgpuDevice.Native` gives the handles it takes. The helpers the built-in drawers use are not public.
+  items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. `RenderApp.Device`, a `RenderDevice`, makes
+  buffers, textures, bind groups and pipelines, and `RenderPass.Encoder`, a `PassEncoder`, draws with them.
+  Release nothing that you set before the pass has ended. The helpers the built-in drawers use are not public.
+- A pass of your own, as for a picture that you draw first: `RenderDevice.BeginPass` with a label, in a system of the
+  render app from `RenderSteps.PrepareAssets` to before `FinishSets.Present`, while no other is open. `End` it there.
+- For what these two do not have, call wgpu itself: `RenderApp.Device` is a `WgpuDevice`, whose `Device` and `Queue` are
+  wgpu's own, and `WgpuDevice.Native` gives the handle of each object and of an open pass. wgpu ends the process when it
+  gets one that is null.
 - A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
   own that tests depth compares with `GreaterEqual`.
 - In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
@@ -842,9 +851,8 @@ sealed class CountPlugin : IPlugin
   Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
   offset and a `minBindingSize` of 160. The other groups are yours.
 - The views of `ExtractedViews` are those of 2D and 3D cameras. Queue into the ones you draw in: `Is3d` tells.
-- **Not stable yet.** `IDrawer`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`, the frame's
-  encoder (`RenderFrame`, still internal) and every signature with a type of `WebGPU` in it can change
-  with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
+- **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
+  `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
 
 **How fast.** `samples/TinyEcsRender --stress 100000` moves that many sprites, without vertical
 sync, and prints the time of the frames and the part the CPU takes. On an RTX 4080 they take
