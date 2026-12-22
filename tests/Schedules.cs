@@ -309,22 +309,15 @@ namespace TinyEcs.Tests
 			Assert.Throws<InvalidOperationException>(() => app.AddStage(late).After(schedule));
 		}
 
-		// The least of a few runs of 100 updates: now and then the test process itself adds a few KB to the
-		// counter, once, which a loop that only reads the clock sees too. What Update allocates is in every run.
 		internal static long AllocatedByWarmUpdates(App app)
 		{
 			for (var i = 0; i < 50; i++)
 				app.Update();
 
-			var least = long.MaxValue;
-			for (var run = 0; run < 5; run++)
-			{
-				var before = GC.GetAllocatedBytesForCurrentThread();
-				for (var i = 0; i < 100; i++)
-					app.Update();
-				least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-			}
-			return least;
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			for (var i = 0; i < 100; i++)
+				app.Update();
+			return GC.GetAllocatedBytesForCurrentThread() - before;
 		}
 
 		[Theory]

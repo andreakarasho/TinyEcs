@@ -126,7 +126,7 @@ public sealed partial class World
 
 	/// <summary>CLR type registered for a component id, or null when the id is not a typed component.</summary>
 	public Type? ComponentType(EcsID id)
-		=> _idToSlot.TryGetValue(id, out var slot) ? Lookup.GetComponentType((ulong)slot) : null;
+		=> Lookup.GetComponentType((ulong)SlotOf(id));
 
 	/// <summary>
 	/// Remove all empty archetypes.

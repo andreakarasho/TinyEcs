@@ -9,6 +9,11 @@
 
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
+    <!-- A background collection adds what is left of a thread's allocation context (up to 8 KB) to
+         GC.GetAllocatedBytesForCurrentThread, though the thread allocated nothing: the tests that
+         expect 0 bytes failed now and then. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+
     <!-- This project sits at the tests/ root and recursively globs **/*.cs, so
          exclude the sibling test projects' folders — their files do not
          belong here. -->

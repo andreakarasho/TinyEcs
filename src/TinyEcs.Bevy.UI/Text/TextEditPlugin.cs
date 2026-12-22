@@ -538,7 +538,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.State.Initialize(singleLine: !wantMulti);
             a.State.RowCountPerPage = ActiveTextEdit.RowsPerPage;
             a.State.Cursor = a.Buffer.Length;
-            a.KeepHistory(rebound: true);
+            a.KeepHistory();
             a.Held = hold ? a.Caret : null;
             if (newField)
             {
@@ -1363,6 +1363,13 @@ public sealed class UiTextEditPlugin : IPlugin
         var a = edit.Value;
         if (a.Entity == 0) return;
 
+        // Nothing was edited, and the program set another text since SyncActiveEditor, which takes it next frame.
+        string? shown = null;
+        if (a.CustomMultiline) { if (multiQ.TryGet(a.Entity, out var row)) { var (_, m) = row; shown = m.Ref.Value ?? string.Empty; } }
+        else if (a.Masked) { if (maskedQ.TryGet(a.Entity, out var row)) { var (_, mt) = row; shown = mt.Ref.Value ?? string.Empty; } }
+        else if (textQ.TryGet(a.Entity, out var row)) { var (_, t) = row; shown = t.Ref.Value ?? string.Empty; }
+        if (!a.Edited && shown != a.KeptText) return;
+
         var value = a.Value;
         if (limitQ.TryGet(a.Entity, out var limitRow))
         {
@@ -1375,6 +1382,8 @@ public sealed class UiTextEditPlugin : IPlugin
                 value = kept;
             }
         }
+        // Nothing was edited, or the limit refused all of it.
+        if (!a.Edited) return;
         // Read-only: undo whatever the keys did to the buffer, keep caret + selection.
         if (readOnlyQ.Contains(a.Entity) && textQ.TryGet(a.Entity, out var roRow))
         {
@@ -1382,6 +1391,7 @@ public sealed class UiTextEditPlugin : IPlugin
             var text = rt.Ref.Value ?? string.Empty;
             if (!string.Equals(text, value, StringComparison.Ordinal))
                 a.Revert(text);
+            a.KeepHistory();
             return;
         }
         a.KeepHistory();

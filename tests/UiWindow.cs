@@ -115,8 +115,9 @@ public class UiWindowZOrderTests
 		var world = app.GetWorld();
 
 		var win = AddSpawn(app, 10, 10, z: 60);
-		var menu = AddSpawn(app, 40, 20, z: -1);
+		var menu = AddSpawn(app, 40, 20, z: -1, BevyStage.Update);
 		app.RunStartup();
+		app.Update();
 
 		var winZ = world.Entity(win.Id).Get<GlobalZIndex>().Value;
 		var menuZ = world.Entity(menu.Id).Get<GlobalZIndex>().Value;

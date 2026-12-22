@@ -729,6 +729,10 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 Triggers: `TextEditChanged { Value }` (write-back changed the value) and
 `TextEditSubmit { Value }` (Enter in a single-line field), both bubbling.
 
+A system may set the text of the focused field. What the user types in the same frame wins over
+a text set in `Stage.PreUpdate`, or in `Stage.Update` before `UiTextEditPlugin.WriteBackLabel`:
+set it `.After` that label if it must not be lost.
+
 Features: click / drag / double (word) / triple (line) select, arrows, Home/End,
 Ctrl word moves, Ctrl+A/C/X/V, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+Backspace/
 Delete by word, typematic repeat on `Res<Time>` (`KeyRepeat`), multiline Enter /
