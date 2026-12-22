@@ -21,7 +21,9 @@ public sealed partial class World : IDisposable
 	// type on first use, so component ids are isolated per world.
 	private ComponentInfo[] _slotComponents = new ComponentInfo[64];
 	private bool[] _slotRegistered = new bool[64];
-	private readonly Dictionary<EcsID, int> _idToSlot = new();
+	// 0 where no component has the id: slots start at 1. Ids are given out in order, one for each
+	// registered slot, so none is above the highest of these: as long as the other two is enough.
+	private int[] _idToSlot = new int[64];
 	private ulong _componentCounter;
 	private uint _ticks = 1; // what is written before the first frame is newer than 0, the last run of a system that never ran
 	private uint _frameTick;
@@ -179,20 +181,15 @@ public sealed partial class World : IDisposable
 		// Global dense slot for this component type (stable for the process).
 		var slot = (int)Lookup.Component<T>.HashCode;
 
-		// First-use registration mutates the slot arrays (GrowSlots resizes
-		// them). Parallel system scheduling can have several systems first-touch
-		// new component types via their query builds on the same frame; without
-		// serialization two GrowSlots race and one thread indexes the stale
-		// (smaller) array -> IndexOutOfRangeException.
-		//
-		// Fast path: snapshot the registry array into a local so the bounds check
-		// and the index read use the SAME instance — a concurrent resize can swap
-		// the field but can't make this snapshot inconsistent. Slow path locks the
-		// actual mutation. The final element read is lock-free but safe: once a
-		// slot is registered every present/future array is >= that size and the
-		// old array stays alive (GC), so [slot] is always in-bounds.
-		var reg = _slotRegistered;
-		if (slot < reg.Length && reg[slot])
+		// Systems that run in parallel first use component types in the same frame. Writers hold
+		// _componentLock, readers no lock: what holds for them is that _slotRegistered comes last.
+		// - A slot's flag is set after its info and its id are written, and neither changes again:
+		//   who sees the flag can read both, also through a ref into an array replaced since.
+		// - GrowSlots publishes the longer flags after the two other longer arrays: who sees the
+		//   flags sees arrays at least as long. Flags read before are complete for what they say.
+		// The volatile writes and reads keep that order on ARM too; on x64 they are plain ones.
+		var reg = Volatile.Read(ref _slotRegistered);
+		if (slot < reg.Length && Volatile.Read(ref reg[slot]))
 			return ref _slotComponents[slot];
 
 		lock (_componentLock)
@@ -207,8 +204,8 @@ public sealed partial class World : IDisposable
 					"Increase the minimum number for components when initializing the world [ex: new World(1024)]");
 
 				_slotComponents[slot] = new ComponentInfo(id, Lookup.Component<T>.Size);
-				_slotRegistered[slot] = true;
 				_idToSlot[id] = slot;
+				Volatile.Write(ref _slotRegistered[slot], true);
 			}
 		}
 
@@ -220,16 +217,32 @@ public sealed partial class World : IDisposable
 		var newLen = _slotComponents.Length;
 		while (newLen <= slot) newLen *= 2;
 		Array.Resize(ref _slotComponents, newLen);
-		Array.Resize(ref _slotRegistered, newLen);
+		Array.Resize(ref _idToSlot, newLen);
+		var registered = _slotRegistered;
+		Array.Resize(ref registered, newLen);
+		Volatile.Write(ref _slotRegistered, registered);
 	}
 
 	// Resolve a per-world component id back to its global slot, used to reach the
 	// world-agnostic column/array factories registered in Lookup.
 	internal Column CreateColumn(EcsID id, int count)
-		=> Lookup.CreateColumn((ulong)_idToSlot[id], count);
+		=> Lookup.CreateColumn((ulong)KnownSlotOf(id), count);
 
 	internal ref readonly ComponentInfo GetComponentInfo(EcsID id)
-		=> ref _slotComponents[_idToSlot[id]];
+		=> ref _slotComponents[KnownSlotOf(id)];
+
+	// 0 for an id that is no component's.
+	private int SlotOf(EcsID id)
+	{
+		var slots = _idToSlot;
+		return id < (ulong)slots.Length ? slots[id] : 0;
+	}
+
+	private int KnownSlotOf(EcsID id)
+	{
+		var slot = SlotOf(id);
+		return slot != 0 ? slot : throw new KeyNotFoundException($"{id} is no component's id.");
+	}
 
 
 	// The entity's record, or a null ref when it is dead or never existed.
