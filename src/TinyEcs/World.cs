@@ -23,7 +23,7 @@ public sealed partial class World : IDisposable
 	private bool[] _slotRegistered = new bool[64];
 	private readonly Dictionary<EcsID, int> _idToSlot = new();
 	private ulong _componentCounter;
-	private uint _ticks;
+	private uint _ticks = 1; // what is written before the first frame is newer than 0, the last run of a system that never ran
 	private uint _frameTick;
 	private uint _prevFrameTick;
 	private uint _lastCheckTick;
