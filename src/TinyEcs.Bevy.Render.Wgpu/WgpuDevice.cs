@@ -490,7 +490,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	protected override bool Submit() => _frame.Submit();
 
 	/// <inheritdoc/>
-	protected override void Drop() => _frame.Release();
+	protected override void Drop() => _frame.Drop();
 
 	/// <inheritdoc/>
 	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format) => Window.Configure(window, width, height, mode, out format);

@@ -734,6 +734,11 @@ no other.
 Set your own pipeline first: none is set. It needs one `Rgba8Unorm` target, one sample and no depth;
 colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examples.
 
+Do not write to a buffer or texture after a command of the same frame that uses it, in a painter or in an `IDrawer`:
+with wgpu all writes come before all commands of the frame, so the last one counts for every draw. A painter that is the `Data`
+of two elements and writes its buffer in each `Paint` does that, and both elements show what it wrote for the second. Give each element a
+painter with a buffer of its own.
+
 ### Fonts
 
 - A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
@@ -1006,9 +1011,10 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 - **Nothing throws or ends the process** for a mistake in what is drawn. Add it to `Errors`, under the label that you were given, and return
   none or false. What was refused has to be in `Errors` before the `Make...` method returns.
-- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check` or `Submit`. The game is told once, and then the renderer asks
+- **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check`, `Submit` or `Drop`. The game is told once, and then the renderer asks
   nothing of the device but to free its objects, to let go of the window (`FreeWindow`) and to close.
-- **`Check` and `Submit` say whether the frame is good.** If your library cannot tell, say true. With a library that records, a dropped frame changes nothing in the
+- **`Check` and `Submit` say whether the frame is good.** If your library cannot tell, say true. After a false `Check`, or a mistake that the base class
+  finds, only `Drop` comes. A mistake can come back in every frame, so `Drop` must leave nothing behind. With a library that records, a dropped frame changes nothing in the
   targets. A library that draws at once may leave a part of a dropped frame in the targets. The next frame clears or draws over it, except in an image that
   nothing draws to any more.
 - **Views and bind groups keep what they were made with.** The renderer releases a texture and goes on drawing with a bind group that shows it.
@@ -1032,7 +1038,7 @@ Three things decide how you build it:
 - Writes also come outside of a frame, and while a pass is open, from an `IUiPainter`. No command of the frame has used the target of a write yet, so all writes can go into a
   list of commands of their own that runs before the frame, and that is sent when the frame is dropped as well.
 - `Free` puts what it gets on a list with the number of the frame, which you empty when the GPU has finished that frame.
-- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the copy to the window and
+- `Acquire` comes when all else that can fail has succeeded, so that what it gives can be shown. Only the pass that draws to the window and
   `Submit` come after it. `Present` follows each `Acquire` that was true, also when `Submit` was false or the frame was dropped.
 
 ### What you are promised
@@ -1041,6 +1047,8 @@ Three things decide how you build it:
 - Nothing that was set in a pass is released before it ends.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
 - All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
+- A bind group is set with an offset when its layout has a buffer that asks for one, and without one otherwise.
+- `Copy` gets two different textures.
 - The offset given with a bind group, and that of a uniform buffer in one, is a multiple of 256. Offsets and lengths of what is written to a buffer are multiples of 4.
 
 ### Shaders
@@ -1137,6 +1145,12 @@ wgpu and the window's types were part of `TinyEcs.Bevy.Render`, and are now in p
 | `RenderPass.Encoder`, `UiPaintContext.Pass`: wgpu's encoder | A `PassEncoder`; `WgpuDevice.Native` gives wgpu's |
 | `GpuImage.Texture`, `View`, `Sampler`: wgpu's handles | Ids; `WgpuDevice.Native` gives wgpu's |
 | `RenderPass.Format`: wgpu's format | A `TextureFormat`; `WgpuDevice.Native` gives wgpu's |
+
+Two things changed that the compiler does not find, in a drawer that calls wgpu itself:
+
+- **Depth** goes the other way: it is 1 at the near plane and 0 at the far one, and is cleared to 0. A pipeline that compared with
+  `LessEqual` compares with `GreaterEqual`.
+- **The view's uniform** at `@group(0)` is larger: the `minBindingSize` of your layout goes from 64 to 160.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.

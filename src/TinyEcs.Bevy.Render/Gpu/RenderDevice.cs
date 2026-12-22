@@ -9,8 +9,8 @@ namespace TinyEcs.Bevy.Render;
 /// <list type="number">
 /// <item>Nothing throws, or ends the process, for a mistake in what is drawn. It is added to <see cref="Errors"/> under the label of the object
 /// or pass, and the call returns none or false. A write has no label: what is wrong with it is not reported under that of an object. A lost
-/// device sets <see cref="RenderErrors.Lost"/> with its reason, at the latest in the next <see cref="BeginFrame"/>, <see cref="CheckFrame"/> or
-/// <see cref="SubmitFrame"/>.</item>
+/// device sets <see cref="RenderErrors.Lost"/> with its reason, at the latest in the next <see cref="BeginFrame"/>, <see cref="SubmitFrame"/> or
+/// <see cref="DropFrame"/>, and in <see cref="CheckFrame"/> while nothing was wrong in its frame.</item>
 /// <item>An object that is refused is reported before the call that makes it returns: callers take a smaller buffer then, or learn which material is wrong.
 /// To find mistakes in draws is best effort: a library that cannot tell says true in <see cref="CheckFrame"/> and <see cref="SubmitFrame"/>.</item>
 /// <item>A view keeps its texture alive, and a bind group everything it was made with, however long it lives. Anything else may be released once the pass
@@ -23,7 +23,8 @@ namespace TinyEcs.Bevy.Render;
 /// </list>
 /// <para>What callers promise:</para>
 /// <list type="number">
-/// <item>No call with an object that is none, but for a release or a write, which do nothing then. Others are reported.</item>
+/// <item>No call with an object that is none, but for a release or a write, which do nothing then, <see cref="CreateView"/>, which gives none, and
+/// <see cref="ReadTexture"/>, which gives null. Others are reported.</item>
 /// <item>Nothing that was set in a pass is released before the pass ends.</item>
 /// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
 /// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>
@@ -282,7 +283,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="from">One with <see cref="TextureUsage.CopySource"/>.</param>
 	/// <param name="x">Left edge in it.</param>
 	/// <param name="y">Upper edge in it.</param>
-	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format; <see cref="TextureFormat.Rgba8Unorm"/> and <see cref="TextureFormat.Rgba8UnormSrgb"/> count as the same, and the bytes stay as they are.</param>
+	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format; <see cref="TextureFormat.Rgba8Unorm"/> and <see cref="TextureFormat.Rgba8UnormSrgb"/> count as the same, and the bytes stay as they are. Another one than <paramref name="from"/>.</param>
 	/// <param name="width">Width.</param>
 	/// <param name="height">Height.</param>
 	public void CopyTexture(TextureId from, int x, int y, TextureId to, int width, int height)
@@ -301,7 +302,8 @@ public abstract class RenderDevice : IDisposable
 		if (!_isInFrame)
 			return false;
 		EndOpenPass();
-		return _isChecked = Check() && !_isWrong;
+		_isWrong = _isWrong || !Check();
+		return _isChecked = !_isWrong;
 	}
 
 	/// <summary>Sends the frame to the GPU, all at once. False when something in it was wrong, which was reported: then it is dropped.</summary>
@@ -312,7 +314,6 @@ public abstract class RenderDevice : IDisposable
 		EndOpenPass();
 		if (_isWrong)
 		{
-			Check(); // makes a lost device say so, which tells the caller why it failed
 			DropFrame();
 			return false;
 		}
@@ -459,14 +460,14 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="CopyTexture"/> says: in a frame, with no pass open. No texture is none, and the rectangle never empty.</summary>
 	protected abstract void Copy(TextureId from, int x, int y, TextureId to, int width, int height);
 
-	/// <summary>Does what <see cref="CheckFrame"/> says: in a frame, with no pass open. It makes a lost device say so.</summary>
+	/// <summary>Does what <see cref="CheckFrame"/> says: in a frame, with no pass open, in which nothing was wrong so far. It makes a lost device say so. After it was false only <see cref="Drop"/> ends the frame.</summary>
 	protected abstract bool Check();
 
-	/// <summary>Does what <see cref="SubmitFrame"/> says: in a frame, with no pass open. It ends the frame also when it is false: it lets go of all that was recorded,
+	/// <summary>Does what <see cref="SubmitFrame"/> says: in a frame, with no pass open, in which nothing was wrong so far. It ends the frame also when it is false: it lets go of all that was recorded,
 	/// as <see cref="Drop"/> is not called then, and a lost device has said so.</summary>
 	protected abstract bool Submit();
 
-	/// <summary>Does what <see cref="DropFrame"/> says: in a frame, with no pass open, and never after <see cref="Submit"/>. The device may be lost, also without having said so.</summary>
+	/// <summary>Does what <see cref="DropFrame"/> says: in a frame, with no pass open, and never after <see cref="Submit"/>. The device may be lost, also without having said so: it has said so afterwards.</summary>
 	protected abstract void Drop();
 
 	/// <summary>Does what <see cref="ConfigureWindow"/> says. After a <see cref="Check"/> that was true, with a size that a texture can have, and with no view of a window held.</summary>

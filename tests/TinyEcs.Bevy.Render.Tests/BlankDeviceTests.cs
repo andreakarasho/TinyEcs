@@ -132,6 +132,9 @@ public sealed class BlankDeviceTests
 
 		public TextureId MakeTexture(TextureFormat format, TextureUsage usage) => Device.CreateTexture("other", new(4, 4, format, usage));
 
+		/// <summary>A bind group whose buffer gets its offset when the group is set.</summary>
+		public BindGroupId MakeGroupWithOffset() => Device.CreateBindGroup("offset", Device.CreateLayout("offset", [new(0, BindingKind.Uniform, ShaderStages.Vertex, 16, HasOffset: true)]), [new(0, Uniform, 0, 16)]);
+
 		/// <summary>In a frame, begun when there is none.</summary>
 		public PassEncoder Begin()
 		{
@@ -197,10 +200,13 @@ public sealed class BlankDeviceTests
 		{ "copy of R8Unorm into Rgba8Unorm", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.MakeTexture(TextureFormat.R8Unorm, TextureUsage.CopySource), 0, 0, b.Texture, 4, 4); } },
 		{ "texture: a copy from a texture without CopySource", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.Texture, 0, 0, b.MakeTexture(TextureFormat.Rgba8Unorm, TextureUsage.CopyTarget), 4, 4); } },
 		{ "target: a copy to a texture without CopyTarget", b => { b.Device.BeginFrame(); b.Device.CopyTexture(b.MakeTexture(TextureFormat.Rgba8Unorm, TextureUsage.CopySource), 0, 0, b.Target, 4, 4); } },
+		{ "other: a copy of a texture onto itself", b => { b.Device.BeginFrame(); var both = b.MakeTexture(TextureFormat.Rgba8Unorm, TextureUsage.CopySource | TextureUsage.CopyTarget); b.Device.CopyTexture(both, 0, 0, both, 2, 2); } },
 		{ "vertices: a buffer was written at 2, not at a multiple of 4", b => b.Device.WriteBuffer(b.Vertices, 2, new byte[4]) },
 		{ "vertices: a buffer was written with 3 bytes, not a multiple of 4", b => b.Device.WriteBuffer(b.Vertices, 0, new byte[3]) },
 		{ "late: a bind group with a buffer from 4 on, not from a multiple of 256", b => b.Device.CreateBindGroup("late", b.Layout, [new(0, b.Uniform, 4), new(1, b.View)]) },
-		{ "pass: a bind group with the offset 4, not a multiple of 256", b => b.Begin().SetBindGroup(0, b.Group, 4) },
+		{ "pass: a bind group with the offset 4, not a multiple of 256", b => b.Begin().SetBindGroup(0, b.MakeGroupWithOffset(), 4) },
+		{ "pass: a bind group without the offset that its layout has", b => b.Begin().SetBindGroup(0, b.MakeGroupWithOffset()) },
+		{ "pass: a bind group with an offset that its layout does not have", b => b.Begin().SetBindGroup(0, b.Group, 256) },
 		{ "pass: a target that is unknown or released", b => { b.Device.Release(b.TargetView); b.Begin(); } },
 		{ "pass: a target to resolve to that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Resolve: new(99))); } },
 		{ "pass: a depth buffer that is unknown or released", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.TargetView, LoadOp.Clear, Depth: new(99))); } },
@@ -244,6 +250,56 @@ public sealed class BlankDeviceTests
 		var bench = new Bench();
 		mistake(bench);
 		Assert.Equal([expected], [.. ErrorsOf(bench.Device), .. bench.Device.Mistakes]);
+	}
+
+	[Fact]
+	public void WrongFrameIsDroppedWithoutFinishingIt()
+	{
+		var b = new Bench();
+		b.Device.Calls.Clear();
+		b.Begin().SetPipeline(default);
+		Assert.False(b.Device.CheckFrame());
+		Assert.False(b.Device.SubmitFrame());
+		Assert.Equal(["StartFrame", "StartPass", "Drop"], b.Device.Calls);
+
+		b.Draw();
+		Assert.True(b.Device.CheckFrame());
+		Assert.True(b.Device.SubmitFrame());
+	}
+
+	[Fact]
+	public void FrameThatTheDeviceRefusedIsNotSubmitted()
+	{
+		var device = new BlankDevice();
+		device.BeginFrame();
+		device.Errors.Lost = "refused"; // all that Check looks at
+		Assert.False(device.CheckFrame());
+		device.Errors.Lost = null;
+		Assert.False(device.CheckFrame());
+		Assert.False(device.SubmitFrame());
+		Assert.Equal(["StartFrame", "Check", "Drop"], device.Calls);
+	}
+
+	[Fact]
+	public void AppWithoutAWindowLeavesThatOfAnotherAlone()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		var window = h.App.GetWorld().Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
+		var other = new RenderHarness(device: device);
+		for (var i = 0; i < 3; i++)
+		{
+			h.Frame();
+			other.Frame();
+		}
+		other.Dispose();
+		Assert.Equal(3, device.Calls.Count(call => call == "Present"));
+		Assert.DoesNotContain("FreeWindow", device.Calls);
+
+		h.Get<Window>(window).Handle = default;
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Single(device.Calls, "FreeWindow");
 	}
 
 	// Draws with a pipeline whose layout for the camera's view is its own, as docs/render.md says.

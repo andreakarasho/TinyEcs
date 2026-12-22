@@ -268,7 +268,7 @@ public sealed unsafe class WindowSurfaceTests
 	[WindowsGpuFact]
 	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
-	// The loss is not known when the texture is given back, but for the first, whose frame is not sent.
+	// The loss is not known when the texture is given back, but where the frame is dropped before.
 	[WindowsGpuTheory]
 	[InlineData("submitted after a mistake")]
 	[InlineData("submitted before the loss")]
@@ -420,6 +420,49 @@ public sealed unsafe class WindowSurfaceTests
 		wgpuInstanceRelease(instance);
 		Assert.Equal(0u, report.hub.commandBuffers.numAllocated);
 		Assert.Equal(0u, report.hub.devices.numAllocated);
+	}
+
+	private sealed class GivesNoneDrawer : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => pass.Encoder.SetPipeline(default);
+	}
+
+	// What it keeps of a frame that was finished and not sent is megabytes; of a command that was wrong, a few bytes.
+	[WindowsGpuTheory]
+	[InlineData(true, 1)]
+	[InlineData(false, 0)]
+	public void MistakeInEveryFrameKeepsNoCommands(bool wgpuFindsIt, int kept)
+	{
+		using var p = new Presenter();
+		var bad = false;
+		var drawer = p.Resource<RenderPhases>().AddDrawer(wgpuFindsIt ? new NoIndicesDrawer() : new GivesNoneDrawer());
+		p.Render.App.AddSystem((ResMut<RenderPhases> phases) =>
+		{
+			if (bad)
+				phases.Value[0].Transparent.Add(new() { Drawer = drawer });
+		}).InStage(RenderSteps.Queue).Build();
+		nuint Commands()
+		{
+			WGPUGlobalReport report;
+			wgpuGenerateReport(p.Device.Instance, &report);
+			return report.hub.commandBuffers.numAllocated;
+		}
+		void Wrong(int count)
+		{
+			bad = true;
+			Assert.Equal(0, p.Frames(count));
+			bad = false;
+		}
+		p.Frames();
+		Wrong(1); // which one is wrong is not known yet
+		var before = Commands();
+		Wrong(10);
+		Assert.InRange(p.Frames(), 5, 6);
+		Wrong(10); // it is known still
+		Assert.Equal((nuint)(20 * kept), Commands() - before);
+		Assert.InRange(p.Frames(), 5, 6);
+		Assert.StartsWith("camera pass", Assert.Single(p.Errors));
 	}
 
 	private static PassEncoder AcquireAndBeginPass(Presenter p)

@@ -32,6 +32,8 @@ internal sealed class ExtractedWindow
 internal sealed class WindowSurface(RenderDevice device) : IDisposable
 {
 	private bool _hadNoHandle;
+	// Whether the window of the device may be this one's: another app can draw to its own with the same device.
+	private bool _isConfigured;
 
 	/// <summary>Frames shown so far.</summary>
 	public int Presented { get; private set; }
@@ -45,12 +47,14 @@ internal sealed class WindowSurface(RenderDevice device) : IDisposable
 		// Not in the first frame without one: that may be a new Window, whose host puts the handle back.
 		var hasNoHandle = window.Handle.System == WindowSystem.None;
 		if (hasNoHandle && _hadNoHandle)
-			device.ReleaseWindow();
+			Dispose();
 		_hadNoHandle = hasNoHandle;
 
 		// First what can fail: a texture of the window that is not shown costs a wait or more.
-		if (!outputs.TryGet(default, out var output) || !device.CheckFrame()
-			|| !device.ConfigureWindow(window.Handle, window.Width, window.Height, window.PresentMode, out var format))
+		if (!outputs.TryGet(default, out var output) || !device.CheckFrame())
+			return false;
+		_isConfigured = true;
+		if (!device.ConfigureWindow(window.Handle, window.Width, window.Height, window.PresentMode, out var format))
 			return false;
 		// An sRGB window encodes what it gets, another one takes the bytes as they are.
 		var source = format is TextureFormat.Bgra8UnormSrgb or TextureFormat.Rgba8UnormSrgb ? output.Srgb : output.Unorm;
@@ -72,5 +76,11 @@ internal sealed class WindowSurface(RenderDevice device) : IDisposable
 			Presented++;
 	}
 
-	public void Dispose() => device.ReleaseWindow();
+	/// <summary>Lets go of the window. The next <see cref="Draw"/> takes it again.</summary>
+	public void Dispose()
+	{
+		if (_isConfigured)
+			device.ReleaseWindow();
+		_isConfigured = false;
+	}
 }

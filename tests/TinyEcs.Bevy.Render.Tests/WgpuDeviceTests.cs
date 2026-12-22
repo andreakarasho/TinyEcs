@@ -220,6 +220,54 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.True(HasText());
 	}
 
+	[GpuFact]
+	public void NewTargetOfADroppedFrameIsClearedInTheNextOne()
+	{
+		Start(clear: Color.Red);
+		var bad = true;
+		Add(new NoPipelineDrawer(), () => bad);
+		var target = _h.Images.Add(Image.NewRenderTarget(4, 4));
+		var other = _h.Images.Add(Image.NewRenderTarget(4, 4));
+		_h.Frame();
+		Assert.Equal("camera pass", Assert.Single(_h.Errors).Source);
+		Assert.Equal([0, 0, 0, 0], _h.Render.ReadImage(target)[..4]);
+
+		bad = false;
+		_h.Errors.Clear();
+		_h.Images.GetMut(other).IsRenderTarget = false; // no target any more, which is no mistake
+		_h.Frame();
+		Assert.Equal([255, 0, 0, 255], _h.Render.ReadImage(target)[..4]);
+		Assert.Empty(_h.Errors);
+	}
+
+	// wgpu keeps a copy of what is written until it is sent something.
+	[GpuFact]
+	public void WritesOfDroppedFramesDoNotPileUp()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var data = new byte[4 << 20];
+		var buffer = device.CreateBuffer("test", BufferUsage.Vertex, (ulong)data.Length);
+		static long Memory()
+		{
+			using var process = System.Diagnostics.Process.GetCurrentProcess();
+			return process.PrivateMemorySize64 >> 20;
+		}
+		void Drop(int frames)
+		{
+			for (var i = 0; i < frames; i++)
+			{
+				device.BeginFrame();
+				device.WriteBuffer(buffer, 0, data);
+				device.DropFrame();
+			}
+		}
+		Drop(10);
+		var before = Memory();
+		Drop(250); // a GB
+		Assert.InRange(Memory() - before, long.MinValue, 500);
+		device.Release(buffer);
+	}
+
 	private static (TextureId Texture, TextureViewId View) Target(int width = 4, int height = 4)
 	{
 		RenderDevice device = RenderHarness.Device;

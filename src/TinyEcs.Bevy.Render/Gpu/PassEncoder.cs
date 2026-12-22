@@ -43,7 +43,7 @@ public abstract class PassEncoder
 	/// <summary>Sets a bind group.</summary>
 	/// <param name="index">Its <c>@group</c>.</param>
 	/// <param name="group">The bind group.</param>
-	/// <param name="offset">Where its buffer with <see cref="BindingLayout.HasOffset"/> begins, in bytes, a multiple of 256; null when it has none.</param>
+	/// <param name="offset">Where its buffer with <see cref="BindingLayout.HasOffset"/> begins, in bytes, a multiple of 256: given when its layout has such a buffer, and null when it has none.</param>
 	public void SetBindGroup(int index, BindGroupId group, uint? offset = null)
 	{
 		if (_records && group.IsNotNull)
