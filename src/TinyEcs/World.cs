@@ -40,7 +40,6 @@ public sealed partial class World : IDisposable
 
 
 	internal Archetype Root => _archRoot;
-	internal EcsID LastArchetypeId { get; set; }
 	internal ulong StructuralChangeVersion => _structuralChangeVersion;
 	internal int ComponentBitsetWords => _componentBitsetWords;
 	internal RelationshipEntityMapper RelationshipEntityMapper { get; }
@@ -484,7 +483,7 @@ public sealed partial class World : IDisposable
 	{
 		var archetype = _archRoot.InsertVertex(oldArch, sign, id);
 		_typeIndex.Add(archetype.Id, archetype);
-		LastArchetypeId = archetype.Id;
+		_structuralChangeVersion++;
 		return archetype;
 	}
 

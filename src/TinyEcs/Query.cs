@@ -105,12 +105,11 @@ public sealed class Query
 	private readonly bool _fastPath;
 	private readonly List<Archetype> _matchedArchetypes;
 	private readonly HashSet<EcsID> _archetypesIdSet;
-	private EcsID _lastArchetypeIdMatched;
 	// The last archetype a single-entity Iter asked about and whether it matched: lookups in a
 	// loop mostly land in the same archetype, and the id set probe was a hashed lookup each.
 	private Archetype? _probeArchetype;
 	private bool _probeMatched;
-	private ulong _lastStructuralVersion;
+	private ulong _lastStructuralVersion = ulong.MaxValue; // never matched
 	private readonly int[] _indices;
 	private readonly ulong[] _termIdsAccess;
 	private readonly bool _hasOptional;
@@ -193,11 +192,9 @@ public sealed class Query
 	private void Match()
 	{
 		// Only archetypes made or removed change the list; an entity moving between them doesn't.
-		if (_lastArchetypeIdMatched == World.LastArchetypeId &&
-			_lastStructuralVersion == World.StructuralChangeVersion)
+		if (_lastStructuralVersion == World.StructuralChangeVersion)
 			return;
 
-		_lastArchetypeIdMatched = World.LastArchetypeId;
 		_lastStructuralVersion = World.StructuralChangeVersion;
 
 		_matchedArchetypes.Clear();

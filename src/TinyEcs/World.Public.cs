@@ -23,7 +23,6 @@ public sealed partial class World
 			_comparer
 		);
 		_typeIndex.Add(_archRoot.Id, _archRoot);
-		LastArchetypeId = _archRoot.Id;
 
 		_entities.MaxID = maxComponentId;
 
@@ -132,7 +131,11 @@ public sealed partial class World
 		var removed = 0;
 		_archRoot?.RemoveEmptyArchetypes(ref removed, _typeIndex);
 		if (removed > 0)
+		{
 			_structuralChangeVersion++;
+			foreach (var archetype in _typeIndex.Values)
+				archetype.ForgetRemoved(_typeIndex);
+		}
 		return removed;
 	}
 
@@ -721,14 +724,14 @@ public sealed partial class World
 				var result = archetype.MatchWith(_terms);
 
 				if (result == ArchetypeSearchResult.Stop)
-					break;
+					continue;
 
 				foreach (var edge in archetype._add)
 				{
 					_archetypeStack.Push(edge.Archetype);
 				}
 
-				if (result == 0 && archetype.Count > 0)
+				if (result == ArchetypeSearchResult.Found && archetype.Count > 0)
 				{
 					return true;
 				}
