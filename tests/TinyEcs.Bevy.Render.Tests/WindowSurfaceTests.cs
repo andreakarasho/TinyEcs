@@ -112,7 +112,7 @@ public sealed unsafe class WindowSurfaceTests
 	public void SurfaceIsFreedInTheSecondFrameWithoutAHandle()
 	{
 		using var p = new Presenter();
-		var surface = p.Resource<WindowSurface>();
+		var surface = p.Device.Window;
 		p.Frames();
 		p.Window = new() { LogicalSize = new(320, 200) };
 		p.Frames(1);
@@ -181,7 +181,7 @@ public sealed unsafe class WindowSurfaceTests
 	private sealed class NoIndicesDrawer : IDrawer
 	{
 		public void Prepare(int view, Span<PhaseItem> run) { }
-		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => wgpuRenderPassEncoderDrawIndexed(pass.Encoder, 3, 1, 0, 0, 0);
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => pass.Encoder.DrawIndexed(3);
 	}
 
 	[WindowsGpuFact]
@@ -216,18 +216,80 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Contains("lost", Assert.Single(p.Errors));
 	}
 
+	private sealed class Loses(WgpuDevice device) : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
+		{
+			wgpuDeviceDestroy(device.Device);
+			pass.Encoder.Draw(3);
+		}
+	}
+
+	[WindowsGpuTheory]
+	[InlineData("before the images")]
+	[InlineData("before the buffers")]
+	[InlineData("in a pass")]
+	[InlineData("before the window")]
+	public void DeviceLostInTheMiddleOfAFrame(string when)
+	{
+		using var p = new Presenter();
+		p.App.AddPlugin(new UiRenderPlugin());
+		var white = p.App.GetResource<Assets<Image>>().Add(Image.FromPixels(1, 1, [255, 255, 255, 255]));
+		p.Frames();
+		p.App.GetWorld().Entity().Set(new Sprite { Image = white }).Set(new Transform());
+		p.App.GetWorld().Entity().Set(UI.Node.Default with { Width = UI.Val.Px(20), Height = UI.Val.Px(20) }).Set(new UI.BackgroundColor(UI.Paint.Color.Red));
+
+		var render = p.Render.App;
+		if (when == "in a pass")
+		{
+			var drawer = p.Resource<RenderPhases>().AddDrawer(new Loses(p.Device));
+			render.AddSystem((ResMut<RenderPhases> phases) => phases.Value[0].Transparent.Add(new() { Drawer = drawer, Z = -1 })).InStage(RenderSteps.Queue).Build();
+		}
+		else
+		{
+			var loses = render.AddSystem(() => wgpuDeviceDestroy(p.Device.Device));
+			(when switch
+			{
+				"before the images" => loses.InStage(Stage.First),
+				"before the buffers" => loses.InStage(RenderSteps.Queue),
+				_ => loses.InStage(RenderSteps.Finish).InSet(FinishSets.Ui),
+			}).Build();
+		}
+		var updates = 0;
+		p.App.AddSystem(() => { updates++; }).InStage(Stage.Update).Build();
+		Assert.Equal(0, p.Frames());
+		Assert.Equal(6, updates);
+		Assert.Contains("lost", Assert.Single(p.Errors));
+		Assert.Throws<InvalidOperationException>(() => p.Render.ReadImage(white));
+	}
+
 	// In its own process: the lost device cannot be freed, and next to it another one can crash an NVIDIA driver on Vulkan.
 	[WindowsGpuFact]
 	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
+	// The frame is not sent then, which is another way to the same end.
+	[WindowsGpuFact]
+	public void DeviceLostAfterAMistakeWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentOfAWrongFrameChild));
+
 	/// <summary>What the Present system does, with the loss in the middle of it.</summary>
 	[ChildFact]
-	public void LostInPresentChild()
+	public void LostInPresentChild() => LostInPresent(_ => { });
+
+	/// <summary>The same, after a pass was given something that is none.</summary>
+	[ChildFact]
+	public void LostInPresentOfAWrongFrameChild() => LostInPresent(device => device.BeginPass("test", default).End());
+
+	private static void LostInPresent(Action<RenderDevice> before)
 	{
 		using (var p = new Presenter())
 		{
 			p.Frames();
-			Present(p, _ => wgpuDeviceDestroy(p.Device.Device));
+			Present(p, () =>
+			{
+				before(p.Device);
+				wgpuDeviceDestroy(p.Device.Device);
+			});
 			Assert.Equal(0, p.Frames());
 			Assert.Contains("lost", Assert.Single(p.Errors));
 		}
@@ -241,12 +303,11 @@ public sealed unsafe class WindowSurfaceTests
 		p.Frames();
 		for (var i = 0; i < 8; i++) // more than a window has textures
 		{
-			Present(p, frame =>
+			Present(p, () =>
 			{
-				var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
-				wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-				wgpuRenderPassEncoderEnd(pass);
-				wgpuRenderPassEncoderRelease(pass);
+				var pass = p.Device.BeginPass("bad copy", new(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, LoadOp.Load));
+				pass.Draw(3);
+				pass.End();
 			});
 		}
 		Assert.InRange(p.Frames(), 5, 6);
@@ -279,15 +340,14 @@ public sealed unsafe class WindowSurfaceTests
 	}
 
 	// The steps of the Present system, with something between the acquire and the submit.
-	private static void Present(Presenter p, Action<RenderFrame> between)
+	private static void Present(Presenter p, Action between)
 	{
-		var frame = p.Resource<RenderFrame>();
 		var surface = p.Resource<WindowSurface>();
-		frame.Begin();
+		p.Device.BeginFrame();
 		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
-		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>(), frame));
-		between(frame);
-		var submitted = frame.Submit();
+		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>()));
+		between();
+		var submitted = p.Device.SubmitFrame();
 		Assert.False(submitted);
 		surface.Finish(submitted);
 	}

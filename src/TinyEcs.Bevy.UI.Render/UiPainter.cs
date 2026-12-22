@@ -2,18 +2,16 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Paint;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.UI.Render;
 
-/// <summary>Paints an element with wgpu, as the <see cref="UiCustom.Data"/> of the element: over its background,
+/// <summary>Paints an element, as the <see cref="UiCustom.Data"/> of the element: over its background,
 /// under its children.</summary>
 public interface IUiPainter
 {
 	/// <summary>
 	/// Called each frame in which some of the box shows, on the thread that updates the app. An exception is
-	/// reported to the handler of <see cref="App.SetErrorHandler"/>, and the UI goes on; a mistake that wgpu finds
+	/// reported to the handler of <see cref="App.SetErrorHandler"/>, and the UI goes on; a mistake in what it draws
 	/// is reported as one of <c>ui painter</c> and costs the whole frame.
 	/// </summary>
 	void Paint(ref UiPaintContext context);
@@ -22,14 +20,14 @@ public interface IUiPainter
 /// <summary>What an <see cref="IUiPainter"/> paints with.</summary>
 public ref struct UiPaintContext
 {
-	/// <summary>The GPU, to make buffers and pipelines with. They are the painter's to keep and release. <see cref="WgpuDevice"/> gives the handles that <see cref="Pass"/> takes.</summary>
+	/// <summary>The GPU, to make buffers and pipelines with. They are the painter's to keep and release.</summary>
 	public RenderDevice Device;
 	/// <summary>
 	/// The pass over the output, with a viewport on <see cref="Box"/>, so that clip space -1..1 is the box, and a
 	/// scissor on what the element's containers leave of it. Its pipelines have an RGBA8Unorm target, one sample and
-	/// no depth; colours are sRGB, premultiplied. Any state may be changed, but the pass must not be ended.
+	/// no depth; colours are sRGB, premultiplied. Any state may be changed, but the pass must not be ended, nor another one begun.
 	/// </summary>
-	public WGPURenderPassEncoder Pass;
+	public PassEncoder Pass;
 	/// <summary>The element, in pixels of the output from its top left. It may stick out of it.</summary>
 	public BoundingBox Box;
 	/// <summary>Pixels in a unit of the layout, for what is to be as large as the rest of the UI.</summary>
@@ -42,7 +40,7 @@ internal sealed unsafe class UiPainter : IDisposable
 	/// <summary>Of the view it paints through: the bytes as they are, so that blending is in sRGB space.</summary>
 	public const TextureFormat Format = TextureFormat.Rgba8Unorm;
 
-	// The sources of what wgpu finds wrong in the passes.
+	// The sources of what is wrong in the passes.
 	private const string UiLabel = "ui", PainterLabel = "ui painter";
 
 	private readonly RenderDevice _device;
@@ -78,7 +76,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		_backdrop = new(device, pipelines, images, shaders, _layout);
 	}
 
-	public void Paint(ExtractedUi ui, Outputs outputs, RenderFrame frame)
+	public void Paint(ExtractedUi ui, Outputs outputs)
 	{
 		_textures.BeginFrame();
 		// Also when there is nothing to paint: without a camera, this is what clears it.
@@ -98,7 +96,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			return;
 
 		var label = UiLabel;
-		var pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
+		var pass = _device.BeginPass(label, new(output.Unorm, LoadOp.Load));
 		var isSet = false; // the pipeline, its groups and the viewport
 		BindGroupId shown = default;
 		var backdrop = _list.Quads.Count;
@@ -112,17 +110,17 @@ internal sealed unsafe class UiPainter : IDisposable
 					{
 						isSet = true;
 						shown = default;
-						wgpuRenderPassEncoderSetViewport(pass, 0, 0, output.Width, output.Height, 0, 1);
-						wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
-						wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
+						pass.SetViewport(0, 0, output.Width, output.Height);
+						pass.SetPipeline(pipeline);
+						pass.SetBindGroup(0, group);
 					}
 					var texture = _textures.Get(step.Texture);
 					if (texture.IsNull)
 						break;
 					if (texture != shown)
-						wgpuRenderPassEncoderSetBindGroup(pass, 1, WgpuDevice.Native(shown = texture), 0, null);
+						pass.SetBindGroup(1, shown = texture);
 					Clip(pass, step.Scissor);
-					wgpuRenderPassEncoderDraw(pass, 6, (uint)step.Count, 0, (uint)step.First);
+					pass.Draw(6, step.Count, step.First);
 					break;
 
 				case UiStepKind.Backdrop:
@@ -130,10 +128,10 @@ internal sealed unsafe class UiPainter : IDisposable
 					if (!Shows(step))
 						break;
 					var region = Region(step, output);
-					End(pass);
-					var blurs = _backdrop.Begin(frame, output, region, group, index);
+					pass.End();
+					var blurs = _backdrop.Begin(output, region, group, index);
 					label = UiLabel;
-					pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
+					pass = _device.BeginPass(label, new(output.Unorm, LoadOp.Load));
 					isSet = false;
 					Clip(pass, step.Scissor);
 					if (blurs)
@@ -150,7 +148,7 @@ internal sealed unsafe class UiPainter : IDisposable
 					break;
 			}
 		}
-		End(pass);
+		pass.End();
 		_device.Release(group);
 
 		void Switch(string to)
@@ -158,8 +156,8 @@ internal sealed unsafe class UiPainter : IDisposable
 			if (label == to)
 				return;
 			label = to;
-			End(pass);
-			pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: to);
+			pass.End();
+			pass = _device.BeginPass(to, new(output.Unorm, LoadOp.Load));
 			isSet = false;
 		}
 	}
@@ -205,15 +203,15 @@ internal sealed unsafe class UiPainter : IDisposable
 
 	private static bool Shows(in UiStep step) => UiPaintList.Intersect(step.Scissor, step.Box) is { Width: > 0, Height: > 0 };
 
-	private void Call(IUiPainter painter, WGPURenderPassEncoder pass, Vector4 edges)
+	private void Call(IUiPainter painter, PassEncoder pass, Vector4 edges)
 	{
 		var box = new BoundingBox(edges.X, edges.Y, edges.Z - edges.X, edges.W - edges.Y);
 		try
 		{
-			// wgpu takes no larger viewport. Without the size, as a message is reported once.
+			// The GPU takes no larger viewport. Without the size, as a message is reported once.
 			if (MathF.Max(box.Width, box.Height) > _device.MaxTextureSize)
 				throw new InvalidOperationException($"Its element is too large: this GPU paints up to {_device.MaxTextureSize} pixels on a side.");
-			wgpuRenderPassEncoderSetViewport(pass, box.X, box.Y, box.Width, box.Height, 0, 1);
+			pass.SetViewport(box.X, box.Y, box.Width, box.Height);
 			var context = new UiPaintContext { Device = _device, Pass = pass, Box = box, PixelsPerUnit = _list.PixelsPerUnit };
 			painter.Paint(ref context);
 		}
@@ -223,14 +221,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		}
 	}
 
-	private static void Clip(WGPURenderPassEncoder pass, in UiScissor scissor)
-		=> wgpuRenderPassEncoderSetScissorRect(pass, (uint)scissor.X, (uint)scissor.Y, (uint)scissor.Width, (uint)scissor.Height);
-
-	private static void End(WGPURenderPassEncoder pass)
-	{
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
-	}
+	private static void Clip(PassEncoder pass, in UiScissor scissor) => pass.SetScissor(scissor.X, scissor.Y, scissor.Width, scissor.Height);
 
 	public void Dispose()
 	{

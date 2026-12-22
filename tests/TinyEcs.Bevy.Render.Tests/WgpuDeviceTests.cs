@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.UI;
-using WebGPU;
-using static WebGPU.WebGPU;
+using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
@@ -131,6 +131,301 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.Equal(errors, device.Errors.Count);
 	}
 
+	private sealed class NoPipelineDrawer : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => pass.Encoder.Draw(3);
+	}
+
+	private sealed class DrawsNone(Action<PassEncoder> set) : IDrawer
+	{
+		public void Prepare(int view, Span<PhaseItem> run) { }
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
+		{
+			set(pass.Encoder);
+			pass.Encoder.Draw(3);
+		}
+	}
+
+	// Lets a drawer draw before the others, so that nothing is set, while the function says so.
+	private void Add(IDrawer drawer, Func<bool> draws)
+	{
+		var number = _h.Render.App.GetResource<RenderPhases>().AddDrawer(drawer);
+		_h.Render.App.AddSystem((ResMut<RenderPhases> phases) =>
+		{
+			if (draws())
+				phases.Value[0].Transparent.Add(new() { Drawer = number, Z = -1 });
+		}).InStage(RenderSteps.Queue).Build();
+	}
+
+	[GpuFact]
+	public void WhatWasSentInADroppedFrameStays()
+	{
+		Start();
+		var bad = false;
+		Add(new NoPipelineDrawer(), () => bad);
+		Frames();
+
+		_h.Spawn(new Sprite { Image = Red2x2(), CustomSize = new(20) }, Transform.FromXY(-20, 0));
+		var mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(20, 20));
+		var material = _h.App.GetResource<Assets<ColorMaterial>>().Add(new() { Color = Color.Blue, AlphaMode = AlphaMode2d.Blend });
+		_h.App.GetWorld().Set(_h.Spawn(new Mesh2d { Mesh = mesh }, new MeshMaterial2d<ColorMaterial> { Material = material }), Transform.FromXY(20, 0));
+		Node(0, 0, 100, 20).Set(new Text("HHH")).Set(new TextFont { Size = 20 }).Set(new TextColor(White));
+		bad = true;
+		_h.Frame();
+		Assert.Equal("camera pass", Assert.Single(_h.Errors).Source);
+		Is(Black, (30, 50), (70, 50));
+		Assert.False(HasText());
+
+		bad = false;
+		_h.Errors.Clear();
+		Frames(1);
+		Is(Red, (30, 50));
+		Is(Blue, (70, 50));
+		Assert.True(HasText());
+	}
+
+	private static (TextureId Texture, TextureViewId View) Target(int width = 4, int height = 4)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var texture = device.CreateTexture("test", new(width, height, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource | TextureUsage.CopyTarget));
+		return (texture, device.CreateView("test", texture, new(TextureFormat.Rgba8Unorm)));
+	}
+
+	[GpuFact]
+	public void DropAfterSubmitDoesNothing()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			device.BeginPass("test", new(view, LoadOp.Clear, new(0, 1, 0, 1))).End();
+			Assert.True(device.SubmitFrame());
+			device.DropFrame();
+			device.DropFrame();
+		}));
+		Assert.Equal([0, 255, 0, 255], device.ReadTexture(texture, 4, 4)![..4]);
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void ReadTextureGivesRowsWithoutGaps()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target(3, 2);
+		byte[] pixels = [.. Enumerable.Range(1, 24).Select(i => (byte)i)];
+		device.WriteTexture(texture, 0, 0, 3, 2, pixels, 12);
+		Assert.Equal(pixels, device.ReadTexture(texture, 3, 2));
+		Assert.Null(device.ReadTexture(default, 3, 2));
+		Assert.Null(device.ReadTexture(texture, 0, 2));
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	public static TheoryData<string, Action<PassEncoder>> MistakesInAPass => new()
+	{
+		{ "it was given a pipeline that is none", pass => pass.SetPipeline(default) },
+		{ "it was given a bind group that is none", pass => pass.SetBindGroup(0, default) },
+		{ "it was given a vertex buffer that is none or empty", pass => pass.SetVertexBuffer(0, default) },
+		{ "it was given a vertex buffer that is none or empty", pass => pass.SetVertexBuffer(0, new(1), size: 0) },
+		{ "it was given an index buffer that is none or empty", pass => pass.SetIndexBuffer(default) },
+		{ "it was given an index buffer that is none or empty", pass => pass.SetIndexBuffer(new(1), size: 0) },
+		{ "it was given a scissor with a negative number", pass => pass.SetScissor(-1, 0, 2, 2) },
+		{ "it was given a draw with a negative number", pass => pass.Draw(3, 1, -1) },
+		{ "it was given a draw with a negative number", pass => pass.DrawIndexed(-1) },
+		{ "it was used after it ended", pass => pass.End() },
+		{ "it was used after it ended", pass => { pass.End(); pass.SetViewport(0, 0, 1, 1); } },
+		{ "it was used after it ended", pass => { pass.End(); pass.Draw(3); } },
+	};
+
+	// Once, with nothing of the frame drawn, and the next one good.
+	[GpuTheory]
+	[MemberData(nameof(MistakesInAPass))]
+	public void MistakeInAPassIsReportedOnce(string message, Action<PassEncoder> mistake)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		foreach (var isWrong in new[] { true, false })
+		{
+			Assert.Equal(isWrong ? [("lacking", message)] : [], ErrorsOf(() =>
+			{
+				device.BeginFrame();
+				var pass = device.BeginPass("lacking", new(view, LoadOp.Clear, Vector4.One));
+				if (isWrong)
+				{
+					mistake(pass);
+					mistake(pass);
+					pass.Draw(3);
+				}
+				pass.End();
+				Assert.Equal(!isWrong, device.CheckFrame());
+				device.BeginPass("good", new(view, LoadOp.Load)).End();
+				Assert.Equal(!isWrong, device.SubmitFrame());
+			}));
+			Assert.Equal(isWrong ? 0 : 255, device.ReadTexture(texture, 4, 4)![0]);
+		}
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void PassThatCannotBeginRecordsNothing()
+	{
+		var device = RenderHarness.Device;
+		var (texture, view) = Target();
+		void Refused(string message, TextureViewId target)
+		{
+			Assert.Equal([("lacking", message)], ErrorsOf(() =>
+			{
+				var pass = device.BeginPass("lacking", new(target, LoadOp.Clear));
+				Assert.True(WgpuDevice.Native(pass).IsNull);
+				pass.Draw(3);
+				pass.End();
+			}));
+		}
+		Refused("it began outside of a frame", view);
+		device.BeginFrame();
+		Refused("its target is none", default);
+		var open = device.BeginPass("open", new(view, LoadOp.Clear));
+		Assert.True(WgpuDevice.Native(open).IsNotNull);
+		Refused("it began before the last one ended", view);
+		Assert.Empty(ErrorsOf(open.End));
+		Assert.True(WgpuDevice.Native(open).IsNull);
+		Assert.False(device.SubmitFrame());
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void PassThatWasNotEndedIsEndedWithTheFrame()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		PassEncoder Begin()
+		{
+			device.BeginFrame();
+			return device.BeginPass("open", new(view, LoadOp.Clear));
+		}
+		Assert.Equal([("open", "it was not ended")], ErrorsOf(() =>
+		{
+			Begin();
+			Assert.False(device.SubmitFrame());
+		}));
+		Assert.Empty(ErrorsOf(() =>
+		{
+			Begin();
+			device.DropFrame();
+			Assert.False(device.CheckFrame());
+			Assert.False(device.SubmitFrame());
+		}));
+		Assert.Equal([("frame", "it began before the last one was submitted or dropped")], ErrorsOf(() =>
+		{
+			Begin();
+			Begin().End();
+			Assert.True(device.SubmitFrame());
+		}));
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void CopyOfATextureInAFrame()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (from, view) = Target(3, 2);
+		var (to, toView) = Target(2, 2);
+		device.WriteTexture(from, 0, 0, 3, 2, [.. Enumerable.Range(1, 24).Select(i => (byte)i)], 12);
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			device.CopyTexture(from, 1, 1, to, 2, 1);
+			device.CopyTexture(from, 0, 0, to, 0, 1);
+			Assert.True(device.SubmitFrame());
+		}));
+		Assert.Equal([17, 18, 19, 20, 21, 22, 23, 24], device.ReadTexture(to, 2, 2)![..8]);
+
+		const string outside = "it was copied in a pass or outside of a frame";
+		Assert.Equal([("texture", outside), ("texture", "it was copied from or to one that is none"), ("texture", outside)], ErrorsOf(() =>
+		{
+			device.CopyTexture(from, 0, 0, to, 1, 1);
+			device.BeginFrame();
+			device.CopyTexture(default, 0, 0, to, 1, 1);
+			var pass = device.BeginPass("test", new(view, LoadOp.Clear));
+			device.CopyTexture(from, 0, 0, to, 1, 1);
+			pass.End();
+			Assert.False(device.SubmitFrame());
+		}));
+		device.Release(view);
+		device.Release(toView);
+		device.Release(from);
+		device.Release(to);
+	}
+
+	[GpuFact]
+	public void DrawerThatGivesNoneCostsAFrameNotTheGame()
+	{
+		Start();
+		var draws = false;
+		Add(new DrawsNone(pass => pass.SetPipeline(default)), () => draws);
+		_h.Spawn(new Sprite { Image = Red2x2(), CustomSize = new(40) }, new Transform());
+		Frames();
+		draws = true;
+		_h.Frame();
+		_h.Frame();
+		var (source, error) = Assert.Single(_h.Errors);
+		Assert.Equal(("camera pass", "it was given a pipeline that is none"), (source, error.Message));
+		_h.Errors.Clear();
+		draws = false;
+		Frames();
+		Is(Red, (50, 45));
+	}
+
+	private sealed class EndsItsPass : IUiPainter
+	{
+		public void Paint(ref UiPaintContext context) => context.Pass.End();
+	}
+
+	[GpuFact]
+	public void PainterThatEndsItsPassIsReported()
+	{
+		Start();
+		var node = Node(0, 0, 20, 20).Set(new UiCustom { Data = new EndsItsPass() });
+		Box(30, 30, 20, 20, Red);
+		_h.Frame();
+		_h.Frame();
+		var (source, error) = Assert.Single(_h.Errors);
+		Assert.Equal(("ui painter", "it was used after it ended"), (source, error.Message));
+		_h.Errors.Clear();
+		node.Set(new UiCustom());
+		Frames();
+		Is(Red, (35, 35));
+	}
+
+	[GpuFact]
+	public void WindowThatCannotBeDrawnTo()
+	{
+		RenderDevice device = RenderHarness.Device;
+		WindowHandle window = new(WindowSystem.Win32, 1, 1);
+		(string, string)[] tooLarge = [("window", $"it is larger than the {device.MaxTextureSize} pixels on a side that this GPU can draw to")];
+		Assert.Equal(tooLarge, ErrorsOf(() =>
+		{
+			Assert.False(device.ConfigureWindow(window, 10, 10, default, out _)); // the frame was not checked
+			device.BeginFrame();
+			Assert.True(device.CheckFrame());
+			Assert.False(device.ConfigureWindow(default, 10, 10, default, out _));
+			Assert.False(device.ConfigureWindow(window, 0, 10, default, out _));
+			Assert.False(device.ConfigureWindow(window, 10, device.MaxTextureSize + 1, default, out var format));
+			Assert.Equal(TextureFormat.None, format);
+			Assert.False(device.AcquireWindow(out var view));
+			Assert.True(view.IsNull);
+			device.PresentWindow();
+			device.ReleaseWindow();
+			device.DropFrame();
+		}));
+	}
+
 	[GpuFact]
 	public void BindGroupKeepsWhatItWasMadeWith()
 	{
@@ -167,18 +462,14 @@ public sealed class WgpuDeviceTests : UiScene
 		h.Frame();
 		h.Frame(); // the GPU has let go of what nothing holds
 
-		h.Render.App.AddSystem((Res<Outputs> outputs, Res<RenderFrame> frame) =>
+		h.Render.App.AddSystem((Res<Outputs> outputs) =>
 		{
 			Assert.True(outputs.Value.TryGet(new() { Image = h.Target }, out var output));
-			var pass = frame.Value.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: "kept");
-			unsafe
-			{
-				wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
-				wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
-			}
-			wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-			wgpuRenderPassEncoderEnd(pass);
-			wgpuRenderPassEncoderRelease(pass);
+			var pass = device.BeginPass("kept", new(output.Unorm, LoadOp.Load));
+			pass.SetPipeline(pipeline);
+			pass.SetBindGroup(0, group);
+			pass.Draw(3);
+			pass.End();
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();
 		Assert.Empty(h.Errors);

@@ -11,7 +11,7 @@ public class GpuFactAttribute : FactAttribute
 }
 
 /// <summary>As <see cref="GpuFactAttribute"/>, for a theory.</summary>
-public sealed class GpuTheoryAttribute : TheoryAttribute
+public class GpuTheoryAttribute : TheoryAttribute
 {
 	public GpuTheoryAttribute()
 	{
@@ -24,6 +24,16 @@ public sealed class GpuTheoryAttribute : TheoryAttribute
 public sealed class WindowsGpuFactAttribute : GpuFactAttribute
 {
 	public WindowsGpuFactAttribute()
+	{
+		if (!OperatingSystem.IsWindows())
+			Skip = "needs Windows";
+	}
+}
+
+/// <summary>As <see cref="WindowsGpuFactAttribute"/>, for a theory.</summary>
+public sealed class WindowsGpuTheoryAttribute : GpuTheoryAttribute
+{
+	public WindowsGpuTheoryAttribute()
 	{
 		if (!OperatingSystem.IsWindows())
 			Skip = "needs Windows";

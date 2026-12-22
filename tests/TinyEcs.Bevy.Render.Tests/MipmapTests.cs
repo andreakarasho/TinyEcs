@@ -25,12 +25,12 @@ public sealed class MipmapTests : IDisposable
 
 	public void Dispose() => _h.Dispose();
 
-	/// <summary>Draws what wgpu refuses: the frame is dropped.</summary>
-	private sealed unsafe class BadDrawer : IDrawer
+	/// <summary>Draws what the GPU refuses: the frame is dropped.</summary>
+	private sealed class BadDrawer : IDrawer
 	{
 		public bool Draws;
 		public void Prepare(int view, Span<PhaseItem> run) { }
-		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => wgpuRenderPassEncoderDrawIndexed(pass.Encoder, 3, 1, 0, 0, 0);
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => pass.Encoder.DrawIndexed(3);
 	}
 
 	private Handle<Image> Add(int width, int height, Func<int, int, (int R, int G, int B)> color, ImageFormat format = ImageFormat.Rgba8UnormSrgb, bool mipmaps = true, ImageFilter filter = ImageFilter.Linear)

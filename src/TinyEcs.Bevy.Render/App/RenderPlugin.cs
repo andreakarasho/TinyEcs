@@ -102,7 +102,6 @@ public struct RenderPlugin : IPlugin
 	{
 		var device = render.Device;
 		var views = new ExtractedViews();
-		var frame = render.App.GetResource<RenderFrame>();
 		render.App
 			.AddResource(new ExtractedWindow())
 			.AddResource(views)
@@ -114,9 +113,9 @@ public struct RenderPlugin : IPlugin
 		var pipelines = render.Own(new PipelineCache(device));
 		render.Own(new BindGroups(device, images));
 		render.Own(new ViewUniforms(device));
-		render.Own(new Outputs(device, images, views, frame));
+		render.Own(new Outputs(device, images, views));
 		render.Own(new CameraTextures(device));
-		render.Own(new WindowSurface(render.Wgpu));
+		render.Own(new WindowSurface(device));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		render.Own(new Blitter(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource })));
@@ -138,7 +137,7 @@ public struct RenderPlugin : IPlugin
 			.InStage(RenderSteps.PrepareAssets).Build();
 		render.AddSystem((Res<ExtractedAssets<Shader>> extracted, Res<PipelineCache> pipelines) => pipelines.Value.Prepare(extracted.Value))
 			.InStage(RenderSteps.PrepareAssets).Chain().Build();
-		render.AddSystem((Res<GpuImages> images, Res<Mipmaps> mipmaps, Res<RenderFrame> frame) => images.Value.MakeMipmaps(mipmaps.Value, frame.Value))
+		render.AddSystem((Res<GpuImages> images, Res<Mipmaps> mipmaps) => images.Value.MakeMipmaps(mipmaps.Value))
 			.InStage(RenderSteps.PrepareAssets).Chain().Build();
 		render.ConfigureSets(ViewSets.Cameras, ViewSets.Extra, ViewSets.Upload).Chain();
 		// A chain does not reach across a set without systems, as Extra may be.
@@ -159,8 +158,8 @@ public struct RenderPlugin : IPlugin
 		Render.Core2d.Build(render);
 		Render.Core3d.Build(render);
 
-		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<GpuImages> images)
-				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, images.Value))
+		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderDevice> device, Res<CameraTextures> textures, Res<GpuImages> images)
+				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, device.Value, textures.Value, images.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
@@ -191,10 +190,10 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count + extra.Count);
 	}
 
-	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, GpuImages images)
+	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderDevice device, CameraTextures textures, GpuImages images)
 	{
-		var shown = surface.Draw(window, outputs, blitter, frame);
-		var submitted = frame.Submit();
+		var shown = surface.Draw(window, outputs, blitter);
+		var submitted = device.SubmitFrame();
 		if (submitted)
 			images.Submitted();
 		if (shown)

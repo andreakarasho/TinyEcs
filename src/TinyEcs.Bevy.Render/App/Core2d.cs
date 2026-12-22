@@ -1,7 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -23,7 +21,7 @@ public static class FinishSets
 	public static readonly SystemSet Present = new("finish:present");
 }
 
-internal static unsafe class Core2d
+internal static class Core2d
 {
 	/// <summary>The last step of a camera, 3D ones included: its picture goes over its output.</summary>
 	public static readonly SystemSet Composited = new("camera:composited");
@@ -39,42 +37,41 @@ internal static unsafe class Core2d
 	public static void AddPasses(App render, Stage schedule, SystemSet mainPass, SystemSet postProcess)
 	{
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<ViewUniforms> uniforms, Res<RenderPhases> phases,
-				Res<CameraTextures> textures, Res<RenderFrame> frame, Res<RenderDevice> device)
-				=> MainPass(current.Value.Index, views.Value, uniforms.Value, phases.Value, textures.Value, frame.Value, device.Value))
+				Res<CameraTextures> textures, Res<PassState> state, Res<RenderDevice> device)
+				=> MainPass(current.Value.Index, views.Value, uniforms.Value, phases.Value, textures.Value, state.Value, device.Value))
 			.InStage(schedule).InSet(mainPass).Build();
 
-		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame)
-				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, blitter.Value, frame.Value))
+		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<Blitter> blitter)
+				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, blitter.Value))
 			.InStage(schedule).InSet(Composited).After(mainPass).After(postProcess).Build();
 	}
 
-	private static void MainPass(int index, ExtractedViews views, ViewUniforms uniforms, RenderPhases phases, CameraTextures textures, RenderFrame frame, RenderDevice device)
+	private static void MainPass(int index, ExtractedViews views, ViewUniforms uniforms, RenderPhases phases, CameraTextures textures, PassState state, RenderDevice device)
 	{
 		ref readonly var view = ref CollectionsMarshal.AsSpan(views.Views)[index];
 		var texture = textures.Get(view);
 		if (!texture.IsUsable)
 			return;
 
-		var pass = frame.BeginPass(texture.Samples > 1 ? texture.Multisampled : texture.View, WGPULoadOp.Clear, views.ClearOf(view),
-			texture.Samples > 1 ? texture.View : default, texture.Depth, "camera pass");
-		frame.Pass.Begin(pass);
-		uniforms.Bind(frame.Pass, index);
-		var renderPass = new RenderPass(frame.Pass, CameraTexture.Format, texture.Samples);
+		var pass = device.BeginPass("camera pass", new(texture.Samples > 1 ? texture.Multisampled : texture.View, LoadOp.Clear, views.ClearOf(view),
+			texture.Samples > 1 ? texture.View : default, texture.Depth));
+		state.Begin(pass);
+		uniforms.Bind(state, index);
+		var renderPass = new RenderPass(state, CameraTexture.Format, texture.Samples);
 		phases.Draw(ref renderPass, index, device.Errors);
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
+		pass.End();
 	}
 
-	private static void Composite(in ExtractedView view, CameraTextures textures, Outputs outputs, Blitter blitter, RenderFrame frame)
+	private static void Composite(in ExtractedView view, CameraTextures textures, Outputs outputs, Blitter blitter)
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			blitter.Draw(frame, texture.View, output.Srgb, CameraTexture.Format, BlendMode.Blend, WGPULoadOp.Load, view.Viewport);
+			blitter.Draw(texture.View, output.Srgb, CameraTexture.Format, BlendMode.Blend, LoadOp.Load, view.Viewport);
 	}
 }
 
 /// <summary>Resource of the render app: draws a texture over a part of another, pixel for pixel.</summary>
-internal sealed unsafe class Blitter : IDisposable
+internal sealed class Blitter : IDisposable
 {
 	public const string ShaderSource = """
 		struct Varyings { @builtin(position) position: vec4f, @location(0) uv: vec2f }
@@ -104,15 +101,15 @@ internal sealed unsafe class Blitter : IDisposable
 
 	/// <summary>Records a pass that draws all of <paramref name="source"/> into the viewport, which has its size.</summary>
 	/// <param name="blend">One for a pass without depth.</param>
-	public void Draw(RenderFrame frame, TextureViewId source, TextureViewId target, TextureFormat format, BlendMode blend, WGPULoadOp load, in Viewport viewport)
+	public void Draw(TextureViewId source, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
 	{
 		if (!TryBind(source, format, blend, out var pipeline, out var group))
 			return;
-		Draw(frame, pipeline, group, target, load, viewport);
+		Draw(pipeline, group, target, load, viewport);
 		_device.Release(group);
 	}
 
-	/// <summary>All of <see cref="Draw(RenderFrame, TextureViewId, TextureViewId, TextureFormat, BlendMode, WGPULoadOp, in Viewport)"/> that the GPU may refuse. The caller releases the group.</summary>
+	/// <summary>All of <see cref="Draw(TextureViewId, TextureViewId, TextureFormat, BlendMode, LoadOp, in Viewport)"/> that the GPU may refuse. The caller releases the group.</summary>
 	public bool TryBind(TextureViewId source, TextureFormat format, BlendMode blend, out PipelineId pipeline, out BindGroupId group)
 	{
 		group = default;
@@ -124,15 +121,14 @@ internal sealed unsafe class Blitter : IDisposable
 		return group.IsNotNull;
 	}
 
-	public static void Draw(RenderFrame frame, PipelineId pipeline, BindGroupId group, TextureViewId target, WGPULoadOp load, in Viewport viewport)
+	public void Draw(PipelineId pipeline, BindGroupId group, TextureViewId target, LoadOp load, in Viewport viewport)
 	{
-		var pass = frame.BeginPass(target, load, default, label: "blit pass");
-		wgpuRenderPassEncoderSetViewport(pass, viewport.X, viewport.Y, viewport.Width, viewport.Height, 0, 1);
-		wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
-		wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
-		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
+		var pass = _device.BeginPass("blit pass", new(target, load));
+		pass.SetViewport(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+		pass.SetPipeline(pipeline);
+		pass.SetBindGroup(0, group);
+		pass.Draw(3);
+		pass.End();
 	}
 
 	public void Dispose()

@@ -344,10 +344,10 @@ public class RenderCoreTests
 		Assert.True(h.Render.Device.CreateBindGroup("no layout", default, []).IsNull);
 
 		// What draws with such a group draws nothing, and the frame goes on.
-		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame, ResMut<Blitter> blitter) =>
+		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<Blitter> blitter) =>
 		{
 			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
-			blitter.Value.Draw(frame.Value, default, output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, WGPULoadOp.Load, new() { Width = 64, Height = 64 });
+			blitter.Value.Draw(default(TextureViewId), output.Srgb, TextureFormat.Rgba8UnormSrgb, BlendMode.Blend, LoadOp.Load, new() { Width = 64, Height = 64 });
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();
 		Assert.Equal(["blit", "no buffer", "no layout"], h.Errors.Select(e => e.Source).Order());
@@ -554,10 +554,10 @@ public class RenderCoreTests
 		Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
 	}
 
-	private sealed unsafe class NoIndicesDrawer : IDrawer
+	private sealed class NoIndicesDrawer : IDrawer
 	{
 		public void Prepare(int view, Span<PhaseItem> run) { }
-		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => wgpuRenderPassEncoderDrawIndexed(pass.Encoder, 3, 1, 0, 0, 0);
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => pass.Encoder.DrawIndexed(3);
 	}
 
 	[GpuFact]
@@ -727,24 +727,16 @@ public class RenderCoreTests
 	}
 
 	[GpuFact]
-	public unsafe void UiDrawsOverEveryCameraInSrgbSpace()
+	public void UiDrawsOverEveryCameraInSrgbSpace()
 	{
 		using var h = new RenderHarness();
 		h.SpawnCamera(1, ClearColorConfig.Custom(Color.Red));
 		var render = h.Render.App;
-		render.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame) =>
+		render.AddSystem((ResMut<Outputs> outputs) =>
 		{
 			Assert.True(outputs.Value.TryGet(new() { Image = h.Target }, out var output));
 			Assert.Equal((64, 64), (output.Width, output.Height));
-			var color = new WGPURenderPassColorAttachment
-			{
-				view = WgpuDevice.Native(output.Unorm), loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store,
-				depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, clearValue = new(0.5, 0, 0, 1),
-			};
-			WGPURenderPassDescriptor pass = new() { colorAttachmentCount = 1, colorAttachments = &color };
-			var encoder = wgpuCommandEncoderBeginRenderPass(frame.Value.Encoder, &pass);
-			wgpuRenderPassEncoderEnd(encoder);
-			wgpuRenderPassEncoderRelease(encoder);
+			h.Render.Device.BeginPass("test", new(output.Unorm, LoadOp.Clear, new(0.5f, 0, 0, 1))).End();
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();
 		Assert.InRange(h.Pixel(32, 32).R, 127, 128);
@@ -755,16 +747,15 @@ public class RenderCoreTests
 	public void WrongPassIsTheSourceOfItsError()
 	{
 		using var h = new RenderHarness();
-		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame) =>
+		h.Render.App.AddSystem((ResMut<Outputs> outputs) =>
 		{
 			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
 			foreach (var label in new[] { "good pass", "bad pass", "last pass" })
 			{
-				var pass = frame.Value.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
+				var pass = h.Render.Device.BeginPass(label, new(output.Unorm, LoadOp.Load));
 				if (label == "bad pass")
-					wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-				wgpuRenderPassEncoderEnd(pass);
-				wgpuRenderPassEncoderRelease(pass);
+					pass.Draw(3);
+				pass.End();
 			}
 		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 		h.Frame();

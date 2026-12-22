@@ -1,10 +1,7 @@
-using WebGPU;
-using static WebGPU.WebGPU;
-
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>Resource of the render app: draws the smaller levels of an image.</summary>
-internal sealed unsafe class Mipmaps : IDisposable
+internal sealed class Mipmaps : IDisposable
 {
 	public const string ShaderSource = """
 		// One triangle, twice as wide and high as the level.
@@ -36,10 +33,9 @@ internal sealed unsafe class Mipmaps : IDisposable
 	}
 
 	/// <summary>Records a pass for each level below the first, which has the pixels. False when the GPU refused any of it: the rest is empty then.</summary>
-	/// <param name="frame">Gets the passes.</param>
 	/// <param name="image">The image.</param>
 	/// <param name="bilinear">Clamps to the edge.</param>
-	public bool Make(RenderFrame frame, in GpuImage image, SamplerId bilinear)
+	public bool Make(in GpuImage image, SamplerId bilinear)
 	{
 		if (bilinear.IsNull || !_pipelines.TryGet(new(_shader, _shader, 0, _layout, image.Format, 1, BlendMode.Replace), out var pipeline))
 			return false;
@@ -56,12 +52,11 @@ internal sealed unsafe class Mipmaps : IDisposable
 				return false;
 			}
 
-			var pass = frame.BeginPass(target, WGPULoadOp.Clear, default, label: Label);
-			wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
-			wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(group), 0, null);
-			wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-			wgpuRenderPassEncoderEnd(pass);
-			wgpuRenderPassEncoderRelease(pass);
+			var pass = _device.BeginPass(Label, new(target, LoadOp.Clear));
+			pass.SetPipeline(pipeline);
+			pass.SetBindGroup(0, group);
+			pass.Draw(3);
+			pass.End();
 			_device.Release(target);
 			_device.Release(group);
 		}

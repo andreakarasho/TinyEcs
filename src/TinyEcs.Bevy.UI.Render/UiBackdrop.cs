@@ -1,6 +1,4 @@
 using TinyEcs.Bevy.Render;
-using WebGPU;
-using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.UI.Render;
 
@@ -8,7 +6,7 @@ namespace TinyEcs.Bevy.UI.Render;
 /// Blurs a part of the output in place: copies it, blurs the copy along x into another texture, and that along y back
 /// into the output. The two textures serve all blurs of a frame, one after the other, and grow to the largest.
 /// </summary>
-internal sealed unsafe class UiBackdrop : IDisposable
+internal sealed class UiBackdrop : IDisposable
 {
 	// Reads the region from the `gradient` of its quad: x, y, width, height.
 	private const string ShaderSource = $$"""
@@ -126,39 +124,35 @@ internal sealed unsafe class UiBackdrop : IDisposable
 
 	/// <summary>Copies the region and blurs it along x, between two passes. False when nothing is to be drawn.</summary>
 	/// <param name="region">Not empty and inside the output; quad <paramref name="index"/> has it as its gradient.</param>
-	public bool Begin(RenderFrame frame, in Output output, in UiScissor region, BindGroupId quads, int index)
+	public bool Begin(in Output output, in UiScissor region, BindGroupId quads, int index)
 	{
 		if (_width == 0 || !_pipelines.TryGet(_alongX, out var pipeline) || !_pipelines.TryGet(_alongY, out _))
 			return false;
 
-		WGPUTexelCopyTextureInfo from = new() { texture = WgpuDevice.Native(output.Texture), origin = new((uint)region.X, (uint)region.Y, 0), aspect = WGPUTextureAspect.All };
-		WGPUTexelCopyTextureInfo to = new() { texture = WgpuDevice.Native(_copy), aspect = WGPUTextureAspect.All };
-		WGPUExtent3D size = new((uint)region.Width, (uint)region.Height, 1);
-		wgpuCommandEncoderCopyTextureToTexture(frame.Encoder, &from, &to, &size);
+		_device.CopyTexture(output.Texture, region.X, region.Y, _copy, region.Width, region.Height);
 
-		var pass = frame.BeginPass(_blurredView, WGPULoadOp.Clear, default, label: "ui backdrop");
-		wgpuRenderPassEncoderSetViewport(pass, 0, 0, region.Width, region.Height, 0, 1);
+		var pass = _device.BeginPass("ui backdrop", new(_blurredView, LoadOp.Clear));
+		pass.SetViewport(0, 0, region.Width, region.Height);
 		Draw(pass, pipeline, _fromCopy, quads, index);
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
+		pass.End();
 		return true;
 	}
 
 	/// <summary>Blurs what <see cref="Begin"/> made along y, into a pass over the output.</summary>
-	public void End(WGPURenderPassEncoder pass, in UiScissor region, BindGroupId quads, int index)
+	public void End(PassEncoder pass, in UiScissor region, BindGroupId quads, int index)
 	{
 		if (!_pipelines.TryGet(_alongY, out var pipeline))
 			return;
-		wgpuRenderPassEncoderSetViewport(pass, region.X, region.Y, region.Width, region.Height, 0, 1);
+		pass.SetViewport(region.X, region.Y, region.Width, region.Height);
 		Draw(pass, pipeline, _fromBlurred, quads, index);
 	}
 
-	private static void Draw(WGPURenderPassEncoder pass, PipelineId pipeline, BindGroupId textures, BindGroupId quads, int index)
+	private static void Draw(PassEncoder pass, PipelineId pipeline, BindGroupId textures, BindGroupId quads, int index)
 	{
-		wgpuRenderPassEncoderSetPipeline(pass, WgpuDevice.Native(pipeline));
-		wgpuRenderPassEncoderSetBindGroup(pass, 0, WgpuDevice.Native(quads), 0, null);
-		wgpuRenderPassEncoderSetBindGroup(pass, 1, WgpuDevice.Native(textures), 0, null);
-		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, (uint)index);
+		pass.SetPipeline(pipeline);
+		pass.SetBindGroup(0, quads);
+		pass.SetBindGroup(1, textures);
+		pass.Draw(3, 1, index);
 	}
 
 	private BindGroupId Group(TextureViewId source, SamplerId sampler)
