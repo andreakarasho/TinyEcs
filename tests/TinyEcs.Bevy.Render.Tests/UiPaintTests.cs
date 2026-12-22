@@ -388,6 +388,35 @@ public sealed class UiPaintTests : UiScene
 		Near(new(255), At(31, 50), 2);
 	}
 
+	// Not each frame: a GPU that has no room now may have some in a second.
+	[GpuFact]
+	public void BackdropTheGpuRefusedIsTriedAgain()
+	{
+		Start();
+		Box(0, 0, 50, 100, White);
+		var box = Node(30, 30, 40, 40).Set(new BackdropBlur { Radius = 4 });
+		var tries = 0;
+		RenderHarness.Device.Refuses = label => label.StartsWith("ui backdrop") && ++tries > 0;
+		try
+		{
+			for (var i = 0; i < 200; i++)
+			{
+				box.Set(box.Get<UiNode>() with { Width = Val.Px(40 + i / 10) }); // it may grow meanwhile
+				_h.Frame();
+			}
+			Assert.InRange(tries, 3, 5);
+			Assert.StartsWith("ui backdrop", Assert.Single(_h.Errors).Source);
+			Is(Black, (50, 50));
+			_h.Errors.Clear();
+		}
+		finally
+		{
+			RenderHarness.Device.Refuses = null;
+		}
+		Frames(70);
+		Assert.InRange(At(50, 50).X, 105, 127);
+	}
+
 	[GpuFact]
 	public void OverlappingBackdropsBlurWhatIsPaintedSoFar()
 	{
