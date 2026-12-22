@@ -67,9 +67,35 @@ public class ProjectionTests
 
 		Assert.InRange(Depth(1000), 0, 1);
 		Assert.InRange(Depth(-1000), 0, 1);
-		Assert.True(Depth(1000) < Depth(1));
-		Assert.True(Depth(1) < Depth(0));
-		Assert.True(Depth(0) < Depth(-1000));
+		Assert.True(Depth(1000) > Depth(1));
+		Assert.True(Depth(1) > Depth(0));
+		Assert.True(Depth(0) > Depth(-1000));
+	}
+
+	[Fact]
+	public void OrthographicDepthIsOneAtNear()
+	{
+		var matrix = new Projection { Near = -1000, Far = 1000 }.Matrix(Size);
+		Assert.Equal(1, Vector3.Transform(new Vector3(0, 0, 1000), matrix).Z);
+		Assert.Equal(0, Vector3.Transform(new Vector3(0, 0, -1000), matrix).Z);
+	}
+
+	[Fact]
+	public void WorldToViewportStillCutsDepth()
+	{
+		var camera = UpdatedCamera(new Transform(), out var global);
+		Assert.NotNull(camera.WorldToViewport(global, new(0, 0, 999)));
+		Assert.NotNull(camera.WorldToViewport(global, new(0, 0, -999)));
+		Assert.Null(camera.WorldToViewport(global, new(0, 0, 1001)));
+		Assert.Null(camera.WorldToViewport(global, new(0, 0, -1001)));
+	}
+
+	// Only a tilted camera shows at which depth the point is taken: it stays the near plane.
+	[Fact]
+	public void ViewportToWorld2DOfATiltedCameraStartsAtTheNearPlane()
+	{
+		var camera = UpdatedCamera(new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 6) }, out var global);
+		AssertNear(new(500, 0), camera.ViewportToWorld2D(global, Size / 2));
 	}
 
 	private static Camera UpdatedCamera(Transform transform, out GlobalTransform global, Viewport? viewport = null, float scale = 1)

@@ -5,7 +5,8 @@ namespace TinyEcs.Bevy.Render;
 
 /// <summary>
 /// A pass over a camera's texture. Its pipelines have <see cref="Format"/>, <see cref="Samples"/> and a
-/// Depth32Float buffer in which nearer is less, and write colours with premultiplied alpha. <c>@group(0)</c>
+/// Depth32Float buffer in which nearer is greater (1 at the near plane, cleared to 0), and write colours with
+/// premultiplied alpha. <c>@group(0)</c>
 /// is bound to the camera's view (<c>#import tinyecs::view</c>) and must stay so.
 /// </summary>
 public readonly ref struct RenderPass

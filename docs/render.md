@@ -806,6 +806,8 @@ sealed class CountPlugin : IPlugin
   items in `Queue`. Upload in `Prepare`, `.After(PrepareSets.Phases)`. The helpers the built-in
   drawers use (pipelines, buffers, bind groups) are not public yet: with a new `IDrawer` you call
   wgpu yourself.
+- A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
+  own that tests depth compares with `GreaterEqual`.
 - In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
   `struct View { clip_from_world: mat4x4f }`. Your pipeline needs the same layout there: visible to the
   vertex and the fragment stage, with a dynamic offset and a `minBindingSize` of 64. The other groups are yours.
