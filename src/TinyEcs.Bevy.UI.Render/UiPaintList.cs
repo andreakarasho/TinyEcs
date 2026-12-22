@@ -123,7 +123,7 @@ internal sealed class UiPaintList
 		foreach (ref readonly var command in ui.Commands.AsSpan(0, ui.Count))
 		{
 			var window = command.Window * PixelsPerUnit;
-			_windowOffset = Round(window) - window;
+			_windowOffset = Whole(window) - window;
 			if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
 				_windowOffset = default;
 
@@ -302,10 +302,9 @@ internal sealed class UiPaintList
 			return true;
 
 		// One that is endless makes a pill.
-		var longest = MathF.Max(size.X, size.Y);
 		var radii = new Vector4(
-			Within(radius.TopLeft * PixelsPerUnit.X, longest), Within(radius.TopRight * PixelsPerUnit.X, longest),
-			Within(radius.BottomRight * PixelsPerUnit.X, longest), Within(radius.BottomLeft * PixelsPerUnit.X, longest));
+			Within(radius.TopLeft * PixelsPerUnit.X, Far), Within(radius.TopRight * PixelsPerUnit.X, Far),
+			Within(radius.BottomRight * PixelsPerUnit.X, Far), Within(radius.BottomLeft * PixelsPerUnit.X, Far));
 		// As in CSS: all shrink alike until those of each side fit it.
 		var fit = MathF.Min(
 			MathF.Min(size.X / (radii.X + radii.Y), size.X / (radii.W + radii.Z)),
@@ -327,17 +326,20 @@ internal sealed class UiPaintList
 		edges = default;
 		if (!(box.Right > box.X && box.Bottom > box.Y))
 			return false;
-		var (min, max) = (Whole(ToPixels(new(box.X, box.Y))), Whole(ToPixels(new(box.Right, box.Bottom))));
+		var (min, max) = (Edge(new(box.X, box.Y)), Edge(new(box.Right, box.Bottom)));
 		edges = new(min, max.X, max.Y);
 		return true;
 
-		// To 1/64 first: where a box ends and the next begins differ by the error of a float, and would part at a half.
-		static Vector2 Whole(Vector2 pixels)
-			=> Round(Vector2.Round(Vector2.Clamp(pixels, new(-Far), new(Far)) * 64) / 64);
+		Vector2 Edge(Vector2 point) => Whole(Vector2.Clamp(ToPixels(point), new(-Far), new(Far)));
 	}
 
+	// To 1/64 first: where a box ends and the next begins differ by the error of a float, and would part at a half.
 	// Halves go up on both sides of 0, or a window would change where it crosses it.
-	private static Vector2 Round(Vector2 pixels) => new(MathF.Floor(pixels.X + 0.5f), MathF.Floor(pixels.Y + 0.5f));
+	private static Vector2 Whole(Vector2 pixels)
+	{
+		pixels = Vector2.Round(pixels * 64) / 64;
+		return new(MathF.Floor(pixels.X + 0.5f), MathF.Floor(pixels.Y + 0.5f));
+	}
 
 	// NaN and what is negative are 0.
 	private static float Within(float value, float max) => value > 0 ? MathF.Min(value, max) : 0;

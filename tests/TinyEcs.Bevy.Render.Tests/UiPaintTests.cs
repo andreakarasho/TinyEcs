@@ -563,6 +563,17 @@ public sealed class UiPaintTests : IDisposable
 			Assert.InRange(At(x, 200).X, 122, 133);
 	}
 
+	private sealed class WrongPainter : IUiPainter
+	{
+		public bool Wrong = true;
+
+		public void Paint(ref UiPaintContext context)
+		{
+			if (Wrong)
+				wgpuRenderPassEncoderDraw(context.Pass, 3, 1, 0, 0); // without a pipeline
+		}
+	}
+
 	// Gives the test what it was called with, and fills its box with green when it has a pipeline.
 	private sealed unsafe class Painter(Action<BoundingBox> called) : IUiPainter
 	{
@@ -669,6 +680,35 @@ public sealed class UiPaintTests : IDisposable
 		Is(Blue, (40, 20));
 		var (source, error) = Assert.Single(_h.Errors);
 		Assert.Equal((nameof(Painter), "boom"), (source, error.Message));
+	}
+
+	[GpuFact]
+	public void WrongDrawOfAPainterIsNamedAndTheNextFramesGoOn()
+	{
+		Start();
+		Box(10, 10, 40, 40, Red);
+		var painter = new WrongPainter();
+		Node(10, 10, 40, 40).Set(new UiCustom { Data = painter });
+		Box(30, 10, 40, 40, Blue);
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal("ui painter", Assert.Single(_h.Errors).Source);
+		painter.Wrong = false;
+		_h.Frame();
+		Is(Red, (15, 15));
+		Is(Blue, (40, 20));
+	}
+
+	[GpuFact]
+	public void BackdropTheGpuHasNoRoomForIsSkipped()
+	{
+		Start();
+		var device = RenderHarness.Device;
+		using var backdrop = new UiBackdrop(device, _h.Render.App.GetResource<PipelineCache>(), _h.Shaders, default);
+		backdrop.Fit(device.MaxTextureSize + 1, 10);
+		Assert.False(backdrop.Begin(_h.Render.App.GetResource<RenderFrame>(), default, new(0, 0, 10, 10), default, 0));
+		_h.Frame();
+		Assert.StartsWith("ui backdrop", _h.Errors[0].Source);
 	}
 
 	[GpuFact]

@@ -74,7 +74,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	{
 		(_device, _pipelines) = (device, pipelines);
 		WGPUTextureBindingLayout texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D };
-		_layout = device.CreateLayout(
+		_layout = device.CreateLayout("ui backdrop",
 		[
 			new() { binding = 0, visibility = WGPUShaderStage.Fragment, texture = texture },
 			new() { binding = 1, visibility = WGPUShaderStage.Fragment, texture = texture },
@@ -107,7 +107,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 		(_width, _height) = (Math.Max(width, _width), Math.Max(height, _height));
 		_copy = _device.CreateTexture("ui backdrop", _width, _height, UiPainter.Format, WGPUTextureUsage.CopyDst | WGPUTextureUsage.TextureBinding);
 		_blurred = _device.CreateTexture("ui backdrop blur", _width, _height, UiPainter.Format, WGPUTextureUsage.RenderAttachment | WGPUTextureUsage.TextureBinding);
-		if (_copy.IsNull || _blurred.IsNull)
+		if (_copy.IsNull || _blurred.IsNull || _layout.IsNull)
 			return;
 		_copyView = RenderDevice.CreateView(_copy, UiPainter.Format);
 		_blurredView = RenderDevice.CreateView(_blurred, UiPainter.Format);
@@ -119,7 +119,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	/// <param name="region">Not empty and inside the output; quad <paramref name="index"/> has it as its gradient.</param>
 	public bool Begin(RenderFrame frame, in Output output, in UiScissor region, WGPUBindGroup quads, int index)
 	{
-		if (_fromBlurred.IsNull || !_pipelines.TryGet(_alongX, out var pipeline) || !_pipelines.TryGet(_alongY, out _))
+		if (_fromCopy.IsNull || _fromBlurred.IsNull || !_pipelines.TryGet(_alongX, out var pipeline) || !_pipelines.TryGet(_alongY, out _))
 			return false;
 
 		WGPUTexelCopyTextureInfo from = new() { texture = output.Texture, origin = new((uint)region.X, (uint)region.Y, 0), aspect = WGPUTextureAspect.All };
@@ -127,7 +127,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 		WGPUExtent3D size = new((uint)region.Width, (uint)region.Height, 1);
 		wgpuCommandEncoderCopyTextureToTexture(frame.Encoder, &from, &to, &size);
 
-		var pass = frame.BeginPass(_blurredView, WGPULoadOp.Clear, default);
+		var pass = frame.BeginPass(_blurredView, WGPULoadOp.Clear, default, label: "ui backdrop");
 		wgpuRenderPassEncoderSetViewport(pass, 0, 0, region.Width, region.Height, 0, 1);
 		Draw(pass, pipeline, _fromCopy, quads, index);
 		wgpuRenderPassEncoderEnd(pass);
@@ -152,7 +152,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, (uint)index);
 	}
 
-	private WGPUBindGroup Group(WGPUTextureView source) => _device.CreateBindGroup(_layout,
+	private WGPUBindGroup Group(WGPUTextureView source) => _device.CreateBindGroup("ui backdrop", _layout,
 	[
 		new() { binding = 0, textureView = source },
 		new() { binding = 1, textureView = _copyView },
@@ -161,13 +161,15 @@ internal sealed unsafe class UiBackdrop : IDisposable
 
 	private void Release()
 	{
+		// Any of them may have been refused.
 		if (_fromCopy.IsNotNull)
-		{
 			wgpuBindGroupRelease(_fromCopy);
+		if (_fromBlurred.IsNotNull)
 			wgpuBindGroupRelease(_fromBlurred);
+		if (_copyView.IsNotNull)
 			wgpuTextureViewRelease(_copyView);
+		if (_blurredView.IsNotNull)
 			wgpuTextureViewRelease(_blurredView);
-		}
 		if (_copy.IsNotNull)
 			wgpuTextureRelease(_copy);
 		if (_blurred.IsNotNull)
@@ -178,10 +180,10 @@ internal sealed unsafe class UiBackdrop : IDisposable
 	public void Dispose()
 	{
 		Release();
-		if (_sampler.IsNull)
-			return;
-		wgpuSamplerRelease(_sampler);
-		wgpuBindGroupLayoutRelease(_layout);
+		if (_sampler.IsNotNull)
+			wgpuSamplerRelease(_sampler);
+		if (_layout.IsNotNull)
+			wgpuBindGroupLayoutRelease(_layout);
 		(_sampler, _layout) = (default, default);
 	}
 }

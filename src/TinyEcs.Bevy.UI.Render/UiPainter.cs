@@ -14,7 +14,7 @@ public interface IUiPainter
 	/// <summary>
 	/// Called each frame in which some of the box shows, on the thread that updates the app. An exception is
 	/// reported to the handler of <see cref="App.SetErrorHandler"/>, and the UI goes on; a mistake that wgpu finds
-	/// costs the whole frame.
+	/// is reported as one of <c>ui painter</c> and costs the whole frame.
 	/// </summary>
 	void Paint(ref UiPaintContext context);
 }
@@ -42,6 +42,9 @@ internal sealed unsafe class UiPainter : IDisposable
 	/// <summary>Of the view it paints through: the bytes as they are, so that blending is in sRGB space.</summary>
 	public const WGPUTextureFormat Format = WGPUTextureFormat.RGBA8Unorm;
 
+	// The sources of what wgpu finds wrong in the passes.
+	private const string UiLabel = "ui", PainterLabel = "ui painter";
+
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly RenderTarget _target;
@@ -57,7 +60,7 @@ internal sealed unsafe class UiPainter : IDisposable
 	{
 		(_device, _pipelines, _target) = (device, pipelines, target);
 		// With the sizes, a struct that is another one in WGSL fails when the pipeline is made.
-		_layout = device.CreateLayout(
+		_layout = device.CreateLayout("ui",
 		[
 			new() { binding = 0, visibility = WGPUShaderStage.Vertex, buffer = new() { type = WGPUBufferBindingType.Uniform, minBindingSize = (ulong)sizeof(Vector4) } },
 			new() { binding = 1, visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment, buffer = new() { type = WGPUBufferBindingType.ReadOnlyStorage, minBindingSize = (ulong)sizeof(UiQuad) } },
@@ -78,15 +81,19 @@ internal sealed unsafe class UiPainter : IDisposable
 		if (_list.Steps.Count == 0 || !_pipelines.TryGet(_key, out var pipeline))
 			return;
 
-		Upload(output);
-		var group = _device.CreateBindGroup(_layout,
+		if (!Upload(output))
+			return;
+		var group = _device.CreateBindGroup("ui", _layout,
 		[
 			new() { binding = 0, buffer = _size.Buffer, size = WGPU_WHOLE_SIZE },
 			new() { binding = 1, buffer = _quads.Buffer, size = WGPU_WHOLE_SIZE },
 			new() { binding = 2, buffer = _stops.Buffer, size = WGPU_WHOLE_SIZE },
 		]);
+		if (group.IsNull)
+			return;
 
-		var pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default);
+		var label = UiLabel;
+		var pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
 		var isSet = false; // the pipeline, its group and the viewport
 		var backdrop = _list.Quads.Count;
 		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
@@ -94,6 +101,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			switch (step.Kind)
 			{
 				case UiStepKind.Quads:
+					Switch(UiLabel);
 					if (!isSet)
 					{
 						isSet = true;
@@ -112,7 +120,8 @@ internal sealed unsafe class UiPainter : IDisposable
 					var region = Region(step, output);
 					End(pass);
 					var blurs = _backdrop.Begin(frame, output, region, group, index);
-					pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default);
+					label = UiLabel;
+					pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
 					isSet = false;
 					Clip(pass, step.Scissor);
 					if (blurs)
@@ -122,7 +131,8 @@ internal sealed unsafe class UiPainter : IDisposable
 				case UiStepKind.Custom:
 					if (!Shows(step))
 						break;
-					isSet = false;
+					// A pass of its own: what a user does wrong is not to be taken for the UI's.
+					Switch(PainterLabel);
 					Clip(pass, step.Scissor);
 					Call(step.Custom!, pass, step.Box);
 					break;
@@ -130,9 +140,20 @@ internal sealed unsafe class UiPainter : IDisposable
 		}
 		End(pass);
 		wgpuBindGroupRelease(group);
+
+		void Switch(string to)
+		{
+			if (label == to)
+				return;
+			label = to;
+			End(pass);
+			pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: to);
+			isSet = false;
+		}
 	}
 
-	private void Upload(in Output output)
+	// False when the GPU refused the room for it.
+	private bool Upload(in Output output)
 	{
 		_size.Clear();
 		_size.Add(new(output.Width, output.Height, 0, 0));
@@ -163,6 +184,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		if (_stops.Count == 0)
 			_stops.Add(default);
 		_stops.Upload(_device);
+		return _size.Buffer.IsNotNull && _quads.Buffer.IsNotNull && _stops.Buffer.IsNotNull;
 	}
 
 	// Without what sticks out of the output, but with what the clip hides: that is blurred into the rest.
