@@ -884,8 +884,9 @@ app.RunSchedule(step);    // twice between two frames
   in a field with a CSS `line-height` or `letter-spacing`. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
-- **Lost GPU.** On Vulkan, opening a second device in a process that lost its first in the
-  middle of a frame can crash.
+- **Two devices.** On Vulkan, an NVIDIA driver can crash when a device draws to a window while another
+  device of the same process that did so is still open. Dispose the first one before that. One that was lost in the middle
+  of a frame stays open whatever you do, as wgpu-native cannot free it: restart the game then.
 - **Tests.** Those that need a GPU are skipped where there is none, as in the GitHub workflow. Run
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no

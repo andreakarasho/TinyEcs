@@ -115,7 +115,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 				Presented++;
 		}
 		// Else the device was lost since Draw, and the texture is let go: to release it then ends the process.
-		// shortcut: a later Vulkan device then crashes when it presents, until wgpu-native can drop such a texture.
+		// shortcut: that keeps the device open, next to which another one can crash an NVIDIA driver on Vulkan, until wgpu-native can drop such a texture.
 		_texture = default;
 	}
 

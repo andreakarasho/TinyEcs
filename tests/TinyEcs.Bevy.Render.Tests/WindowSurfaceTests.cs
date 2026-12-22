@@ -215,7 +215,7 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Contains("lost", Assert.Single(p.Errors));
 	}
 
-	// In its own process: after it, Vulkan crashes when another device presents.
+	// In its own process: the lost device cannot be freed, and next to it another one can crash an NVIDIA driver on Vulkan.
 	[WindowsGpuFact]
 	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
