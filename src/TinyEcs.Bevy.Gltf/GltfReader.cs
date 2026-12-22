@@ -136,18 +136,18 @@ internal sealed class GltfReader(GltfResources resources)
 
 	private void ReadTextures(GltfJson root)
 	{
-		List<GltfJson> samplers = [.. root.Items("samplers")];
+		List<(GltfFilter? Mag, GltfFilter? Min, GltfWrap S, GltfWrap T)> samplers = [];
+		foreach (var item in root.Items("samplers"))
+			samplers.Add((
+				(GltfFilter?)Code(item, "magFilter", 9728, 9729),
+				(GltfFilter?)Code(item, "minFilter", 9728, 9729, 9984, 9985, 9986, 9987),
+				(GltfWrap?)Code(item, "wrapS", 10497, 33071, 33648) ?? GltfWrap.Repeat,
+				(GltfWrap?)Code(item, "wrapT", 10497, 33071, 33648) ?? GltfWrap.Repeat));
 		foreach (var item in root.Items("textures"))
 		{
 			var texture = new TextureData { Name = item.Text("name"), Image = item.Index("source", _file.Images.Count) };
 			if (item.Index("sampler", samplers.Count) is { } index)
-			{
-				var sampler = samplers[index];
-				texture.MagFilter = (GltfFilter?)Code(sampler, "magFilter", 9728, 9729);
-				texture.MinFilter = (GltfFilter?)Code(sampler, "minFilter", 9728, 9729, 9984, 9985, 9986, 9987);
-				texture.WrapS = (GltfWrap?)Code(sampler, "wrapS", 10497, 33071, 33648) ?? GltfWrap.Repeat;
-				texture.WrapT = (GltfWrap?)Code(sampler, "wrapT", 10497, 33071, 33648) ?? GltfWrap.Repeat;
-			}
+				(texture.MagFilter, texture.MinFilter, texture.WrapS, texture.WrapT) = samplers[index];
 			_file.Textures.Add(texture);
 		}
 	}
@@ -230,8 +230,9 @@ internal sealed class GltfReader(GltfResources resources)
 				Warn("morph targets are not read");
 
 			var attributes = primitive.RequiredObject("attributes");
-			if (attributes.Has("TEXCOORD_1"))
-				Warn("TEXCOORD_1 and those after it are not read");
+			foreach (var name in attributes.Names())
+				if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal) && name != "TEXCOORD_0")
+					Warn($"{name} is not read, only TEXCOORD_0");
 			var positions = accessors.Vectors3(attributes, "POSITION") ?? throw attributes.Fail("has no POSITION");
 			T[]? Checked<T>(T[]? values, string name) => values is null || values.Length == positions.Length ? values
 				: throw attributes.Fail($"has {positions.Length} POSITION and {values.Length} {name}");
@@ -348,7 +349,8 @@ internal sealed class GltfReader(GltfResources resources)
 			if (Fill(item, "rotation", ref node.Rotation))
 				node.Rotation = Quaternion.Normalize(node.Rotation);
 		}
-		if (!float.IsFinite(node.Rotation.LengthSquared()) || !float.IsFinite(node.Scale.LengthSquared()))
+		// Normalising numbers that are too large or small gives 0 or no number.
+		if (!(MathF.Abs(node.Rotation.Length() - 1) < 1e-3f) || !float.IsFinite(node.Scale.LengthSquared()))
 			throw item.Fail("has a rotation or scale that is none");
 		return node;
 	}
@@ -362,6 +364,8 @@ internal sealed class GltfReader(GltfResources resources)
 		Span<Vector3> axes = [matrix.X.AsVector3(), matrix.Y.AsVector3(), matrix.Z.AsVector3()];
 		node.Translation = matrix.Translation;
 		node.Scale = new(axes[0].Length(), axes[1].Length(), axes[2].Length());
+		if (MathF.Abs(matrix.M14) + MathF.Abs(matrix.M24) + MathF.Abs(matrix.M34) + MathF.Abs(matrix.M44 - 1) > 1e-3f)
+			Warn($"{item.Place}: has a matrix with a last row other than 0, 0, 0, 1, which is not read");
 		var size = MathF.Max(node.Scale.X, MathF.Max(node.Scale.Y, node.Scale.Z));
 		if (size == 0)
 			return;

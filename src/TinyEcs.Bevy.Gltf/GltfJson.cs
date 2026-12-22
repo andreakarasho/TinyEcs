@@ -36,6 +36,25 @@ internal readonly struct GltfJson(JsonElement element, string place)
 
 	public bool Has(string name) => TryGet(name, out _);
 
+	/// <summary>The names of an object's properties.</summary>
+	public IEnumerable<string> Names()
+	{
+		foreach (var property in _element.EnumerateObject())
+			yield return Name(property);
+	}
+
+	private string Name(JsonProperty property)
+	{
+		try
+		{
+			return property.Name;
+		}
+		catch (InvalidOperationException e)
+		{
+			throw new InvalidDataException(Fail("has a name that is no text").Message, e);
+		}
+	}
+
 	public GltfJson? Object(string name)
 	{
 		if (!TryGet(name, out var value))

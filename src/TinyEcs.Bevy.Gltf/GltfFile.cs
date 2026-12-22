@@ -20,7 +20,10 @@ internal sealed class GltfFile
 	/// <summary>What the file asks for and is not read.</summary>
 	public List<string> Warnings = [];
 
-	/// <summary>Reads a file, and the buffers and images it names.</summary>
+	/// <summary>
+	/// Reads a file, and the buffers and images it names, which must lie in its folder or below. Links in there are not
+	/// checked: one that leads out of the folder is followed.
+	/// </summary>
 	/// <exception cref="InvalidDataException">The file is damaged or needs what is not read; the message names file and place.</exception>
 	/// <exception cref="IOException">The file, or one it names, cannot be read.</exception>
 	public static GltfFile Read(string path) => Read(path, GltfResources.ReadFile(path));

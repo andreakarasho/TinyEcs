@@ -306,6 +306,19 @@ public sealed class GltfFileTests : IDisposable
 		Assert.Equal(1, slanted.Rotation.Length(), 1e-5f);
 	}
 
+	[Fact]
+	public void MatrixThatProjectsWarns()
+	{
+		_gltf.Nodes.Add("""{"matrix":[1,0,0,0, 0,1,0,0, 0,0,1,0, 5,6,7,1]}""");
+		_gltf.Nodes.Add("""{"matrix":[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]}""");
+		_gltf.Nodes.Add("""{"matrix":[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,2]}""");
+		_gltf.Nodes.Add("""{"matrix":[0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,2]}""");
+		var warnings = Read().Warnings;
+		Assert.Equal(3, warnings.Count);
+		for (var i = 0; i < 3; i++)
+			Assert.StartsWith($"nodes[{i + 1}]", warnings[i]);
+	}
+
 	private static string Numbers(Matrix4x4 m) =>
 		$"[{string.Join(',', Enumerable.Range(0, 16).Select(i => m[i / 4, i % 4].ToString("R", System.Globalization.CultureInfo.InvariantCulture)))}]";
 
@@ -448,6 +461,10 @@ public sealed class GltfFileTests : IDisposable
 		var file = Read();
 		Assert.Equal([new(0), new(.1f), new(.2f)], file.Meshes[0].Primitives[0].Uvs);
 		Assert.Contains("TEXCOORD_1", Assert.Single(file.Warnings));
+
+		_gltf.Meshes.Clear();
+		_gltf.Mesh($"\"POSITION\":{position},\"TEXCOORD_2\":{second}");
+		Assert.Contains("TEXCOORD_2", Assert.Single(Read().Warnings));
 
 		_gltf.Meshes.Clear();
 		_gltf.Textures.Add("{}");

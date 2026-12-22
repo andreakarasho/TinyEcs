@@ -6,10 +6,15 @@ using System.Runtime.InteropServices;
 namespace TinyEcs.Bevy.Gltf;
 
 /// <summary>The bytes that a file names: beside it, or as data URIs.</summary>
-internal sealed class GltfResources(string path)
+/// <param name="path">The file.</param>
+/// <param name="limit">The most bytes to read from files beside it, all together.</param>
+internal sealed class GltfResources(string path, long limit = int.MaxValue)
 {
 	private readonly string _folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-	private readonly Dictionary<string, byte[]> _files = [];
+	// One file has as many names as its letters have cases, and must not be read once for each.
+	private readonly Dictionary<string, byte[]> _files = new(IgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+	private static bool IgnoresCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
 	/// <summary>Bytes read so far, a file that is named twice counted once.</summary>
 	public long Size { get; private set; }
@@ -27,7 +32,10 @@ internal sealed class GltfResources(string path)
 		}
 	}
 
-	/// <summary>The bytes of the <paramref name="uri"/> of <paramref name="owner"/>.</summary>
+	/// <summary>
+	/// The bytes of the <paramref name="uri"/> of <paramref name="owner"/>. It must lie in the folder of the file or below;
+	/// links in there are followed, wherever they lead.
+	/// </summary>
 	public ReadOnlyMemory<byte> Read(GltfJson owner, string uri)
 	{
 		if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -37,15 +45,18 @@ internal sealed class GltfResources(string path)
 		// A colon starts a URL, a drive or a second stream of a file.
 		if (relative.AsSpan().ContainsAny(':', '\0') || relative.StartsWith('/') || relative.StartsWith('\\'))
 			throw owner.Fail($"'{uri}' is not a relative path");
-		var full = Path.GetFullPath(Path.Combine(_folder, relative));
-		// Older Windows turns names such as CON into devices, and reading one may wait forever.
-		if (full.StartsWith(@"\\.\", StringComparison.Ordinal))
-			throw owner.Fail($"'{uri}' is not a file");
-
-		if (_files.TryGetValue(full, out var bytes))
-			return bytes;
 		try
 		{
+			var full = Path.GetFullPath(Path.Combine(_folder, relative));
+			// This also stops names such as CON, which older Windows turns into devices that may never answer.
+			var inside = Path.EndsInDirectorySeparator(_folder) ? _folder : _folder + Path.DirectorySeparatorChar;
+			if (!full.StartsWith(inside, IgnoresCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+				throw owner.Fail($"'{uri}' lies outside the model's folder");
+
+			if (_files.TryGetValue(full, out var bytes))
+				return bytes;
+			if (Size + new FileInfo(full).Length > limit)
+				throw owner.Fail($"the files beside the model have more than {limit} bytes together");
 			bytes = _files[full] = ReadFile(full);
 			Size += bytes.Length;
 			return bytes;
@@ -76,10 +87,20 @@ internal sealed class GltfAccessors
 
 	private readonly record struct View(ReadOnlyMemory<byte> Data, int? Stride);
 
+	/// <summary>What was read of an accessor is kept: searching its JSON again for each user takes time by users times properties.</summary>
+	private sealed class Accessor(GltfJson json)
+	{
+		public readonly GltfJson Json = json;
+		public string? Type;
+		public Array? Values;
+		/// <summary>The values of a VEC3 as colours with alpha.</summary>
+		public Vector4[]? Colors;
+		/// <summary>Of indices.</summary>
+		public uint Largest;
+	}
+
 	private readonly List<View> _views = [];
-	private readonly List<GltfJson> _accessors;
-	private readonly Array?[] _read;
-	private readonly uint[] _largest;
+	private readonly List<Accessor> _accessors = [];
 	private readonly Action<string> _warn;
 	private long _allowance;
 
@@ -98,12 +119,11 @@ internal sealed class GltfAccessors
 				throw item.Fail($"ends at {(long)offset + length}, and its buffer at {buffer.Length}");
 			_views.Add(new(buffer.Slice(offset, length), item.Int("byteStride", 4, 252)));
 		}
-		_accessors = [.. root.Items("accessors")];
-		_read = new Array?[_accessors.Count];
-		_largest = new uint[_accessors.Count];
+		foreach (var item in root.Items("accessors"))
+			_accessors.Add(new(item));
 
-		// Many accessors of the same bytes, or of none, could ask for any amount. The widest that honest data gets is 4
-		// times (a byte to a float or an index); the rest is room for data that is used more than once.
+		// Many accessors of the same bytes, or of none, could ask for any amount. Honest data grows most in a strip with
+		// indices of one byte: to 4 bytes as an index, and to 12 as a triangle.
 		_allowance = (MaxZeros + size) * 16;
 	}
 
@@ -120,16 +140,17 @@ internal sealed class GltfAccessors
 	public Vector4[]? Colors(GltfJson attributes, string name) => Vectors<Vector4>(attributes, name, "VEC4", "VEC3");
 
 	private T[]? Vectors<T>(GltfJson attributes, string name, string type, string? otherType = null) where T : unmanaged =>
-		attributes.Index(name, _accessors.Count) is { } index ? Read<T>(index, type, otherType) : null;
+		attributes.Index(name, _accessors.Count) is { } index ? Read<T>(_accessors[index], type, otherType) : null;
 
 	/// <summary>The indices of a primitive, all below <paramref name="vertices"/>; null when it has none.</summary>
 	public uint[]? Indices(GltfJson primitive, int vertices)
 	{
 		if (primitive.Index("indices", _accessors.Count) is not { } index)
 			return null;
-		var indices = Read<uint>(index, "SCALAR", null);
-		if (_largest[index] >= vertices)
-			throw primitive.Fail($"has the index {_largest[index]}, and {vertices} vertices");
+		var accessor = _accessors[index];
+		var indices = Read<uint>(accessor, "SCALAR", null);
+		if (accessor.Largest >= vertices)
+			throw primitive.Fail($"has the index {accessor.Largest}, and {vertices} vertices");
 		return indices;
 	}
 
@@ -144,13 +165,13 @@ internal sealed class GltfAccessors
 			throw owner.Fail("asks for more memory than the data of the file explains");
 	}
 
-	private T[] Read<T>(int index, string type, string? otherType) where T : unmanaged
+	private T[] Read<T>(Accessor source, string type, string? otherType) where T : unmanaged
 	{
-		var accessor = _accessors[index];
-		var stated = accessor.RequiredText("type");
+		var accessor = source.Json;
+		var stated = source.Type ??= accessor.RequiredText("type");
 		if (stated != type && stated != otherType)
 			throw accessor.Fail($"has the type '{stated}' instead of {type}");
-		if (_read[index] is T[] done)
+		if ((stated == otherType ? source.Colors : source.Values) is T[] done)
 			return done;
 
 		var whole = typeof(T) == typeof(uint);
@@ -180,12 +201,15 @@ internal sealed class GltfAccessors
 			var largest = 0u;
 			foreach (var part in parts)
 				largest = Math.Max(largest, part);
-			_largest[index] = largest;
+			source.Largest = largest;
 		}
 		else if (ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts)))
 			_warn($"{accessor.Place}: what is not a number is read as 0");
 
-		_read[index] = result;
+		if (stated == otherType)
+			source.Colors = result as Vector4[];
+		else
+			source.Values = result;
 		return result;
 	}
 
@@ -213,6 +237,8 @@ internal sealed class GltfAccessors
 		var view = _views[owner.RequiredIndex("bufferView", _views.Count)];
 		var offset = owner.Int("byteOffset") ?? 0;
 		stride = view.Stride ?? size;
+		if (stride < size)
+			throw owner.Fail($"has elements of {size} bytes, and its buffer view one every {stride}");
 		var end = offset + (long)stride * (count - 1) + size;
 		if (end > view.Data.Length)
 			throw owner.Fail($"ends at {end}, and its buffer view at {view.Data.Length}");

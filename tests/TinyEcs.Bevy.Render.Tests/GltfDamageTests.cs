@@ -161,6 +161,15 @@ public sealed class GltfDamageTests : IDisposable
 	}
 
 	[Fact]
+	public void StrideBelowTheElement()
+	{
+		var view = _gltf.View(new byte[64], 8);
+		_gltf.Mesh("\"POSITION\":0");
+		_gltf.AccessorOf($"\"bufferView\":{view},\"componentType\":5126,\"type\":\"VEC3\",\"count\":3");
+		Refused("accessors[0]");
+	}
+
+	[Fact]
 	public void CountThatOverflows()
 	{
 		var view = _gltf.View(new byte[64], 16);
@@ -317,7 +326,7 @@ public sealed class GltfDamageTests : IDisposable
 	public void NumbersOutOfRange()
 	{
 		_gltf.Nodes.Add("");
-		foreach (var node in new[] { """{"translation":[1e39,0,0]}""", """{"translation":[0,0]}""", """{"rotation":[0,0,0,0]}""", """{"scale":[1,1,"1"]}""", """{"matrix":[1e30,0,0,0,0,1e30,0,0,0,0,1e30,0,0,0,0,1]}""" })
+		foreach (var node in new[] { """{"translation":[1e39,0,0]}""", """{"translation":[0,0]}""", """{"rotation":[0,0,0,0]}""", """{"rotation":[1e30,0,0,0]}""", """{"rotation":[1e-30,0,0,0]}""", """{"scale":[1,1,"1"]}""", """{"matrix":[1e30,0,0,0,0,1e30,0,0,0,0,1e30,0,0,0,0,1]}""" })
 		{
 			_gltf.Nodes[0] = node;
 			Refused("nodes[0]");
@@ -389,11 +398,119 @@ public sealed class GltfDamageTests : IDisposable
 	}
 
 	[Fact]
+	public void TimeGrowsWithTheSizeOfTheFile()
+	{
+		// One thing of each kind that is long to look through, and many that use it. Looking again for each user would
+		// take minutes.
+		const int users = 20_000;
+		var junk = string.Concat(Enumerable.Repeat(",\"a\":0", 100_000));
+		string Long(string properties) => $"{{{properties}{junk}}}";
+		string Many(string item) => string.Join(',', Enumerable.Repeat(item, users));
+
+		var floats = _gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
+		var indices = _gltf.Indices(0, 1, 2);
+		_gltf.Views[0] = Long(_gltf.Views[0][1..^1]);
+		_gltf.Accessors[0] = Long(_gltf.Accessors[0][1..^1]);
+		_gltf.Accessors[1] = Long(_gltf.Accessors[1][1..^1]);
+		_gltf.Images.Add(Long("\"bufferView\":0"));
+		_gltf.Images.Add(Many("""{"bufferView":0}"""));
+		_gltf.Samplers.Add(Long("\"wrapS\":33071"));
+		_gltf.Textures.Add(Long("\"source\":0"));
+		_gltf.Textures.Add(Many("""{"sampler":0,"source":0}"""));
+		_gltf.Materials.Add(Long("\"normalTexture\":{\"index\":0}"));
+		_gltf.Materials.Add(Many("""{"normalTexture":{"index":0},"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}"""));
+		// The positions are read as colours too, in turn.
+		_gltf.Meshes.Add(Long($"\"primitives\":[{Many($"{{\"material\":0,\"indices\":{indices},\"attributes\":{{\"POSITION\":{floats},\"COLOR_0\":{floats},\"NORMAL\":{floats}}}}}")}]"));
+		_gltf.Cameras.Add(Long("""  "type":"perspective","perspective":{"yfov":1,"znear":1}"""));
+		_gltf.Root.Add($$$""" "extensions":{"KHR_lights_punctual":{"lights":[{{{Long("\"type\":\"point\"")}}}]}}""");
+		_gltf.Nodes.Add(Long("\"mesh\":0"));
+		_gltf.Nodes.Add(Many("""{"mesh":0,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}"""));
+		_gltf.Scenes.Add(Many("""{"nodes":[0]}"""));
+		var path = _gltf.WriteGlb();
+
+		var time = Stopwatch.StartNew();
+		var file = GltfFile.Read(path);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), $"{time.Elapsed}");
+		Assert.Equal((users + 1, users, users), (file.Textures.Count, file.Meshes[0].Primitives.Count, file.Scenes.Count));
+		Assert.Equal(GltfWrap.ClampToEdge, file.Textures[^1].WrapS);
+		var last = file.Meshes[0].Primitives[^1];
+		Assert.Same(file.Meshes[0].Primitives[0].Positions, last.Positions);
+		Assert.Same(file.Meshes[0].Primitives[0].Colors, last.Colors);
+		Assert.Equal(new(1, 0, 0, 1), last.Colors![1]);
+	}
+
+	[Fact]
 	public void AbsolutePath()
 	{
 		var outside = _gltf.Write("outside.bin", new byte[4]).Replace('\\', '/');
 		foreach (var uri in new[] { outside, Uri.EscapeDataString(outside), "/outside.bin", "//server/share/a.bin", @"\\\\server\\share\\a.bin", "%5C%5Cserver%5Cshare%5Ca.bin", "C:outside.bin", "a%00.bin" })
 			RefusedJson($$"""{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"{{uri}}"}]}""", "buffers[0]");
+	}
+
+	[Fact]
+	public void PathOutOfTheFolder()
+	{
+		var folder = Directory.CreateDirectory(Path.Combine(_gltf.Folder, "model")).FullName;
+		_gltf.Write("secret.txt", [1]);
+		// Starts with the name of the folder, and is beside it.
+		Directory.CreateDirectory(folder + "2");
+		_gltf.Write("model2/secret.txt", [1]);
+		_gltf.Write("model/in.bin", [2, 3]);
+		var model = Path.Combine(folder, "model.gltf");
+		byte[] Json(string uri) => Encoding.UTF8.GetBytes($$"""{"asset":{"version":"2.0"},"images":[{"uri":"{{uri}}"}]}""");
+
+		List<string> outside = ["../secret.txt", "%2e%2e%2fsecret.txt", "sub/../../secret.txt", "../model2/secret.txt", "..", ""];
+		if (OperatingSystem.IsWindows())
+			outside.Add(@"..\\secret.txt");
+		foreach (var uri in outside)
+		{
+			var e = Assert.Throws<InvalidDataException>(() => GltfFile.Read(model, Json(uri)));
+			Assert.StartsWith("model.gltf: images[0]: ", e.Message);
+			Assert.Contains("lies outside the model's folder", e.Message);
+		}
+
+		// The folder may be written in any way, and paths may turn inside it.
+		foreach (var path in new[] { model, Path.GetRelativePath(Environment.CurrentDirectory, model), Path.Combine(folder, "..", "model", "model.gltf") })
+			foreach (var uri in new[] { "in.bin", "sub/../in.bin", "./in.bin" })
+				Assert.Equal([2, 3], GltfFile.Read(path, Json(uri)).Images[0].Bytes.ToArray());
+
+		// In the root of a drive, where the folder ends in a separator already, the file is looked for and not there.
+		var root = Path.GetPathRoot(folder)!;
+		Assert.ThrowsAny<IOException>(() => GltfFile.Read(Path.Combine(root, "model.gltf"), Json("tinyecs-none.bin")));
+	}
+
+	[Fact]
+	public void PathThatIsTooLongNamesThePlace()
+	{
+		var e = Assert.ThrowsAny<IOException>(() => GltfFile.Read(Path.Combine(_gltf.Folder, "m.gltf"),
+			Encoding.UTF8.GetBytes($$"""{"asset":{"version":"2.0"},"images":[{"uri":"{{new string('a', 40_000)}}"}]}""")));
+		Assert.StartsWith("m.gltf: images[0]: ", e.Message);
+	}
+
+	[Fact]
+	public void OneFileInManySpellingsIsReadOnce()
+	{
+		if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
+			return;
+		_gltf.Write("file.bin", new byte[100]);
+		var resources = new GltfResources(Path.Combine(_gltf.Folder, "m.gltf"));
+		foreach (var uri in new[] { "file.bin", "FILE.bin", "File.BIN" })
+			Assert.Equal(100, resources.Read(default, uri).Length);
+		Assert.Equal(100, resources.Size);
+	}
+
+	[Fact]
+	public void FilesOverTheLimitAreRefused()
+	{
+		_gltf.Write("a.bin", new byte[60]);
+		_gltf.Write("b.bin", new byte[41]);
+		var resources = new GltfResources(Path.Combine(_gltf.Folder, "m.gltf"), 100);
+		resources.Read(default, "a.bin");
+		resources.Read(default, "a.bin");
+		using var json = System.Text.Json.JsonDocument.Parse("{}");
+		var e = Assert.Throws<InvalidDataException>(() => { resources.Read(new(json.RootElement, "buffers[1]"), "b.bin"); });
+		Assert.StartsWith("buffers[1]: ", e.Message);
+		Assert.Equal(60, resources.Size);
 	}
 
 	[Fact]
