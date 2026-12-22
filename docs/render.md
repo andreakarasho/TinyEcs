@@ -961,6 +961,8 @@ Three things decide how you build it:
 - Nothing that was set in a pass is released before it ends.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
 - All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
+- A bind group is set with an offset when its layout has a buffer that asks for one, and without one otherwise.
+- `Copy` gets two different textures.
 - The offset given with a bind group, and that of a uniform buffer in one, is a multiple of 256. Offsets and lengths of what is written to a buffer are multiples of 4.
 
 ### Shaders

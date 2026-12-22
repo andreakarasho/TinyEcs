@@ -282,7 +282,7 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="from">One with <see cref="TextureUsage.CopySource"/>.</param>
 	/// <param name="x">Left edge in it.</param>
 	/// <param name="y">Upper edge in it.</param>
-	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format; <see cref="TextureFormat.Rgba8Unorm"/> and <see cref="TextureFormat.Rgba8UnormSrgb"/> count as the same, and the bytes stay as they are.</param>
+	/// <param name="to">One with <see cref="TextureUsage.CopyTarget"/> and the same format; <see cref="TextureFormat.Rgba8Unorm"/> and <see cref="TextureFormat.Rgba8UnormSrgb"/> count as the same, and the bytes stay as they are. Another one than <paramref name="from"/>.</param>
 	/// <param name="width">Width.</param>
 	/// <param name="height">Height.</param>
 	public void CopyTexture(TextureId from, int x, int y, TextureId to, int width, int height)

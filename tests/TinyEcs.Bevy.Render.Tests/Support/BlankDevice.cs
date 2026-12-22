@@ -226,6 +226,8 @@ public sealed class BlankDevice : RenderDevice
 			return;
 		Use(source);
 		Use(target);
+		if (source == target)
+			Mistakes.Add($"{source.Label}: a copy of a texture onto itself");
 		if (!source.Usage.HasFlag(TextureUsage.CopySource))
 			Mistakes.Add($"{source.Label}: a copy from a texture without CopySource");
 		if (!target.Usage.HasFlag(TextureUsage.CopyTarget))
@@ -324,8 +326,14 @@ public sealed class BlankDevice : RenderDevice
 		{
 			if (offset % 256 is > 0)
 				Mistake($"a bind group with the offset {offset}, not a multiple of 256");
-			if (Take(group.Value, "a bind group") is { } item)
-				_groups[index] = item;
+			if (Take(group.Value, "a bind group") is not { } item)
+				return;
+			_groups[index] = item;
+			var hasOffset = item.Layouts[0]!.Bindings.Any(binding => binding.HasOffset);
+			if (hasOffset && offset is null)
+				Mistake("a bind group without the offset that its layout has");
+			else if (!hasOffset && offset is not null)
+				Mistake("a bind group with an offset that its layout does not have");
 		}
 
 		protected override void RecordVertexBuffer(int slot, BufferId buffer, ulong offset, ulong? size)
