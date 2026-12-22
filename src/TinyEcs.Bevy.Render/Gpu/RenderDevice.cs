@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Text.Unicode;
 using WebGPU;
 using static WebGPU.WebGPU;
 
@@ -184,32 +184,40 @@ public sealed unsafe class RenderDevice : IDisposable
 		}
 	}
 
-	/// <summary>A 2D texture without mipmaps. RGBA8 ones can be viewed as sRGB and not.</summary>
+	/// <summary>Bytes that <see cref="Label"/> writes at most.</summary>
+	internal const int LabelSize = 128;
+
+	/// <summary>A label for wgpu, written to <paramref name="utf8"/> and cut to its size. It allocates nothing.</summary>
+	internal static WGPUStringView Label(string label, byte* utf8)
+	{
+		Utf8.FromUtf16(label, new(utf8, LabelSize), out _, out var length);
+		return new(utf8, length);
+	}
+
+	/// <summary>A 2D texture without mipmaps. RGBA8 ones can be viewed as sRGB and not. Null when the GPU refused it, as for all that is made here: that was reported under its label.</summary>
 	internal WGPUTexture CreateTexture(string label, int width, int height, WGPUTextureFormat format, WGPUTextureUsage usage, int samples = 1)
 	{
 		var formats = stackalloc[] { WGPUTextureFormat.RGBA8Unorm, WGPUTextureFormat.RGBA8UnormSrgb };
 		var isColor = format is WGPUTextureFormat.RGBA8Unorm or WGPUTextureFormat.RGBA8UnormSrgb;
-		fixed (byte* name = Encoding.UTF8.GetBytes(label))
+		var name = stackalloc byte[LabelSize];
+		WGPUTextureDescriptor descriptor = new()
 		{
-			WGPUTextureDescriptor descriptor = new()
-			{
-				label = new(name, Encoding.UTF8.GetByteCount(label)),
-				usage = usage,
-				dimension = WGPUTextureDimension._2D,
-				size = new WGPUExtent3D((uint)width, (uint)height, 1),
-				format = format,
-				mipLevelCount = 1,
-				sampleCount = (uint)samples,
-				viewFormatCount = isColor ? 2u : 0,
-				viewFormats = isColor ? formats : null,
-			};
-			var began = Errors.Begin(label);
-			var texture = wgpuDeviceCreateTexture(Device, &descriptor);
-			if (Errors.End(began))
-				return texture;
-			wgpuTextureRelease(texture);
-			return default;
-		}
+			label = Label(label, name),
+			usage = usage,
+			dimension = WGPUTextureDimension._2D,
+			size = new WGPUExtent3D((uint)width, (uint)height, 1),
+			format = format,
+			mipLevelCount = 1,
+			sampleCount = (uint)samples,
+			viewFormatCount = isColor ? 2u : 0,
+			viewFormats = isColor ? formats : null,
+		};
+		var began = Errors.Begin(label);
+		var texture = wgpuDeviceCreateTexture(Device, &descriptor);
+		if (Errors.End(began))
+			return texture;
+		wgpuTextureRelease(texture);
+		return default;
 	}
 
 	internal static WGPUTextureView CreateView(WGPUTexture texture, WGPUTextureFormat format)
@@ -227,31 +235,43 @@ public sealed unsafe class RenderDevice : IDisposable
 
 	internal WGPUBuffer CreateBuffer(string label, WGPUBufferUsage usage, ulong size)
 	{
-		fixed (byte* name = Encoding.UTF8.GetBytes(label))
-		{
-			WGPUBufferDescriptor descriptor = new() { label = new(name, Encoding.UTF8.GetByteCount(label)), usage = usage, size = size };
-			var began = Errors.Begin(label);
-			var buffer = wgpuDeviceCreateBuffer(Device, &descriptor);
-			Errors.End(began);
+		var name = stackalloc byte[LabelSize];
+		WGPUBufferDescriptor descriptor = new() { label = Label(label, name), usage = usage, size = size };
+		var began = Errors.Begin(label);
+		var buffer = wgpuDeviceCreateBuffer(Device, &descriptor);
+		if (Errors.End(began))
 			return buffer;
-		}
+		wgpuBufferRelease(buffer);
+		return default;
 	}
 
-	internal WGPUBindGroupLayout CreateLayout(ReadOnlySpan<WGPUBindGroupLayoutEntry> entries)
+	internal WGPUBindGroupLayout CreateLayout(string label, ReadOnlySpan<WGPUBindGroupLayoutEntry> entries)
 	{
+		var name = stackalloc byte[LabelSize];
 		fixed (WGPUBindGroupLayoutEntry* first = entries)
 		{
-			WGPUBindGroupLayoutDescriptor descriptor = new() { entryCount = (nuint)entries.Length, entries = first };
-			return wgpuDeviceCreateBindGroupLayout(Device, &descriptor);
+			WGPUBindGroupLayoutDescriptor descriptor = new() { label = Label(label, name), entryCount = (nuint)entries.Length, entries = first };
+			var began = Errors.Begin(label);
+			var layout = wgpuDeviceCreateBindGroupLayout(Device, &descriptor);
+			if (Errors.End(began))
+				return layout;
+			wgpuBindGroupLayoutRelease(layout);
+			return default;
 		}
 	}
 
-	internal WGPUBindGroup CreateBindGroup(WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
+	internal WGPUBindGroup CreateBindGroup(string label, WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
 	{
+		var name = stackalloc byte[LabelSize];
 		fixed (WGPUBindGroupEntry* first = entries)
 		{
-			WGPUBindGroupDescriptor descriptor = new() { layout = layout, entryCount = (nuint)entries.Length, entries = first };
-			return wgpuDeviceCreateBindGroup(Device, &descriptor);
+			WGPUBindGroupDescriptor descriptor = new() { label = Label(label, name), layout = layout, entryCount = (nuint)entries.Length, entries = first };
+			var began = Errors.Begin(label);
+			var group = wgpuDeviceCreateBindGroup(Device, &descriptor);
+			if (Errors.End(began))
+				return group;
+			wgpuBindGroupRelease(group);
+			return default;
 		}
 	}
 

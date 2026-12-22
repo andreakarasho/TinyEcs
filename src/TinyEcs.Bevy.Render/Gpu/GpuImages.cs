@@ -62,6 +62,9 @@ public sealed unsafe class GpuImages : IDisposable
 	/// <summary>False when the image was removed, was not added yet, or could not be uploaded.</summary>
 	public bool TryGet(Handle<Image> handle, out GpuImage image) => _images.TryGetValue(handle, out image);
 
+	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
+	internal static string NameOf(Handle<Image> handle) => $"image {handle.Index} (generation {handle.Generation})";
+
 	internal void Prepare(ExtractedImages extracted)
 	{
 		NewTargets.Clear();
@@ -104,7 +107,7 @@ public sealed unsafe class GpuImages : IDisposable
 
 	private void Upload(Handle<Image> handle, Image source)
 	{
-		var name = $"image {handle.Index}";
+		var name = NameOf(handle);
 		if (Problem(source) is { } problem)
 		{
 			_device.Errors.Add(name, problem);
@@ -155,8 +158,9 @@ public sealed unsafe class GpuImages : IDisposable
 	{
 		if (image.Width <= 0 || image.Height <= 0 || image.Width > _device.MaxTextureSize || image.Height > _device.MaxTextureSize)
 			return $"a {image.Width}x{image.Height} image cannot be uploaded: this GPU takes 1 to {_device.MaxTextureSize} pixels on a side";
-		if (image.IsRenderTarget && image.Format == ImageFormat.R8Unorm)
-			return "a render target has four bytes per pixel, not R8Unorm";
+		// Cameras and the UI write sRGB bytes.
+		if (image.IsRenderTarget && image.Format != ImageFormat.Rgba8UnormSrgb)
+			return $"a render target has the format Rgba8UnormSrgb, not {image.Format}";
 		var expected = (long)image.Width * image.Height * (image.Format == ImageFormat.R8Unorm ? 1 : 4);
 		if (image.Data is { } data && data.Length != expected)
 			return $"a {image.Width}x{image.Height} {image.Format} image takes {expected} bytes, not {data.Length}";

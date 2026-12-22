@@ -68,7 +68,7 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 				return true;
 		}
 		_cleared.Add(target);
-		End(frame.BeginPass(output.Srgb, WGPULoadOp.Clear, views.ClearColor));
+		End(frame.BeginPass(output.Srgb, WGPULoadOp.Clear, views.ClearColor, label: "clear pass"));
 		return true;
 	}
 
@@ -85,7 +85,7 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 			return false;
 		if (image.Srgb.IsNull)
 		{
-			device.Errors.Add($"image {target.Image.Index}", "a camera cannot draw to it: its IsRenderTarget is false");
+			device.Errors.Add(GpuImages.NameOf(target.Image), "it cannot be drawn to: its IsRenderTarget is false");
 			return false;
 		}
 		output = new() { Texture = image.Texture, Srgb = image.Srgb, Unorm = image.Unorm, Width = image.Width, Height = image.Height };

@@ -17,6 +17,7 @@ public sealed unsafe class SdlWindow : IDisposable
 	private SDL_Window* _window;
 	private readonly nint _metalView;
 	private readonly WindowHandle _handle;
+	private readonly World _world;
 	private readonly ulong _entity;
 
 	// What the real window has: a Window component that differs is a request.
@@ -75,6 +76,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		SDL_StartTextInput(_window);
 		_focused = (SDL_GetWindowFlags(_window) & SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS) != 0;
 		Measure();
+		_world = world;
 		_entity = world.Entity().Set(window with { LogicalSize = _size, ScaleFactor = _scale, Handle = _handle }).Set<PrimaryWindow>().ID;
 	}
 
@@ -96,6 +98,8 @@ public sealed unsafe class SdlWindow : IDisposable
 	{
 		if (_window == null)
 			return;
+		if (_world.Exists(_entity) && _world.Has<Window>(_entity))
+			_world.Get<Window>(_entity).Handle = default; // nothing may present to it any more
 		if (_metalView != 0)
 			SDL_Metal_DestroyView(_metalView);
 		SDL_DestroyWindow(_window);
