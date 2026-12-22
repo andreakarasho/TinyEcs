@@ -1150,7 +1150,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 ### What the library must have
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
-- Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps are made.
+- Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
 - Storage buffers that the vertex shader reads.
 - An instance index that counts from the first instance of the draw.
 - Bind groups, one buffer of which gets its offset when the group is set.
@@ -1267,8 +1267,9 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass` when it is the vertex shader of that | both |
-| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE` | fragment |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass` or `tinyecs::bloom` when it is the vertex shader of that | both |
+| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
+| `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
 
 The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the

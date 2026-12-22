@@ -29,6 +29,7 @@ public struct CameraPlugin : IPlugin
 		app.RequireComponent<Camera3d, Transform>(() => new Transform());
 		app.RequireComponent<Camera3d, Exposure>(() => new Exposure());
 		app.RequireComponent<Camera3d, Tonemapping>(() => Tonemapping.TonyMcMapface);
+		app.RequireComponent<Bloom, Hdr>();
 		app.RequireComponent<Visibility, InheritedVisibility>();
 		app.RequireComponent<Visibility, ViewVisibility>();
 

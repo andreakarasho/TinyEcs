@@ -1,6 +1,6 @@
 namespace TinyEcs.Bevy.Render;
 
-/// <summary>Resource of the render app: the last pass of a camera, which draws its texture over its output. With <see cref="Hdr"/> it applies the tone curve.</summary>
+/// <summary>Resource of the render app: the last pass of a camera, which draws its texture over its output. With <see cref="Hdr"/> it mixes in the <see cref="Bloom"/> and applies the tone curve.</summary>
 internal sealed class FinalPass : IDisposable
 {
 	/// <summary><c>tinyecs::tonemapping</c>. The curves are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org).</summary>
@@ -62,14 +62,25 @@ internal sealed class FinalPass : IDisposable
 		@group(0) @binding(0) var picture: texture_2d<f32>;
 		@group(0) @binding(1) var tone_table: texture_2d<f32>;
 		@group(0) @binding(2) var tone_sampler: sampler;
+		#ifdef BLOOM
+		#import tinyecs::bloom_light
+		@group(0) @binding(3) var glow: texture_2d<f32>;
+		@group(0) @binding(4) var<uniform> bloom: Bloom;
+		#endif
 		// The colour is not divided by the alpha, as in Bevy.
 		@fragment fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
-			let color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
-			// Where nothing was drawn: the table has a little light for black too, which would be added to what is below.
+			var color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
+			color = vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a);
+		#ifdef BLOOM
+			// The alpha stays: the glow is light, and covers nothing of what is below the camera.
+			let light = enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + color.rgb * (1 - bloom.cover);
+			color = vec4f(min(light, vec3f(tinyecs_most_light)), color.a);
+		#endif
+			// Where nothing was drawn, and nothing glows: the table has a little light for black too, which would be added to what is below.
 			if (all(color == vec4f(0))) {
 				return color;
 			}
-			return tinyecs_tone_mapping(curve, vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a), tone_table, tone_sampler);
+			return tinyecs_tone_mapping(curve, color, tone_table, tone_sampler);
 		}
 		""";
 
@@ -79,26 +90,30 @@ internal sealed class FinalPass : IDisposable
 	private readonly ToneTable _table;
 	private readonly Handle<Shader> _vertex, _fragment;
 	// By the number of the Tonemapping.
-	private readonly int[] _curves;
-	private readonly int _layout;
-	private BindGroupLayoutId _group;
+	private readonly int[] _curves, _curvesWithBloom;
+	private readonly int _layout, _layoutWithBloom;
+	private BindGroupLayoutId _group, _groupWithBloom;
 
 	/// <param name="vertex">The shader of the <paramref name="blitter"/>.</param>
 	/// <param name="fragment"><see cref="ShaderSource"/>.</param>
 	public FinalPass(RenderDevice device, PipelineCache pipelines, Blitter blitter, ToneTable table, Handle<Shader> vertex, Handle<Shader> fragment)
 	{
 		(_device, _pipelines, _blitter, _table, _vertex, _fragment) = (device, pipelines, blitter, table, vertex, fragment);
-		_curves = [pipelines.AddDefines("NONE"), pipelines.AddDefines("REINHARD"), pipelines.AddDefines("REINHARD_LUMINANCE"), pipelines.AddDefines("ACES_FITTED"),
-			pipelines.AddDefines("TONY_MC_MAPFACE")];
-		_group = device.CreateLayout("final pass", [new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Texture, ShaderStages.Fragment),
-			new(2, BindingKind.Sampler, ShaderStages.Fragment)]);
-		_layout = pipelines.AddLayout([_group]);
+		string[] curves = ["NONE", "REINHARD", "REINHARD_LUMINANCE", "ACES_FITTED", "TONY_MC_MAPFACE"];
+		_curves = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve));
+		_curvesWithBloom = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve, "BLOOM"));
+		BindingLayout[] bindings = [new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Texture, ShaderStages.Fragment), new(2, BindingKind.Sampler, ShaderStages.Fragment)];
+		_group = device.CreateLayout("final pass", bindings);
+		_groupWithBloom = device.CreateLayout("final pass with bloom",
+			[.. bindings, new(3, BindingKind.Texture, ShaderStages.Fragment), new(4, BindingKind.Uniform, ShaderStages.Fragment, BloomRender.SettingsSize)]);
+		(_layout, _layoutWithBloom) = (pipelines.AddLayout([_group]), pipelines.AddLayout([_groupWithBloom]));
 	}
 
 	/// <summary>Records the pass: all of <paramref name="from"/> into the viewport, which has its size.</summary>
+	/// <param name="glow">What it mixes in, if anything. When the GPU refuses that, the picture is drawn without it.</param>
 	/// <param name="format">Of the <paramref name="target"/>.</param>
 	/// <param name="blend">One for a pass without depth.</param>
-	public void Draw(in ExtractedView view, CameraTexture from, TextureViewId target, TextureFormat format, BlendMode blend, in Viewport viewport)
+	public void Draw(in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId target, TextureFormat format, BlendMode blend, in Viewport viewport)
 	{
 		if (!view.IsHdr)
 		{
@@ -108,9 +123,15 @@ internal sealed class FinalPass : IDisposable
 
 		// A number that is no curve is none, as in the shader of a material.
 		var curve = _table.CurveOf(view.Tonemapping);
-		if (!_pipelines.TryGet(new(_vertex, _fragment, _curves[curve < _curves.Length ? curve : 0], _layout, format, 1, blend), out var pipeline))
-			return;
-		var group = _device.CreateBindGroup("final pass", _group, [new(0, from.View), new(1, _table.View), new(2, _table.Sampler)]);
+		if (curve >= _curves.Length)
+			curve = 0;
+		PipelineId pipeline = default;
+		BindGroupId group = default;
+		if (glow.View.IsNotNull && _pipelines.TryGet(new(_vertex, _fragment, _curvesWithBloom[curve], _layoutWithBloom, format, 1, blend), out pipeline))
+			group = _device.CreateBindGroup("final pass with bloom", _groupWithBloom, [new(0, from.View), new(1, _table.View), new(2, _table.Sampler),
+				new(3, glow.View), new(4, glow.Settings, glow.Offset, BloomRender.SettingsSize)]);
+		if (group.IsNull && _pipelines.TryGet(new(_vertex, _fragment, _curves[curve], _layout, format, 1, blend), out pipeline))
+			group = _device.CreateBindGroup("final pass", _group, [new(0, from.View), new(1, _table.View), new(2, _table.Sampler)]);
 		if (group.IsNull)
 			return;
 		_blitter.Draw(pipeline, group, target, LoadOp.Load, viewport);
@@ -120,6 +141,7 @@ internal sealed class FinalPass : IDisposable
 	public void Dispose()
 	{
 		_device.Release(_group);
-		_group = default;
+		_device.Release(_groupWithBloom);
+		(_group, _groupWithBloom) = (default, default);
 	}
 }
