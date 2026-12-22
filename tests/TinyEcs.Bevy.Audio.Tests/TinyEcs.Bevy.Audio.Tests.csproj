@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Audio\TinyEcs.Bevy.Audio.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Audio.Sdl\TinyEcs.Bevy.Audio.Sdl.csproj" />
+    <ProjectReference Include="..\..\src\TinyEcs.Bevy.Input\TinyEcs.Bevy.Input.csproj" />
   </ItemGroup>
 
   <ItemGroup>

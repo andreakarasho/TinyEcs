@@ -13,6 +13,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
 -   **Rendering**: Sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -710,6 +711,17 @@ shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, 
 ```bash
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender      # 2D
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d    # 3D
+```
+
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
+## Audio
+
+`TinyEcs.Bevy.Audio` plays files, samples and tones, with the names and defaults of Bevy. The sound library, SDL_mixer, is only in `TinyEcs.Bevy.Audio.Sdl`.
+Start with [docs/audio.md](docs/audio.md), or run the sample, which is heard:
+
+```bash
+dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio    # -- music.ogg
 ```
 
 > Requires `net10.0` or `net11.0`. Checked on Windows only so far.

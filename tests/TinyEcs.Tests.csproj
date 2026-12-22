@@ -17,7 +17,7 @@
     <!-- This project sits at the tests/ root and recursively globs **/*.cs, so
          exclude the sibling test projects' folders — their files do not
          belong here. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);TinyEcs.Bevy.Modding.Tests/**;TinyEcs.Bevy.Render.Tests/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);TinyEcs.Bevy.Modding.Tests/**;TinyEcs.Bevy.Render.Tests/**;TinyEcs.Bevy.Audio.Tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
