@@ -506,6 +506,135 @@ public class SpriteDrawTests : IDisposable
 		}
 	}
 
+	[GpuFact]
+	public void TilesFlipAsOnePicture()
+	{
+		// 5x4 of a 2x2 image: the tile that is cut is at the left now, and all are turned over.
+		Spawn(new() { Image = Four(), CustomSize = new(5, 4), ImageMode = SpriteImageMode.Tiled(true, true, 1), FlipX = true, FlipY = true }, 0.5f);
+		Frame();
+		for (var y = 30; y < 34; y++)
+		{
+			var (left, right) = y % 2 == 0 ? (Blue, White) : (Red, Green);
+			Assert.Equal((Black, left, right, left, right, left, Black),
+				(_h.Pixel(29, y), _h.Pixel(30, y), _h.Pixel(31, y), _h.Pixel(32, y), _h.Pixel(33, y), _h.Pixel(34, y), _h.Pixel(35, y)));
+		}
+	}
+
+	[GpuFact]
+	public void TileLargerThanTheSpriteIsCut()
+	{
+		var sprite = Spawn(new() { Image = Four(), CustomSize = new(24, 16), ImageMode = SpriteImageMode.Tiled(true, true, 8) }, 4);
+		Shows(Red, Green, Blue, White);
+		Assert.Equal((Red, Blue), (_h.Pixel(44, 28), _h.Pixel(44, 35)));
+
+		// 16 pixels of a tile of 32.
+		_h.App.GetWorld().Delete(sprite);
+		Spawn(new() { Image = Four(), CustomSize = new(16, 16), ImageMode = SpriteImageMode.Tiled(true, true, 16) });
+		Shows(Red, Red, Red, Red);
+	}
+
+	// As many tiles as a large world or a small pattern has, in one instance.
+	[GpuTheory]
+	[InlineData(8208, 8208, 16)]
+	[InlineData(1920, 1080, 2)]
+	[InlineData(65536, 65536, 2)]
+	public void ManyTilesShowThePattern(int width, int height, int tile)
+	{
+		var pixels = new byte[tile * tile * 4];
+		for (var i = 0; i < tile * tile; i++)
+			(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 3]) = ((byte)(i % tile < tile / 2 ? 255 : 0), (byte)(i / tile < tile / 2 ? 255 : 0), 255);
+		Spawn(new() { Image = Add(tile, tile, pixels), CustomSize = new(width, height), ImageMode = SpriteImageMode.Tiled(true, true, 1) }, 100, 50);
+		Frame();
+		Assert.Equal(1, Items);
+		for (var y = 0; y < 64; y++)
+		for (var x = 0; x < 64; x++)
+		{
+			// From the top left of the sprite.
+			var (column, row) = (x - 32 - 100 + width / 2, y - 32 + 50 + height / 2);
+			Assert.Equal((x, y, column % tile < tile / 2 ? 255 : 0, row % tile < tile / 2 ? 255 : 0), (x, y, _h.Pixel(x, y).R, _h.Pixel(x, y).G));
+		}
+	}
+
+	// A tile, red and blue, between green ones.
+	private Handle<Image> Between(ImageFilter filter)
+	{
+		byte[] red = [255, 0, 0, 255], green = [0, 255, 0, 255], blue = [0, 0, 255, 255];
+		byte[] line = [.. green, .. green, .. red, .. blue, .. green, .. green], other = [.. green, .. green, .. green, .. green, .. green, .. green];
+		var image = Add(6, 4, [.. other, .. line, .. line, .. other]);
+		_h.Images.GetMut(image).Filter = filter;
+		return image;
+	}
+
+	[GpuTheory]
+	[InlineData(ImageFilter.Nearest, 0)]
+	[InlineData(ImageFilter.Linear, 0)]
+	[InlineData(ImageFilter.Nearest, 0.3f)]
+	[InlineData(ImageFilter.Linear, 0.3f)]
+	public void TilesDoNotShowWhatIsBesideThem(ImageFilter filter, float turn)
+	{
+		var sprite = Spawn(new()
+		{
+			Image = Between(filter), Rect = new Rect { Min = new(2, 1), Max = new(4, 3) }, CustomSize = new(40, 40), ImageMode = SpriteImageMode.Tiled(true, true, 3.7f),
+		});
+		_h.Get<Transform>(sprite).Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn);
+		Frame();
+		for (var y = 0; y < 64; y++)
+		for (var x = 0; x < 64; x++)
+			Assert.Equal((x, y, 0), (x, y, _h.Pixel(x, y).G));
+		Assert.NotEqual(Black, _h.Pixel(32, 32));
+	}
+
+	// Two tiles of 32 pixels, 16 to a texel: where they meet, blue goes over into red as red does into blue inside.
+	// Not to the last bit: a GPU weighs neighbouring texels in steps of 1/256, which show in dark colours.
+	[GpuFact]
+	public void SmoothTilesHaveNoSeam()
+	{
+		var sprite = new Sprite
+		{
+			Image = Between(ImageFilter.Linear), Rect = new Rect { Min = new(2, 1), Max = new(4, 3) }, CustomSize = new(64, 64), ImageMode = SpriteImageMode.Tiled(true, true, 16),
+		};
+		Spawn(sprite);
+		Frame();
+		for (var y = 0; y < 64; y += 9)
+		{
+			Assert.Equal((Red, Red, Blue), (_h.Pixel(0, y), _h.Pixel(7, y), _h.Pixel(63, y)));
+			for (var x = 0; x < 16; x++)
+			{
+				var inside = _h.Pixel(8 + x, y);
+				var across = _h.Pixel(24 + x, y);
+				Assert.InRange(across.B - inside.R, -6, 6);
+				Assert.InRange(across.R - inside.B, -6, 6);
+			}
+		}
+	}
+
+	[GpuFact]
+	public void HostileNumbersDoNotTouchTheOthers()
+	{
+		var image = Four();
+		Spawn(Sprite.FromColor(Color.Red, new(8, 8)));
+		foreach (var bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, 0, float.MaxValue, 1e30f })
+		foreach (var mode in new[] { SpriteImageMode.Auto, SpriteImageMode.Scale(SpriteScalingMode.FitStart), SpriteImageMode.Tiled(true, true, bad), SpriteImageMode.Tiled(true, true, 1),
+			SpriteImageMode.Sliced(new() { Border = BorderRect.All(bad), MaxCornerScale = bad, CenterScaleMode = SliceScaleMode.Tile(bad) }) })
+		foreach (var alpha in new[] { SpriteAlphaMode.Blend, SpriteAlphaMode.Opaque, SpriteAlphaMode.Mask(bad) })
+		{
+			// Beside it, and behind it where they may grow over it.
+			var beside = new Sprite { Image = image, ImageMode = mode, AlphaMode = alpha, CustomSize = new(4, 4) };
+			_h.Spawn(beside, Transform.FromXYZ(20, 0, bad));
+			_h.Spawn(beside with { CustomSize = new(bad, 4) }, Transform.FromXYZ(20, 0, -1));
+			_h.Spawn(beside with { CustomSize = new(4, bad) }, Transform.FromXYZ(20, 0, -1));
+			_h.Spawn(beside with { Rect = new Rect { Max = new(bad, 2) } }, Transform.FromXYZ(20, 0, -1));
+			_h.Spawn(beside with { Rect = new Rect { Min = new(bad, bad), Max = new(2, 2) } }, Transform.FromXYZ(20, 0, -1));
+			_h.Spawn(beside, Transform.FromXYZ(20, 0, -1) with { Scale = new(bad, 1, 1) });
+			_h.Spawn(beside, Transform.FromXYZ(bad, bad, -1));
+			_h.App.GetWorld().Set(_h.Spawn(beside, Transform.FromXYZ(20, 0, -1)), new Anchor { Value = new(bad, 0) });
+		}
+		Frame();
+		for (var y = 28; y < 36; y++)
+		for (var x = 28; x < 36; x++)
+			Assert.Equal((x, y, Red), (x, y, _h.Pixel(x, y)));
+	}
+
 	// Where a pixel is partly covered, its middle may lie outside the sprite: what is beside the tile must not show.
 	[GpuFact]
 	public void EdgesDoNotShowTheNextTile()
@@ -551,7 +680,7 @@ public class SpriteDrawTests : IDisposable
 		}
 		Frame();
 		Assert.Equal(1, Batches);
-		Assert.Equal(8 * 9, _h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count);
+		Assert.Equal(4 + 4 * 9, Items); // a tiled area is one, however many tiles it has
 		for (var i = 0; i < 4; i++)
 			Assert.Equal((White, White), (_h.Pixel(i * 16 + 8, 24), _h.Pixel(i * 16 + 8, 40)));
 	}
@@ -569,19 +698,46 @@ public class SpriteDrawTests : IDisposable
 		}
 		for (var i = 0; i < 60; i++)
 			_h.App.Update();
+		Assert.Equal(0, AllocatedByFrames());
+		Assert.Empty(_h.Errors);
+	}
 
-		// The least of a few runs: the runtime itself may allocate once in a while.
+	// Uploading an image makes a string for its name; showing it adds nothing to that.
+	[GpuFact]
+	public void ShowingAChangedImageAllocatesNothing()
+	{
+		var changing = One(255, 0, 0);
+		var sprite = _h.Spawn(new Sprite { Image = changing });
+		void Change() => _h.Images.GetMut(changing).Data![0]++;
+		for (var i = 0; i < 60; i++)
+		{
+			Change();
+			_h.App.Update();
+		}
+		var shown = AllocatedByFrames(Change);
+		_h.Get<Sprite>(sprite).Image = default;
+		Assert.Equal(AllocatedByFrames(Change), shown);
+		Assert.Empty(_h.Errors);
+	}
+
+	// The least of a few runs of 50: the runtime itself may allocate once in a while.
+	private long AllocatedByFrames(Action? before = null)
+	{
 		var least = long.MaxValue;
 		for (var run = 0; run < 5; run++)
 		{
-			var before = GC.GetAllocatedBytesForCurrentThread();
+			var start = GC.GetAllocatedBytesForCurrentThread();
 			for (var i = 0; i < 50; i++)
+			{
+				before?.Invoke();
 				_h.App.Update();
-			least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+			}
+			least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - start);
 		}
-		Assert.Equal(0, least);
-		Assert.Empty(_h.Errors);
+		return least;
 	}
+
+	private int Items => _h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count;
 
 	private int Batches => _h.Render.App.GetResource<RenderPhases>().Batches;
 }

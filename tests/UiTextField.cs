@@ -114,6 +114,38 @@ public class UiTextFieldTests
 		Assert.Equal("hi", Value(app, field));
 	}
 
+	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
+	[Theory]
+	[InlineData(1f)]
+	[InlineData(2f)]
+	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout)
+	{
+		var app = MakeApp();
+		SpawnField(app, initial: "abcdefghij");
+		app.GetResource<UiClayContext>().MouseToLayout = new Vector2(mouseToLayout);
+		var edit = app.GetResource<ActiveTextEdit>();
+		Click(app, 110, 110);
+		var letter = edit.WidthUpTo(1);
+		var left = app.GetResource<SelfEditOverlay>().TextX;
+
+		app.GetResource<Time>().Total += 1000f; // no double click with the one above
+		var time = 1000f;
+		void Hold(float x)
+		{
+			var pointer = app.GetResource<UiPointer>();
+			(pointer.Position, pointer.Down) = (new Vector2(x, 110), true);
+			var mouse = app.GetResource<MouseInput>();
+			mouse.SetSnapshot(pointer.Position / mouseToLayout, MouseButtons.Left);
+			mouse.Update(time += 16f);
+			app.Update();
+		}
+		Hold(left + letter * 2.1f);
+		Hold(left + letter * 2.1f);
+		Hold(left + letter * 7.1f);
+
+		Assert.Equal((2, 7), (edit.State.SelectStart, edit.State.SelectEnd));
+	}
+
 	// A limit trims typing at write-back: the overflow comes off the insert at the caret, not the tail.
 	[Fact]
 	public void A_text_limit_refuses_the_overflow_at_the_caret()

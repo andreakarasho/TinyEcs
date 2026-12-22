@@ -12,14 +12,16 @@ internal struct SpriteQuad
 	/// bottom right. In a mirrored quad <c>Min</c> is the larger one.
 	/// </summary>
 	public Rect Uv;
+	/// <summary>
+	/// How many times <see cref="Uv"/> repeats across and down, from the corner that has its smaller coordinates;
+	/// the last is cut. 0 on an axis that does not repeat, but stretches.
+	/// </summary>
+	public Vector2 Tiles;
 }
 
 /// <summary>Where a <see cref="Sprite"/> is in its own space, and what part of its image is where.</summary>
 internal static class SpriteSlices
 {
-	// shortcut: a picture of more tiles is drawn as one stretched quad, repeat it in the shader when one needs more
-	private const int MaxTiles = 1 << 18;
-
 	/// <summary>The size of a sprite's image; null when it has none, or one that is not there.</summary>
 	public static Vector2? ImageSize(in Sprite sprite, Assets<Image> images)
 		=> images.TryGet(sprite.Image, out var image) ? new Vector2(image.Width, image.Height) : null;
@@ -63,7 +65,7 @@ internal static class SpriteSlices
 
 		var signedSize = sprite.CustomSize ?? source.Size;
 		var size = Vector2.Abs(signedSize);
-		if (size is not { X: > 0, Y: > 0 })
+		if (!IsArea(size))
 			return;
 
 		var bounds = Bounds(signedSize, anchor);
@@ -103,15 +105,18 @@ internal static class SpriteSlices
 		}
 		if (sprite.Rect is { } rect)
 			source = new() { Min = source.Min + rect.Min, Max = source.Min + rect.Max };
-		return source.Size is { X: > 0, Y: > 0 };
+		return IsArea(source.Size);
 	}
+
+	// False for NaN and infinity too.
+	private static bool IsArea(Vector2 size) => size is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity };
 
 	// Works in boxes from the sprite's top left, Y down as in the image, before any flip.
 	private readonly struct Builder(List<SpriteQuad> quads, Vector2 topLeft, Vector2 size, Vector2 pixels, bool flipX, bool flipY)
 	{
-		public void Add(Rect box, Rect source)
+		public void Add(Rect box, Rect source, Vector2 tiles = default)
 		{
-			if (box.Size is not { X: > 0, Y: > 0 })
+			if (!IsArea(box.Size))
 				return;
 
 			var uv = new Rect { Min = source.Min / pixels, Max = source.Max / pixels };
@@ -134,50 +139,34 @@ internal static class SpriteSlices
 					Max = new(topLeft.X + box.Max.X, topLeft.Y - box.Min.Y),
 				},
 				Uv = uv,
+				Tiles = tiles,
 			});
 		}
 
 		public void Tile(Rect box, Rect source, bool tileX, bool tileY, float stretch)
 		{
-			var area = box.Size;
-			var tile = source.Size * stretch;
-			if (!tileX)
-				tile.X = area.X;
-			if (!tileY)
-				tile.Y = area.Y;
-
-			var columns = MathF.Ceiling(area.X / tile.X);
-			var rows = MathF.Ceiling(area.Y / tile.Y);
-			// Negated, so that a size that is not a number ends here too.
-			if (!(columns * rows <= MaxTiles))
-			{
-				Add(box, source);
-				return;
-			}
-
-			for (var row = 0; row < rows; row++)
-			for (var column = 0; column < columns; column++)
-			{
-				var min = box.Min + tile * new Vector2(column, row);
-				var shown = Vector2.Min(tile, box.Max - min);
-				Add(new() { Min = min, Max = min + shown }, new() { Min = source.Min, Max = source.Min + source.Size * shown / tile });
-			}
+			var tiles = box.Size / (source.Size * stretch);
+			Add(box, source, new(tileX ? Countable(tiles.X) : 0, tileY ? Countable(tiles.Y) : 0));
 		}
+
+		// 0 for what the shader cannot repeat by: then it stretches.
+		private static float Countable(float tiles) => tiles > 0 && float.IsFinite(tiles) ? tiles : 0;
 
 		public void Slice(Rect source, in TextureSlicer slicer)
 		{
-			var border = slicer.Border;
-			var centre = source.Size - border.MinInset - border.MaxInset;
-			if (centre is not { X: > 0, Y: > 0 })
+			// A negative one would draw outside of the size.
+			var minInset = Vector2.Max(slicer.Border.MinInset, Vector2.Zero);
+			var maxInset = Vector2.Max(slicer.Border.MaxInset, Vector2.Zero);
+			if (!IsArea(source.Size - minInset - maxInset))
 			{
 				Add(new() { Max = size }, source);
 				return;
 			}
 
 			var growth = size / source.Size;
-			var cornerScale = MathF.Min(MathF.Min(growth.X, growth.Y), slicer.MaxCornerScale);
-			ReadOnlySpan<Vector2> boxCuts = [Vector2.Zero, border.MinInset * cornerScale, size - border.MaxInset * cornerScale, size];
-			ReadOnlySpan<Vector2> sourceCuts = [source.Min, source.Min + border.MinInset, source.Max - border.MaxInset, source.Max];
+			var cornerScale = MathF.Min(MathF.Min(growth.X, growth.Y), MathF.Max(slicer.MaxCornerScale, 0));
+			ReadOnlySpan<Vector2> boxCuts = [Vector2.Zero, minInset * cornerScale, size - maxInset * cornerScale, size];
+			ReadOnlySpan<Vector2> sourceCuts = [source.Min, source.Min + minInset, source.Max - maxInset, source.Max];
 			for (var y = 0; y < 3; y++)
 			for (var x = 0; x < 3; x++)
 			{

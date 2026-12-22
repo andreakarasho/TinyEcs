@@ -265,6 +265,22 @@ public class ScrollbarGestureTests
         Assert.False(fix.App.GetResource<ScrollbarOverlays>().PressOwned);
     }
 
+    // The host feeds the mouse in its own space, half as large as the layout's.
+    [Fact]
+    public void The_thumb_follows_a_mouse_fed_in_another_space()
+    {
+        var fix = Build();
+        fix.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+        var bar = fix.Bar();
+        var x = (bar.TrackX + bar.TrackWidth / 2f) / 2f;
+        var grabY = (bar.ThumbTop + bar.ThumbHeight / 2f) / 2f;
+
+        fix.Step(L(x, grabY));
+        fix.Step(L(x, grabY + 10));
+
+        Assert.Equal(20 * bar.MaxScroll / (bar.TrackHeight - bar.ThumbHeight), fix.Offset(), 0.01f);
+    }
+
     // The thumb hover flag drives the renderer's hover tint. The
     // renderer has no mouse, so the flag is resolved post-layout with the geometry.
     [Fact]
@@ -548,6 +564,19 @@ public class UiWheelRoutingTests
         Frame(app, mouse, 150, 150, -1);
 
         Assert.True(consumed);
+        Assert.Equal(90f, app.GetWorld().Get<ScrollPosition>(view).OffsetY, 0.1f);
+    }
+
+    // The host feeds the mouse in its own space, half as large as the layout's.
+    [Fact]
+    public void The_wheel_follows_a_mouse_fed_in_another_space()
+    {
+        var (app, mouse, view, _) = Build();
+        app.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+        Frame(app, mouse, 75, 75, 0);
+        Frame(app, mouse, 75, 75, -1);
+
+        Assert.True(mouse.WheelConsumed);
         Assert.Equal(90f, app.GetWorld().Get<ScrollPosition>(view).OffsetY, 0.1f);
     }
 
