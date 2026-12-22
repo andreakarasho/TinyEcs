@@ -10,8 +10,14 @@ namespace TinyEcs.Bevy.Audio.Sdl;
 /// </summary>
 public sealed unsafe class SdlAudioDevice : AudioDevice
 {
+	/// <summary>
+	/// In frames. SDL_mixer fills at least one frame of the output at a time, of up to 8 channels, and loops for ever when a round has fewer samples:
+	/// it holds the lock that every other call waits for. What is shorter is played once.
+	/// </summary>
+	private const int ShortestLoop = 8;
+
 	private readonly MIX_Mixer* _mixer;
-	// Not heard: it tells whether a loop has a sample in it.
+	// Not heard: it tells whether a loop has enough in it.
 	private readonly MIX_Mixer* _probe;
 	private readonly SDL_PropertiesID _options;
 	// The clip of every sound without a sample. SDL_mixer has none that is empty.
@@ -55,8 +61,8 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 	}
 
 	/// <summary>One that makes no sound: <see cref="Generate"/> gives what would be heard.</summary>
-	internal static SdlAudioDevice InMemory(int sampleRate)
-		=> TryOpen(out var problem, sampleRate) ?? throw new InvalidOperationException(problem);
+	internal static SdlAudioDevice InMemory(int sampleRate, int channels = 2)
+		=> TryOpen(out var problem, sampleRate, channels) ?? throw new InvalidOperationException(problem);
 
 	internal static IEnumerable<string?> Decoders()
 	{
@@ -126,7 +132,7 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 		SetOption(MIX_PROP_PLAY_LOOP_START_FRAME_NUMBER, start);
 		SetOption(MIX_PROP_PLAY_MAX_FRAME_NUMBER, end == long.MaxValue ? -1 : end);
 		SetOption(MIX_PROP_PLAY_LOOPS_NUMBER, 0);
-		if (settings.Loop && HasSamples(audio, start))
+		if (settings.Loop && end - start >= ShortestLoop && CanLoop(audio, start))
 			SetOption(MIX_PROP_PLAY_LOOPS_NUMBER, -1);
 		MIX_LockMixer(_mixer);
 		var played = MIX_PlayTrack(track, _options);
@@ -135,8 +141,9 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 		MIX_UnlockMixer(_mixer);
 		if (played)
 			return voice;
-		var reason = Failed(track);
-		throw new InvalidOperationException($"it cannot start at {settings.Start}. {reason.Message}", reason);
+		if (InLastMoment(start, length, rate))
+			return voice;
+		throw Failed(track);
 	}
 
 	/// <inheritdoc/>
@@ -174,8 +181,7 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 		if (length > 0)
 			frame = Math.Min(frame, length - 1); // no format goes past its end
 		return MIX_SetTrackPlaybackPosition(Track(voice), frame)
-			// An MP3 cannot be entered in its last two blocks, which are less than a tenth of a second.
-			|| length > 0 && frame > length - rate / 10 && MIX_SetTrackPlaybackPosition(Track(voice), Math.Max(0, length - rate / 10));
+			|| InLastMoment(frame, length, rate) && MIX_SetTrackPlaybackPosition(Track(voice), Math.Max(0, length - rate / 10));
 	}
 
 	/// <inheritdoc/>
@@ -200,12 +206,12 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 
 	private static MIX_Track* Track(VoiceId voice) => (MIX_Track*)voice.Value;
 
-	private static SdlAudioDevice? TryOpen(out string? problem, int inMemoryRate = 0)
+	private static SdlAudioDevice? TryOpen(out string? problem, int inMemoryRate = 0, int channels = 2)
 	{
 		problem = null;
 		if (MIX_Init())
 		{
-			var spec = new SDL_AudioSpec { format = SDL_AUDIO_F32, channels = 2, freq = inMemoryRate };
+			var spec = new SDL_AudioSpec { format = SDL_AUDIO_F32, channels = channels, freq = inMemoryRate };
 			var mixer = inMemoryRate > 0 ? MIX_CreateMixer(&spec) : MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, null);
 			if (mixer != null)
 				return new(mixer);
@@ -243,16 +249,16 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 	}
 
 	/// <summary>
-	/// Whether something is left to play from a place on; the options say which. SDL_mixer would look for the next sample of an empty loop for ever, with
-	/// the lock that every other call waits for, and what a file says about its length may be wrong.
+	/// Whether there is enough for a loop from a place on; the options say which. It is tried, as what a file says about its length may be wrong.
 	/// </summary>
-	private bool HasSamples(MIX_Audio* audio, long start)
+	private bool CanLoop(MIX_Audio* audio, long start)
 	{
 		var track = MIX_CreateTrack(_probe);
 		var samples = stackalloc float[128];
-		var found = track != null && MIX_SetTrackAudio(track, audio) && MIX_PlayTrack(track, _options)
-			&& MIX_Generate(_probe, (nint)samples, 128 * sizeof(float)) >= 0
-			&& MIX_GetTrackPlaybackPosition(track) > start;
+		var found = false;
+		if (track != null && MIX_SetTrackAudio(track, audio) && MIX_PlayTrack(track, _options))
+			while (!found && MIX_TrackPlaying(track) && MIX_Generate(_probe, (nint)samples, 128 * sizeof(float)) >= 0)
+				found = MIX_GetTrackPlaybackPosition(track) >= start + ShortestLoop;
 		MIX_DestroyTrack(track);
 		return found;
 	}
@@ -263,6 +269,9 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 		fixed (byte* text = name)
 			SDL_SetNumberProperty(_options, text, value);
 	}
+
+	// An MP3 cannot be entered in its last two blocks, which are less than a tenth of a second.
+	private static bool InLastMoment(long frame, long length, int rate) => length > 0 && frame > length - rate / 10;
 
 	private static int RateOf(MIX_Audio* audio)
 	{

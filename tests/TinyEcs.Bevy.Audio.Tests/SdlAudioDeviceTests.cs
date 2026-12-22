@@ -241,6 +241,10 @@ public sealed class SdlAudioDeviceTests : IDisposable
 	[InlineData("past the end")]
 	[InlineData("no duration")]
 	[InlineData("less than a sample")]
+	[InlineData("one sample at the end")]
+	[InlineData("one sample long")]
+	[InlineData("a clip of one sample")]
+	[InlineData("a clip of a low rate")]
 	[InlineData("no samples")]
 	[InlineData("a file that does not say how long it is")]
 	[InlineData("a file that has less than it says")]
@@ -248,14 +252,19 @@ public sealed class SdlAudioDeviceTests : IDisposable
 	{
 		var source = kind switch
 		{
+			"a clip of one sample" => AudioSource.FromSamples([0], 1, Rate),
+			"a clip of a low rate" => AudioSource.FromSamples([0], 1, 100),
 			"no samples" => AudioSource.FromSamples([], 1, Rate),
 			"a file that does not say how long it is" => AudioSource.FromBytes(FlacOfUnknownLength()),
 			"a file that has less than it says" => AudioSource.FromBytes(AuThatSays(100_000)),
+			"one sample at the end" or "one sample long" => AudioSource.FromSamples(new float[1000], 1, Rate),
 			_ => AudioSource.FromSamples(Counting(0, 1000), 1, Rate),
 		};
 		var settings = kind switch
 		{
 			"at the end" => new VoiceSettings { Start = Frames(1000) },
+			"one sample at the end" => new() { Start = Frames(999) },
+			"one sample long" => new() { Start = Frames(10), Duration = Frames(1) },
 			"past the end" => new() { Start = TimeSpan.MaxValue },
 			"no duration" => new() { Duration = TimeSpan.Zero },
 			"less than a sample" => new() { Start = Frames(5), Duration = TimeSpan.FromTicks(1) },
@@ -291,6 +300,40 @@ public sealed class SdlAudioDeviceTests : IDisposable
 				NextLeft(Rate);
 			Assert.True(_device.HasEnded(voice));
 			_device.Release(voice);
+		}
+	}
+
+	// With fewer samples than its output has channels, SDL_mixer never fills a frame: see SdlAudioDevice.ShortestLoop.
+	[Theory]
+	[InlineData(7, false)]
+	[InlineData(8, true)]
+	public void AVeryShortLoopIsPlayedOnce(int samples, bool repeated)
+	{
+		using var surround = SdlAudioDevice.InMemory(Rate, channels: 8);
+		var ended = false;
+		var thread = new Thread(() =>
+		{
+			var voice = surround.Start(surround.CreateClip(AudioSource.FromSamples(new float[samples], 1, Rate)), new() { Loop = true });
+			surround.Generate(new float[8000]);
+			ended = surround.HasEnded(voice);
+		}) { IsBackground = true };
+		thread.Start();
+		if (!thread.Join(TimeSpan.FromSeconds(5)))
+			Environment.FailFast($"The mixer hangs: a loop of {samples} samples.");
+		Assert.Equal(!repeated, ended);
+	}
+
+	[Theory]
+	[InlineData(0.40)]
+	[InlineData(0.43)]
+	public void AnMp3FromItsLastMomentHasEnded(double start)
+	{
+		var clip = _device.CreateClip(AudioSource.FromFile(TestFile("mp3")));
+		foreach (var loop in new[] { false, true })
+		{
+			var voice = _device.Start(clip, new() { Start = TimeSpan.FromSeconds(start), Loop = loop });
+			NextLeft(Rate / 10);
+			Assert.True(_device.HasEnded(voice));
 		}
 	}
 

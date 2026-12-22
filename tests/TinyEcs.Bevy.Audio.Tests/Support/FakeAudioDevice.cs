@@ -3,7 +3,7 @@ namespace TinyEcs.Bevy.Audio.Tests;
 /// <summary>
 /// A device that makes no sound. Its time passes only in <see cref="Advance"/>, and it notes in <see cref="Mistakes"/> where its callers break
 /// their promises to an <see cref="AudioDevice"/>. It decodes nothing: a source of bytes is as many milliseconds long as it has bytes, and one named
-/// "broken" is refused. It uses what every other project can use too, so it is also the example for another implementation: see docs/audio.md.
+/// "broken" is refused; one named "no start" cannot be started from later than its beginning. It uses what every other project can use too, so it is also the example for another implementation: see docs/audio.md.
 /// </summary>
 public sealed class FakeAudioDevice : AudioDevice
 {
@@ -40,7 +40,10 @@ public sealed class FakeAudioDevice : AudioDevice
 	/// <summary>Voices that were started and not released, in this order.</summary>
 	public IReadOnlyList<Voice> Live => [.. _voices.OrderBy(v => v.Key).Select(v => v.Value)];
 
-	public int ClipsMade, VoicesStarted, EarsSet, Disposals;
+	public int ClipsMade, VoicesStarted, EarsSet, Disposals, ClipsLeftAtDisposal;
+
+	/// <summary>Called inside each call about a voice, with its name.</summary>
+	public Action<string>? During;
 
 	/// <summary>Lets time pass for the voices.</summary>
 	public void Advance(TimeSpan time)
@@ -87,6 +90,8 @@ public sealed class FakeAudioDevice : AudioDevice
 		MainThread(nameof(Start));
 		if (!_clips.TryGetValue(clip.Value, out var played))
 			throw new InvalidOperationException($"{nameof(Start)} of {clip}");
+		if (played.Source.Name == "no start" && settings.Start > TimeSpan.Zero)
+			throw new NotSupportedException("no way to go there");
 		CheckGain(settings.Gain);
 		CheckSpeed(settings.Speed);
 		CheckEars(settings.Ears ?? default);
@@ -149,12 +154,14 @@ public sealed class FakeAudioDevice : AudioDevice
 	{
 		MainThread(nameof(Dispose));
 		Disposals++;
+		ClipsLeftAtDisposal += _clips.Count;
 		_voices.Clear();
 		_clips.Clear();
 	}
 
 	private Voice Find(VoiceId voice, string call)
 	{
+		During?.Invoke(call);
 		if (_voices.TryGetValue(voice.Value, out var found))
 			return found;
 		Mistakes.Add($"{call} of {voice}");

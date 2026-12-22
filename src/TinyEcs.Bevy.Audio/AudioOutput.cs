@@ -23,10 +23,18 @@ public sealed class AudioOutput : IDisposable
 		public readonly float Gain => !Muted && Volume.ToLinear() is var gain && float.IsFinite(gain) ? gain : 0;
 	}
 
+	/// <summary>
+	/// Held by each call of a sink: systems that run at the same time may have copies of one, and what one stops the other must not use. The system of
+	/// <see cref="AudioPlugin"/> runs alone, and does without.
+	/// </summary>
+	internal readonly Lock Gate = new();
+
 	private readonly App _app;
 	private readonly Stack<int> _free = new();
 	// None for a sound that cannot be played, until its asset changes.
 	private readonly Dictionary<Handle<AudioSource>, ClipId> _clips = [];
+	// Those whose start was refused, and reported, until the asset changes.
+	private readonly HashSet<Handle<AudioSource>> _refused = [];
 	private readonly List<Handle<AudioSource>> _changed = [], _removed = [];
 	private Slot[] _slots = [];
 	private int _length;
@@ -44,10 +52,16 @@ public sealed class AudioOutput : IDisposable
 	/// <summary>Ends all sounds, and closes the <see cref="Device"/>. The app can go on: it is silent then.</summary>
 	public void Dispose()
 	{
-		if (_disposed)
-			return;
-		_disposed = true;
-		Device.Dispose();
+		lock (Gate)
+		{
+			if (_disposed)
+				return;
+			_disposed = true;
+			foreach (var clip in _clips.Values)
+				if (clip.IsNotNull)
+					Device.ReleaseClip(clip);
+			Device.Dispose();
+		}
 	}
 
 	internal bool Names(int index, uint generation) => !_disposed && index < _length && _slots[index].Generation == generation;
@@ -161,10 +175,9 @@ public sealed class AudioOutput : IDisposable
 		}
 		catch (Exception error)
 		{
-			Device.ReleaseClip(clip);
-			_clips[source] = default;
-			ReportUnplayable(source, sources, error);
-			return false;
+			// It has ended, then: another start of the same sound may be good.
+			if (_refused.Add(source))
+				ReportUnplayable(source, sources, $"played from {settings.StartPosition ?? default}", error);
 		}
 
 		if (!_free.TryPop(out var index))
@@ -212,7 +225,7 @@ public sealed class AudioOutput : IDisposable
 		}
 		catch (Exception error)
 		{
-			ReportUnplayable(handle, sources, error);
+			ReportUnplayable(handle, sources, "played", error);
 		}
 		_clips.Add(handle, clip);
 		return clip.IsNotNull;
@@ -221,15 +234,18 @@ public sealed class AudioOutput : IDisposable
 	private void Forget(List<Handle<AudioSource>> handles)
 	{
 		foreach (var handle in handles)
+		{
+			_refused.Remove(handle);
 			if (_clips.Remove(handle, out var clip) && clip.IsNotNull)
 				Device.ReleaseClip(clip);
+		}
 		handles.Clear();
 	}
 
-	private void ReportUnplayable(Handle<AudioSource> handle, Assets<AudioSource> sources, Exception error)
+	private void ReportUnplayable(Handle<AudioSource> handle, Assets<AudioSource> sources, string what, Exception error)
 	{
 		var name = sources.TryGet(handle, out var source) ? source.Name : null;
-		Report(new InvalidOperationException($"{name ?? "A sound without a name"} cannot be played: {error.Message}", error));
+		Report(new InvalidOperationException($"{name ?? "A sound without a name"} cannot be {what}: {error.Message}", error));
 	}
 
 	private void ReportOnce(ref bool reported, string message)

@@ -47,7 +47,7 @@ public struct DefaultSpatialScale(SpatialScale scale)
 
 internal static class Spatial
 {
-	/// <summary>What each ear gets of a sound: less with the square of the distance, and half as much on the far side as on the near one.</summary>
+	/// <summary>What each ear gets of a sound: less with the square of the distance, and besides that down to half for the ear on the far side.</summary>
 	public static EarGains Gains(Vector3 emitter, Vector3 left, Vector3 right)
 	{
 		var toLeft = Vector3.Distance(emitter, left);

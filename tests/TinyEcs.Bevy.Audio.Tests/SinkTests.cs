@@ -136,6 +136,40 @@ public class SinkTests
 		Assert.Equal(Volume.Linear(0.5f), scene.Sink(entity).Volume);
 	}
 
+	/// <summary>Two systems may run at the same time, each with a copy of a sink. A device must not get a voice that the other one just gave back.</summary>
+	[Fact]
+	public void AVoiceIsNotReleasedWhileItIsUsed()
+	{
+		foreach (var use in new Action<AudioSink>[]
+		{
+			sink => sink.Volume = Volume.Linear(0.5f), sink => sink.Mute(), sink => sink.Speed = 2, sink => sink.Pause(), sink => sink.TogglePlayback(),
+			sink => sink.TrySeek(TimeSpan.Zero), sink => _ = sink.Position, sink => _ = sink.Empty,
+		})
+		{
+			using var scene = new AudioScene();
+			var entity = scene.Play(1);
+			scene.Frames(1);
+			var sink = scene.Sink(entity);
+			Thread? other = null;
+			var calls = 0;
+			scene.Fake.During = _ =>
+			{
+				if (other is null)
+				{
+					other = new Thread(sink.Stop);
+					other.Start();
+					other.Join(50);
+				}
+				calls++;
+				Assert.Single(scene.Fake.Live);
+			};
+			use(sink);
+			other!.Join();
+			Assert.True(calls > 0);
+			Assert.Empty(scene.Fake.Live);
+		}
+	}
+
 	[Fact]
 	public void TheEmptySinkDoesNothing()
 	{

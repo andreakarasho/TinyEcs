@@ -30,6 +30,8 @@ public class AudioSourceTests
 	{
 		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromPitch(440, TimeSpan.FromTicks(-1)));
 		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromPitch(440, TimeSpan.MaxValue));
+		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromPitch(float.NaN, TimeSpan.Zero));
+		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromPitch(float.PositiveInfinity, TimeSpan.Zero));
 		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromSamples([0], 0, 48_000));
 		Assert.Throws<ArgumentOutOfRangeException>(() => AudioSource.FromSamples([0], 1, 0));
 		Assert.Throws<ArgumentException>(() => AudioSource.FromSamples([0, 0, 0], 2, 48_000));

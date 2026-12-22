@@ -57,6 +57,8 @@ public sealed class AudioSource
 	/// <param name="duration">How long it is.</param>
 	public static AudioSource FromPitch(float frequency, TimeSpan duration)
 	{
+		if (!float.IsFinite(frequency))
+			throw new ArgumentOutOfRangeException(nameof(frequency), frequency, "It is not a number of waves.");
 		ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
 		var count = Math.Round(duration.TotalSeconds * PitchRate);
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(count, Array.MaxLength, nameof(duration));

@@ -410,7 +410,7 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only.
 - `TinyEcs.Bevy.Audio.Sdl` — `SdlAudioPlugin` opens an `SdlAudioDevice` and adds `AudioPlugin` with it. It sees no internals of `Audio`.
 - `AudioOutput`, a resource, has a table of voices; a sink names a slot of it. One system, `AudioPlaybackSystems.Set` in `Stage.PostUpdate` after `TransformSystems.Propagate`, ends, places and starts sounds.
   Each frame it releases the voices whose entity is gone or has another sink: that is the only way a voice is given back.
-- What a device promises and is promised is in the comment of `AudioDevice`. A loop over nothing must end: SDL_mixer hangs in one, see `SdlAudioDevice.HasSamples`.
+- What a device promises and is promised is in the comment of `AudioDevice`. A loop over nothing must end: SDL_mixer hangs in one, see `SdlAudioDevice.ShortestLoop`.
 - Tests make no noise: `FakeAudioDevice` has a clock that the test moves, and finds broken promises; `SdlAudioDevice.InMemory` mixes into an array. Never open the real output in a test.
 - Every example of `docs/audio.md` is a test in `tests/TinyEcs.Bevy.Audio.Tests/DocExamples.cs`: change both.
 

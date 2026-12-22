@@ -67,9 +67,14 @@ public readonly struct AudioSink : IAudioSinkPlayback
 	/// <inheritdoc/>
 	public Volume Volume
 	{
-		get => Exists ? _output![_index].Volume : Volume.Silent;
+		get
+		{
+			using var held = Hold();
+			return Exists ? _output![_index].Volume : Volume.Silent;
+		}
 		set
 		{
+			using var held = Hold();
 			if (!Exists)
 				return;
 			_output![_index].Volume = value;
@@ -80,9 +85,14 @@ public readonly struct AudioSink : IAudioSinkPlayback
 	/// <inheritdoc/>
 	public float Speed
 	{
-		get => Exists ? _output![_index].Speed : 1;
+		get
+		{
+			using var held = Hold();
+			return Exists ? _output![_index].Speed : 1;
+		}
 		set
 		{
+			using var held = Hold();
 			if (!Exists)
 				return;
 			ref var slot = ref _output![_index];
@@ -93,16 +103,44 @@ public readonly struct AudioSink : IAudioSinkPlayback
 	}
 
 	/// <inheritdoc/>
-	public bool IsPaused => Exists && _output![_index].Paused;
+	public bool IsPaused
+	{
+		get
+		{
+			using var held = Hold();
+			return Exists && _output![_index].Paused;
+		}
+	}
 
 	/// <inheritdoc/>
-	public bool IsMuted => Exists && _output![_index].Muted;
+	public bool IsMuted
+	{
+		get
+		{
+			using var held = Hold();
+			return Exists && _output![_index].Muted;
+		}
+	}
 
 	/// <inheritdoc/>
-	public bool Empty => !Plays || _output!.Device.HasEnded(_output[_index].Voice);
+	public bool Empty
+	{
+		get
+		{
+			using var held = Hold();
+			return !Plays || _output!.Device.HasEnded(_output[_index].Voice);
+		}
+	}
 
 	/// <inheritdoc/>
-	public TimeSpan Position => Empty ? TimeSpan.Zero : _output!.Device.GetPosition(_output[_index].Voice);
+	public TimeSpan Position
+	{
+		get
+		{
+			using var held = Hold();
+			return Empty ? TimeSpan.Zero : _output!.Device.GetPosition(_output[_index].Voice);
+		}
+	}
 
 	/// <inheritdoc/>
 	public void Play() => SetPaused(false);
@@ -111,11 +149,16 @@ public readonly struct AudioSink : IAudioSinkPlayback
 	public void Pause() => SetPaused(true);
 
 	/// <inheritdoc/>
-	public void TogglePlayback() => SetPaused(!IsPaused);
+	public void TogglePlayback()
+	{
+		using var held = Hold();
+		SetPaused(!IsPaused);
+	}
 
 	/// <inheritdoc/>
 	public void Stop()
 	{
+		using var held = Hold();
 		if (!Plays)
 			return;
 		ref var slot = ref _output![_index];
@@ -130,16 +173,26 @@ public readonly struct AudioSink : IAudioSinkPlayback
 	public void Unmute() => SetMuted(false);
 
 	/// <inheritdoc/>
-	public void ToggleMute() => SetMuted(!IsMuted);
+	public void ToggleMute()
+	{
+		using var held = Hold();
+		SetMuted(!IsMuted);
+	}
 
 	/// <inheritdoc/>
 	public bool TrySeek(TimeSpan position)
-		=> !Empty && _output!.Device.TrySeek(_output[_index].Voice, AudioOutput.NotNegative(position));
+	{
+		using var held = Hold();
+		return !Empty && _output!.Device.TrySeek(_output[_index].Voice, AudioOutput.NotNegative(position));
+	}
 
 	internal bool Names(AudioOutput output, int index, uint generation) => _output == output && _index == index && _generation == generation;
 
+	private Lock.Scope Hold() => _output is null ? default : _output.Gate.EnterScope();
+
 	private void SetPaused(bool paused)
 	{
+		using var held = Hold();
 		if (!Exists)
 			return;
 		ref var slot = ref _output![_index];
@@ -150,6 +203,7 @@ public readonly struct AudioSink : IAudioSinkPlayback
 
 	private void SetMuted(bool muted)
 	{
+		using var held = Hold();
 		if (!Exists)
 			return;
 		_output![_index].Muted = muted;

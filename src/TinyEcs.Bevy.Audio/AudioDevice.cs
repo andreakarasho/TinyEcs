@@ -51,13 +51,13 @@ public readonly record struct VoiceSettings()
 /// <list type="bullet">
 /// <item>Gain, ears and speed count from the first sample of a voice, and one that starts paused makes no sound.</item>
 /// <item>A part of a clip with nothing in it ends at once, also in a loop: a start at or past the end, a <see cref="VoiceSettings.Duration"/> of zero, an empty clip.</item>
-/// <item><see cref="Release(VoiceId)"/>, the setters and the getters may be called from any thread, for different voices at the same time.</item>
+/// <item><see cref="Release(VoiceId)"/>, the setters and the getters may be called from any thread; one call at a time.</item>
 /// <item>Without a sound card, and when it goes away, voices run all the same, silently and in time, so that they end. Whoever opens the device tells the user, once.</item>
 /// <item>Nothing but <see cref="CreateClip"/> allocates managed memory once warm.</item>
 /// </list>
 /// <para><b>The caller promises:</b></para>
 /// <list type="bullet">
-/// <item>No call has an id that is none or was released, and none comes after <see cref="IDisposable.Dispose"/>.</item>
+/// <item>No call has an id that is none or was released, and none comes after <see cref="IDisposable.Dispose"/>, before which all clips are released.</item>
 /// <item>Gains are finite and not negative, speeds are from 0.01 to 100, times are not negative.</item>
 /// <item><see cref="SetEars"/> is only for a voice that started with <see cref="VoiceSettings.Ears"/>.</item>
 /// <item><see cref="CreateClip"/>, <see cref="ReleaseClip"/>, <see cref="Start"/> and <see cref="IDisposable.Dispose"/> come from the thread that updates the app.</item>
@@ -73,7 +73,9 @@ public abstract class AudioDevice : IDisposable
 	public abstract void ReleaseClip(ClipId clip);
 
 	/// <summary>Starts a voice.</summary>
-	/// <exception cref="Exception">It cannot be played; the message says why.</exception>
+	/// <exception cref="Exception">
+	/// It cannot be started so, or there are too many voices; the message says why. For the entity the sound has ended then. The clip is kept, and used again.
+	/// </exception>
 	public abstract VoiceId Start(ClipId clip, in VoiceSettings settings);
 
 	/// <summary>Ends a voice, when it has not ended by itself, and frees it.</summary>
@@ -91,10 +93,11 @@ public abstract class AudioDevice : IDisposable
 	/// <summary>Holds a voice where it is, or lets it go on.</summary>
 	public abstract void SetPaused(VoiceId voice, bool paused);
 
-	/// <summary>Goes to a place in the recording, or to its end when that is before. False when the format does not allow it.</summary>
+	/// <summary>Goes to a place in the recording, or to its end when that is before. False when the format does not allow it. Past the end of
+	/// <see cref="VoiceSettings.Duration"/> is an end too: a loop goes on from its start.</summary>
 	public abstract bool TrySeek(VoiceId voice, TimeSpan position);
 
-	/// <summary>The place in the recording that is played.</summary>
+	/// <summary>The place in the recording that is played. It is not asked for a voice that has ended.</summary>
 	public abstract TimeSpan GetPosition(VoiceId voice);
 
 	/// <summary>Whether a voice came to its end by itself. A paused one has not.</summary>

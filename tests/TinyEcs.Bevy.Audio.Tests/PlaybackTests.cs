@@ -224,6 +224,28 @@ public class PlaybackTests
 	}
 
 	[Fact]
+	public void AStartThatIsRefusedIsAnEnd()
+	{
+		using var scene = new AudioScene();
+		var source = scene.Sources.Add(AudioSource.FromBytes(new byte[1000], "no start"));
+		var late = PlaybackSettings.Once with { StartPosition = 0.5 * Second };
+		var once = scene.Play(source, late);
+		var despawned = scene.Play(source, late with { Mode = PlaybackMode.Despawn });
+		scene.Frames(3);
+
+		Assert.Equal("Audio: no start cannot be played from 00:00:00.5000000: no way to go there", Assert.Single(scene.Reports));
+		Assert.True(scene.Sink(once).Empty);
+		Assert.False(scene.World.Exists(despawned));
+
+		// The sound itself is good.
+		var normal = scene.Play(source);
+		scene.Frames(2);
+		Assert.True(scene.IsHeard(normal));
+		Assert.Equal(1, scene.Fake.ClipsMade);
+		Assert.Single(scene.Reports);
+	}
+
+	[Fact]
 	public void RemovingTheSinkStartsAnew()
 	{
 		using var scene = new AudioScene();
@@ -363,7 +385,7 @@ public class PlaybackTests
 		var output = scene.App.GetResource<AudioOutput>();
 		output.Dispose();
 		output.Dispose();
-		Assert.Equal(1, scene.Fake.Disposals);
+		Assert.Equal((1, 0), (scene.Fake.Disposals, scene.Fake.ClipsLeftAtDisposal));
 
 		scene.Play(1);
 		scene.Frames(3);

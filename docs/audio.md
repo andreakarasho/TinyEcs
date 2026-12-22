@@ -73,7 +73,8 @@ commands.Spawn().Insert(new AudioPlayer(voices)).Insert(PlaybackSettings.Despawn
 });
 ```
 
-Something with no sound in it, as a start past the end, ends at once, also in a loop.
+Something with no sound in it, as a start past the end, ends at once, also in a loop. A loop of fewer than 8 samples is played once, and an MP3 that starts in its last tenth of a second has ended.
+Starting a loop costs more than starting a sound: half a millisecond or more for an OGG.
 
 ## Sinks
 
@@ -92,7 +93,7 @@ app.AddSystem((Query<Data<AudioSink>, With<Music>> music) =>
 - `Position` is the place in the recording, and `TrySeek(position)` goes there. Past the end is the end. For an MP3 that is up to a tenth of a second before it.
 - `Empty`: it has ended, was stopped, or is gone. Setting something does nothing then.
 
-A sink is a small value: copy it, keep it in a component of your own, use it from any system. A sound lasts as long as its entity has the sink. Remove the sink and the sound starts anew;
+A sink is a small value: copy it, keep it in a component of your own, use it from any system, also from several that run at the same time. A sound lasts as long as its entity has the sink. Remove the sink and the sound starts anew;
 to end it, call `Stop()` or despawn the entity.
 
 A fade is a system of yours. `FadeOut` has the volume it starts `From`, and the seconds `Elapsed`:
@@ -129,7 +130,7 @@ commands.Spawn()
 ```
 
 Such a sound follows its entity, and is heard by the ears of the `SpatialListener`: 4 units apart, unless `new SpatialListener(gap)` says otherwise. It gets quieter with the square of the distance,
-and is at most half as loud for the ear on the far side as for that on the near one. There is no echo, no Doppler effect, and behind sounds as in front. Use files with one channel; with two, each ear hears its own.
+and besides that down to half as loud for the ear on the far side. There is no echo, no Doppler effect, and behind sounds as in front. Use files with one channel; with two, each ear hears its own.
 
 - Up to a distance of 1 the volume is full. That is little when your units are metres or pixels: `SpatialScale` multiplies all places, those of the ears too. `SpatialScale.New2d` leaves z out.
   `DefaultSpatialScale`, a resource, is for all sounds without their own.
@@ -183,7 +184,7 @@ app.AddPlugin(new AudioPlugin { Device = new MyAudioDevice() });
 
 - What you promise, and what you are promised, is in the comment of `AudioDevice`. Ids are yours: an index or a pointer, but not 0.
 - `FakeAudioDevice` in `tests/TinyEcs.Bevy.Audio.Tests/Support` is a whole one in 200 lines, without sound. It also finds what a caller does wrong. `SdlAudioDevice` is the one that is heard.
-- Take care of a loop with nothing in it. Some libraries never return from one, and SDL_mixer is one of them.
+- Take care of a loop with nothing in it. Some libraries never return from one, and SDL_mixer is one of them, also when there are only a few samples.
 - Check it with the tests of `SdlAudioDeviceTests`: they are about samples, not about SDL.
 
 ## What is in the DLL
