@@ -91,6 +91,8 @@ internal enum SpriteFlags : uint
 	Premultiplied = 2,
 	/// <summary>Past this end of a tiled part, as it is in the image, another part shows what follows there.</summary>
 	GoesOnLeft = 4, GoesOnTop = 8, GoesOnRight = 16, GoesOnBottom = 32,
+	/// <summary>With <see cref="Premultiplied"/>, as <see cref="GpuImage.IsUi"/>: the shader gets sRGB values.</summary>
+	Ui = 64,
 }
 
 internal struct ExtractedSpriteQuad
@@ -162,7 +164,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	private readonly Handle<Shader> _shader;
 	private readonly int _drawer, _opaque, _mask;
 	private readonly GpuBuffer<SpriteInstance> _instances = new("sprites", WGPUBufferUsage.Vertex);
-	private readonly BindGroupShape _shape = new("Sprite");
+	private readonly BindGroupShape _shape = new("Sprite", uiAsBytes: true);
 	// By index: a handle that was removed is not extracted, so no two of one index meet.
 	private readonly Dictionary<uint, BoundGroup> _images = [];
 	private List<ExtractedSpriteQuad> _quads = [];
@@ -223,7 +225,7 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 	{
 		var quads = CollectionsMarshal.AsSpan(_quads);
 		var bound = ulong.MaxValue;
-		var premultiplied = false;
+		SpriteFlags drawnInto = 0;
 		foreach (ref var item in run)
 		{
 			ref var quad = ref quads[item.Instance];
@@ -231,10 +233,11 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 			{
 				bound = item.Group;
 				Bind(quad.Image);
-				premultiplied = _gpuImages.TryGet(quad.Image, out var image) && image.Srgb.IsNotNull;
+				drawnInto = !_gpuImages.TryGet(quad.Image, out var image) || image.Srgb.IsNull ? 0
+					: image.IsUi ? SpriteFlags.Premultiplied | SpriteFlags.Ui : SpriteFlags.Premultiplied;
 			}
-			if (premultiplied)
-				quad.Instance.Flags |= SpriteFlags.Premultiplied;
+			if (drawnInto != 0)
+				quad.Instance.Flags |= drawnInto;
 			item.Instance = _instances.Add(quad.Instance);
 		}
 	}

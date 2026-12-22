@@ -132,6 +132,9 @@ public sealed class UiRenderPlugin : IPlugin
 			render.App.AddSystem(paint).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
 			return;
 		}
+		// Asked of all views, also those that turn out not to fit: the image is cleared before that is known.
+		render.App.AddSystem((Res<GpuImages> images, Res<ExtractedViews> views) => images.Value.SetIsUi(target.Image, LastViewOf(target, views.Value) < 0))
+			.InStage(RenderSteps.PrepareAssets).Build();
 		// An image is painted before a later camera shows it: after the last that draws to it, or before all when none does.
 		render.App.AddSystem(paint).InStage(RenderSteps.Prepare).After(PrepareSets.Phases)
 			.RunIf((Res<ExtractedViews> views) => LastViewOf(target, views.Value) < 0).Build();

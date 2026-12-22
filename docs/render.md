@@ -872,6 +872,9 @@ app.RunSchedule(step);    // twice between two frames
 - **Translucent images of a camera.** What was drawn into an image is multiplied by its alpha. Sprites and
   the UI allow for that; `ColorMaterial` and materials of your own do not, so where such an image is
   translucent it is too dark. Give the camera an opaque clear colour, or divide by the alpha in your shader.
+- **Translucent UI in an image.** On a sprite it looks right, unless a camera draws to the same image: where
+  that leaves the image translucent, the UI over it is too dark. The two multiply by alpha in different spaces, and
+  a pixel does not say which it was. Give the camera an opaque clear colour.
 - **Culling.** `Bounds2d` of a sprite and a mesh is computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.

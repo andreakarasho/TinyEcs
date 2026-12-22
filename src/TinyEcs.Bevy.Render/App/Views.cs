@@ -38,6 +38,8 @@ public sealed class ExtractedViews
 
 	/// <summary>The <see cref="Render.ClearColor"/> resource, as <see cref="Premultiplied"/> gives it.</summary>
 	internal Vector4 ClearColor;
+	/// <summary>The same for what has <see cref="GpuImage.IsUi"/>: sRGB values times alpha.</summary>
+	internal Vector4 ClearColorOfUi;
 
 	internal static Vector4 Premultiplied(Color color)
 	{
@@ -54,7 +56,9 @@ public sealed class ExtractedViews
 
 	internal void Extract(Query<Data<Camera, CameraSpawned, RenderLayers, Msaa>, Filter<With<Camera2d>, Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>>> cameras, ClearColor clearColor)
 	{
-		ClearColor = Premultiplied(clearColor.Value);
+		var color = clearColor.Value;
+		ClearColor = Premultiplied(color);
+		ClearColorOfUi = new(color.R * color.A, color.G * color.A, color.B * color.A, color.A);
 		Views.Clear();
 		foreach (var (entity, cameraPtr, spawned, layers, msaa) in cameras)
 		{

@@ -321,6 +321,76 @@ public sealed class UiImagePaintTests : UiScene
 		Near(cameras == 0 ? new(128, 0, 0, 255) : new(128, 127, 0, 255), OnScreen(20, 20), 2);
 	}
 
+	// The UI multiplies sRGB bytes by alpha, a camera linear light: on a sprite each looks as if it was drawn there.
+	[GpuFact]
+	public void TranslucentUiInAnImageIsNotDarkenedOnASprite()
+	{
+		var (white, orange, clear) = (new UiColor(255, 255, 255, 128), new UiColor(200, 100, 50, 128), Color.Srgb(0.2f, 0.5f, 0.8f, 0.5f));
+		Start(camera: false, clear: Color.Transparent, size: 40);
+		Box(0, 0, 10, 40, white);
+		Box(10, 0, 10, 40, orange);
+		var screen = _h.Images.Add(Image.NewRenderTarget(40, 80));
+		var world = _h.App.GetWorld();
+		void ForScreen(ulong entity) => world.Set(entity, RenderLayers.Layer(1));
+		ForScreen(_h.SpawnCamera(5, ClearColorConfig.Custom(Color.White), target: screen));
+		ForScreen(_h.Spawn(new Sprite { Image = _h.Target }, Transform.FromXY(0, 20)));
+		static Color Srgb(UiColor c) => Color.Srgb(c.R / 255f, c.G / 255f, c.B / 255f, c.A / 255f);
+		ForScreen(_h.Spawn(Sprite.FromColor(Srgb(white), new(10, 40)), Transform.FromXY(-15, -20)));
+		ForScreen(_h.Spawn(Sprite.FromColor(Srgb(orange), new(10, 40)), Transform.FromXY(-5, -20)));
+		var third = _h.Spawn(Sprite.FromColor(Color.Transparent, new(20, 40)), Transform.FromXY(10, -20));
+		ForScreen(third);
+
+		void Same(params int[] columns)
+		{
+			Frames();
+			var pixels = _h.Render.ReadImage(screen);
+			Vector4 On(int x, int y) => new(pixels[(y * 40 + x) * 4], pixels[(y * 40 + x) * 4 + 1], pixels[(y * 40 + x) * 4 + 2], pixels[(y * 40 + x) * 4 + 3]);
+			foreach (var x in columns)
+				Near(On(x, 60), On(x, 20), 2);
+		}
+		Same(5, 15, 30);
+
+		// The clear colour too, whoever clears; and when a camera comes and goes.
+		_h.App.GetResource<ClearColor>().Value = clear;
+		_h.Get<Sprite>(third).Color = clear;
+		Same(30);
+		var camera = _h.SpawnCamera(0, ClearColorConfig.None);
+		Same(30);
+		_h.App.GetResource<ClearColor>().Value = Color.Transparent;
+		_h.Get<Sprite>(third).Color = Color.Transparent;
+		_h.Get<Camera>(camera).IsActive = false;
+		Same(5, 15, 30);
+	}
+
+	[GpuFact]
+	public void ImageTheUiCannotPaintToStillShowsOnASprite()
+	{
+		Start(camera: false);
+		var screen = _h.Images.Add(Image.NewRenderTarget(100, 100));
+		_h.SpawnCamera(5, ClearColorConfig.Custom(Color.Black), target: screen);
+		_h.Spawn(new Sprite { Image = _h.Target, CustomSize = new(10, 10) });
+		_h.Images.GetMut(_h.Target) = Image.FromPixels(1, 1, [255, 0, 0, 255]);
+		_h.Frame();
+		_h.Frame();
+		Assert.Contains("IsRenderTarget", Assert.Single(_h.Errors).Error.Message);
+		Assert.Equal(255, _h.Render.ReadImage(screen)[(50 * 100 + 50) * 4]);
+	}
+
+	// Enlarged, between an opaque element and nothing: a sprite over its own colour does not show.
+	[GpuFact]
+	public void EdgeOfUiInAnImageKeepsItsColourOnASprite()
+	{
+		Start(camera: false, clear: Color.Transparent, size: 40);
+		Box(0, 0, 20, 40, new UiColor(128, 60, 200));
+		var screen = _h.Images.Add(Image.NewRenderTarget(320, 320));
+		_h.SpawnCamera(5, ClearColorConfig.Custom(Color.Srgb(128 / 255f, 60 / 255f, 200 / 255f)), target: screen);
+		_h.Spawn(new Sprite { Image = _h.Target, CustomSize = new(320, 320) });
+		Frames();
+		var pixels = _h.Render.ReadImage(screen);
+		for (var x = 0; x < 320; x++)
+			Near(new(128, 60, 200, 255), new(pixels[x * 4], pixels[x * 4 + 1], pixels[x * 4 + 2], pixels[x * 4 + 3]), 2);
+	}
+
 	// wgpu would drop the frame, cameras included.
 	[GpuFact]
 	public void ImageTheUiIsPaintedToIsLeftOutAndReportedOnce()

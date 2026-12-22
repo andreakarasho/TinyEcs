@@ -13,6 +13,8 @@ internal struct Output
 	public WGPUTextureView Srgb, Unorm;
 	/// <summary>Size in pixels.</summary>
 	public int Width, Height;
+	/// <summary>As <see cref="GpuImage.IsUi"/>.</summary>
+	public bool IsUi;
 }
 
 /// <summary>Resource of the render app: the outputs. The first use of one in a frame clears it to <see cref="ClearColor"/>.</summary>
@@ -68,7 +70,7 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 				return true;
 		}
 		_cleared.Add(target);
-		End(frame.BeginPass(output.Srgb, WGPULoadOp.Clear, views.ClearColor, label: "clear pass"));
+		End(frame.BeginPass(output.IsUi ? output.Unorm : output.Srgb, WGPULoadOp.Clear, output.IsUi ? views.ClearColorOfUi : views.ClearColor, label: "clear pass"));
 		return true;
 	}
 
@@ -88,7 +90,7 @@ internal sealed unsafe class Outputs(RenderDevice device, GpuImages images, Extr
 			device.Errors.Add(GpuImages.NameOf(target.Image), "it cannot be drawn to: its IsRenderTarget is false");
 			return false;
 		}
-		output = new() { Texture = image.Texture, Srgb = image.Srgb, Unorm = image.Unorm, Width = image.Width, Height = image.Height };
+		output = new() { Texture = image.Texture, Srgb = image.Srgb, Unorm = image.Unorm, Width = image.Width, Height = image.Height, IsUi = image.IsUi };
 		return true;
 	}
 

@@ -15,6 +15,7 @@ internal static class SpriteShader
 		const SMOOTH = 1u;
 		const PREMULTIPLIED = 2u;
 		const GOES_ON = vec4u(4, 8, 16, 32); // left, top, right, bottom
+		const UI = 64u;
 		struct Varyings {
 			@builtin(position) position: vec4f,
 			@location(0) @interpolate(perspective, centroid) place: vec2f,
@@ -107,6 +108,9 @@ internal static class SpriteShader
 			var shown = sample_sprite(in);
 			if ((in.flags & PREMULTIPLIED) != 0) {
 				shown = vec4f(shown.rgb / max(shown.a, 1e-4), shown.a);
+				if ((in.flags & UI) != 0) {
+					shown = vec4f(linear_from_srgb(shown.rgb), shown.a);
+				}
 			}
 			let color = in.color * shown;
 		#ifdef OPAQUE

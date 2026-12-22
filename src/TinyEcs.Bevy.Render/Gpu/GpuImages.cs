@@ -19,6 +19,8 @@ public struct GpuImage
 
 	/// <summary>Views to draw into, blending in linear and in sRGB space; null when it is no render target.</summary>
 	internal WGPUTextureView Srgb, Unorm;
+	/// <summary>What was drawn into it are sRGB values times alpha, as the UI writes them, not linear ones times alpha.</summary>
+	internal bool IsUi;
 	internal WGPUTextureFormat Format;
 }
 
@@ -69,6 +71,16 @@ public sealed unsafe class GpuImages : IDisposable
 
 	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
 	internal static string NameOf(Handle<Image> handle) => $"image {handle.Index} (generation {handle.Generation})";
+
+	/// <summary>Sets <see cref="GpuImage.IsUi"/>, after <see cref="Prepare"/>, as a new texture does not have it.</summary>
+	internal void SetIsUi(Handle<Image> handle, bool isUi)
+	{
+		if (!_images.TryGetValue(handle, out var image) || image.IsUi == isUi || image.Srgb.IsNull)
+			return;
+		image.IsUi = isUi;
+		image.Version = ++_version; // it is bound with another view
+		_images[handle] = image;
+	}
 
 	internal void Prepare(ExtractedImages extracted)
 	{
