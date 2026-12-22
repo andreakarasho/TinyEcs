@@ -816,12 +816,16 @@ public class MaterialTests : IDisposable
 	}
 
 	[GpuFact]
-	public void MaterialWithoutAShaderDrawsNothing()
+	public void MaterialWithoutAShaderIsReportedOnceAndDrawsNothing()
 	{
 		_h.App.AddPlugin(new Material2dPlugin<TestMaterial>());
 		Spawn(Square(), new TestMaterial { Value = LinearGreen });
-		Frame();
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
 		IsEmpty();
+		var (source, error) = Assert.Single(_h.Errors);
+		Assert.Equal(nameof(TestMaterial), source);
+		Assert.Contains("FragmentShader", error.Message);
 	}
 
 	[GpuFact]

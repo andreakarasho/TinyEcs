@@ -108,7 +108,7 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 		_meshes = render.App.GetResource<GpuMeshes>();
 		_lights = render.App.GetResource<LightUniforms>();
 		_shadows = render.App.GetResource<ShadowMaps>();
-		_materials = new(render.App, [_lights.Layout], MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
+		_materials = new(render.App, fragmentShader, [_lights.Layout], MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
 		_vertexShader = vertexShader == default ? render.App.GetResource<Mesh3dShaders>().Vertex : vertexShader;
 		(_fragmentShader, _prepassFragmentShader) = (fragmentShader, prepassFragmentShader);
 		_unshadowed = _materials.AddDefines("NOT_SHADOW_RECEIVER");

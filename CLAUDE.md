@@ -15,7 +15,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
 - `samples/` — Example programs (TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
-- `tests/` — xUnit test suites (115+ tests covering all features)
+- `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios
 
 ## Core ECS (src/TinyEcs/)
@@ -247,19 +247,18 @@ commands.Entity(id).InsertBundle(bundle);
 ```
 
 ### Observers
-Global observers are registered on `App` (they fan out to all entities). Entity-tied observers are registered through `commands.Spawn().Observe<T>()` / `commands.Entity(id).Observe<T>()` and stored as components on the entity in `World`.
+Global observers are registered on `App` (they fan out to all entities). Entity-tied observers are registered through `commands.Spawn().Observe<T>()` / `commands.Entity(id).Observe<T>()` and kept beside the `World`, by entity.
 
 ```csharp
 // Global observers - react to events on any entity
-// app.AddObserver<T>(...) is the public entry point; internally it calls
-// app.RegisterGlobalObserver<T>(...).
-app.AddObserver<OnSpawn>((world, trigger) =>
+// AddObserver<T> takes an Action<T>: the trigger alone. What else it needs are system parameters.
+app.AddObserver<OnSpawn>(trigger =>
     Console.WriteLine($"Entity {trigger.EntityId} spawned"));
 
-app.AddObserver<OnInsert<Health>>((world, trigger) =>
+app.AddObserver<OnInsert<Health>>(trigger =>
     Console.WriteLine($"Health added: {trigger.Component.Value}"));
 
-app.AddObserver<OnRemove<Player>>((world, trigger) =>
+app.AddObserver<OnRemove<Player>>(trigger =>
     Console.WriteLine($"Player removed from {trigger.EntityId}"));
 
 // Observers with system parameters
@@ -270,7 +269,7 @@ app.AddObserver<OnDespawn, Res<EntityTracker>, ResMut<Stats>>((trigger, tracker,
 });
 
 // Filter by entity ID in the observer callback if needed
-app.AddObserver<OnInsert<Health>>((world, trigger) =>
+app.AddObserver<OnInsert<Health>>(trigger =>
 {
     if (trigger.EntityId == mySpecificEntityId)
     {
@@ -292,30 +291,25 @@ All triggers implement `IEntityTrigger` interface providing reflection-free acce
 
 **Entity-Specific Observers** (`commands.Spawn().Observe()`):
 ```csharp
-// Attach observer during entity spawn (WORKS)
+// Attach observer during entity spawn
 commands.Spawn()
-    .Observe<OnInsert<Health>>((w, trigger) =>
+    .Observe<OnInsert<Health>>(trigger =>
         Console.WriteLine($"Health: {trigger.Component.Value}"))
     .Insert(new Health { Value = 100 });
 
-// Attach to existing entity (WORKS for initial events)
+// Attach to existing entity
 commands.Entity(entityId)
-    .Observe<OnInsert<Health>>((w, trigger) => { ... })
+    .Observe<OnInsert<Health>>(trigger => { /* ... */ })
     .Insert(new Health { Value = 99 });
 ```
 
 **Implementation**:
-- Observers stored as `EntityObservers` component on entities
-- Automatically cleaned up when entity despawns
+- Observers are kept by entity in `ObserverState.EntityObservers`, not as a component
+- Removed when the entity is gone (`World.OnEntityRemoved`): at a despawn they still get `OnDespawn`, then `OnRemove<T>` of each component
 - Completely reflection-free using `IEntityTrigger` interface
 - Observers inserted before Insert/Remove commands in queue
 
-**Known Limitations** (edge cases, 3/125 tests fail):
-- Observers may not fire on direct `entity.Set()` calls made after `app.Run()` completes
-- OnDespawn observers may not fire (timing issue with component removal)
-- For these cases, use global observers with entity ID filtering instead
-
-**Status**: Production-ready for primary use case (observers during entity spawn). Edge cases can use global observers as workaround.
+**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once.
 
 ### State Management
 ```csharp
@@ -490,7 +484,7 @@ foreach (var health in query)
 ## Testing Strategy
 
 ### Test Organization (tests/)
-- `BevyApp.cs` - App, stages, system ordering, observers, events, bundles (18 tests)
+- `BevyApp.cs` - App, stages, system ordering, observers, events, bundles
 - `ChangeDetection.cs` - Changed/Added filters, tick management
 - `Query.cs` - Query iteration, filters, multi-component access
 - `Entity.cs` - Entity creation, component add/remove, deletion
@@ -515,7 +509,7 @@ public void SystemsRunInDeclarationOrder()
 
 ### Running Tests
 ```bash
-dotnet test tests/TinyEcs.Tests.csproj                    # All tests (115+)
+dotnet test tests/TinyEcs.Tests.csproj                    # All tests
 dotnet test --filter "FullyQualifiedName~BevyApp"        # BevyApp tests only
 dotnet test --filter "FullyQualifiedName~SystemsRun"     # Specific test name
 ```
@@ -587,7 +581,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 
 ### Project Structure
 - `TinyEcs.slnx` - Solution file
-- Target: .NET 9.0 (preview) or .NET 8.0
+- Targets: `TinyEcs` .NET 8.0 to 11.0, `TinyEcs.Bevy` .NET 9.0 to 11.0, the renderer .NET 10.0 and 11.0
 - NativeAOT compatible
 - No reflection usage
 

@@ -102,7 +102,7 @@ public struct AlphaMode
 /// </remarks>
 public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 {
-	/// <summary>Its <c>@fragment fn fragment</c> gives each pixel. Without one nothing is drawn.</summary>
+	/// <summary>Its <c>@fragment fn fragment</c> gives each pixel. Without one nothing is drawn, which is reported.</summary>
 	public Handle<Shader> FragmentShader;
 	/// <summary>Its <c>@vertex fn vertex</c> places each vertex; when not given, where the <see cref="Transform"/> says.</summary>
 	public Handle<Shader> VertexShader;
@@ -117,7 +117,7 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 	/// <exception cref="InvalidOperationException">There is no <see cref="PbrPlugin"/>.</exception>
 	public void Build(App app)
 	{
-		var render = app.GetResource<RenderApp>();
+		var render = RenderApp.Of(app);
 		if (!render.App.HasResource<Mesh3dShaders>())
 			throw new InvalidOperationException($"{nameof(PbrPlugin)} has to be added before a {nameof(MaterialPlugin<>)}.");
 		if (!app.HasResource<Assets<T>>())

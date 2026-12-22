@@ -87,6 +87,7 @@ internal struct ExtractedLight
 
 internal struct ExtractedDirectionalLight
 {
+	public ulong Entity;
 	public Vector3 ToLight;
 	/// <summary>Linear, times its strength.</summary>
 	public Vector3 Color;
@@ -101,6 +102,7 @@ internal struct ExtractedDirectionalLight
 internal sealed class ExtractedLights
 {
 	public readonly List<ExtractedLight> Lights = [];
+	/// <summary>Those that cast shadows first, then by entity: when there are too many for a camera, the first ones shine.</summary>
 	public readonly List<ExtractedDirectionalLight> Directional = [];
 	/// <summary>Of the cameras that have their own.</summary>
 	public readonly List<(ulong Camera, Vector3 Color)> Ambient = [];
@@ -144,10 +146,11 @@ internal sealed class ExtractedLights
 		}
 
 		Directional.Clear();
-		foreach (var (light, at, shown, layers, cascades) in directional)
+		foreach (var (entity, light, at, shown, layers, cascades) in directional)
 		{
 			ExtractedDirectionalLight sun = new()
 			{
+				Entity = entity.Ref,
 				ToLight = -ExtractedLight.ForwardOf(at.Ref.Value),
 				Color = light.Ref.Color.ToLinear().AsVector3() * light.Ref.Illuminance,
 				Layers = layers.IsValid() ? layers.Ref : new(),
@@ -162,6 +165,8 @@ internal sealed class ExtractedLights
 			Directional.Add(sun);
 			HasFlatShadows |= sun.CastsShadows;
 		}
+		// Not in the order of storage, which any other component changes. As Bevy says it does: its sort puts those with shadows last, against its comment.
+		Directional.Sort(static (a, b) => a.CastsShadows != b.CastsShadows ? b.CastsShadows.CompareTo(a.CastsShadows) : a.Entity.CompareTo(b.Entity));
 
 		Ambient.Clear();
 		foreach (var (camera, light) in ambient)

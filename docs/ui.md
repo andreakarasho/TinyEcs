@@ -314,12 +314,12 @@ bubble by calling `trigger.Propagate(false)` (triggers are passed by ref so
 this works).
 
 ```csharp
-app.AddObserver<On<UiClick>>((world, trigger) =>
+app.AddObserver<On<UiClick>, Query<Empty, With<ModalRoot>>>((trigger, modals) =>
 {
     // Container observes child clicks via propagation.
     Console.WriteLine($"click bubbled through #{trigger.EntityId}");
     // Stop if a modal owns this subtree.
-    if (world.Entity(trigger.EntityId).Has<ModalRoot>())
+    if (modals.Contains(trigger.EntityId))
         trigger.Propagate(false);
 });
 ```

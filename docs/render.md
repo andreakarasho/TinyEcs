@@ -390,7 +390,7 @@ picture, and `--stress 10000` measures.
 - A light needs no more than its component. A hidden one is dark, and one with `RenderLayers` lights only what the cameras of
   these layers see: all of it, as in Bevy.
 - 64 point and spot lights together and 4 directional ones shine for each camera. Of more, the 64 nearest to it that reach into
-  its view do, and that is reported once for each camera.
+  its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `ReinhardLuminance`, and
@@ -998,6 +998,31 @@ and does what `SdlWindowPlugin` does:
   Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
   go of it, and so does `RenderApp.Dispose`.
 
+## I see nothing
+
+Look in this order. What is marked *silent* is not reported, as it can be meant:
+
+1. **The errors.** They go to standard error, or to your handler: see [Errors](#errors). On DirectX 12 wait a few seconds too, while the
+   [shaders compile](#the-render-app).
+2. **The order of the plugins.** `WgpuPlugin` comes before all else that draws, and before the first entity is spawned: one spawned earlier lacks
+   what it needs. *Silent.*
+3. **A camera of the right kind.** A `Camera2d` draws `Sprite` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
+   a glTF file have `IsActive = false`. *Silent.*
+4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
+   `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
+5. **The assets.** A handle that is `default`, or whose mesh, material or image was removed, draws nothing: also when it is only one image of a
+   material. *Silent.*
+6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
+   of yours is at the origin, inside of what is there too. In 2D one unit is a pixel, so a mesh of size 1 is a dot. A scale of 0, as in
+   `default(Transform)`, shows nothing. *Silent.*
+7. **The side.** The back of a triangle is not drawn: a `Mesh.Plane3d` cannot be seen from below. `CullMode.None` shows both.
+8. **Hidden.** A `Visibility.Hidden` of it or of a parent, or `RenderLayers` that it shares with no camera. *Silent.*
+9. **Covered.** A camera of a higher `Order` clears what those before it drew, unless its `ClearColor` is `ClearColorConfig.None`.
+
+**It is there, but dark?** Without a light only the ambient light is left, and even a white object is dark grey. A light shines along its -Z, up to its `Range`, on
+the `RenderLayers` it shares with the camera, and may be too weak for the `Exposure`: see [Lights](#lights). With `Unlit = true` a `StandardMaterial` shows
+its colour without any.
+
 ## Errors
 
 What goes wrong while drawing goes to the handler of `SetErrorHandler`, or to standard error when
@@ -1103,8 +1128,9 @@ On an RTX 4080, in 1600x900:
 | `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
-second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. So a game
-freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for more than four seconds. Use Vulkan, or show one object of
+second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. So a game
+freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan, or show one object of
 each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
 
 ## Another implementation

@@ -12,7 +12,7 @@ public sealed class RenderRes<T> : ISystemParam where T : notnull
 	/// <inheritdoc/>
 	public void Initialize(App app)
 	{
-		_render = app.GetResource<RenderApp>().App;
+		_render = RenderApp.Of(app).App;
 		_resource.Initialize(_render);
 	}
 

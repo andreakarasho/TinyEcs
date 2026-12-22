@@ -467,19 +467,19 @@ app.AddSystem((Commands cmd, Query<Data<Player>> players) =>
 Global observers are registered on `App` and fire for any entity.
 
 ```csharp
-app.AddObserver<OnSpawn>((world, t) =>
+app.AddObserver<OnSpawn>(t =>
     Console.WriteLine($"#{t.EntityId} spawned"));
 
-app.AddObserver<OnAdd<Health>>((world, t) =>
+app.AddObserver<OnAdd<Health>>(t =>
     Console.WriteLine($"first-time health = {t.Component.Value}"));
 
-app.AddObserver<OnInsert<Health>>((world, t) =>
+app.AddObserver<OnInsert<Health>>(t =>
     Console.WriteLine($"health now {t.Component.Value}"));
 
-app.AddObserver<OnRemove<Health>>((world, t) =>
+app.AddObserver<OnRemove<Health>>(t =>
     Console.WriteLine($"health removed: {t.Component.Value}"));
 
-app.AddObserver<OnDespawn>((world, t) =>
+app.AddObserver<OnDespawn>(t =>
     Console.WriteLine($"#{t.EntityId} gone"));
 ```
 
@@ -499,9 +499,10 @@ var playing = app.When((Res<Paused> p) => !p.Value.On);
 app.AddObserver<On<Hit>, ResMut<Stats>>((t, stats) => stats.Value.Hits++, playing);
 ```
 
-Entity-tied observers attach during spawn or to an existing entity. Stored as
-a component on the entity; auto-cleaned on despawn. The base form takes the
-trigger only; extra system parameters can follow.
+Entity-tied observers attach during spawn or to an existing entity. They go with
+it when it is despawned, after they were told: `OnDespawn` first, then `OnRemove<T>`
+of each component. The base form takes the trigger only; extra system parameters
+can follow.
 
 ```csharp
 app.AddSystem((Commands cmd) =>
@@ -524,7 +525,7 @@ Custom events via `commands.EmitTrigger`:
 ```csharp
 struct CustomEvent { public string Message; }
 
-app.AddObserver<On<CustomEvent>>((w, t) =>
+app.AddObserver<On<CustomEvent>>(t =>
     Console.WriteLine(t.Event.Message));
 
 app.AddSystem((Commands cmd) =>
@@ -564,11 +565,11 @@ app.AddSystem((Commands commands, Query<Data<TinyEcs.Children>> withKids) =>
 })
 .InStage(Stage.Update).Build();
 
-app.AddObserver<On<DamageEvent>>((world, trigger) =>
+app.AddObserver<On<DamageEvent>, Query<Empty, With<Shielded>>>((trigger, shielded) =>
 {
     Console.WriteLine($"#{trigger.EntityId} took {trigger.Event.Amount}");
     // Stop bubbling if this entity is a shielded boss.
-    if (world.Entity(trigger.EntityId).Has<Shielded>())
+    if (shielded.Contains(trigger.EntityId))
         trigger.Propagate(false);
 });
 ```
