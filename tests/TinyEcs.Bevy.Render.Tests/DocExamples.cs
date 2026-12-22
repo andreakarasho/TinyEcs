@@ -889,7 +889,7 @@ public class DocExamples
 	{
 		var app = NewApp().AddPlugin(new InputPlugin());
 		OpenWindow(app, 800, 600);
-		app.GetResource<MouseInput>().SetSnapshot(new(400, 300), MouseButtons.None);
+		app.GetResource<MouseInput>().SetSnapshot(new(500, 150), MouseButtons.None);
 		app.GetResource<MouseInput>().Update(0);
 		app.GetWorld().Entity().Set(new Camera3d()).Set(Transform.FromXYZ(3, 4, 4).LookingAt(new(3, 0, 1), Vector3.UnitY));
 
@@ -907,7 +907,8 @@ public class DocExamples
 
 		app.Update();
 		app.Update();
-		Assert.True(Vector3.Distance(new(3, 0, 1), floor!.Value) < 1e-3f, $"{floor}");
+		// To the right of the middle, which is (3, 0, 1), and farther away.
+		Assert.True(Vector3.Distance(new(3.8173f, 0, -0.5325f), floor!.Value) < 1e-3f, $"{floor}");
 	}
 
 	[Fact]

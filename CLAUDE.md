@@ -368,7 +368,7 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 
 - `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
-- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`); `Support/LightMath.cs` in the tests is the same formulas on the CPU.
+- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`): those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast; `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
@@ -405,7 +405,7 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
-`WGPU_BACKEND=vulkan|dx12` chooses the graphics API.
+`WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with.
 
 ## Important Implementation Details
 

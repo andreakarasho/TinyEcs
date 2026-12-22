@@ -15,6 +15,7 @@ sealed class OverlayPlugin : IPlugin
 	{
 		public float Seconds;
 		public int Frames;
+		public int Updates;
 	}
 
 	public void Build(App app)
@@ -47,12 +48,15 @@ sealed class OverlayPlugin : IPlugin
 
 		app.AddSystem((Query<Data<Text>, With<FrameTimeLabel>> labels, Res<Time> time, Local<Average> since) =>
 		{
+			// The second update hears how long the first frame took, in which the pipelines are made.
+			if (++since.Value.Updates <= 2)
+				return;
 			since.Value.Seconds += time.Value.Frame;
 			since.Value.Frames++;
 			if (since.Value.Seconds < SecondsBetween)
 				return;
 			var seconds = since.Value.Seconds / since.Value.Frames;
-			since.Value = default;
+			(since.Value.Seconds, since.Value.Frames) = (0, 0);
 			foreach (var (label, text) in labels)
 			{
 				text.Ref.Value = $"{seconds * 1000:F1} ms, {1 / seconds:F0} per second";

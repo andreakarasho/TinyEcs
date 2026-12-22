@@ -100,7 +100,7 @@ struct StripeMaterial : IMaterial2d<StripeMaterial>
 }
 ```
 
-Add the plugins in this order: the window, `WgpuPlugin`, then `UiRenderPlugin`, then
+Add the plugins in this order: the window, `WgpuPlugin`, then `PbrPlugin` if you want 3D, then `UiRenderPlugin`, then
 `UiTextEditPlugin` if you want text fields. Do it before you spawn anything: the
 plugins add the components a `Transform`, a `Sprite` or a camera needs as the entities get
 them, and pass over an entity that was there before.
@@ -115,7 +115,7 @@ them, and pass over an entity that was there before.
 - `WgpuPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
   compile, never end the game: see [Errors](#errors).
 - `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
-  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it.
+  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it. Without it, it was Vulkan on the Windows machine this was checked on.
   `WgpuPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
   `WgpuPlugin` threw, add it again with that set.
 - `WgpuPlugin` opens the GPU and adds `RenderPlugin` with it, which does the drawing. To choose the device yourself, add
@@ -322,22 +322,45 @@ depth. The order at an equal Z is not to be relied on, as with sprites.
 
 ## 3D and light
 
-`PbrPlugin`, of `TinyEcs.Bevy.Pbr`, draws meshes in 3D. Add it after `WgpuPlugin`. A red ball in
-the light of a sun:
+`PbrPlugin`, of `TinyEcs.Bevy.Pbr`, draws meshes in 3D. Add it after `WgpuPlugin`. This program, which needs `TinyEcs.Bevy.Render.Wgpu` and
+`TinyEcs.Bevy.Sdl` too, shows a red ball in the light of a sun:
 
 ```csharp
-commands.Spawn()
-    .Insert(new Camera3d())
-    .Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
-commands.Spawn()
-    .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
-    .Insert(new MeshMaterial3d<StandardMaterial>
-    {
-        Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
-    });
-commands.Spawn()
-    .Insert(new DirectionalLight { Illuminance = 3000 })
-    .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+using System.Numerics;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
+using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.Windowing;
+
+var app = new App();
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+app.AddPlugin(new WgpuPlugin());
+app.AddPlugin(new PbrPlugin());
+
+app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+{
+    commands.Spawn()
+        .Insert(new Camera3d())
+        .Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
+    commands.Spawn()
+        .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
+        .Insert(new MeshMaterial3d<StandardMaterial>
+        {
+            Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
+        });
+    commands.Spawn()
+        .Insert(new DirectionalLight { Illuminance = 3000 })
+        .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+})
+.InStage(Stage.Startup).Build();
+
+while (!app.GetResource<WindowEvents>().CloseRequested)
+    app.Update();
+
+app.GetResource<RenderApp>().Dispose();
+app.GetResource<SdlWindow>().Dispose();
 ```
 
 +Y is up, and a camera and a light look along their -Z: `LookingAt` turns them. The unit is a metre.
@@ -423,6 +446,9 @@ commands.Spawn()
 
 `BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
 
+- **Translucent?** The alpha of the base colour counts only with an `AlphaMode`: `new() { BaseColor = Color.Red with { A = 0.5f }, AlphaMode = AlphaMode.Blend }`.
+  Without one the material is opaque. Only a colour that stands for a material gets `Blend` by itself, when its alpha is below 1. There are `Opaque`,
+  `Mask(threshold)`, `Blend`, `Premultiplied` and `Add`; Bevy's `Multiply` and `AlphaToCoverage` are missing.
 - Each texture multiplies its value: `BaseColorTexture`, `EmissiveTexture`, `MetallicRoughnessTexture` (green is the roughness,
   blue the metal), `OcclusionTexture` (red, for ambient light only). While one is missing, nothing is drawn.
 - `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
@@ -522,7 +548,7 @@ images.Remove(handle);
 ```
 
 - `RenderPlugin` adds those of `Image`, `Mesh`, `Shader`, `TextureAtlasLayout` and
-  `ColorMaterial`; `Material2dPlugin<T>` that of `T`.
+  `ColorMaterial`; `PbrPlugin` that of `StandardMaterial`; `Material2dPlugin<T>` and `MaterialPlugin<T>` that of `T`.
 - Handles are not counted: an asset stays until you `Remove` it, used or not.
 - A handle to a removed asset names nothing, also after its place is taken by another.
   `default(Handle<T>)` is "no asset".
@@ -1073,7 +1099,12 @@ On an RTX 4080, in 1600x900:
 | | Vulkan | DirectX 12 |
 |---|---|---|
 | `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
-| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 3 to 4 ms | 8 to 9 ms |
+| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
+
+**The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
+second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. So a game
+freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for more than four seconds. Use Vulkan, or show one object of
+each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
 
 ## Another implementation
 
@@ -1303,7 +1334,8 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
   begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
   has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
-- **Culling.** `Bounds2d` of a sprite and a mesh is computed every frame: one you set is
+- **DirectX 12** freezes for about a second when a kind of lit material is first drawn: see [How fast](#the-render-app), at its end.
+- **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
 - **UI.** Two root nodes that touch can part or overlap by a pixel at fractional scales: put them

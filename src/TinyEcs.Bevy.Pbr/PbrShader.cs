@@ -48,6 +48,8 @@ internal static class PbrShader
 			point_count: u32,
 			// 0 Gaussian, 1 as the hardware does.
 			shadow_filter: u32,
+			// How many of the points cast shadows: the first ones.
+			caster_count: u32,
 			// By the layer of the spot light.
 			spot_clip_from_world: array<mat4x4f, 8>,
 			directional: array<DirectionalLight, 4>,
@@ -233,19 +235,22 @@ internal static class PbrShader
 			let world_normal = normalize_or_zero(in.world_normal);
 			let depth = -(view.view_from_world * in.world_position).z;
 			var light = ambient_light(input, in.diffuse_occlusion);
-			for (var i = 0u; i < lights.point_count; i++) {
-				var shone = point_light(lights.points[i], input);
+			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
-				if (lights.points[i].shadow_layer >= 0) {
-					if (lights.points[i].cone_scale == 0) {
-						shone *= fetch_point_shadow(i, input.P, world_normal);
-					} else {
-						shone *= fetch_spot_shadow(i, input.P, world_normal);
-					}
+			// A loop of their own: with the lookups in the loop of all lights Direct3D is much slower.
+			for (; point < lights.caster_count; point++) {
+				var shone = point_light(lights.points[point], input);
+				if (lights.points[point].cone_scale == 0) {
+					shone *= fetch_point_shadow(point, input.P, world_normal);
+				} else {
+					shone *= fetch_spot_shadow(point, input.P, world_normal);
 				}
-		#endif
 				light += shone;
+			}
+		#endif
+			for (; point < lights.point_count; point++) {
+				light += point_light(lights.points[point], input);
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
 				var shone = directional_light(i, input);

@@ -349,6 +349,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(12)] public int DirectionalCount;
 		[FieldOffset(16)] public int PointCount;
 		[FieldOffset(20)] public ShadowFilteringMethod ShadowFilter;
+		[FieldOffset(24)] public int CasterCount;
 		[FieldOffset(32)] public Matrices8 SpotClipFromWorld;
 		[FieldOffset(544)] public Directionals Directional;
 		[FieldOffset(1888)] public Points Points;
@@ -447,6 +448,9 @@ internal sealed unsafe class LightUniforms : IDisposable
 		}
 
 		foreach (var index in choices.PointsOf(view))
+			uniform.CasterCount += _maps.PlaceOf(index) >= 0 ? 1 : 0;
+		var (caster, other) = (0, uniform.CasterCount);
+		foreach (var index in choices.PointsOf(view))
 		{
 			ref readonly var light = ref CollectionsMarshal.AsSpan(lights.Lights)[index];
 			var place = _maps.PlaceOf(index);
@@ -462,7 +466,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 				uniform.SpotClipFromWorld[place] = maps[place].ClipFromWorld;
 				texel = maps[place].TexelSize;
 			}
-			uniform.Points[uniform.PointCount++] = new()
+			uniform.Points[place >= 0 ? caster++ : other++] = new()
 			{
 				Position = light.Position,
 				Radius = light.Radius,
@@ -476,6 +480,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 				ShadowNormalBias = light.ShadowNormalBias * Diagonal * texel,
 			};
 		}
+		uniform.PointCount = other;
 		return uniform;
 	}
 
