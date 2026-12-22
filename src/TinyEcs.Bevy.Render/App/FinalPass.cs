@@ -168,10 +168,11 @@ internal sealed class FinalPass : IDisposable
 			let most = max(looks, max(max(looks_up, looks_down), max(looks_left, looks_right)));
 			let ranges = most - min(looks, min(min(looks_up, looks_down), min(looks_left, looks_right)));
 
-			// From here on the one that differs more. Black in front of nothing is as dark as that, but not over what is below the camera.
-			let by = select(0u, 1u, ranges.y > ranges.x);
+			// From here on the one that is further above its limit. Black in front of nothing is as dark as that, but not over what is below the camera.
+			let limits = max(vec2f(edge_threshold_min), most * edge_threshold);
+			let by = select(0u, 1u, ranges.y * limits.x > ranges.x * limits.y);
 			let range = ranges[by];
-			if (range < max(edge_threshold_min, most[by] * edge_threshold)) {
+			if (range < limits[by]) {
 				return color;
 			}
 

@@ -18,7 +18,7 @@ public enum Sensitivity : byte
 /// <summary>
 /// Component of a camera, 2D or 3D: smooths edges by a filter over the finished picture, after the <see cref="Tonemapping"/>, with or without <see cref="Hdr"/>.
 /// It does not turn <see cref="Msaa"/> off: use one or the other, so set that to <see cref="Msaa.Off"/>. An edge is where the picture of this camera changes in brightness,
-/// or in alpha where that changes more: what is dark in front of a transparent background is smooth over the camera below too.
+/// or in alpha where that is the clearer edge: what is dark in front of a transparent background is smooth over the camera below too.
 /// </summary>
 public struct Fxaa
 {

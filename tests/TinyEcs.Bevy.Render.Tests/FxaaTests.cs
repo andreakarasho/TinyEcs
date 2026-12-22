@@ -355,6 +355,27 @@ public sealed class FxaaTests : LitScene
 		Assert.Equal((color, (188, 188, 188, 255)), (Pixel(), Pixel(2, 2)));
 	}
 
+	// The alpha changes by 0.11, too little to be an edge, and the brightness by 0.10, which in the dark is one.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SmallChangeOfAlphaHidesNoEdge(bool isHdr)
+	{
+		Clear(_camera, ClearColorConfig.Custom(Color.White));
+		World.Entity(_camera).Set(RenderLayers.Layer(1));
+		var upper = SpawnCamera(LookingFrom(0, 0, 5), 1);
+		Clear(upper, ClearColorConfig.None);
+		World.Entity(upper).Set(Msaa.Off);
+		if (isHdr)
+			World.Entity(upper).Set<Hdr>();
+		Quad(Unlit(Color.Black with { A = 0.88f }) with { AlphaMode = AlphaMode.Blend }, new Transform(), size: 6); // all of the picture
+		Quad(Unlit(Grey(26) with { A = 0.917f }) with { AlphaMode = AlphaMode.Blend }, s_turned with { Translation = new(0, 0, 0.1f) });
+		var without = Picture();
+		World.Entity(upper).Set(new Fxaa());
+		var changed = OnlyEdgesChange(without, Picture());
+		Assert.True(changed > 100, $"{changed}");
+	}
+
 	[GpuTheory]
 	[InlineData(false)]
 	[InlineData(true)]
