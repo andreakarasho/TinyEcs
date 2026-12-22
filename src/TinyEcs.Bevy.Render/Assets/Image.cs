@@ -51,7 +51,7 @@ public sealed class Image
 	public ImageAddressMode? AddressModeV;
 	/// <summary>
 	/// Whether smaller copies are made of it on the GPU, so that it does not shimmer on a mesh that shows it much smaller
-	/// than it is. They take a third more memory. Sprites and the UI do not use them. Render targets have none: that is reported.
+	/// than it is, and a smooth one stays sharp on a floor seen at a flat angle. They take a third more memory. Sprites and the UI do not use them. Render targets have none: that is reported.
 	/// </summary>
 	public bool Mipmaps;
 	/// <summary>Whether cameras can draw into it.</summary>

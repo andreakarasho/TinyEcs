@@ -213,7 +213,7 @@ public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = 
 /// <param name="Filter">Between pixels.</param>
 /// <param name="U">Past the left and right edge.</param>
 /// <param name="V">Past the upper and lower edge.</param>
-/// <param name="Mipmaps">Whether it mixes the two nearest mip levels, instead of taking the nearest.</param>
+/// <param name="Mipmaps">Whether it mixes the two nearest mip levels, instead of taking the nearest. With <see cref="ImageFilter.Linear"/> it is anisotropic too, where the GPU can: sharp on what is seen at a flat angle.</param>
 /// <param name="Compares">Whether it is a <c>sampler_comparison</c>: 1 where the given depth is greater than or equal to that of the texture, else 0, and with <see cref="ImageFilter.Linear"/> the mean of the four nearest pixels.</param>
 public readonly record struct SamplerDescriptor(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps, bool Compares = false);
 

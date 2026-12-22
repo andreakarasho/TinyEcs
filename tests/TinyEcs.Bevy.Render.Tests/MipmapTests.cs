@@ -99,6 +99,18 @@ public sealed class MipmapTests : IDisposable
 		Assert.Equal(1, LevelsOf(image));
 	}
 
+	// As a floor seen at a flat angle: a pixel shows one column of the image, but 16 rows.
+	[GpuTheory]
+	[InlineData(ImageFilter.Linear, true)]
+	[InlineData(ImageFilter.Nearest, false)] // the GPU refuses to do both
+	public void ImageSqueezedOneWayStaysSharpTheOtherWay(ImageFilter filter, bool sharp)
+	{
+		_h.Spawn(new Quad { Image = Add(64, 256, (x, _) => x / 4 % 2 == 0 ? (0, 0, 0) : (255, 255, 255), filter: filter), Size = new(64, 16), Phase = QuadPhase.Opaque });
+		Frame();
+		var (dark, bright) = (_h.Pixel(33, 32).R, _h.Pixel(37, 32).R);
+		Assert.True(sharp ? dark < 40 && bright > 215 : dark == bright, $"{dark}, {bright}");
+	}
+
 	[GpuTheory]
 	[InlineData(256, 64, 9)]
 	[InlineData(1, 1, 1)]
