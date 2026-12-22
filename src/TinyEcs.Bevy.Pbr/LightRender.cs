@@ -365,14 +365,16 @@ internal sealed unsafe class LightUniforms : IDisposable
 
 	private readonly RenderDevice _device;
 	private readonly ShadowMaps _maps;
+	private readonly ToneTable _table;
 	private readonly GpuBuffer<Uniform> _uniforms = new("lights", BufferUsage.Uniform);
-	private (BufferId Buffer, int Flat, int Cubes) _bound;
+	private (BufferId Buffer, int Flat, int Cubes, uint Table) _bound;
 	private BindGroupId _group;
 
 	public LightUniforms(RenderApp render)
 	{
 		_device = render.Device;
 		_maps = render.App.GetResource<ShadowMaps>();
+		_table = render.App.GetResource<ToneTable>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -380,8 +382,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 			new(0, BindingKind.Uniform, ShaderStages.Fragment, LightsSize, HasOffset: true),
 			new(1, BindingKind.DepthTextureArray, ShaderStages.Fragment),
 			new(2, BindingKind.ComparisonSampler, ShaderStages.Fragment),
-			new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment)];
-		Layout = _device.CreateLayout("lights", _maps.Cubes is null ? bindings[..3] : bindings);
+			new(4, BindingKind.Texture, ShaderStages.Fragment),
+			new(5, BindingKind.Sampler, ShaderStages.Fragment),
+			new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment)]; // the last one, as not every GPU has it
+		Layout = _device.CreateLayout("lights", _maps.Cubes is null ? bindings[..^1] : bindings);
 	}
 
 	public BindGroupLayoutId Layout { get; private set; }
@@ -394,15 +398,16 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_uniforms.Add(views[i].Is3d ? Of(i, views[i].Camera, lights, choices) : default);
 		_uniforms.Upload(_device);
 
-		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0);
+		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version);
 		if (current == _bound)
 			return;
 		ReleaseGroup();
 		if (_uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
 			return;
 		_bound = current;
-		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(3, _maps.Cubes?.All ?? default)];
-		_group = _device.CreateBindGroup("lights", Layout, _maps.Cubes is null ? bindings[..3] : bindings);
+		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler),
+			new(4, _table.View), new(5, _table.Sampler), new(3, _maps.Cubes?.All ?? default)];
+		_group = _device.CreateBindGroup("lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
 	}
 
 	/// <summary>Sets <c>@group(3)</c> to the lights of a view. False when the GPU refused them, which was reported: nothing lit can be drawn.</summary>

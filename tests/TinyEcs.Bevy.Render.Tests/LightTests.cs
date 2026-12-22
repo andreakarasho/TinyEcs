@@ -404,6 +404,7 @@ public class LightTests : LitScene
 	[InlineData(Tonemapping.Reinhard)]
 	[InlineData(Tonemapping.ReinhardLuminance)]
 	[InlineData(Tonemapping.AcesFitted)]
+	[InlineData(Tonemapping.TonyMcMapface)]
 	public void ToneCurves(Tonemapping curve)
 	{
 		World.Get<Tonemapping>(_camera) = curve;
@@ -418,6 +419,18 @@ public class LightTests : LitScene
 			var background = Color.Srgb(0.5f, 0.6f, 0.7f).ToLinear();
 			ShowsLinear(background.X, background.Y, background.Z, 2, 2);
 		}
+	}
+
+	// Far brighter than a camera with Hdr could keep: one without it does not, so the curve sees all of it.
+	[GpuFact]
+	public void BrightGoldKeepsItsColour()
+	{
+		World.Get<Tonemapping>(_camera) = Tonemapping.ReinhardLuminance;
+		Wall(new() { BaseColor = Color.Srgb(1, 0.8f, 0.3f), Metallic = 1, PerceptualRoughness = 0 });
+		// A metre from what the middle pixel shows, where that mirrors it.
+		Light(new PointLight(), new() { Translation = OnWall(32, 32) + Vector3.Reflect(RayOf(32, 32), Vector3.UnitZ) });
+		Frame();
+		Assert.Equal((255, 247, 94, 255), Pixel()); // as before there was Hdr
 	}
 
 	// Light can be taken away, and what is less than none is none: the curve would turn it around.

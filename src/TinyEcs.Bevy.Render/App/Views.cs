@@ -153,7 +153,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 			world_position: vec3f,
 			// What light is multiplied by.
 			exposure: f32,
-			// 0 none, 1 Reinhard, 2 Reinhard by luminance, 3 ACES fitted. 0 in a camera with Hdr too: its curve comes last.
+			// 0 none, 1 Reinhard, 2 Reinhard by luminance, 3 ACES fitted, 4 TonyMcMapface. 0 in a camera with Hdr too: its curve comes last.
 			tonemapping: u32,
 		}
 		@group(0) @binding(0) var<uniform> view: View;
@@ -174,6 +174,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	private const int ViewSize = 160;
 
 	private readonly RenderDevice _device;
+	private readonly ToneTable _table;
 	private readonly GpuBuffer<Uniform> _uniforms = new("views", BufferUsage.Uniform);
 	private BufferId _bound;
 	private BindGroupId _group;
@@ -181,9 +182,9 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	/// <summary>The layout of the group, for <see cref="PipelineCache.AddLayout"/>.</summary>
 	public BindGroupLayoutId Layout { get; private set; }
 
-	public ViewUniforms(RenderDevice device)
+	public ViewUniforms(RenderDevice device, ToneTable table)
 	{
-		_device = device;
+		(_device, _table) = (device, table);
 		Layout = device.CreateLayout("views", [new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, ViewSize, HasOffset: true)]);
 	}
 
@@ -198,7 +199,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 				ViewFromWorld = view.ViewFromWorld,
 				WorldPosition = view.WorldPosition,
 				Exposure = view.Exposure,
-				Tonemapping = view.IsHdr ? 0 : (uint)view.Tonemapping,
+				Tonemapping = view.IsHdr ? 0 : _table.CurveOf(view.Tonemapping),
 			});
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(extra))
 			_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, ViewFromWorld = view.ViewFromWorld, WorldPosition = view.WorldPosition });

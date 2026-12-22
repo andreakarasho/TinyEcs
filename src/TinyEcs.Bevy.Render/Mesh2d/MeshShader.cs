@@ -43,7 +43,8 @@ internal static class MeshShader
 			}
 			return vec4f(color.rgb, 1);
 		#else
-			return color;
+			// A texture of floats does not cut alpha off at 1.
+			return vec4f(color.rgb, saturate(color.a));
 		#endif
 		#endif
 		}

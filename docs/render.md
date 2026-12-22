@@ -286,7 +286,7 @@ app.AddSystem((Query<View<MeshMaterial2d<WaveMaterial>>> waves, ResMut<Assets<Wa
 | | |
 |---|---|
 | `VertexOutput` | What the fragment shader gets: `position`, `world_position`, `uv`, `color` (of the mesh, linear, white without). |
-| `apply_alpha_mode(color)` | For the colour you return. `Opaque`: sets alpha to 1. `Mask`: that too, and discards what is below the threshold. `Blend`: nothing. |
+| `apply_alpha_mode(color)` | For the colour you return. `Opaque`: sets alpha to 1. `Mask`: that too, and discards what is below the threshold. `Blend`: keeps alpha within 0 and 1. |
 | `VertexInput`, `mesh2d_vertex(in)` | For a vertex shader of your own, `Material2dPlugin.VertexShader`. |
 | `view.clip_from_world` | The camera's matrix. |
 
@@ -393,8 +393,8 @@ picture, and `--stress 10000` measures.
   its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
-- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `ReinhardLuminance`, and
-  will be Bevy's `TonyMcMapface` once that is there: set the one you want if your colours are to stay as they are.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `TonyMcMapface`,
+  as in Bevy. It was `ReinhardLuminance` before: set that if your colours are to stay as they were.
 
 ### Shadows
 
@@ -1269,8 +1269,9 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit`, `tinyecs::mipmap` | none | both |
-| `tinyecs::final_pass`, with the vertex shader of `tinyecs::blit` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE` or `ACES_FITTED` | fragment |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass` when it is the vertex shader of that | both |
+| `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE` | fragment |
+| `tinyecs::mipmap` | none | both |
 
 The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.

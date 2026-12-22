@@ -59,6 +59,8 @@ internal static class PbrShader
 			point_near_z: array<vec4f, 2>,
 		}
 		@group(3) @binding(0) var<uniform> lights: Lights;
+		@group(3) @binding(4) var tinyecs_tone_table: texture_2d<f32>;
+		@group(3) @binding(5) var tinyecs_tone_sampler: sampler;
 
 		struct StandardMaterial {
 			base_color: vec4f,
@@ -268,11 +270,13 @@ internal static class PbrShader
 		}
 
 		fn tone_mapping(in: vec4f) -> vec4f {
-			return vec4f(tinyecs_tone_curve(view.tonemapping, in.rgb), in.a);
+			return tinyecs_tone_mapping(view.tonemapping, in, tinyecs_tone_table, tinyecs_tone_sampler);
 		}
 
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
-			return apply_alpha_mode(tone_mapping(vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a)));
+			// What a camera with Hdr can keep. Before a curve only infinity is too much: less would change the hue.
+			let most = select(1e15, tinyecs_most_light, view.tonemapping == 0);
+			return apply_alpha_mode(tone_mapping(vec4f(min(color.rgb, vec3f(most)), color.a)));
 		}
 		""";
 

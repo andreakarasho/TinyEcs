@@ -60,6 +60,7 @@ public sealed class HdrTests : LitScene
 	[InlineData(Tonemapping.Reinhard)]
 	[InlineData(Tonemapping.ReinhardLuminance)]
 	[InlineData(Tonemapping.AcesFitted)]
+	[InlineData(Tonemapping.TonyMcMapface)]
 	public void CurveInTheLastPass(Tonemapping curve)
 	{
 		Curve = curve;
@@ -128,6 +129,22 @@ public sealed class HdrTests : LitScene
 		Wall(new() { BaseColor = Color.Black, Emissive = new(float.PositiveInfinity) });
 		Frame();
 		Assert.Equal(White, Pixel());
+	}
+
+	// The 8 bits of a camera without Hdr cut alpha off at 1 by themselves.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AlphaAboveOneIsOne(bool isPremultiplied)
+	{
+		World.Get<Camera>(_camera).ClearColor = ClearColorConfig.Custom(Color.Srgb(0.5f, 0.5f, 0.5f));
+		Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), Unlit(Color.Srgb(0.4f, 0, 0, 1.5f)) with { AlphaMode = isPremultiplied ? AlphaMode.Premultiplied : AlphaMode.Blend });
+		Frame();
+		var without = All();
+		Assert.Equal((isPremultiplied ? 102 : 123, 0, 0, 255), Pixel());
+		SetHdr(true);
+		Frame();
+		AreAlike(without, All(), 1);
 	}
 
 	private struct Unlimited : IMaterial<Unlimited>
@@ -261,6 +278,28 @@ public sealed class Hdr2dTests : IDisposable
 		Assert.Empty(_h.Errors);
 		for (var i = 0; i < with.Length; i++)
 			Assert.True(Math.Abs(with[i] - without[i]) <= 1, $"({i / 4 % 64}, {i / 256}), channel {i % 4}: expected {without[i]}, got {with[i]}");
+	}
+
+	// As in AlphaAboveOneIsOne.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AlphaAboveOneIsOne(bool isMesh)
+	{
+		var camera = _h.SpawnCamera(0, ClearColorConfig.Custom(Color.Srgb(0.5f, 0.5f, 0.5f)));
+		var color = Color.Srgb(0.4f, 0, 0, 1.5f);
+		if (isMesh)
+			World.Entity().Set(new Transform()).Set(new Mesh2d { Mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(32, 32)) })
+				.Set(new MeshMaterial2d<ColorMaterial> { Material = _h.App.GetResource<Assets<ColorMaterial>>().Add(new() { Color = color, AlphaMode = AlphaMode2d.Blend }) });
+		else
+			World.Entity().Set(new Transform()).Set(Sprite.FromColor(color, new(32, 32)));
+		_h.Frame();
+		var without = (_h.Pixel(32, 32), _h.Pixel(4, 4));
+		Assert.Equal(((isMesh ? 102 : 123, 0, 0, 255), (128, 128, 128, 255)), without);
+		World.Entity(camera).Set<Hdr>();
+		_h.Frame();
+		Assert.Empty(_h.Errors);
+		Assert.Equal(without, (_h.Pixel(32, 32), _h.Pixel(4, 4)));
 	}
 
 	[GpuTheory]

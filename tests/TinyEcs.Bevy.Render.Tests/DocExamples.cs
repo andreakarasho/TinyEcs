@@ -400,6 +400,7 @@ public class DocExamples
 		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = Stripes3d.Shader }) });
 		var camera = h.Spawn(new Camera3d(), new Camera { Target = new() { Image = h.Target } });
 		app.GetWorld().Set(camera, Transform.FromXYZ(0, 0, 3));
+		app.GetWorld().Set(camera, Tonemapping.ReinhardLuminance); // bright green stays green
 		h.Spawn(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(4, 4)) },
 			new MeshMaterial3d<Stripes3d> { Material = app.GetResource<Assets<Stripes3d>>().Add(new()) });
 		var sun = h.Spawn(new DirectionalLight { Illuminance = 3000 });

@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\Luts\tony_mc_mapface.dds" LogicalName="tony_mc_mapface.dds" />
+    <None Include="Assets\Luts\tony_mc_mapface.LICENSE-MIT.txt" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
   </ItemGroup>
 

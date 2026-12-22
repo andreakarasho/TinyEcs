@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render;
@@ -123,16 +124,17 @@ public struct RenderPlugin : IPlugin
 		var images = render.Own(new GpuImages(device));
 		var pipelines = render.Own(new PipelineCache(device));
 		render.Own(new BindGroups(device, images));
-		render.Own(new ViewUniforms(device));
+		var table = render.Own(new ToneTable(device));
+		render.Own(new ViewUniforms(device, table));
 		render.Own(new Outputs(device, images, views));
 		render.Own(new CameraTextures(device));
 		render.Own(new WindowSurface(device));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
-		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.Tonemapping });
+		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
-		render.Own(new FinalPass(device, pipelines, blitter, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource })));
+		render.Own(new FinalPass(device, pipelines, blitter, table, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
@@ -156,8 +158,8 @@ public struct RenderPlugin : IPlugin
 		render.ConfigureSets(ViewSets.Cameras, ViewSets.Extra, ViewSets.Upload).Chain();
 		// A chain does not reach across a set without systems, as Extra may be.
 		render.ConfigureSets(ViewSets.Cameras).Before(ViewSets.Upload);
-		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs)
-				=> PrepareCameras(window.Value, views.Value.Views, extra.Value.Views, outputs.Value))
+		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs, Res<ToneTable> table)
+				=> PrepareCameras(window.Value, views.Value.Views, extra.Value.Views, outputs.Value, table.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).Build();
 		render.AddSystem((Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
 				=> UploadViews(views.Value.Views, extra.Value.Views, uniforms.Value, phases.Value))
@@ -177,7 +179,7 @@ public struct RenderPlugin : IPlugin
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
-	private static void PrepareCameras(ExtractedWindow window, List<ExtractedView> views, List<ExtraView> extra, Outputs outputs)
+	private static void PrepareCameras(ExtractedWindow window, List<ExtractedView> views, List<ExtraView> extra, Outputs outputs, ToneTable table)
 	{
 		outputs.Begin(window);
 		extra.Clear();
@@ -192,6 +194,7 @@ public struct RenderPlugin : IPlugin
 				views[kept++] = view;
 		}
 		views.RemoveRange(kept, views.Count - kept);
+		table.Prepare(CollectionsMarshal.AsSpan(views));
 	}
 
 	private static void UploadViews(List<ExtractedView> views, List<ExtraView> extra, ViewUniforms uniforms, RenderPhases phases)

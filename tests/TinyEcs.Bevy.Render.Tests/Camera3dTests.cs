@@ -40,9 +40,20 @@ public class Camera3dTests
 		Assert.Equal((ProjectionKind.Perspective, MathF.PI / 4, 0.1f, 1000f), (projection.Kind, projection.Fov, projection.Near, projection.Far));
 		Assert.True(world.Get<Camera>(camera).IsActive);
 		Assert.Equal(9.7f, world.Get<Exposure>(camera).Ev100);
-		Assert.Equal(Tonemapping.ReinhardLuminance, world.Get<Tonemapping>(camera));
+		Assert.Equal(Tonemapping.TonyMcMapface, world.Get<Tonemapping>(camera));
 		Assert.Equal(Msaa.Sample4, world.Get<Msaa>(camera));
 		Assert.Equal(Vector3.One, world.Get<Transform>(camera).Scale);
+	}
+
+	[Fact]
+	public void DefaultOfCamera3d()
+	{
+		var app = NewApp(out _);
+		var world = app.GetWorld();
+		var (in3d, in2d) = (world.Entity().Set(new Camera3d()).ID, world.Entity().Set(new Camera2d()).ID);
+		app.Update();
+		Assert.Equal(Tonemapping.TonyMcMapface, world.Get<Tonemapping>(in3d));
+		Assert.False(world.Has<Tonemapping>(in2d));
 	}
 
 	[Fact]
