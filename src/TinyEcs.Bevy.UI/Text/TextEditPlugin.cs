@@ -494,7 +494,7 @@ public sealed class UiTextEditPlugin : IPlugin
         {
             var so = selfEdit.Value;
             var width = so.ContentRight - so.ContentLeft;
-            a.Wrap = !noWrap && so.Active && so.Entity == e && width > 0 ? width : int.MaxValue;
+            a.Wrap = !noWrap && so.Active && so.Entity == e && width > 0 ? width + SelfEditGeometry.WidthMargin : int.MaxValue;
             a.WrapWidth = (int)a.Wrap;
         }
 
@@ -504,6 +504,7 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, m) = multiQ.Get(e);
             current = m.Ref.Value ?? string.Empty; a.WrapWidth = m.Ref.WrapWidth;
             a.WrapStyle = m.Ref.Style;
+            if (a.WrapStyle != null) a.ForgetRows();
         }
         else if (isMasked)
         {
@@ -523,6 +524,8 @@ public sealed class UiTextEditPlugin : IPlugin
 
         if (newField || externallyChanged || modeChanged)
         {
+            // Not when the program answers what was just typed.
+            bool hold = externallyChanged && a.Followed == a.Caret;
             a.Entity = e;
             a.Masked = isMasked;
             a.Multiline = wantMulti;
@@ -536,6 +539,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.State.RowCountPerPage = ActiveTextEdit.RowsPerPage;
             a.State.Cursor = a.Buffer.Length;
             a.KeepHistory(rebound: true);
+            a.Held = hold ? a.Caret : null;
             if (newField)
             {
                 // A click that moves focus here must not pair with a click on the
@@ -1424,6 +1428,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Query<Data<ComputedNode>> computed)
     {
         var a = edit.Value;
+        a.RowMoves = false;
         foreach (var (ent, geom) in geoms)
         {
             ref var g = ref geom.Ref;
@@ -1455,9 +1460,10 @@ public sealed class UiTextEditPlugin : IPlugin
                     if (frameNode.Ref.Clips && !frameNode.Ref.ScrollsY && visible >= inkHeight)
                     {
                         want = g.Scroll;
-                        if (caretY + inkHeight - want > visible - FollowMargin)
+                        bool follow = a.Held != a.Caret;
+                        if (follow && caretY + inkHeight - want > visible - FollowMargin)
                             want = caretY + inkHeight - visible + FollowMargin;
-                        if (caretY - want < FollowMargin)
+                        if (follow && caretY - want < FollowMargin)
                             want = caretY - FollowMargin;
                         want = Math.Clamp(want, 0f, MathF.Max(0f, a.RowTop(a.TextRows.Count) / s - visible));
                     }
@@ -1477,6 +1483,7 @@ public sealed class UiTextEditPlugin : IPlugin
             if (want == g.Scroll)
                 continue;
             g.Scroll = want;
+            a.RowMoves |= wrapped && ent.Ref == a.Entity;
             if (wrapped) rowNode.Ref.Top = Val.Px(-want);
             else rowNode.Ref.Left = Val.Px(g.RowLeft - want);
             nodes.SetChanged<Node>(g.Row);

@@ -18,7 +18,8 @@ public interface ITextMeasurer
     /// <param name="text">The text to measure.</param>
     /// <param name="fontId">Font identifier.</param>
     /// <param name="fontSize">Font size in pixels.</param>
-    /// <param name="letterSpacing">Extra spacing between characters.</param>
+    /// <param name="letterSpacing">Extra spacing between the letters of a line: none before the first or behind the
+    /// last, so a line of one letter is as wide as without. The text editor puts its caret in the middle of it.</param>
     /// <param name="maxWidth">Wrap width in pixels, or ≤ 0 for no wrap.</param>
     /// <returns>The dimensions of the rendered text.</returns>
     Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0);
@@ -52,6 +53,7 @@ public class SimpleTextMeasurer : ITextMeasurer
             return new Dimensions(0, lineHeight);
 
         float charWidth = fontSize * CharacterWidthRatio + letterSpacing;
+        float LineWidth(int letters) => letters == 0 ? 0 : letters * charWidth - letterSpacing;
         float maxLineWidth = 0;
         int lineCount = 1;
         int currentLineLength = 0;
@@ -60,7 +62,7 @@ public class SimpleTextMeasurer : ITextMeasurer
         {
             if (text[i] == '\n')
             {
-                float lineWidth = currentLineLength * charWidth;
+                float lineWidth = LineWidth(currentLineLength);
                 if (lineWidth > maxLineWidth)
                     maxLineWidth = lineWidth;
                 currentLineLength = 0;
@@ -73,7 +75,7 @@ public class SimpleTextMeasurer : ITextMeasurer
         }
 
         // Account for the last line
-        float lastLineWidth = currentLineLength * charWidth;
+        float lastLineWidth = LineWidth(currentLineLength);
         if (lastLineWidth > maxLineWidth)
             maxLineWidth = lastLineWidth;
 

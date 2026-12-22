@@ -731,7 +731,8 @@ Tab-indent / Shift+Tab-outdent / column-preserving Up/Down, completion offers
 horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`
 `CharInput`. An emoji, two UTF-16 units and two `CharInput`s, is one character: the
 caret steps over it and it is typed, deleted and undone whole. A typed half without
-the other is dropped. What is made of several code points (a family joined by ZWJ,
+the other is dropped. What a `TextLimit` or a `ReadOnlyText` refuses is no undo step; a text
+the program sets drops the steps. What is made of several code points (a family joined by ZWJ,
 a flag, a letter with a combining accent) is several characters.
 
 **Two field shapes.**
@@ -751,6 +752,9 @@ a flag, a letter with a combining accent) is several characters.
 A wrapped `UiTextField` keeps its caret in view too: give the frame `Overflow.Scroll` and a
 `ScrollPosition` and it is scrolled when the caret moves (the wheel scrolls it freely in
 between); in a frame with `Overflow.Clip` the text moves up, as a single line moves left.
+The scroll containers around it follow the caret as well, a page that a form is in. Only what the
+user does and gaining the focus scrolls: a text the program sets does not, except that a
+self-editable node still scrolls the nearest container to its end.
 
 **Metrics.** `ITextEditMeasurer : ITextMeasurer` adds `MeasureWidth`,
 `LineHeight`, `CaretMetrics` (the ink band: Top / Height / Cell) and
@@ -759,7 +763,8 @@ between); in a frame with `Overflow.Clip` the text moves up, as a single line mo
 `UiPlugin.TextMeasurer` implements it, carets match the glyphs exactly;
 otherwise `TextEditMeasurer.For` derives them from `MeasureText`. A `TextSpacing` on the
 entity with the `Text` counts for the caret, the selection and clicks as it does for the
-letters: a caret between two letters is in the middle of the space between them. A
+letters: a caret between two letters is in the middle of the space between them, and
+there is none behind the last letter, which `MeasureText` has to leave out. A
 `MultilineText` is drawn without it.
 
 **Clipboard.** `UiClipboard` resource; the host sets `Backend`

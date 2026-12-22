@@ -139,7 +139,7 @@ public class UiMarkupStyleTests
 			+ "<div id=c style='line-height: 150%; text-transform: capitalize'><span id=d style='font-size: 20px'>ab cd</span></div>");
 		p.Update(2);
 		Assert.Equal((30f, 12f), (p.Box(p.Run(p.E("a"))).W, p.Box(p.Run(p.E("a"))).H));
-		Assert.Equal((35f, 20f, "AB CD"), (p.Box(p.Run(p.E("b"))).W, p.Box(p.Run(p.E("b"))).H, p.Text(p.E("b"))));
+		Assert.Equal((34f, 20f, "AB CD"), (p.Box(p.Run(p.E("b"))).W, p.Box(p.Run(p.E("b"))).H, p.Text(p.E("b"))));
 		// A number is times the font it lands on, an em or a percent the px where it was written.
 		Assert.Equal((13f, 40f), (p.Box(p.Run(p.E("in"))).W, p.Box(p.Run(p.E("in"))).H));
 		Assert.Equal((15f, "Ab Cd"), (p.Box(p.Run(p.E("d"))).H, p.Text(p.E("d"))));

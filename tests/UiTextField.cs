@@ -1065,6 +1065,260 @@ public class UiTextFieldTests
 		CaretIsInView(app, field, "Left");
 	}
 
+	// A page of 200 that scrolls, a field of 80 in it below 60 of something else.
+	private static (ulong Page, ulong Frame, ulong Glyph) SpawnInPage(App app, Overflow overflow, string text)
+	{
+		(ulong Page, ulong Frame, ulong Glyph) ids = default;
+		app.AddSystem((Commands c, Res<ActiveTextEdit> edit) =>
+		{
+			var page = c.Spawn().Insert(new BackgroundColor(UiColor.White)).Insert(new ScrollPosition()).Insert(new UiNode
+			{
+				PositionType = PositionType.Absolute, Width = Val.Px(300), Height = Val.Px(200), Overflow = Overflow.Scroll, FlexDirection = FlexDirection.Column,
+			});
+			var head = c.Spawn().Insert(new UiNode { Width = Val.Px(100), Height = Val.Px(60), FlexShrink = 0 });
+			var frame = c.Spawn().Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(80), FlexShrink = 0, Overflow = overflow })
+				.Insert(new BackgroundColor(UiColor.White)).Insert(new ScrollPosition());
+			var tail = c.Spawn().Insert(new UiNode { Width = Val.Px(100), Height = Val.Px(1000), FlexShrink = 0 });
+			page.AddChild(head);
+			page.AddChild(frame);
+			page.AddChild(tail);
+			ids = (page.Id, frame.Id, UiTextField.Spawn(c, edit.Value.Measurer, frame, new UiTextFieldOptions
+			{
+				Font = new TextFont { Size = 16 }, Color = UiColor.Black, Initial = text, Multiline = true, WrapWidth = 180,
+			}));
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = ids.Glyph;
+		return ids;
+	}
+
+	private static void ScrollTo(App app, ulong container, float y)
+	{
+		app.GetWorld().Set(container, new ScrollPosition { OffsetY = y });
+		for (var i = 0; i < 4; i++) app.Update();
+	}
+
+	[Theory]
+	[InlineData(Overflow.Clip, 1f)]
+	[InlineData(Overflow.Scroll, 1f)]
+	[InlineData(Overflow.Clip, 0.9f)]
+	[InlineData(Overflow.Scroll, 0.9f)]
+	public void A_field_in_view_never_moves_the_page_it_is_in(Overflow overflow, float scale)
+	{
+		var app = MakeApp();
+		app.GetResource<UiScale>().Value = scale;
+		app.GetResource<UiClipboard>().Backend = new FakeClipboard { Text = Lines + "\n" + Lines };
+		var (page, frame, glyph) = SpawnInPage(app, overflow, Lines);
+		void Stays(string when)
+		{
+			CaretIsInView(app, (frame, glyph), when);
+			Assert.True(app.GetWorld().Get<ScrollPosition>(page).OffsetY == 0, when);
+		}
+		Stays("focused");
+		PressKey(app, KeyCode.Home, KeyCode.LeftControl);
+		Stays("Ctrl+Home");
+		PressKey(app, KeyCode.V, KeyCode.LeftControl);
+		Stays("pasted");
+		PressKey(app, KeyCode.End, KeyCode.LeftControl);
+		Stays("Ctrl+End");
+	}
+
+	[Theory]
+	[InlineData(Overflow.Clip)]
+	[InlineData(Overflow.Scroll)]
+	[InlineData(Overflow.Visible)]
+	public void Typing_brings_back_a_page_that_was_scrolled_away(Overflow overflow)
+	{
+		var app = MakeApp();
+		var (page, frame, glyph) = SpawnInPage(app, overflow, "0\n1");
+		CaretIsInView(app, (frame, glyph), "focused");
+		foreach (var away in new[] { 400f, 0f })
+		{
+			ScrollTo(app, page, away);
+			Assert.Equal(away, app.GetWorld().Get<ScrollPosition>(page).OffsetY);
+			Type(app, "x");
+			CaretIsInView(app, (frame, glyph), "typed");
+			Assert.InRange(app.GetWorld().Get<ScrollPosition>(page).OffsetY, 0, 100);
+		}
+	}
+
+	// A log that has the focus and is read further up.
+	[Theory]
+	[InlineData(Overflow.Clip)]
+	[InlineData(Overflow.Scroll)]
+	[InlineData(Overflow.Visible)]
+	public void A_text_the_program_changes_scrolls_nothing(Overflow overflow)
+	{
+		var app = MakeApp();
+		var (page, frame, glyph) = SpawnInPage(app, overflow, Lines);
+		CaretIsInView(app, (glyph, glyph), "focused");
+		var world = app.GetWorld();
+		if (overflow == Overflow.Clip) PressKey(app, KeyCode.Home, KeyCode.LeftControl);
+		for (var i = 0; i < 4; i++) app.Update();
+		if (overflow == Overflow.Scroll) ScrollTo(app, frame, 20);
+		ScrollTo(app, page, 400);
+		(float, float, float) Places() => (world.Get<ScrollPosition>(page).OffsetY, world.Get<ScrollPosition>(frame).OffsetY,
+			world.Get<ComputedNode>(glyph).Position.Y - world.Get<ComputedNode>(frame).Position.Y);
+		var before = Places();
+		Assert.Equal(400, before.Item1);
+		for (var n = 0; n < 3; n++)
+		{
+			world.Get<MultilineText>(glyph).Value += "\nmore";
+			for (var i = 0; i < 4; i++) app.Update();
+			Assert.Equal(before, Places());
+		}
+		Type(app, "x");
+		Assert.EndsWith("morex", world.Get<MultilineText>(glyph).Value);
+		CaretIsInView(app, (overflow == Overflow.Visible ? glyph : frame, glyph), "typed");
+		Assert.NotEqual(400, world.Get<ScrollPosition>(page).OffsetY);
+
+		// The program answers what was typed: the caret of that is followed.
+		if (overflow != Overflow.Scroll) return;
+		ScrollTo(app, frame, 0);
+		app.SendEvent(new CharInput { Value = 'y' });
+		app.Update();
+		world.Get<MultilineText>(glyph).Value = world.Get<MultilineText>(glyph).Value.ToUpperInvariant();
+		CaretIsInView(app, (frame, glyph), "changed as it was typed");
+	}
+
+	// A self-editable log shows its end, as it always did; the page around its scroller stays.
+	[Fact]
+	public void A_self_editable_log_follows_its_end_in_its_own_scroller_only()
+	{
+		var app = MakeApp();
+		(ulong Page, ulong Frame, ulong Log) ids = default;
+		app.AddSystem((Commands c) =>
+		{
+			var page = c.Spawn().Insert(new ScrollPosition()).Insert(new UiNode
+			{
+				PositionType = PositionType.Absolute, Width = Val.Px(300), Height = Val.Px(200), Overflow = Overflow.Scroll, FlexDirection = FlexDirection.Column,
+			});
+			var frame = c.Spawn().Insert(new ScrollPosition())
+				.Insert(new UiNode { Width = Val.Px(200), Height = Val.Px(80), FlexShrink = 0, Overflow = Overflow.Scroll, FlexDirection = FlexDirection.Column });
+			var log = c.Spawn().Insert(new UiNode { FlexShrink = 0 }).Insert(new UiText(Lines)).Insert(new TextFont { Size = 16 })
+				.Insert<TextInput>().Insert(new EditableText { Multiline = true });
+			var tail = c.Spawn().Insert(new UiNode { Width = Val.Px(100), Height = Val.Px(1000), FlexShrink = 0 });
+			frame.AddChild(log);
+			page.AddChild(frame);
+			page.AddChild(tail);
+			ids = (page.Id, frame.Id, log.Id);
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		var more = "";
+		app.AddSystem((Query<Data<UiText>> texts) =>
+		{
+			if (more == "") return;
+			texts.Get(ids.Log).Deconstruct(out _, out var text);
+			text.Ref.Value += more;
+			texts.SetChanged<UiText>(ids.Log);
+			more = "";
+		}).InStage(BevyStage.Update).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = ids.Log;
+		ScrollTo(app, ids.Page, 60);
+		var world = app.GetWorld();
+		var end = world.Get<ScrollPosition>(ids.Frame).OffsetY;
+		Assert.True(end > 50);
+		ScrollTo(app, ids.Page, 400);
+		more = "\nmore\nmore";
+		for (var i = 0; i < 6; i++) app.Update();
+		Assert.True(world.Get<ScrollPosition>(ids.Frame).OffsetY > end + 20);
+		Assert.Equal(400, world.Get<ScrollPosition>(ids.Page).OffsetY);
+		Type(app, "x");
+		for (var i = 0; i < 4; i++) app.Update();
+		Assert.InRange(world.Get<ScrollPosition>(ids.Page).OffsetY, 0, 80);
+	}
+
+	private sealed class CountedWraps : ITextEditMeasurer
+	{
+		public int Count;
+		private readonly ITextEditMeasurer _m = TextEditMeasurer.For(new SimpleTextMeasurer());
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0) => _m.MeasureText(text, fontId, fontSize, letterSpacing, maxWidth);
+		public float MeasureWidth(string text, ushort fontId, ushort fontSize) => _m.MeasureWidth(text, fontId, fontSize);
+		public float LineHeight(ushort fontId, ushort fontSize) => _m.LineHeight(fontId, fontSize);
+		public (float Top, float Height, float Cell) CaretMetrics(ushort fontId, ushort fontSize) => _m.CaretMetrics(fontId, fontSize);
+		public void WrapRows(string text, ushort fontId, ushort fontSize, int wrapWidth, object? style, System.Collections.Generic.List<TextRow> rows)
+		{
+			Count++;
+			_m.WrapRows(text, fontId, fontSize, style is int[] width ? width[0] : wrapWidth, style, rows);
+		}
+	}
+
+	// A host may change its style in place, so its rows are of one frame; a click asks for every one of them.
+	[Fact]
+	public void A_field_with_a_style_wraps_once_a_frame()
+	{
+		var app = MakeApp();
+		var measurer = new CountedWraps();
+		var edit = app.GetResource<ActiveTextEdit>();
+		edit.Bind(measurer);
+		var field = SpawnWrapped(app, Lines + " some words", 180);
+		int[] style = [180];
+		app.GetWorld().Get<MultilineText>(field.Glyph).Style = style;
+		for (var i = 0; i < 4; i++) app.Update();
+		var before = measurer.Count;
+		app.Update();
+		Assert.InRange(measurer.Count - before, 1, 2);
+		before = measurer.Count;
+		Click(app, 110, 110);
+		Assert.InRange(measurer.Count - before, 2, 4);
+
+		var rows = edit.TextRows.Count;
+		style[0] = 60;
+		app.Update();
+		Assert.True(edit.TextRows.Count > rows);
+	}
+
+	[Fact]
+	public void The_rows_can_be_read_while_they_are_walked()
+	{
+		var edit = new ActiveTextEdit { Multiline = true };
+		edit.SetBuffer(Lines);
+		var chars = 0;
+		foreach (var row in edit.Rows) chars += edit.Rows[edit.Rows.IndexOf(row)].Count;
+		Assert.Equal(Lines.Length, chars);
+		edit.SetBuffer("a\nb");
+		Assert.Equal(2, edit.Rows.Count);
+	}
+
+	// As wide as its text, at places where adding and subtracting them rounds.
+	[Theory]
+	[InlineData(0f)]
+	[InlineData(3f)]
+	public void A_field_as_wide_as_its_text_has_one_row(float padding)
+	{
+		for (var i = 0; i < 100; i++)
+		{
+			var app = MakeApp();
+			ulong id = 0;
+			app.AddSystem((Commands c) => id = c.Spawn()
+				.Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(3.3f + i * 0.37f), Padding = UiRect.All(padding) })
+				.Insert(new BackgroundColor(UiColor.White)).Insert(new UiText("some words here" + new string('x', i % 7)))
+				.Insert(new TextFont { Size = (ushort)(11 + i % 5) }).Insert<TextInput>().Insert(new EditableText { Multiline = true }).Id)
+				.InStage(BevyStage.Startup).SingleThreaded().Build();
+			app.RunStartup();
+			app.GetResource<InputFocus>().Entity = id;
+			for (var n = 0; n < 4; n++) app.Update();
+			Assert.True(app.GetResource<ActiveTextEdit>().Rows.Count == 1, $"at place {i}");
+		}
+	}
+
+	// The rule of ITextMeasurer: spacing is between letters, none behind the last.
+	[Fact]
+	public void Letter_spacing_is_between_letters()
+	{
+		var measurer = new SimpleTextMeasurer();
+		float Width(string text, float spacing) => measurer.MeasureText(text, 0, 10, spacing).Width;
+		Assert.Equal(6, Width("a", 4), 0.001f);
+		Assert.Equal(26, Width("a\nabc\nb", 4), 0.001f);
+		Assert.Equal(18, Width("abc", 0), 0.001f);
+		Assert.Equal(0, Width("\n", 4), 0.001f);
+		var edit = new ActiveTextEdit { FontSize = 10, LetterSpacing = 4 };
+		edit.SetBuffer("abc");
+		Assert.Equal((8, 18, 26), ((int)MathF.Round(edit.WidthUpTo(1)), (int)MathF.Round(edit.WidthUpTo(2)), (int)MathF.Round(edit.WidthUpTo(3))));
+	}
+
 	// A host's wrap may have a row for the empty line after a last '\n', or none.
 	private sealed class WithLastRow : ITextEditMeasurer
 	{

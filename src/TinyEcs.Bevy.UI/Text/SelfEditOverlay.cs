@@ -106,6 +106,9 @@ public sealed class SelfEditOverlay
 public static class SelfEditGeometry
 {
     public const float CaretWidth = 2f;
+    /// <summary>Layout arithmetic can leave a box this much smaller than the width its text was measured to: rows
+    /// are broken at a width this much larger, for painting and editing alike.</summary>
+    public const float WidthMargin = 0.01f;
     // A selected line break has no glyph. Without a stub the newline at the end
     // of a fully-selected line reads as "the selection stops at the last
     // character", which on an EMPTY line means no band at all.

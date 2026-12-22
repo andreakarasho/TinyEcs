@@ -22,9 +22,6 @@ internal struct UiPiece
 /// are made at, and moved to whole, physical pixels.</summary>
 internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 {
-	// Layout arithmetic can leave a box this much smaller than the width its text was measured to.
-	private const float WidthMargin = 0.01f;
-
 	// shortcut: line breaks are found again each frame, for all of a text (8.4 ms for 100,000 characters), keep them by
 	// text, font, size and width when a UI shows such texts.
 	private readonly List<TextLine> _lines = new();
@@ -42,7 +39,7 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 		if (measurer.Find(data.FontId) is { } font && !string.IsNullOrEmpty(data.Text))
 		{
 			var box = command.BoundingBox;
-			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, box.Width > 0 ? box.Width + WidthMargin : 0, data.WrapMode, _lines);
+			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, box.Width > 0 ? box.Width + SelfEditGeometry.WidthMargin : 0, data.WrapMode, _lines);
 
 			var natural = font.LineHeight(data.FontSize);
 			var lineHeight = data.LineHeight > 0 ? data.LineHeight : natural;

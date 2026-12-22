@@ -165,6 +165,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
 
     private readonly List<TextRow> _textRows = new();
     private readonly List<(int Start, int Count, int Width, int Height)> _rows = new();
+    private bool _rowsStale;
     private (int Version, float Wrap, ushort Font, ushort Size, float Letters, float Lines, int Measurer) _rowsOf;
 
     /// Row table for the current buffer, normalized so EVERY caret position has a
@@ -175,24 +176,28 @@ public sealed class ActiveTextEdit : ITextEditHandler
     {
         get
         {
+            var rows = TextRows;
+            if (!_rowsStale) return _rows;
+            _rowsStale = false;
             _rows.Clear();
-            foreach (var r in TextRows) _rows.Add((r.Start, r.Count, (int)r.Width, (int)r.Height));
+            foreach (var r in rows) _rows.Add((r.Start, r.Count, (int)r.Width, (int)r.Height));
             return _rows;
         }
     }
 
     /// Rows, to the fraction of a pixel. Cached — stb calls LayoutRow several times per
     /// keystroke and the overlay reads it every frame, while the wrap only changes on an
-    /// edit. Not with a WrapStyle: its host may change it in place.
+    /// edit. With a WrapStyle for a frame: its host may change it in place.
     internal List<TextRow> TextRows
     {
         get
         {
             var wrap = Wrap ?? WrapWidth * Scale;
             var now = (_version, wrap, FontId, LayoutSize, LetterSpacing, LineSpacing, Measurer.Version);
-            if (_rowsOf == now && _textRows.Count > 0 && WrapStyle == null)
+            if (_rowsOf == now && _textRows.Count > 0)
                 return _textRows;
             _rowsOf = now;
+            _rowsStale = true;
 
             var s = Display();
             var lineHeight = LineHeight;
@@ -223,6 +228,8 @@ public sealed class ActiveTextEdit : ITextEditHandler
             return _textRows;
         }
     }
+
+    internal void ForgetRows() => _rowsOf = default;
 
     /// Visual row holding a caret index, and the caret's column within it. A
     /// caret exactly at a row end belongs to the NEXT row (it sits before the
@@ -325,6 +332,14 @@ public sealed class ActiveTextEdit : ITextEditHandler
         int At(int index) => Whole(Math.Min(index, value.Length));
         (State.Cursor, State.SelectStart, State.SelectEnd) = (At(cursor), At(start), At(end));
     }
+
+    internal (int Cursor, int Start, int End, int Length) Caret => (State.Cursor, State.SelectStart, State.SelectEnd, Buffer.Length);
+
+    // The caret the scrolling followed last, and the one a text of the program left: that is not followed.
+    internal (int Cursor, int Start, int End, int Length)? Followed, Held;
+
+    // FollowCaret moved the row of the wrapped field: its box in the last layout is not where it will be.
+    internal bool RowMoves;
 
     // The first half of a typed surrogate pair, which waits for the second: they come as two events.
     internal char HighSurrogate;
