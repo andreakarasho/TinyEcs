@@ -120,6 +120,23 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 	private byte[] _uniforms = [];
 	private int _uniformSize;
 
+	/// <summary>Whether a uniform changed since the last <see cref="Upload"/>.</summary>
+	internal bool HasUnsent
+	{
+		get
+		{
+			foreach (var pages in _pages.Values)
+			{
+				foreach (var page in pages)
+				{
+					if (page.From < page.To)
+						return true;
+				}
+			}
+			return false;
+		}
+	}
+
 	public BindGroupBuilder Begin()
 	{
 		_bindings.Clear();
@@ -184,7 +201,7 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 	}
 
 	/// <summary>
-	/// Copies the uniforms of the frame to the GPU, before its commands. A page at a time: a write costs microseconds
+	/// Copies the uniforms of the frame to the GPU, before its passes. A page at a time: a write costs microseconds
 	/// however small it is, six of them on DirectX 12. Releases the pages that no bind group is in, but for one of each size.
 	/// </summary>
 	public unsafe void Upload()
