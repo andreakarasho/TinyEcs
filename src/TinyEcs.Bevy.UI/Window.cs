@@ -66,7 +66,7 @@ public struct UiManualClose;
 
 /// <summary>Per-frame drag state published by UiWindowPlugin's drag for
 /// late consumers (anchoring). Owner/FrameDelta are set every frame a window
-/// moves; JustReleased only on the release frame.</summary>
+/// moves (in px of a <see cref="Node"/>); JustReleased only on the release frame.</summary>
 public sealed class ActiveWindowDrag
 {
 	public ulong Owner;
@@ -268,6 +268,7 @@ public sealed class UiSurfaceBoundsPlugin : IPlugin
 	private static void ClampToSurface(
 		Res<UiSurface> surface,
 		Local<Vector2> lastSize,
+		UiNodeScale scale,
 		Query<Data<Node, ComputedNode>, Filter<With<UiMovable>>> movables)
 	{
 		var size = surface.Value.LogicalSize;
@@ -283,8 +284,8 @@ public sealed class UiSurfaceBoundsPlugin : IPlugin
 
 		foreach (var (ent, node, comp) in movables)
 		{
-			float w = comp.Ref.Size.X;
-			float h = comp.Ref.Size.Y;
+			float w = comp.Ref.Size.X / scale.Boxes;
+			float h = comp.Ref.Size.Y / scale.Boxes;
 
 			if (node.Ref.Left.Type == ValType.Px)
 			{

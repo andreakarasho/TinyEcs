@@ -245,6 +245,7 @@ internal record struct GridSpec(GridTemplate Template, GridPlacement? Place, Gri
 
 internal static class LayoutSystem
 {
+	public static float Usable(UiScale scale) => MathF.Max(0.01f, scale.Value);
 
 	public static void Run(
 		Res<UiSurface> surface,
@@ -264,7 +265,7 @@ internal static class LayoutSystem
 	{
 		var cache = cacheLocal.Value;
 		ref var c = ref ctx.Value;
-		var s = MathF.Max(0.01f, scale.Value.Value);
+		var s = Usable(scale.Value);
 
 		// Relayout gate: the tree only needs
 		// re-solving when a layout INPUT changed. `changed` carries one
@@ -326,7 +327,7 @@ internal static class LayoutSystem
 
 		var engine = c.Engine;
 		engine.LayoutDimensions = new Dimensions(surface.Value.LogicalSize.X * s, surface.Value.LogicalSize.Y * s);
-		engine.UpdateScrollContainers(c.ScrollDelta);
+		engine.UpdateScrollContainers(c.ScrollDelta * s);
 
 		foreach (var (eid, sp) in scrollPositions)
 		{

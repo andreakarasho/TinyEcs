@@ -78,6 +78,7 @@ public struct SetSliderValue
 public sealed class SliderDrag
 {
 	public ulong Slider;
+	// The pointer and the track in px of a Node.
 	internal float StartValue, StartPointer, TrackPixels, Last;
 }
 
@@ -90,6 +91,7 @@ public sealed class SliderQueries : CompositeSystemParam
 	public readonly Query<Data<ComputedNode, Node>> Computed;
 	public readonly Query<Data<TinyEcs.Parent>> Parents;
 	public readonly Query<Data<InteractionDisabled>> Disabled;
+	internal readonly UiNodeScale Scale;
 
 	public SliderQueries()
 	{
@@ -100,6 +102,7 @@ public sealed class SliderQueries : CompositeSystemParam
 		Computed = Add(new Query<Data<ComputedNode, Node>>());
 		Parents  = Add(new Query<Data<TinyEcs.Parent>>());
 		Disabled = Add(new Query<Data<InteractionDisabled>>());
+		Scale    = Add(new UiNodeScale());
 	}
 
 	public float StepOf(ulong slider)
@@ -129,7 +132,7 @@ public sealed class SliderPlugin : IPlugin
 
 		// PostUpdate: after the frame's value writes, before the layout pass.
 		app.AddSystem((Query<Data<Slider, SliderValue, SliderRange, ComputedNode, TinyEcs.Children>> sliders,
-				Query<Data<SliderThumb>> thumbs, Query<Data<Node>> nodes) => PositionThumbs(sliders, thumbs, nodes))
+				Query<Data<SliderThumb>> thumbs, Query<Data<Node>> nodes, UiNodeScale scale) => PositionThumbs(sliders, thumbs, nodes, scale.Boxes))
 			.InStage(Stage.PostUpdate).SingleThreaded().Build();
 
 		app.AddObserver<On<UiPointerDown>, Commands, ResMut<SliderDrag>, SliderQueries>(
@@ -195,17 +198,19 @@ public sealed class SliderPlugin : IPlugin
 
 	private static float Along(Vector2 v, bool vertical) => vertical ? v.Y : v.X;
 
-	/// The box the thumb moves in, inside a border in the layout: its offset in the slider's box, and its size.
-	private static (Vector2 At, Vector2 Size) Track(in ComputedNode computed, in Node node)
+	/// The box the thumb moves in, inside a border in the layout, in px of a Node: its place on the surface, and its size.
+	private static (Vector2 At, Vector2 Size) Track(in ComputedNode computed, in Node node, float scale)
 	{
-		var b = node.BorderInsets();
-		return (new Vector2(b.Left, b.Top), Vector2.Max(Vector2.Zero, computed.Size - new Vector2(b.Left + b.Right, b.Top + b.Bottom)));
+		var b = node.BorderInsets(scale);
+		return (computed.Position / scale + new Vector2(b.Left, b.Top),
+			Vector2.Max(Vector2.Zero, computed.Size / scale - new Vector2(b.Left + b.Right, b.Top + b.Bottom)));
 	}
 
 	private static void PositionThumbs(
 		Query<Data<Slider, SliderValue, SliderRange, ComputedNode, TinyEcs.Children>> sliders,
 		Query<Data<SliderThumb>> thumbs,
-		Query<Data<Node>> nodes)
+		Query<Data<Node>> nodes,
+		float scale)
 	{
 		foreach (var (ent, slider, value, range, computed, kids) in sliders)
 		{
@@ -217,7 +222,7 @@ public sealed class SliderPlugin : IPlugin
 
 			bool vertical = slider.Ref.Orientation == ScrollbarOrientation.Vertical;
 			var (_, sliderNode) = sliderRow;
-			var (_, size) = Track(computed.Ref, sliderNode.Ref);
+			var (_, size) = Track(computed.Ref, sliderNode.Ref, scale);
 			float thumbLen = ThumbLength(slider.Ref);
 			var span = range.Ref.Span;
 			float t = span == 0 ? 0f : Math.Clamp((value.Ref.Value - range.Ref.Start) / span, 0f, 1f);
@@ -255,10 +260,10 @@ public sealed class SliderPlugin : IPlugin
 		var (_, sl, value, range) = q.Sliders.Get(slider);
 		var (_, computed, node) = cRow;
 		bool vertical = sl.Ref.Orientation == ScrollbarOrientation.Vertical;
-		var track = Track(computed.Ref, node.Ref);
-		float origin = Along(computed.Ref.Position + track.At, vertical);
+		var track = Track(computed.Ref, node.Ref, q.Scale.Boxes);
+		float origin = Along(track.At, vertical);
 		float size = Along(track.Size, vertical);
-		float at = Along(pointer, vertical);
+		float at = Along(pointer / q.Scale.Now, vertical);
 		if (size <= 0f)
 			return;
 
@@ -315,7 +320,7 @@ public sealed class SliderPlugin : IPlugin
 		var (_, sl, _, range) = row;
 		if (drag.TrackPixels <= 0f) return;
 		bool vertical = sl.Ref.Orientation == ScrollbarOrientation.Vertical;
-		float delta = Along(pointer.Position, vertical) - drag.StartPointer;
+		float delta = Along(pointer.Position / q.Scale.Now, vertical) - drag.StartPointer;
 		float want = range.Ref.Clamp(drag.StartValue + delta / drag.TrackPixels * range.Ref.Span);
 		if (want == drag.Last) return;
 		drag.Last = want;

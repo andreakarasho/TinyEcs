@@ -210,6 +210,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public readonly Query<Data<UiModal>> Modals;
 	public readonly Query<Data<UiPointerEventsNone>> PassThrough;
 	public readonly Res<UiPickCache> Cache;
+	internal readonly UiNodeScale Scale;
 
 	public UiGesturePick()
 	{
@@ -222,6 +223,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		Modals = Add(new Query<Data<UiModal>>());
 		PassThrough = Add(new Query<Data<UiPointerEventsNone>>());
 		Cache = Add(new Res<UiPickCache>());
+		Scale = Add(new UiNodeScale());
 	}
 
 	// Bare test apps compose gesture systems without UiPlugin: an empty cache
@@ -234,6 +236,9 @@ public sealed class UiGesturePick : CompositeSystemParam
 
 	/// <summary><see cref="UiClayContext.MouseToLayout"/>; (1, 1) in an app without a layout, where gestures run too.</summary>
 	internal Vector2 MouseToLayout { get; private set; } = Vector2.One;
+
+	/// <summary>What the raw mouse is multiplied by to be in the px of a <see cref="Node"/>.</summary>
+	internal Vector2 MouseToNode => MouseToLayout / Scale.Now;
 
 	public override void Fetch(App app)
 	{
@@ -342,6 +347,36 @@ public sealed class UiGesturePick : CompositeSystemParam
 			cur = (ulong)p.Ref.Id;
 		}
 		return false;
+	}
+}
+
+/// <summary>
+/// System param: layout units per px of a <see cref="Node"/>, what <see cref="UiScale"/> makes of them. Boxes, the
+/// pick, the pointer and scroll offsets are in the layout's units; what is written to a Node, and every size a
+/// component declares, is not. 1 in an app without a <see cref="UiScale"/>, where gestures run too.
+/// </summary>
+internal sealed class UiNodeScale : ISystemParam
+{
+	/// <summary>This frame's, for the mouse and the pointer.</summary>
+	public float Now { get; private set; } = 1f;
+
+	/// <summary>The last layout's, for its boxes: before the layout runs, a new scale has not reached them.</summary>
+	public float Boxes { get; private set; } = 1f;
+
+	public void Initialize(App app) { }
+
+	public void Fetch(App app)
+	{
+		Now = app.HasResource<UiScale>() ? LayoutSystem.Usable(app.GetResource<UiScale>()) : 1f;
+		Boxes = app.HasResource<UiClayContext>() && app.GetResource<UiClayContext>().LastScale is > 0 and var last ? last : Now;
+	}
+
+	public SystemParamAccess GetAccess()
+	{
+		var access = new SystemParamAccess();
+		access.ReadResources.Add(typeof(UiScale));
+		access.ReadResources.Add(typeof(UiClayContext));
+		return access;
 	}
 }
 

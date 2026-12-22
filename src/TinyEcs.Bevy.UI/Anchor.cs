@@ -53,8 +53,9 @@ public sealed class UiAnchorPlugin : IPlugin
 			Commands commands,
 			Query<Data<UiAnchorable, Node, ComputedNode>> anchorablesQ,
 			Query<Data<UiAnchorMember>> membersQ,
-			Query<Data<Node>> nodeQ) =>
-			UpdateDropPreview(drag, preview, commands, anchorablesQ, membersQ, nodeQ, color, z))
+			Query<Data<Node>> nodeQ,
+			UiNodeScale scale) =>
+			UpdateDropPreview(drag, preview, commands, anchorablesQ, membersQ, nodeQ, scale.Boxes, color, z))
 			.InStage(Stage.Last).Build();
 	}
 
@@ -119,7 +120,8 @@ public sealed class UiAnchorPlugin : IPlugin
 		Commands commands,
 		ResMut<UiAnchorCounter> counter,
 		Query<Data<UiAnchorable, Node, ComputedNode>> anchorablesQ,
-		Query<Data<UiAnchorMember>> membersQ)
+		Query<Data<UiAnchorMember>> membersQ,
+		UiNodeScale scale)
 	{
 		var owner = drag.Value.JustReleased;
 		if (owner == 0) return;
@@ -129,6 +131,7 @@ public sealed class UiAnchorPlugin : IPlugin
 
 		if (!TryFindSnap(owner, ownerKind.Ref.Kind, ownerBb.Ref, anchorablesQ, out var pos, out var host))
 			return;
+		pos /= scale.Boxes;
 
 		ownerNode.Ref.PositionType = PositionType.Absolute;
 		ownerNode.Ref.Left = Val.Px(MathF.Round(pos.X));
@@ -151,6 +154,7 @@ public sealed class UiAnchorPlugin : IPlugin
 		Query<Data<UiAnchorable, Node, ComputedNode>> anchorablesQ,
 		Query<Data<UiAnchorMember>> membersQ,
 		Query<Data<Node>> nodeQ,
+		float scale,
 		UiColor color,
 		int z)
 	{
@@ -164,8 +168,9 @@ public sealed class UiAnchorPlugin : IPlugin
 			if (TryFindSnap(owner, ownerKind.Ref.Kind, ownerBb.Ref, anchorablesQ, out pos, out _))
 			{
 				show = true;
-				sw = ownerBb.Ref.Size.X;
-				sh = ownerBb.Ref.Size.Y;
+				pos /= scale;
+				sw = ownerBb.Ref.Size.X / scale;
+				sh = ownerBb.Ref.Size.Y / scale;
 			}
 		}
 
@@ -220,7 +225,7 @@ public sealed class UiAnchorPlugin : IPlugin
 	}
 
 	// Nearest-edge snap target for `owner` against the closest overlapping
-	// same-kind window. Shared by drop (commit) and preview (ghost).
+	// same-kind window, in the layout's units. Shared by drop (commit) and preview (ghost).
 	private static bool TryFindSnap(
 		ulong owner, int kind, ComputedNode ob,
 		Query<Data<UiAnchorable, Node, ComputedNode>> anchorablesQ,

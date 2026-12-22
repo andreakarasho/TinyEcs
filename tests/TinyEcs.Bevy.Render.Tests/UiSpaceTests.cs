@@ -99,6 +99,51 @@ public class UiSpaceTests
 		Assert.Equal(_mouse.Position * factor, Pointer.Position);
 	}
 
+	[Theory]
+	[InlineData(1, 1)]
+	[InlineData(1, 2)]
+	[InlineData(2, 1)]
+	[InlineData(1.5f, 1.25f)]
+	[InlineData(0.5f, 2)]
+	public void DraggedAndResizedWindowsFollowTheMouseOnTheOutput(float uiScale, float zoom)
+	{
+		Start(new Window { LogicalSize = new(640, 360), ScaleFactor = 2, Handle = Open });
+		_app.AddPlugin(new UiWindowPlugin());
+		_app.AddPlugin(new UiResizablePlugin());
+		_app.GetResource<UiScale>().Value = uiScale;
+		_app.GetResource<UiZoom>().Value = zoom;
+		var window = _app.GetWorld().Entity()
+			.Set(TinyEcs.Bevy.UI.Node.Default with { PositionType = PositionType.Absolute, Left = Val.Px(40), Top = Val.Px(40), Width = Val.Px(80), Height = Val.Px(80) })
+			.Set(new BackgroundColor(UI.Paint.Color.White)).Set(new GlobalZIndex(1)).Set(new UiResizable()).Set<UiMovable>();
+		for (var i = 0; i < 3; i++)
+			_app.Update();
+
+		// In logical px of the window, as the mouse is.
+		(Vector2 At, Vector2 Size) Seen()
+		{
+			var toOutput = UiSpace.From(Surface.LogicalSize, Surface.PhysicalSize, uiScale).PixelsPerUnit / 2;
+			var box = _app.GetWorld().Get<ComputedNode>(window.ID);
+			return (Vector2.Round(box.Position * toOutput * 100) / 100, Vector2.Round(box.Size * toOutput * 100) / 100);
+		}
+		void Drag(Vector2 from, Vector2 by)
+		{
+			(_mouse.Position, _mouse.Down) = (from, MouseButtons.None);
+			_app.Update();
+			_mouse.Down = MouseButtons.Left;
+			_app.Update();
+			_mouse.Position += by;
+			_app.Update();
+			_mouse.Down = MouseButtons.None;
+			_app.Update();
+		}
+
+		Assert.Equal((new Vector2(40 * zoom), new Vector2(80 * zoom)), Seen());
+		Drag(new(60 * zoom), new(20, 10));
+		Assert.Equal((new Vector2(40 * zoom + 20, 40 * zoom + 10), new Vector2(80 * zoom)), Seen());
+		Drag(new Vector2(20, 10) + new Vector2(116 * zoom), new(20, 10));
+		Assert.Equal((new Vector2(40 * zoom + 20, 40 * zoom + 10), new Vector2(80 * zoom + 20, 80 * zoom + 10)), Seen());
+	}
+
 	[Fact]
 	public void WindowWithoutHandleKeepsTheLastSize()
 	{
