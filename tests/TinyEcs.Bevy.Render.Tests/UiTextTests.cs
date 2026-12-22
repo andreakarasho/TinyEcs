@@ -242,6 +242,38 @@ public class UiTextTests
 		Assert.All(p.Atlas.Pages, page => Assert.True(page.TakeChanged().IsEmpty));
 	}
 
+	// After a splash that needed several pages, they go: once, and not for a text that comes and goes.
+	[Fact]
+	public void PagesThatAreNotUsedGo()
+	{
+		var p = new Painter(64);
+		var (splash, label) = (p.Measured(new string(Enumerable.Range('!', 90).Select(c => (char)c).ToArray()), 300), p.Measured("abc"));
+		int Generations(RenderCommand[] frames, int count)
+		{
+			var emptied = 0;
+			for (var i = 0; i < count; i++)
+			{
+				var before = p.Atlas.Pages[0].Generation;
+				p.Atlas.BeginFrame();
+				p.Paint(frames[i % frames.Length]);
+				emptied += p.Atlas.Pages[0].Generation == before ? 0 : 1;
+			}
+			return emptied;
+		}
+
+		Generations([splash], 3);
+		var pages = p.Atlas.Pages.Count;
+		Assert.True(pages > 2);
+		Assert.Equal(0, Generations([splash], 200));
+		Assert.Equal(0, Generations([splash, label], 200));
+		Assert.Equal(pages, p.Atlas.Pages.Count);
+
+		Assert.Equal(1, Generations([label], 200));
+		Assert.Single(p.Atlas.Pages);
+		var other = new Painter();
+		Assert.Equal(Picture(other.Atlas, other.Paint(label), 60, 30), Picture(p.Atlas, p.Paint(label), 60, 30));
+	}
+
 	[Fact]
 	public void GlyphLargerThanTheLargestPageIsStretched()
 	{
@@ -540,6 +572,18 @@ public class UiTextTests
 				Assert.Equal(Shown(all), Shown(some));
 				Assert.Contains((byte)255, Shown(some));
 			}
+	}
+
+	// Set closer than they are wide, letters run to the left: the pen starts past the clip and ends in it.
+	[Fact]
+	public void LettersThatRunBackAreNotLeftOut()
+	{
+		var p = new Painter();
+		var command = Command(new string('H', 40), new BoundingBox(300, 0, 1000, 30), letterSpacing: -25);
+		var all = p.Paint(command);
+		var some = p.Paint(command, clip: new(0, 0, 100, 30));
+		Assert.Equal(all.Count(q => q.Rect.Max.X > 0 && q.Rect.Min.X < 100), some.Count(q => q.Rect.Max.X > 0 && q.Rect.Min.X < 100));
+		Assert.Contains(some, q => q.Rect.Min.X is > 0 and < 100);
 	}
 
 	// ── selection and caret ─────────────────────────────────────────────────

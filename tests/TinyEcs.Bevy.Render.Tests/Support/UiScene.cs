@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
 using TinyEcs.Bevy.UI.Render;
@@ -50,6 +51,36 @@ public abstract class UiScene : IDisposable
 		for (var i = 0; i < count; i++)
 			_h.Frame();
 		Assert.Empty(_h.Errors);
+	}
+
+	// For elements that must stay in the upper half: stripes under all of it, and what it looks like.
+	protected Vector4[] Rest()
+	{
+		for (var i = 0; i < 10; i++)
+			Box(i * 10, 0, 10, 100, i % 2 == 0 ? new UiColor(200, 100, 50) : new UiColor(20, 90, 160));
+		Frames();
+		return Lower();
+	}
+
+	private Vector4[] Lower() => Enumerable.Range(50 * 100, 50 * 100).Select(i => At(i % 100, i / 100)).ToArray();
+
+	protected void IsUnchanged(Vector4[] rest)
+	{
+		Assert.Equal(rest, Lower());
+		IsSound();
+	}
+
+	// What a GPU makes of a NaN, or of a box inside out, is up to its driver: the painter gives it none.
+	protected void IsSound()
+	{
+		var render = _h.Render.App;
+		var list = new UiPaintList(new(new FontTextMeasurer(_h.App.GetResource<UiFontRegistry>()), new GlyphAtlas(4096)), render.GetResource<GpuImages>());
+		list.Build(render.GetResource<ExtractedUi>(), 100, 100);
+		foreach (var quad in list.Quads)
+		{
+			Assert.All(MemoryMarshal.Cast<UiQuad, float>([quad]).ToArray(), value => Assert.True(float.IsFinite(value)));
+			Assert.True(quad.Box.X < quad.Box.Z && quad.Box.Y < quad.Box.W, $"{quad.Kind}: {quad.Box}");
+		}
 	}
 
 	protected Vector4 At(int x, int y)

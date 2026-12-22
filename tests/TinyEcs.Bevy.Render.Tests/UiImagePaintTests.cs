@@ -303,6 +303,7 @@ public sealed class UiImagePaintTests : UiScene
 	public void HostileImagesLeaveTheRest()
 	{
 		Start();
+		var rest = Rest();
 		var image = Picture(ImageFilter.Linear, "rg", "bw");
 		foreach (var bad in new[] { float.NaN, float.PositiveInfinity, 3e38f, 1e-30f, -1 })
 			foreach (var repeat in new[] { false, true })
@@ -312,9 +313,18 @@ public sealed class UiImagePaintTests : UiScene
 				Shown(Node(10, 10, bad, 20), image, Fit(BackgroundSize.Cover), repeat);
 				Shown(Node(bad, 10, 20, 20), image, Fit(BackgroundSize.Contain), repeat).Set(BorderRadius.All(bad));
 			}
-		Box(80, 80, 20, 20, Green);
 		Frames(3);
-		Is(Green, (90, 90));
+		IsUnchanged(rest);
+	}
+
+	[GpuFact]
+	public void ImageThatCannotBeTurnedLiesStraight()
+	{
+		Start();
+		Shown(Node(10, 10, 20, 20), Plain(2, 2, 'r'), ImageFit.Stretch with { Rotate = float.NaN });
+		Frames();
+		Is(Red, (10, 10), (29, 29));
+		Is(Black, (9, 9), (30, 30));
 	}
 
 	// ── markup ──────────────────────────────────────────────────────────────
