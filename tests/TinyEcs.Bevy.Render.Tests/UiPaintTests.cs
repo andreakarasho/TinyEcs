@@ -684,6 +684,55 @@ public sealed class UiPaintTests : IDisposable
 	}
 
 	[GpuFact]
+	public void PainterOfAGrowingBoxIsReportedOnce()
+	{
+		Start();
+		var node = Node(10, 10, 40, 0).Set(new UiCustom { Data = new Painter(_ => Assert.Fail("called")) });
+		for (var i = 0; i < 3; i++)
+		{
+			var grown = node.Get<UiNode>() with { Height = Val.Px(RenderHarness.Device.MaxTextureSize + 100 + i) };
+			_h.App.GetWorld().Set(node.ID, grown);
+			_h.Frame();
+		}
+		Assert.Single(_h.Errors);
+	}
+
+	[GpuFact]
+	public void NodesWithHostileNumbersLeaveTheRest()
+	{
+		Start();
+		var endless = Box(50, 10, float.PositiveInfinity, 20, Red);
+		Clip(endless);
+		var nowhere = Box(float.NaN, 40, 20, 20, White);
+		Clip(nowhere);
+		var inner = Child(nowhere, 10, 10, White);
+		Clip(inner);
+		Child(inner, 10, 10, White);
+		Box(10, 70, 40, 20, Green).Set(BorderRadius.All(float.PositiveInfinity));
+		Frames();
+		Is(Red, (50, 10), (99, 29));
+		Is(Black, (49, 20), (10, 70), (49, 89));
+		Is(Green, (30, 80), (11, 80));
+	}
+
+	[GpuTheory]
+	[InlineData(float.PositiveInfinity)]
+	[InlineData(3e38f)]
+	[InlineData(float.NaN)]
+	[InlineData(-1)]
+	public void HostileBlurIsPaintedWithoutAnError(float radius)
+	{
+		Start();
+		Box(0, 0, 100, 100, Red);
+		Node(10, 10, 40, 40).Set(new BackdropBlur { Radius = radius });
+		Node(60, 60, 20, 20).Set(new BoxShadow { Color = Green, BlurRadius = radius });
+		Box(90, 90, 10, 10, Blue);
+		Frames();
+		Near(Of(Red), At(30, 30));
+		Is(Blue, (95, 95));
+	}
+
+	[GpuFact]
 	public void UiCoversEveryCamera()
 	{
 		Start();

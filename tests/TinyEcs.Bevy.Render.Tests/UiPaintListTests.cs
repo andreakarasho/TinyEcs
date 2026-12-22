@@ -327,6 +327,88 @@ public class UiPaintListTests
 		Assert.Equal(new Vector4(10, 10, 30, 30), custom.Box);
 	}
 
+	[Theory]
+	[InlineData(float.PositiveInfinity, 200)]
+	[InlineData(3e38f, 200)]
+	[InlineData(float.NaN, 0)]
+	[InlineData(-5, 0)]
+	public void BlurIsNeverWiderThanTheOutput(float blur, float sigma)
+	{
+		_commands.Add(Command(RenderCommandType.Backdrop, 0, 0, 20, 20) with { Backdrop = new() { BlurRadius = blur } });
+		if (float.IsFinite(blur) && blur < 0)
+			// Published with the blur taken off its box.
+			_commands.Add(Command(RenderCommandType.Shadow, 14, 14, 12, 12) with { Shadow = new() { Color = Red, BlurRadius = blur } });
+		Build(100, 200);
+		Assert.Equal(sigma, _list.Steps[0].Sigma);
+		Assert.All(_list.Quads, q => Assert.Equal((0f, new Vector4(10, 20, 30, 60)), (q.Sigma, q.Box)));
+	}
+
+	[Theory]
+	[InlineData(float.NaN, 0, 10, 10)]
+	[InlineData(0, 0, float.NaN, 10)]
+	[InlineData(0, float.NegativeInfinity, 10, float.PositiveInfinity)]
+	[InlineData(float.PositiveInfinity, 0, 10, 10)]
+	[InlineData(50, 50, -20, -20)]
+	public void ClipWithoutAPlaceIsEmpty(float x, float y, float width, float height)
+	{
+		Clip(x, y, width, height);
+		Clip(0, 0, 20, 20);
+		Rect(0, 0, 50, 50);
+		EndClip();
+		EndClip();
+		Rect(x, y, width, height);
+		Rect(0, 0, 50, 50, Blue);
+		Build();
+		var (scissor, quad) = Assert.Single(Painted());
+		Assert.Equal((new UiScissor(0, 0, 100, 100), new Vector4(0, 0, 1, 1)), (scissor, quad.Color));
+	}
+
+	[Theory]
+	[InlineData(50, float.PositiveInfinity)]
+	[InlineData(50, 3e38f)]
+	[InlineData(50, 1e9f)]
+	public void EndlessBoxReachesTheEdge(float x, float width)
+	{
+		Clip(x, 10, width, width);
+		Clip(x, 0, 200, 200);
+		Rect(x, 0, width, width);
+		Build();
+		var (scissor, quad) = Assert.Single(Painted());
+		Assert.Equal(new UiScissor(50, 10, 50, 90), scissor);
+		Assert.Equal((50f, 0f), (quad.Box.X, quad.Box.Y));
+		Assert.InRange(quad.Box.Z, 100, 1e8f);
+		Assert.InRange(quad.Box.W, 100, 1e8f);
+	}
+
+	public static TheoryData<CornerRadius, Vector4> HostileRadii => new()
+	{
+		{ CornerRadius.All(float.PositiveInfinity), new(10) },
+		{ CornerRadius.All(3e38f), new(10) },
+		{ new(float.PositiveInfinity, 0, 0, 0), new(20, 0, 0, 0) },
+		{ new(-20, 10, 0, 0), new(0, 10, 0, 0) },
+		{ new(float.NaN, 5, 5, 5), new(0, 5, 5, 5) },
+	};
+
+	[Theory]
+	[MemberData(nameof(HostileRadii))]
+	public void RadiiFitWhateverTheyAre(CornerRadius radius, Vector4 expected)
+	{
+		Rect(0, 0, 40, 20, radius: radius);
+		Assert.Equal(expected, OnlyQuad().Radii);
+	}
+
+	[Fact]
+	public void SurfaceWithoutASizePaintsNothing()
+	{
+		Rect(0, 0, 10, 10);
+		foreach (var size in new[] { Vector2.Zero, new(float.NaN), new(-10) })
+		{
+			_ui.LogicalSize = size;
+			Build();
+			Assert.Empty(_list.Steps);
+		}
+	}
+
 	private static ScrollbarBar Bar(bool horizontal = false) => horizontal
 		? new() { Horizontal = true, TrackX = 0, TrackY = 42, TrackWidth = 50, TrackHeight = 8, ThumbTop = 10, ThumbHeight = 20 }
 		: new() { TrackX = 42, TrackY = 0, TrackWidth = 8, TrackHeight = 50, ThumbTop = 10, ThumbHeight = 20 };
@@ -444,6 +526,79 @@ public class UiPaintListTests
 		Assert.Contains(painted[(content + 1)..border], p => p.Quad.Box.W - p.Quad.Box.Y > 100);
 	}
 
+	[Theory]
+	[InlineData(1.25f)]
+	[InlineData(1.5f)]
+	[InlineData(2.25f)]
+	public void NeighboursInARowShareTheirEdges(float scale)
+	{
+		foreach (var count in new[] { 3, 7, 9, 12 })
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddPlugin(new UiPlugin { LogicalSize = new(1000, 1000) });
+			var world = app.GetWorld();
+			for (var width = 50; width < 400; width++)
+			{
+				var row = world.Entity().Set(UiNode.Default with
+				{
+					PositionType = PositionType.Absolute, Left = Val.Px(10), Top = Val.Px(width * 2), Width = Val.Px(width), Height = Val.Px(1),
+				});
+				for (var i = 0; i < count; i++)
+					world.AddChild(row.ID, world.Entity().Set(UiNode.Default with { FlexGrow = 1, FlexBasis = Val.Px(0), Height = Val.Px(1) }).Set(new BackgroundColor(Red)).ID);
+			}
+			app.Update();
+			_ui.Commands = app.GetResource<UiRenderCommands>().Span.ToArray();
+			_ui.Count = _ui.Commands.Length;
+			_ui.LogicalSize = new(1000, 1000);
+			_list.Build(_ui, (int)(1000 * scale), (int)(1000 * scale));
+			Assert.Equal(350 * count, _list.Quads.Count);
+			for (var i = 0; i < _list.Quads.Count; i++)
+				if (i % count > 0)
+					Assert.Equal(_list.Quads[i - 1].Box.Z, _list.Quads[i].Box.X);
+		}
+	}
+
+	[Theory]
+	[InlineData(1.25f)]
+	[InlineData(1.5f)]
+	public void WindowKeepsItsPictureWhereverItIs(float scale)
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
+		app.AddPlugin(new UiScrollbarPlugin());
+		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> uiScale, Res<ScrollbarOverlays> bars,
+				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides) =>
+				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides))
+			.InStage(Stage.Last).Build();
+		var world = app.GetWorld();
+		world.Entity().Set(new PrimaryWindow()).Set(new Window { LogicalSize = new(400, 400), Handle = new(WindowSystem.Win32, 1, 1) });
+		var node = UiNode.Default with { PositionType = PositionType.Absolute, Width = Val.Px(101), Height = Val.Px(91) };
+		var window = world.Entity().Set(node).Set(new BackgroundColor(UiColor.White)).Set(new BoxShadow { Color = Red, BlurRadius = 3, OffsetX = 1 });
+		for (var i = 0; i < 4; i++)
+			world.AddChild(window.ID, world.Entity().Set(UiNode.Default with { Width = Val.Px(5), Height = Val.Px(5), Margin = UiRect.All(1) })
+				.Set(new BackgroundColor(Red)).Set(new BackdropBlur { Radius = 1 }).Set(new UiCustom { Data = new NoPainter() }).ID);
+		var list = world.Entity().Set(UiNode.Default with { Width = Val.Px(41), Height = Val.Px(41), OverflowY = Overflow.Scroll })
+			.Set(new ScrollPosition()).Set(new UiScrollbar { Style = UiScrollbarStyle.Flat });
+		world.AddChild(window.ID, list.ID);
+		world.AddChild(list.ID, world.Entity().Set(UiNode.Default with { Width = Val.Px(23), Height = Val.Px(203), FlexShrink = 0 }).Set(new BackgroundColor(Blue)).ID);
+
+		string? first = null;
+		for (var at = 8; at < 16; at++)
+		{
+			world.Set(window.ID, node with { Left = Val.Px(at), Top = Val.Px(at * 3) });
+			for (var i = 0; i < 3; i++)
+				app.Update();
+			_list.Build(_ui, (int)(400 * scale), (int)(400 * scale));
+			var corner = _list.Quads.First(q => q.Color == Vector4.One).Box;
+			var origin = new Vector4(corner.X, corner.Y, corner.X, corner.Y);
+			Assert.Contains(_list.Steps, s => s.Scissor.Width < 100);
+			var picture = string.Join("\n", _list.Quads.Select(q => $"{q.Kind} {q.Box - origin}"))
+				+ string.Join("\n", _list.Steps.Select(s => $"{s.Kind} {s.Box - (s.Kind == UiStepKind.Quads ? default : origin)} "
+					+ (s.Scissor.Width < 100 ? s.Scissor with { X = s.Scissor.X - (int)corner.X, Y = s.Scissor.Y - (int)corner.Y } : default)));
+			Assert.Equal(first ??= picture, picture);
+		}
+	}
+
 	[Fact]
 	public void CopyDropsWhatIsGone()
 	{
@@ -463,6 +618,8 @@ public class UiPaintListTests
 		app.Update();
 		app.Update();
 		Assert.True(_ui.Count < count);
+		// Nothing keeps their texts and painters alive.
+		Assert.All(_ui.Commands[_ui.Count..], c => Assert.Equal(0u, c.Id));
 		Assert.Empty(_ui.Scrollbars);
 		Assert.Empty(_ui.HorizontalScrollbars);
 		Assert.Empty(_ui.BorderSides);

@@ -66,7 +66,8 @@ internal static class UiQuadShader
 				box += vec4f(-reach, -reach, reach, reach);
 			}
 			let corner = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1))[i];
-			let p = mix(box.xy, box.zw, corner) / output_size.xy;
+			// Only what is on the output: a box may be millions of pixels long.
+			let p = clamp(mix(box.xy, box.zw, corner), vec2f(0), output_size.xy) / output_size.xy;
 			return Varyings(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), index);
 		}
 

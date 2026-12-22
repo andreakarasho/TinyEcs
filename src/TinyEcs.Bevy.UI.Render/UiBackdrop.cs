@@ -31,7 +31,7 @@ internal sealed unsafe class UiBackdrop : IDisposable
 			let reach = 3.0 * sigma;
 			// shortcut: past a deviation of 43 pixels it skips some, make the copy smaller first if that ever shows.
 			let stride = max(reach / 64.0, 1.0);
-			let count = i32(ceil(reach / stride));
+			let count = clamp(i32(ceil(reach / stride)), 1, 64);
 		#ifdef ALONG_Y
 			let p = in.position.xy - region.xy;
 			let along = vec2f(0, stride);

@@ -91,6 +91,7 @@ internal struct UiStep
 internal sealed class UiPaintList
 {
 	private const float Epsilon = 1e-7f; // as Gradient.ColorAt
+	private const float Far = 1 << 24; // pixels: past any output, and still a whole number as a float and an int
 
 	private static readonly UiColor Track = new(0, 0, 0, 80), Thumb = new(180, 200, 230, 220), HoveredThumb = new(210, 225, 245, 240);
 
@@ -103,6 +104,8 @@ internal sealed class UiPaintList
 
 	private readonly List<(UiScissor Outer, bool Scrolls)> _clips = new();
 	private UiScissor _clip;
+	private Vector2 _windowOffset;
+	private float _maxSigma;
 
 	/// <summary>Lays <paramref name="ui"/> over an output of this size, in pixels.</summary>
 	public void Build(ExtractedUi ui, int width, int height)
@@ -112,10 +115,18 @@ internal sealed class UiPaintList
 		Steps.Clear();
 		_clips.Clear();
 		_clip = new(0, 0, width, height);
+		_maxSigma = Math.Max(width, height);
 		PixelsPerUnit = UiSpace.From(ui.LogicalSize, new(width, height), ui.UiScale).PixelsPerUnit;
+		if (!(PixelsPerUnit is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
+			return;
 
 		foreach (ref readonly var command in ui.Commands.AsSpan(0, ui.Count))
 		{
+			var window = command.Window * PixelsPerUnit;
+			_windowOffset = Round(window) - window;
+			if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
+				_windowOffset = default;
+
 			switch (command.CommandType)
 			{
 				case RenderCommandType.Rectangle:
@@ -132,7 +143,7 @@ internal sealed class UiPaintList
 					break;
 				case RenderCommandType.Backdrop:
 					if (TryShape(command.BoundingBox, command.Backdrop.CornerRadius, out var blurred))
-						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = command.Backdrop.BlurRadius * PixelsPerUnit.X });
+						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = Within(command.Backdrop.BlurRadius * PixelsPerUnit.X, _maxSigma) });
 					break;
 				case RenderCommandType.Custom:
 					if (command.Custom.CustomData is IUiPainter painter && TryShape(command.BoundingBox, default, out var custom))
@@ -140,7 +151,7 @@ internal sealed class UiPaintList
 					break;
 				case RenderCommandType.ScissorStart:
 					_clips.Add((_clip, command.Scroll.Horizontal || command.Scroll.Vertical));
-					_clip = Intersect(_clip, Edges(command.BoundingBox));
+					_clip = TryEdges(command.BoundingBox, out var clip) ? Intersect(_clip, clip) : default;
 					break;
 				case RenderCommandType.ScissorEnd:
 					EndScissor(command.Id, ui);
@@ -174,8 +185,9 @@ internal sealed class UiPaintList
 			(quad.Color, quad.RightColor, quad.BottomColor, quad.LeftColor) = (Premultiply(own.Top), Premultiply(own.Right), Premultiply(own.Bottom), Premultiply(own.Left));
 		Add(quad);
 
+		// The same wherever the box is, as in browsers: so the inner edge can be a pixel off that of what is inside.
 		static float Thickness(ushort width, float scale)
-			=> width == 0 ? 0 : MathF.Max(1, MathF.Round(width * scale, MidpointRounding.AwayFromZero));
+			=> width == 0 ? 0 : Math.Clamp(MathF.Round(width * scale, MidpointRounding.AwayFromZero), 1, Far);
 	}
 
 	private void AddGradient(in RenderCommand command)
@@ -226,7 +238,7 @@ internal sealed class UiPaintList
 		quad.Kind = UiQuadKind.Shadow;
 		quad.Color = Premultiply(shadow.Color);
 		// As in CSS, the deviation is half the blur radius.
-		quad.Sigma = shadow.BlurRadius / 2 * PixelsPerUnit.X;
+		quad.Sigma = Within(shadow.BlurRadius / 2 * PixelsPerUnit.X, _maxSigma);
 		Add(quad);
 
 		// A square corner stays one.
@@ -280,17 +292,20 @@ internal sealed class UiPaintList
 	private bool TryShape(in BoundingBox box, in CornerRadius radius, out UiQuad quad)
 	{
 		quad = default;
-		if (_clip.Width <= 0 || _clip.Height <= 0 || !(box.Width > 0 && box.Height > 0))
+		if (_clip.Width <= 0 || _clip.Height <= 0 || !TryEdges(box, out var edges))
 			return false;
 
-		var edges = Edges(box);
 		// A line thinner than a pixel stays visible.
 		var size = Vector2.Max(new Vector2(edges.Z - edges.X, edges.W - edges.Y), Vector2.One);
 		quad.Box = new(edges.X, edges.Y, edges.X + size.X, edges.Y + size.Y);
 		if (!radius.HasRadius)
 			return true;
 
-		var radii = new Vector4(radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft) * PixelsPerUnit.X;
+		// One that is endless makes a pill.
+		var longest = MathF.Max(size.X, size.Y);
+		var radii = new Vector4(
+			Within(radius.TopLeft * PixelsPerUnit.X, longest), Within(radius.TopRight * PixelsPerUnit.X, longest),
+			Within(radius.BottomRight * PixelsPerUnit.X, longest), Within(radius.BottomLeft * PixelsPerUnit.X, longest));
 		// As in CSS: all shrink alike until those of each side fit it.
 		var fit = MathF.Min(
 			MathF.Min(size.X / (radii.X + radii.Y), size.X / (radii.W + radii.Z)),
@@ -299,13 +314,33 @@ internal sealed class UiPaintList
 		return true;
 	}
 
-	// On whole pixels, as a scissor is: neighbours share an edge, and none is soft.
-	private Vector4 Edges(in BoundingBox box)
+	/// <summary>
+	/// A point of the current command in pixels, before rounding. All of a window moves by what puts its corner on a
+	/// whole pixel, so that its contents round alike wherever it is.
+	/// </summary>
+	private Vector2 ToPixels(Vector2 point) => point * PixelsPerUnit + _windowOffset;
+
+	// Left, top, right, bottom on whole pixels, as a scissor is: neighbours share an edge, and none is soft. False
+	// without a size or with a NaN; what is endless ends at Far.
+	private bool TryEdges(in BoundingBox box, out Vector4 edges)
 	{
-		var min = Vector2.Round(new Vector2(box.X, box.Y) * PixelsPerUnit, MidpointRounding.AwayFromZero);
-		var max = Vector2.Round(new Vector2(box.Right, box.Bottom) * PixelsPerUnit, MidpointRounding.AwayFromZero);
-		return new(min, max.X, max.Y);
+		edges = default;
+		if (!(box.Right > box.X && box.Bottom > box.Y))
+			return false;
+		var (min, max) = (Whole(ToPixels(new(box.X, box.Y))), Whole(ToPixels(new(box.Right, box.Bottom))));
+		edges = new(min, max.X, max.Y);
+		return true;
+
+		// To 1/64 first: where a box ends and the next begins differ by the error of a float, and would part at a half.
+		static Vector2 Whole(Vector2 pixels)
+			=> Round(Vector2.Round(Vector2.Clamp(pixels, new(-Far), new(Far)) * 64) / 64);
 	}
+
+	// Halves go up on both sides of 0, or a window would change where it crosses it.
+	private static Vector2 Round(Vector2 pixels) => new(MathF.Floor(pixels.X + 0.5f), MathF.Floor(pixels.Y + 0.5f));
+
+	// NaN and what is negative are 0.
+	private static float Within(float value, float max) => value > 0 ? MathF.Min(value, max) : 0;
 
 	/// <summary>The part of a clip inside a box; without a size when they do not meet.</summary>
 	public static UiScissor Intersect(UiScissor clip, Vector4 edges)

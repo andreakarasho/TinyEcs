@@ -175,9 +175,9 @@ internal sealed unsafe class UiPainter : IDisposable
 		var box = new BoundingBox(edges.X, edges.Y, edges.Z - edges.X, edges.W - edges.Y);
 		try
 		{
-			// wgpu takes no larger viewport.
+			// wgpu takes no larger viewport. Without the size, as a message is reported once.
 			if (MathF.Max(box.Width, box.Height) > _device.MaxTextureSize)
-				throw new InvalidOperationException($"Its element is {box.Width}x{box.Height} pixels; this GPU paints up to {_device.MaxTextureSize} on a side.");
+				throw new InvalidOperationException($"Its element is too large: this GPU paints up to {_device.MaxTextureSize} pixels on a side.");
 			wgpuRenderPassEncoderSetViewport(pass, box.X, box.Y, box.Width, box.Height, 0, 1);
 			var context = new UiPaintContext { Device = _device, Pass = pass, Box = box, PixelsPerUnit = _list.PixelsPerUnit };
 			painter.Paint(ref context);

@@ -41,7 +41,7 @@ internal sealed class ExtractedUi
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
 		Query<Data<BorderSideColors>> sides)
 	{
-		Count = Copy(commands.Span, ref Commands);
+		Copy(commands.Span, ref Commands, ref Count);
 		LogicalSize = surface.LogicalSize;
 		UiScale = scale.Value;
 
@@ -56,15 +56,17 @@ internal sealed class ExtractedUi
 		CaretBox = new(edit.CaretX, edit.CaretY, edit.CaretW, edit.CaretH);
 		CaretColor = edit.CaretColor;
 		SelectionId = edit.SelPaintId;
-		SelectionCount = Copy(edit.SelRects.AsSpan(0, edit.Active && edit.SelOn ? edit.SelRectCount : 0), ref Selection);
+		Copy(edit.SelRects.AsSpan(0, edit.Active && edit.SelOn ? edit.SelRectCount : 0), ref Selection, ref SelectionCount);
 	}
 
-	private static int Copy<T>(ReadOnlySpan<T> from, ref T[] to)
+	private static void Copy<T>(ReadOnlySpan<T> from, ref T[] to, ref int count)
 	{
 		if (to.Length < from.Length)
 			to = new T[Math.Max(from.Length, to.Length * 2)];
+		else if (from.Length < count)
+			to.AsSpan(from.Length..count).Clear(); // or it keeps texts and painters alive
 		from.CopyTo(to);
-		return from.Length;
+		count = from.Length;
 	}
 
 	private static void Copy(Dictionary<uint, ScrollbarBar> from, Dictionary<uint, ScrollbarBar> to)
