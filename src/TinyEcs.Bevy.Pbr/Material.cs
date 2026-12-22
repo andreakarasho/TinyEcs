@@ -74,14 +74,17 @@ public struct AlphaMode
 /// <list type="bullet">
 /// <item><c>VertexOutput { position, world_position, world_normal, uv, world_tangent, color }</c>: what the fragment shader
 /// gets. The normal and the tangent are to be normalised there. They may be zero: at a vertex whose normal is, and for
-/// a mesh without tangents. The colour is the mesh's own, linear.</item>
+/// a mesh without tangents. The colour is the mesh's own, linear. Take this struct: inputs that a shader declares itself do not fit those of the
+/// vertex shader, and are refused.</item>
 /// <item><c>view</c>, with <c>clip_from_world</c>, <c>view_from_world</c>, <c>world_position</c>, <c>exposure</c> and
 /// <c>tonemapping</c>.</item>
 /// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. It does what the
-/// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha.</item>
+/// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha. <c>alpha_discard(color: vec4f) -> vec4f</c> is the part of it that
+/// comes before the multiplying.</item>
 /// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
 /// what the vertex shader gets, and what it returns when none is given.</item>
 /// </list>
+/// Give no function of your own the name of one that is declared here.
 /// A fragment shader that is to be lit starts with <c>#import tinyecs::pbr</c> instead, which declares all of the above and:
 /// <list type="bullet">
 /// <item><c>pbr_input_new() -> PbrInput</c>: a white surface to change. Its <c>material</c> has <c>base_color</c>, <c>emissive</c>

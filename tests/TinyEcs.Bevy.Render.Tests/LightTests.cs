@@ -157,6 +157,19 @@ public class LightTests : LitScene
 		Assert.True(bright[1] > bright[0] + 5, $"{bright[0]}, then {bright[1]}");
 	}
 
+	[GpuFact]
+	public void SpotHasARadius()
+	{
+		var smooth = new StandardMaterial { BaseColor = Color.Black, PerceptualRoughness = 0.3f };
+		var (light, at) = (new SpotLight { Intensity = 200_000, Radius = 1 }, At(0, 0, 3));
+		Wall(smooth);
+		Light(light, at);
+		Frame();
+		for (var x = 0; x < 64; x++)
+			ShowsAbout(OfWall((n, v, p) => LightMath.Radiance(smooth, n, v, p, light, at), x), x);
+		ShowsLight(OfWall((n, v, p) => LightMath.Radiance(smooth, n, v, p, light, at), 40), 40);
+	}
+
 	// A large ball next to the wall, half of it behind.
 	[GpuFact]
 	public void WideHighlightEndsAtTheHorizon()
@@ -231,6 +244,25 @@ public class LightTests : LitScene
 		Frame();
 		ShowsLight(LightMath.Ambient(Rough, Vector3.UnitZ, Vector3.UnitZ, Color.White, 300), 16);
 		ShowsLight(LightMath.Ambient(Rough, Vector3.UnitZ, Vector3.UnitZ, Color.Red, 700), 48);
+	}
+
+	[GpuTheory]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	public void AmbientThatIsNoNumberIsNone(float brightness)
+	{
+		var (sun, at) = (new DirectionalLight { Illuminance = 3000 }, Towards(1, 1, 4));
+		Wall(Rough);
+		Light(sun, at);
+		Ambient.Brightness = brightness;
+		Frame();
+		ShowsLight(OfWall((n, v, p) => LightMath.Radiance(Rough, n, v, p, sun, at)));
+
+		// Its own is none then, and not the global one.
+		Ambient.Brightness = 700;
+		World.Entity(_camera).Set(new AmbientLight { Brightness = brightness });
+		Frame();
+		ShowsLight(OfWall((n, v, p) => LightMath.Radiance(Rough, n, v, p, sun, at)));
 	}
 
 	[GpuFact]
@@ -356,6 +388,8 @@ public class LightTests : LitScene
 			Light(new PointLight { Intensity = value }, At(0, 0, 2));
 			Light(new PointLight(), At(0, 0, value == 0 ? float.NegativeInfinity : value));
 			Light(new PointLight { Range = value == float.PositiveInfinity ? 1 : value }, At(0, 0, 3));
+			Light(new PointLight { Radius = value == 0 ? -1 : value }, At(0, 0, 2));
+			Light(new SpotLight { Radius = value == 0 ? -1 : value }, At(0, 0, 2));
 			Light(new SpotLight(), At(0, 0, 3) with { Scale = new(value) });
 			Light(new DirectionalLight { Illuminance = value });
 			if (value != 0)
@@ -451,7 +485,6 @@ public class LightTests : LitScene
 		Assert.Equal(expected, Enumerable.Range(0, 64 * 64).Select(i => Pixel(i % 64, i / 64)));
 	}
 
-	// Its tip has a normal of zero.
 	// As at the tip of a cone: lit as if they faced the camera.
 	[GpuFact]
 	public void MeshWithoutNormalsIsLit()
@@ -543,7 +576,7 @@ public class LightTests : LitScene
 			least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
 		}
 		Assert.Equal(0, least);
-		Assert.Equal(3, _h.Errors.Count); // too many of both, and the mesh without tangents
+		Assert.Equal(5, _h.Errors.Count); // too many of both for each camera, and the mesh without tangents
 	}
 
 	[GpuFact]

@@ -89,6 +89,23 @@ public class LightChoiceTests
 public class LightLimitTests : LitScene
 {
 	[GpuFact]
+	public void AllOf64Shine()
+	{
+		var material = Wall(new() { PerceptualRoughness = 0.8f });
+		var values = Standard.TryGet(material, out var found) ? found : default;
+		var lights = Enumerable.Range(0, 64).Select(i => (Light: new PointLight { Intensity = 300 + 40 * i, Color = i % 3 == 0 ? Color.Red : Color.White },
+			At: At(i % 8 * 0.5f - 1.75f, i / 8 * 0.5f - 1.75f, 0.6f + 0.02f * i))).ToArray();
+		foreach (var (light, at) in lights)
+			Light(light, at);
+		Frame();
+		for (var i = 0; i < 64; i++)
+		{
+			var (x, y) = (i % 8 * 9, i / 8 * 9);
+			ShowsLight(OfWall((n, v, p) => lights.Aggregate(Vector3.Zero, (sum, one) => sum + LightMath.Radiance(values, n, v, p, one.Light, one.At)), x, y), x, y);
+		}
+	}
+
+	[GpuFact]
 	public void MoreThan64IsReportedOnce()
 	{
 		Wall(Color.White);
@@ -104,7 +121,14 @@ public class LightLimitTests : LitScene
 		var (source, error) = Assert.Single(_h.Errors);
 		Assert.Equal("lights", source);
 		Assert.Contains("64", error.Message);
+		Assert.Contains($"entity {_camera} ", error.Message);
 		Assert.True(Pixel().R > lit.R + 20 && Pixel().G < lit.G, $"{lit}, then {Pixel()}");
+
+		var other = SpawnCamera(LookingFrom(0, 0, 4), 1);
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal(2, _h.Errors.Count);
+		Assert.Contains($"entity {other} ", _h.Errors[1].Error.Message);
 	}
 
 	[GpuFact]
@@ -126,6 +150,13 @@ public class LightLimitTests : LitScene
 		var (source, error) = Assert.Single(_h.Errors);
 		Assert.Equal("lights", source);
 		Assert.Contains("4 directional", error.Message);
+		Assert.Contains($"entity {_camera} ", error.Message);
 		Assert.Equal(lit, Pixel());
+
+		var other = SpawnCamera(LookingFrom(0, 0, 4), 1);
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal(2, _h.Errors.Count);
+		Assert.Contains($"entity {other} ", _h.Errors[1].Error.Message);
 	}
 }

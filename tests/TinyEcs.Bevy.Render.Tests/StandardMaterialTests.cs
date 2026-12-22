@@ -45,6 +45,60 @@ public class StandardMaterialTests : LitScene
 		}
 	}
 
+	// A mirror would show no light that is a point: nothing is smoother than 0.089.
+	[GpuFact]
+	public void SmoothestIsNoMirror()
+	{
+		var values = new StandardMaterial { Metallic = 1, PerceptualRoughness = 0 };
+		Wall(values);
+		Light(Sun, new Transform());
+		Frame();
+		var told = 0;
+		for (var i = 0; i < 64 * 64; i++)
+		{
+			var expected = LightMath.Radiance(values, Vector3.UnitZ, -RayOf(i % 64, i / 64), OnWall(i % 64, i / 64), Sun, new Transform());
+			ShowsAbout(expected, i % 64, i / 64);
+			told += expected.X is > 0.05f and < 1 ? 1 : 0;
+		}
+		Assert.True(told > 20, $"{told} pixels");
+	}
+
+	[GpuFact]
+	public void UvTransformIsForAllTextures()
+	{
+		// The left half of each is another than the right one, which the transform shows alone.
+		Handle<Image> Halves(params byte[] pixels)
+		{
+			var image = Image.FromPixels(2, 1, pixels, ImageFormat.Rgba8Unorm);
+			image.Filter = ImageFilter.Nearest;
+			return _h.Images.Add(image);
+		}
+		var right = Matrix3x2.CreateScale(0.5f) * Matrix3x2.CreateTranslation(0.5f, 0);
+		StandardMaterial values = new() { BaseColor = Color.Srgb(0.6f, 0.6f, 0.6f), PerceptualRoughness = 1, Metallic = 1, UvTransform = right };
+		var normals = values with { Metallic = 0, PerceptualRoughness = 0.8f };
+		var material = Standard.Add(values);
+		Spawn(WallWithTangents(), material);
+		Light(Sun, SunAt);
+		Ambient.Brightness = 300;
+
+		void Shows(StandardMaterial textured, StandardMaterial right)
+		{
+			Standard.GetMut(material) = right;
+			Frame();
+			var expected = (Pixel(16, 32), Pixel(48, 32));
+			Standard.GetMut(material) = textured;
+			Frame();
+			Assert.Equal(expected, (Pixel(16, 32), Pixel(48, 32)));
+			Standard.GetMut(material) = textured with { UvTransform = Matrix3x2.Identity };
+			Frame();
+			Assert.NotEqual(expected.Item1, Pixel(16, 32));
+		}
+		Shows(values with { MetallicRoughnessTexture = Halves(0, 255, 255, 255, 0, 128, 0, 255) }, values with { MetallicRoughnessTexture = LinearPixel(0, 128, 0) });
+		Shows(values with { Emissive = new(0.3f), EmissiveTexture = Halves(255, 0, 0, 255, 0, 255, 0, 255) }, values with { Emissive = new(0.3f), EmissiveTexture = LinearPixel(0, 255, 0) });
+		Shows(values with { OcclusionTexture = Halves(255, 0, 0, 255, 0, 0, 0, 255) }, values with { OcclusionTexture = LinearPixel(0, 0, 0) });
+		Shows(normals with { NormalMapTexture = Halves(60, 128, 220, 255, 200, 128, 220, 255) }, normals with { NormalMapTexture = LinearPixel(200, 128, 220) });
+	}
+
 	[GpuFact]
 	public void SpecularTint()
 	{

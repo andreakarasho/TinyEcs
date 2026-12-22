@@ -52,7 +52,7 @@ public struct SpotLight
 	public float Range;
 	/// <summary>Of the ball that shines: a larger one has larger highlights. 0, a point.</summary>
 	public float Radius;
-	/// <summary>From the middle of the cone to its edge, in radians, below a quarter of a circle: 45 degrees.</summary>
+	/// <summary>From the middle of the cone to its edge, in radians: 45 degrees. More than 90 counts as 90.</summary>
 	public float OuterAngle;
 	/// <summary>From the middle to where the light begins to fade towards the edge, in radians, at most <see cref="OuterAngle"/>. 0.</summary>
 	public float InnerAngle;

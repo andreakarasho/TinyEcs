@@ -116,8 +116,8 @@ internal sealed class ExtractedLights
 
 		Ambient.Clear();
 		foreach (var (camera, light) in ambient)
-			Ambient.Add((camera.Ref, light.Ref.Color.ToLinear().AsVector3() * light.Ref.Brightness));
-		GlobalAmbient = global.Color.ToLinear().AsVector3() * global.Brightness;
+			Ambient.Add((camera.Ref, AmbientColor(light.Ref.Color, light.Ref.Brightness)));
+		GlobalAmbient = AmbientColor(global.Color, global.Brightness);
 	}
 
 	public Vector3 AmbientOf(ulong camera)
@@ -130,10 +130,16 @@ internal sealed class ExtractedLights
 		return GlobalAmbient;
 	}
 
-	// One light that is no number would make all that it reaches black.
+	private static Vector3 AmbientColor(Color color, float brightness)
+	{
+		var light = color.ToLinear().AsVector3() * brightness;
+		return ExtractedLight.IsFinite(light) ? light : Vector3.Zero;
+	}
+
+	// One light that is no number would make all that it reaches black or white, and so would a radius below 0.
 	private void Add(in ExtractedLight light)
 	{
-		if (ExtractedLight.IsFinite(light.Direction * light.ConeScale) && ExtractedLight.IsFinite(light.Color))
+		if (light.Radius is >= 0 and < float.PositiveInfinity && ExtractedLight.IsFinite(light.Direction * light.ConeScale) && ExtractedLight.IsFinite(light.Color))
 			Lights.Add(light);
 	}
 }
@@ -230,7 +236,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly List<int> _chosen = [];
 	private BufferId _bound;
 	private BindGroupId _group;
-	private bool _reportedPoints, _reportedDirectional;
+	// The cameras that were reported.
+	private readonly HashSet<ulong> _tooManyPoints = [], _tooManyDirectional = [];
 
 	public LightUniforms(RenderApp render)
 	{
@@ -285,15 +292,16 @@ internal sealed unsafe class LightUniforms : IDisposable
 				continue;
 			if (uniform.DirectionalCount == MaxDirectional)
 			{
-				Report(ref _reportedDirectional, "A camera has more than 4 directional lights: only 4 of them shine.");
+				if (_tooManyDirectional.Add(view.Camera))
+					_device.Errors.Add("lights", $"Camera entity {view.Camera} has more than 4 directional lights: only 4 of them shine.");
 				break;
 			}
 			uniform.Directional[uniform.DirectionalCount++] = new() { ToLight = light.ToLight, Color = light.Color };
 		}
 
 		var all = CollectionsMarshal.AsSpan(lights.Lights);
-		if (!LightChoice.Choose(all, view, _chosen))
-			Report(ref _reportedPoints, "A camera has more than 64 point and spot lights that reach into its view: only the 64 nearest to it shine.");
+		if (!LightChoice.Choose(all, view, _chosen) && _tooManyPoints.Add(view.Camera))
+			_device.Errors.Add("lights", $"Camera entity {view.Camera} has more than 64 point and spot lights that reach into its view: only the 64 nearest to it shine.");
 		foreach (var index in _chosen)
 		{
 			ref readonly var light = ref all[index];
@@ -309,14 +317,6 @@ internal sealed unsafe class LightUniforms : IDisposable
 			};
 		}
 		return uniform;
-	}
-
-	// Here already, as an error made anew each frame is garbage.
-	private void Report(ref bool reported, string message)
-	{
-		if (!reported)
-			_device.Errors.Add("lights", message);
-		reported = true;
 	}
 
 	private void ReleaseGroup()

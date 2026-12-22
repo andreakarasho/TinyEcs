@@ -356,7 +356,7 @@ commands.Spawn()
 - A light needs no more than its component. A hidden one is dark, and one with `RenderLayers` lights only what the cameras of
   these layers see: all of it, as in Bevy.
 - 64 point and spot lights together and 4 directional ones shine for each camera. Of more, the 64 nearest to it that reach into
-  its view do, and that is reported once.
+  its view do, and that is reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off.
@@ -396,7 +396,8 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 ```
 
 `pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
-`MaterialPlugin<T>` lists the names that both have.
+`MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
+refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 
 ## Assets and handles
 
