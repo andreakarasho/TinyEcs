@@ -7,7 +7,8 @@ namespace TinyEcs.Bevy.Render.Tests;
 
 public class FontTests
 {
-	internal static readonly Font Roboto = Font.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+	private static readonly string RobotoPath = Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf");
+	internal static readonly Font Roboto = Font.FromFile(RobotoPath);
 
 	private static UiFontRegistry Registry()
 	{
@@ -27,7 +28,7 @@ public class FontTests
 	[Fact]
 	public void BytesThatAreNoFontThrow()
 	{
-		var cut = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"))[..50_000];
+		var cut = File.ReadAllBytes(RobotoPath)[..50_000];
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(cut));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes([]));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(new byte[64]));
@@ -45,7 +46,7 @@ public class FontTests
 	[Fact]
 	public void FontWithoutAUnicodeTableThrows()
 	{
-		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var bytes = File.ReadAllBytes(RobotoPath);
 		var cmap = Table(bytes, "cmap"u8);
 		for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(cmap[2..]); i++)
 			BinaryPrimitives.WriteUInt32BigEndian(cmap[(4 + i * 8)..], 3 << 16); // Windows, symbol
@@ -55,7 +56,7 @@ public class FontTests
 	// Roboto with another ascender and descender: a size is divided by their distance.
 	private static byte[] WithLine(short ascender, short descender)
 	{
-		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var bytes = File.ReadAllBytes(RobotoPath);
 		var table = Table(bytes, "hhea"u8);
 		BinaryPrimitives.WriteInt16BigEndian(table[4..], ascender);
 		BinaryPrimitives.WriteInt16BigEndian(table[6..], descender);
@@ -91,7 +92,7 @@ public class FontTests
 	[Fact]
 	public void FontKeepsItsOwnBytes()
 	{
-		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var bytes = File.ReadAllBytes(RobotoPath);
 		var font = Font.FromBytes(bytes);
 		Array.Clear(bytes);
 		Assert.Equal(Roboto.Glyph('A'), font.Glyph('A'));
