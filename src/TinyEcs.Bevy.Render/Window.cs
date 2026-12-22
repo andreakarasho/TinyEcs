@@ -15,7 +15,10 @@ public struct Window
 	public PresentMode PresentMode;
 	/// <summary>Whether the mouse cursor shows over the window.</summary>
 	public bool CursorVisible;
-	/// <summary>The native window, filled in by the host that opens it.</summary>
+	/// <summary>
+	/// The native window, filled in by the host that opens it. The host sets it to its default before it destroys the
+	/// window: presenting to one that is gone can end the process.
+	/// </summary>
 	public WindowHandle Handle;
 
 	/// <summary>A 1280x720 window titled "App", with vertical sync and a visible cursor.</summary>

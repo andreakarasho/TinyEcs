@@ -10,6 +10,7 @@ public sealed class Assets<T> where T : notnull
 	{
 		public T Value;
 		public uint Generation;
+		public ulong Version;
 		public bool Used, Changed;
 	}
 
@@ -75,12 +76,19 @@ public sealed class Assets<T> where T : notnull
 		ref var slot = ref _slots[handle.Index];
 		slot.Value = default!;
 		slot.Used = slot.Changed = false;
+		slot.Version++;
 		if (++slot.Generation == 0)
 			slot.Generation = 1;
 		_free.Push(handle.Index);
 		_removed.Add(handle);
 		return true;
 	}
+
+	/// <summary>
+	/// Rises when the asset is added or changed, for readers that do not drain the changes; never the same for
+	/// two assets of one index. 0 when the handle names none.
+	/// </summary>
+	internal ulong Version(Handle<T> handle) => Contains(handle) ? _slots[handle.Index].Version : 0;
 
 	/// <summary>Appends what was added or changed, and what was removed, since the last call.</summary>
 	internal void DrainChanges(List<Handle<T>> changed, List<Handle<T>> removed)
@@ -107,6 +115,7 @@ public sealed class Assets<T> where T : notnull
 	private void MarkChanged(uint index)
 	{
 		ref var slot = ref _slots[index];
+		slot.Version++;
 		if (slot.Changed)
 			return;
 		slot.Changed = true;

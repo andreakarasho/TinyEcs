@@ -97,6 +97,12 @@ public sealed class UiClayContext
 	public Vector2 ScrollDelta;
 	public bool EnableDragScrolling;
 
+	/// <summary>What <see cref="TinyEcs.Bevy.Input.MouseInput.Position"/> is multiplied by to be in the layout's space,
+	/// the one of <see cref="UiPointer.Position"/> and the render commands. (1, 1), the default, when the host feeds
+	/// the mouse in that space already. The gestures on the raw mouse (scrollbars, wheel routing, window drag, resize
+	/// and close, text selection) go by it. Host-fed, with the pointer.</summary>
+	public Vector2 MouseToLayout = Vector2.One;
+
 	// Surface size + UiScale of the last laid-out frame. These are host
 	// RESOURCES, not components, so the Changed<T> relayout gate can't see
 	// them — they get a stored-last compare instead.
