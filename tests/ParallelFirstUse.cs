@@ -10,6 +10,7 @@ namespace TinyEcs.Tests
 		private struct Kind<T> where T : struct;
 
 		private static readonly List<Action<World>> Uses = [];
+		private static readonly List<Action<World>> RelationshipReads = [];
 
 		static ParallelFirstUseTests() => AddUse<int>(100); // more than the 64 slots a world begins with
 
@@ -17,6 +18,7 @@ namespace TinyEcs.Tests
 		{
 			if (left == 0) return;
 			Uses.Add(Use<Kind<T>>);
+			RelationshipReads.Add(ReadRelationship<Kind<T>>);
 			AddUse<Kind<T>>(left - 1);
 		}
 
@@ -29,25 +31,52 @@ namespace TinyEcs.Tests
 			Assert.IsType<Column<T>>(world.CreateColumn(info.ID, 1));
 		}
 
-		[Fact]
-		public void Component_types_registered_on_many_threads_are_known_by_id_at_once()
+		private static void ReadRelationship<T>(World world) where T : struct
+		{
+			Assert.Equal(0ul, (ulong)world.GetParent<T>(1));
+			Assert.Null(world.GetChildren<T>(1));
+		}
+
+		private static void OnFourThreads(Func<World> create, List<Action<World>> uses)
 		{
 			World world = null!;
 			Exception? error = null;
-			using var barrier = new Barrier(4, _ => world = new World());
+			using var barrier = new Barrier(4, _ => world = create());
 			var threads = Enumerable.Range(0, 4).Select(_ => new Thread(() =>
 			{
 				for (var round = 0; round < 1000; round++)
 				{
 					barrier.SignalAndWait();
 					if (Volatile.Read(ref error) != null) continue;
-					try { foreach (var use in Uses) use(world); }
+					try { foreach (var use in uses) use(world); }
 					catch (Exception e) { Volatile.Write(ref error, e); }
 				}
 			})).ToArray();
 			foreach (var thread in threads) thread.Start();
 			foreach (var thread in threads) thread.Join();
 			Assert.Null(error);
+		}
+
+		[Fact]
+		public void Component_types_registered_on_many_threads_are_known_by_id_at_once()
+			=> OnFourThreads(() => new World(), Uses);
+
+		[Fact]
+		public void Relationship_kinds_without_a_link_are_read_on_many_threads()
+			=> OnFourThreads(() => new World(), RelationshipReads);
+
+		[Fact]
+		public void Reading_a_relationship_kind_does_not_settle_its_cleanup_policy()
+		{
+			using var world = new World();
+			ReadRelationship<Kind<int>>(world);
+			world.SetCleanupPolicy<Kind<int>>(CleanupPolicy.DeleteDescendants);
+			var parent = world.Entity().ID;
+			var child = world.Entity().ID;
+			world.AddChild<Kind<int>>(parent, child);
+			Assert.Equal(parent, world.GetParent<Kind<int>>(child));
+			world.Delete(parent);
+			Assert.False(world.Exists(child));
 		}
 
 		[Fact]
