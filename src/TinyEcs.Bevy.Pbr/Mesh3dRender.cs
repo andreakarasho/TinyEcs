@@ -208,7 +208,7 @@ internal sealed class Mesh3dDrawer<T> : IDrawer, IDisposable where T : struct, I
 		_materials.Dispose();
 	}
 
-	// As the shader finds it.
+	// As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.
 	private static bool IsMirrored(in Matrix4x4 world)
 	{
 		var instance = new MeshInstance(world);

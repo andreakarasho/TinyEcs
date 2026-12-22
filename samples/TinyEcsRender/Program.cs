@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 }
 var (maxFrames, count, screenshot, scale) = options;
 var size = new Vector2(1280, 720);
-if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 
 var app = new App();
@@ -34,11 +34,11 @@ RenderTarget target = default;
 if (screenshot is not null)
 	target.Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget((int)(size.X * scale), (int)(size.Y * scale)));
 
-SpriteStress? stress = null;
+FrameTimes? times = null;
 if (count is not null)
 {
-	stress = new() { Count = count.Value, Target = target, Size = size, Scale = scale };
-	app.AddPlugin(stress);
+	app.AddPlugin(new SpriteStress { Count = count.Value, Target = target, Size = size, Scale = scale });
+	times = new(app, $"{count} sprites", screenshot is null ? null : size * scale);
 }
 else
 {
@@ -57,9 +57,9 @@ for (; done < maxFrames && !events.CloseRequested; done++)
 {
 	var start = Stopwatch.GetTimestamp();
 	app.Update();
-	stress?.FrameDone(start);
+	times?.FrameDone(start);
 }
-stress?.Print();
+times?.Print();
 
 var render = app.GetResource<RenderApp>();
 var complete = maxFrames == int.MaxValue || done == maxFrames;
@@ -68,25 +68,11 @@ if (!complete)
 else if (screenshot is not null)
 {
 	var pixels = render.ReadImage(target.Image);
-	complete = TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+	complete = Png.TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
 }
 render.Dispose();
 app.GetResource<SdlWindow>().Dispose();
 return complete ? 0 : 1;
-
-static bool TryWrite(string path, Action write)
-{
-	try
-	{
-		write();
-		return true;
-	}
-	catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-	{
-		Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
-		return false;
-	}
-}
 
 static string ContentFile(string name) => Path.Combine(AppContext.BaseDirectory, "Content", name);
 

@@ -156,6 +156,8 @@ public class Camera3dTests
 		{
 			(new Projection { Near = 10, Far = 10 }, "Far"),
 			(new Projection { Near = 10, Far = 1 }, "Far"),
+			(new Projection { Far = float.PositiveInfinity }, "infinite"),
+			(new Projection { Near = float.NegativeInfinity }, "infinite"),
 			(new Projection { Scale = 0 }, "size"),
 			(new Projection { ScalingMode = ScalingMode.Fixed(0, 0) }, "size"),
 		})

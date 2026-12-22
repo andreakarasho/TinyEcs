@@ -15,7 +15,7 @@ internal sealed class ShadowTexture(RenderDevice device, string name, ViewKind k
 	private TextureId _texture;
 	// For how many frames fewer layers were needed than there are, or there is no texture at all, and the most of these.
 	private int _fewer, _most;
-	// For how many frames none was wanted.
+	// For how many frames in a row none was wanted.
 	private int _unwanted;
 	// As many layers as this, or more, are not to be had in this size.
 	private (int Size, int Layers) _refused;
@@ -63,6 +63,9 @@ internal sealed class ShadowTexture(RenderDevice device, string name, ViewKind k
 			layers = 0;
 		_fewer = layers < _layers.Count || All.IsNull ? _fewer + 1 : 0;
 		_most = _fewer > 1 ? Math.Max(_most, layers) : layers;
+		// Although some may have been needed shortly before that.
+		if (_unwanted == FramesUntilFreed && _layers.Count > 0)
+			(_fewer, _most) = (FramesUntilFreed, 0);
 		// The first time there is nothing to bind yet.
 		if (Version > 0 && _fewer < FramesUntilFreed && layers <= _layers.Count && (layers == 0 || size == Size))
 			return layers > 0;

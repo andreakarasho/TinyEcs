@@ -1,9 +1,12 @@
+using System.Diagnostics;
 using System.Numerics;
 using TinyEcs.Bevy;
+using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Render.Wgpu;
 using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.UI.Render;
 using TinyEcs.Bevy.Windowing;
 using TinyEcsRender;
 using TinyEcsRender3d;
@@ -14,20 +17,47 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, screenshot, scale, model) = options;
+var (maxFrames, count, screenshot, scale, model) = options;
 var size = new Vector2(1280, 720);
-if (screenshot is not null && !TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 
 var app = new App();
-app.AddPlugin(new SdlWindowPlugin { Title = "TinyEcs 3D", Size = size });
+app.AddPlugin(new SdlWindowPlugin
+{
+	Title = "TinyEcs 3D",
+	Size = size,
+	PresentMode = count is null ? PresentMode.AutoVsync : PresentMode.AutoNoVsync,
+});
 app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
 
 RenderTarget target = default;
 if (screenshot is not null)
+{
 	target.Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget((int)(size.X * scale), (int)(size.Y * scale)));
-app.AddPlugin(new ScenePlugin { Target = target });
+	// A clock of its own, 60 frames a second: the picture of a frame does not depend on how long the others took.
+	var frame = 0;
+	app.AddSystem((ResMut<Time> time) => (time.Value.Frame, time.Value.Total) = (1 / 60f, frame++ * 1000 / 60f))
+		.InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
+}
+
+FrameTimes? times = null;
+if (count is not null)
+{
+	app.AddPlugin(new CubeStress { Count = count.Value, Target = target });
+	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
+}
+else
+{
+	app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf")), Target = target });
+	app.GetResource<UiZoom>().Value = scale;
+	app.AddPlugin(new OverlayPlugin());
+	app.AddPlugin(new ScenePlugin { Target = target });
+	// Whoever is at the keyboard does not change the picture.
+	if (screenshot is null)
+		app.AddPlugin(new FlyCameraPlugin());
+}
 if (model is not null && !Model.TryAdd(app, model))
 {
 	Close();
@@ -37,7 +67,12 @@ if (model is not null && !Model.TryAdd(app, model))
 var events = app.GetResource<WindowEvents>();
 var done = 0;
 for (; done < maxFrames && !events.CloseRequested; done++)
+{
+	var start = Stopwatch.GetTimestamp();
 	app.Update();
+	times?.FrameDone(start);
+}
+times?.Print();
 
 var complete = maxFrames == int.MaxValue || done == maxFrames;
 if (!complete)
@@ -45,7 +80,7 @@ if (!complete)
 else if (screenshot is not null)
 {
 	var pixels = app.GetResource<RenderApp>().ReadImage(target.Image);
-	complete = TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+	complete = Png.TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
 }
 Close();
 return complete ? 0 : 1;
@@ -54,18 +89,4 @@ void Close()
 {
 	app.GetResource<RenderApp>().Dispose();
 	app.GetResource<SdlWindow>().Dispose();
-}
-
-static bool TryWrite(string path, Action write)
-{
-	try
-	{
-		write();
-		return true;
-	}
-	catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-	{
-		Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
-		return false;
-	}
 }

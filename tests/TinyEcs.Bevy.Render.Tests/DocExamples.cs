@@ -335,7 +335,7 @@ public class DocExamples
 		Assert.Equal((0, 0, 0, 255), h.Pixel(65, 68));
 	}
 
-	private struct Stripes3d : IMaterial<Stripes3d>
+	internal struct Stripes3d : IMaterial<Stripes3d>
 	{
 		public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
 
@@ -882,6 +882,33 @@ public class DocExamples
 		app.Update();
 		Assert.True(Vector2.Distance(new(1100, 100), found!.Value) < 1e-2f);
 		Assert.True(Vector2.Distance(new(500, 200), back!.Value) < 1e-2f);
+	}
+
+	[Fact]
+	public void CursorOnTheFloor()
+	{
+		var app = NewApp().AddPlugin(new InputPlugin());
+		OpenWindow(app, 800, 600);
+		app.GetResource<MouseInput>().SetSnapshot(new(500, 150), MouseButtons.None);
+		app.GetResource<MouseInput>().Update(0);
+		app.GetWorld().Entity().Set(new Camera3d()).Set(Transform.FromXYZ(3, 4, 4).LookingAt(new(3, 0, 1), Vector3.UnitY));
+
+		Vector3? floor = null;
+		app.AddSystem((Query<View<Camera, GlobalTransform>, With<Camera3d>> cameras, Res<MouseInput> mouse) =>
+		{
+			foreach (var (camera, placed) in cameras)
+			{
+				if (camera.Ref.ViewportToWorld(placed.Ref, mouse.Value.Position) is not { } ray || ray.Direction.Y >= 0)
+					continue;   // nothing to draw to, or the sky
+				floor = ray.At(-ray.Origin.Y / ray.Direction.Y);
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.Update();
+		app.Update();
+		// To the right of the middle, which is (3, 0, 1), and farther away.
+		Assert.True(Vector3.Distance(new(3.8173f, 0, -0.5325f), floor!.Value) < 1e-3f, $"{floor}");
 	}
 
 	[Fact]

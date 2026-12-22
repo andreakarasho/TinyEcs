@@ -209,8 +209,9 @@ public class Mesh3dTests : Scene3d
 		ShowsLinear(near.X, near.Y, near.Z, 48);
 	}
 
+	// Not both at once: see Mesh3dDrawer.IsMirrored.
 	[GpuFact]
-	public void MirroredFlatPlaneShows()
+	public void FlatPlaneAndMirroredPlaneShow()
 	{
 		var plane = Spawn(Meshes.Add(Mesh.Plane3d()), Unlit(Color.Red), new Transform { Scale = new(1, 0, 1) });
 		World.Get<Transform>(_camera) = LookingFrom(0, 5, 0);
