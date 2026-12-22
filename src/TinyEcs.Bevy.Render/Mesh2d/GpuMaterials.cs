@@ -2,8 +2,8 @@ using WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
-/// <summary>What a material does with alpha.</summary>
-internal enum AlphaKind : byte { Opaque, Mask, Blend }
+/// <summary>What a material does with alpha. The last two are of 3D alone.</summary>
+internal enum AlphaKind : byte { Opaque, Mask, Blend, Premultiplied, Add }
 
 /// <summary>What the renderer has to know of a material.</summary>
 internal struct MaterialTraits
@@ -11,6 +11,9 @@ internal struct MaterialTraits
 	public AlphaKind Alpha;
 	/// <summary>Of a mask.</summary>
 	public float Threshold;
+	public CullMode Cull;
+	/// <summary>Higher is nearer to the camera.</summary>
+	public float DepthBias;
 
 	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
 	{
@@ -70,7 +73,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		_images = render.GetResource<GpuImages>();
 		_viewLayout = render.GetResource<ViewUniforms>().Layout;
 		_buffers = buffers;
-		_defines = [_pipelines.AddDefines(MeshShader.Opaque), _pipelines.AddDefines(MeshShader.Mask), 0];
+		_defines = [_pipelines.AddDefines(MeshShader.Opaque), _pipelines.AddDefines(MeshShader.Mask), 0,
+			_pipelines.AddDefines("PREMULTIPLIED"), _pipelines.AddDefines("ADD")];
 	}
 
 	/// <summary>For <see cref="PipelineKey.VertexLayout"/>; known once a material is ready.</summary>

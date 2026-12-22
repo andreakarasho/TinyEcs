@@ -4,6 +4,17 @@ using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render;
 
+/// <summary>The side of a triangle that is not drawn. Its front is where its corners go round counter-clockwise.</summary>
+public enum CullMode : byte
+{
+	/// <summary>Both sides are drawn.</summary>
+	None,
+	/// <summary>Only the back is drawn.</summary>
+	Front,
+	/// <summary>Only the front is drawn.</summary>
+	Back,
+}
+
 /// <summary>What a pipeline is made from. The numbers are places in tables of <see cref="PipelineCache"/>.</summary>
 /// <param name="Vertex">Its <c>@vertex fn vertex</c>.</param>
 /// <param name="Fragment">Its <c>@fragment fn fragment</c>.</param>
@@ -12,7 +23,11 @@ namespace TinyEcs.Bevy.Render;
 /// <param name="Format">Format of the colour target.</param>
 /// <param name="Samples">Samples per pixel of the targets.</param>
 /// <param name="Blend">One of the constants of <see cref="PipelineCache"/>: how it blends and uses depth.</param>
-internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, WGPUTextureFormat Format, int Samples, int Blend);
+/// <param name="Cull">The side that is not drawn.</param>
+/// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
+/// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
+internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, WGPUTextureFormat Format, int Samples, int Blend,
+	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0);
 
 /// <summary>One vertex buffer of a pipeline.</summary>
 internal readonly record struct VertexBuffer(int Stride, WGPUVertexStepMode Step, WGPUVertexAttribute[] Attributes);
@@ -237,6 +252,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 			format = DepthFormat,
 			depthWriteEnabled = key.Blend == Opaque ? WGPUOptionalBool.True : WGPUOptionalBool.False,
 			depthCompare = WGPUCompareFunction.GreaterEqual,
+			depthBias = key.DepthBias,
 			stencilFront = stencil,
 			stencilBack = stencil,
 		};
@@ -261,8 +277,12 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 				label = new(text, label.Length),
 				layout = layout,
 				vertex = new() { module = vertex, entryPoint = new(vertexEntry, "vertex"u8.Length), bufferCount = (nuint)buffers.Length, buffers = layouts },
-				// No culling: a negative scale turns the winding around.
-				primitive = new() { topology = WGPUPrimitiveTopology.TriangleList, frontFace = WGPUFrontFace.CCW, cullMode = WGPUCullMode.None },
+				primitive = new()
+				{
+					topology = WGPUPrimitiveTopology.TriangleList,
+					frontFace = key.Mirrored ? WGPUFrontFace.CW : WGPUFrontFace.CCW,
+					cullMode = key.Cull switch { CullMode.Front => WGPUCullMode.Front, CullMode.Back => WGPUCullMode.Back, _ => WGPUCullMode.None },
+				},
 				depthStencil = key.Blend is Opaque or BlendWithDepth or BlendStraightWithDepth ? &depth : null,
 				multisample = new() { count = (uint)key.Samples, mask = ~0u },
 				fragment = &fragmentState,

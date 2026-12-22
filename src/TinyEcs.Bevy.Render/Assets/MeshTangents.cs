@@ -17,6 +17,14 @@ public sealed partial class Mesh
 			throw new InvalidOperationException(error);
 
 		var normals = new Vector3[Positions.Length];
+		ComputeNormals(normals);
+		Normals = normals;
+	}
+
+	/// <summary>Writes what <see cref="ComputeNormals()"/> would set, for a mesh without mistakes.</summary>
+	internal void ComputeNormals(Span<Vector3> normals)
+	{
+		normals.Clear();
 		for (var i = 0; i < CornerCount; i += 3)
 		{
 			var (a, b, c) = (Corner(i), Corner(i + 1), Corner(i + 2));
@@ -28,7 +36,6 @@ public sealed partial class Mesh
 		}
 		for (var i = 0; i < normals.Length; i++)
 			normals[i] = NormalizeOrZero(normals[i]);
-		Normals = normals;
 	}
 
 	/// <summary>

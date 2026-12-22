@@ -1,0 +1,118 @@
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.Pbr;
+
+/// <summary>
+/// What a <see cref="Mesh3d"/> is drawn with: the values and images that a shader gets. An asset, used through
+/// <see cref="MeshMaterial3d{T}"/>, once its <see cref="MaterialPlugin{T}"/> is added.
+/// </summary>
+/// <typeparam name="TSelf">The material itself.</typeparam>
+public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
+{
+	/// <summary>
+	/// What it does with alpha. The fragment shader has a part in it: it returns <c>apply_alpha_mode(color)</c> of its
+	/// linear colour.
+	/// </summary>
+	AlphaMode AlphaMode { get; }
+
+	/// <summary>The side of its triangles that is not drawn: the back.</summary>
+	CullMode CullMode => CullMode.Back;
+
+	/// <summary>
+	/// Draws it as if it were nearer to the camera, when above 0: of two opaque surfaces in one place the higher one shows,
+	/// each whole number being the least step of depth. What is transparent is sorted as if it were nearer by so many units.
+	/// </summary>
+	float DepthBias => 0;
+
+	/// <summary>
+	/// Binds what the shader reads, as <c>@group(2)</c>. The numbers, kinds and order of the bindings are the same
+	/// for every material of the type; another shape is reported, and the material not drawn. While an image
+	/// of it is missing, was removed or is <c>default</c>, the material is skipped, without a report. Called when the
+	/// material or an image of it changed, not each frame.
+	/// </summary>
+	void Bind(ref BindGroupBuilder builder);
+}
+
+/// <summary>Component: the material a <see cref="Mesh3d"/> is drawn with. One that was removed draws nothing.</summary>
+public struct MeshMaterial3d<T> where T : struct, IMaterial<T>
+{
+	/// <summary>The material.</summary>
+	public Handle<T> Material;
+}
+
+/// <summary>What a 3D material does with alpha. The default is <see cref="Opaque"/>.</summary>
+public struct AlphaMode
+{
+	internal AlphaKind Kind;
+	internal float Threshold;
+
+	/// <summary>Every pixel covers what is behind it, whatever its alpha.</summary>
+	public static AlphaMode Opaque => default;
+
+	/// <summary>A pixel is opaque when its alpha is at least the threshold, and not drawn otherwise.</summary>
+	public static AlphaMode Mask(float threshold) => new() { Kind = AlphaKind.Mask, Threshold = threshold };
+
+	/// <summary>Mixed with what is behind it by its alpha.</summary>
+	public static AlphaMode Blend => new() { Kind = AlphaKind.Blend };
+
+	/// <summary>As <see cref="Blend"/>, for a colour that is multiplied by its alpha already.</summary>
+	public static AlphaMode Premultiplied => new() { Kind = AlphaKind.Premultiplied };
+
+	/// <summary>Added to what is behind it, times its alpha: for fire and light.</summary>
+	public static AlphaMode Add => new() { Kind = AlphaKind.Add };
+}
+
+/// <summary>
+/// Makes a type of material usable: adds its <see cref="Assets{T}"/> and draws the meshes that have it. Add it after
+/// <see cref="PbrPlugin"/>.
+/// </summary>
+/// <remarks>
+/// The shaders start with <c>#import tinyecs::mesh3d</c>, which declares:
+/// <list type="bullet">
+/// <item><c>VertexOutput { position, world_position, world_normal, uv, world_tangent, color }</c>: what the fragment shader
+/// gets. The normal and the tangent are to be normalised there. They may be zero: at a vertex whose normal is, and for
+/// a mesh without tangents. The colour is the mesh's own, linear.</item>
+/// <item><c>view</c>, with <c>clip_from_world</c>, <c>view_from_world</c>, <c>world_position</c>, <c>exposure</c> and
+/// <c>tonemapping</c>.</item>
+/// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. It does what the
+/// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha.</item>
+/// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
+/// what the vertex shader gets, and what it returns when none is given.</item>
+/// </list>
+/// </remarks>
+public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
+{
+	/// <summary>Its <c>@fragment fn fragment</c> gives each pixel. Without one nothing is drawn.</summary>
+	public Handle<Shader> FragmentShader;
+	/// <summary>Its <c>@vertex fn vertex</c> places each vertex; when not given, where the <see cref="Transform"/> says.</summary>
+	public Handle<Shader> VertexShader;
+	/// <summary>For shadow maps, which are not drawn yet: it will leave out what <c>@fragment fn fragment</c> discards.</summary>
+	public Handle<Shader> PrepassFragmentShader;
+
+	/// <inheritdoc/>
+	/// <exception cref="InvalidOperationException">There is no <see cref="PbrPlugin"/>.</exception>
+	public void Build(App app)
+	{
+		var render = app.GetResource<RenderApp>();
+		if (!render.App.HasResource<Mesh3dShaders>())
+			throw new InvalidOperationException($"{nameof(PbrPlugin)} has to be added before a {nameof(MaterialPlugin<>)}.");
+		if (!app.HasResource<Assets<T>>())
+			app.AddResource(new Assets<T>());
+		ExtractedAssets<T>.AddTo(app);
+		render.App.AddResource(new ExtractedMeshes3d<T>());
+		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader));
+
+		app.AddSystem((
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, ViewVisibility, Aabb, RenderLayers>,
+				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, ViewVisibility, Aabb, RenderLayers>,
+				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(culled, unculled))
+			.InStage(RenderStages.Extract).Build();
+
+		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<ExtractedMeshes3d<T>> meshes, Res<ExtractedViews> views, Res<RenderPhases> phases)
+				=> drawer.Queue(materials.Value, meshes.Value.Meshes, views.Value.Views, phases.Value))
+			.InStage(RenderSteps.Queue).Build();
+		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
+	}
+}

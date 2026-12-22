@@ -11,10 +11,12 @@ internal struct GpuMesh
 	public uint Generation;
 	public WGPUBuffer Vertices;
 	public WGPUBuffer Indices;
+	/// <summary>A <see cref="MeshSurface"/> for each vertex; null unless <see cref="GpuMeshes.HasSurfaces"/>.</summary>
+	public WGPUBuffer Surfaces;
 	/// <summary>What is drawn. Without indices, the vertices are in triangle order.</summary>
 	public int VertexCount, IndexCount;
 	/// <summary>What the buffers have room for.</summary>
-	public int VertexCapacity, IndexCapacity;
+	public int VertexCapacity, IndexCapacity, SurfaceCapacity;
 
 	/// <summary>Draws it once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
 	public readonly void Draw(PassState pass, WGPUBuffer instances, int count, int first)
@@ -42,10 +44,26 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
 	private List<MeshVertex> _vertices = [];
+	private List<MeshSurface> _surfaces = [];
+	// Of a mesh that brings none.
+	private List<Vector3> _normals = [];
 	// Vertices of the largest mesh of the frame, and frames in a row that needed less than half the room.
 	private int _largest, _unneeded;
 
 	public Handle<Shader> VertexShader => vertexShader;
+
+	/// <summary>Whether each mesh gets its <see cref="GpuMesh.Surfaces"/>, for 3D.</summary>
+	/// <exception cref="InvalidOperationException">It is set after a mesh was uploaded.</exception>
+	public bool HasSurfaces
+	{
+		get;
+		set
+		{
+			if (_meshes.Count > 0)
+				throw new InvalidOperationException("PbrPlugin has to be added before the first frame: there are meshes on the GPU without their normals.");
+			field = value;
+		}
+	}
 
 	/// <summary>False when the mesh was removed, was not added yet, is empty or could not be uploaded.</summary>
 	public bool Contains(Handle<Mesh> handle) => _meshes.TryGetValue(handle.Index, out var mesh) && mesh.Generation == handle.Generation;
@@ -63,7 +81,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		// A list has room for less than twice what it grew for.
 		_unneeded = _vertices.Capacity > Large && _vertices.Capacity / 2 > _largest ? _unneeded + 1 : 0;
 		if (_unneeded > KeptFrames)
-			_vertices = [];
+			(_vertices, _surfaces, _normals) = ([], [], []);
 	}
 
 	public void Dispose()
@@ -76,6 +94,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	private void Upload(Handle<Mesh> handle, Mesh source)
 	{
 		var error = MeshVertex.Pack(source, _vertices);
+		if (error is null && HasSurfaces)
+			error = MeshSurface.Pack(source, _surfaces, _normals);
 		if (error is not null)
 			device.Errors.Add(NameOf(handle), error);
 		var (vertexCount, indexCount) = (_vertices.Count, source.Indices?.Length ?? 0);
@@ -89,7 +109,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
 		(mesh.Generation, mesh.VertexCount, mesh.IndexCount) = (handle.Generation, vertexCount, indexCount);
 		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), WGPUBufferUsage.Vertex, handle)
-			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), WGPUBufferUsage.Index, handle))
+			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), WGPUBufferUsage.Index, handle)
+			|| HasSurfaces && !Fit(ref mesh.Surfaces, ref mesh.SurfaceCapacity, vertexCount, sizeof(MeshSurface), WGPUBufferUsage.Vertex, handle, " surfaces"))
 		{
 			Remove(handle.Index);
 			return;
@@ -97,6 +118,11 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 		fixed (MeshVertex* vertices = CollectionsMarshal.AsSpan(_vertices))
 			wgpuQueueWriteBuffer(device.Queue, mesh.Vertices, 0, vertices, (nuint)vertexCount * (nuint)sizeof(MeshVertex));
+		if (HasSurfaces)
+		{
+			fixed (MeshSurface* surfaces = CollectionsMarshal.AsSpan(_surfaces))
+				wgpuQueueWriteBuffer(device.Queue, mesh.Surfaces, 0, surfaces, (nuint)vertexCount * (nuint)sizeof(MeshSurface));
+		}
 		if (indexCount > 0)
 		{
 			fixed (uint* indices = source.Indices)
@@ -105,14 +131,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	}
 
 	// Makes a buffer large enough, twice as large as before if there is room; false when the GPU refused it, which was reported.
-	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle)
+	private bool Fit(ref WGPUBuffer buffer, ref int capacity, int count, int stride, WGPUBufferUsage usage, Handle<Mesh> handle, string part = "")
 	{
 		if (count <= capacity)
 			return true;
 		if (buffer.IsNotNull)
 			wgpuBufferRelease(buffer);
 		capacity = Math.Max(count, capacity * 2);
-		buffer = device.CreateBuffer(NameOf(handle), usage | WGPUBufferUsage.CopyDst, stride, count, ref capacity);
+		buffer = device.CreateBuffer(NameOf(handle) + part, usage | WGPUBufferUsage.CopyDst, stride, count, ref capacity);
 		return buffer.IsNotNull;
 	}
 
@@ -130,6 +156,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			wgpuBufferRelease(mesh.Vertices);
 		if (mesh.Indices.IsNotNull)
 			wgpuBufferRelease(mesh.Indices);
+		if (mesh.Surfaces.IsNotNull)
+			wgpuBufferRelease(mesh.Surfaces);
 	}
 }
 
