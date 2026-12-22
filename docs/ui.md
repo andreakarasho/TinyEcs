@@ -435,7 +435,8 @@ ctx.MouseToLayout = new Vector2(uiScale.Value);
 pointer.Position  = mouse.Position * ctx.MouseToLayout;
 ```
 
-`UiRenderPlugin` does this, for `UiScale` and `UiZoom`.
+`UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it
+in `InputPlugin.FeedStage`; if it feeds in `Stage.First`, set `UiScale` before that, not after it.
 
 What a component declares is in px before the scale: `Node` values, a resize grip,
 a scrollbar's width, a wheel step. The gestures convert. What the layout reports is
