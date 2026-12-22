@@ -927,7 +927,9 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   none or false. What was refused has to be in `Errors` before the `Make...` method returns.
 - **A lost device** sets `Errors.Lost`, at the latest in the next `StartFrame`, `Check` or `Submit`. The game is told once, and then the renderer asks
   nothing of the device but to free its objects, to let go of the window (`FreeWindow`) and to close.
-- **A frame is sent whole or not at all.** `Check` and `Submit` say whether it is good. If your library cannot tell, say true.
+- **`Check` and `Submit` say whether the frame is good.** If your library cannot tell, say true. With a library that records, a dropped frame changes nothing in the
+  targets. A library that draws at once may leave a part of a dropped frame in the targets. The next frame clears or draws over it, except in an image that
+  nothing draws to any more.
 - **Views and bind groups keep what they were made with.** The renderer releases a texture and goes on drawing with a bind group that shows it.
 - **What was released may still be in use by the GPU.** It is released after its pass, often before the frame is sent: keep it until the GPU is done.
 - **A write stays, also when the frame is dropped.** Images and meshes are sent once.

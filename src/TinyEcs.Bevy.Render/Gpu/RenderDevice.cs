@@ -15,6 +15,8 @@ namespace TinyEcs.Bevy.Render;
 /// To find mistakes in draws is best effort: a library that cannot tell says true in <see cref="CheckFrame"/> and <see cref="SubmitFrame"/>.</item>
 /// <item>A view keeps its texture alive, and a bind group everything it was made with, however long it lives. Anything else may be released once the pass
 /// that used it has ended, also before the frame is submitted: the implementation keeps it until the GPU is done.</item>
+/// <item>With a library that records, a dropped frame changes nothing in the targets. One that draws at once may leave a part of it there: the next frame clears
+/// or draws over it, except in an image that nothing draws to any more.</item>
 /// <item>What was written stays written when the frame is dropped: assets are sent once. What never was is zero.</item>
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
@@ -293,7 +295,7 @@ public abstract class RenderDevice : IDisposable
 			Copy(from, x, y, to, width, height);
 	}
 
-	/// <summary>Whether all that was recorded so far is good and the device is there; else nothing of the frame is drawn. More may be recorded after it.</summary>
+	/// <summary>Whether all that was recorded so far is good and the device is there; else the frame is dropped. More may be recorded after it.</summary>
 	public bool CheckFrame()
 	{
 		if (!_isInFrame)
@@ -302,7 +304,7 @@ public abstract class RenderDevice : IDisposable
 		return _isChecked = Check() && !_isWrong;
 	}
 
-	/// <summary>Sends the frame to the GPU, all at once. False when something in it was wrong, which was reported: then nothing of it is sent.</summary>
+	/// <summary>Sends the frame to the GPU, all at once. False when something in it was wrong, which was reported: then it is dropped.</summary>
 	public bool SubmitFrame()
 	{
 		if (!_isInFrame)
