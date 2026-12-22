@@ -393,8 +393,8 @@ picture, and `--stress 10000` measures.
   its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
-- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `ReinhardLuminance`, and
-  will be Bevy's `TonyMcMapface` once that is there: set the one you want if your colours are to stay as they are.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `TonyMcMapface`,
+  as in Bevy. It was `ReinhardLuminance` before: set that if your colours are to stay as they were.
 
 ### Shadows
 

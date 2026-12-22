@@ -404,6 +404,7 @@ public class LightTests : LitScene
 	[InlineData(Tonemapping.Reinhard)]
 	[InlineData(Tonemapping.ReinhardLuminance)]
 	[InlineData(Tonemapping.AcesFitted)]
+	[InlineData(Tonemapping.TonyMcMapface)]
 	public void ToneCurves(Tonemapping curve)
 	{
 		World.Get<Tonemapping>(_camera) = curve;

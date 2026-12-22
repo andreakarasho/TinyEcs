@@ -60,6 +60,7 @@ public sealed class HdrTests : LitScene
 	[InlineData(Tonemapping.Reinhard)]
 	[InlineData(Tonemapping.ReinhardLuminance)]
 	[InlineData(Tonemapping.AcesFitted)]
+	[InlineData(Tonemapping.TonyMcMapface)]
 	public void CurveInTheLastPass(Tonemapping curve)
 	{
 		Curve = curve;

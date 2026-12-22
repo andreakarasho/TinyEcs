@@ -29,10 +29,12 @@ public enum Tonemapping : byte
 	None,
 	/// <summary>Each of red, green and blue by itself, so bright colours fade.</summary>
 	Reinhard,
-	/// <summary>By the brightness, which keeps colours. What a camera gets by default.</summary>
+	/// <summary>By the brightness, which keeps colours.</summary>
 	ReinhardLuminance,
 	/// <summary>The curve of film: more contrast.</summary>
 	AcesFitted,
+	/// <summary>A table of colours by Tomasz Stachowiak: neutral, and the brighter a colour is, the nearer it comes to white. What a <see cref="Camera3d"/> gets by default.</summary>
+	TonyMcMapface,
 }
 
 /// <summary>A half line in the world.</summary>

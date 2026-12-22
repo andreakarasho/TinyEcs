@@ -50,6 +50,28 @@ internal static class LightMath
 		return light * Linear(color) * brightness * occlusion * Exposure;
 	}
 
+	private static readonly Lazy<Vector3[]> s_table = new(() => ToneTable.Decode(ToneTable.Open()));
+
+	// The mean of the eight pixels of the table around a colour, by how near they are.
+	private static Vector3 OfTable(Vector3 c)
+	{
+		var at = c / (Vector3.One + c) * 47;
+		var sum = Vector3.Zero;
+		for (var i = 0; i < 8; i++)
+		{
+			var (share, index, stride) = (1f, 0, 1);
+			for (var axis = 0; axis < 3; axis++, stride *= 48)
+			{
+				var low = Math.Min((int)at[axis], 46);
+				var isHigh = (i >> axis & 1) == 1;
+				share *= isHigh ? at[axis] - low : 1 - (at[axis] - low);
+				index += (isHigh ? low + 1 : low) * stride;
+			}
+			sum += s_table.Value[index] * share;
+		}
+		return sum;
+	}
+
 	public static Vector3 Tone(Tonemapping curve, Vector3 c)
 	{
 		switch (curve)
@@ -63,6 +85,8 @@ internal static class LightMath
 				c = new(Vector3.Dot(c, new(0.59719f, 0.35458f, 0.04823f)), Vector3.Dot(c, new(0.07600f, 0.90834f, 0.01566f)), Vector3.Dot(c, new(0.02840f, 0.13383f, 0.83777f)));
 				c = (c * (c + new Vector3(0.0245786f)) - new Vector3(0.000090537f)) / (c * (0.983729f * c + new Vector3(0.4329510f)) + new Vector3(0.238081f));
 				return new(Vector3.Dot(c, new(1.60475f, -0.53108f, -0.07367f)), Vector3.Dot(c, new(-0.10208f, 1.10813f, -0.00605f)), Vector3.Dot(c, new(-0.00327f, -0.07276f, 1.07602f)));
+			case Tonemapping.TonyMcMapface:
+				return OfTable(c);
 			default:
 				return c;
 		}

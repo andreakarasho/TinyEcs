@@ -13,16 +13,20 @@ sealed class CubeStress : IPlugin
 
 	public int Count;
 	public RenderTarget Target;
+	/// <summary>Null for that of every 3D camera.</summary>
+	public Tonemapping? Tonemapping;
 
 	public void Build(App app)
 	{
 		app.AddPlugin(new SpinPlugin());
 		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
 		{
-			commands.Spawn()
+			var camera = commands.Spawn()
 				.Insert(new Camera3d())
 				.Insert(new Camera { Target = Target })
 				.Insert(Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
+			if (Tonemapping is { } curve)
+				camera.Insert(curve);
 			commands.Spawn()
 				.Insert(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true })
 				.Insert(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY));
