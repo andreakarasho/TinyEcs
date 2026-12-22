@@ -18,7 +18,16 @@ public sealed class ActiveTextEdit : ITextEditHandler
 {
     public ulong Entity;            // focused editable glyph, 0 = none
     public ushort FontId;
+    // As the TextFont has it, 0 without one. The editor measures in the layout's space: at LayoutSize.
     public ushort FontSize = 12;
+    // UiScale: layout units per pixel of the styles.
+    internal float Scale = 1;
+    private ushort LayoutSize => LayoutSizeOf(FontSize, Scale);
+
+    // The size the layout sets a text in.
+    internal static ushort LayoutSizeOf(ushort fontSize, float scale)
+        => fontSize > 0 ? (ushort)MathF.Max(1, fontSize * scale) : Paint.TextConfig.Default.FontSize;
+
     // Font for a field that carries no TextFont (the host's default face).
     public ushort DefaultFontId;
     // Pins the caret blink phase (UiTextEditPlugin.CaretOn) for deterministic
@@ -35,7 +44,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public int WrapWidth = 200;     // wrap column for CustomMultiline fields
     // The wrap column of a self-editable field, whose box need not be whole pixels wide.
     internal float? Wrap;
-    // The TextSpacing of the bound field; 0 = the font's own.
+    // The TextSpacing of the bound field, in layout units; 0 = the font's own.
     internal float LetterSpacing, LineSpacing;
     // MultilineText.Style of the bound field: the wrap must measure with the same
     // host style the renderer draws with (a rich-text mode changes per-row
@@ -179,8 +188,8 @@ public sealed class ActiveTextEdit : ITextEditHandler
     {
         get
         {
-            var wrap = Wrap ?? WrapWidth;
-            var now = (_version, wrap, FontId, FontSize, LetterSpacing, LineSpacing, Measurer.Version);
+            var wrap = Wrap ?? WrapWidth * Scale;
+            var now = (_version, wrap, FontId, LayoutSize, LetterSpacing, LineSpacing, Measurer.Version);
             if (_rowsOf == now && _textRows.Count > 0 && WrapStyle == null)
                 return _textRows;
             _rowsOf = now;
@@ -189,7 +198,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
             var lineHeight = LineHeight;
             _textRows.Clear();
             if (CustomMultiline || ReferenceEquals(MeasureRows, _wrapRows))
-                Measurer.WrapRows(s, FontId, FontSize, LetterSpacing, wrap, WrapStyle, _textRows);
+                Measurer.WrapRows(s, FontId, LayoutSize, LetterSpacing, wrap, WrapStyle, _textRows);
             else
                 foreach (var r in MeasureRows(s, FontId, WrapWidth))
                     _textRows.Add(new TextRow(r.Start, r.Count, r.Width, r.Height));
@@ -376,17 +385,17 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public ActiveTextEdit()
     {
         MeasureWidth = (text, fontId) => LetterSpacing == 0
-            ? Measurer.MeasureWidth(text, fontId, FontSize)
-            : Measurer.MeasureText(text, fontId, FontSize, LetterSpacing).Width;
+            ? Measurer.MeasureWidth(text, fontId, LayoutSize)
+            : Measurer.MeasureText(text, fontId, LayoutSize, LetterSpacing).Width;
         MeasureRows = _wrapRows = (text, fontId, wrapWidth) =>
         {
             _wrapScratch.Clear();
-            Measurer.WrapRows(text, fontId, FontSize, wrapWidth, null, _wrapScratch);
+            Measurer.WrapRows(text, fontId, LayoutSize, wrapWidth, null, _wrapScratch);
             var list = new List<(int Start, int Count, int Width, int Height)>(_wrapScratch.Count);
             foreach (var r in _wrapScratch) list.Add((r.Start, r.Count, (int)r.Width, (int)r.Height));
             return list;
         };
-        MeasureLineHeight = fontId => Measurer.LineHeight(fontId, FontSize);
+        MeasureLineHeight = fontId => Measurer.LineHeight(fontId, LayoutSize);
     }
 
     public void Bind(ITextEditMeasurer measurer) => Measurer = measurer;
@@ -394,7 +403,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
     /// <summary>Caret ink band in a line of the field; half of what its line height adds is above the ink.</summary>
     public (float Top, float Height, float Cell) CaretMetrics()
     {
-        var (top, height, cell) = Measurer.CaretMetrics(FontId, FontSize);
+        var (top, height, cell) = Measurer.CaretMetrics(FontId, LayoutSize);
         return LineSpacing > 0 ? (top + (LineSpacing - cell) / 2, height, LineSpacing) : (top, height, cell);
     }
 

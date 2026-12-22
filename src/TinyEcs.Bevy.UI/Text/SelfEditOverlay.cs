@@ -118,6 +118,17 @@ public static class SelfEditGeometry
     // HashNumber(indexAmongChildren, parentId) — so index 0.
     public static uint TextClayId(uint nodeClayId) => ElementId.HashNumber(0u, nodeClayId).Id;
 
+    // What lies between a node's box and its content, in layout units: border and padding, cut to whole ones as the
+    // layout does.
+    internal static (float Left, float Top, float Right, float Bottom) ContentInsets(in Node node, float scale)
+    {
+        var b = node.BorderInsets(scale);
+        var p = node.Padding;
+        return (b.Left * scale + Pad(p.Left), b.Top * scale + Pad(p.Top), b.Right * scale + Pad(p.Right), b.Bottom * scale + Pad(p.Bottom));
+
+        float Pad(in Val v) => v.Type == ValType.Px ? MathF.Floor(MathF.Max(0, v.Value * scale)) : 0f;
+    }
+
     public static uint NodeClayId(ulong entity) => ElementId.HashNumber((uint)entity).Id;
 
     // Caret x for a prefix width, clamped into [left, right - CaretWidth]. False
@@ -186,25 +197,25 @@ public static class SelfEditOverlaySystem
         if (!ctx.Value.TryGetElementBoundingBox(entity, out var box)) return;
 
         var (_, node) = fieldRow;
-        var border = node.Ref.BorderInsets();
-        var left = box.X + border.Left + Px(node.Ref.Padding.Left);
-        var right = box.X + box.Width - border.Right - Px(node.Ref.Padding.Right);
-        var top = box.Y + border.Top + Px(node.Ref.Padding.Top);
-        var bottom = box.Y + box.Height - border.Bottom - Px(node.Ref.Padding.Bottom);
+        var a = edit.Value;
+        var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
+        var left = box.X + inset.Left;
+        var right = box.X + box.Width - inset.Right;
+        var top = box.Y + inset.Top;
+        var bottom = box.Y + box.Height - inset.Bottom;
         if (right <= left) return;
 
-        var a = edit.Value;
         var bound = a.Entity == entity;
         // Only the SELF-editable multiline shape reaches here: the wrapped
         // variant (CustomMultiline) always comes with TextFieldGeom, filtered out
         // by fieldsQ, and its caret is drawn in-content by the host.
         var multiline = bound && a.Multiline && !a.CustomMultiline;
-        ushort fontId = a.DefaultFontId, fontSize = 12;
+        ushort fontId = a.DefaultFontId, fontSize = 0;
         if (!bound && fontsQ.TryGet(entity, out var fontRow)) { var (_, f) = fontRow; fontId = f.Ref.FontId; fontSize = f.Ref.Size; }
 
         var nodeId = SelfEditGeometry.NodeClayId(entity);
         var textId = SelfEditGeometry.TextClayId(nodeId);
-        var (inkTop, inkHeight, cell) = bound ? a.CaretMetrics() : a.Measurer.CaretMetrics(fontId, fontSize);
+        var (inkTop, inkHeight, cell) = bound ? a.CaretMetrics() : a.Measurer.CaretMetrics(fontId, ActiveTextEdit.LayoutSizeOf(fontSize, a.Scale));
 
         float textX = MathF.Truncate(left), textY = MathF.Truncate(top);
         float textW = right - left;
@@ -249,7 +260,9 @@ public static class SelfEditOverlaySystem
             var (_, color) = colorRow;
             o.CaretColor = color.Ref.Value;
         }
-        o.CaretW = SelfEditGeometry.CaretWidth;
+        o.CaretW = SelfEditGeometry.CaretWidth * a.Scale;
+        // CaretX leaves room for a caret of the width it has at scale 1.
+        var caretRight = right + SelfEditGeometry.CaretWidth - o.CaretW;
         o.CaretH = inkHeight;
 
         var s0 = Math.Min(a.State.SelectStart, a.State.SelectEnd);
@@ -259,7 +272,7 @@ public static class SelfEditOverlaySystem
         {
             o.CaretY = textY + inkTop;
             var hasCaret = SelfEditGeometry.CaretX(
-                textX, a.WidthUpTo(a.State.Cursor), left, right, out var caretX);
+                textX, a.WidthUpTo(a.State.Cursor), left, caretRight, out var caretX);
             o.CaretOn = hasCaret && UiTextEditPlugin.CaretOn(time.Value.Total, edit.Value.CaretBlinkHold);
             o.CaretX = caretX;
             o.CaretColumn = a.State.Cursor;
@@ -278,7 +291,7 @@ public static class SelfEditOverlaySystem
 
         var (cx, cy) = a.CaretXY(a.State.Cursor);
         var caretTop = textY + cy + inkTop;
-        var caretInBox = SelfEditGeometry.CaretX(textX, cx, left, right, out var mcaretX);
+        var caretInBox = SelfEditGeometry.CaretX(textX, cx, left, caretRight, out var mcaretX);
         var caretYVisible = SelfEditGeometry.ClipY(
             caretTop, inkHeight, o.ContentTop, o.ContentBottom, out var clippedCaretY, out var clippedCaretH);
         o.CaretX = mcaretX;
@@ -319,7 +332,7 @@ public static class SelfEditOverlaySystem
             // The row's own break is inside the selection: show it as a stub past
             // the last glyph, so a fully-selected (or empty) row still reads as
             // selected rather than as a gap.
-            if (row < lastRow) x1 += SelfEditGeometry.NewlineStubWidth;
+            if (row < lastRow) x1 += SelfEditGeometry.NewlineStubWidth * a.Scale;
             if (!SelfEditGeometry.SelectionSpan(textX, x0, x1, left, right, out var bandX, out var bandW))
                 continue;
             var bandTop = textY + a.RowTop(row) + inkTop;
@@ -328,6 +341,4 @@ public static class SelfEditOverlaySystem
             o.AddSelRect(bandX, bandY, bandW, bandH);
         }
     }
-
-    private static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using System.Linq;
 using TinyEcs.Bevy.UI.Paint;
@@ -799,16 +800,23 @@ public class UiTextFieldTests
 		for (var i = 0; i < 4; i++) app.Update();
 		var world = app.GetWorld();
 		var (frame, glyph, multi) = (world.Get<ComputedNode>(field.Frame), world.Get<ComputedNode>(field.Glyph), world.Get<MultilineText>(field.Glyph));
-		var top = glyph.Position.Y + multi.CaretY - frame.Position.Y;
-		Assert.True(multi.CaretH > 0 && top >= 0 && top + multi.CaretH <= frame.Size.Y + 0.01f, $"{when}: the caret is at {top}..{top + multi.CaretH} of {frame.Size.Y}");
+		// The stamps are in the pixels of the styles, the boxes in the layout's.
+		var scale = app.GetResource<UiScale>().Value;
+		var (top, height) = (glyph.Position.Y + multi.CaretY * scale - frame.Position.Y, multi.CaretH * scale);
+		Assert.True(height > 0 && top >= -0.01f && top + height <= frame.Size.Y + 0.01f, $"{when}: the caret is at {top}..{top + height} of {frame.Size.Y}");
 	}
 
 	[Theory]
-	[InlineData(Overflow.Scroll)]
-	[InlineData(Overflow.Clip)]
-	public void A_wrapped_field_keeps_its_caret_in_view(Overflow overflow)
+	[InlineData(Overflow.Scroll, 1f)]
+	[InlineData(Overflow.Clip, 1f)]
+	[InlineData(Overflow.Scroll, 0.5f)]
+	[InlineData(Overflow.Clip, 0.5f)]
+	[InlineData(Overflow.Scroll, 2f)]
+	[InlineData(Overflow.Clip, 2f)]
+	public void A_wrapped_field_keeps_its_caret_in_view(Overflow overflow, float scale)
 	{
 		var app = MakeApp();
+		app.GetResource<UiScale>().Value = scale;
 		app.GetResource<UiClipboard>().Backend = new FakeClipboard { Text = "x\ny\nz\nx\ny\nz\nw" };
 		var field = SpawnWrapped(app, Lines, 180, overflow: overflow);
 		CaretIsInView(app, field, "focused at the end");
@@ -870,6 +878,44 @@ public class UiTextFieldTests
 		Assert.Equal((edit.Length, line), (edit.State.Cursor, LineOf(edit.State.SelectStart)));
 		CaretIsInView(app, field, "dragged down");
 		Mouse(150, 200, false);
+	}
+
+	[Theory]
+	[InlineData(0.5f)]
+	[InlineData(1f)]
+	[InlineData(1.5f)]
+	[InlineData(2f)]
+	public void A_single_line_slides_to_its_caret_at_any_scale(float scale)
+	{
+		var app = MakeApp();
+		app.GetResource<UiScale>().Value = scale;
+		(ulong Frame, ulong Glyph) field = default;
+		app.AddSystem((Commands c, Res<ActiveTextEdit> edit) =>
+		{
+			var frame = c.Spawn().Insert(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(20), Top = Val.Px(20), Width = Val.Px(100), Height = Val.Px(30), Overflow = Overflow.Clip })
+				.Insert(new BackgroundColor(UiColor.White));
+			field = (frame.Id, UiTextField.Spawn(c, edit.Value.Measurer, frame, new UiTextFieldOptions
+			{
+				ContentOffset = new(6, 5), Font = new TextFont { Size = 16 }, Color = UiColor.Black, Initial = "a line that is far longer than the field",
+			}));
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		app.GetResource<UiPointer>().Position = new(-1);
+		app.GetResource<InputFocus>().Entity = field.Glyph;
+		edit.CaretBlinkHold = true;
+		foreach (var key in new[] { KeyCode.End, KeyCode.Home, KeyCode.End })
+		{
+			PressKey(app, key);
+			app.Update();
+			app.Update();
+			var world = app.GetWorld();
+			var (frame, glyph) = (world.Get<ComputedNode>(field.Frame), world.Get<ComputedNode>(field.Glyph));
+			// The end of the glyphs with the caret behind it, or their start.
+			var caret = glyph.Position.X - frame.Position.X + (key == KeyCode.End ? glyph.Size.X : 0);
+			Assert.True(key == KeyCode.End ? caret <= 94 * scale && caret > 85 * scale : MathF.Abs(caret - 6 * scale) <= 1, $"{key}: {caret} of {frame.Size.X}");
+		}
 	}
 
 	[Fact]

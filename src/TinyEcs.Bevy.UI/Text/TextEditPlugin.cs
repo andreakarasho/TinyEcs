@@ -141,8 +141,8 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // PreUpdate: sync focus, follow the caret, then position overlays.
         app.AddSystem(syncFn).InStage(Stage.PreUpdate).Build();
-        Action<ResMut<ActiveTextEdit>, Query<Data<TextSpacing>, Without<MultilineText>>> spacingFn = SyncSpacing;
-        app.AddSystem(spacingFn).InStage(Stage.PreUpdate).Chain().Build();
+        Action<ResMut<ActiveTextEdit>, Res<UiScale>, Query<Data<TextSpacing>, Without<MultilineText>>> layoutStyleFn = SyncLayoutStyle;
+        app.AddSystem(layoutStyleFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiScale>().Chain().Build();
         Action<Res<ActiveTextEdit>, Query<Data<TextFieldGeom>>, Query<Data<Node>>,
             Query<Data<ComputedNode>>> followFn = FollowCaret;
         app.AddSystem(followFn).InStage(Stage.PreUpdate).Chain().Build();
@@ -341,7 +341,7 @@ public sealed class UiTextEditPlugin : IPlugin
             return;
         }
 
-        // Text origin (top-left of the rendered glyphs) in logical px.
+        // Text origin (top-left of the rendered glyphs) in layout units.
         // Multiline: a multiline field's frame is an absolute, contentless wrapper
         // that gets NO ComputedNode, so the frame path (below) dropped every click
         // — caret never moved, no drag-select. The glyph itself always renders, so
@@ -361,11 +361,11 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, geom) = geomRow;
             if (!computedQ.TryGet(geom.Ref.Frame, out var frameRow)) { a.PendingClickEntity = 0; return; }
             var (_, frameCn) = frameRow;
-            glyphLogicalX = frameCn.Ref.Position.X + geom.Ref.OffsetX - geom.Ref.Scroll;
+            glyphLogicalX = frameCn.Ref.Position.X + (geom.Ref.OffsetX - geom.Ref.Scroll) * a.Scale;
             if (nodeQ.TryGet(geom.Ref.Frame, out var frameNodeRow))
             {
                 var (_, frameNode) = frameNodeRow;
-                glyphLogicalX += frameNode.Ref.BorderInsets().Left;
+                glyphLogicalX += frameNode.Ref.BorderInsets(a.Scale).Left * a.Scale;
             }
             glyphLogicalY = 0;
         }
@@ -527,7 +527,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.Masked = isMasked;
             a.Multiline = wantMulti;
             a.CustomMultiline = isMulti;
-            ushort fid = a.DefaultFontId, fsize = 12;
+            ushort fid = a.DefaultFontId, fsize = 0;
             if (fontQ.TryGet(e, out var fontRow)) { var (_, f) = fontRow; fid = f.Ref.FontId; fsize = f.Ref.Size; }
             a.FontId = fid;
             a.FontSize = fsize;
@@ -563,14 +563,15 @@ public sealed class UiTextEditPlugin : IPlugin
 
     // The bound field's letters and lines are measured as the layout sets them. A MultilineText is drawn by its host,
     // in the font's own spacing.
-    private static void SyncSpacing(ResMut<ActiveTextEdit> edit, Query<Data<TextSpacing>, Without<MultilineText>> spacings)
+    private static void SyncLayoutStyle(ResMut<ActiveTextEdit> edit, Res<UiScale> scale, Query<Data<TextSpacing>, Without<MultilineText>> spacings)
     {
         var a = edit.Value;
+        a.Scale = MathF.Max(0.01f, scale.Value.Value);
         (a.LetterSpacing, a.LineSpacing) = (0, 0);
         if (spacings.TryGet(a.Entity, out var row))
         {
             var (_, spacing) = row;
-            (a.LetterSpacing, a.LineSpacing) = (spacing.Ref.Letters, spacing.Ref.LineHeight);
+            (a.LetterSpacing, a.LineSpacing) = (spacing.Ref.Letters * a.Scale, spacing.Ref.LineHeight * a.Scale);
         }
     }
 
@@ -1438,15 +1439,17 @@ public sealed class UiTextEditPlugin : IPlugin
                 var (_, frameNode) = frameRow;
                 var (_, frameCn) = frameCnRow;
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
-                var border = frameNode.Ref.BorderInsets();
-                float visible = frameCn.Ref.Size.X - border.Left - border.Right - 2f * g.RowLeft;
+                // The row's place is in the pixels of the styles, the caret's in layout units.
+                float s = a.Scale;
+                var border = frameNode.Ref.BorderInsets(s);
+                float visible = frameCn.Ref.Size.X / s - border.Left - border.Right - 2f * g.RowLeft;
                 if (wrapped)
                 {
                     var (_, caretY) = a.CaretXY(a.State.Cursor);
                     var (inkTop, inkHeight, _) = a.CaretMetrics();
-                    caretY += inkTop;
-                    var pad = frameNode.Ref.Padding;
-                    visible = frameCn.Ref.Size.Y - border.Top - border.Bottom - Px(pad.Top) - Px(pad.Bottom);
+                    (caretY, inkHeight) = ((caretY + inkTop) / s, inkHeight / s);
+                    var inset = SelfEditGeometry.ContentInsets(frameNode.Ref, s);
+                    visible = (frameCn.Ref.Size.Y - inset.Top - inset.Bottom) / s;
                     if (frameNode.Ref.Clips && !frameNode.Ref.ScrollsY && visible >= inkHeight)
                     {
                         want = g.Scroll;
@@ -1454,13 +1457,13 @@ public sealed class UiTextEditPlugin : IPlugin
                             want = caretY + inkHeight - visible + FollowMargin;
                         if (caretY - want < FollowMargin)
                             want = caretY - FollowMargin;
-                        want = Math.Clamp(want, 0f, MathF.Max(0f, a.RowTop(a.TextRows.Count) - visible));
+                        want = Math.Clamp(want, 0f, MathF.Max(0f, a.RowTop(a.TextRows.Count) / s - visible));
                     }
                 }
                 else if (frameNode.Ref.Clips && visible > 0f)
                 {
-                    float caretX = a.CaretXY(a.State.Cursor).X;
-                    float textW = a.CaretXY(a.Buffer.Length).X;
+                    float caretX = a.CaretXY(a.State.Cursor).X / s;
+                    float textW = a.CaretXY(a.Buffer.Length).X / s;
                     want = g.Scroll;
                     if (caretX - want > visible - FollowMargin)
                         want = caretX - visible + FollowMargin;
@@ -1476,8 +1479,6 @@ public sealed class UiTextEditPlugin : IPlugin
             else rowNode.Ref.Left = Val.Px(g.RowLeft - want);
             nodes.SetChanged<Node>(g.Row);
         }
-
-        static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;
     }
 
     public static void PositionOverlays(
@@ -1501,7 +1502,7 @@ public sealed class UiTextEditPlugin : IPlugin
                 if (node.Ref.Display != Display.None) { node.Ref.Display = Display.None; carets.SetChanged<Node>(ent.Ref); }
                 continue;
             }
-            var (cx, cy) = a.CaretXY(a.State.Cursor);
+            var (cx, cy) = CaretAt(a.State.Cursor);
             float caretX = cx + caret.Ref.OffsetX;
             if (caret.Ref.MaxX > 0 && caretX > caret.Ref.MaxX)
             {
@@ -1513,7 +1514,7 @@ public sealed class UiTextEditPlugin : IPlugin
             // text. Sit it on the ink at the line's natural top (cy + ink top),
             // matching the glyphs (drawn at their natural origin) and the multiline
             // path below. cy = 0 for single-line.
-            var (caretInkTop, caretH, _) = a.CaretMetrics();
+            var (caretInkTop, caretH) = Ink();
             float caretY = cy + caretInkTop + caret.Ref.OffsetY;
             if (caret.Ref.MaxY > 0)
             {
@@ -1548,8 +1549,8 @@ public sealed class UiTextEditPlugin : IPlugin
                 if (node.Ref.Display != Display.None) { node.Ref.Display = Display.None; selections.SetChanged<Node>(ent.Ref); }
                 continue;
             }
-            var (x0, y0) = a.CaretXY(s0);
-            var (x1, _) = a.CaretXY(s1);
+            var (x0, y0) = CaretAt(s0);
+            var (x1, _) = CaretAt(s1);
             float selLeft = x0 + sel.Ref.OffsetX;
             float selRight = x1 + sel.Ref.OffsetX;
             if (sel.Ref.MaxX > 0)
@@ -1563,7 +1564,7 @@ public sealed class UiTextEditPlugin : IPlugin
             }
             // Sit the highlight on the same ink band as the glyphs/caret, at the
             // line's natural top (single-line: y0 = 0, box top = row top).
-            var (selInkTop, selInkH, _) = a.CaretMetrics();
+            var (selInkTop, selInkH) = Ink();
             float selTop = y0 + selInkTop + sel.Ref.OffsetY;
             float selH = selInkH;
             if (sel.Ref.MaxY > 0)
@@ -1603,11 +1604,11 @@ public sealed class UiTextEditPlugin : IPlugin
             m.SelEnd = selActive ? s1 : -1;
             if (focused)
             {
-                var (cx, cy) = a.CaretXY(a.State.Cursor);
+                var (cx, cy) = CaretAt(a.State.Cursor);
                 // Size the caret to the font's glyph ink (cap-top to descender),
                 // not the full line cell — the line cell has top leading that made
                 // the bar overshoot above the text.
-                var (caretTop, caretH, _) = a.CaretMetrics();
+                var (caretTop, caretH) = Ink();
                 m.CaretOn = on;
                 m.CaretX = cx;
                 m.CaretY = cy + caretTop;
@@ -1617,6 +1618,18 @@ public sealed class UiTextEditPlugin : IPlugin
             {
                 m.CaretOn = false;
             }
+        }
+
+        // For nodes and hosts: in the pixels of the styles, which the layout scales.
+        (float X, float Y) CaretAt(int index)
+        {
+            var (x, y) = a.CaretXY(index);
+            return (x / a.Scale, y / a.Scale);
+        }
+        (float Top, float Height) Ink()
+        {
+            var (top, height, _) = a.CaretMetrics();
+            return (top / a.Scale, height / a.Scale);
         }
     }
 
@@ -1628,17 +1641,19 @@ public sealed class UiTextEditPlugin : IPlugin
     public static void SizeMultilineGlyphs(Query<Data<Node, TextFont, MultilineText>> q, Res<ActiveTextEdit> edit)
     {
         var measurer = edit.Value.Measurer;
+        var scale = edit.Value.Scale;
         foreach (var (ent, node, font, multi) in q)
         {
+            var size = ActiveTextEdit.LayoutSizeOf(font.Ref.Size, scale);
             s_sizeRows.Clear();
             var value = multi.Ref.Value ?? string.Empty;
-            measurer.WrapRows(value, font.Ref.FontId, font.Ref.Size, multi.Ref.WrapWidth, multi.Ref.Style, s_sizeRows);
+            measurer.WrapRows(value, font.Ref.FontId, size, 0, multi.Ref.WrapWidth * scale, multi.Ref.Style, s_sizeRows);
             float total = 0;
             foreach (var ln in s_sizeRows)
-                total += ln.Height > 0 ? ln.Height : font.Ref.Size;
+                total += ln.Height > 0 ? ln.Height : size;
             // The wrap may have no row for the empty line after a last '\n'; the caret does.
-            if (value.EndsWith('\n') && s_sizeRows is not [.., { Count: 0 }]) total += measurer.LineHeight(font.Ref.FontId, font.Ref.Size);
-            float wantH = Math.Max(total, font.Ref.Size);
+            if (value.EndsWith('\n') && s_sizeRows is not [.., { Count: 0 }]) total += measurer.LineHeight(font.Ref.FontId, size);
+            float wantH = Math.Max(total, size) / scale;
             float wantW = multi.Ref.WrapWidth;
             if (node.Ref.Height.Type != ValType.Px || node.Ref.Height.Value != wantH
                 || node.Ref.Width.Type != ValType.Px || node.Ref.Width.Value != wantW)

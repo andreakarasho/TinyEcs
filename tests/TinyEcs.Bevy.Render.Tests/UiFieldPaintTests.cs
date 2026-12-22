@@ -30,15 +30,19 @@ public sealed class UiFieldPaintTests : UiScene
 		_h.App.AddPlugin(new UiTextEditPlugin());
 		if (kind is "node" or "code" or "wrapped")
 		{
-			var node = Node(x, y, width, 150).Set(new Text(text)).Set(new TextFont { Size = fontSize }).Set(new TextColor(White))
+			var node = Node(x, y, width, 150).Set(new Text(text)).Set(new TextColor(White))
 				.Set(new TextWrap(kind == "wrapped" ? TextWrapKind.Words : TextWrapKind.None))
 				.Set(new TextInput()).Set(new EditableText { Multiline = kind != "node" }).Set(new Interaction());
+			if (fontSize > 0)
+				node.Set(new TextFont { Size = fontSize });
+			Edge(ref node.Get<UiNode>());
 			node.Get<UiNode>().Padding = UiRect.All(3);
 			_field = node.ID;
 		}
 		else
 		{
 			var frame = Node(x, y, width, 150);
+			Edge(ref frame.Get<UiNode>());
 			_h.App.AddSystem((Commands c, Res<ActiveTextEdit> edit) => _field = UiTextField.Spawn(c, edit.Value.Measurer, c.Entity(frame.ID), new UiTextFieldOptions
 			{
 				ContentOffset = new(3, 3), Font = new TextFont { Size = fontSize }, Color = White, Initial = text,
@@ -49,6 +53,8 @@ public sealed class UiFieldPaintTests : UiScene
 		if (spacing is { } s)
 			_h.App.GetWorld().Set(_field, s);
 		Frames(3);
+
+		static void Edge(ref UiNode node) => (node.Border, node.BorderInLayout) = (UiRect.All(3), true);
 	}
 
 	private Vector4[] Picture() => [.. Enumerable.Range(0, Size * Size).Select(i => At(i % Size, i / Size))];
@@ -105,7 +111,7 @@ public sealed class UiFieldPaintTests : UiScene
 		return Edit.State.Cursor;
 	}
 
-	// For every letter: a caret on both sides of it, the selection of it alone, clicks on both halves, a drag to the last one.
+	// For every letter: a caret on both sides of it, the selection of it alone, clicks on both sides, a drag to the last one.
 	private void CaretSelectionAndClicksAreOnTheLetters(string text)
 	{
 		Edit.CaretBlinkHold = true;
@@ -123,16 +129,15 @@ public sealed class UiFieldPaintTests : UiScene
 
 			var selected = With(letter.Index, letter.Index + 1);
 			foreach (var other in letters)
-				foreach (var y in new[] { other.Top + 1, other.Bottom - 2 })
+				foreach (var y in new[] { other.Top + 2, other.Bottom - 3 })
 					Assert.True((selected[y * Size + other.Middle] != plain[y * Size + other.Middle]) == (other == letter),
 						$"{letter.Index} selected, at {other} {y}: {selected[y * Size + other.Middle]}");
 
-			var quarter = (letter.Right - letter.Left) / 4;
 			foreach (var y in new[] { letter.Top + 1, letter.Bottom - 2 })
 			{
-				Assert.True(letter.Index == Click(letter.Left + quarter, y), $"left of {letter} at {y}: {Edit.State.Cursor}");
+				Assert.True(letter.Index == Click(letter.Left + 1, y), $"left of {letter} at {y}: {Edit.State.Cursor}");
 				if (next != default || letter.Index + 1 == text.Length || text[letter.Index + 1] == '\n')
-					Assert.True(letter.Index + 1 == Click(letter.Right - 1 - quarter, y), $"right of {letter} at {y}: {Edit.State.Cursor}");
+					Assert.True(letter.Index + 1 == Click(letter.Right - 2, y), $"right of {letter} at {y}: {Edit.State.Cursor}");
 			}
 		}
 
@@ -150,7 +155,7 @@ public sealed class UiFieldPaintTests : UiScene
 			var changed = Enumerable.Range(0, Size * Size).Where(i => with[i] != plain[i]).Select(i => (X: i % Size, Y: i / Size)).ToList();
 			Assert.True(changed.Count > 0, $"no caret at {index}");
 			var (left, right, top, bottom) = (changed.Min(p => p.X), changed.Max(p => p.X) + 1, changed.Min(p => p.Y), changed.Max(p => p.Y) + 1);
-			Assert.True(left >= from - 2 && right <= to + 2 && Math.Abs(top - letter.Top) <= 2 && bottom >= letter.Bottom && bottom <= letter.Bottom + 8,
+			Assert.True(left >= from - 2 && right <= to + 2 * MathF.Max(1, _h.App.GetResource<UiZoom>().Value) && Math.Abs(top - letter.Top) <= 2 && bottom >= letter.Bottom && bottom <= letter.Bottom + 8,
 				$"caret {index}: x {left}..{right}, y {top}..{bottom}; between {from} and {to} of {letter}");
 		}
 	}
@@ -165,6 +170,7 @@ public sealed class UiFieldPaintTests : UiScene
 	public void WarmFrameOfAFocusedFieldAllocatesNothing(string kind)
 	{
 		Start(size: Size);
+		_h.App.GetResource<UiScale>().Value = 1.5f;
 		Spawn(kind, kind is "code" or "wrapped" or "lines" ? "HH\nHHHH HHH\nH" : "HHHH", 22, 110, new TextSpacing { Letters = 3, LineHeight = 30 });
 		With(1, 3);
 		for (var i = 0; i < 60; i++)
@@ -173,6 +179,20 @@ public sealed class UiFieldPaintTests : UiScene
 		for (var i = 0; i < 100; i++)
 			_h.App.Update();
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+	}
+
+	// The layout gives such a text a size of its own, which no scale changes.
+	[GpuTheory]
+	[InlineData("node", 1f)]
+	[InlineData("code", 1f)]
+	[InlineData("node", 2f)]
+	public void FieldWithoutAFont(string kind, float scale)
+	{
+		Start(size: Size);
+		_h.App.GetResource<UiScale>().Value = scale;
+		_h.App.GetResource<UiZoom>().Value = scale;
+		Spawn(kind, "HHHH", 0, 90, null, 5, 5);
+		CaretSelectionAndClicksAreOnTheLetters("HHHH");
 	}
 
 	public static IEnumerable<object[]> Spaced()
@@ -189,6 +209,27 @@ public sealed class UiFieldPaintTests : UiScene
 		Start(size: Size);
 		var text = kind is "node" or "field" or "password" ? "HHHH" : "HH\nHHHH HHH\nH";
 		Spawn(kind, text, 22, kind is "wrapped" or "lines" ? 110 : 180, new TextSpacing { Letters = letters, LineHeight = line });
+		CaretSelectionAndClicksAreOnTheLetters(text);
+	}
+
+	public static IEnumerable<object[]> Scaled()
+	{
+		foreach (var kind in new[] { "node", "code", "wrapped", "field", "password", "lines" })
+			foreach (var (scale, zoom) in new[] { (0.5f, 1f), (1.5f, 1f), (2f, 1f), (1f, 1.5f), (2f, 1.5f), (1.5f, 1.2f) })
+				foreach (var spaced in new[] { false, true })
+					yield return [kind, scale, zoom, spaced];
+	}
+
+	// 17: not a whole size at half and at one and a half.
+	[GpuTheory]
+	[MemberData(nameof(Scaled))]
+	public void ScaledUi(string kind, float scale, float zoom, bool spaced)
+	{
+		Start(size: Size);
+		_h.App.GetResource<UiScale>().Value = scale;
+		_h.App.GetResource<UiZoom>().Value = zoom;
+		var text = kind is "node" or "field" or "password" ? "HHHH" : "HH\nHHH HHH\nH";
+		Spawn(kind, text, 17, kind is "wrapped" or "lines" ? 75 : 120, spaced ? new TextSpacing { Letters = 3.4f, LineHeight = 25.3f } : null);
 		CaretSelectionAndClicksAreOnTheLetters(text);
 	}
 }

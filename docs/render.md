@@ -597,7 +597,7 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
 - `DefaultFont` is id 0, what a `TextFont` has unless set. Text with a number no font has is
   not drawn, takes no space, and is reported once.
 - The UI follows the scale of the display by itself. Zoom it with `UiZoom`. At a `UiScale`
-  other than 1, dragging windows and the carets of text fields are off.
+  other than 1, dragging windows is off.
 - `Target` paints it into an image instead of the window, which then also gives the layout its
   size. It is painted after the last camera that draws to the image, or before all cameras when none does,
   so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI

@@ -124,14 +124,14 @@ public static class SelfEditCaretScroll
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
             var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeClayId(walk));
-            var pad = node.Ref.Padding;
+            var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
             // A bar in the layout covers the box's far edge.
-            var strip = node.Ref.ScrollbarWidth;
-            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, caretY, caretH, box.Y + Px(pad.Top),
-                box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
+            var strip = node.Ref.ScrollbarWidth * a.Scale;
+            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, caretY, caretH, box.Y + inset.Top,
+                box.Y + box.Height - inset.Bottom - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
             if (node.Ref.ScrollsX)
-                moved |= Follow(ref scroll.Ref.OffsetX, caretX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
-                    box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
+                moved |= Follow(ref scroll.Ref.OffsetX, caretX, SelfEditGeometry.CaretWidth * a.Scale, box.X + inset.Left,
+                    box.X + box.Width - inset.Right - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
             if (!moved) break;
             scrollers.SetChanged<ScrollPosition>(walk);
             return;
@@ -157,6 +157,4 @@ public static class SelfEditCaretScroll
         offset = want;
         return true;
     }
-
-    private static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;
 }
