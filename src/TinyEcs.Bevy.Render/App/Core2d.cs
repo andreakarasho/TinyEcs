@@ -48,7 +48,7 @@ internal static unsafe class Core2d
 			return;
 
 		var pass = frame.BeginPass(texture.Samples > 1 ? texture.Multisampled : texture.View, WGPULoadOp.Clear, views.ClearOf(view),
-			texture.Samples > 1 ? texture.View : default, texture.Depth);
+			texture.Samples > 1 ? texture.View : default, texture.Depth, "camera pass");
 		uniforms.Bind(pass, index);
 		var renderPass = new RenderPass(pass, CameraTexture.Format, texture.Samples);
 		phases.Draw(ref renderPass, index, device.Errors);
@@ -89,7 +89,7 @@ internal sealed unsafe class Blitter : IDisposable
 	public Blitter(RenderDevice device, PipelineCache pipelines, Handle<Shader> shader)
 	{
 		(_device, _pipelines, _shader) = (device, pipelines, shader);
-		_group = device.CreateLayout(
+		_group = device.CreateLayout("blit",
 		[
 			new()
 			{
@@ -109,8 +109,8 @@ internal sealed unsafe class Blitter : IDisposable
 			return;
 
 		// Made each time: it costs little, and nothing has to notice that a texture was replaced.
-		var group = _device.CreateBindGroup(_group, [new() { binding = 0, textureView = source }]);
-		var pass = frame.BeginPass(target, load, default);
+		var group = _device.CreateBindGroup("blit", _group, [new() { binding = 0, textureView = source }]);
+		var pass = frame.BeginPass(target, load, default, label: "blit pass");
 		wgpuRenderPassEncoderSetViewport(pass, viewport.X, viewport.Y, viewport.Width, viewport.Height, 0, 1);
 		wgpuRenderPassEncoderSetPipeline(pass, pipeline);
 		wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, null);

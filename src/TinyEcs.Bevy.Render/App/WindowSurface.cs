@@ -39,13 +39,18 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	private WGPUPresentMode _withoutVsync;
 	private WGPUTexture _texture;
 
+	/// <summary>Frames shown so far.</summary>
+	public int Presented { get; private set; }
+
 	/// <summary>
 	/// Records the copy of the output to the window. False when this frame does not reach it: there is no window
-	/// to show, or it is minimised or being resized.
+	/// to show, it is being resized, or the commands of the frame are wrong.
 	/// </summary>
 	public bool Draw(ExtractedWindow window, Outputs outputs, Blitter blitter, RenderFrame frame)
 	{
-		if (!outputs.TryGet(default, out var output) || !Configure(window))
+		// First what can fail. A texture that is not shown is not given back by Vulkan, makes DirectX 12 wait, and
+		// asking a lost device for one ends the process.
+		if (!outputs.TryGet(default, out var output) || !frame.Check() || !Configure(window))
 			return false;
 
 		wgpuSurfaceGetCurrentTexture(_surface, out WGPUSurfaceTexture current);
@@ -53,8 +58,10 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		{
 			if (current.texture.IsNotNull)
 				wgpuTextureRelease(current.texture);
-			if (current.status is WGPUSurfaceGetCurrentTextureStatus.Outdated or WGPUSurfaceGetCurrentTextureStatus.Lost)
+			if (current.status == WGPUSurfaceGetCurrentTextureStatus.Outdated)
 				_configuration.width = 0; // configured again in the next frame
+			else if (current.status == WGPUSurfaceGetCurrentTextureStatus.Lost)
+				Dispose(); // made again in the next frame
 			return false;
 		}
 
@@ -67,14 +74,17 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		return true;
 	}
 
-	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or drops it when it was not sent to the GPU.</summary>
+	/// <summary>After a <see cref="Draw"/> that was true: shows the frame.</summary>
 	public void Finish(bool submitted)
 	{
 		if (submitted)
+		{
 			wgpuSurfacePresent(_surface);
-		else
-			_configuration.width = 0; // Vulkan never gets the texture back, and has only a few
-		wgpuTextureRelease(_texture);
+			wgpuTextureRelease(_texture);
+			Presented++;
+		}
+		// Else the device was lost since Draw, and the texture is let go: to release it then ends the process.
+		// shortcut: a later Vulkan device then crashes when it presents, until wgpu-native can drop such a texture.
 		_texture = default;
 	}
 
@@ -82,8 +92,6 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	{
 		if (_surface.IsNull)
 			return;
-		if (_configuration.width != 0)
-			wgpuSurfaceUnconfigure(_surface);
 		wgpuSurfaceRelease(_surface);
 		_surface = default;
 		_handle = default;

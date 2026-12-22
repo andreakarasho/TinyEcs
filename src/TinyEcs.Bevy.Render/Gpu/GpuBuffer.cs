@@ -9,7 +9,7 @@ internal sealed class GpuBuffer<T>(string label, WGPUBufferUsage usage) : IDispo
 	private T[] _items = [];
 	private int _capacity;
 
-	/// <summary>Null until the first <see cref="Upload"/> of anything. Another one after it grew: it goes into no bind group kept longer.</summary>
+	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported. Another one after it grew: it goes into no bind group kept longer.</summary>
 	public WGPUBuffer Buffer { get; private set; }
 
 	public int Count { get; private set; }
@@ -35,6 +35,11 @@ internal sealed class GpuBuffer<T>(string label, WGPUBufferUsage usage) : IDispo
 			var old = Buffer;
 			Buffer = device.CreateBuffer(label, usage | WGPUBufferUsage.CopyDst, (ulong)_capacity * (ulong)sizeof(T));
 			Release(old);
+			if (Buffer.IsNull)
+			{
+				_capacity = 0;
+				return;
+			}
 		}
 		fixed (T* data = _items)
 			wgpuQueueWriteBuffer(device.Queue, Buffer, 0, data, (nuint)Count * (nuint)sizeof(T));

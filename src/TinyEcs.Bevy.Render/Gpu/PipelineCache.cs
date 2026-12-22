@@ -157,6 +157,13 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		// A shader that is not there, as any missing asset, draws nothing and is no error.
 		if (!_shaders.ContainsKey(key.Vertex) || !_shaders.ContainsKey(key.Fragment))
 			return default;
+		foreach (var group in _layouts[key.VertexLayout].Groups)
+		{
+			if (!group.IsNull)
+				continue;
+			device.Errors.Add($"pipeline of {Name(key.Fragment)}", "a bind group of it has no layout: it failed, or was not built before AddLayout");
+			return default;
+		}
 
 		var vertex = Module(key.Vertex, key.Defines, imports);
 		var fragment = key.Fragment == key.Vertex ? vertex : Module(key.Fragment, key.Defines, imports);
@@ -169,7 +176,7 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		return pipeline;
 	}
 
-	private string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index}"}";
+	private string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index} (generation {shader.Generation})"}";
 
 	private WGPUShaderModule Module(Handle<Shader> shader, int defines, HashSet<string> imports)
 	{
