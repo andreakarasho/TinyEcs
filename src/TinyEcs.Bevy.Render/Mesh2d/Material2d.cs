@@ -84,7 +84,9 @@ public sealed class Material2dPlugin<T> : IPlugin where T : struct, IMaterial2d<
 		var render = app.GetResource<RenderApp>();
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
-		render.App.AddResource(new ExtractedAssets<T>());
+		var extractedMaterials = new ExtractedAssets<T>();
+		render.App.AddResource(extractedMaterials);
+		render.AfterFrame(extractedMaterials.Clear);
 		render.App.AddResource(new ExtractedMeshes<T>());
 		var drawer = render.Own(new MaterialDrawer<T>(render, VertexShader, FragmentShader));
 

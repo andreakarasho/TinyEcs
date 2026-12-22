@@ -1087,6 +1087,34 @@ namespace TinyEcs.Tests
 			Assert.Equal(new[] { "A", "B" }, executed);
 		}
 
+		private sealed class FailingPlugin(List<string> executed, bool fail) : IPlugin
+		{
+			public void Build(App app)
+			{
+				app.AddPlugin(new ChainPluginA(executed));
+				if (fail)
+					throw new InvalidOperationException("no device");
+				app.AddPlugin(new ChainPluginB(executed));
+			}
+		}
+
+		[Fact]
+		public void PluginThatThrewCanBeAddedAgain()
+		{
+			var app = new App();
+			var executed = new List<string>();
+
+			Assert.Equal("no device", Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new FailingPlugin(executed, true))).Message);
+			Assert.False(app.IsPluginAdded<FailingPlugin>());
+			// Its systems are in the app: a second time would double them.
+			Assert.True(app.IsPluginAdded<ChainPluginA>());
+
+			app.AddPlugin(new FailingPlugin(executed, false));
+			Assert.True(app.IsPluginAdded<FailingPlugin>());
+			app.Update();
+			Assert.Equal(new[] { "A", "B" }, executed);
+		}
+
 		[Fact]
 		public void ComplexDependencyGraphRespectsAllConstraints()
 		{

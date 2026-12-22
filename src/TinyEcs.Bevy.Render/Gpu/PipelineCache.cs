@@ -17,7 +17,7 @@ internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader
 /// <summary>One vertex buffer of a pipeline.</summary>
 internal readonly record struct VertexBuffer(int Stride, WGPUVertexStepMode Step, WGPUVertexAttribute[] Attributes);
 
-/// <summary>Shaders added, changed or removed in the game since the last frame.</summary>
+/// <summary>Shaders added, changed or removed in the game since the last frame that got to be drawn.</summary>
 internal sealed class ExtractedShaders
 {
 	public readonly List<Handle<Shader>> Changed = [], Removed = [];
@@ -26,8 +26,6 @@ internal sealed class ExtractedShaders
 
 	public void Extract(Assets<Shader> shaders)
 	{
-		Changed.Clear();
-		Removed.Clear();
 		Shaders.Clear();
 		shaders.DrainChanges(Changed, Removed);
 		foreach (var handle in Changed)
@@ -35,6 +33,13 @@ internal sealed class ExtractedShaders
 			shaders.TryGet(handle, out var shader);
 			Shaders.Add((shader.Source, shader.ImportName));
 		}
+	}
+
+	public void Clear()
+	{
+		Changed.Clear();
+		Removed.Clear();
+		Shaders.Clear();
 	}
 }
 
@@ -70,6 +75,9 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 	private readonly Dictionary<string, string> _imports = [];
 	private readonly List<string[]> _defines = [[]];
 	private readonly List<(WGPUBindGroupLayout[] Groups, VertexBuffer[] Buffers)> _layouts = [];
+
+	/// <summary>Number of pipelines, those that failed included.</summary>
+	public int Count => _pipelines.Count;
 
 	/// <summary>Adds a set of names for <c>#ifdef</c>; the result goes into <see cref="PipelineKey.Defines"/>.</summary>
 	public int AddDefines(params string[] defines)
@@ -110,6 +118,12 @@ internal sealed unsafe class PipelineCache(RenderDevice device) : IDisposable
 		{
 			if (_shaders.Remove(handle, out var old))
 				Forget(handle, old.ImportName);
+			// No pass of this frame has begun, and those of the last were sent. No other shader gets its handle.
+			foreach (var key in _pipelines.Keys)
+			{
+				if (key.Vertex == handle || key.Fragment == handle)
+					_pipelines.Remove(key);
+			}
 		}
 		for (var i = 0; i < extracted.Changed.Count; i++)
 		{

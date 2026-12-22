@@ -285,6 +285,42 @@ public sealed class UiImagePaintTests : UiScene
 		Near(new(0, 128, 255, 255), At(20, 20));
 	}
 
+	// The panel of a machine in the world, say. After the last camera of the image, as that may be opaque.
+	[GpuTheory]
+	[InlineData(0)]
+	[InlineData(1)]
+	[InlineData(2)]
+	public void UiInAnImageShowsOnASpriteInThisFrame(int cameras)
+	{
+		Start(camera: false);
+		var screen = _h.Images.Add(Image.NewRenderTarget(100, 100));
+		_h.SpawnCamera(5, ClearColorConfig.Custom(Color.Black), target: screen);
+		_h.Spawn(new Sprite { Image = _h.Target });
+		for (var i = 0; i < cameras; i++)
+			_h.App.GetWorld().Set(_h.SpawnCamera(i, ClearColorConfig.Custom(Color.Green)), RenderLayers.Layer(1));
+		var box = Box(10, 10, 20, 20, Red);
+
+		Vector4 OnScreen(int x, int y)
+		{
+			var pixels = _h.Render.ReadImage(screen);
+			var i = (y * 100 + x) * 4;
+			return new(pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
+		}
+		var behind = Of(cameras == 0 ? Black : Green);
+		foreach (var color in new[] { Red, Blue, White })
+		{
+			box.Set(new BackgroundColor(color));
+			Frames(1);
+			Assert.Equal((Of(color), behind), (At(20, 20), At(50, 50)));
+			Assert.Equal((Of(color), behind), (OnScreen(20, 20), OnScreen(50, 50)));
+		}
+
+		// Painted once a frame, over what was cleared.
+		box.Set(new BackgroundColor(new(255, 0, 0, 128)));
+		Frames(1);
+		Near(cameras == 0 ? new(128, 0, 0, 255) : new(128, 127, 0, 255), OnScreen(20, 20), 2);
+	}
+
 	// wgpu would drop the frame, cameras included.
 	[GpuFact]
 	public void ImageTheUiIsPaintedToIsLeftOutAndReportedOnce()

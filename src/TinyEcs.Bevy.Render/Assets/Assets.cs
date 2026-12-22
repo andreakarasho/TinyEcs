@@ -90,9 +90,19 @@ public sealed class Assets<T> where T : notnull
 	/// </summary>
 	internal ulong Version(Handle<T> handle) => Contains(handle) ? _slots[handle.Index].Version : 0;
 
-	/// <summary>Appends what was added or changed, and what was removed, since the last call.</summary>
+	/// <summary>
+	/// Appends what was added or changed, and what was removed, since the last call. What <paramref name="changed"/> still
+	/// has from that call stays in it, but for what was removed since.
+	/// </summary>
 	internal void DrainChanges(List<Handle<T>> changed, List<Handle<T>> removed)
 	{
+		for (var i = changed.Count - 1; i >= 0; i--)
+		{
+			// Changed again: it is appended below.
+			if (!Contains(changed[i]) || _slots[changed[i].Index].Changed)
+				changed.RemoveAt(i);
+		}
+
 		foreach (var handle in _changed)
 		{
 			// Removed since it changed: it is reported as removed only.

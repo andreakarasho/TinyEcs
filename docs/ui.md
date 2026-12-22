@@ -712,7 +712,7 @@ One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds
 | `EditableText { Multiline }` | the shared editor edits it; `Multiline` = code-editor mode on a plain `Text` (hard newline rows only — pair with `TextWrap.None`) |
 | `MaskedText { Value, MaskChar }` | password: the real value; `Text` mirrors the mask |
 | `ReadOnlyText` | select + copy only, edits revert |
-| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. A `TextColor` on the same entity colours it |
+| `MultilineText { WrapWidth, Value, Style }` | wrapped field drawn by the HOST (value not in `Text`); the editor stamps `SelStart/SelEnd/CaretOn/CaretX/Y/H` every frame for the host to paint in-content. A `TextColor` on the same entity colours it, with `UiRenderPlugin` only: a host of your own has to read it |
 | `TextSpans` | per-range colours of a `Text`, resolved per glyph by the renderer |
 | `TextCaret { Target }` | blinking "_" glyph for bespoke fields without `EditableText` |
 | `UiNoBlur` / `UiKeepFocusOnClickAway` | a press here does not blur the focused self-editable field / the field is not blurred by presses elsewhere |

@@ -22,8 +22,13 @@ public sealed class UiRenderPlugin : IPlugin
 	/// <summary>Registered in <see cref="UiFontRegistry"/> as id 0, the font of a text that names none.</summary>
 	public Font? DefaultFont;
 
-	/// <summary>Where the UI is painted, the primary window by default. An image also gives the layout its size,
-	/// one unit per pixel, and the position of the mouse in the window is then taken as pixels of the image.</summary>
+	/// <summary>
+	/// Where the UI is painted, the primary window by default. An image also gives the layout its size,
+	/// one unit per pixel, and the position of the mouse in the window is then taken as pixels of the image.
+	/// It is painted after the last camera that draws to the image, or before all cameras when none does, so a camera of
+	/// a higher <see cref="Camera.Order"/> shows it in the same frame. What the UI shows of another camera's image is of
+	/// the last frame when that camera draws later.
+	/// </summary>
 	public RenderTarget Target;
 
 	/// <summary>What a page of the glyph atlas grows up to, in texels: 16 MB. A frame with more goes on in further pages.</summary>
@@ -120,8 +125,28 @@ public sealed class UiRenderPlugin : IPlugin
 			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
 			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
 			.InStage(RenderStages.Extract).Build();
-		render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs, Res<RenderFrame> frame) => painter.Paint(ui.Value, outputs.Value, frame.Value))
-			.InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+
+		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs, Res<RenderFrame> frame) => painter.Paint(ui.Value, outputs.Value, frame.Value);
+		if (target.Image == default)
+		{
+			render.App.AddSystem(paint).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+			return;
+		}
+		// An image is painted before a later camera shows it: after the last that draws to it, or before all when none does.
+		render.App.AddSystem(paint).InStage(RenderSteps.Prepare).After(PrepareSets.Phases)
+			.RunIf((Res<ExtractedViews> views) => LastViewOf(target, views.Value) < 0).Build();
+		render.App.AddSystem(paint).InStage(RenderSteps.Core2d).After(Core2d.Composited)
+			.RunIf((Res<ExtractedViews> views, Res<CurrentView> current) => LastViewOf(target, views.Value) == current.Value.Index).Build();
+	}
+
+	private static int LastViewOf(RenderTarget target, ExtractedViews views)
+	{
+		for (var i = views.Views.Count - 1; i >= 0; i--)
+		{
+			if (views.Views[i].Target.Image == target.Image)
+				return i;
+		}
+		return -1;
 	}
 
 	// Null while there is nothing to fit to: a removed image, a window that is minimised or was just replaced.

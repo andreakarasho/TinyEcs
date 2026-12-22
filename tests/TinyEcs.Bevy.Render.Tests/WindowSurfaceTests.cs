@@ -1,4 +1,5 @@
 using SDL;
+using TinyEcs.Bevy.UI.Render;
 using WebGPU;
 using static SDL.SDL3;
 using static WebGPU.WebGPU;
@@ -119,6 +120,29 @@ public sealed unsafe class WindowSurfaceTests
 			p.Window.PresentMode = mode;
 			Assert.InRange(p.Frames(), 5, 6);
 		}
+		Assert.Empty(p.Errors);
+	}
+
+	private sealed class Asks(Action painted) : IUiPainter
+	{
+		public void Paint(ref UiPaintContext context) => painted();
+	}
+
+	[WindowsGpuFact]
+	public void UiOfTheWindowIsPaintedAfterEveryCamera()
+	{
+		using var p = new Presenter();
+		var image = p.App.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(8, 8));
+		p.App.GetWorld().Entity().Set(new Camera2d()).Set(new Camera { Order = 1, Target = new() { Image = image } });
+		p.App.AddPlugin(new UiRenderPlugin());
+		var steps = new List<string>();
+		p.Render.App.AddSystem(() => { steps.Add("camera"); }).InStage(RenderSteps.Core2d).InSet(Core2dSets.MainPass).Build();
+		p.App.GetWorld().Entity().Set(UI.Node.Default with { Width = UI.Val.Px(20), Height = UI.Val.Px(20) })
+			.Set(new UI.UiCustom { Data = new Asks(() => steps.Add("ui")) });
+		p.Frames(1);
+		steps.Clear();
+		p.Frames(2);
+		Assert.Equal(["camera", "camera", "ui", "camera", "camera", "ui"], steps);
 		Assert.Empty(p.Errors);
 	}
 

@@ -1144,6 +1144,10 @@ public partial class App
 		_runsInProgress--;
 	}
 
+	/// <summary>
+	/// Builds a plugin into the app; one of a type that was added before is skipped. When its <c>Build</c> throws it
+	/// does not count as added, so it can be added again. What it had added until then stays, other plugins included.
+	/// </summary>
 	public App AddPlugin(IPlugin plugin)
 	{
 		var pluginType = plugin.GetType();
@@ -1155,7 +1159,15 @@ public partial class App
 		}
 
 		_installedPlugins.Add(pluginType);
-		plugin.Build(this);
+		try
+		{
+			plugin.Build(this);
+		}
+		catch
+		{
+			_installedPlugins.Remove(pluginType);
+			throw;
+		}
 		return this;
 	}
 

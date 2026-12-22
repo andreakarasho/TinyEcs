@@ -66,6 +66,50 @@ internal sealed class GestureRig
 
 public class UiWindowGestureTests
 {
+	// What needs a layout is reported, here the window drag and the bars' geometry; the rest goes on.
+	[Fact]
+	public void Gestures_that_need_no_layout_work_without_one()
+	{
+		var app = new App(ThreadingMode.Single);
+		var errors = new HashSet<string>();
+		app.SetErrorHandler((source, _) => errors.Add(source));
+		var mouse = new MouseInput();
+		app.AddResource(mouse);
+		app.AddResource(new UiPointer());
+		app.AddResource(new UiScale());
+		app.AddPlugin(new UiWindowPlugin());
+		app.AddPlugin(new UiResizablePlugin());
+		app.AddPlugin(new UiScrollbarPlugin());
+		var world = app.GetWorld();
+		EntityView Box(float x) => world.Entity()
+			.Set(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(x), Width = Val.Px(100), Height = Val.Px(100) })
+			.Set(new UiCustom { Data = null })
+			.Set(new ComputedNode { Position = new(x, 0), Size = new(100), PaintOrder = 1 });
+		var resized = Box(0).Set<UiMovable>().Set(new GlobalZIndex(0)).Set(new UiResizable()).ID;
+		var closed = Box(200).Set<UiMovable>().Set(new GlobalZIndex(0)).ID;
+		var popup = Box(400).Set<UiPopup>().ID;
+
+		var time = 0f;
+		void Step(float x, float y, MouseButtons down)
+		{
+			mouse.SetSnapshot(new Vector2(x, y), down);
+			mouse.Update(time += 16f);
+			app.Update();
+		}
+		Step(95, 95, MouseButtons.None);
+		Step(95, 95, MouseButtons.Left);
+		Step(125, 115, MouseButtons.Left);
+		Assert.Equal((130f, 120f), (world.Get<UiNode>(resized).Width.Value, world.Get<UiNode>(resized).Height.Value));
+		Assert.False(world.Exists(popup));
+
+		Step(250, 50, MouseButtons.None);
+		Step(250, 50, MouseButtons.Right);
+		Step(250, 50, MouseButtons.None);
+		Step(250, 50, MouseButtons.None);
+		Assert.False(world.Exists(closed));
+		Assert.Equal(new[] { "UiScrollbarPlugin.BuildOverlays", UiWindowPlugin.DragLabel }, errors.Order(StringComparer.Ordinal));
+	}
+
 	[Fact]
 	public void Held_left_drag_moves_the_window_by_the_cursor_delta()
 	{

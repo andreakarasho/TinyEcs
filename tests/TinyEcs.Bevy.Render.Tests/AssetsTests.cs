@@ -76,6 +76,23 @@ public class AssetsTests
 		Assert.Equal([first], changed);
 	}
 
+	// As after a frame that was not drawn: the lists still have what it drained.
+	[Fact]
+	public void DrainIntoListsThatWereNotUsed()
+	{
+		var assets = new Assets<string>();
+		Handle<string> removedLater = assets.Add("a"), changedLater = assets.Add("b"), kept = assets.Add("c");
+		List<Handle<string>> changed = [], removed = [];
+		assets.DrainChanges(changed, removed);
+
+		assets.Remove(removedLater);
+		var reused = assets.Add("d");
+		assets.GetMut(changedLater) = "b2";
+		assets.DrainChanges(changed, removed);
+		Assert.Equal([kept, reused, changedLater], changed);
+		Assert.Equal([removedLater], removed);
+	}
+
 	[Fact]
 	public void AddedThenRemovedBeforeDrain()
 	{

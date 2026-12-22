@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
 using TinyEcs.Bevy.UI.Render;
@@ -30,6 +31,45 @@ public class FontTests
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(cut));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes([]));
 		Assert.Throws<InvalidDataException>(() => Font.FromBytes(new byte[64]));
+	}
+
+	// Roboto with another ascender and descender: a size is divided by their distance.
+	private static byte[] WithLine(short ascender, short descender)
+	{
+		var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf"));
+		var entry = 12;
+		while (!bytes.AsSpan(entry, 4).SequenceEqual("hhea"u8))
+			entry += 16;
+		var table = bytes.AsSpan((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(entry + 8)));
+		BinaryPrimitives.WriteInt16BigEndian(table[4..], ascender);
+		BinaryPrimitives.WriteInt16BigEndian(table[6..], descender);
+		return bytes;
+	}
+
+	[Theory]
+	[InlineData(0, 0)]
+	[InlineData(500, 500)]
+	[InlineData(-100, 100)]
+	public void FontWithoutAHeightThrows(short ascender, short descender)
+		=> Assert.Throws<InvalidDataException>(() => Font.FromBytes(WithLine(ascender, descender)));
+
+	// A pixel of its size is a unit of the outlines, and a letter has thousands of these. It has to be made smaller
+	// before there is memory for it: in an int the area can come out small, and then the letter is written past its end.
+	[Theory]
+	[InlineData('W')]
+	[InlineData('\u4e00')] // missing
+	public void GlyphLargerThanAPageIsMadeSmallerFirst(char c)
+	{
+		var font = Font.FromBytes(WithLine(1, 0));
+		var atlas = new GlyphAtlas(1024);
+		foreach (var px in new[] { 45f, 48f, 2000f })
+		{
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			Assert.True(atlas.TryGet(font, font.Glyph(c), px, out var slot));
+			Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 5_000_000);
+			Assert.InRange(Math.Max(slot.Width, slot.Height), 300, 1022);
+			Assert.InRange(slot.QuadWidth, 100 * px, 3000 * px);
+		}
 	}
 
 	[Fact]

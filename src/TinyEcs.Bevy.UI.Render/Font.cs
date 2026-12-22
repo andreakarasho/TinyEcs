@@ -22,16 +22,23 @@ public sealed unsafe class Font
 		_inkBottom = stbtt_GetGlyphBox(info, Glyph('g'), null, &bottom, null, null) != 0 ? bottom : descent;
 	}
 
-	/// <summary>Loads a TTF or OTF file.</summary>
+	/// <summary>Loads a TTF or OTF file, as <see cref="FromBytes"/> does.</summary>
 	public static Font FromFile(string path) => FromBytes(File.ReadAllBytes(path));
 
-	/// <summary>Makes a font of the bytes of a TTF or OTF file, which are copied.</summary>
-	/// <exception cref="InvalidDataException">The bytes are no font, or are cut short.</exception>
+	/// <summary>
+	/// Makes a font of the bytes of a TTF or OTF file, which are copied. Take them from a source you trust: the glyphs
+	/// inside are read without a check, so a malicious file can end the process.
+	/// </summary>
+	/// <exception cref="InvalidDataException">The bytes are no font, are cut short, or its lines have no height.</exception>
 	public static Font FromBytes(byte[] data)
 	{
 		if (!TablesFit(data) || CreateFont(data, 0) is not { } info)
 			throw new InvalidDataException("Not a TrueType or OpenType font.");
-		return new Font(info);
+		var font = new Font(info);
+		// A size is divided by their distance.
+		if (font._ascent <= font._descent)
+			throw new InvalidDataException("The font's ascender is not above its descender.");
+		return font;
 	}
 
 	// stb_truetype reads through pointers and checks no length.
@@ -78,8 +85,12 @@ public sealed unsafe class Font
 
 	internal float Kerning(int left, int right, float px) => stbtt_GetGlyphKernAdvance(_info, left, right) * Scale(px);
 
-	/// <summary>Coverage of a glyph; false when it has no ink. The missing glyph always has some.</summary>
-	internal bool Rasterize(int glyph, float px, out GlyphBitmap bitmap)
+	/// <summary>
+	/// Coverage of a glyph; false when it has no ink. The missing glyph always has some. The coverage is null when a side
+	/// is over <paramref name="largest"/>: the size of a malformed glyph can be more than there is memory for, and its
+	/// area more than an int counts.
+	/// </summary>
+	internal bool Rasterize(int glyph, float px, out GlyphBitmap bitmap, int largest = 4096)
 	{
 		var scale = Scale(px);
 		int x0, y0, x1, y1;
@@ -89,16 +100,18 @@ public sealed unsafe class Font
 		{
 			if (glyph != 0)
 				return false;
-			bitmap = MissingBox(px);
+			bitmap = MissingBox(px, largest);
 			return true;
 		}
+		if (Math.Max(bitmap.Width, bitmap.Height) > largest)
+			return true;
 		bitmap.Coverage = new byte[bitmap.Width * bitmap.Height];
 		fixed (byte* coverage = bitmap.Coverage)
 			stbtt_MakeGlyphBitmap(_info, coverage, bitmap.Width, bitmap.Height, bitmap.Width, scale, scale, glyph);
 		return true;
 	}
 
-	private GlyphBitmap MissingBox(float px)
+	private GlyphBitmap MissingBox(float px, int largest)
 	{
 		var line = Math.Max(1, (int)(px / 20));
 		var box = new GlyphBitmap
@@ -107,6 +120,8 @@ public sealed unsafe class Font
 			Height = Math.Max(1, (int)CapHeight(px)),
 		};
 		box.Top = -box.Height;
+		if (Math.Max(box.Width, box.Height) > largest)
+			return box;
 		box.Coverage = new byte[box.Width * box.Height];
 		for (var y = 0; y < box.Height; y++)
 			for (var x = 0; x < box.Width; x++)

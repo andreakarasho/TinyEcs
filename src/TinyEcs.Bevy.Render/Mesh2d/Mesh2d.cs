@@ -31,7 +31,9 @@ internal struct Mesh2dPlugin : IPlugin
 		shaders.Add(new() { ImportName = "tinyecs::mesh2d", Source = MeshShader.Import });
 		var vertex = shaders.Add(new() { ImportName = "tinyecs::mesh2d_vertex", Source = MeshShader.Vertex });
 		render.Own(new GpuMeshes(render.Device, vertex));
-		render.App.AddResource(new ExtractedAssets<Mesh>());
+		var extractedMeshes = new ExtractedAssets<Mesh>();
+		render.App.AddResource(extractedMeshes);
+		render.AfterFrame(extractedMeshes.Clear);
 		app.AddSystem((ResMut<Assets<Mesh>> meshes, RenderRes<ExtractedAssets<Mesh>> extracted) => extracted.Value.Extract(meshes.Value))
 			.InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<ExtractedAssets<Mesh>> extracted, Res<GpuMeshes> meshes) => meshes.Value.Prepare(extracted.Value))

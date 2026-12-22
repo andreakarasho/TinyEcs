@@ -441,6 +441,32 @@ public class SpriteDrawTests : IDisposable
 		IsFilled(24, 24, 40, 40, Red);
 	}
 
+	// What was drawn into an image is premultiplied; on a sprite it looks as if it was drawn there directly.
+	[GpuFact]
+	public void TranslucentRenderTargetIsNotDarkened()
+	{
+		var world = _h.App.GetWorld();
+		var picture = _h.Images.Add(Image.NewRenderTarget(16, 16));
+		_h.App.GetResource<ClearColor>().Value = Color.Transparent;
+		world.Set(_h.SpawnCamera(-1, default, target: picture), RenderLayers.Layer(1));
+		var half = Color.Srgb(1, 0.5f, 0, 0.5f);
+		world.Set(Spawn(Sprite.FromColor(half, new(16, 16))), RenderLayers.Layer(1));
+
+		var tint = Color.Srgb(1, 1, 1, 0.6f);
+		Spawn(new() { Image = picture }, -20, 20);
+		Spawn(Sprite.FromColor(half, new(16, 16)), 20, 20);
+		Spawn(new() { Image = picture, Color = tint, CustomSize = new(20, 16), ImageMode = SpriteImageMode.Tiled(true, false, 1) }, -20, 0);
+		Spawn(Sprite.FromColor(half with { A = 0.3f }, new(20, 16)), 20, 0);
+		Spawn(new() { Image = picture, AlphaMode = SpriteAlphaMode.Mask(0.4f) }, -20, -20);
+		Spawn(Sprite.FromColor(half with { A = 1 }, new(16, 16)), 20, -20);
+		Frame();
+		foreach (var y in new[] { 12, 32, 52 })
+		{
+			var ((r, g, b, a), (r2, g2, b2, a2)) = (_h.Pixel(12, y), _h.Pixel(52, y));
+			Assert.True(Math.Abs(r - r2) <= 2 && Math.Abs(g - g2) <= 2 && b == b2 && a == a2, $"row {y}: {_h.Pixel(12, y)}, drawn there {_h.Pixel(52, y)}");
+		}
+	}
+
 	[GpuFact]
 	public void RenderTargetIsNotUpsideDown()
 	{
