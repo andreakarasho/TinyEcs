@@ -38,9 +38,6 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 	private PresentMode _presentMode;
 	private WGPUPresentMode _withoutVsync;
 	private WGPUTexture _texture;
-	// Of the copy to it.
-	private WGPURenderPipeline _pipeline;
-	private WGPUBindGroup _group;
 	private bool _hadNoHandle;
 
 	/// <summary>Whether it holds on to a native window.</summary>
@@ -67,7 +64,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 			return false;
 		// An sRGB window encodes what it gets, another one takes the bytes as they are.
 		var source = _configuration.format is WGPUTextureFormat.BGRA8UnormSrgb or WGPUTextureFormat.RGBA8UnormSrgb ? output.Srgb : output.Unorm;
-		if (!blitter.TryBind(source, _configuration.format, PipelineCache.Replace, out _pipeline, out _group))
+		if (!blitter.TryBind(source, _configuration.format, PipelineCache.Replace, out var pipeline, out var group))
 			return false;
 
 		wgpuSurfaceGetCurrentTexture(_surface, out WGPUSurfaceTexture current);
@@ -75,7 +72,7 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		{
 			if (current.texture.IsNotNull)
 				wgpuTextureRelease(current.texture);
-			wgpuBindGroupRelease(_group);
+			wgpuBindGroupRelease(group);
 			if (current.status == WGPUSurfaceGetCurrentTextureStatus.Outdated)
 				_configuration.width = 0; // configured again in the next frame
 			else if (current.status == WGPUSurfaceGetCurrentTextureStatus.Lost)
@@ -84,28 +81,16 @@ internal sealed unsafe class WindowSurface(RenderDevice device) : IDisposable
 		}
 
 		_texture = current.texture;
-		Copy(frame);
+		var view = wgpuTextureCreateView(_texture, null);
+		Blitter.Draw(frame, pipeline, group, view, WGPULoadOp.Clear, new() { Width = output.Width, Height = output.Height });
+		wgpuTextureViewRelease(view);
+		wgpuBindGroupRelease(group);
 		return true;
 	}
 
-	private void Copy(RenderFrame frame)
+	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or what the window's texture had before when it was not sent to the GPU.</summary>
+	public void Finish(bool submitted)
 	{
-		var view = wgpuTextureCreateView(_texture, null);
-		Blitter.Draw(frame, _pipeline, _group, view, WGPULoadOp.Clear, new() { Width = (int)_configuration.width, Height = (int)_configuration.height });
-		wgpuTextureViewRelease(view);
-	}
-
-	/// <summary>After a <see cref="Draw"/> that was true: shows the frame, or the last one again when it was not sent to the GPU.</summary>
-	public void Finish(bool submitted, RenderFrame frame)
-	{
-		if (!submitted && device.Errors.Lost is null)
-		{
-			// The output still has the last picture; the window's texture has an older one on DirectX 12.
-			frame.Begin();
-			Copy(frame);
-			frame.Submit();
-		}
-		wgpuBindGroupRelease(_group);
 		if (device.Errors.Lost is null)
 		{
 			// Also when the copy was wrong: Vulkan misses a texture that is only released, and DirectX 12 then ends the process.

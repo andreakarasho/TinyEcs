@@ -226,7 +226,7 @@ public sealed unsafe class WindowSurfaceTests
 		using (var p = new Presenter())
 		{
 			p.Frames();
-			Present(p, static (p, _) => wgpuDeviceDestroy(p.Device.Device));
+			Present(p, _ => wgpuDeviceDestroy(p.Device.Device));
 			Assert.Equal(0, p.Frames());
 			Assert.Contains("lost", Assert.Single(p.Errors));
 		}
@@ -239,17 +239,25 @@ public sealed unsafe class WindowSurfaceTests
 		using var p = new Presenter();
 		p.Frames();
 		for (var i = 0; i < 8; i++) // more than a window has textures
-			Present(p, WrongPass);
+		{
+			Present(p, frame =>
+			{
+				var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
+				wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+				wgpuRenderPassEncoderEnd(pass);
+				wgpuRenderPassEncoderRelease(pass);
+			});
+		}
 		Assert.InRange(p.Frames(), 5, 6);
 		Assert.StartsWith("bad copy", Assert.Single(p.Errors));
 	}
 
-	// DirectX 12 has the frames before the last in the textures it gives, and showed them in turns.
+	// Refused before the window is asked for a texture: DirectX 12 has older frames in those it gives.
 	[WindowsGpuFact]
-	public void WindowKeepsTheLastPictureWhenACopyFails()
+	public void WindowKeepsItsPictureWhenTheCopyIsRefused()
 	{
 		using var p = new Presenter(shown: true);
-		(int, int, int) Shown() => WindowPicture.Middle(p.Handle.Window, 320, 200);
+		(int, int, int) Shown((int, int, int)? awaited = null) => WindowPicture.Middle(p.Handle.Window, 320, 200, awaited);
 		void Good(Color color)
 		{
 			p.App.GetResource<ClearColor>().Value = color;
@@ -257,45 +265,30 @@ public sealed unsafe class WindowSurfaceTests
 		}
 		foreach (var color in new[] { Color.Red, Color.Blue, Color.Red, Color.Green })
 			Good(color);
-		Assert.Equal((0, 255, 0), Shown());
+		Assert.Equal((0, 255, 0), Shown((0, 255, 0)));
 
-		for (var i = 0; i < 4; i++)
-		{
-			Present(p, WrongPass);
-			Assert.Equal((0, 255, 0), Shown());
-		}
-
-		// Refused before the window is asked for a texture: it is left alone.
 		p.App.GetResource<ClearColor>().Value = Color.Blue;
 		p.Device.Refuses = label => label == "blit";
 		Assert.Equal(0, p.Frames(4));
 		p.Device.Refuses = null;
 		Assert.Equal((0, 255, 0), Shown());
-		Assert.Equal(["bad copy", "blit"], p.Errors.Select(e => e.Split(':')[0]));
+		Assert.StartsWith("blit", Assert.Single(p.Errors));
 		Good(Color.Blue);
-		Assert.Equal((0, 0, 255), Shown());
-	}
-
-	private static void WrongPass(Presenter p, RenderFrame frame)
-	{
-		var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
-		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-		wgpuRenderPassEncoderEnd(pass);
-		wgpuRenderPassEncoderRelease(pass);
+		Assert.Equal((0, 0, 255), Shown((0, 0, 255)));
 	}
 
 	// The steps of the Present system, with something between the acquire and the submit.
-	private static void Present(Presenter p, Action<Presenter, RenderFrame> between)
+	private static void Present(Presenter p, Action<RenderFrame> between)
 	{
 		var frame = p.Resource<RenderFrame>();
 		var surface = p.Resource<WindowSurface>();
 		frame.Begin();
 		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
 		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>(), frame));
-		between(p, frame);
+		between(frame);
 		var submitted = frame.Submit();
 		Assert.False(submitted);
-		surface.Finish(submitted, frame);
+		surface.Finish(submitted);
 	}
 
 	[WindowsGpuFact]

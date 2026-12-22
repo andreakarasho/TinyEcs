@@ -6,9 +6,20 @@ namespace TinyEcs.Bevy.Render.Tests;
 internal static partial class WindowPicture
 {
 	/// <summary>The pixel in the middle, once the desktop had the time to show the last frame.</summary>
-	public static (int R, int G, int B) Middle(nint window, int width, int height)
+	/// <param name="awaited">What it becomes: this waits for it, up to 2 seconds. Without one, nothing should change.</param>
+	public static (int R, int G, int B) Middle(nint window, int width, int height, (int, int, int)? awaited)
 	{
-		Thread.Sleep(60);
+		for (var tries = awaited is null ? 1 : 33; ; tries--)
+		{
+			Thread.Sleep(60);
+			var pixel = Middle(window, width, height);
+			if (pixel == awaited || tries <= 1)
+				return pixel;
+		}
+	}
+
+	private static (int R, int G, int B) Middle(nint window, int width, int height)
+	{
 		var screen = GetDC(0);
 		var dc = CreateCompatibleDC(screen);
 		var bitmap = CreateCompatibleBitmap(screen, width, height);
