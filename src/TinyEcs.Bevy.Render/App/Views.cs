@@ -34,6 +34,8 @@ public struct ExtractedView
 	public Tonemapping Tonemapping;
 	/// <summary>The component; <c>default</c>, which has no glow, without one or without <see cref="Hdr"/>.</summary>
 	internal Bloom Bloom;
+	/// <summary>The component; <c>default</c>, which is not enabled, without one.</summary>
+	internal Fxaa Fxaa;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>
@@ -73,15 +75,15 @@ public sealed class ExtractedViews
 	};
 
 	internal void Extract(
-		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom>,
-			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>>> cameras,
+		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
+			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
 		Query<Empty, With<Hdr>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
 		ClearColorOfUi = new(color.R * color.A, color.G * color.A, color.B * color.A, color.A);
 		Views.Clear();
-		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom) in cameras)
+		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom, fxaa) in cameras)
 		{
 			ref readonly var camera = ref cameraPtr.Ref;
 			if (!camera.Draws || camera.Kind == Camera.Marker.None)
@@ -104,6 +106,7 @@ public sealed class ExtractedViews
 				IsHdr = isHdr,
 				Tonemapping = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None,
 				Bloom = isHdr && bloom.IsValid() ? bloom.Ref : default,
+				Fxaa = fxaa.IsValid() ? fxaa.Ref : default,
 				Viewport = camera.PhysicalViewport,
 				Target = camera.Target,
 				Clear = camera.ClearColor,
