@@ -221,6 +221,25 @@ public class UiSpaceTests
 		Assert.True(fonts.TryGet(0, out _));
 	}
 
+	[Theory]
+	[InlineData(false, 1)]
+	[InlineData(true, 0)]
+	public void AUiThatCannotMeasureFontsIsReportedOnce(bool measuresFonts, int reports)
+	{
+		var errors = new List<string>();
+		_app.SetErrorHandler((source, error) => errors.Add($"{source}: {error.Message}"));
+		var fonts = new UiFontRegistry();
+		_app.AddPlugin(new UiPlugin { TextMeasurer = measuresFonts ? new FontTextMeasurer(fonts) : null });
+		var measurer = _app.GetResource<UiTextMeasure>().Measurer;
+		if (measuresFonts)
+			_app.AddResource(fonts);
+		Start();
+		_app.Update();
+		_app.Update();
+		Assert.Equal(reports, errors.Count(e => e.Contains(nameof(FontTextMeasurer))));
+		Assert.Same(measurer, _app.GetResource<UiTextMeasure>().Measurer);
+	}
+
 	[Fact]
 	public void FeedAllocatesNothing()
 	{

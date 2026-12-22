@@ -2,12 +2,14 @@ using System.Numerics;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Markup;
+using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI.Render;
 
 /// <summary>
 /// Paints the UI of <see cref="UiPlugin"/>, over every camera of its target, and feeds it the target's size and the
-/// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not.
+/// mouse. Adds <see cref="UiPlugin"/>, measuring text with <see cref="FontTextMeasurer"/>, when the app has not; one the
+/// app added needs that measurer too, and is reported when it has none.
 /// Add it after <see cref="RenderPlugin"/>, without which nothing is painted, and before
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
 /// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>; an image is a <see cref="Handle{T}"/> or
@@ -37,6 +39,13 @@ public sealed class UiRenderPlugin : IPlugin
 			// Over UiPlugin's own registry: the measurer needs one before the plugin makes it.
 			app.AddResource(fonts);
 		}
+		else
+			// At startup, when the application has set its error handler.
+			app.AddSystem((Res<UiTextMeasure> measure) =>
+			{
+				if (measure.Value.Measurer is SimpleTextMeasurer)
+					app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException("The UI is laid out without the fonts it is painted with, so text does not fit: give UiPlugin.TextMeasurer a FontTextMeasurer with a UiFontRegistry, and add that registry as a resource after UiPlugin."));
+			}).InStage(Stage.Startup).Build();
 		if (DefaultFont is not null)
 			app.GetResource<UiFontRegistry>().Register(0, DefaultFont);
 		// An app's own measurer may know no Font: it then measures, and this one only paints.

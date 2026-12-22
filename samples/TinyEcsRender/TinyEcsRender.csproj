@@ -18,4 +18,9 @@
 		<ProjectReference Include="..\..\src\TinyEcs.Bevy.Sdl\TinyEcs.Bevy.Sdl.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<Compile Include="..\TinyEcsGame\UiDemoPlugin.cs" Link="UiDemoPlugin.cs" />
+		<Content Include="..\TinyEcsGame\Content\**\*.*" LinkBase="Content" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
 </Project>
