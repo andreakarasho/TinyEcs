@@ -8,7 +8,7 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>
-/// One picture of 128x128 with everything of 3D in it, sprites and a UI: materials of each kind, a light of each kind that casts shadows, a camera into an image that a
+/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
 /// mesh shows, two cameras beside each other and one for the sprites over them.
 /// </summary>
 internal static class WholeScene
@@ -60,10 +60,11 @@ internal static class WholeScene
 		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true });
 		world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true });
 
-		void Camera<T>(T marker, int order, Transform at, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null) where T : struct
+		EntityView Camera<T>(T marker, int order, Transform at, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null) where T : struct
 			=> world.Entity().Set(at).Set(marker).Set(new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? h.Target } });
 		Camera(new Camera3d(), -1, Transform.FromXYZ(3, 2, 3).LookingAt(Vector3.Zero, Vector3.UnitY), ClearColorConfig.Custom(Color.Blue), target: screen);
-		Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default);
+		Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
+			.Set(new Skybox { Image = images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Srgb(0.3f, 0.2f, 0.1f))) });
 		Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
 		Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 
