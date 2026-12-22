@@ -34,6 +34,16 @@ public sealed unsafe class RenderDevice : IDisposable
 
 	private bool _disposed;
 
+	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL". The <c>WGPU_BACKEND</c> variable chooses it.</summary>
+	public string GraphicsApi => Backend switch
+	{
+		WGPUBackendType.Vulkan => "Vulkan",
+		WGPUBackendType.D3D12 => "DX12",
+		WGPUBackendType.Metal => "Metal",
+		WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES => "GL",
+		_ => "unknown",
+	};
+
 	/// <summary>Whether there is a GPU that <see cref="Create(bool)"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 

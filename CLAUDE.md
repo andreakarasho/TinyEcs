@@ -13,7 +13,8 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 ## Repository Layout
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
-- `samples/` — Example programs (TinyEcsGame with Raylib, MyBattleground)
+- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/` — wgpu renderer, UI painting, SDL 3 window (see "Rendering")
+- `samples/` — Example programs (TinyEcsGame with Raylib, TinyEcsRender with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites (115+ tests covering all features)
 - `benchmarks/` — Performance evaluation scenarios
 
@@ -360,6 +361,41 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
   if (!app.IsPluginAdded<PhysicsPlugin>())
       app.AddPlugin(new PhysicsPlugin());
   ```
+
+## Rendering (`docs/render.md`)
+
+Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
+
+- `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no window library and no UI.
+- `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+app.AddPlugin(new RenderPlugin());                          // before entities are spawned
+app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEditPlugin
+// ... at the end: RenderApp.Dispose(), then SdlWindow.Dispose()
+```
+
+**Two apps**: `RenderApp.App` has its own world without entities, only resources.
+- `RenderStages.Extract` (game app, after `Stage.Last`) is the only place that touches both: a system copies into `RenderRes<T>`, a resource of the render app. No allocation per frame.
+- `RenderStages.Render` runs the render app: `RenderSteps.PrepareAssets` → `PrepareViews` → `Queue` → `PhaseSort` → `Prepare`, then the schedule `Core2d` once per camera, then `Finish` (`FinishSets.Ui`, `FinishSets.Present`).
+- A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs` and `MeshRender.cs` are the examples.
+
+**Rules**:
+- Errors while drawing never throw into the game: `RenderDevice.Errors` → `App.ReportError`, each message once. One invalid draw drops the frame.
+- Cameras draw into their own premultiplied texture, which is put over the output; the UI is blended on top in sRGB bytes.
+- `Changed<GlobalTransform>` is not maintained. Handles are not counted: `Assets<T>.Remove` frees.
+- Every example of `docs/render.md` is a test in `tests/TinyEcs.Bevy.Render.Tests/DocExamples.cs`: change both.
+- GPU tests use `[GpuFact]` and `RenderHarness`. They are skipped without a GPU, as in the GitHub workflow: run them locally, for both frameworks.
+
+```bash
+dotnet test tests/TinyEcs.Bevy.Render.Tests
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
+```
+`WGPU_BACKEND=vulkan|dx12` chooses the graphics API.
 
 ## Important Implementation Details
 

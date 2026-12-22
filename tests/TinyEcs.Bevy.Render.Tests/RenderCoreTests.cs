@@ -781,7 +781,7 @@ public class RenderCoreTests
 	[WindowsGpuFact]
 	public void BackendVariable()
 	{
-		Assert.Equal("D3D12", ReadBackend("dx12"));
+		Assert.Equal("DX12", ReadBackend("dx12"));
 		Assert.Equal("Vulkan", ReadBackend("vulkan"));
 		// An unknown value is ignored, with a message.
 		Assert.Single(System.Text.RegularExpressions.Regex.Matches(ReadBackend("quantum"), "quantum"));
@@ -790,14 +790,14 @@ public class RenderCoreTests
 	// Another process: a device reads the variable once, when it is made.
 	private static string ReadBackend(string backend) => ChildProcess.Run(nameof(BackendChild), backend);
 
-	/// <summary>Writes the backend and the errors.</summary>
+	/// <summary>Writes the graphics API and the errors.</summary>
 	[ChildFact]
 	public void BackendChild()
 	{
 		using var h = new RenderHarness();
 		h.Frame();
 		h.Frame();
-		var text = $"{RenderHarness.Device.Backend}";
+		var text = RenderHarness.Device.GraphicsApi;
 		foreach (var (source, error) in h.Errors)
 			text += $" {source} {error.Message}";
 		File.WriteAllText(ChildProcess.Result!, text);
