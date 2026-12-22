@@ -934,31 +934,21 @@ public class DocExamples
 
 	// The limits the page names.
 	[Fact]
-	public void ReadersInPostUpdateAreReportedUntilOrdered()
+	public void ReadersOfTheHierarchyInPostUpdateAreReportedUntilOrdered()
 	{
 		string[] Found(bool ordered)
 		{
 			var app = NewApp();
-			var reader = app.AddSystem((Query<View<GlobalTransform>> _, Query<View<Bounds2d, RenderLayers>> _) => { })
-				.InStage(Stage.PostUpdate).After(TransformSystems.Propagate);
+			var reader = app.AddSystem((Query<View<Parent, Children>> _) => { }).InStage(Stage.PostUpdate);
 			if (ordered)
-				reader = reader.After(VisibilitySystems.Check);
+				reader = reader.After(TransformSystems.Propagate);
 			reader.Build();
 			return app.FindAmbiguities().Select(a => a.ToString()!).ToArray();
 		}
 		var found = Assert.Single(Found(false));
-		Assert.Contains(nameof(GlobalTransform), found);
-		Assert.Contains(nameof(Bounds2d), found);
-		Assert.Contains(nameof(RenderLayers), found);
+		Assert.Contains(nameof(Parent), found);
+		Assert.Contains(nameof(Children), found);
 		Assert.Empty(Found(true));
-	}
-
-	[Fact]
-	public void ReadersOfTheHierarchyAreReportedToo()
-	{
-		var app = NewApp();
-		app.AddSystem((Query<View<Parent, Children>> _) => { }).InStage(Stage.PostUpdate).Build();
-		Assert.Equal(2, app.FindAmbiguities().Count());
 	}
 
 	[Fact]

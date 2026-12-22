@@ -46,15 +46,15 @@ public struct SpritePlugin : IPlugin
 		app.RequireComponent<Sprite, Bounds2d>();
 
 		app.AddSystem((
-			Query<Data<Sprite, Anchor, Bounds2d>> sprites,
+			QueryWriting<Bounds2d, Data<Sprite, Anchor, Bounds2d>, Empty> sprites,
 			Res<Assets<Image>> images,
-			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites, images.Value, layouts.Value))
+			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites.Query, images.Value, layouts.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 
 	// Every sprite every frame: a write through .Ref, or to its image, leaves no tick to skip the others by.
-	private static void CalculateBounds(Query<Data<Sprite, Anchor, Bounds2d>> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
+	private static void CalculateBounds(Query<Data<Sprite, Anchor, Bounds2d>, Empty> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
 	{
 		foreach (var (sprite, anchor, bounds) in sprites)
 		{

@@ -36,17 +36,17 @@ public struct CameraPlugin : IPlugin
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
-			Query<Data<Visibility, InheritedVisibility, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
+			QueryWriting<InheritedVisibility, Data<Visibility, InheritedVisibility, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
 			Query<View<Visibility, InheritedVisibility>> placed,
-			Local<Stack<(Children, bool)>> pending) => PropagateVisibility(visibilities, placed, pending.Value))
+			Local<Stack<(Children, bool)>> pending) => PropagateVisibility(visibilities.Query, placed, pending.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Propagate).Build();
 
 		app.AddSystem((
 			Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-			Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d>,
+			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d>,
 				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>>> culled,
-			Query<Data<ViewVisibility, InheritedVisibility, RenderLayers>, Filter<With<NoFrustumCulling>, Optional<RenderLayers>>> unculled,
-			Local<List<(Rect, RenderLayers)>> views) => CheckVisibility(cameras, culled, unculled, views.Value))
+			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers>, Filter<With<NoFrustumCulling>, Optional<RenderLayers>>> unculled,
+			Local<List<(Rect, RenderLayers)>> views) => CheckVisibility(cameras, culled.Query, unculled.Query, views.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Check).Build();
 	}
 

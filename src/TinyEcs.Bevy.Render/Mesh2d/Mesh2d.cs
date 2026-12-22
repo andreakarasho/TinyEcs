@@ -64,9 +64,9 @@ internal struct Mesh2dPlugin : IPlugin
 		app.RequireComponent<Mesh2d, Bounds2d>();
 
 		app.AddSystem((
-			Query<Data<Mesh2d, Bounds2d>> entities,
+			QueryWriting<Bounds2d, Data<Mesh2d, Bounds2d>, Empty> entities,
 			Res<Assets<Mesh>> meshes,
-			Local<List<(ulong, Bounds2d)>> computed) => CalculateBounds(entities, meshes.Value, computed.Value))
+			Local<List<(ulong, Bounds2d)>> computed) => CalculateBounds(entities.Query, meshes.Value, computed.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			// After its own set too: the last in it, as sprites write their bounds there.
 			.After(VisibilitySystems.CalculateBounds)
@@ -74,7 +74,7 @@ internal struct Mesh2dPlugin : IPlugin
 	}
 
 	// computed holds the bounds of each mesh by its index, with the version they are of.
-	private static void CalculateBounds(Query<Data<Mesh2d, Bounds2d>> entities, Assets<Mesh> meshes, List<(ulong Version, Bounds2d Bounds)> computed)
+	private static void CalculateBounds(Query<Data<Mesh2d, Bounds2d>, Empty> entities, Assets<Mesh> meshes, List<(ulong Version, Bounds2d Bounds)> computed)
 	{
 		foreach (var (mesh, bounds) in entities)
 		{

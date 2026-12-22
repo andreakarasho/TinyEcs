@@ -363,6 +363,24 @@ public class VisibilityTests
 	}
 
 	[Fact]
+	public void ReadersOfWhatIsOnlyReadNeedNoOrder()
+	{
+		_app.AddSystem((Query<View<GlobalTransform, Bounds2d, RenderLayers, Visibility, Parent, Children>> _) => { })
+			.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		Assert.Empty(_app.FindAmbiguities());
+	}
+
+	[Fact]
+	public void ReadersOfWhatIsComputedNeedAnOrder()
+	{
+		_app.AddSystem((Query<View<InheritedVisibility, ViewVisibility>> _) => { }).InStage(Stage.PostUpdate).Build();
+		var found = _app.FindAmbiguities().Select(a => a.ToString()!).ToArray();
+		Assert.Equal(2, found.Length);
+		Assert.Contains(found, a => a.Contains(nameof(InheritedVisibility)));
+		Assert.Contains(found, a => a.Contains(nameof(ViewVisibility)));
+	}
+
+	[Fact]
 	public void NoAllocationWhenWarm()
 	{
 		Camera();
