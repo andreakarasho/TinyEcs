@@ -556,6 +556,78 @@ f hp 15
 		}
 
 		[Fact]
+		public void AHandlerLinksTheDyingAndDeletesAnother()
+		{
+			using var world = new World();
+			ulong dying = world.Entity(), other = world.Entity(), third = world.Entity();
+			world.OnEntityDeleted += (w, id) =>
+			{
+				if (id != dying)
+					return;
+				w.AddChild(other, dying);
+				w.Delete(third);
+			};
+			world.Delete(dying);
+			Assert.False(world.Has<Children>(other));
+		}
+
+		[Fact]
+		public void AHandlerLinksToTheDyingAndADeleteItCatchesThrows()
+		{
+			using var world = new World();
+			ulong dying = world.Entity(), late = world.Entity(), third = world.Entity();
+			world.OnEntityDeleted += (w, id) =>
+			{
+				if (id == third)
+					throw new InvalidOperationException();
+				w.AddChild(dying, late);
+				Assert.Throws<InvalidOperationException>(() => w.Delete(third));
+			};
+			world.Delete(dying);
+			Assert.False(world.Has<Parent>(late));
+			Assert.Equal(0ul, (ulong)world.GetParent(late));
+		}
+
+		[Fact]
+		public void AHandlerMovesALateChildWhileAnotherIsUnlinked()
+		{
+			using var world = new World();
+			ulong dying = world.Entity(), other = world.Entity(), first = world.Entity(), second = world.Entity();
+			world.OnEntityDeleted += (w, _) =>
+			{
+				w.AddChild(dying, first);
+				w.AddChild(dying, second);
+			};
+			world.OnComponentUnset += (w, id, _) =>
+			{
+				if (id == first)
+					w.AddChild(other, second);
+			};
+			world.Delete(dying);
+			Assert.Equal(0ul, (ulong)world.GetParent(first));
+			Assert.Equal(other, (ulong)world.GetParent(second));
+			Assert.Equal(other, (ulong)world.Get<Parent>(second).Id);
+		}
+
+		[Fact]
+		public void AHandlerOfTheUnlinkedMovesItOutOfTheDyingTree()
+		{
+			using var world = new World();
+			ulong root = world.Entity(), child = world.Entity(), below = world.Entity(), other = world.Entity();
+			world.AddChild(root, child);
+			world.AddChild(child, below);
+			var parent = world.Component<Parent>().ID;
+			world.OnComponentUnset += (w, id, component) =>
+			{
+				if (id == child && component.ID == parent)
+					w.AddChild(other, child);
+			};
+			world.Delete(root);
+			Assert.Equal(other, (ulong)world.Get<Parent>(child).Id);
+			Assert.Equal(child, (ulong)world.Get<Parent>(below).Id);
+		}
+
+		[Fact]
 		public void AfterAHandlerThrewTheRestCanBeDespawned()
 		{
 			using var world = new World();

@@ -178,6 +178,88 @@ namespace TinyEcs.Tests
 			Assert.Equal(["replace 5", "remove 5"], log);
 		}
 
+		[Fact]
+		public void OnRemoveHasWhatAnOnReplaceObserverWrote()
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			var world = app.GetWorld();
+			ulong id = world.Entity();
+			world.Set(id, new A { Value = 1 });
+			var removed = 0;
+			var written = false;
+			app.AddObserver<OnReplace<A>>(_ =>
+			{
+				if (!written)
+				{
+					written = true;
+					world.Set(id, new A { Value = 2 });
+				}
+			});
+			app.AddObserver<OnRemove<A>>(t => removed = t.Component.Value);
+			world.Unset<A>(id);
+			Assert.Equal(2, removed);
+		}
+
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void ASetIsNotToldWhenAHandlerTookTheComponentAway(bool overwrite)
+		{
+			using var world = new World();
+			ulong id = world.Entity();
+			if (overwrite)
+				world.Set(id, new A());
+			world.OnComponentAdded += (w, _, _) => w.Unset<A>(id);
+			world.OnComponentReplaced += (w, _, _) => w.Unset<A>(id);
+			world.OnComponentSet += (_, _, _) => Assert.Fail("told");
+			world.Set(id, new A());
+			Assert.False(world.Has<A>(id));
+		}
+
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void AChildKeepsItsParentWhenTheNewLinkIsRefused(bool deadParent)
+		{
+			using var world = new World();
+			ulong parent = world.Entity(), child = world.Entity(), dead = world.Entity();
+			world.AddChild(parent, child);
+			world.Delete(dead);
+			Assert.ThrowsAny<Exception>(() => world.AddChild(deadParent ? dead : child, deadParent ? child : dead));
+			Assert.Equal(parent, (ulong)world.GetParent(child));
+			Assert.Equal(parent, (ulong)world.Get<Parent>(child).Id);
+			Assert.False(world.Has<Children>(child));
+		}
+
+		// Every time but the second, which writes what the first one left: only the last write is right.
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void AHandlerLinksAgainWhileItsLinkIsWritten(bool ofParent)
+		{
+			using var world = new World();
+			ulong child = world.Entity(), first = world.Entity(), other = world.Entity();
+			var watched = ofParent ? world.Component<Parent>().ID : world.Component<Children>().ID;
+			var calls = 0;
+			world.OnComponentSet += (w, id, component) =>
+			{
+				if (component.ID != watched || id != (ofParent ? child : first) || ++calls is not (1 or 3))
+					return;
+				if (ofParent)
+					w.AddChild(calls == 1 ? other : first, child);
+				else
+				{
+					// A list of its own: the old one is empty and given up.
+					w.RemoveChild(child);
+					w.AddChild(first, child);
+				}
+			};
+			world.AddChild(first, child);
+			Assert.True(calls > 3);
+			foreach (var id in new[] { child, first, other })
+				CheckLinks(world, id, "written again");
+		}
+
 		[Theory]
 		[InlineData(true)]
 		[InlineData(false)]

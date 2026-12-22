@@ -53,21 +53,25 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent> : IEnti
 
 	public void Add(EcsID parentId, EcsID childId, int index = -1)
 	{
-		// Throws for a dead one, before anything is changed.
-		_world.GetRecord(parentId);
+		// Throws for a dead one, before anything is changed. A parent that has a list is alive.
+		var isNew = !_parentsToChildren.TryGetValue(parentId, out var children);
+		if (isNew)
+			_world.GetRecord(parentId);
 		_world.GetRecord(childId);
 
 		// update current parent — detach only: reparenting must never touch
 		// the child's own subtree (its children move with it).
 		// A handler may delete one of them meanwhile, or link the child itself.
-		if (Detach(childId)
-			&& (!_world.Exists(parentId) || !_world.Exists(childId) || _childrenToParent.ContainsKey(childId)))
-			return;
+		if (Detach(childId))
+		{
+			if (!_world.Exists(parentId) || !_world.Exists(childId) || _childrenToParent.ContainsKey(childId))
+				return;
+			isNew = !_parentsToChildren.TryGetValue(parentId, out children);
+		}
 
 		_world.LinkedSinceDelete = true;
 		_childrenToParent.Add(childId, parentId);
 
-		var isNew = !_parentsToChildren.TryGetValue(parentId, out var children);
 		if (isNew)
 			_parentsToChildren.Add(parentId, children = new());
 

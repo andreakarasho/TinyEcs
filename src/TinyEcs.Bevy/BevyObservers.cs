@@ -559,8 +559,8 @@ public static class ObserverExtensions
 					break;
 				}
 
-				// Move to parent entity
-				if (world.Has<Parent>(currentEntityId))
+				// Move to parent entity, unless an observer deleted this one
+				if (world.Exists(currentEntityId) && world.Has<Parent>(currentEntityId))
 				{
 					ref var parent = ref world.Get<Parent>(currentEntityId);
 					currentEntityId = parent.Id;
