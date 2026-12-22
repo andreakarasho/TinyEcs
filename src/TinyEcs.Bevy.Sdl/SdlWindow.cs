@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using SDL;
 using TinyEcs.Bevy.Input;
-using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Windowing;
 using static SDL.SDL3;
 
 namespace TinyEcs.Bevy.Sdl;

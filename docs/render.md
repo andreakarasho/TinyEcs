@@ -9,6 +9,7 @@ rest. The whole of it in one program is `samples/TinyEcsRender`.
 | Project | Holds | Targets |
 |---|---|---|
 | `TinyEcs.Bevy` | `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
+| `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
@@ -28,6 +29,7 @@ using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 var app = new App();
@@ -655,7 +657,8 @@ colours are sRGB, premultiplied. `UiPaintTests.cs` in the test project has examp
 
 ## The window
 
-`SdlWindowPlugin` opens the window as you add it, and throws when it cannot. The window
+The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window
+library. `SdlWindowPlugin` opens the window as you add it, and throws when it cannot. The window
 is an entity with a `Window` and a `PrimaryWindow`; write `Title`, `LogicalSize` or
 `CursorVisible` in place and the real window follows at the start of the next frame:
 
@@ -682,9 +685,6 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
   measures the display.
 - Add the plugin on the thread that calls `App.Update`, and dispose `SdlWindow` on it
   after the last one, once the `RenderApp` is disposed.
-- With a window from another library, spawn an entity with `Window` and `PrimaryWindow` yourself
-  and keep its size, scale and `Handle` right. Set `Handle` to `default` before you destroy the
-  window; the second `App.Update` after that lets go of it, and so does `RenderApp.Dispose`.
 
 ### Input, text and time
 
@@ -730,6 +730,23 @@ that updates the app.
 
 Set the backend of the resource that is there. The editor keeps the `UiClipboard` it found
 when the plugin was added, so with a new one added later, copy and paste stay inside the app.
+
+### Another window library
+
+A plugin for one references `TinyEcs.Bevy.Windowing` and `TinyEcs.Bevy.Input`, not the renderer,
+and does what `SdlWindowPlugin` does:
+
+- Spawn the entity with `Window` and `PrimaryWindow`.
+- Follow what the game writes into it: apply a new `Title`, `LogicalSize` or `CursorVisible` to
+  the real window at the start of the frame.
+- Feed input in `InputPlugin.FeedStage`, in `InputPlugin.FeedSet`, on one thread: add `InputPlugin`,
+  call `SetSnapshot` and then `Update` on `MouseInput` and `KeyboardInput`, and send `CharInput`,
+  `'\b'` for backspace. Write `Time` each frame too (`TimePlugin`).
+- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
+- Fill `Handle`, and keep it, `LogicalSize` and `ScaleFactor` as the real window has them, also
+  after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
+  Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
+  go of it, and so does `RenderApp.Dispose`.
 
 ## Errors
 

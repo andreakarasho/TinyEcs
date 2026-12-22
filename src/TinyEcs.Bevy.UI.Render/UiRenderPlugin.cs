@@ -3,6 +3,7 @@ using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Markup;
 using TinyEcs.Bevy.UI.Paint;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.UI.Render;
 

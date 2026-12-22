@@ -3,6 +3,7 @@ using TinyEcs.Bevy;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.Windowing;
 using TinyEcsRender;
 using TinyEcsRender3d;
 

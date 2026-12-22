@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy.Windowing;
 
 /// <summary>A window, on the entity that also has <see cref="PrimaryWindow"/>.</summary>
 public struct Window

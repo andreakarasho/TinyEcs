@@ -5,6 +5,7 @@ using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Markup;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 using static SDL.SDL3;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 

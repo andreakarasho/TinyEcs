@@ -5,6 +5,7 @@ using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.Windowing;
 using TinyEcsMonogameSample;
 using TinyEcsRender;
 

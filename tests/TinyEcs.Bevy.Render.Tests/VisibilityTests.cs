@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
 

@@ -1,6 +1,6 @@
 using System.Numerics;
 using TinyEcs.Bevy.Input;
-using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Sdl;
 
