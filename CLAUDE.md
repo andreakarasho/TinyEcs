@@ -379,7 +379,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 
 **Two apps**: `RenderApp.App` has its own world without entities, only resources.
 - `RenderStages.Extract` (game app, after `Stage.Last`) is the only place that touches both: a system copies into `RenderRes<T>`, a resource of the render app. No allocation per frame.
-- `RenderStages.Render` runs the render app: `RenderSteps.PrepareAssets` → `PrepareViews` → `Queue` → `PhaseSort` → `Prepare`, then the schedule `Core2d` once per camera, then `Finish` (`FinishSets.Ui`, `FinishSets.Present`).
+- `RenderStages.Render` runs the render app: `RenderSteps.PrepareAssets` → `PrepareViews` → `Queue` → `PhaseSort` → `Prepare`, then the schedule `Core2d` or `Core3d` once per camera, then `Finish` (`FinishSets.Ui`, `FinishSets.Present`).
 - A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs` and `MeshRender.cs` are the examples.
 
 **Rules**:

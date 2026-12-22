@@ -44,11 +44,13 @@ public sealed class ClearColor
 }
 
 /// <summary>
-/// A view of the world. Add <see cref="Camera2d"/> to get one that draws. A camera draws nothing while its
+/// A view of the world. Add <see cref="Camera2d"/> or <see cref="Camera3d"/> to get one that draws. A camera draws nothing while its
 /// target is missing or has no size.
 /// </summary>
 public struct Camera
 {
+	internal enum Marker : byte { None, Camera2d, Camera3d }
+
 	/// <summary>Cameras of one target draw from the lowest order to the highest.</summary>
 	public int Order;
 	/// <summary>Whether it draws. Yours to set; nothing here writes it.</summary>
@@ -78,8 +80,16 @@ public struct Camera
 	/// <summary>The top left of <see cref="PhysicalViewport"/> in logical pixels.</summary>
 	internal Vector2 LogicalViewportOffset;
 
-	/// <summary>The rectangle of the world around what it shows.</summary>
+	/// <summary>The rectangle of the world around what it shows; without end for a perspective.</summary>
 	internal Rect WorldArea;
+
+	/// <summary>What it shows, for 3D.</summary>
+	internal Frustum Frustum;
+
+	/// <summary>Which of the two makes it draw.</summary>
+	internal Marker Kind;
+
+	internal readonly bool Is3d => Kind == Marker.Camera3d;
 
 	/// <summary>Active, and with a target of some size.</summary>
 	internal readonly bool Draws => IsActive && LogicalViewportSize != Vector2.Zero;
@@ -87,7 +97,8 @@ public struct Camera
 	/// <summary>
 	/// Where a point of the world is on the camera's target, in logical pixels from the target's top left, Y
 	/// down, as a cursor position in the window. Null when the camera has nothing to draw to or no size, or
-	/// the point is nearer or farther than it sees.
+	/// the point is behind it, or nearer or farther than it sees. A perspective gives an answer beyond its
+	/// <see cref="Projection.Far"/> too.
 	/// </summary>
 	/// <param name="camera">The camera entity's own transform.</param>
 	/// <param name="world">The point.</param>
@@ -96,28 +107,46 @@ public struct Camera
 		if (LogicalViewportSize == Vector2.Zero || !Matrix4x4.Invert(camera.Value, out var viewFromWorld))
 			return null;
 
-		var clip = Vector3.Transform(world, viewFromWorld * ClipFromView);
+		var clip = Vector4.Transform(world, viewFromWorld * ClipFromView);
+		if (!(clip.W > 0))
+			return null;
+		clip /= clip.W;
 		if (!(clip.Z is >= 0 and <= 1))
 			return null;
 		return new Vector2(clip.X + 1, 1 - clip.Y) / 2 * LogicalViewportSize + LogicalViewportOffset;
 	}
 
 	/// <summary>
-	/// The point of the world under a point of the camera's target, given in logical pixels from the target's
-	/// top left, Y down: a cursor position in the window can be passed as it is. Null when the camera has
-	/// nothing to draw to.
+	/// All that is under a point of the camera's target, given as for <see cref="ViewportToWorld2D"/>: the ray that
+	/// starts there on the near plane. Null when the camera has nothing to draw to or no size.
 	/// </summary>
 	/// <param name="camera">The camera entity's own transform.</param>
 	/// <param name="viewport">The point; it may lie outside the viewport.</param>
-	public readonly Vector2? ViewportToWorld2D(in GlobalTransform camera, Vector2 viewport)
+	public readonly Ray3d? ViewportToWorld(in GlobalTransform camera, Vector2 viewport)
 	{
 		if (LogicalViewportSize == Vector2.Zero || !Matrix4x4.Invert(ClipFromView, out var viewFromClip))
 			return null;
 
 		var clip = (viewport - LogicalViewportOffset) / LogicalViewportSize * 2 - Vector2.One;
-		var world = Vector3.Transform(new Vector3(clip.X, -clip.Y, 1), viewFromClip * camera.Value);
-		return new(world.X, world.Y);
+		var near = Vector4.Transform(new Vector4(clip.X, -clip.Y, 1, 1), viewFromClip);
+		// Of a perspective it is infinitely far away: a direction, with W 0.
+		var far = Vector4.Transform(new Vector4(clip.X, -clip.Y, 0, 1), viewFromClip);
+		var origin = near.AsVector3() / near.W;
+		var direction = Vector3.TransformNormal(far.AsVector3() - origin * far.W, camera.Value);
+		if (!float.IsNormal(direction.LengthSquared()))
+			return null;
+		return new() { Origin = Vector3.Transform(origin, camera.Value), Direction = Vector3.Normalize(direction) };
 	}
+
+	/// <summary>
+	/// The point of the near plane under a point of the camera's target, without its Z, given in logical pixels from the target's
+	/// top left, Y down: a cursor position in the window can be passed as it is. Null when the camera has
+	/// nothing to draw to or no size.
+	/// </summary>
+	/// <param name="camera">The camera entity's own transform.</param>
+	/// <param name="viewport">The point; it may lie outside the viewport.</param>
+	public readonly Vector2? ViewportToWorld2D(in GlobalTransform camera, Vector2 viewport)
+		=> ViewportToWorld(camera, viewport)?.Origin.AsVector2();
 }
 
 /// <summary>

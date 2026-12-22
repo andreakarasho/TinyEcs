@@ -12,10 +12,22 @@ public struct ExtractedView
 	public ulong Camera;
 	/// <summary>Its <see cref="Camera.Order"/>.</summary>
 	public int Order;
+	/// <summary>Whether it is a <see cref="Camera3d"/>: then nothing of 2D is drawn, and <see cref="RenderSteps.Core3d"/> runs.</summary>
+	public bool Is3d;
 	/// <summary>From the world to clip space, for row vectors.</summary>
 	public Matrix4x4 ClipFromWorld;
-	/// <summary>The rectangle of the world around what it shows.</summary>
+	/// <summary>From the world to the camera's space, for row vectors.</summary>
+	public Matrix4x4 ViewFromWorld;
+	/// <summary>Where the camera is.</summary>
+	public Vector3 WorldPosition;
+	/// <summary>The rectangle of the world around what it shows, for 2D; without end for a perspective.</summary>
 	public Rect WorldArea;
+	/// <summary>What it shows, for 3D.</summary>
+	internal Frustum Frustum;
+	/// <summary>What light is multiplied by: <c>2^-Ev100 / 1.2</c> of its <see cref="Render.Exposure"/>.</summary>
+	public float Exposure;
+	/// <summary>The component; <see cref="Tonemapping.None"/> without one.</summary>
+	public Tonemapping Tonemapping;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>
@@ -54,23 +66,32 @@ public sealed class ExtractedViews
 		_ => ClearColor,
 	};
 
-	internal void Extract(Query<Data<Camera, CameraSpawned, RenderLayers, Msaa>, Filter<With<Camera2d>, Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>>> cameras, ClearColor clearColor)
+	internal void Extract(
+		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping>,
+			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>>> cameras,
+		ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
 		ClearColorOfUi = new(color.R * color.A, color.G * color.A, color.B * color.A, color.A);
 		Views.Clear();
-		foreach (var (entity, cameraPtr, spawned, layers, msaa) in cameras)
+		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping) in cameras)
 		{
-			ref var camera = ref cameraPtr.Ref;
-			if (!camera.Draws)
+			ref readonly var camera = ref cameraPtr.Ref;
+			if (!camera.Draws || camera.Kind == Camera.Marker.None)
 				continue;
 			Views.Add(new()
 			{
 				Camera = entity.Ref,
 				Order = camera.Order,
+				Is3d = camera.Is3d,
 				ClipFromWorld = camera.ViewFromWorld * camera.ClipFromView,
+				ViewFromWorld = camera.ViewFromWorld,
+				WorldPosition = global.Ref.Translation,
 				WorldArea = camera.WorldArea,
+				Frustum = camera.Frustum,
+				Exposure = (exposure.IsValid() ? exposure.Ref : new()).Factor,
+				Tonemapping = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None,
 				Viewport = camera.PhysicalViewport,
 				Target = camera.Target,
 				Clear = camera.ClearColor,
@@ -83,7 +104,23 @@ public sealed class ExtractedViews
 	}
 }
 
-/// <summary>Resource of the render app: which of <see cref="ExtractedViews"/> <see cref="RenderSteps.Core2d"/> runs for.</summary>
+/// <summary>A view that is no camera, such as a light's for its shadow map. For the fields see <see cref="ExtractedView"/>.</summary>
+internal struct ExtraView
+{
+	public Matrix4x4 ClipFromWorld, ViewFromWorld;
+	public Vector3 WorldPosition;
+}
+
+/// <summary>
+/// Resource of the render app: the views of the frame that are no cameras, filled in <see cref="ViewSets.Extra"/>. In
+/// <see cref="ViewUniforms"/> and <see cref="RenderPhases"/> the first of them comes after the last camera.
+/// </summary>
+internal sealed class ExtraViews
+{
+	public readonly List<ExtraView> Views = [];
+}
+
+/// <summary>Resource of the render app: which of <see cref="ExtractedViews"/> <see cref="RenderSteps.Core2d"/> or <see cref="RenderSteps.Core3d"/> runs for.</summary>
 public sealed class CurrentView
 {
 	/// <summary>Index of the view.</summary>
@@ -96,11 +133,19 @@ internal struct CameraSpawned
 	public int Number;
 }
 
-/// <summary>Resource of the render app: <c>@group(0)</c> of a camera's pass, one place per view.</summary>
+/// <summary>Resource of the render app: <c>@group(0)</c> of a camera's pass, one place per view: the cameras, then <see cref="ExtraViews"/>.</summary>
 internal sealed unsafe class ViewUniforms : IDisposable
 {
 	public const string ShaderSource = """
-		struct View { clip_from_world: mat4x4f }
+		struct View {
+			clip_from_world: mat4x4f,
+			view_from_world: mat4x4f,
+			world_position: vec3f,
+			// What light is multiplied by.
+			exposure: f32,
+			// 0 none, 1 Reinhard, 2 Reinhard by luminance, 3 ACES fitted.
+			tonemapping: u32,
+		}
 		@group(0) @binding(0) var<uniform> view: View;
 		""";
 
@@ -109,8 +154,14 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	[StructLayout(LayoutKind.Sequential, Size = 256)]
 	private struct Uniform
 	{
-		public Matrix4x4 ClipFromWorld;
+		public Matrix4x4 ClipFromWorld, ViewFromWorld;
+		public Vector3 WorldPosition;
+		public float Exposure;
+		public uint Tonemapping;
 	}
+
+	// Of View in the shader: a struct there ends at a multiple of 16.
+	private const ulong ViewSize = 160;
 
 	private readonly RenderDevice _device;
 	private readonly GpuBuffer<Uniform> _uniforms = new("views", WGPUBufferUsage.Uniform);
@@ -129,26 +180,35 @@ internal sealed unsafe class ViewUniforms : IDisposable
 			{
 				binding = 0,
 				visibility = WGPUShaderStage.Vertex | WGPUShaderStage.Fragment,
-				buffer = new() { type = WGPUBufferBindingType.Uniform, hasDynamicOffset = true, minBindingSize = (ulong)sizeof(Matrix4x4) },
+				buffer = new() { type = WGPUBufferBindingType.Uniform, hasDynamicOffset = true, minBindingSize = ViewSize },
 			},
 		]);
 	}
 
 	/// <summary>False when the GPU refused it, which was reported: then no view can be drawn.</summary>
-	public bool Upload(List<ExtractedView> views)
+	public bool Upload(List<ExtractedView> views, List<ExtraView> extra)
 	{
 		_uniforms.Clear();
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
-			_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld });
+			_uniforms.Add(new()
+			{
+				ClipFromWorld = view.ClipFromWorld,
+				ViewFromWorld = view.ViewFromWorld,
+				WorldPosition = view.WorldPosition,
+				Exposure = view.Exposure,
+				Tonemapping = (uint)view.Tonemapping,
+			});
+		foreach (ref readonly var view in CollectionsMarshal.AsSpan(extra))
+			_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, ViewFromWorld = view.ViewFromWorld, WorldPosition = view.WorldPosition });
 		_uniforms.Upload(_device);
 
 		if (_uniforms.Buffer == _bound)
-			return views.Count == 0 || _group.IsNotNull;
+			return _uniforms.Count == 0 || _group.IsNotNull;
 		ReleaseGroup();
 		if (_uniforms.Buffer.IsNull)
 			return false;
 		_bound = _uniforms.Buffer;
-		_group = _device.CreateBindGroup("views", Layout, [new() { binding = 0, buffer = _bound, size = (ulong)sizeof(Matrix4x4) }]);
+		_group = _device.CreateBindGroup("views", Layout, [new() { binding = 0, buffer = _bound, size = ViewSize }]);
 		return _group.IsNotNull;
 	}
 

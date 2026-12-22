@@ -201,6 +201,8 @@ internal sealed unsafe class SpriteDrawer : IDrawer, IDisposable
 		_instances.Clear();
 		for (var view = 0; view < views.Count; view++)
 		{
+			if (views[view].Is3d)
+				continue;
 			var area = views[view].WorldArea;
 			var layers = views[view].Layers;
 			var items = phases[view];

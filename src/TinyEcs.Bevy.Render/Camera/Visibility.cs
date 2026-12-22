@@ -31,12 +31,12 @@ public struct ViewVisibility
 	public bool Value;
 }
 
-/// <summary>Keeps an entity drawn when its <see cref="Bounds2d"/> are out of view.</summary>
+/// <summary>Keeps an entity drawn when its <see cref="Bounds2d"/> or <see cref="Aabb"/> are out of view.</summary>
 public struct NoFrustumCulling;
 
 /// <summary>
-/// The rectangle an entity fills, in its own space. Out of a camera's view, it is not drawn; an entity
-/// without one always is.
+/// The rectangle an entity fills, in its own space, for 2D cameras. Out of a camera's view, it is not drawn; an entity
+/// with neither this nor an <see cref="Aabb"/> always is.
 /// </summary>
 public struct Bounds2d
 {
@@ -52,14 +52,14 @@ public static class VisibilitySystems
 {
 	/// <summary>Computes the matrices and size of every <see cref="Camera"/>.</summary>
 	public static readonly SystemSet UpdateCameras = new("visibility:update-cameras");
-	/// <summary>For what writes <see cref="Bounds2d"/>.</summary>
+	/// <summary>For what writes <see cref="Bounds2d"/> or <see cref="Aabb"/>.</summary>
 	public static readonly SystemSet CalculateBounds = new("visibility:calculate-bounds");
 	/// <summary>Computes every <see cref="InheritedVisibility"/>.</summary>
 	public static readonly SystemSet Propagate = new("visibility:propagate");
 	/// <summary>Computes every <see cref="ViewVisibility"/>.</summary>
 	public static readonly SystemSet Check = new("visibility:check");
 
-	/// <summary>Whether a camera sees an entity that is not hidden.</summary>
+	/// <summary>Whether a 2D camera sees an entity that is not hidden.</summary>
 	/// <param name="area">The camera's <see cref="Camera.WorldArea"/>.</param>
 	/// <param name="cameraLayers">The camera's layers.</param>
 	/// <param name="layers">The entity's layers.</param>

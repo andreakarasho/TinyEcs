@@ -1,0 +1,73 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>
+/// Component: the box an entity fills, in its own space, for 3D cameras as <see cref="Bounds2d"/> is for 2D ones. An
+/// entity that has only one of the two is seen by cameras of that kind alone.
+/// </summary>
+public struct Aabb
+{
+	/// <summary>The middle.</summary>
+	public Vector3 Center;
+	/// <summary>From the middle to the sides.</summary>
+	public Vector3 HalfExtents;
+}
+
+/// <summary>What a camera or a light sees: the space on the inner side of six planes.</summary>
+internal struct Frustum
+{
+	[InlineArray(6)]
+	private struct Planes
+	{
+		private Vector4 _first;
+	}
+
+	// A point p is on the inner side when dot(p, XYZ) + W >= 0. Not of length 1: only the sign counts.
+	private Planes _planes;
+
+	/// <param name="clipFromWorld">For row vectors, depth 1 at the near plane.</param>
+	/// <param name="worldFromView">Where the camera is.</param>
+	/// <param name="far">Distance of the far plane, which a perspective does not have in its matrix.</param>
+	public static Frustum From(in Matrix4x4 clipFromWorld, in Matrix4x4 worldFromView, float far)
+	{
+		var columns = Matrix4x4.Transpose(clipFromWorld);
+		Vector4 x = Row(columns, 0), y = Row(columns, 1), z = Row(columns, 2), w = Row(columns, 3);
+
+		// By its axes along the plane: they lie in it also when the camera is stretched or mirrored.
+		var normal = Vector3.Cross(Row(worldFromView, 0).AsVector3(), Row(worldFromView, 1).AsVector3());
+		if (Vector3.Dot(normal, Row(worldFromView, 2).AsVector3()) < 0)
+			normal = -normal;
+
+		Frustum frustum = default;
+		frustum._planes[0] = w + x;
+		frustum._planes[1] = w - x;
+		frustum._planes[2] = w + y;
+		frustum._planes[3] = w - y;
+		frustum._planes[4] = w - z;
+		frustum._planes[5] = new(normal, -Vector3.Dot(normal, Vector3.Transform(new(0, 0, -far), worldFromView)));
+		return frustum;
+
+		static Vector4 Row(in Matrix4x4 m, int row) => new(m[row, 0], m[row, 1], m[row, 2], m[row, 3]);
+	}
+
+	/// <summary>False when the box is outside. True also for some that are outside, but near an edge.</summary>
+	/// <param name="box">In the space of its entity.</param>
+	/// <param name="world">The entity's <see cref="GlobalTransform"/>.</param>
+	public readonly bool Intersects(in Aabb box, in Matrix4x4 world)
+	{
+		var center = new Vector4(Vector3.Transform(box.Center, world), 1);
+		var x = new Vector4(world.M11, world.M12, world.M13, 0) * box.HalfExtents.X;
+		var y = new Vector4(world.M21, world.M22, world.M23, 0) * box.HalfExtents.Y;
+		var z = new Vector4(world.M31, world.M32, world.M33, 0) * box.HalfExtents.Z;
+		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
+		{
+			var reach = MathF.Abs(Vector4.Dot(plane, x)) + MathF.Abs(Vector4.Dot(plane, y)) + MathF.Abs(Vector4.Dot(plane, z));
+			// Not `<`: what is not a number is outside.
+			if (!(Vector4.Dot(plane, center) >= -reach))
+				return false;
+		}
+		return true;
+	}
+}

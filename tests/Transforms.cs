@@ -72,6 +72,50 @@ namespace TinyEcs.Tests
 			Assert.Equal(Matrix4x4.Identity, new GlobalTransform().Value);
 		}
 
+		[Theory]
+		[InlineData(0, 0, 5, 0, 0, -1)]
+		[InlineData(5, 0, 0, -1, 0, 0)]
+		[InlineData(0, 0, -5, 0, 0, 1)]
+		public void LookingAtTurnsForward(float x, float y, float z, float forwardX, float forwardY, float forwardZ)
+		{
+			var transform = Transform.FromXYZ(x, y, z).LookingAt(Vector3.Zero, Vector3.UnitY);
+			AssertNear(new Vector3(forwardX, forwardY, forwardZ), transform.Forward);
+			AssertNear(Vector3.UnitY, transform.Up);
+			AssertNear(Vector3.Cross(transform.Forward, transform.Up), transform.Right);
+			AssertNear(new Vector3(x, y, z), transform.Translation);
+			AssertNear(transform.Forward, Vector3.TransformNormal(-Vector3.UnitZ, transform.ToMatrix()));
+		}
+
+		// Also nearly along it, where the cross product is mostly a rounding error, and with an `up` that is none.
+		[Theory]
+		[InlineData(0, 5, 0, 0, 1, 0)]
+		[InlineData(0, -5, 0, 0, 1, 0)]
+		[InlineData(1e-7f, 5, 1e-7f, 0, 1, 0)]
+		[InlineData(3, 5, 7, 3.0000002f, 5, 7)]
+		[InlineData(0.1f, 0.2f, 0.3f, 1, 2, 3)]
+		[InlineData(0, 5, 0, 0, 0, 0)]
+		public void LookingAlongUpIsNotNaN(float x, float y, float z, float upX, float upY, float upZ)
+		{
+			var transform = Transform.FromXYZ(x, y, z).LookingAt(Vector3.Zero, new Vector3(upX, upY, upZ));
+			AssertNear(-Vector3.Normalize(new Vector3(x, y, z)), transform.Forward);
+			Assert.Equal(1, transform.Right.Length(), 1e-4f);
+			Assert.Equal(1, transform.Rotation.Length(), 1e-4f);
+			AssertNear(Vector3.Cross(transform.Forward, transform.Up), transform.Right);
+		}
+
+		[Fact]
+		public void LookingAtItselfKeepsRotation()
+		{
+			var transform = Transform.FromXYZ(1, 2, 3) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 1) };
+			Assert.Equal(transform.Rotation, transform.LookingAt(new Vector3(1, 2, 3), Vector3.UnitY).Rotation);
+			Assert.Equal(transform.Rotation, transform.LookingAt(new Vector3(float.NaN), Vector3.UnitY).Rotation);
+
+			var turned = transform;
+			turned.LookAt(Vector3.Zero, Vector3.UnitY);
+			Assert.Equal(transform.LookingAt(Vector3.Zero, Vector3.UnitY).Rotation, turned.Rotation);
+			Assert.NotEqual(transform.Rotation, turned.Rotation);
+		}
+
 		[Fact]
 		public void InPlaceRefWriteMoves()
 		{

@@ -219,6 +219,126 @@ public class VisibilityTests
 		Assert.False(Seen(Spawn(2500)));
 	}
 
+	private EntityView Camera3d(Transform? transform = null) => World.Entity().Set(new Camera3d()).Set(transform ?? new Transform());
+
+	private EntityView Box(Transform transform, Vector3 halfExtents, Vector3 center = default)
+		=> World.Entity().Set(transform).Set(Visibility.Inherited).Set(new Aabb { Center = center, HalfExtents = halfExtents });
+
+	private EntityView Box(float x, float y, float z, float half = 1) => Box(Transform.FromXYZ(x, y, z), new(half));
+
+	// The view is 5.5 to each side and 4.1 up and down at 10 in front of the camera.
+	[Fact]
+	public void FrustumKeepsAndCuts()
+	{
+		Camera3d();
+		Assert.True(Seen(Box(0, 0, -10)));
+		Assert.False(Seen(Box(0, 0, 10)));
+		Assert.False(Seen(Box(20, 0, -10)));
+		Assert.False(Seen(Box(-20, 0, -10)));
+		Assert.False(Seen(Box(0, 7, -10)));
+		Assert.False(Seen(Box(0, -7, -10)));
+		Assert.False(Seen(Box(0, 0, -1002)));
+		Assert.True(Seen(Box(0, 0, -1000.5f)));
+		Assert.True(Seen(Box(0, 0, 0, 50)));
+		Assert.True(Seen(Box(5.5f, 0, -10)));
+		Assert.False(Seen(Box(float.NaN, 0, -10)));
+	}
+
+	[Fact]
+	public void FrustumFollowsTheCamera()
+	{
+		// Mirrored and stretched too: Far is 1,000 units of its own.
+		Camera3d(new Transform { Translation = new(100, 0, 0), Scale = new(-1, 1, 2) }.LookingAt(new(200, 0, 0), Vector3.UnitY));
+		Assert.True(Seen(Box(150, 0, 0)));
+		Assert.False(Seen(Box(50, 0, 0)));
+		Assert.False(Seen(Box(100, 0, -10)));
+		Assert.True(Seen(Box(2099, 0, 0)));
+		Assert.False(Seen(Box(2102, 0, 0)));
+	}
+
+	[Fact]
+	public void OrthographicFrustum()
+	{
+		Camera3d().Set(new Projection { ScalingMode = ScalingMode.FixedVertical(6), Near = 1, Far = 50 });
+		Assert.True(Seen(Box(0, 3.5f, -10)));
+		Assert.False(Seen(Box(0, 4.5f, -10)));
+		Assert.False(Seen(Box(0, 0, 0.5f)));
+		Assert.True(Seen(Box(0, 0, -50.5f)));
+		Assert.False(Seen(Box(0, 0, -51.5f)));
+	}
+
+	[Fact]
+	public void TurnedScaledMirroredBox()
+	{
+		Camera3d();
+		var at = Transform.FromXYZ(10, 0, -10);
+		Vector3 bar = new(0.1f, 10, 0.1f), beside = new(5, 0, 0);
+		Assert.False(Seen(Box(at, bar)));
+		Assert.True(Seen(Box(at with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2) }, bar)));
+		Assert.False(Seen(Box(at, Vector3.One)));
+		Assert.True(Seen(Box(at with { Scale = new(6, 1, 1) }, Vector3.One)));
+		Assert.False(Seen(Box(at, Vector3.One, beside)));
+		Assert.True(Seen(Box(at with { Scale = new(-1, 1, 1) }, Vector3.One, beside)));
+	}
+
+	[Fact]
+	public void AabbIsFor3dCameras()
+	{
+		var flat = Camera();
+		var box = Box(0, 0, -10);
+		var sprite = Spawn(0);
+		var both = Box(0, 0, 10).Set(new Bounds2d { Min = new(-1), Max = new(1) });
+		Assert.False(Seen(box));
+		Assert.True(Seen(sprite));
+		Assert.True(Seen(both));
+
+		World.Delete(flat.ID);
+		Camera3d();
+		Assert.True(Seen(box));
+		Assert.False(Seen(sprite));
+		Assert.False(Seen(both));
+		Assert.True(Seen(World.Entity().Set(Visibility.Inherited)));
+	}
+
+	[Fact]
+	public void NoFrustumCullingIsSeenBehindTheCamera()
+	{
+		var camera = Camera3d();
+		var box = Box(0, 0, 10).Set(new NoFrustumCulling());
+		Assert.True(Seen(box));
+
+		World.Delete(camera.ID);
+		Camera();
+		Assert.False(Seen(box));
+	}
+
+	[Fact]
+	public void HiddenIsNotSeen()
+	{
+		Camera3d();
+		var box = Box(0, 0, -10).Set(Visibility.Hidden);
+		Assert.False(Seen(box));
+		Assert.False(Seen(box.Set(new NoFrustumCulling())));
+	}
+
+	[Fact]
+	public void OtherLayerIsNotSeen()
+	{
+		var camera = Camera3d();
+		var box = Box(0, 0, -10).Set(RenderLayers.Layer(1));
+		Assert.False(Seen(box));
+		camera.Set(RenderLayers.Layer(1));
+		Assert.True(Seen(box));
+	}
+
+	// Its view is no rectangle of the world.
+	[Fact]
+	public void Camera2dInPerspectiveCullsNothing()
+	{
+		Camera().Set(Projection.Perspective());
+		Assert.True(Seen(Spawn(5000)));
+	}
+
 	[Fact]
 	public void WithoutAWindowTheCameraSeesNothing()
 	{
@@ -385,8 +505,10 @@ public class VisibilityTests
 	{
 		Camera();
 		Camera().Set(RenderLayers.Layer(1));
+		Camera3d();
 		for (var i = 0; i < 250; i++)
 		{
+			Box(i, 0, -10);
 			var root = Spawn(i * 4);
 			Child(Child(root, Visibility.Inherited), Visibility.Visible);
 			Spawn(i).Set(RenderLayers.Layer(1));

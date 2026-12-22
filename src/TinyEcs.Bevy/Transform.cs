@@ -29,6 +29,55 @@ public struct Transform
 	/// <summary>A translation, without rotation or scaling.</summary>
 	public static Transform FromXYZ(float x, float y, float z) => new() { Translation = new Vector3(x, y, z) };
 
+	/// <summary>The direction of its -Z: where a camera or a light looks.</summary>
+	public readonly Vector3 Forward => Vector3.Transform(-Vector3.UnitZ, Rotation);
+
+	/// <summary>The direction of its +X.</summary>
+	public readonly Vector3 Right => Vector3.Transform(Vector3.UnitX, Rotation);
+
+	/// <summary>The direction of its +Y.</summary>
+	public readonly Vector3 Up => Vector3.Transform(Vector3.UnitY, Rotation);
+
+	/// <summary>The same place and scale, turned as <see cref="LookAt"/> does.</summary>
+	public readonly Transform LookingAt(Vector3 target, Vector3 up)
+	{
+		var turned = this;
+		turned.LookAt(target, up);
+		return turned;
+	}
+
+	/// <summary>
+	/// Turns <see cref="Forward"/> to a point of the space <see cref="Translation"/> is in, with <see cref="Up"/> as
+	/// near to <paramref name="up"/> as that allows. Straight along <paramref name="up"/>, any side is up. At the
+	/// target itself the rotation stays.
+	/// </summary>
+	public void LookAt(Vector3 target, Vector3 up)
+	{
+		var back = Translation - target;
+		if (!float.IsNormal(back.LengthSquared()))
+			return;
+		back = Vector3.Normalize(back);
+		up = float.IsNormal(up.LengthSquared()) ? Vector3.Normalize(up) : Vector3.UnitY;
+
+		var right = Vector3.Cross(up, back);
+		// Nearly along it, what is left is mostly a rounding error.
+		right = right.LengthSquared() > 1e-6f ? Vector3.Normalize(right) : AnyPerpendicular(up);
+		up = Vector3.Cross(back, right);
+		Rotation = Quaternion.CreateFromRotationMatrix(new(
+			right.X, right.Y, right.Z, 0,
+			up.X, up.Y, up.Z, 0,
+			back.X, back.Y, back.Z, 0,
+			0, 0, 0, 1));
+	}
+
+	// The one Bevy takes (glam's any_orthonormal_vector), for a vector of length 1.
+	private static Vector3 AnyPerpendicular(Vector3 v)
+	{
+		var sign = MathF.CopySign(1, v.Z);
+		var a = -1 / (sign + v.Z);
+		return new(v.X * v.Y * a, sign + v.Y * v.Y * a, -v.Y);
+	}
+
 	/// <summary>Scales, then rotates, then translates a row vector (<c>Vector3.Transform(v, matrix)</c>).</summary>
 	public readonly Matrix4x4 ToMatrix()
 	{

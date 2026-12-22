@@ -81,6 +81,39 @@ public class ProjectionTests
 	}
 
 	[Fact]
+	public void PerspectiveDepth()
+	{
+		var matrix = Projection.Perspective(near: 0.1f).Matrix(Size);
+		float Depth(float z)
+		{
+			var clip = Vector4.Transform(new Vector3(0, 0, z), matrix);
+			return clip.Z / clip.W;
+		}
+		Assert.Equal(1, Depth(-0.1f), 1e-6f);
+		Assert.Equal(0.1f, Depth(-1), 1e-6f);
+		Assert.True(Depth(-1e6f) is > 0 and < 1e-6f);
+	}
+
+	[Fact]
+	public void PerspectiveFov()
+	{
+		var matrix = Projection.Perspective(MathF.PI / 2).Matrix(new(200, 100));
+		var top = Vector4.Transform(new Vector3(0, 1, -1), matrix);
+		Assert.Equal(1, top.Y / top.W, 1e-5f);
+		var right = Vector4.Transform(new Vector3(2, 0, -1), matrix);
+		Assert.Equal(1, right.X / right.W, 1e-5f);
+	}
+
+	[Fact]
+	public void StageOneProjectionUnchanged()
+	{
+		var projection = new Projection();
+		Assert.Equal(ProjectionKind.Orthographic, projection.Kind);
+		Assert.Equal((-1000, 1000, 1), (projection.Near, projection.Far, projection.Scale));
+		Assert.Equal(new Vector2(0.5f), projection.ViewportOrigin);
+	}
+
+	[Fact]
 	public void WorldToViewportStillCutsDepth()
 	{
 		var camera = UpdatedCamera(new Transform(), out var global);

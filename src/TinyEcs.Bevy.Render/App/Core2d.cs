@@ -25,22 +25,27 @@ public static class FinishSets
 
 internal static unsafe class Core2d
 {
-	/// <summary>The last step of a camera: its picture goes over its output.</summary>
-	public static readonly SystemSet Composited = new("core2d:composited");
+	/// <summary>The last step of a camera, 3D ones included: its picture goes over its output.</summary>
+	public static readonly SystemSet Composited = new("camera:composited");
 
 	public static void Build(App render)
 	{
 		render.ConfigureSets(Core2dSets.MainPass, Core2dSets.PostProcess).Chain();
 		render.ConfigureSets(FinishSets.Ui, FinishSets.Present).Chain();
+		AddPasses(render, RenderSteps.Core2d, Core2dSets.MainPass, Core2dSets.PostProcess);
+	}
 
+	/// <summary>What the schedules of 2D and 3D cameras share: the main pass, and <see cref="Composited"/> as the last step.</summary>
+	public static void AddPasses(App render, Stage schedule, SystemSet mainPass, SystemSet postProcess)
+	{
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<ViewUniforms> uniforms, Res<RenderPhases> phases,
 				Res<CameraTextures> textures, Res<RenderFrame> frame, Res<RenderDevice> device)
 				=> MainPass(current.Value.Index, views.Value, uniforms.Value, phases.Value, textures.Value, frame.Value, device.Value))
-			.InStage(RenderSteps.Core2d).InSet(Core2dSets.MainPass).Build();
+			.InStage(schedule).InSet(mainPass).Build();
 
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame)
 				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, blitter.Value, frame.Value))
-			.InStage(RenderSteps.Core2d).InSet(Composited).After(Core2dSets.MainPass).After(Core2dSets.PostProcess).Build();
+			.InStage(schedule).InSet(Composited).After(mainPass).After(postProcess).Build();
 	}
 
 	private static void MainPass(int index, ExtractedViews views, ViewUniforms uniforms, RenderPhases phases, CameraTextures textures, RenderFrame frame, RenderDevice device)
