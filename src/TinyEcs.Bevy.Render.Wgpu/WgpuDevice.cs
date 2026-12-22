@@ -364,7 +364,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			minFilter = filter,
 			mipmapFilter = sampler.Mipmaps ? WGPUMipmapFilterMode.Linear : WGPUMipmapFilterMode.Nearest,
 			lodMaxClamp = 32,
-			maxAnisotropy = 1,
+			// More than 1 needs three linear filters. The GPU takes fewer when it cannot do 16.
+			maxAnisotropy = (ushort)(filter == WGPUFilterMode.Linear && sampler.Mipmaps ? 16 : 1),
 			compare = sampler.Compares ? WGPUCompareFunction.GreaterEqual : WGPUCompareFunction.Undefined,
 		};
 		var began = Calls.Begin(label);

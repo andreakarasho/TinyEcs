@@ -526,6 +526,9 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
 - **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
+- **Are its lights too dark?** The format gives them in candela, as real lamps have: a few of them show almost nothing at the default `Exposure`, which
+  suits the sun. Give the camera another one, `new Exposure { Ev100 = 7 }` for a room, and less for weaker lamps. A viewer that shows the
+  same file bright, as Khronos' own, takes the numbers without an exposure: `Ev100 = -0.26f` is the same here. It makes your other lights brighter as well.
 - Pictures always get mipmaps, also when the `minFilter` of the file asks for none. Only a nearest `magFilter` makes them blocky.
 - The files a model names must lie in its folder or below. Its meshes and pictures may take 4 GB on the GPU together: a picture beyond that is left
   out, with a warning, and meshes beyond it throw. So does a scene that would spawn more than 200,000 entities: one for each node and each part of
@@ -573,6 +576,7 @@ cannot be decoded throws `InvalidDataException`.
   trust; the decoder is not made for malicious ones.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
   copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
+  A smooth image with mipmaps stays sharp on floors and walls seen at a flat angle too (anisotropic filtering, 16 samples).
   Best with sides that are powers of two: when an odd size is halved, some pixels count less or not at all.
 - Filtering mixes colours without regard to alpha, as in Bevy: when the invisible pixels of
   an image are black, its edges are darker once it is scaled.
@@ -1153,6 +1157,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
 - For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
   layers with a sampler that compares.
+- Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
   of the camera's view casts none.
