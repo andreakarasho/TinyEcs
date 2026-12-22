@@ -37,7 +37,7 @@ sealed class RaylibUiPlugin : IPlugin
 		// before any gesture or layout runs (the library never reads a device or a
 		// wall clock itself). Stage.First: the gestures (scrollbar drag, window
 		// drag) read MouseInput from PreUpdate on.
-		app.AddSystem((ResMut<UiPointer> pointer, ResMut<MouseInput> mouse, ResMut<UiClayContext> ctx, ResMut<UiSurface> surf, ResMut<Time> time) =>
+		app.AddSystem((ResMut<UiPointer> pointer, ResMut<MouseInput> mouse, ResMut<UiLayoutContext> ctx, ResMut<UiSurface> surf, ResMut<Time> time) =>
 		{
 			var pos = Raylib.GetMousePosition();
 			var down = MouseButtons.None;
@@ -72,7 +72,7 @@ sealed class RaylibUiPlugin : IPlugin
 				// A scroll container's bar paints right after its content, so it
 				// sorts with its window instead of over everything drawn later.
 				if (cmd.CommandType == RenderCommandType.ScissorEnd
-					&& bars.Value.ByClayId.TryGetValue(cmd.Id, out var bar))
+					&& bars.Value.ByElementId.TryGetValue(cmd.Id, out var bar))
 					DrawScrollbar(in bar);
 			}
 		})

@@ -29,7 +29,7 @@ public readonly struct UiHit
 }
 
 /// <summary>
-/// Host hook for pixel-perfect picking (see <see cref="UiClayContext.PixelHitTest"/>).
+/// Host hook for pixel-perfect picking (see <see cref="UiLayoutContext.PixelHitTest"/>).
 /// Called for every paint candidate that is NOT tagged <see cref="UiContainsByBounds"/>,
 /// with the element's <see cref="UiCustom.Data"/> (null when it has none) and its
 /// box. The hook owns the WHOLE test, bounds reject included — the library does
@@ -234,7 +234,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		base.Initialize(app);
 	}
 
-	/// <summary><see cref="UiClayContext.MouseToLayout"/>; (1, 1) in an app without a layout, where gestures run too.</summary>
+	/// <summary><see cref="UiLayoutContext.MouseToLayout"/>; (1, 1) in an app without a layout, where gestures run too.</summary>
 	internal Vector2 MouseToLayout { get; private set; } = Vector2.One;
 
 	/// <summary>What the raw mouse is multiplied by to be in the px of a <see cref="Node"/>.</summary>
@@ -243,17 +243,17 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public override void Fetch(App app)
 	{
 		base.Fetch(app);
-		MouseToLayout = app.HasResource<UiClayContext>() ? app.GetResource<UiClayContext>().MouseToLayout : Vector2.One;
+		MouseToLayout = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>().MouseToLayout : Vector2.One;
 	}
 
 	public override SystemParamAccess GetAccess()
 	{
 		var access = base.GetAccess();
-		access.ReadResources.Add(typeof(UiClayContext));
+		access.ReadResources.Add(typeof(UiLayoutContext));
 		return access;
 	}
 
-	/// <summary>The pixel hook the cache last mirrored from <see cref="UiClayContext.PixelHitTest"/>.</summary>
+	/// <summary>The pixel hook the cache last mirrored from <see cref="UiLayoutContext.PixelHitTest"/>.</summary>
 	public UiPixelHitTest? PixelHitTest => Cache.Value.PixelHitTest;
 
 	/// <summary>Live pick (no cache) with every filter applied.</summary>
@@ -367,7 +367,7 @@ internal sealed class UiNodeScale : ISystemParam
 
 	public void Fetch(App app)
 	{
-		var context = app.HasResource<UiClayContext>() ? app.GetResource<UiClayContext>() : null;
+		var context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
 		Mouse = context is { PointerScale: > 0 and var fed } ? fed
 			: app.HasResource<UiScale>() ? LayoutSystem.Usable(app.GetResource<UiScale>()) : 1f;
 		Boxes = context is { LastScale: > 0 and var last } ? last : Mouse;
@@ -377,7 +377,7 @@ internal sealed class UiNodeScale : ISystemParam
 	{
 		var access = new SystemParamAccess();
 		access.ReadResources.Add(typeof(UiScale));
-		access.ReadResources.Add(typeof(UiClayContext));
+		access.ReadResources.Add(typeof(UiLayoutContext));
 		return access;
 	}
 }
@@ -394,7 +394,7 @@ public sealed class UiPickCache
 	public Vector2 Pos;
 	public UiHit Hit;
 	public ulong Window;
-	// Mirrored from UiClayContext.PixelHitTest on every refresh so a pick param
+	// Mirrored from UiLayoutContext.PixelHitTest on every refresh so a pick param
 	// needs no access to the Clay context.
 	public UiPixelHitTest? PixelHitTest;
 
@@ -402,7 +402,7 @@ public sealed class UiPickCache
 	// instance, so the refresh writes through it.
 	internal static void Refresh(
 		Res<UiPointer> pointer,
-		Res<UiClayContext> ctx,
+		Res<UiLayoutContext> ctx,
 		UiGesturePick pick)
 	{
 		var c = pick.Cache.Value;
@@ -418,7 +418,7 @@ public sealed class UiPickCache
 /// <summary>
 /// Owns <see cref="UiPickCache"/> and its two refresh points. Added by
 /// <see cref="UiPlugin"/>; usable alone (with <see cref="UiPointer"/> and
-/// <see cref="UiClayContext"/> resources) by headless apps that hand-build
+/// <see cref="UiLayoutContext"/> resources) by headless apps that hand-build
 /// ComputedNodes.
 /// </summary>
 public sealed class UiPickCachePlugin : IPlugin
@@ -428,10 +428,10 @@ public sealed class UiPickCachePlugin : IPlugin
 		if (!app.HasResource<UiPickCache>()) app.AddResource(new UiPickCache());
 		app.AddStage(UiPlugin.UiPickPreGestureStage).After(Stage.First).Before(Stage.PreUpdate);
 		app.AddStage(UiPlugin.UiStage).After(Stage.PostUpdate).Before(Stage.Last);
-		app.AddSystem((Res<UiPointer> p, Res<UiClayContext> c, UiGesturePick pick) =>
+		app.AddSystem((Res<UiPointer> p, Res<UiLayoutContext> c, UiGesturePick pick) =>
 			UiPickCache.Refresh(p, c, pick))
 			.InStage(UiPlugin.UiPickPreGestureStage).SingleThreaded().Build();
-		app.AddSystem((Res<UiPointer> p, Res<UiClayContext> c, UiGesturePick pick) =>
+		app.AddSystem((Res<UiPointer> p, Res<UiLayoutContext> c, UiGesturePick pick) =>
 			UiPickCache.Refresh(p, c, pick))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PickPostLayoutSet).SingleThreaded().Build();
 	}

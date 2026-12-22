@@ -41,7 +41,7 @@ public sealed class UiRenderCommands
 	public ReadOnlySpan<RenderCommand> Span => Buffer.AsSpan(0, Count);
 }
 
-public sealed class UiClayContext
+public sealed class UiLayoutContext
 {
 	internal TaffyLayout Engine = null!;
 	// Reusable buffer for the most recent frame's render commands. LayoutSystem
@@ -50,15 +50,15 @@ public sealed class UiClayContext
 	internal RenderCommand[] LastCommandsBuffer = Array.Empty<RenderCommand>();
 	internal int LastCommandsCount;
 	public ReadOnlySpan<RenderCommand> LastCommands => LastCommandsBuffer.AsSpan(0, LastCommandsCount);
-	internal readonly Dictionary<uint, ulong> ClayToEntity = new();
+	internal readonly Dictionary<uint, ulong> ElementToEntity = new();
 	// Clay id of an element's text run -> the element's entity. Clay gives the
 	// text its own child id, so without this a text-only node's Text command maps
 	// to nothing and the node never gets a ComputedNode (invisible to hit tests).
-	// Kept apart from ClayToEntity so pointer routing is unchanged.
-	internal readonly Dictionary<uint, ulong> TextClayToEntity = new();
+	// Kept apart from ElementToEntity so pointer routing is unchanged.
+	internal readonly Dictionary<uint, ulong> TextElementToEntity = new();
 	// Clay ElementId -> entity for elements declared with Overflow.Scroll.
 	// Renderers consult this each frame to draw scrollbar overlays.
-	public readonly Dictionary<uint, ulong> ScrollClayToEntity = new();
+	public readonly Dictionary<uint, ulong> ScrollElementToEntity = new();
 	// entity -> last ScrollPosition value we wrote to its component last frame.
 	// Used to detect user mutations and push them back to Clay.
 	internal readonly Dictionary<ulong, Vector2> LastSyncedScroll = new();
@@ -135,13 +135,13 @@ public sealed class UiClayContext
 	// Only the roots they belong to are re-walked; the rest replay their cache.
 	internal readonly HashSet<ulong> DirtyEntities = new();
 
-	public ScrollContainerData GetScrollContainerData(uint clayId)
-		=> Engine.ScrollContainerData(new ElementId { Id = clayId });
+	public ScrollContainerData GetScrollContainerData(uint elementId)
+		=> Engine.ScrollContainerData(new ElementId { Id = elementId });
 
 	/// The scroll state of a scroll box, by entity id: false when it isn't one, or wasn't laid out last frame.
 	public bool TryGetScrollData(ulong entityId, out ScrollContainerData data)
 	{
-		data = Engine.ScrollContainerData(UiClayId.Of(entityId));
+		data = Engine.ScrollContainerData(UiElementId.Of(entityId));
 		return data.Found;
 	}
 
@@ -151,7 +151,7 @@ public sealed class UiClayContext
 	/// no render command / ComputedNode — the host can still hit-test them.
 	public bool TryGetElementBoundingBox(ulong entityId, out BoundingBox box)
 	{
-		var data = Engine.ElementData(UiClayId.Of(entityId));
+		var data = Engine.ElementData(UiElementId.Of(entityId));
 		box = data.BoundingBox;
 		return data.Found;
 	}
@@ -160,8 +160,8 @@ public sealed class UiClayContext
 	/// convention: positive Y = scrolled down (content shifts up).
 	public void SetScrollPosition(ulong entityId, Vector2 offset)
 	{
-		var clayId = UiClayId.Of(entityId);
-		Engine.SetScrollPosition(clayId, offset);
+		var elementId = UiElementId.Of(entityId);
+		Engine.SetScrollPosition(elementId, offset);
 		// Retained Clay state, not a component: the relayout gate cannot see it,
 		// and without a relayout the offset never reaches the tree (nor the
 		// ScrollPosition writeback).

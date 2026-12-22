@@ -14,7 +14,7 @@ namespace TinyEcs.Tests;
 // walk-to-window-root / clip / hidden-ancestor rules. UiCustom.Data == null and
 // no pixel hook make every surface a solid box, so the ranking logic is
 // exercised in pure ECS; the layout-driven cases run the real Clay pass.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiPickTests
 {
 	private static ulong Element(World w, float x, float y, float width, float height, int paintOrder)
@@ -99,7 +99,7 @@ public class UiPickTests
 		var app = new App(ThreadingMode.Single);
 		var w = app.GetWorld();
 		// Spawn the FRONT one first so entity-id order does NOT match paint
-		// order — guards against the ClayId/entity-id tiebreak bug.
+		// order — guards against the ElementId/entity-id tiebreak bug.
 		var front = Element(w, 0, 0, 100, 100, 9);
 		Element(w, 0, 0, 100, 100, 4);
 		var hit = UiPick.Topmost(new Vector2(50, 50), Rendered(app));

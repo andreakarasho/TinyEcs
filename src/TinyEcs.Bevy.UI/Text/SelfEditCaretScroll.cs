@@ -55,7 +55,7 @@ public static class SelfEditCaretScroll
     public static void Run(
         Res<SelfEditOverlay> overlay,
         Res<ActiveTextEdit> edit,
-        Res<UiClayContext> ctx,
+        Res<UiLayoutContext> ctx,
         Local<FollowState> follow,
         Query<Data<TinyEcs.Parent>> parents,
         Query<Data<Node, ScrollPosition>> scrollers)
@@ -129,7 +129,7 @@ public static class SelfEditCaretScroll
             if (!node.Ref.ScrollsX && !node.Ref.ScrollsY) continue;
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
-            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeClayId(walk));
+            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeElementId(walk));
             var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
             // A bar in the layout covers the box's far edge.
             var strip = node.Ref.ScrollbarWidth * a.Scale;

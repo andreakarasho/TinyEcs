@@ -41,7 +41,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		app.AddSystem((
 			ResMut<MouseInput> mouse,
 			Res<KeyboardInput> keys,
-			ResMut<UiClayContext> ctx,
+			ResMut<UiLayoutContext> ctx,
 			Query<Data<ScrollPosition>> scrollPosQ,
 			UiGesturePick pick,
 			Query<Data<GlobalZIndex>> zQ,
@@ -54,7 +54,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 	private static void Route(
 		ResMut<MouseInput> mouse,
 		Res<KeyboardInput> keys,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Query<Data<ScrollPosition>> scrollPosQ,
 		UiGesturePick pick,
 		Query<Data<GlobalZIndex>> zQ,
@@ -77,7 +77,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		float topArea = float.MaxValue;
 		foreach (var (ent, _) in scrollPosQ)
 		{
-			var data = ctx.Value.GetScrollContainerData(UiClayId.Of(ent.Ref).Id);
+			var data = ctx.Value.GetScrollContainerData(UiElementId.Of(ent.Ref).Id);
 			if (!data.Found) continue;
 			var can = new Vector2(data.Config.Horizontal ? data.MaxScrollX : 0f, data.Config.Vertical ? data.MaxScrollY : 0f);
 			if (can == Vector2.Zero) continue;

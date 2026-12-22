@@ -44,7 +44,7 @@ public sealed class SelfEditOverlay
     public bool Active;
     public ulong Entity;
 
-    // UiClayContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
+    // UiLayoutContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
     internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One;
 
     // Rendered text top-left, TRUNCATED the way a pixel-snapping glyph draw
@@ -119,7 +119,7 @@ public static class SelfEditGeometry
     // Clay ids a node's own text: LayoutSystem calls AddText before it emits any
     // child element, and Clay hashes a text element as
     // HashNumber(indexAmongChildren, parentId) — so index 0.
-    public static uint TextClayId(uint nodeClayId) => ElementId.HashNumber(0u, nodeClayId).Id;
+    public static uint TextElementId(uint nodeElementId) => ElementId.HashNumber(0u, nodeElementId).Id;
 
     // What lies between a node's box and its content, in layout units: border and padding, cut to whole ones as the
     // layout does.
@@ -132,7 +132,7 @@ public static class SelfEditGeometry
         float Pad(in Val v) => v.Type == ValType.Px ? MathF.Floor(MathF.Max(0, v.Value * scale)) : 0f;
     }
 
-    public static uint NodeClayId(ulong entity) => ElementId.HashNumber((uint)entity).Id;
+    public static uint NodeElementId(ulong entity) => ElementId.HashNumber((uint)entity).Id;
 
     // Caret x for a prefix width, clamped into [left, right - CaretWidth]. False
     // when the content box is too narrow to hold the bar at all.
@@ -180,7 +180,7 @@ public static class SelfEditOverlaySystem
         Res<InputFocus> focused,
         Res<ActiveTextEdit> edit,
         Res<Time> time,
-        Res<UiClayContext> ctx,
+        Res<UiLayoutContext> ctx,
         ResMut<SelfEditOverlay> overlay,
         Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>> fieldsQ,
         Query<Data<TextFont>> fontsQ,
@@ -216,8 +216,8 @@ public static class SelfEditOverlaySystem
         ushort fontId = a.DefaultFontId, fontSize = 0;
         if (!bound && fontsQ.TryGet(entity, out var fontRow)) { var (_, f) = fontRow; fontId = f.Ref.FontId; fontSize = f.Ref.Size; }
 
-        var nodeId = SelfEditGeometry.NodeClayId(entity);
-        var textId = SelfEditGeometry.TextClayId(nodeId);
+        var nodeId = SelfEditGeometry.NodeElementId(entity);
+        var textId = SelfEditGeometry.TextElementId(nodeId);
         var (inkTop, inkHeight, cell) = bound ? a.CaretMetrics() : a.Measurer.CaretMetrics(fontId, ActiveTextEdit.LayoutSizeOf(fontSize, a.Scale));
 
         float textX = MathF.Truncate(left), textY = MathF.Truncate(top);

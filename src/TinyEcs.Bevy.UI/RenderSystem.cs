@@ -5,7 +5,7 @@ namespace TinyEcs.Bevy.UI;
 internal static class RenderSystem
 {
 	public static void Publish(
-		Res<UiClayContext> ctx,
+		Res<UiLayoutContext> ctx,
 		ResMut<UiRenderCommands> output)
 	{
 		// LastCommands only changes on a real relayout. Generation-gated rather

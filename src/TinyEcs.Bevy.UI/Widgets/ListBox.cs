@@ -164,7 +164,7 @@ public sealed class ListBoxPlugin : IPlugin
 
 	private static void RevealLaidOut(
 		Commands commands,
-		Res<UiClayContext> clay,
+		Res<UiLayoutContext> layout,
 		Query<Data<RevealAfterLayout>> pending,
 		Query<Data<Node>> nodes,
 		Query<Data<ScrollPosition>> scrolls,
@@ -172,8 +172,8 @@ public sealed class ListBoxPlugin : IPlugin
 	{
 		foreach (var (ent, _) in pending)
 		{
-			if (!clay.Value.TryGetElementBoundingBox(ent.Ref, out _)) continue;
-			ScrollIntoView(clay.Value, ent.Ref, nodes, scrolls, parents);
+			if (!layout.Value.TryGetElementBoundingBox(ent.Ref, out _)) continue;
+			ScrollIntoView(layout.Value, ent.Ref, nodes, scrolls, parents);
 			commands.Entity(ent.Ref).Remove<RevealAfterLayout>();
 		}
 	}
@@ -202,13 +202,13 @@ public sealed class ListBoxPlugin : IPlugin
 	/// show <paramref name="entity"/>'s laid-out box (last layout; Clay keeps the
 	/// boxes of elements it culled from the render list).</summary>
 	public static void ScrollIntoView(
-		UiClayContext clay,
+		UiLayoutContext layout,
 		ulong entity,
 		Query<Data<Node>> nodes,
 		Query<Data<ScrollPosition>> scrolls,
 		Query<Data<TinyEcs.Parent>> parents)
 	{
-		if (!clay.TryGetElementBoundingBox(entity, out var item)) return;
+		if (!layout.TryGetElementBoundingBox(entity, out var item)) return;
 		var e = entity;
 		for (var depth = 0; depth < 64; depth++)
 		{
@@ -218,7 +218,7 @@ public sealed class ListBoxPlugin : IPlugin
 			if (!nodes.TryGet(e, out var nodeRow)) continue;
 			var (_, node) = nodeRow;
 			if (!node.Ref.ScrollsY || !scrolls.TryGet(e, out var scrollRow)
-				|| !clay.TryGetElementBoundingBox(e, out var view))
+				|| !layout.TryGetElementBoundingBox(e, out var view))
 				continue;
 			var (_, sp) = scrollRow;
 			float top = item.Y, bottom = item.Y + item.Height;

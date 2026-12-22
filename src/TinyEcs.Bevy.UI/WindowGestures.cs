@@ -212,7 +212,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ResMut<ForcedWindowDrag> forced,
 		ResMut<ActiveWindowDrag> activeDrag,
 		Res<UiWindowModifiers> mods,
-		Res<UiClayContext> clay,
+		Res<UiLayoutContext> layout,
 		Local<DragAnchor> anchor,
 		UiGesturePick pick,
 		Query<Data<UiDragYield>> yieldQ,
@@ -275,7 +275,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, gate.Value, zCounter.Value, mods.Value, clay.Value,
+			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, gate.Value, zCounter.Value, mods.Value, layout.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -322,7 +322,7 @@ public sealed class UiWindowPlugin : IPlugin
 		UiGestureGate gate,
 		UiZCounter zCounter,
 		UiWindowModifiers mods,
-		UiClayContext clay,
+		UiLayoutContext layout,
 		ref DragAnchor anchor,
 		UiGesturePick pick,
 		Query<Data<UiDragYield>> yieldQ,
@@ -355,7 +355,7 @@ public sealed class UiWindowPlugin : IPlugin
 		foreach (var (e, nd) in noWindowDragBoundsQ)
 		{
 			if (nd.Ref.Display == Display.None) continue;
-			if (!clay.TryGetElementBoundingBox(e.Ref, out var b)) continue;
+			if (!layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
 			if (pos.X < b.X || pos.X >= b.X + b.Width
 				|| pos.Y < b.Y || pos.Y >= b.Y + b.Height) continue;
 			// A control taller than its scroll viewport keeps its FULL box in Clay

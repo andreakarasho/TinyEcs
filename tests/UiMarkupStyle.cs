@@ -101,7 +101,7 @@ internal sealed class PageRig
 
 	public (float X, float Y, float W, float H) Box(ulong e)
 	{
-		Assert.True(App.GetResource<UiClayContext>().TryGetElementBoundingBox(e, out var b));
+		Assert.True(App.GetResource<UiLayoutContext>().TryGetElementBoundingBox(e, out var b));
 		return (b.X, b.Y, b.Width, b.Height);
 	}
 
@@ -113,7 +113,7 @@ internal sealed class PageRig
 }
 
 // What a page's CSS becomes on its entities.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiMarkupStyleTests
 {
 	private static readonly UiColor Red = new(255, 0, 0), Blue = new(0, 0, 255), Green = new(0, 128, 0);
@@ -438,7 +438,7 @@ public class UiMarkupStyleTests
 		var p = new PageRig("<style>#g { display: grid; grid-template-columns: repeat(5, 50px); grid-auto-rows: 50px; align-content: start; width: 258px; height: 200px; overflow-y: scroll } .s { width: 46px; height: 46px; margin: 2px }</style><div id=g>"
 			+ string.Concat(Enumerable.Repeat("<div class=s></div>", 40)) + "</div>");
 		p.Update(4);
-		var data = p.App.GetResource<UiClayContext>().GetScrollContainerData(UiClayId.Of(p.E("g")).Id);
+		var data = p.App.GetResource<UiLayoutContext>().GetScrollContainerData(UiElementId.Of(p.E("g")).Id);
 		Assert.Equal(398, data.ContentDimensions.Height);
 	}
 

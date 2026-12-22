@@ -49,12 +49,12 @@ internal sealed class ExtractedUi
 		LogicalSize = surface.LogicalSize;
 		UiScale = scale.Value;
 
-		Copy(bars.ByClayId, Scrollbars);
-		Copy(bars.HorizontalByClayId, HorizontalScrollbars);
+		Copy(bars.ByElementId, Scrollbars);
+		Copy(bars.HorizontalByElementId, HorizontalScrollbars);
 
 		BorderSides.Clear();
 		foreach (var (entity, colors) in sides)
-			BorderSides[SelfEditGeometry.NodeClayId(entity.Ref)] = colors.Ref;
+			BorderSides[SelfEditGeometry.NodeElementId(entity.Ref)] = colors.Ref;
 
 		(Edit.Active, Edit.CaretOn, Edit.SelOn) = (edit.Active, edit.CaretOn, edit.SelOn);
 		(Edit.CaretPaintId, Edit.SelPaintId) = (edit.CaretPaintId, edit.SelPaintId);
@@ -67,7 +67,7 @@ internal sealed class ExtractedUi
 
 		Multiline.Clear();
 		foreach (var (entity, field, font, color) in fields)
-			Multiline[SelfEditGeometry.NodeClayId(entity.Ref)] = (field.Ref, font.Ref, color.IsValid() ? color.Ref.Value : TextConfig.Default.TextColor);
+			Multiline[SelfEditGeometry.NodeElementId(entity.Ref)] = (field.Ref, font.Ref, color.IsValid() ? color.Ref.Value : TextConfig.Default.TextColor);
 	}
 
 	private static void Copy<T>(ReadOnlySpan<T> from, ref T[] to, ref int count)

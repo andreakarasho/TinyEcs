@@ -35,7 +35,7 @@ public sealed class MarkupPlugin : IPlugin
 				}
 			})
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
-		app.AddSystem((ResMut<MarkupDocuments> docs, ResMut<UiClayContext> layout, ResMut<UiRenderCommands> commands, Res<Time> time) =>
+		app.AddSystem((ResMut<MarkupDocuments> docs, ResMut<UiLayoutContext> layout, ResMut<UiRenderCommands> commands, Res<Time> time) =>
 				docs.Value.Transitions.Tick(time.Value.Total, layout.Value, commands.Value))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).SingleThreaded().Build();
 

@@ -39,7 +39,7 @@ public sealed class UiPlugin : IPlugin
 		app.AddResource(new UiSurface { LogicalSize = LogicalSize, PhysicalSize = LogicalSize });
 		app.AddResource(new UiPointer());
 		app.AddResource(new UiRenderCommands());
-		app.AddResource(new UiClayContext { Engine = engine });
+		app.AddResource(new UiLayoutContext { Engine = engine });
 		app.AddResource(new UiTextureRegistry());
 		app.AddResource(new UiFontRegistry());
 		app.AddResource(new UiGestureGate());
@@ -47,11 +47,11 @@ public sealed class UiPlugin : IPlugin
 		app.AddStage(UiStage).After(Stage.PostUpdate).Before(Stage.Last);
 		ChainWithSyncPoints(app, PreLayoutSet, LayoutSet, PickPostLayoutSet, PostLayoutSet, RenderSet);
 
-		app.AddSystem((Res<UiPointer> p, ResMut<UiClayContext> c, Query<Data<Interaction>> q) =>
+		app.AddSystem((Res<UiPointer> p, ResMut<UiLayoutContext> c, Query<Data<Interaction>> q) =>
 			InteractionSystem.PreLayout(p, c, q))
 			.InStage(UiStage).InSet(PreLayoutSet).SingleThreaded().Build();
 
-		app.AddSystem((Res<UiSurface> s, Res<UiScale> scale, ResMut<UiClayContext> c,
+		app.AddSystem((Res<UiSurface> s, Res<UiScale> scale, ResMut<UiLayoutContext> c,
 			Res<Time> time,
 			Res<UiPointer> pointer,
 			Query<Data<Node>, Without<TinyEcs.Parent>> roots,
@@ -68,7 +68,7 @@ public sealed class UiPlugin : IPlugin
 
 		// After the solve. Its inserts flush at the sync point after LayoutSet, so the pick sees new
 		// elements this frame.
-		app.AddSystem((Commands cmd, ResMut<UiClayContext> c,
+		app.AddSystem((Commands cmd, ResMut<UiLayoutContext> c,
 			Query<Data<ComputedNode>> computed,
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
@@ -80,16 +80,16 @@ public sealed class UiPlugin : IPlugin
 
 		// Systems may set UiScale at any time: the gestures of the frame go by the scale its mouse was fed at.
 		app.AddStage(s_pointerScaleStage).After(Input.InputPlugin.FeedStage).Before(Stage.First);
-		app.AddSystem((Res<UiScale> scale, ResMut<UiClayContext> c) => LatchPointerScale(scale.Value, c.Value))
+		app.AddSystem((Res<UiScale> scale, ResMut<UiLayoutContext> c) => LatchPointerScale(scale.Value, c.Value))
 			.InStage(s_pointerScaleStage).SingleThreaded().Build();
 		// A host that feeds in Stage.First: a new factor means it did so with the scale there is now.
-		app.AddSystem((Res<UiScale> scale, ResMut<UiClayContext> c) =>
+		app.AddSystem((Res<UiScale> scale, ResMut<UiLayoutContext> c) =>
 		{
 			if (c.Value.MouseToLayout != c.Value.PointerFactor)
 				LatchPointerScale(scale.Value, c.Value);
 		}).InStage(UiPickPreGestureStage).SingleThreaded().Build();
 
-		app.AddSystem((Commands cmd, ResMut<UiPointer> p, ResMut<UiClayContext> c,
+		app.AddSystem((Commands cmd, ResMut<UiPointer> p, ResMut<UiLayoutContext> c,
 			Res<Time> time,
 			Query<Data<Interaction>> q,
 			Query<Data<RelativeCursorPosition>> relCursor,
@@ -100,13 +100,13 @@ public sealed class UiPlugin : IPlugin
 			InteractionSystem.PostLayout(cmd, p, c, time, q, relCursor, disabled, hovered, pressed, pick))
 			.InStage(UiStage).InSet(PostLayoutSet).SingleThreaded().Build();
 
-		app.AddSystem((Commands cmd, Res<UiPointer> p, Res<UiClayContext> c, Res<Time> time,
+		app.AddSystem((Commands cmd, Res<UiPointer> p, Res<UiLayoutContext> c, Res<Time> time,
 			Local<InteractionSystem.HoverIntentState> state,
 			Query<Data<UiHoverIntent>> intents) =>
 			InteractionSystem.HoverIntent(cmd, p, c, time, state, intents))
 			.InStage(UiStage).InSet(PostLayoutSet).Chain().SingleThreaded().Build();
 
-		app.AddSystem((Res<UiClayContext> c, ResMut<UiRenderCommands> o) =>
+		app.AddSystem((Res<UiLayoutContext> c, ResMut<UiRenderCommands> o) =>
 			RenderSystem.Publish(c, o))
 			.InStage(UiStage).InSet(RenderSet).SingleThreaded().Build();
 
@@ -157,11 +157,11 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<UiSizedByContent>>(app);
 	}
 
-	private static void LatchPointerScale(UiScale scale, UiClayContext context)
+	private static void LatchPointerScale(UiScale scale, UiLayoutContext context)
 		=> (context.PointerScale, context.PointerFactor) = (LayoutSystem.Usable(scale), context.MouseToLayout);
 
 	private static void DirtyOn<TTrigger>(App app) where TTrigger : ITrigger, IEntityTrigger
-		=> app.AddObserver<TTrigger, ResMut<UiClayContext>>((t, ctx) => ctx.Value.DirtyEntities.Add(t.EntityId));
+		=> app.AddObserver<TTrigger, ResMut<UiLayoutContext>>((t, ctx) => ctx.Value.DirtyEntities.Add(t.EntityId));
 
 	/// <summary>Orders <paramref name="sets"/> in <see cref="UiStage"/> with a sync point between each pair.</summary>
 	public static void ChainWithSyncPoints(App app, params SystemSet[] sets)

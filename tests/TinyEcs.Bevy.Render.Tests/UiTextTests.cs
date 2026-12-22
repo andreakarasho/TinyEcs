@@ -721,7 +721,7 @@ public class UiTextTests
 		app.Update();
 
 		var command = Assert.Single(app.GetResource<UiRenderCommands>().Span.ToArray(), c => c.CommandType == RenderCommandType.Custom);
-		Assert.Equal(SelfEditGeometry.NodeClayId(field), command.Id);
+		Assert.Equal(SelfEditGeometry.NodeElementId(field), command.Id);
 		Assert.Null(command.Custom.CustomData);
 		Assert.Equal(60, command.BoundingBox.Width);
 	}

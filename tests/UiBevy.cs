@@ -16,7 +16,7 @@ namespace TinyEcs.Tests;
 
 // Clay keeps a process-global context; every UI test class must share one
 // xUnit collection so they never run in parallel against it.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiBevyTests
 {
 	private static App MakeApp(Vector2? size = null)
@@ -244,7 +244,7 @@ public class UiBevyTests
 		app.RunStartup();
 
 		var pointer = app.GetResource<UiPointer>();
-		var ctx = app.GetResource<UiClayContext>();
+		var ctx = app.GetResource<UiLayoutContext>();
 		pointer.Position = new Vector2(40, 40);
 
 		// First click.
@@ -390,11 +390,11 @@ public class UiBevyTests
 
 		app.Run();
 
-		var ctx = app.GetResource<UiClayContext>();
-		Assert.Single(ctx.ScrollClayToEntity);
+		var ctx = app.GetResource<UiLayoutContext>();
+		Assert.Single(ctx.ScrollElementToEntity);
 
-		var (clayId, _) = ctx.ScrollClayToEntity.First();
-		var data = ctx.GetScrollContainerData(clayId);
+		var (elementId, _) = ctx.ScrollElementToEntity.First();
+		var data = ctx.GetScrollContainerData(elementId);
 		Assert.True(data.Found);
 		Assert.True(data.OverflowsY);
 	}
@@ -437,7 +437,7 @@ public class UiBevyTests
 		// Programmatically scroll the root entity.
 		ulong rootId = 0;
 		foreach (var (e, _) in app.GetWorld().Query<Data<ScrollPosition>>()) rootId = e.Ref;
-		app.GetResource<UiClayContext>().SetScrollPosition(rootId, new Vector2(0, 40));
+		app.GetResource<UiLayoutContext>().SetScrollPosition(rootId, new Vector2(0, 40));
 
 		app.Update();
 
@@ -446,7 +446,7 @@ public class UiBevyTests
 	}
 
 	[Fact]
-	public void ScrollPosition_bidirectional_user_write_pushes_to_clay()
+	public void ScrollPosition_bidirectional_user_write_pushes_to_layout()
 	{
 		var app = MakeApp();
 		app.AddSystem((Commands c) =>
@@ -1352,7 +1352,7 @@ public class UiBevyTests
 
 		app.RunStartup();
 		app.GetResource<UiPointer>().Position = new Vector2(50, 50);
-		app.GetResource<UiClayContext>().ScrollDelta = new Vector2(0, 3);
+		app.GetResource<UiLayoutContext>().ScrollDelta = new Vector2(0, 3);
 		app.Update();
 
 		Assert.Equal(1, scrollCount);
@@ -1370,7 +1370,7 @@ public class UiBevyTests
 
 		app.RunStartup();
 		app.GetResource<UiPointer>().Position = new Vector2(500, 500); // off element
-		app.GetResource<UiClayContext>().ScrollDelta = new Vector2(0, 3);
+		app.GetResource<UiLayoutContext>().ScrollDelta = new Vector2(0, 3);
 		app.Update();
 
 		Assert.Equal(0, scrollCount);

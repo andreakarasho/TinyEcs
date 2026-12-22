@@ -87,7 +87,7 @@ public sealed partial class TaffyLayout
 
 	public ReadOnlySpan<RenderCommand> RenderCommands => _commands.AsSpan(0, _commandCount);
 
-	private static readonly uint RootId = ElementId.Hash("Clay__RootContainer").Id;
+	private static readonly uint RootId = ElementId.Hash("Ui__Root").Id;
 
 	public void BeginLayout()
 	{

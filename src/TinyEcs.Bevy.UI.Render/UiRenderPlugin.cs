@@ -78,7 +78,7 @@ public sealed class UiRenderPlugin : IPlugin
 			Res<UiZoom> zoom,
 			ResMut<UiSurface> surface,
 			ResMut<UiPointer> pointer,
-			ResMut<UiClayContext> context) =>
+			ResMut<UiLayoutContext> context) =>
 		{
 			var zoomed = UiSpace.Usable(zoom.Value.Value);
 			if (TargetSize(target, windows, images.Value) is { } size)

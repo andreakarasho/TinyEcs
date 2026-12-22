@@ -7,7 +7,7 @@ namespace TinyEcs.Bevy.UI;
 // gestures every windowing layer needs (UiWindowPlugin): drag-to-move with
 // bring-to-front, right-click close, popup dismissal. The gestures resolve the
 // press through UiPick (the one hit-test), so a press on ANY painted child —
-// pixel-perfect when the host sets UiClayContext.PixelHitTest — drags or
+// pixel-perfect when the host sets UiLayoutContext.PixelHitTest — drags or
 // closes its window; windows need no Interaction of their own.
 //
 // Input is the raw MouseInput (edges + consume, in UI-layout space): the close

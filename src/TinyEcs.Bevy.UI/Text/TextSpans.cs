@@ -86,7 +86,7 @@ public sealed class TextSpanTable
     {
         if (spans == null || spans.Length == 0)
             return;
-        _byTextId[SelfEditGeometry.TextClayId(SelfEditGeometry.NodeClayId(entity))] = spans;
+        _byTextId[SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity))] = spans;
     }
 
     public TextSpan[]? Find(uint textCommandId) =>

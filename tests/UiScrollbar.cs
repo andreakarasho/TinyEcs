@@ -79,7 +79,7 @@ public class ScrollbarGeometryTests
     }
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class ScrollbarGestureTests
 {
     private const int WinX = 100, WinY = 100, WinW = 200, WinH = 200;
@@ -270,7 +270,7 @@ public class ScrollbarGestureTests
     public void The_thumb_follows_a_mouse_fed_in_another_space()
     {
         var fix = Build();
-        fix.App.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+        fix.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
         var bar = fix.Bar();
         var x = (bar.TrackX + bar.TrackWidth / 2f) / 2f;
         var grabY = (bar.ThumbTop + bar.ThumbHeight / 2f) / 2f;
@@ -431,7 +431,7 @@ public class ScrollbarGestureTests
 }
 
 // A box that scrolls both ways: 100x50 at (0, 0), 300x200 of content, with flat 8 px bars.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiSidewaysScrollTests
 {
     private readonly App _app = new(ThreadingMode.Single);
@@ -505,7 +505,7 @@ public class UiSidewaysScrollTests
     }
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiWheelRoutingTests
 {
     private static (App app, MouseInput mouse, ulong view, ulong world) Build()
@@ -572,7 +572,7 @@ public class UiWheelRoutingTests
     public void The_wheel_follows_a_mouse_fed_in_another_space()
     {
         var (app, mouse, view, _) = Build();
-        app.GetResource<UiClayContext>().MouseToLayout = new Vector2(2f);
+        app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
         Frame(app, mouse, 75, 75, 0);
         Frame(app, mouse, 75, 75, -1);
 

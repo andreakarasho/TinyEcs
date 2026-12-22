@@ -15,7 +15,7 @@ namespace TinyEcs.Tests;
 // entity and replays the others' recorded declarations. The output must equal a
 // full re-walk, and a node that leaves a root (despawn, reparent) must leave its
 // recorded stream too.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiLayoutCacheTests
 {
 	private sealed class Tree
@@ -53,7 +53,7 @@ public class UiLayoutCacheTests
 	private static Dictionary<uint, BoundingBox> Snapshot(App app)
 	{
 		var map = new Dictionary<uint, BoundingBox>();
-		foreach (var cmd in app.GetResource<UiClayContext>().LastCommands)
+		foreach (var cmd in app.GetResource<UiLayoutContext>().LastCommands)
 			map[cmd.Id] = cmd.BoundingBox;
 		return map;
 	}
@@ -85,7 +85,7 @@ public class UiLayoutCacheTests
 
 		Assert.Equal(2, prof.LayoutRoots);
 		Assert.Equal(1, prof.LayoutReplayed);
-		var ctx = app.GetResource<UiClayContext>();
+		var ctx = app.GetResource<UiLayoutContext>();
 		Assert.True(ctx.TryGetElementBoundingBox(t.AChild, out var box));
 		Assert.Equal(120f, box.Width);
 
@@ -121,7 +121,7 @@ public class UiLayoutCacheTests
 		Run(app, (c, _) => c.AddChild(t.A, t.BChild));
 		app.Update();
 
-		var ctx = app.GetResource<UiClayContext>();
+		var ctx = app.GetResource<UiLayoutContext>();
 		Assert.True(ctx.TryGetElementBoundingBox(t.BChild, out var box));
 		Assert.True(ctx.TryGetElementBoundingBox(t.A, out var a));
 		Assert.InRange(box.X, a.X, a.X + a.Width);

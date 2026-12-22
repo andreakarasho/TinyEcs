@@ -13,7 +13,7 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Tests;
 
 // Pages that live: edits, states, templates, reloads, controls, hooks, overlays and transitions.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiMarkupTests
 {
 	private static readonly UiColor Red = new(255, 0, 0), Blue = new(0, 0, 255), Green = new(0, 128, 0);
@@ -633,11 +633,11 @@ public class UiMarkupTests
 	public void A_transition_paints_the_commands_without_a_layout_per_frame()
 	{
 		var p = new PageRig("<style>#a { width: 50px; height: 20px; background: #ff0000; color: #ff0000; border: 1px solid #ff0000; transition: background-color 100ms linear, color 100ms linear, border-color 100ms linear } #a.on { background: #0000ff; color: #0000ff; border-color: #0000ff } #b { width: 50px; height: 20px; background: #ff0000 } #b.on { background: #0000ff } #c { width: 50px; height: 20px; transition: background-color 100ms linear } #c.on { background: #0000ff }</style><body><div id=a>x</div><div id=b></div><div id=c></div></body>");
-		var layout = p.App.GetResource<UiClayContext>();
+		var layout = p.App.GetResource<UiLayoutContext>();
 		UiColor? Of(RenderCommandType type, string? id, Func<RenderCommand, UiColor> color)
 		{
 			foreach (var c in p.App.GetResource<UiRenderCommands>().Span)
-				if (c.CommandType == type && (id == null || c.Id == UiClayId.Of(p.E(id)).Id))
+				if (c.CommandType == type && (id == null || c.Id == UiElementId.Of(p.E(id)).Id))
 					return color(c);
 			return null;
 		}
@@ -758,7 +758,7 @@ public class UiMarkupTests
 		}).InStage(BevyStage.Update).SingleThreaded().Build();
 		p.Update();
 		Assert.Equal("a", p.Text(p.E("one")));
-		Assert.True(p.App.GetResource<UiClayContext>().TryGetElementBoundingBox(p.E("one"), out _));
+		Assert.True(p.App.GetResource<UiLayoutContext>().TryGetElementBoundingBox(p.E("one"), out _));
 	}
 
 	[Fact]

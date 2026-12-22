@@ -150,22 +150,22 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // Caret + selection geometry for SELF-EDITABLE nodes (no caret/selection
         // children). Reads the Clay layout, so only where a UI is installed.
-        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time>, Res<UiClayContext>,
+        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time>, Res<UiLayoutContext>,
             ResMut<SelfEditOverlay>,
             Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>>,
             Query<Data<TextFont>>,
             Query<Data<TextColor>>> selfEditGeomFn = SelfEditOverlaySystem.Build;
-        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
+        app.AddSystem(selfEditGeomFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiLayoutContext>().Chain().Build();
 
         // A multiline self-editable field lives inside a scroll body; the field
         // can't scroll its own glyphs, so keep the caret line in the container's
         // viewport. After the geometry pass (it reads the caret band), before
         // layout consumes ScrollPosition.
-        Action<Res<SelfEditOverlay>, Res<ActiveTextEdit>, Res<UiClayContext>,
+        Action<Res<SelfEditOverlay>, Res<ActiveTextEdit>, Res<UiLayoutContext>,
             Local<SelfEditCaretScroll.FollowState>,
             Query<Data<TinyEcs.Parent>>,
             Query<Data<Node, ScrollPosition>>> caretScrollFn = SelfEditCaretScroll.Run;
-        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiClayContext>().Chain().Build();
+        app.AddSystem(caretScrollFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiLayoutContext>().Chain().Build();
 
         // Update: route mouse, keys, chars, write the buffer back.
         app.AddSystem(mouseFn).InStage(Stage.Update).Build();
@@ -217,7 +217,7 @@ public sealed class UiTextEditPlugin : IPlugin
             });
 
         // ...and a press on no element at all (bare canvas) blurs it the same way.
-        app.AddSystem((Res<UiPointer> pointer, Res<UiClayContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
+        app.AddSystem((Res<UiPointer> pointer, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
                 Query<Data<EditableText>> editableQ, Query<Data<TextFieldGeom>> geomQ, Query<Data<UiKeepFocusOnClickAway>> stickyQ) =>
             {
                 var down = pointer.Value.Down;
@@ -227,7 +227,7 @@ public sealed class UiTextEditPlugin : IPlugin
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
-            .RunIfResourceExists<UiClayContext>()
+            .RunIfResourceExists<UiLayoutContext>()
             .Build();
     }
 

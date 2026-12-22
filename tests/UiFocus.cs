@@ -9,7 +9,7 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiFocusTests
 {
 	private static App MakeApp()

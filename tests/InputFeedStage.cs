@@ -11,7 +11,7 @@ using UiText = TinyEcs.Bevy.UI.Text;
 
 namespace TinyEcs.Tests;
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class InputFeedStageTests
 {
 	private static App MakeApp(int? seed = null)

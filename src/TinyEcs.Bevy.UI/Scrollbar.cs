@@ -16,7 +16,7 @@
 // empty — no element underneath to steal the press.
 //
 // Painting is the host's job (the library has no renderer): read
-// ScrollbarOverlays.ByClayId on each ScissorEnd command. The Skinned style's art
+// ScrollbarOverlays.ByElementId on each ScissorEnd command. The Skinned style's art
 // metrics (arrow heights, fixed thumb height) come from UiScrollbarSkin.
 
 using System.Numerics;
@@ -117,9 +117,9 @@ public struct ScrollbarBar
 /// gesture scan.</summary>
 public sealed class ScrollbarOverlays
 {
-	public readonly Dictionary<uint, ScrollbarBar> ByClayId = new();
+	public readonly Dictionary<uint, ScrollbarBar> ByElementId = new();
 	/// <summary>The bars along the bottom edge, by the same id.</summary>
-	public readonly Dictionary<uint, ScrollbarBar> HorizontalByClayId = new();
+	public readonly Dictionary<uint, ScrollbarBar> HorizontalByElementId = new();
 	public readonly List<ScrollbarBar> Bars = new();
 	/// <summary>A bar owns the current left-button gesture (thumb drag, track page,
 	/// arrow). While set the plugin holds <see cref="UiPointer.Down"/> low, so the
@@ -132,8 +132,8 @@ public sealed class ScrollbarOverlays
 
 	public void Clear()
 	{
-		ByClayId.Clear();
-		HorizontalByClayId.Clear();
+		ByElementId.Clear();
+		HorizontalByElementId.Clear();
 		Bars.Clear();
 	}
 }
@@ -238,7 +238,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 	}
 
 	private static void BuildOverlays(
-		Res<UiClayContext> ctx,
+		Res<UiLayoutContext> ctx,
 		Res<UiPointer> pointer,
 		ResMut<ScrollbarOverlays> overlays,
 		Res<UiScrollbarSkin> skin,
@@ -253,8 +253,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 
 		foreach (var (ent, scroll, bar, lane) in barsQ)
 		{
-			var clayId = UiClayId.Of(ent.Ref).Id;
-			var data = ctx.Value.GetScrollContainerData(clayId);
+			var elementId = UiElementId.Of(ent.Ref).Id;
+			var data = ctx.Value.GetScrollContainerData(elementId);
 			if (!data.Found) continue;
 			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
 			var paintOrder = int.MaxValue;
@@ -300,7 +300,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 						Style = UiScrollbarStyle.Flat, Colors = barColors,
 					};
 					flat.ThumbHovered = flat.OverThumb(pointer.Value.Position) && OwnsPress(pick, pointer.Value.Position, ent.Ref, paintOrder);
-					store.HorizontalByClayId[clayId] = flat;
+					store.HorizontalByElementId[elementId] = flat;
 					store.Bars.Add(flat);
 				}
 			}
@@ -359,7 +359,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				Colors = barColors,
 			};
 			entry.ThumbHovered = entry.OverThumb(pos) && OwnsPress(pick, pos, ent.Ref, paintOrder);
-			store.ByClayId[clayId] = entry;
+			store.ByElementId[elementId] = entry;
 			store.Bars.Add(entry);
 		}
 	}
@@ -420,7 +420,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			// A new scale: as far along the range there is now, in units of the layout to come.
 			var (now, boxes) = (pick.Scale.Mouse, pick.Scale.Boxes);
 			if ((now != a.Scale || boxes != a.Scale) && a.MaxScroll > 0f
-				&& (a.Horizontal ? overlays.Value.HorizontalByClayId : overlays.Value.ByClayId).TryGetValue(UiClayId.Of(a.ScrollEntity).Id, out var bar))
+				&& (a.Horizontal ? overlays.Value.HorizontalByElementId : overlays.Value.ByElementId).TryGetValue(UiElementId.Of(a.ScrollEntity).Id, out var bar))
 				want = want / a.MaxScroll * bar.MaxScroll * (now / boxes);
 			SetOffset(scrollQ, a.ScrollEntity, a.Horizontal, want);
 		}

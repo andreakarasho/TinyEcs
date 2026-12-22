@@ -18,7 +18,7 @@ namespace TinyEcs.Tests;
 // The text editor (UiTextEditPlugin) on a SELF-EDITABLE node: one entity with
 // Text + TextInput + EditableText, focused by a press on it.
 // See UiBevyTests: Clay's process-global context forbids parallel UI tests.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiTextFieldTests
 {
 	private static App MakeApp()
@@ -125,7 +125,7 @@ public class UiTextFieldTests
 	{
 		var app = MakeApp();
 		SpawnField(app, initial: "abcdefghij");
-		app.GetResource<UiClayContext>().MouseToLayout = new Vector2(mouseToLayout);
+		app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(mouseToLayout);
 		var edit = app.GetResource<ActiveTextEdit>();
 		Click(app, 110, 110);
 		var letter = edit.WidthUpTo(1);

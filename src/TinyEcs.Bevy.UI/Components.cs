@@ -227,7 +227,7 @@ public struct RelativeCursorPosition
 
 /// Current scroll offset of an `Overflow.Scroll` container. Written by the layout
 /// pass after EndLayout so user code can read scroll position. Use
-/// `UiClayContext.SetScrollPosition` to scroll programmatically.
+/// `UiLayoutContext.SetScrollPosition` to scroll programmatically.
 public struct ScrollPosition
 {
 	public float OffsetX;
@@ -238,11 +238,11 @@ public struct ComputedNode
 {
 	public Vector2 Size;
 	public Vector2 Position;
-	public uint ClayId;
+	public uint ElementId;
 	// Index of this element's render command in the frame's command list =
 	// paint order. Higher means painted later (drawn on top). Hit-tests that
 	// need topmost-first selection among overlapping elements should tiebreak
-	// on this rather than ClayId (which is an entity-id hash, unrelated to
+	// on this rather than ElementId (which is an entity-id hash, unrelated to
 	// draw order and unstable across entity recycling).
 	public int PaintOrder;
 
@@ -254,7 +254,7 @@ public struct ComputedNode
 
 /// Marker that makes the layout pass emit a Clay Custom render command for this
 /// entity. Renderers can resolve the originating entity via
-/// `UiClayContext.ClayToEntity` and pull whatever per-renderer data they need.
+/// `UiLayoutContext.ElementToEntity` and pull whatever per-renderer data they need.
 /// `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.
 public struct UiCustom
 {
