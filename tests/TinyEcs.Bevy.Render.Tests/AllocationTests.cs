@@ -43,6 +43,9 @@ public sealed class AllocationTests : UiScene
 			world.Entity().Set(new Mesh2d { Mesh = mesh }).Set(new MeshMaterial2d<ColorMaterial> { Material = colors[i % 2] })
 				.Set(Transform.FromXYZ(i * 2 - 50, 0, i % 5)).Set(new Velocity { Value = new(1, 0) });
 
+		_h.Spawn(new Camera3d(), new Camera { Order = 1, ClearColor = ClearColorConfig.None, Target = new() { Image = _h.Target } });
+		world.Entity().Set(Transform.FromXYZ(0, 0, -5)).Set(Visibility.Inherited).Set(new Aabb { HalfExtents = Vector3.One });
+
 		Node(0, 0, 60, 20).Set(new UiGradient([new Gradient { Stops = [(0, Red), (1, UiColor.Transparent)] }]))
 			.Set(new Text("some text that wraps")).Set(new TextFont { Size = 10 });
 		var scroll = Node(0, 40, 40, 30).Set(new ScrollPosition());

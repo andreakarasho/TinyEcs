@@ -14,7 +14,7 @@ public static class RenderSteps
 {
 	/// <summary>Copies changed assets to the GPU.</summary>
 	public static readonly Stage PrepareAssets = Stage.Custom("PrepareAssets");
-	/// <summary>Settles the views of the frame.</summary>
+	/// <summary>Settles the views of the frame. See <see cref="ViewSets"/>.</summary>
 	public static readonly Stage PrepareViews = Stage.Custom("PrepareViews");
 	/// <summary>Adds an item to <see cref="RenderPhases"/> for each thing and each view that sees it.</summary>
 	public static readonly Stage Queue = Stage.Custom("Queue");
@@ -22,10 +22,23 @@ public static class RenderSteps
 	public static readonly Stage PhaseSort = Stage.Custom("PhaseSort");
 	/// <summary>Copies instances and the like to the GPU.</summary>
 	public static readonly Stage Prepare = Stage.Custom("Prepare");
-	/// <summary>Schedule: draws one camera (<see cref="CurrentView"/>). Runs once for each. See <see cref="Core2dSets"/>.</summary>
+	/// <summary>Schedule: draws one 2D camera (<see cref="CurrentView"/>). Runs once for each. See <see cref="Core2dSets"/>.</summary>
 	public static readonly Stage Core2d = Stage.Custom("Core2d");
+	/// <summary>Schedule: the same for a 3D camera. See <see cref="Core3dSets"/>.</summary>
+	public static readonly Stage Core3d = Stage.Custom("Core3d");
 	/// <summary>Schedule: what comes after the last camera. See <see cref="FinishSets"/>.</summary>
 	public static readonly Stage Finish = Stage.Custom("Finish");
+}
+
+/// <summary>The sets of <see cref="RenderSteps.PrepareViews"/>, in this order.</summary>
+internal static class ViewSets
+{
+	/// <summary>Drops the cameras whose target is not there.</summary>
+	public static readonly SystemSet Cameras = new("views:cameras");
+	/// <summary>For what fills <see cref="ExtraViews"/>, which is empty before.</summary>
+	public static readonly SystemSet Extra = new("views:extra");
+	/// <summary>Copies all views to the GPU, and gives each its phases.</summary>
+	public static readonly SystemSet Upload = new("views:upload");
 }
 
 /// <summary>The set of <see cref="RenderSteps.Prepare"/>.</summary>
@@ -89,6 +102,7 @@ public struct RenderPlugin : IPlugin
 		render.App
 			.AddResource(new ExtractedWindow())
 			.AddResource(views)
+			.AddResource(new ExtraViews())
 			.AddResource(new CurrentView())
 			.AddResource(new RenderPhases());
 
@@ -113,6 +127,7 @@ public struct RenderPlugin : IPlugin
 		render.AddStage(RenderSteps.PhaseSort).After(RenderSteps.Queue);
 		render.AddStage(RenderSteps.Prepare).After(RenderSteps.PhaseSort);
 		render.AddSchedule(RenderSteps.Core2d);
+		render.AddSchedule(RenderSteps.Core3d);
 		render.AddSchedule(RenderSteps.Finish);
 
 		render.AddSystem((Res<ExtractedAssets<Image>> extracted, Res<GpuImages> images) => images.Value.Prepare(extracted.Value))
@@ -121,24 +136,32 @@ public struct RenderPlugin : IPlugin
 			.InStage(RenderSteps.PrepareAssets).Chain().Build();
 		render.AddSystem((Res<GpuImages> images, Res<Mipmaps> mipmaps, Res<RenderFrame> frame) => images.Value.MakeMipmaps(mipmaps.Value, frame.Value))
 			.InStage(RenderSteps.PrepareAssets).Chain().Build();
-		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<Outputs> outputs, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
-				=> PrepareViews(window.Value, views.Value.Views, outputs.Value, uniforms.Value, phases.Value))
-			.InStage(RenderSteps.PrepareViews).Build();
+		render.ConfigureSets(ViewSets.Cameras, ViewSets.Extra, ViewSets.Upload).Chain();
+		// A chain does not reach across a set without systems, as Extra may be.
+		render.ConfigureSets(ViewSets.Cameras).Before(ViewSets.Upload);
+		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs)
+				=> PrepareCameras(window.Value, views.Value.Views, extra.Value.Views, outputs.Value))
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).Build();
+		render.AddSystem((Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
+				=> UploadViews(views.Value.Views, extra.Value.Views, uniforms.Value, phases.Value))
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Upload).Build();
 		render.AddSystem((Res<RenderPhases> phases) => phases.Value.Sort())
 			.InStage(RenderSteps.PhaseSort).Build();
 		render.AddSystem((Res<RenderPhases> phases, Res<RenderDevice> device) => phases.Value.Prepare(device.Value.Errors))
 			.InStage(RenderSteps.Prepare).InSet(PrepareSets.Phases).Build();
 
 		Render.Core2d.Build(render);
+		Render.Core3d.Build(render);
 
 		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame, Res<CameraTextures> textures, Res<BindGroups> groups, Res<GpuImages> images)
 				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, frame.Value, textures.Value, groups.Value, images.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
-	private static void PrepareViews(ExtractedWindow window, List<ExtractedView> views, Outputs outputs, ViewUniforms uniforms, RenderPhases phases)
+	private static void PrepareCameras(ExtractedWindow window, List<ExtractedView> views, List<ExtraView> extra, Outputs outputs)
 	{
 		outputs.Begin(window);
+		extra.Clear();
 
 		// A target may have been removed or made smaller after the cameras were updated.
 		var kept = 0;
@@ -150,10 +173,16 @@ public struct RenderPlugin : IPlugin
 				views[kept++] = view;
 		}
 		views.RemoveRange(kept, views.Count - kept);
+	}
 
-		if (!uniforms.Upload(views))
+	private static void UploadViews(List<ExtractedView> views, List<ExtraView> extra, ViewUniforms uniforms, RenderPhases phases)
+	{
+		if (!uniforms.Upload(views, extra))
+		{
 			views.Clear();
-		phases.Begin(views.Count);
+			extra.Clear();
+		}
+		phases.Begin(views.Count + extra.Count);
 	}
 
 	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderFrame frame, CameraTextures textures, BindGroups groups, GpuImages images)
@@ -181,7 +210,8 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((Query<View<Window>, With<PrimaryWindow>> windows, RenderRes<ExtractedWindow> extracted) => extracted.Value.Extract(windows))
 			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
-				Query<Data<Camera, CameraSpawned, RenderLayers, Msaa>, Filter<With<Camera2d>, Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>>> cameras,
+				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping>,
+					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>>> cameras,
 				Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 

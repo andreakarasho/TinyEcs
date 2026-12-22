@@ -138,8 +138,9 @@ public sealed class UiRenderPlugin : IPlugin
 		// An image is painted before a later camera shows it: after the last that draws to it, or before all when none does.
 		render.App.AddSystem(paint).InStage(RenderSteps.Prepare).After(PrepareSets.Phases)
 			.RunIf((Res<ExtractedViews> views) => LastViewOf(target, views.Value) < 0).Build();
-		render.App.AddSystem(paint).InStage(RenderSteps.Core2d).After(Core2d.Composited)
-			.RunIf((Res<ExtractedViews> views, Res<CurrentView> current) => LastViewOf(target, views.Value) == current.Value.Index).Build();
+		foreach (var schedule in new[] { RenderSteps.Core2d, RenderSteps.Core3d })
+			render.App.AddSystem(paint).InStage(schedule).After(Core2d.Composited)
+				.RunIf((Res<ExtractedViews> views, Res<CurrentView> current) => LastViewOf(target, views.Value) == current.Value.Index).Build();
 	}
 
 	private static int LastViewOf(RenderTarget target, ExtractedViews views)

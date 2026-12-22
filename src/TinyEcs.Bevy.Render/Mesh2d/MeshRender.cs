@@ -232,6 +232,7 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 		_extracted = meshes;
 		_instances.Clear();
 		var all = CollectionsMarshal.AsSpan(meshes);
+		var cameras = CollectionsMarshal.AsSpan(views);
 		for (var i = 0; i < all.Length; i++)
 		{
 			ref readonly var mesh = ref all[i];
@@ -240,9 +241,9 @@ internal sealed unsafe class MaterialDrawer<T> : IDrawer, IDisposable where T : 
 				continue;
 
 			PhaseItem item = new() { Z = mesh.World.M43, Group = (ulong)mesh.Material.Index << 32 | mesh.Mesh.Index, Drawer = _drawer, Instance = i };
-			for (var view = 0; view < views.Count; view++)
+			for (var view = 0; view < cameras.Length; view++)
 			{
-				if (!VisibilitySystems.Sees(views[view].WorldArea, views[view].Layers, mesh.Layers, mesh.Bounds, mesh.World))
+				if (cameras[view].Is3d || !VisibilitySystems.Sees(cameras[view].WorldArea, cameras[view].Layers, mesh.Layers, mesh.Bounds, mesh.World))
 					continue;
 				var phase = material.Alpha.Kind switch
 				{

@@ -88,7 +88,7 @@ public sealed unsafe class RenderApp : IDisposable
 		var views = App.GetResource<ExtractedViews>().Views;
 		var current = App.GetResource<CurrentView>();
 		for (current.Index = 0; current.Index < views.Count; current.Index++)
-			App.RunSchedule(RenderSteps.Core2d);
+			App.RunSchedule(views[current.Index].Is3d ? RenderSteps.Core3d : RenderSteps.Core2d);
 		App.RunSchedule(RenderSteps.Finish);
 	}
 

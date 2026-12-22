@@ -772,7 +772,8 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderStages.Render` | the game | Runs the render app: |
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
 | `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. |
-| `RenderSteps.Core2d` | the render app | A schedule, run for each camera: `Core2dSets.MainPass`, `PostProcess`. |
+| `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
+| `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
 
 Unlike Bevy, the systems of `Extract` belong to the game's app: `Changed<T>` then sees what it
@@ -812,9 +813,11 @@ sealed class CountPlugin : IPlugin
 - A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
   own that tests depth compares with `GreaterEqual`.
 - In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
-  `struct View { clip_from_world: mat4x4f }`. Your pipeline needs the same layout there: visible to the
-  vertex and the fragment stage, with a dynamic offset and a `minBindingSize` of 64. The other groups are yours.
-- **Not stable yet.** `IDrawer`, `RenderPhases`, `RenderPass`, `Core2dSets`, `FinishSets`, the frame's
+  `struct View { clip_from_world: mat4x4f, view_from_world: mat4x4f, world_position: vec3f, exposure: f32, tonemapping: u32 }`.
+  Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
+  offset and a `minBindingSize` of 160. The other groups are yours.
+- The views of `ExtractedViews` are those of 2D and 3D cameras. Queue into the ones you draw in: `Is3d` tells.
+- **Not stable yet.** `IDrawer`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`, the frame's
   encoder (`RenderFrame`, still internal) and every signature with a type of `WebGPU` in it can change
   with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
 

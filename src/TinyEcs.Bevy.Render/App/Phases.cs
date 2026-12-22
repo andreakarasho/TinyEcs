@@ -42,7 +42,7 @@ public interface IDrawer
 	void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch);
 }
 
-/// <summary>Resource of the render app: the phases of each view of the frame, by its index in <see cref="ExtractedViews"/>.</summary>
+/// <summary>Resource of the render app: the phases of each view of the frame, by its index in <see cref="ExtractedViews"/>. Views that are no cameras come after those.</summary>
 public sealed class RenderPhases
 {
 	private const int Failed = -1;

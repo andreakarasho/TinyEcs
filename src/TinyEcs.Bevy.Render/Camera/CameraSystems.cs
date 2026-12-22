@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -21,6 +22,12 @@ public struct CameraPlugin : IPlugin
 		app.RequireComponent<Camera2d, Projection>(() => new Projection());
 		app.RequireComponent<Camera2d, Msaa>(() => Msaa.Sample4);
 		app.RequireComponent<Camera2d, Transform>(() => new Transform());
+		app.RequireComponent<Camera3d, Camera>(() => new Camera());
+		app.RequireComponent<Camera3d, Projection>(() => Projection.Perspective());
+		app.RequireComponent<Camera3d, Msaa>(() => Msaa.Sample4);
+		app.RequireComponent<Camera3d, Transform>(() => new Transform());
+		app.RequireComponent<Camera3d, Exposure>(() => new Exposure());
+		app.RequireComponent<Camera3d, Tonemapping>(() => Tonemapping.ReinhardLuminance);
 		app.RequireComponent<Visibility, InheritedVisibility>();
 		app.RequireComponent<Visibility, ViewVisibility>();
 
@@ -30,9 +37,12 @@ public struct CameraPlugin : IPlugin
 
 		app.AddSystem((
 			Query<Data<Camera>> cameras,
+			Query<Empty, With<Camera2d>> with2d,
+			Query<Empty, With<Camera3d>> with3d,
 			Query<View<Projection, GlobalTransform>> lenses,
 			Query<View<Window>, With<PrimaryWindow>> windows,
-			Res<Assets<Image>> images) => UpdateCameras(cameras, lenses, windows, images.Value))
+			Res<Assets<Image>> images,
+			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, images.Value, reported.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
@@ -43,18 +53,23 @@ public struct CameraPlugin : IPlugin
 
 		app.AddSystem((
 			Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d>,
-				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>>> culled,
-			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers>, Filter<With<NoFrustumCulling>, Optional<RenderLayers>>> unculled,
-			Local<List<(Rect, RenderLayers)>> views) => CheckVisibility(cameras, culled.Query, unculled.Query, views.Value))
+			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d, Aabb>,
+				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
+			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, Bounds2d, Aabb>,
+				Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
+			Local<List<(Camera, RenderLayers)>> views) => CheckVisibility(cameras, culled.Query, unculled.Query, views.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Check).Build();
 	}
 
 	private static void UpdateCameras(
+		App app,
 		Query<Data<Camera>> cameras,
+		Query<Empty, With<Camera2d>> with2d,
+		Query<Empty, With<Camera3d>> with3d,
 		Query<View<Projection, GlobalTransform>> lenses,
 		Query<View<Window>, With<PrimaryWindow>> windows,
-		Assets<Image> images)
+		Assets<Image> images,
+		HashSet<(ulong Entity, string Problem)> reported)
 	{
 		foreach (var (entity, cameraPtr) in cameras)
 		{
@@ -62,9 +77,19 @@ public struct CameraPlugin : IPlugin
 			camera.LogicalViewportSize = Vector2.Zero;
 			camera.PhysicalViewport = default;
 
+			bool is2d = with2d.Contains(entity.Ref), is3d = with3d.Contains(entity.Ref);
+			camera.Kind = is3d ? Camera.Marker.Camera3d : is2d ? Camera.Marker.Camera2d : Camera.Marker.None;
+			if (is2d && is3d)
+				Report(entity.Ref, "it has both Camera2d and Camera3d, and is drawn as a Camera3d: remove one of them");
+
 			if (!lenses.TryGet(entity.Ref, out var lens))
 				continue;
 			var (projection, global) = lens;
+			if (projection.Ref.ProblemOf(is3d) is { } problem)
+			{
+				Report(entity.Ref, problem);
+				continue;
+			}
 
 			var (shown, size, scale) = Target(camera.Target, windows, images);
 			if (camera.Viewport is { } viewport)
@@ -77,17 +102,35 @@ public struct CameraPlugin : IPlugin
 
 			Matrix4x4.Invert(global.Ref.Value, out var viewFromWorld);
 			var clipFromView = projection.Ref.Matrix(size);
+			var clipFromWorld = viewFromWorld * clipFromView;
 			// A scale of 0, of the camera or its projection: 0, infinite or not a number.
-			if (!float.IsNormal((viewFromWorld * clipFromView).GetDeterminant()))
+			if (!float.IsNormal(clipFromWorld.GetDeterminant()))
+			{
+				if (is3d)
+					Report(entity.Ref, "it sees nothing, as the scale of its Transform or the size of its Projection is 0 or not finite");
 				continue;
+			}
 
-			var area = projection.Ref.Area(size);
 			camera.ViewFromWorld = viewFromWorld;
 			camera.ClipFromView = clipFromView;
 			camera.LogicalViewportSize = size;
 			camera.LogicalViewportOffset = new Vector2(shown.X, shown.Y) / scale;
 			camera.PhysicalViewport = shown;
+			camera.Frustum = Frustum.From(clipFromWorld, global.Ref.Value, projection.Ref.Far);
+			if (projection.Ref.Kind == ProjectionKind.Perspective)
+			{
+				camera.WorldArea = new() { Min = new(float.NegativeInfinity), Max = new(float.PositiveInfinity) };
+				continue;
+			}
+			var area = projection.Ref.Area(size);
 			camera.WorldArea = VisibilitySystems.WorldRect(area.Min, area.Max, global.Ref.Value);
+		}
+
+		// Each problem once per camera. The problem is a constant: its text must cost nothing in the frames after.
+		void Report(ulong entity, string problem)
+		{
+			if (reported.Add((entity, problem)))
+				app.ReportError(nameof(Camera), new InvalidOperationException($"Camera entity {entity}: {problem}."));
 		}
 	}
 
@@ -160,36 +203,46 @@ public struct CameraPlugin : IPlugin
 	// Two queries, as a query has no column for a tag; an entity is in one of them.
 	private static void CheckVisibility(
 		Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d>,
-			Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>>> culled,
-		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers>, Filter<With<NoFrustumCulling>, Optional<RenderLayers>>> unculled,
-		List<(Rect Area, RenderLayers Layers)> views)
+		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d, Aabb>,
+			Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
+		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, Bounds2d, Aabb>,
+			Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
+		List<(Camera Camera, RenderLayers Layers)> views)
 	{
 		views.Clear();
 		foreach (var (camera, layers) in cameras)
 		{
 			if (camera.Ref.Draws)
-				views.Add((camera.Ref.WorldArea, layers.IsValid() ? layers.Ref : new RenderLayers()));
+				views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
 		}
 
-		foreach (var (seen, inherited, layers, global, bounds) in culled)
-		{
-			var placed = global.IsValid() && bounds.IsValid();
-			seen.Ref.Value = inherited.Ref.Value && AnySees(views, LayersOf(layers),
-				placed ? bounds.Ref : null, placed ? global.Ref.Value : default);
-		}
+		var all = CollectionsMarshal.AsSpan(views);
+		foreach (var (seen, inherited, layers, global, bounds, box) in culled)
+			seen.Ref.Value = inherited.Ref.Value && AnySees(all, LayersOf(layers), global, bounds, box);
 
-		foreach (var (seen, inherited, layers) in unculled)
-			seen.Ref.Value = inherited.Ref.Value && AnySees(views, LayersOf(layers), null, default);
+		foreach (var (seen, inherited, layers, bounds, box) in unculled)
+			seen.Ref.Value = inherited.Ref.Value && AnySees(all, LayersOf(layers), default, bounds, box);
 	}
 
 	private static RenderLayers LayersOf(Ptr<RenderLayers> layers) => layers.IsValid() ? layers.Ref : new RenderLayers();
 
-	private static bool AnySees(List<(Rect Area, RenderLayers Layers)> views, RenderLayers layers, Bounds2d? bounds, in Matrix4x4 world)
+	// Without a global transform it is not culled.
+	private static bool AnySees(ReadOnlySpan<(Camera Camera, RenderLayers Layers)> views, RenderLayers layers, Ptr<GlobalTransform> global, Ptr<Bounds2d> bounds, Ptr<Aabb> box)
 	{
-		foreach (var view in views)
+		foreach (ref readonly var view in views)
 		{
-			if (VisibilitySystems.Sees(view.Area, view.Layers, layers, bounds, world))
+			if (!view.Layers.Intersects(layers))
+				continue;
+			var is3d = view.Camera.Is3d;
+			if (is3d ? box.IsValid() : bounds.IsValid())
+			{
+				if (!global.IsValid() || (is3d
+					? view.Camera.Frustum.Intersects(box.Ref, global.Ref.Value)
+					: VisibilitySystems.Sees(view.Camera.WorldArea, view.Layers, layers, bounds.Ref, global.Ref.Value)))
+					return true;
+			}
+			// With bounds for the other kind of camera only, it is not drawn by this one.
+			else if (!(is3d ? bounds.IsValid() : box.IsValid()))
 				return true;
 		}
 		return false;
