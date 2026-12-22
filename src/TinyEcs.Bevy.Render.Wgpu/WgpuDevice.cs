@@ -53,6 +53,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override int MaxTextureSize { get; }
 
+	/// <inheritdoc/>
+	public override bool CanClampDepth { get; }
+
 	/// <summary>Whether there is a GPU that <see cref="Create"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 
@@ -91,7 +94,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		wgpuAdapterGetLimits(Adapter, out WGPULimits limits);
 		MaxTextureSize = (int)limits.maxTextureDimension2D;
 
-		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits };
+		CanClampDepth = wgpuAdapterHasFeature(Adapter, WGPUFeatureName.DepthClipControl);
+		var clamp = WGPUFeatureName.DepthClipControl;
+		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = &clamp, requiredFeatureCount = CanClampDepth ? 1u : 0 };
 		Calls.Attach(ref descriptor);
 		WGPUDevice device = default;
 		wgpuAdapterRequestDevice(Adapter, &descriptor, new WGPURequestDeviceCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnDevice, userdata1 = &device });
@@ -284,7 +289,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			label = Label(label, name),
 			usage = usage,
 			dimension = WGPUTextureDimension._2D,
-			size = new WGPUExtent3D((uint)texture.Width, (uint)texture.Height, 1),
+			size = new WGPUExtent3D((uint)texture.Width, (uint)texture.Height, (uint)texture.Layers),
 			format = Native(texture.Format),
 			mipLevelCount = (uint)texture.MipLevels,
 			sampleCount = (uint)texture.Samples,
@@ -306,10 +311,11 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		WGPUTextureViewDescriptor descriptor = new()
 		{
 			format = Native(view.Format),
-			dimension = WGPUTextureViewDimension._2D,
+			dimension = view.Kind == ViewKind.Array ? WGPUTextureViewDimension._2DArray : WGPUTextureViewDimension._2D,
 			baseMipLevel = (uint)(view.Level ?? 0),
 			mipLevelCount = view.Level is null ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1,
-			arrayLayerCount = 1,
+			baseArrayLayer = view.Kind == ViewKind.Array ? 0 : (uint)view.Layer,
+			arrayLayerCount = view.Kind == ViewKind.Array ? WGPU_ARRAY_LAYER_COUNT_UNDEFINED : 1,
 			aspect = WGPUTextureAspect.All,
 		};
 		var began = Calls.Begin(label);
@@ -334,6 +340,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			mipmapFilter = sampler.Mipmaps ? WGPUMipmapFilterMode.Linear : WGPUMipmapFilterMode.Nearest,
 			lodMaxClamp = 32,
 			maxAnisotropy = 1,
+			compare = sampler.Compares ? WGPUCompareFunction.GreaterEqual : WGPUCompareFunction.Undefined,
 		};
 		var began = Calls.Begin(label);
 		var made = wgpuDeviceCreateSampler(Device, &descriptor);
@@ -375,6 +382,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 					};
 					break;
 				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
+				case BindingKind.DepthTextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2DArray }; break;
+				case BindingKind.ComparisonSampler: entry.sampler = new() { type = WGPUSamplerBindingType.Comparison }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
 		}

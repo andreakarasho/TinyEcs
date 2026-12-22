@@ -5,12 +5,24 @@ internal static class PbrShader
 	/// <summary><c>tinyecs::pbr</c>: what a shader imports to be lit.</summary>
 	public const string Import = """
 		#import tinyecs::mesh3d
+		#import tinyecs::shadows
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
 		// pbr_functions.wesl and pbr_types.wesl of bevy_pbr/src/render, and its tone curves. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
 		struct DirectionalLight {
 			direction_to_light: vec3f,
+			shadow_depth_bias: f32,
 			color: vec3f,
+			// In pixels of the shadow map.
+			shadow_normal_bias: f32,
+			clip_from_world: array<mat4x4f, 4>,
+			// Of each cascade: where it ends, and the width of a pixel.
+			far_bounds: vec4f,
+			texel_sizes: vec4f,
+			// 0: it casts no shadow.
+			cascade_count: u32,
+			shadow_layer: i32,
+			cascade_overlap: f32,
 		}
 
 		// A spot light too. A point light has a cone of all directions: scale 0, offset 1.
@@ -22,12 +34,21 @@ internal static class PbrShader
 			direction: vec3f,
 			cone_scale: f32,
 			cone_offset: f32,
+			// -1: it casts no shadow.
+			shadow_layer: i32,
+			shadow_depth_bias: f32,
+			// Per metre of distance.
+			shadow_normal_bias: f32,
 		}
 
 		struct Lights {
 			ambient_color: vec3f,
 			directional_count: u32,
 			point_count: u32,
+			// 0 Gaussian, 1 as the hardware does.
+			shadow_filter: u32,
+			// By the layer of the spot light.
+			spot_clip_from_world: array<mat4x4f, 8>,
 			directional: array<DirectionalLight, 4>,
 			points: array<PointLight, 64>,
 		}
@@ -179,10 +200,11 @@ internal static class PbrShader
 				* getDistanceAttenuation(distance_square, light.inverse_square_range) * cone * cone;
 		}
 
-		fn directional_light(light: DirectionalLight, input: LightingInput) -> vec3f {
-			let derived = derive_lighting_input(input.N, input.V, light.direction_to_light);
+		fn directional_light(light_id: u32, input: LightingInput) -> vec3f {
+			let light = &lights.directional[light_id];
+			let derived = derive_lighting_input(input.N, input.V, (*light).direction_to_light);
 			let diffuse = input.diffuse_color * Fd_Burley(input, derived);
-			return (diffuse + specular(input, derived, input.roughness, 1)) * derived.NdotL * light.color;
+			return (diffuse + specular(input, derived, input.roughness, 1)) * derived.NdotL * (*light).color;
 		}
 
 		fn ambient_light(input: LightingInput, occlusion: vec3f) -> vec3f {
@@ -205,12 +227,28 @@ internal static class PbrShader
 			input.F0 = mix(0.16 * in.material.reflectance * in.material.reflectance, base_color.rgb, metallic);
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
+			let world_normal = normalize_or_zero(in.world_normal);
+			let depth = -(view.view_from_world * in.world_position).z;
 			var light = ambient_light(input, in.diffuse_occlusion);
 			for (var i = 0u; i < lights.point_count; i++) {
-				light += point_light(lights.points[i], input);
+				var shone = point_light(lights.points[i], input);
+		#ifdef NOT_SHADOW_RECEIVER
+		#else
+				if (lights.points[i].shadow_layer >= 0) {
+					shone *= fetch_spot_shadow(i, input.P, world_normal);
+				}
+		#endif
+				light += shone;
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
-				light += directional_light(lights.directional[i], input);
+				var shone = directional_light(i, input);
+		#ifdef NOT_SHADOW_RECEIVER
+		#else
+				if (lights.directional[i].cascade_count > 0) {
+					shone *= fetch_directional_shadow(i, input.P, world_normal, depth);
+				}
+		#endif
+				light += shone;
 			}
 			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a);
 			return vec4f(view.exposure * light + emissive, base_color.a);
@@ -239,6 +277,27 @@ internal static class PbrShader
 
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
 			return apply_alpha_mode(tone_mapping(color));
+		}
+		""";
+
+	/// <summary>Of the shadow of a <see cref="StandardMaterial"/> that is not opaque.</summary>
+	public const string StandardPrepass = """
+		#import tinyecs::mesh3d
+		// The first of what the other shader of the material has here.
+		struct StandardMaterialUniform {
+			base_color: vec4f,
+			emissive: vec4f,
+			reflectance: vec3f,
+			perceptual_roughness: f32,
+			uv_transform: mat3x2f,
+		}
+		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
+		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
+		@group(2) @binding(2) var base_color_sampler: sampler;
+
+		@fragment fn fragment(in: VertexOutput) {
+			let uv = material.uv_transform * vec3f(in.uv, 1);
+			prepass_alpha_discard(material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv));
 		}
 		""";
 

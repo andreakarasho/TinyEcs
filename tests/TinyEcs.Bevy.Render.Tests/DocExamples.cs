@@ -414,6 +414,60 @@ public class DocExamples
 		Assert.True(h.Pixel(41, 32).G < stripe.G - 50);
 	}
 
+	// Stripes3d with a mask.
+	private struct Slats : IMaterial<Slats>
+	{
+		public readonly AlphaMode AlphaMode => AlphaMode.Mask(0.5f);
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Color.Green.ToLinear());
+
+		public const string Prepass = """
+			#import tinyecs::mesh3d
+
+			@fragment fn fragment(in: VertexOutput) {
+			    prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void ShadowsOnTheFloor()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		var shaders = app.GetResource<Assets<Shader>>();
+		app.AddPlugin(new MaterialPlugin<Slats>
+		{
+			FragmentShader = shaders.Add(new Shader { Source = Stripes3d.Shader }),
+			PrepassFragmentShader = shaders.Add(new Shader { Source = Slats.Prepass }),
+		});
+		app.GetResource<DirectionalLightShadowMap>().Size = 4096;   // sharper than with 2048
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<Slats>> slats) =>
+		{
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 3000, ShadowMapsEnabled = true })
+				.Insert(new CascadeShadowConfigBuilder { MaximumDistance = 60 }.Build())
+				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+
+			commands.Spawn().Insert(new Camera3d()).Insert(new Camera { Target = new() { Image = h.Target } })
+				.Insert(Transform.FromXYZ(0, 6, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
+			// 2 m above the floor: its shadow is 1 m to the left and 1.5 m up the picture.
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(2, 1)) }).Insert(new MeshMaterial3d<Slats> { Material = slats.Value.Add(new()) })
+				.Insert(Transform.FromXYZ(1, 2, 1.8f));
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal([10f, 60f], (float[])[app.GetWorld().Get<CascadeShadowConfig>(Only<DirectionalLight>(app)).Bounds[0], app.GetWorld().Get<CascadeShadowConfig>(Only<DirectionalLight>(app)).Bounds[^1]]);
+		// Eight slats of 12 cm and their gaps, 3 pixels each.
+		var row = Enumerable.Range(20, 24).Select(x => h.Pixel(x, 35).R).ToArray();
+		var changes = row.Zip(row[1..]).Count(pair => pair.First > 100 != pair.Second > 100);
+		Assert.True(changes > 8, string.Join(' ', row));
+	}
+
 	[Fact]
 	public void Models()
 	{

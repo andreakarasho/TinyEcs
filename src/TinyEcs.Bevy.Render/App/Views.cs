@@ -24,6 +24,8 @@ public struct ExtractedView
 	public Rect WorldArea;
 	/// <summary>What it shows, for 3D.</summary>
 	internal Frustum Frustum;
+	/// <summary>From the camera's space to clip space, and to the world.</summary>
+	internal Matrix4x4 ClipFromView, WorldFromView;
 	/// <summary>What light is multiplied by: <c>2^-Ev100 / 1.2</c> of its <see cref="Render.Exposure"/>.</summary>
 	public float Exposure;
 	/// <summary>The component; <see cref="Tonemapping.None"/> without one.</summary>
@@ -87,6 +89,8 @@ public sealed class ExtractedViews
 				Is3d = camera.Is3d,
 				ClipFromWorld = camera.ViewFromWorld * camera.ClipFromView,
 				ViewFromWorld = camera.ViewFromWorld,
+				ClipFromView = camera.ClipFromView,
+				WorldFromView = global.Ref.Value,
 				Mirrored = camera.ViewFromWorld.GetDeterminant() < 0,
 				WorldPosition = global.Ref.Translation,
 				WorldArea = camera.WorldArea,
@@ -110,6 +114,8 @@ internal struct ExtraView
 {
 	public Matrix4x4 ClipFromWorld, ViewFromWorld;
 	public Vector3 WorldPosition;
+
+	public readonly bool Mirrored => ViewFromWorld.GetDeterminant() < 0;
 }
 
 /// <summary>

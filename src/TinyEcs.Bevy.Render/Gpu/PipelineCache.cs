@@ -13,17 +13,18 @@ public enum CullMode : byte
 
 /// <summary>What a pipeline is made from. The numbers are places in tables of <see cref="PipelineCache"/>.</summary>
 /// <param name="Vertex">Its <c>@vertex fn vertex</c>.</param>
-/// <param name="Fragment">Its <c>@fragment fn fragment</c>.</param>
+/// <param name="Fragment">Its <c>@fragment fn fragment</c>; <c>default</c> for none, with <see cref="BlendMode.DepthOnly"/>.</param>
 /// <param name="Defines">From <see cref="PipelineCache.AddDefines"/>; 0 for none.</param>
 /// <param name="VertexLayout">From <see cref="PipelineCache.AddLayout"/>.</param>
-/// <param name="Format">Format of the colour target.</param>
+/// <param name="Format">Format of the colour target; <see cref="TextureFormat.None"/> without one.</param>
 /// <param name="Samples">Samples per pixel of the targets.</param>
 /// <param name="Blend">How it blends and uses depth.</param>
 /// <param name="Cull">The side that is not drawn.</param>
 /// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
+/// <param name="ClampsDepth">As <see cref="PipelineDescriptor.ClampsDepth"/>.</param>
 internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, TextureFormat Format, int Samples, BlendMode Blend,
-	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0);
+	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false);
 
 /// <summary>Resource of the render app: builds each pipeline when it is first asked for, and again when a shader of it changes.</summary>
 internal sealed class PipelineCache(RenderDevice device) : IDisposable
@@ -139,24 +140,27 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 	{
 		imports.Clear();
 		// A shader that is not there, as any missing asset, draws nothing and is no error.
-		if (!_shaders.ContainsKey(key.Vertex) || !_shaders.ContainsKey(key.Fragment))
+		var hasFragment = key.Fragment != default || key.Blend != BlendMode.DepthOnly;
+		if (!_shaders.ContainsKey(key.Vertex) || hasFragment && !_shaders.ContainsKey(key.Fragment))
 			return default;
 		var (groups, buffers) = _layouts[key.VertexLayout];
 		foreach (var group in groups)
 		{
 			if (!group.IsNull)
 				continue;
-			device.Errors.Add($"pipeline of {Name(key.Fragment)}", "a bind group of it has no layout: it failed, or was not built before AddLayout");
+			device.Errors.Add($"pipeline of {Name(hasFragment ? key.Fragment : key.Vertex)}", "a bind group of it has no layout: it failed, or was not built before AddLayout");
 			return default;
 		}
 
-		var isOne = key.Fragment == key.Vertex;
+		var isOne = !hasFragment || key.Fragment == key.Vertex;
 		var vertex = Stage(key.Vertex, key.Defines, imports);
 		var fragment = isOne ? vertex : Stage(key.Fragment, key.Defines, imports);
 		if (vertex is not { } first || fragment is not { } second)
 			return default;
+		if (!hasFragment)
+			second = default;
 		return device.CreatePipeline(isOne ? $"pipeline of {first.Label}" : $"pipeline of {first.Label} and {second.Label}",
-			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias));
+			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth));
 	}
 
 	private string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index} (generation {shader.Generation})"}";

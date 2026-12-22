@@ -49,13 +49,13 @@ sealed class ScenePlugin : IPlugin
 			}
 
 			commands.Spawn()
-				.Insert(new DirectionalLight { Illuminance = 2000 })
+				.Insert(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true })
 				.Insert(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY));
 			commands.Spawn()
 				.Insert(new PointLight { Color = Color.FromHex(0xFFD0A0FF), Intensity = 150_000, Radius = 0.1f })
 				.Insert(Transform.FromXYZ(-1.5f, 2.5f, 2.5f));
 			commands.Spawn()
-				.Insert(new SpotLight { Color = Color.FromHex(0x80B0FFFF), Intensity = 500_000, InnerAngle = 0.3f, OuterAngle = 0.4f })
+				.Insert(new SpotLight { Color = Color.FromHex(0x80B0FFFF), Intensity = 500_000, InnerAngle = 0.3f, OuterAngle = 0.4f, ShadowMapsEnabled = true })
 				.Insert(Transform.FromXYZ(4.5f, 4, 2).LookingAt(new(2.5f, 0, 0.5f), Vector3.UnitY));
 		}).InStage(Stage.Startup).Build();
 	}

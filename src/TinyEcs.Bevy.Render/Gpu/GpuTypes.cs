@@ -138,6 +138,19 @@ public enum BindingKind : byte
 	Texture,
 	/// <summary>A <c>sampler</c>.</summary>
 	Sampler,
+	/// <summary>A <c>texture_depth_2d_array</c>.</summary>
+	DepthTextureArray,
+	/// <summary>A <c>sampler_comparison</c>.</summary>
+	ComparisonSampler,
+}
+
+/// <summary>What a view shows of the layers of a texture.</summary>
+public enum ViewKind : byte
+{
+	/// <summary>One of them: a <c>texture_2d</c>, or what a pass draws into.</summary>
+	Single,
+	/// <summary>All of them: a <c>texture_depth_2d_array</c>.</summary>
+	Array,
 }
 
 /// <summary>What a vertex attribute is in the buffer.</summary>
@@ -168,6 +181,8 @@ public enum BlendMode : byte
 	Replace,
 	/// <summary>As <see cref="BlendWithDepth"/>, for a shader that returns straight alpha; what is drawn is premultiplied all the same.</summary>
 	BlendStraightWithDepth,
+	/// <summary>Tests and writes depth, in a pass without a colour target.</summary>
+	DepthOnly,
 }
 
 /// <summary>A 2D texture to make. One with <see cref="TextureFormat.Rgba8Unorm"/> or <see cref="TextureFormat.Rgba8UnormSrgb"/> can be viewed as both.</summary>
@@ -177,19 +192,23 @@ public enum BlendMode : byte
 /// <param name="Usage">All that it is for.</param>
 /// <param name="MipLevels">Its levels, each half as wide and high as the one before.</param>
 /// <param name="Samples">Samples per pixel.</param>
-public readonly record struct TextureDescriptor(int Width, int Height, TextureFormat Format, TextureUsage Usage, int MipLevels = 1, int Samples = 1);
+/// <param name="Layers">Pictures of that size that it has.</param>
+public readonly record struct TextureDescriptor(int Width, int Height, TextureFormat Format, TextureUsage Usage, int MipLevels = 1, int Samples = 1, int Layers = 1);
 
 /// <summary>A view of a texture to make.</summary>
 /// <param name="Format">What its pixels are taken for.</param>
 /// <param name="Level">The mip level it shows; all when null. A pass may read one level of a texture while it draws into another.</param>
-public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null);
+/// <param name="Kind">Whether it shows one layer or all of them.</param>
+/// <param name="Layer">Which one, for <see cref="ViewKind.Single"/>. A pass may draw into one layer that others of the frame, before or after it, draw into or read.</param>
+public readonly record struct ViewDescriptor(TextureFormat Format, int? Level = null, ViewKind Kind = ViewKind.Single, int Layer = 0);
 
 /// <summary>A sampler to make.</summary>
 /// <param name="Filter">Between pixels.</param>
 /// <param name="U">Past the left and right edge.</param>
 /// <param name="V">Past the upper and lower edge.</param>
 /// <param name="Mipmaps">Whether it mixes the two nearest mip levels, instead of taking the nearest.</param>
-public readonly record struct SamplerDescriptor(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps);
+/// <param name="Compares">Whether it is a <c>sampler_comparison</c>: 1 where the given depth is greater than or equal to that of the texture, else 0, and with <see cref="ImageFilter.Linear"/> the mean of the four nearest pixels.</param>
+public readonly record struct SamplerDescriptor(ImageFilter Filter, ImageAddressMode U, ImageAddressMode V, bool Mipmaps, bool Compares = false);
 
 /// <summary>One binding of a bind group's layout.</summary>
 /// <param name="Slot">Its <c>@binding</c>.</param>
@@ -244,16 +263,17 @@ public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexA
 /// <param name="Defines">What was defined for <c>#ifdef</c>.</param>
 public readonly record struct ShaderStage(string Label, string? Name, string Source, string[] Defines);
 
-/// <summary>A pipeline to make. It draws triangles into one colour target.</summary>
+/// <summary>A pipeline to make. It draws triangles into one colour target, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
 /// <param name="Vertex">The vertex shader.</param>
-/// <param name="Fragment">The fragment shader.</param>
+/// <param name="Fragment">The fragment shader. With <see cref="BlendMode.DepthOnly"/> it only discards, if anything, and <c>default</c> is none.</param>
 /// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
 /// <param name="Buffers">Its vertex buffers, from 0.</param>
-/// <param name="Format">Format of the colour target.</param>
+/// <param name="Format">Format of the colour target; <see cref="TextureFormat.None"/> without one.</param>
 /// <param name="Samples">Samples per pixel of the targets.</param>
 /// <param name="Blend">How it blends and uses depth, which is <see cref="TextureFormat.Depth32Float"/> and greater when nearer.</param>
 /// <param name="Cull">The side that is not drawn.</param>
 /// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
+/// <param name="ClampsDepth">Whether what is in front of the near plane or beyond the far one is drawn with the depth of that plane, not cut off. Only when <see cref="RenderDevice.CanClampDepth"/>.</param>
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
-	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias);
+	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false);

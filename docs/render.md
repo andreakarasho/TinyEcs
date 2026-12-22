@@ -341,7 +341,7 @@ commands.Spawn()
 ```
 
 +Y is up, and a camera and a light look along their -Z: `LookingAt` turns them. The unit is a metre.
-`samples/TinyEcsRender3d` has a light of each kind and materials from smooth to rough.
+`samples/TinyEcsRender3d` has a light of each kind, two of which cast shadows, and materials from smooth to rough.
 
 ### Lights
 
@@ -361,7 +361,33 @@ commands.Spawn()
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off.
-- There are no shadows yet: `ShadowMapsEnabled` and the fields next to it do nothing.
+
+### Shadows
+
+A `DirectionalLight` or a `SpotLight` with `ShadowMapsEnabled` casts them. A point light does not yet.
+
+```csharp
+app.GetResource<DirectionalLightShadowMap>().Size = 4096;   // sharper than with 2048
+```
+
+```csharp
+commands.Spawn()
+    .Insert(new DirectionalLight { Illuminance = 3000, ShadowMapsEnabled = true })
+    .Insert(new CascadeShadowConfigBuilder { MaximumDistance = 60 }.Build())
+    .Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+```
+
+- `CascadeShadowConfig`, on a directional light, says how far from the camera its shadows go: 150 metres. The way there is cut into 4 parts, each with a
+  map of its own, so that near shadows are the sharp ones. A shorter way has sharper shadows, and fewer parts cost less.
+- The resource `DirectionalLightShadowMap` has the `Size` of every map, those of spot lights too: 2048 pixels.
+- `NotShadowCaster` and `NotShadowReceiver` on a mesh: it casts none, or none falls on it. An `Unlit` material casts one too.
+- What no camera sees casts its shadow all the same. A hidden mesh casts none, and nor does one on other `RenderLayers` than the light.
+- `AlphaMode.Mask` leaves holes in the shadow. With the other modes a pixel casts all of its shadow or, with an alpha below 0.05, none.
+- 8 spot lights at once: of more, the 8 nearest to a camera cast shadows, and that is reported once. The shadow of a very wide one is coarse.
+- `ShadowFilteringMethod`, on a camera: `Gaussian` has soft edges, `Hardware2x2` costs less.
+- **Stripes on what is lit?** Raise the light's `ShadowNormalBias` or `ShadowDepthBias`. **A gap between a thing and its shadow?** Lower them.
+  The `DepthBias` of a material does not count here, unlike in Bevy.
+- Every map is drawn anew in each frame, with all that is in it: up to four times the meshes for one sun. Without a light that casts shadows nothing is drawn or kept.
 
 ### StandardMaterial
 
@@ -399,6 +425,17 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 `pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the tone curve and the alpha.
 `MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
+
+It casts a shadow too, moved by its `VertexShader` when it has one. When its `AlphaMode` is not `Opaque`, the `PrepassFragmentShader` of the plugin cuts holes into
+that shadow. Without one, all of the mesh casts. This one casts the shadow of stripes:
+
+```wgsl
+#import tinyecs::mesh3d
+
+@fragment fn fragment(in: VertexOutput) {
+    prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+}
+```
 
 ### Models
 
@@ -929,7 +966,7 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderStages.Extract` | the game | Systems copy what is drawn into resources of the render app, through `RenderRes<T>`. |
 | `RenderStages.Render` | the game | Runs the render app: |
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
-| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. |
+| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. After them the shadow maps of spot lights are drawn. |
 | `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
 | `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
@@ -1005,6 +1042,10 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - An instance index that counts from the first instance of the draw.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
+- For shadows: depth textures with layers, a pass that draws depth alone into one of them, with a pipeline that may have no fragment shader, and a shader that reads all
+  layers with a sampler that compares.
+- Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
+  of the camera's view casts none.
 
 | | |
 |---|---|
@@ -1036,7 +1077,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize` | Say what the GPU is. |
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth` | Say what the GPU is. The last one is false unless you say otherwise. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or texture, and pixels back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -1064,6 +1105,8 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 
+- **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
+  own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
 - **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
@@ -1105,7 +1148,8 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
 | `tinyecs::mesh3d_vertex` | those of the material | vertex |
-| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD` | fragment |
+| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
+| `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit`, `tinyecs::mipmap` | none | both |
@@ -1124,7 +1168,7 @@ window plugin: see [Another window library](#another-window-library). A device t
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. It does not look at sizes, samples, depth, shaders, and what buffers and textures were made for,
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp` false it is a GPU without that. It does not look at sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for,
 except textures that are copied.
 
 ## Required components
@@ -1224,7 +1268,7 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no shadows
+- One window. No gamepads, no text in the world (`Text2d`), no HDR. In 3D no shadows of point lights
   and no reflections of the surroundings.
 - **Deep hierarchies.** Despawning an entity with more than about 1,000 levels of children below it overflows the stack, which ends the
   process. Spawning and drawing them works. No honest model is that deep.

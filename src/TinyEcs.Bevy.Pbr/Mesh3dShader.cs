@@ -69,6 +69,19 @@ internal static class Mesh3dShader
 		#endif
 		}
 
+		// The holes of what casts a shadow, when it is not opaque.
+		fn prepass_alpha_discard(color: vec4f) {
+		#ifdef MASK
+			if (color.a < alpha_threshold) {
+				discard;
+			}
+		#else
+			if (color.a < 0.05) {
+				discard;
+			}
+		#endif
+		}
+
 		// Of a linear colour, the result multiplied by its alpha.
 		fn apply_alpha_mode(color: vec4f) -> vec4f {
 			let shown = alpha_discard(color);

@@ -18,7 +18,7 @@ public struct PointLight
 	public float Range;
 	/// <summary>Of the ball that shines: a larger one has larger highlights. 0, a point.</summary>
 	public float Radius;
-	/// <summary>Whether what it shines on casts a shadow. Shadows are not drawn yet. False.</summary>
+	/// <summary>Whether what it shines on casts a shadow. Those of point lights are not drawn yet. False.</summary>
 	public bool ShadowMapsEnabled;
 	/// <summary>Moves shadows away from the light, against stripes on what is lit. 0.08.</summary>
 	public float ShadowDepthBias;
@@ -56,7 +56,7 @@ public struct SpotLight
 	public float OuterAngle;
 	/// <summary>From the middle to where the light begins to fade towards the edge, in radians, at most <see cref="OuterAngle"/>. 0.</summary>
 	public float InnerAngle;
-	/// <summary>Whether what it shines on casts a shadow. Shadows are not drawn yet. False.</summary>
+	/// <summary>Whether what it shines on casts a shadow, for the 8 such lights nearest to a camera. One is coarse when the cone is very wide. False.</summary>
 	public bool ShadowMapsEnabled;
 	/// <summary>Moves shadows away from the light, against stripes on what is lit. 0.02.</summary>
 	public float ShadowDepthBias;
@@ -89,7 +89,7 @@ public struct DirectionalLight
 	public Color Color;
 	/// <summary>In lux: 10,000, daylight without direct sun. Direct sun is 100,000, for a camera with an <see cref="Exposure.Ev100"/> of 15.</summary>
 	public float Illuminance;
-	/// <summary>Whether what it shines on casts a shadow. Shadows are not drawn yet. False.</summary>
+	/// <summary>Whether what it shines on casts a shadow, as far as its <see cref="CascadeShadowConfig"/> says. False.</summary>
 	public bool ShadowMapsEnabled;
 	/// <summary>Moves shadows away from the light, against stripes on what is lit. 0.02.</summary>
 	public float ShadowDepthBias;

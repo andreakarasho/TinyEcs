@@ -371,6 +371,8 @@ public sealed class WgpuDeviceTests : UiScene
 		Refused("it began outside of a frame", view);
 		device.BeginFrame();
 		Refused("its target is none", default);
+		Assert.Equal([("lacking", "its depth buffer is none")], ErrorsOf(() => device.BeginPass("lacking", new(view, LoadOp.Clear, KeepDepth: true)).End()));
+		Assert.Equal([("lacking", "it resolves, but its target is none")], ErrorsOf(() => device.BeginPass("lacking", new(default, LoadOp.Clear, Resolve: view, Depth: view, KeepDepth: true)).End()));
 		var open = device.BeginPass("open", new(view, LoadOp.Clear));
 		Assert.True(WgpuDevice.Native(open).IsNotNull);
 		Refused("it began before the last one ended", view);
@@ -379,6 +381,78 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.False(device.SubmitFrame());
 		device.Release(view);
 		device.Release(texture);
+	}
+
+	// Two layers of one texture, each drawn in a pass of its own, and both read in a third.
+	[GpuFact]
+	public void DepthAloneIsKeptByLayer()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (target, targetView) = Target();
+		var texture = device.CreateTexture("depth", new(4, 4, TextureFormat.Depth32Float, TextureUsage.Target | TextureUsage.Sampled, Layers: 2));
+		var all = device.CreateView("depth", texture, new(TextureFormat.Depth32Float, Kind: ViewKind.Array));
+		TextureViewId[] layers = [device.CreateView("depth", texture, new(TextureFormat.Depth32Float, Layer: 0)), device.CreateView("depth", texture, new(TextureFormat.Depth32Float, Layer: 1))];
+		var sampler = device.CreateSampler("depth", new(ImageFilter.Linear, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, Mipmaps: false, Compares: true));
+		var layout = device.CreateLayout("depth", [new(0, BindingKind.DepthTextureArray, ShaderStages.Fragment), new(1, BindingKind.ComparisonSampler, ShaderStages.Fragment)]);
+		var group = device.CreateBindGroup("depth", layout, [new(0, all), new(1, sampler)]);
+		static ShaderStage Shader(string depth) => new("depth", null, $$"""
+			@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+				return vec4f(f32((i << 1u) & 2u) * 2 - 1, 1 - f32(i & 2u) * 2, {{depth}}, 1);
+			}
+			// Leaves the right half as it was.
+			@fragment fn fragment(@builtin(position) at: vec4f) {
+				if (at.x > 2) {
+					discard;
+				}
+			}
+			""", []);
+		// The first layer is 0.5 deep in its left half. The second one as deep as the near plane, where the GPU can by something in front of it.
+		PipelineDescriptor described = new(Shader("0.5"), Shader("0.5"), [], [], TextureFormat.None, 1, BlendMode.DepthOnly, CullMode.None, false, 0);
+		var (discards, clamps) = (device.CreatePipeline("depth", described),
+			device.CreatePipeline("depth", described with { Vertex = Shader(device.CanClampDepth ? "2" : "1"), Fragment = default, ClampsDepth = device.CanClampDepth }));
+		var shows = device.CreatePipeline("shows", s_pipeline with
+		{
+			Groups = [layout],
+			Vertex = Shader("0"),
+			Fragment = new("shows", null, """
+				@group(0) @binding(0) var depth: texture_depth_2d_array;
+				@group(0) @binding(1) var compares: sampler_comparison;
+				@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
+					return vec4f(textureSampleCompareLevel(depth, compares, at.xy / 4, 0, 0.4), textureSampleCompareLevel(depth, compares, at.xy / 4, 0, 0.5),
+						textureSampleCompareLevel(depth, compares, at.xy / 4, 1, 0.99), textureSampleCompareLevel(depth, compares, at.xy / 4, 1, 1));
+				}
+				""", []),
+		});
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			foreach (var (layer, pipeline) in new[] { (0, discards), (1, clamps) })
+			{
+				var pass = device.BeginPass("depth", new(default, LoadOp.Clear, Depth: layers[layer], KeepDepth: true));
+				pass.SetPipeline(pipeline);
+				pass.Draw(3);
+				pass.End();
+			}
+			var last = device.BeginPass("shows", new(targetView, LoadOp.Clear));
+			last.SetPipeline(shows);
+			last.SetBindGroup(0, group);
+			last.Draw(3);
+			last.End();
+			Assert.True(device.SubmitFrame());
+		}));
+		var pixels = device.ReadTexture(target, 4, 4)!;
+		Assert.Equal((byte[])[0, 255, 0, 255], pixels[..4]);
+		Assert.Equal((byte[])[255, 255, 0, 255], pixels[12..16]);
+
+		foreach (var view in (TextureViewId[])[targetView, all, .. layers])
+			device.Release(view);
+		foreach (var pipeline in new[] { discards, clamps, shows })
+			device.Release(pipeline);
+		device.Release(group);
+		device.Release(layout);
+		device.Release(sampler);
+		device.Release(texture);
+		device.Release(target);
 	}
 
 	[GpuFact]
@@ -608,6 +682,9 @@ public sealed class WgpuDeviceTests : UiScene
 		{ "a vertex buffer of it has no Attributes", s_pipeline with { Buffers = [default] } },
 		{ "it has no vertex shader", default },
 		{ "it has no fragment shader", s_pipeline with { Fragment = default } },
+		{ "it is for None with Replace", s_pipeline with { Format = TextureFormat.None } },
+		{ "it is for Rgba8Unorm with DepthOnly", s_pipeline with { Blend = BlendMode.DepthOnly } },
+		{ "it has no fragment shader", s_pipeline with { Fragment = new("half", null, null!, []), Format = TextureFormat.None, Blend = BlendMode.DepthOnly } },
 	};
 
 	[GpuTheory]

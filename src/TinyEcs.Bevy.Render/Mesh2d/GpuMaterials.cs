@@ -57,7 +57,6 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly BindGroupLayoutId _viewLayout;
 	private readonly BindGroupLayoutId[] _more;
 	private readonly VertexBuffer[] _buffers;
-	// By AlphaKind.
 	private readonly int[] _defines;
 	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
 	// Of all that is no mask, so that a pass sets it once.
@@ -76,12 +75,21 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		_viewLayout = render.GetResource<ViewUniforms>().Layout;
 		_more = more;
 		_buffers = buffers;
-		_defines = [_pipelines.AddDefines(MeshShader.Opaque), _pipelines.AddDefines(MeshShader.Mask), 0,
-			_pipelines.AddDefines("PREMULTIPLIED"), _pipelines.AddDefines("ADD")];
+		_defines = AddDefines();
 	}
+
+	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>
+	public int[] AddDefines(params string[] more) =>
+	[
+		_pipelines.AddDefines([MeshShader.Opaque, .. more]), _pipelines.AddDefines([MeshShader.Mask, .. more]), more.Length == 0 ? 0 : _pipelines.AddDefines(more),
+		_pipelines.AddDefines(["PREMULTIPLIED", .. more]), _pipelines.AddDefines(["ADD", .. more]),
+	];
 
 	/// <summary>For <see cref="PipelineKey.VertexLayout"/>; known once a material is ready.</summary>
 	public int Layout { get; private set; } = -1;
+
+	/// <summary>The same without the bind groups after the material's.</summary>
+	public int DepthLayout { get; private set; } = -1;
 
 	/// <summary>By the index of its handle, for one that was ready this frame.</summary>
 	public Material this[uint index] => _materials[index];
@@ -177,8 +185,10 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		}
 		NameErrorsSince(errors, "The GPU refused what it binds: it is not drawn.");
 
-		if (Layout < 0 && IsReady(material))
-			Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. _more], _buffers);
+		if (Layout >= 0 || !IsReady(material))
+			return;
+		DepthLayout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout], _buffers);
+		Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. _more], _buffers);
 	}
 
 	// What the GPU refuses is reported under the label of the object. This adds which material it was for.
