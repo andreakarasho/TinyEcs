@@ -953,6 +953,75 @@ public class MaterialTests : IDisposable
 		Assert.Equal(drawn with { Textures = drawn.Textures - 1, Buffers = drawn.Buffers - 2, Groups = drawn.Groups - 1 }, OnTheGpu());
 	}
 
+	// The game may catch what a system of it threw, and go on.
+	[GpuFact]
+	public void AssetsOfFramesThatStoppedBeforeDrawingAreNotLost()
+	{
+		var stops = true;
+		var stage = Stage.Custom("AfterExtract");
+		_h.App.AddStage(stage).After(RenderStages.Extract).Before(RenderStages.Render);
+		_h.App.AddSystem(() => throw new InvalidOperationException("stop")).InStage(stage).RunIf(_ => stops).Build();
+		_h.App.SetErrorHandler(null);
+		void Stopped() => Assert.Equal("stop", Assert.Throws<InvalidOperationException>(_h.App.Update).Message);
+
+		var colors = Materials<ColorMaterial>();
+		// What the stopped frames remove, first in a frame that is drawn.
+		stops = false;
+		Handle<Image> oldImage = Add(1, 1, 0, 0, 255, 255);
+		Handle<Mesh> oldMesh = Square(4);
+		Handle<ColorMaterial> oldColor = colors.Add(new() { Color = Color.Blue });
+		var sprite = _h.Spawn(new Sprite { Image = oldImage, CustomSize = new(8, 8) }, Transform.FromXY(-20, 0));
+		var mesh = Spawn(oldMesh, oldColor, Transform.FromXY(20, 0));
+		var shader = _h.Shaders.Add(new() { Source = QuadPlugin.Vertex + QuadPlugin.Fragment });
+		_h.Spawn(new Quad { Shader = shader });
+		_h.App.Update();
+		Assert.Equal((Blue, White, Blue), (_h.Pixel(12, 32), _h.Pixel(32, 32), _h.Pixel(52, 32)));
+		var (images, buffers) = (_h.GpuImages.Count, OnTheGpu().Buffers);
+
+		stops = true;
+		_h.Images.Remove(oldImage);
+		Meshes.Remove(oldMesh);
+		colors.Remove(oldColor);
+		var (image, square, color) = (Add(1, 1, 0, 0, 255, 255), Square(4), colors.Add(new()));
+		_h.Shaders.GetMut(shader).Source = QuadPlugin.Vertex + "@fragment fn fragment(in: Varyings) -> @location(0) vec4f { return vec4f(1, 0, 0, 1); }";
+		Stopped();
+		// The same places once more, and what was changed is changed again.
+		_h.Images.Remove(image);
+		Meshes.Remove(square);
+		colors.Remove(color);
+		_h.Get<Sprite>(sprite).Image = Add(1, 1, 255, 0, 0, 255);
+		_h.Get<Mesh2d>(mesh).Mesh = Square(8);
+		_h.Get<MeshMaterial2d<ColorMaterial>>(mesh).Material = colors.Add(new() { Color = Color.Green });
+		Stopped();
+		Stopped();
+
+		stops = false;
+		_h.Frame();
+		Assert.Equal((Red, Red, Green), (_h.Pixel(12, 32), _h.Pixel(32, 32), _h.Pixel(49, 32)));
+		_h.Frame();
+		Assert.Equal((images, buffers), (_h.GpuImages.Count, OnTheGpu().Buffers));
+	}
+
+	[GpuFact]
+	public void ExtractedAssetsDoNotPileUpWhenNothingIsDrawn()
+	{
+		Frame();
+		_h.Render.Dispose();
+		for (var i = 0; i < 3; i++)
+		{
+			_h.Images.Remove(Add(1, 1, 0, 0, 0, 0));
+			Meshes.Remove(Square());
+			_h.Shaders.Remove(_h.Shaders.Add(new() { Source = "" }));
+			Materials<ColorMaterial>().Add(new());
+			Frame();
+		}
+		var render = _h.Render.App;
+		Assert.Empty(render.GetResource<ExtractedImages>().Removed);
+		Assert.Empty(render.GetResource<ExtractedShaders>().Removed);
+		Assert.Empty(render.GetResource<ExtractedAssets<Mesh>>().Removed);
+		Assert.Empty(render.GetResource<ExtractedAssets<ColorMaterial>>().Changed);
+	}
+
 	[GpuFact]
 	public void DisposeFreesWhatMeshesUsed()
 	{

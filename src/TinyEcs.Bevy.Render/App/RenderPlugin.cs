@@ -86,9 +86,13 @@ public struct RenderPlugin : IPlugin
 		var device = render.Device;
 		var views = new ExtractedViews();
 		var frame = render.App.GetResource<RenderFrame>();
+		var extractedImages = new ExtractedImages();
+		var extractedShaders = new ExtractedShaders();
+		render.AfterFrame(extractedImages.Clear);
+		render.AfterFrame(extractedShaders.Clear);
 		render.App
-			.AddResource(new ExtractedImages())
-			.AddResource(new ExtractedShaders())
+			.AddResource(extractedImages)
+			.AddResource(extractedShaders)
 			.AddResource(new ExtractedWindow())
 			.AddResource(views)
 			.AddResource(new CurrentView())

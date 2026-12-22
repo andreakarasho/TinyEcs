@@ -22,7 +22,7 @@ public struct GpuImage
 	internal WGPUTextureFormat Format;
 }
 
-/// <summary>Images added, changed or removed in the game since the last frame.</summary>
+/// <summary>Images added, changed or removed in the game since the last frame that got to be drawn.</summary>
 internal sealed class ExtractedImages
 {
 	public readonly List<Handle<Image>> Changed = [], Removed = [];
@@ -31,8 +31,6 @@ internal sealed class ExtractedImages
 
 	public void Extract(Assets<Image> images)
 	{
-		Changed.Clear();
-		Removed.Clear();
 		Images.Clear();
 		images.DrainChanges(Changed, Removed);
 		foreach (var handle in Changed)
@@ -40,6 +38,13 @@ internal sealed class ExtractedImages
 			images.TryGet(handle, out var image);
 			Images.Add(image);
 		}
+	}
+
+	public void Clear()
+	{
+		Changed.Clear();
+		Removed.Clear();
+		Images.Clear();
 	}
 }
 

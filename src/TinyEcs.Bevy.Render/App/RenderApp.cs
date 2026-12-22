@@ -19,6 +19,7 @@ public sealed unsafe class RenderApp : IDisposable
 	private readonly List<IDisposable> _owned = [];
 	private readonly List<(string Source, Exception Error)> _errors = [];
 	private readonly HashSet<(string Source, string Message)> _reported = [];
+	private readonly List<Action> _afterFrame = [];
 	private bool _disposed, _lost;
 
 	internal RenderApp(App game, RenderDevice device, bool ownsDevice)
@@ -46,12 +47,23 @@ public sealed unsafe class RenderApp : IDisposable
 		return resource;
 	}
 
+	/// <summary>
+	/// Adds what drops the changes of assets that were extracted. Not the next extraction: the game may stop between the
+	/// two, and only what changed is extracted. Called as well when nothing is drawn any more, or they would pile up.
+	/// </summary>
+	internal void AfterFrame(Action drop) => _afterFrame.Add(drop);
+
 	/// <summary>Draws the frame that was extracted. What goes wrong is reported to the game, never thrown.</summary>
 	internal void Render()
 	{
-		if (_disposed || _lost)
-			return;
+		if (!_disposed && !_lost)
+			Draw();
+		foreach (var drop in _afterFrame)
+			drop();
+	}
 
+	private void Draw()
+	{
 		try
 		{
 			// A device lost since the last frame says so here.
@@ -143,7 +155,7 @@ public sealed unsafe class RenderApp : IDisposable
 			Device.Dispose();
 	}
 
-	// Each message once, not every frame.
+	// Each message once, not every frame: those of the last thousand, as they may have numbers in them.
 	private void Report()
 	{
 		_errors.Clear();
@@ -157,6 +169,8 @@ public sealed unsafe class RenderApp : IDisposable
 		}
 		foreach (var (source, error) in _errors)
 		{
+			if (_reported.Count == 1000)
+				_reported.Clear();
 			if (_reported.Add((source, error.Message)))
 				_game.ReportError(source, error);
 		}

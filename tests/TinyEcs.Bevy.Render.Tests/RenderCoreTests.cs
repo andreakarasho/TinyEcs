@@ -398,6 +398,37 @@ public class RenderCoreTests
 		Assert.Single(h.Errors);
 	}
 
+	[GpuFact]
+	public void PipelinesOfARemovedShaderAreDropped()
+	{
+		using var h = new RenderHarness();
+		h.Spawn(new Quad { Center = new(-20, 0), Size = new(8) });
+		h.Frame();
+		var pipelines = h.Render.App.GetResource<PipelineCache>().Count;
+		for (var i = 0; i < 3; i++)
+		{
+			var shader = h.Shaders.Add(new Shader { Source = QuadPlugin.Vertex + QuadPlugin.Fragment });
+			var quad = h.Spawn(new Quad { Shader = shader });
+			h.Frame();
+			Assert.Equal((255, 255, 255, 255), h.Pixel(32, 32));
+			h.App.GetWorld().Delete(quad);
+			h.Shaders.Remove(shader);
+			h.Frame();
+			Assert.Equal((Black, (255, 255, 255, 255)), (h.Pixel(32, 32), h.Pixel(12, 32)));
+			Assert.Equal(pipelines, h.Render.App.GetResource<PipelineCache>().Count);
+		}
+
+		// What still draws with one that is gone draws nothing.
+		var gone = h.Shaders.Add(new Shader { Source = QuadPlugin.Vertex + QuadPlugin.Fragment });
+		h.Spawn(new Quad { Shader = gone });
+		h.Frame();
+		h.Shaders.Remove(gone);
+		h.Frame();
+		h.Frame();
+		Assert.Equal(Black, h.Pixel(32, 32));
+		Assert.Empty(h.Errors);
+	}
+
 	// The module declares what goes from the vertex to the fragment shader, as that of a material's mesh does.
 	[GpuFact]
 	public void VertexAndFragmentShaderCanImportTheSameModule()
@@ -592,6 +623,25 @@ public class RenderCoreTests
 			h.Frame();
 		Assert.Equal(["boom", "late boom"], h.Errors.Select(e => e.Error.Message).Order());
 		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void MessagesThatWereReportedAreNotKeptWithoutEnd()
+	{
+		using var h = new RenderHarness();
+		void Report(string message) => h.Render.Device.Errors.Add("test", message);
+		Report("first");
+		h.Frame();
+		Report("first");
+		h.Frame();
+		Assert.Single(h.Errors);
+		for (var i = 0; i < 2000; i++)
+			Report($"message {i}");
+		h.Frame();
+		Assert.Equal(2001, h.Errors.Count);
+		Report("first"); // forgotten since
+		h.Frame();
+		Assert.Equal(2002, h.Errors.Count);
 	}
 
 	[GpuFact]
