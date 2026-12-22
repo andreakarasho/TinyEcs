@@ -10,10 +10,11 @@ internal static unsafe class WgpuPipelines
 	/// <summary>Null when a shader or the pipeline was refused, which was reported.</summary>
 	public static WGPURenderPipeline Make(WgpuDevice device, string label, in PipelineDescriptor pipeline)
 	{
+		var hasFragment = pipeline.Fragment.Source is not null;
 		var isOne = (pipeline.Vertex.Label, pipeline.Vertex.Source) == (pipeline.Fragment.Label, pipeline.Fragment.Source);
 		var vertex = Module(device, pipeline.Vertex);
-		var fragment = isOne ? vertex : Module(device, pipeline.Fragment);
-		var made = vertex.IsNotNull && fragment.IsNotNull ? Make(device, label, pipeline, vertex, fragment) : default;
+		var fragment = isOne ? vertex : hasFragment ? Module(device, pipeline.Fragment) : default;
+		var made = vertex.IsNotNull && (fragment.IsNotNull || !hasFragment) ? Make(device, label, pipeline, vertex, fragment) : default;
 
 		if (vertex.IsNotNull)
 			wgpuShaderModuleRelease(vertex);
@@ -74,7 +75,7 @@ internal static unsafe class WgpuPipelines
 		WGPUDepthStencilState depth = new()
 		{
 			format = WGPUTextureFormat.Depth32Float,
-			depthWriteEnabled = pipeline.Blend == BlendMode.Opaque ? WGPUOptionalBool.True : WGPUOptionalBool.False,
+			depthWriteEnabled = pipeline.Blend is BlendMode.Opaque or BlendMode.DepthOnly ? WGPUOptionalBool.True : WGPUOptionalBool.False,
 			depthCompare = WGPUCompareFunction.GreaterEqual,
 			depthBias = pipeline.DepthBias,
 			stencilFront = stencil,
@@ -94,7 +95,7 @@ internal static unsafe class WgpuPipelines
 				blend = pipeline.Blend is BlendMode.Blend or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &blend : null,
 				writeMask = WGPUColorWriteMask.All,
 			};
-			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = 1, targets = &target };
+			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : 1, targets = &target };
 			WGPURenderPipelineDescriptor descriptor = new()
 			{
 				label = new(text, name.Length),
@@ -105,10 +106,11 @@ internal static unsafe class WgpuPipelines
 					topology = WGPUPrimitiveTopology.TriangleList,
 					frontFace = pipeline.Mirrored ? WGPUFrontFace.CW : WGPUFrontFace.CCW,
 					cullMode = pipeline.Cull switch { CullMode.Front => WGPUCullMode.Front, CullMode.Back => WGPUCullMode.Back, _ => WGPUCullMode.None },
+					unclippedDepth = pipeline.ClampsDepth,
 				},
-				depthStencil = pipeline.Blend is BlendMode.Opaque or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &depth : null,
+				depthStencil = pipeline.Blend is BlendMode.Opaque or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth or BlendMode.DepthOnly ? &depth : null,
 				multisample = new() { count = (uint)pipeline.Samples, mask = ~0u },
-				fragment = &fragmentState,
+				fragment = fragment.IsNotNull ? &fragmentState : null,
 			};
 			var made = wgpuDeviceCreateRenderPipeline(device.Device, &descriptor);
 			wgpuPipelineLayoutRelease(layout);

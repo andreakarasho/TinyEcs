@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
 /// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
-/// sizes, samples, depth, shaders, and what buffers and textures were made for, except textures that are copied. It uses what every other project
+/// sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures that are copied. It uses what every other project
 /// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
 public sealed class BlankDevice : RenderDevice
@@ -19,6 +19,10 @@ public sealed class BlankDevice : RenderDevice
 		public TextureFormat Format;
 		/// <summary>Of a texture.</summary>
 		public TextureUsage Usage;
+		/// <summary>Of a texture.</summary>
+		public int Layers;
+		/// <summary>What a view or a sampler can be bound as.</summary>
+		public BindingKind Kind;
 		/// <summary>Of a layout, by their slots.</summary>
 		public BindingLayout[] Bindings = [];
 		/// <summary>Of a pipeline by their number, and the one of a bind group.</summary>
@@ -49,6 +53,12 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of the passes of the last frame.</summary>
 	public readonly List<string> Passes = [];
 
+	/// <summary>The labels of the pipelines that clamp depth.</summary>
+	public readonly List<string> Clamping = [];
+
+	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
+	public bool HasDepthClamp = true;
+
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
 
@@ -68,6 +78,8 @@ public sealed class BlankDevice : RenderDevice
 			return 8192;
 		}
 	}
+
+	public override bool CanClampDepth => HasDepthClamp;
 
 	protected override void Close()
 	{
@@ -108,19 +120,23 @@ public sealed class BlankDevice : RenderDevice
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture)
 	{
 		Called();
-		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage }));
+		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers }));
 	}
 
 	protected override TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view)
 	{
 		Called();
-		return Find(texture.Value, $"{label}: a view of a texture") is { } of ? new(Add(new(label) { Format = view.Format, Memory = [of] })) : default;
+		if (Find(texture.Value, $"{label}: a view of a texture") is not { } of)
+			return default;
+		if (view.Kind == ViewKind.Single && view.Layer >= of.Layers)
+			Mistakes.Add($"{label}: a view of layer {view.Layer} of a texture that has {of.Layers}");
+		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = view.Kind == ViewKind.Array ? BindingKind.DepthTextureArray : BindingKind.Texture }));
 	}
 
 	protected override SamplerId MakeSampler(string label, in SamplerDescriptor sampler)
 	{
 		Called();
-		return new(Add(new(label)));
+		return new(Add(new(label) { Kind = sampler.Compares ? BindingKind.ComparisonSampler : BindingKind.Sampler }));
 	}
 
 	protected override BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings)
@@ -141,8 +157,14 @@ public sealed class BlankDevice : RenderDevice
 				Mistakes.Add($"{label}: a bind group with a buffer from {binding.Offset} on, not from a multiple of 256");
 			var id = binding.Buffer.IsNotNull ? binding.Buffer.Value : binding.View.IsNotNull ? binding.View.Value : binding.Sampler.Value;
 			if (Find(id, $"{label}: a bind group with something at binding {binding.Slot}") is not { } item)
+			{
 				isGood = false;
-			else if (binding.Buffer.IsNotNull)
+				continue;
+			}
+			var slot = binding.Slot;
+			if (binding.Buffer.IsNull && of?.Bindings.First(wanted => wanted.Slot == slot) is { } wanted && wanted.Kind != item.Kind)
+				Mistakes.Add($"{label}: a bind group with a {item.Kind} at binding {slot}, which is a {wanted.Kind}");
+			if (binding.Buffer.IsNotNull)
 				memory.Add(item);
 			else
 				memory.AddRange(item.Memory); // of a sampler there is none
@@ -153,6 +175,10 @@ public sealed class BlankDevice : RenderDevice
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline)
 	{
 		Called();
+		if (pipeline.Format == TextureFormat.None != (pipeline.Blend == BlendMode.DepthOnly))
+			Mistakes.Add($"{label}: a pipeline for {pipeline.Format} with {pipeline.Blend}");
+		if (pipeline.ClampsDepth)
+			Clamping.Add(label);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));
 		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}
@@ -296,13 +322,17 @@ public sealed class BlankDevice : RenderDevice
 		public void Start(string label, in PassDescriptor pass)
 		{
 			_label = label;
-			_format = Take(pass.Target.Value, "a target")?.Format ?? TextureFormat.None;
+			_format = pass.Target.IsNull ? TextureFormat.None : Take(pass.Target.Value, "a target")?.Format ?? TextureFormat.None;
 			if (pass.Resolve.IsNotNull)
 				Take(pass.Resolve.Value, "a target to resolve to");
 			if (pass.Depth.IsNotNull)
 				Take(pass.Depth.Value, "a depth buffer");
 			foreach (var target in _given)
+			{
 				device.Use(target);
+				if (target.Kind == BindingKind.DepthTextureArray)
+					Mistake("it draws into all layers of a texture at once");
+			}
 		}
 
 		private Item? Take(nint id, string what)

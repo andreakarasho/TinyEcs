@@ -122,12 +122,12 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(pass.Clear.X, pass.Clear.Y, pass.Clear.Z, pass.Clear.W),
 		};
-		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = WgpuDevice.Native(pass.Depth), depthLoadOp = WGPULoadOp.Clear, depthStoreOp = WGPUStoreOp.Discard, depthClearValue = 0 };
+		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = WgpuDevice.Native(pass.Depth), depthLoadOp = WGPULoadOp.Clear, depthStoreOp = pass.KeepDepth ? WGPUStoreOp.Store : WGPUStoreOp.Discard, depthClearValue = 0 };
 		WGPURenderPassDescriptor descriptor = new()
 		{
 			label = WgpuDevice.Label(label, name),
-			colorAttachmentCount = 1,
-			colorAttachments = &color,
+			colorAttachmentCount = pass.Target.IsNull ? 0u : 1,
+			colorAttachments = pass.Target.IsNull ? null : &color,
 			depthStencilAttachment = pass.Depth.IsNull ? null : &depthStencil,
 		};
 		_pass.Start(wgpuCommandEncoderBeginRenderPass(_encoder, &descriptor));

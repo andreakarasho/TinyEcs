@@ -545,7 +545,13 @@ public class LightTests : LitScene
 		var points = Enumerable.Range(0, 80).Select(i => Light(new PointLight { Intensity = 1000 }, At(i % 9 - 4, i / 9 - 4, 1))).ToArray();
 		World.Entity(points[70]).Set(new RenderLayers());
 		World.Entity(Light(new SpotLight { Intensity = 1000 }, At(0, 0, 2))).Set(new RenderLayers());
-		var suns = Enumerable.Range(0, 6).Select(_ => Light(new DirectionalLight { Illuminance = 100 })).ToArray();
+		var suns = Enumerable.Range(0, 6).Select(i => Light(new DirectionalLight { Illuminance = 100, ShadowMapsEnabled = i < 2 })).ToArray();
+		var spots = Enumerable.Range(0, 4).Select(i => Light(new SpotLight { Intensity = 1000, ShadowMapsEnabled = true }, At(i - 2, 0, 4.8f))).ToArray();
+		// Some of the maps see them, no camera does.
+		var casters = new[] { AlphaMode.Opaque, AlphaMode.Mask(0.5f), AlphaMode.Blend }.Select(mode => Spawn(ball, new StandardMaterial { AlphaMode = mode }, At(0, 30, 0))).ToArray();
+		World.Entity(casters[0]).Set<NotShadowReceiver>();
+		World.Entity(Spawn(ball, material)).Set<NotShadowCaster>();
+		ulong[] movers = [.. spots, .. casters];
 		var frame = 0;
 
 		void Update()
@@ -559,6 +565,10 @@ public class LightTests : LitScene
 				World.Get<Visibility>(points[i]) = frame % 3 == 0 ? Visibility.Hidden : Visibility.Inherited;
 				World.Get<PointLight>(points[30 + i]).Range = frame % 4 == 0 ? 0 : 20;
 			}
+			foreach (var mover in movers)
+				World.Get<Transform>(mover).Translation.X += frame % 2 == 0 ? 0.1f : -0.1f;
+			World.Get<SpotLight>(spots[0]).ShadowMapsEnabled = frame % 3 != 0;
+			World.Get<DirectionalLight>(suns[1]).ShadowMapsEnabled = frame % 7 != 0;
 			World.Get<RenderLayers>(points[70]).Mask = frame % 2 == 0 ? 0u : 1;
 			World.Get<Visibility>(suns[0]) = frame % 5 == 0 ? Visibility.Hidden : Visibility.Inherited;
 			_h.App.Update();
@@ -576,6 +586,7 @@ public class LightTests : LitScene
 			least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
 		}
 		Assert.Equal(0, least);
+		Assert.True(_h.Render.App.GetResource<ShadowMaps>().Views.Count > 10);
 		Assert.Equal(5, _h.Errors.Count); // too many of both for each camera, and the mesh without tangents
 	}
 

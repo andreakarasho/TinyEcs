@@ -368,7 +368,7 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 
 - `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
-- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; no shadows yet. Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`); `Support/LightMath.cs` in the tests is the same formulas on the CPU.
+- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the last two (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into one depth texture with layers; `Cascades.cs` is their maths), none of point lights yet. Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`); `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
 - `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.

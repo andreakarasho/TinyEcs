@@ -19,6 +19,7 @@ namespace TinyEcs.Bevy.Render;
 /// or draws over it, except in an image that nothing draws to any more.</item>
 /// <item>What was written stays written when the frame is dropped: assets are sent once. What never was is zero.</item>
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
+/// <item>Depth that a pass keeps (<see cref="PassDescriptor.KeepDepth"/>) can be read by the later passes of the frame, and the same layer be drawn and read again after that.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
 /// </list>
 /// <para>What callers promise:</para>
@@ -53,6 +54,9 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>The largest width or height of a texture.</summary>
 	public abstract int MaxTextureSize { get; }
+
+	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
+	public virtual bool CanClampDepth => false;
 
 	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
 	/// <param name="label">Names it in errors.</param>
@@ -98,7 +102,12 @@ public abstract class RenderDevice : IDisposable
 	public TextureViewId CreateView(string label, TextureId texture, in ViewDescriptor view)
 	{
 		ThrowIfDisposed();
-		return texture.IsNull || IsRefused(label) ? default : MakeView(label, texture, view);
+		if (texture.IsNull || IsRefused(label))
+			return default;
+		if (view.Layer >= 0)
+			return MakeView(label, texture, view);
+		Errors.Add(label, $"it is of the layer {view.Layer}");
+		return default;
 	}
 
 	/// <summary>Makes a sampler.</summary>
@@ -260,7 +269,7 @@ public abstract class RenderDevice : IDisposable
 		StartFrame();
 	}
 
-	/// <summary>Begins a pass over one colour target. The caller ends it before the next one begins.</summary>
+	/// <summary>Begins a pass over one colour target, or over a depth buffer alone. The caller ends it before the next one begins.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="pass">What it draws into.</param>
 	/// <returns>Never null: one that records nothing when it could not begin, which was reported.</returns>
@@ -268,7 +277,8 @@ public abstract class RenderDevice : IDisposable
 	{
 		var mistake = !_isInFrame ? "it began outside of a frame"
 			: _open is not null ? "it began before the last one ended"
-			: pass.Target.IsNull ? "its target is none"
+			: pass.KeepDepth && pass.Depth.IsNull ? "its depth buffer is none"
+			: pass.Target.IsNull && !pass.KeepDepth ? "its target is none"
 			: null;
 		var encoder = mistake is null ? StartPass(label, pass) : _refused;
 		encoder.Open(this, label);
@@ -406,7 +416,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateTexture"/> gives. It has a format.</summary>
 	protected abstract TextureId MakeTexture(string label, in TextureDescriptor texture);
 
-	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none.</summary>
+	/// <summary>Makes what <see cref="CreateView"/> gives. The texture is never none, and the layer never negative.</summary>
 	protected abstract TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view);
 
 	/// <summary>Makes what <see cref="CreateSampler"/> gives.</summary>
@@ -418,7 +428,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>
 	protected abstract BindGroupId MakeBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings);
 
-	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, and no layout is none.</summary>
+	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, but for a fragment shader that is none, and no layout is none.</summary>
 	protected abstract PipelineId MakePipeline(string label, in PipelineDescriptor pipeline);
 
 	/// <summary>Lets go of a buffer, never none; the same for all of these.</summary>
@@ -454,7 +464,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="BeginFrame"/> says. No frame has begun.</summary>
 	protected abstract void StartFrame();
 
-	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open and with a target. It may give the same object each time.</summary>
+	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open, and with a target or a depth buffer that is kept. It may give the same object each time.</summary>
 	protected abstract PassEncoder StartPass(string label, in PassDescriptor pass);
 
 	/// <summary>Does what <see cref="CopyTexture"/> says: in a frame, with no pass open. No texture is none, and the rectangle never empty.</summary>
@@ -510,12 +520,14 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Whether <paramref name="count"/> items can be written at once.</summary>
 	internal bool CanWrite(int count, int stride) => (long)count * stride <= MaxWrite;
 
-	private static string? WhatIsWrongWith(in PipelineDescriptor pipeline)
+	private string? WhatIsWrongWith(in PipelineDescriptor pipeline)
 	{
 		if (pipeline.Vertex.Source is null || pipeline.Vertex.Label is null)
 			return "it has no vertex shader";
-		if (pipeline.Fragment.Source is null || pipeline.Fragment.Label is null)
+		if ((pipeline.Fragment.Source is null || pipeline.Fragment.Label is null) && (pipeline.Blend != BlendMode.DepthOnly || pipeline.Fragment != default))
 			return "it has no fragment shader";
+		if (pipeline.ClampsDepth && !CanClampDepth)
+			return "it clamps depth, which this GPU cannot";
 		if (pipeline.Groups is null)
 			return "its Groups are null";
 		var none = Array.IndexOf(pipeline.Groups, default);

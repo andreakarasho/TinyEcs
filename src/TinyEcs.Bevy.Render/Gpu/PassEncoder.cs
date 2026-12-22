@@ -12,12 +12,13 @@ public enum LoadOp : byte
 }
 
 /// <summary>A pass to begin.</summary>
-/// <param name="Target">What it draws into.</param>
+/// <param name="Target">What it draws into; none for a pass that draws only depth, with <paramref name="KeepDepth"/>.</param>
 /// <param name="Load">What the target has when it begins.</param>
 /// <param name="Clear">The colour of <see cref="LoadOp.Clear"/>: linear, premultiplied.</param>
 /// <param name="Resolve">Gets the picture of a target with several samples, which is lost itself then.</param>
 /// <param name="Depth">A depth buffer. It begins with 0, the farthest, and is lost when the pass ends.</param>
-public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, Vector4 Clear = default, TextureViewId Resolve = default, TextureViewId Depth = default);
+/// <param name="KeepDepth">Whether it is kept instead, for shaders to read.</param>
+public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, Vector4 Clear = default, TextureViewId Resolve = default, TextureViewId Depth = default, bool KeepDepth = false);
 
 /// <summary>
 /// Records the draws of one pass of a <see cref="RenderDevice"/>. It begins with nothing set, and with a viewport and a scissor of the whole target.

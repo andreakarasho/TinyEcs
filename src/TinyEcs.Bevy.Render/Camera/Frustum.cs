@@ -30,7 +30,8 @@ internal struct Frustum
 	/// <param name="clipFromWorld">For row vectors, depth 1 at the near plane.</param>
 	/// <param name="worldFromView">Where the camera is.</param>
 	/// <param name="far">Distance of the far plane, which a perspective does not have in its matrix. It may be infinite.</param>
-	public static Frustum From(in Matrix4x4 clipFromWorld, in Matrix4x4 worldFromView, float far)
+	/// <param name="hasNear">Whether what is in front of the near plane is outside.</param>
+	public static Frustum From(in Matrix4x4 clipFromWorld, in Matrix4x4 worldFromView, float far, bool hasNear = true)
 	{
 		var columns = Matrix4x4.Transpose(clipFromWorld);
 		Vector4 x = Row(columns, 0), y = Row(columns, 1), z = Row(columns, 2), w = Row(columns, 3);
@@ -46,7 +47,7 @@ internal struct Frustum
 		frustum._planes[1] = w - x;
 		frustum._planes[2] = w + y;
 		frustum._planes[3] = w - y;
-		frustum._planes[4] = w - z;
+		frustum._planes[4] = hasNear ? w - z : Vector4.UnitW;
 		// Not infinite: Intersects multiplies it by 0.
 		frustum._planes[5] = new(normal, MathF.Min(far * depth - Vector3.Dot(normal, worldFromView.Translation), float.MaxValue));
 		return frustum;
