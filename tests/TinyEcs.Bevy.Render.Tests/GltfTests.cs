@@ -270,9 +270,9 @@ public sealed class GltfTests : IDisposable
 	[InlineData("", ImageFilter.Linear, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
 	[InlineData("\"magFilter\":9728,\"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33648", ImageFilter.Nearest, ImageAddressMode.ClampToEdge, ImageAddressMode.MirrorRepeat)]
 	[InlineData("\"magFilter\":9729,\"minFilter\":9984,\"wrapS\":33648,\"wrapT\":10497", ImageFilter.Linear, ImageAddressMode.MirrorRepeat, ImageAddressMode.Repeat)]
-	[InlineData("\"minFilter\":9728", ImageFilter.Nearest, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
-	[InlineData("\"minFilter\":9984", ImageFilter.Nearest, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
-	[InlineData("\"minFilter\":9986", ImageFilter.Nearest, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
+	[InlineData("\"minFilter\":9728", ImageFilter.Linear, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
+	[InlineData("\"minFilter\":9984", ImageFilter.Linear, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
+	[InlineData("\"minFilter\":9986", ImageFilter.Linear, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
 	[InlineData("\"minFilter\":9985", ImageFilter.Linear, ImageAddressMode.Repeat, ImageAddressMode.Repeat)]
 	public void SamplerModesAndFilter(string sampler, ImageFilter filter, ImageAddressMode u, ImageAddressMode v)
 	{
@@ -380,6 +380,16 @@ public sealed class GltfTests : IDisposable
 	}
 
 	[Fact]
+	public void LightsWithoutARangeWarnOnce()
+	{
+		_gltf.Root.Add("""  "extensions":{"KHR_lights_punctual":{"lights":[{"type":"point"},{"type":"spot","spot":{}},{"type":"point","range":7}]}}""");
+		Assert.Equal("lights without a range end at 20 m here, which the file does not ask for", Assert.Single(Load().Warnings));
+
+		_gltf.Root[0] = """  "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional"},{"type":"point","range":7}]}}""";
+		Assert.Empty(Load().Warnings);
+	}
+
+	[Fact]
 	public void DirectionalLightsStayLux()
 	{
 		AddLight("""{"type":"directional","intensity":3}""");
@@ -466,6 +476,37 @@ public sealed class GltfTests : IDisposable
 		// Each once, though the first is used twice.
 		Assert.Equal(["images[0]", "images[1]", "images[2]"], gltf.Warnings.Select(w => w[..9]).Order());
 		Assert.All(gltf.Warnings, w => Assert.Contains("is left out", w));
+	}
+
+	[Fact]
+	public void DamagedJpegIsLeftOutWithAWarning() => DamagedPictures.InTime(() =>
+	{
+		var wrong = DamagedPictures.Jpeg;
+		wrong[4] = 0xA7;
+		AddImage(DamagedPictures.Jpeg);
+		AddImage(DamagedPictures.Jpeg[..15]);
+		AddImage(wrong);
+		_gltf.Textures.AddRange(["""{"source":0}""", """{"source":1}""", """{"source":2}"""]);
+		_gltf.Materials.Add("""{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"emissiveTexture":{"index":1},"normalTexture":{"index":2}}""");
+		var gltf = Load();
+		Assert.Equal("picture0", Assert.Single(gltf.Images).Name);
+		Assert.Equal(["images[1]: is left out", "images[2]: is left out"], gltf.Warnings.Select(w => w[..22]).Order());
+	});
+
+	[Fact]
+	public void PngChunkLengthsTakeNoMemory()
+	{
+		for (var i = 0; i < 12; i++)
+		{
+			AddImage(DamagedPictures.WithLength(PngOf(4, [.. Enumerable.Repeat((byte)i, 64)]), "IDAT", 500_000_000));
+			_gltf.Textures.Add($$"""{"source":{{i}}}""");
+			_gltf.Materials.Add($$$"""{"emissiveTexture":{"index":{{{i}}} }}""");
+		}
+		var (path, before) = (_gltf.WriteGlb(), GC.GetAllocatedBytesForCurrentThread());
+		var gltf = Gltf.FromFile(path, _h.Images, Meshes, Materials);
+		Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 10_000_000);
+		Assert.Empty(gltf.Images);
+		Assert.Equal(12, gltf.Warnings.Count);
 	}
 
 	/// <summary>A PNG or JPEG that has nothing but a header.</summary>

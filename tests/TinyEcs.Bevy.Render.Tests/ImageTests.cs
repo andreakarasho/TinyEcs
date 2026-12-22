@@ -52,13 +52,79 @@ public class ImageTests
 		}
 	}
 
+	[Fact]
+	public void CutJpegEnds() => DamagedPictures.InTime(() =>
+	{
+		var jpeg = DamagedPictures.Jpeg;
+		Assert.Equal((8, 8), (Image.FromEncoded(jpeg).Width, Image.FromEncoded(jpeg).Height));
+		var frame = jpeg.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xFF, 0xC0]);
+		for (var length = 0; length < frame + 12; length++)
+			Assert.Throws<InvalidDataException>(() => Image.FromEncoded(jpeg[..length]));
+		// What is cut later shows what there is.
+		Assert.Equal(8, Image.FromEncoded(jpeg[..^3]).Width);
+	});
+
+	[Fact]
+	public void JpegWithAWrongSegmentLengthEnds() => DamagedPictures.InTime(() =>
+	{
+		for (var high = 1; high < 256; high++)
+		{
+			var jpeg = DamagedPictures.Jpeg;
+			jpeg[4] = (byte)high;
+			Assert.Throws<InvalidDataException>(() => Image.FromEncoded(jpeg));
+		}
+	});
+
+	[Theory]
+	[InlineData("IDAT", 500_000_000)]
+	[InlineData("IDAT", 200)]
+	[InlineData("tEXt", uint.MaxValue - 11)] // back to its own start, for a decoder that takes it as -12
+	public void PngChunkLongerThanTheFileThrows(string chunk, uint length) => DamagedPictures.InTime(() =>
+	{
+		// Red, 1x1.
+		var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
+		png = [.. png[..33], 0, 0, 0, 0, .. "tEXt"u8, 0, 0, 0, 0, .. png[33..]];
+		byte[] red = [255, 0, 0, 255];
+		Assert.Equal(red, Image.FromEncoded(png).Data);
+		Assert.Equal(red, Image.FromEncoded([.. png, .. "what follows is not read"u8]).Data);
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		Assert.Throws<InvalidDataException>(() => Image.FromEncoded(DamagedPictures.WithLength(png, chunk, length)));
+		Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+	});
+
 	[Theory]
 	[InlineData(0, 0)]
 	[InlineData(0, 1)]
 	[InlineData(1, 0)]
 	public void ImageOfNoSizeThrows(int width, int height)
 	{
-		// A 24-bit BMP header with no pixels, which the decoder accepts.
+		// Which the decoder accepts.
+		var bmp = Bmp(width, height);
+
+		Assert.Throws<InvalidDataException>(() => Image.FromEncoded(bmp));
+		var path = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllBytes(path, bmp);
+			Assert.Contains(path, Assert.Throws<InvalidDataException>(() => Image.FromFile(path)).Message);
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
+	[Fact]
+	public void BmpWithRowsFromTheTopHasASize()
+	{
+		Assert.Equal((2, 3), Image.SizeOf(Bmp(2, -3)));
+		Assert.Equal(3, Image.FromEncoded(Bmp(2, -3)).Height);
+	}
+
+	/// <summary>A 24-bit BMP with next to no pixels.</summary>
+	private static byte[] Bmp(int width, int height)
+	{
 		var bmp = new MemoryStream();
 		var w = new BinaryWriter(bmp);
 		w.Write("BM"u8);
@@ -67,18 +133,7 @@ public class ImageTests
 		w.Write((short)1);
 		w.Write((short)24);
 		w.Write(new byte[28]);
-
-		Assert.Throws<InvalidDataException>(() => Image.FromEncoded(bmp.ToArray()));
-		var path = Path.GetTempFileName();
-		try
-		{
-			File.WriteAllBytes(path, bmp.ToArray());
-			Assert.Contains(path, Assert.Throws<InvalidDataException>(() => Image.FromFile(path)).Message);
-		}
-		finally
-		{
-			File.Delete(path);
-		}
+		return bmp.ToArray();
 	}
 
 	[Fact]

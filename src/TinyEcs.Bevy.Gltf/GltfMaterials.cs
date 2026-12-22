@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using StbImageSharp;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 
@@ -118,8 +117,8 @@ internal sealed class GltfMaterials
 		var texture = _file.Textures[slot.Texture];
 		if (texture.Image is not { } picture)
 			return null;
-		// An image has one filter: what it looks like from near counts more. Between mipmaps it is always smooth.
-		var isBlocky = (texture.MagFilter ?? texture.MinFilter) is GltfFilter.Nearest or GltfFilter.NearestMipmapNearest or GltfFilter.NearestMipmapLinear;
+		// An image has one filter: that of what is seen from near. Smaller it is always smooth, between mipmaps too.
+		var isBlocky = texture.MagFilter == GltfFilter.Nearest;
 		return new(picture, format, isBlocky ? ImageFilter.Nearest : ImageFilter.Linear, AddressOf(texture.WrapS), AddressOf(texture.WrapT));
 	}
 
@@ -169,7 +168,7 @@ internal sealed class GltfMaterials
 		room -= bytes.Length;
 		var (width, height) = picture is null ? SizeOf(bytes) : (picture.Width, picture.Height);
 		if (width <= 0 || height <= 0)
-			return "its header is damaged, or says that it is too large";
+			return "it is damaged, or says that it is too large";
 		var size = (long)width * height * 4;
 		if (size > Array.MaxLength)
 			return $"{width}x{height} pixels are more than an Image can hold";
@@ -197,9 +196,9 @@ internal sealed class GltfMaterials
 		MemoryMarshal.TryGetArray(bytes, out var array);
 		try
 		{
-			return ImageInfo.FromStream(new MemoryStream(array.Array!, array.Offset, array.Count)) is { } info ? (info.Width, info.Height) : default;
+			return Image.SizeOf(array);
 		}
-		catch (Exception e) when (e is not OutOfMemoryException)
+		catch (InvalidDataException)
 		{
 			return default;
 		}

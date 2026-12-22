@@ -233,6 +233,8 @@ internal sealed class GltfReader(GltfResources resources)
 			foreach (var name in attributes.Names())
 				if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal) && name != "TEXCOORD_0")
 					Warn($"{name} is not read, only TEXCOORD_0");
+				else if (name.StartsWith("COLOR_", StringComparison.Ordinal) && name != "COLOR_0")
+					Warn($"{name} is not read, only COLOR_0");
 			var positions = accessors.Vectors3(attributes, "POSITION") ?? throw attributes.Fail("has no POSITION");
 			T[]? Checked<T>(T[]? values, string name) => values is null || values.Length == positions.Length ? values
 				: throw attributes.Fail($"has {positions.Length} POSITION and {values.Length} {name}");

@@ -426,9 +426,12 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
-- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs, pictures other than PNG and JPEG, and extensions but
-  `KHR_lights_punctual`, `KHR_materials_unlit`, `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The
-  scale of a normal map and the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
+- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
+  `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
+  `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
+  the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
+- **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
+- Pictures always get mipmaps, also when the `minFilter` of the file asks for none. Only a nearest `magFilter` makes them blocky.
 - The files a model names must lie in its folder or below. Its meshes and pictures may take 4 GB on the GPU together: a picture beyond that is left
   out, with a warning, and meshes beyond it throw.
 - As the decoder is not made for malicious pictures, load only files you trust.

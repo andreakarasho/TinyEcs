@@ -113,6 +113,8 @@ public sealed class Gltf
 	{
 		var shapes = new GltfMeshes(file, name, ref room);
 		var paints = new GltfMaterials(file, ref room);
+		if (file.Lights.Any(l => l is { Range: null, Type: not GltfLightType.Directional }))
+			file.Warnings.Add($"lights without a range end at {new PointLight().Range} m here, which the file does not ask for");
 
 		// Nothing below can fail.
 		var gltf = new Gltf(file)

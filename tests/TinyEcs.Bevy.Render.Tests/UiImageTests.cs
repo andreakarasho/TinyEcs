@@ -264,6 +264,16 @@ public class UiImageTests
 		Assert.Contains(site.Errors, e => e.Contains("bad.png"));
 	}
 
+	[Fact]
+	public void CutJpegIsReported() => DamagedPictures.InTime(() =>
+	{
+		using var site = new Site();
+		File.WriteAllBytes(Path.Combine(site.Folder, "cut.jpg"), DamagedPictures.Jpeg[..15]);
+		site.Open("""<img src="cut.jpg"><img src="dot.tga">""");
+		Assert.Contains("cut.jpg", Assert.Single(site.Errors));
+		Assert.Single(site.Drawn);
+	});
+
 	// 18 bytes that claim up to 17 GB: the page stays, whether the size or the decoder refuses them.
 	[Theory]
 	[InlineData(16384, 20000)]

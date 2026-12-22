@@ -40,9 +40,11 @@ public sealed class GltfDamageTests : IDisposable
 		var picture = Path.Combine(_gltf.Folder, "picture.png");
 		Png.Write(picture, new byte[4 * 4 * 4], 4);
 		_gltf.Images.Add($$"""{"mimeType":"image/png","bufferView":{{_gltf.View(File.ReadAllBytes(picture))}}}""");
+		_gltf.Images.Add($$"""{"mimeType":"image/jpeg","bufferView":{{_gltf.View(DamagedPictures.Jpeg)}}}""");
 		_gltf.Samplers.Add("""{"magFilter":9728,"wrapS":33071}""");
 		_gltf.Textures.Add("""{"source":0,"sampler":0}""");
-		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]},"normalTexture":{"index":0}}""");
+		_gltf.Textures.Add("""{"source":1}""");
+		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]},"normalTexture":{"index":0},"emissiveTexture":{"index":1}}""");
 		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv}", $",\"indices\":{index},\"material\":0");
 		_gltf.Mesh($"\"POSITION\":{position}", ",\"mode\":5");
 		_gltf.Cameras.Add("""{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}""");
@@ -528,6 +530,7 @@ public sealed class GltfDamageTests : IDisposable
 	public void TenThousandDamagedFiles()
 	{
 		var good = GoodGlb();
+		Assert.Equal(3, Gltf.Gltf.From(GltfFile.Read("good.glb", good), "good.glb", new(), new(), new()).Images.Count);
 		var digits = Enumerable.Range(0, good.Length).Where(at => char.IsAsciiDigit((char)good[at])).ToArray();
 		var random = new Random(1234);
 		var (read, refused, most) = (0, 0, 0L);
