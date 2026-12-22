@@ -45,6 +45,7 @@ public sealed partial class World : IDisposable
 	internal int ComponentBitsetWords => _componentBitsetWords;
 	internal RelationshipEntityMapper RelationshipEntityMapper { get; }
 	internal NamingEntityMapper NamingEntityMapper { get; }
+	internal List<IEntityMapper> EntityMappers { get; } = new();
 
 	/// <summary>
 	/// Maximum component ID. Component entities have IDs from 1 to this value.
@@ -516,6 +517,7 @@ struct EcsRecord
 {
 	public Archetype Archetype;
 	public int Row;
+	public bool Deleting;
 #if USE_PAIR
 	public EntityFlags Flags;
 #endif

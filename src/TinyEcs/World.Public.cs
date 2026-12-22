@@ -283,64 +283,85 @@ public sealed partial class World
 
 		lock (_newEntLock)
 		{
-			OnEntityDeleted?.Invoke(this, entity);
-
-			ref var record = ref GetRecord(entity);
-
-#if USE_PAIR
-			EcsAssert.Panic(!Has<DoNotDelete>(entity), "You can't delete this entity!");
-
-			if (record.Flags != EntityFlags.None)
+			// A handler may delete too: what it adds is done when its call returns.
+			var bottom = _deletion.Count;
+			try
 			{
-				if ((record.Flags & EntityFlags.HasName) != 0)
+				QueueDelete(entity);
+				while (_deletion.Count > bottom)
+					DeleteNext();
+			}
+			finally
+			{
+				// Something is left only if a handler threw: what is alive can be deleted again.
+				while (_deletion.Count > bottom)
 				{
-					if (Has<Identifier, Name>(entity))
-					{
-						var name = Get<Identifier>(entity, Defaults.Name.ID).Data;
-						_names.Remove(name, out var _);
-					}
-				}
-
-				static void applyDeleteRules(World world, EcsID entity, params Span<IQueryTerm> terms)
-				{
-					world.BeginDeferred();
-					using var it = world.GetQueryIterator(terms);
-					while (it.Next(out var arch) && arch != null)
-					{
-						foreach (ref readonly var child in arch.Entities)
-						{
-							var action = world.Action(child.ID, entity);
-							if (world.Has<OnDelete, Delete>(action))
-								child.Delete();
-							if (world.Has<OnDelete, Unset>(action))
-								child.Unset(action, entity);
-							if (world.Has<OnDelete, Panic>(action))
-								EcsAssert.Panic(false, "you cant remove this entity because of {OnDelete, Panic} relation");
-						}
-					}
-					world.EndDeferred();
-				}
-
-				if ((record.Flags & EntityFlags.IsAction) != 0)
-				{
-					var term = new QueryTerm(IDOp.Pair(entity, Wildcard.ID), TermOp.With);
-					applyDeleteRules(this, entity, term);
-				}
-
-				if ((record.Flags & EntityFlags.IsTarget) != 0)
-				{
-					var term = new QueryTerm(IDOp.Pair(Wildcard.ID, entity), TermOp.With);
-					applyDeleteRules(this, entity, term);
+					ref var record = ref TryGetRecord(_deletion[^1].Entity);
+					if (_deletion[^1].Mapper == null && !Unsafe.IsNullRef(ref record))
+						record.Deleting = false;
+					_deletion.RemoveAt(_deletion.Count - 1);
 				}
 			}
-#endif
-			foreach (var type in record.Archetype.All.AsSpan())
-				OnComponentUnset?.Invoke(this, entity, type);
-
-			var removedId = record.Archetype.Remove(ref record);
-			EcsAssert.Assert(removedId == entity);
-			_entities.Remove(removedId);
 		}
+	}
+
+	private void RemoveDeleted(EcsID entity)
+	{
+		ref var record = ref GetRecord(entity);
+
+#if USE_PAIR
+		EcsAssert.Panic(!Has<DoNotDelete>(entity), "You can't delete this entity!");
+
+		if (record.Flags != EntityFlags.None)
+		{
+			if ((record.Flags & EntityFlags.HasName) != 0)
+			{
+				if (Has<Identifier, Name>(entity))
+				{
+					var name = Get<Identifier>(entity, Defaults.Name.ID).Data;
+					_names.Remove(name, out var _);
+				}
+			}
+
+			static void applyDeleteRules(World world, EcsID entity, params Span<IQueryTerm> terms)
+			{
+				world.BeginDeferred();
+				using var it = world.GetQueryIterator(terms);
+				while (it.Next(out var arch) && arch != null)
+				{
+					foreach (ref readonly var child in arch.Entities)
+					{
+						var action = world.Action(child.ID, entity);
+						if (world.Has<OnDelete, Delete>(action))
+							child.Delete();
+						if (world.Has<OnDelete, Unset>(action))
+							child.Unset(action, entity);
+						if (world.Has<OnDelete, Panic>(action))
+							EcsAssert.Panic(false, "you cant remove this entity because of {OnDelete, Panic} relation");
+					}
+				}
+				world.EndDeferred();
+			}
+
+			if ((record.Flags & EntityFlags.IsAction) != 0)
+			{
+				var term = new QueryTerm(IDOp.Pair(entity, Wildcard.ID), TermOp.With);
+				applyDeleteRules(this, entity, term);
+			}
+
+			if ((record.Flags & EntityFlags.IsTarget) != 0)
+			{
+				var term = new QueryTerm(IDOp.Pair(Wildcard.ID, entity), TermOp.With);
+				applyDeleteRules(this, entity, term);
+			}
+		}
+#endif
+		foreach (var type in record.Archetype.All.AsSpan())
+			OnComponentUnset?.Invoke(this, entity, type);
+
+		var removedId = record.Archetype.Remove(ref record);
+		EcsAssert.Assert(removedId == entity);
+		_entities.Remove(removedId);
 	}
 
 	/// <summary>

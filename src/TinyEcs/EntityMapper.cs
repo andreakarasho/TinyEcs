@@ -1,7 +1,16 @@
 namespace TinyEcs;
 
 
-public abstract class EntityMapper<TParentComponent, TChildrenComponent>
+// What World.Delete needs of a mapper, whatever its kind.
+internal interface IEntityMapper
+{
+	/// <summary>Undoes the links to the children of <paramref name="parentId"/>, by way of <see cref="World.QueueUnlink"/>.</summary>
+	void RemoveParent(EcsID parentId);
+	/// <summary>One step of that: the child at <paramref name="index"/>, or what is left to do after the last.</summary>
+	void UnlinkNext(EcsID parentId, List<EcsID> children, int index);
+}
+
+public abstract class EntityMapper<TParentComponent, TChildrenComponent> : IEntityMapper
 	where TParentComponent : struct, IParentComponent
 	where TChildrenComponent : struct, IChildrenComponent
 {
@@ -17,6 +26,7 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent>
 		_world = world;
 		_policy = policy;
 
+		world.EntityMappers.Add(this);
 		world.OnEntityDeleted += OnEntityRemoved;
 	}
 
@@ -69,14 +79,18 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent>
 	// exclusively to entity deletion (OnEntityRemoved).
 	public void Remove(EcsID id)
 	{
+		// The list of a parent that is being deleted is gone already, the child's component is not.
+		var parentIsDying = _childrenToParent.TryGetValue(id, out var parentId) && !_parentsToChildren.ContainsKey(parentId);
 		Detach(id);
+		if (parentIsDying)
+			_world.Unset<TParentComponent>(id);
 	}
 
-	private bool Detach(EcsID childId)
+	private void Detach(EcsID childId)
 	{
 		// remove the child
 		if (!_childrenToParent.Remove(childId, out var parentId))
-			return false;
+			return;
 
 		// update children list on parent
 		if (_parentsToChildren.TryGetValue(parentId, out var children))
@@ -92,32 +106,41 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent>
 				_world.Unset<TChildrenComponent>(parentId);
 			}
 		}
-
-		return true;
 	}
 
-	private bool RemoveParent(EcsID parentId)
-	{
-		if (!_parentsToChildren.Remove(parentId, out var children))
-			return false;
+	void IEntityMapper.RemoveParent(EcsID parentId) => RemoveParent(parentId);
 
-		foreach (var id in children)
+	private void RemoveParent(EcsID parentId)
+	{
+		if (_parentsToChildren.Remove(parentId, out var children))
+			_world.QueueUnlink(this, parentId, children);
+	}
+
+	void IEntityMapper.UnlinkNext(EcsID parentId, List<EcsID> children, int index)
+	{
+		if (index < children.Count)
 		{
-			if (_childrenToParent.Remove(id))
+			var id = children[index];
+			// Dead when a handler linked it to the parent while it was being deleted.
+			if (_childrenToParent.Remove(id) && _world.Exists(id))
 			{
 				_world.Unset<TParentComponent>(id);
-				ApplyPolicy(id);
+				if (_policy == CleanupPolicy.DeleteDescendants)
+				{
+					_world.QueueDelete(id);
+					return;
+				}
 			}
 
 			// if child is a parent, remove associated children too
 			RemoveParent(id);
+			return;
 		}
 
 		children.Clear();
-
-		_world.Unset<TChildrenComponent>(parentId);
-
-		return true;
+		// Dead when the children were linked to it while it was being deleted.
+		if (_world.Exists(parentId))
+			_world.Unset<TChildrenComponent>(parentId);
 	}
 
 	// Entity deletion: detach from its parent, then apply the cleanup policy
@@ -126,18 +149,6 @@ public abstract class EntityMapper<TParentComponent, TChildrenComponent>
 	{
 		Detach(id);
 		RemoveParent(id);
-	}
-
-	private void ApplyPolicy(EcsID id)
-	{
-		switch (_policy)
-		{
-			case CleanupPolicy.UnlinkDescendants:
-				break;
-			case CleanupPolicy.DeleteDescendants:
-				_world.Delete(id);
-				break;
-		}
 	}
 }
 
