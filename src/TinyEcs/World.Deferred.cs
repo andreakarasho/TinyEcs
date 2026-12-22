@@ -45,6 +45,13 @@ public sealed partial class World
 			{
 				Merge();
 			}
+			catch
+			{
+				// What is left is applied by the next flush. Until then it is not seen, however the tables were emptied.
+				_deferredComponentCache.Clear();
+				_deferredUnsets.Clear();
+				throw;
+			}
 			finally
 			{
 				// A throwing hook must not leave the world merging: nothing would ever be deferred again.
@@ -274,7 +281,8 @@ public sealed partial class World
 
 				case DeferredOpTypes.SetComponent:
 					{
-						if (_deferredComponentCache.Count > 0)
+						// A tag has no entry.
+						if (op.Data != null && _deferredComponentCache.Count > 0)
 							_deferredComponentCache.Remove((op.Entity, op.ComponentInfo.ID));
 
 						if (!Exists(op.Entity))

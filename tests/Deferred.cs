@@ -431,6 +431,56 @@ namespace TinyEcs.Tests
 			}
 		}
 
+		// The flushes before decide how the tables are emptied, not what a program sees.
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void Deferred_WhatAThrowingHookLeavesIsAppliedButNotSeen(bool afterALargeFlush)
+		{
+			using var ctx = new Context();
+			var world = ctx.World;
+			var entities = new EntityView[1000];
+			for (var i = 0; i < entities.Length; i++)
+				entities[i] = world.Entity();
+			var (first, set, unset, deleted) = (entities[0], entities[1], entities[2], entities[3]);
+			if (afterALargeFlush)
+			{
+				world.Deferred(_ => Array.ForEach(entities, e => e.Set(new Number { Value = 1 })));
+				world.Deferred(_ => Array.ForEach(entities, e => e.Unset<Number>()));
+			}
+			unset.Set(new Number { Value = 5 });
+			var throws = true;
+			world.OnComponentSet += (_, entity, _) =>
+			{
+				if (throws && entity == first.ID)
+					throw new InvalidOperationException("boom");
+			};
+
+			world.BeginDeferred();
+			world.BeginDeferred();
+			first.Set(new Number { Value = 6 });
+			set.Set(new Number { Value = 7 });
+			unset.Unset<Number>();
+			deleted.Set(new Number { Value = 8 });
+			world.EndDeferred();
+			Assert.Throws<InvalidOperationException>(world.EndDeferred);
+			throws = false;
+			Assert.False(world.IsDeferred || world.IsMerging);
+			deleted.Delete();
+
+			world.BeginDeferred();
+			Assert.ThrowsAny<Exception>(() => set.Get<Number>().Value);
+			Assert.ThrowsAny<Exception>(() => deleted.Get<Number>().Value);
+			// In place, so the unset that is left takes it away.
+			unset.Set(new Number { Value = 9 });
+			Assert.Equal(9, unset.Get<Number>().Value);
+			world.EndDeferred();
+
+			Assert.Equal(7, set.Get<Number>().Value);
+			Assert.False(unset.Has<Number>());
+			Assert.False(deleted.Exists());
+		}
+
 		// By time, as nothing else shows it: 1.0 to 1.3 times as long, over 200 times when what is left of the large one counts.
 		[Fact]
 		public void Deferred_SmallFlushesTakeNoLongerAfterALargeOne()
