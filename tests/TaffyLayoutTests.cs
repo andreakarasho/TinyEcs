@@ -148,6 +148,62 @@ public class TaffyLayoutTests
 		Assert.Equal([win, win, win, other, win], at);
 	}
 
+	// A sticky window is painted after its siblings, and is still a window of its own.
+	[Fact]
+	public void A_sticky_window_carries_its_own_place()
+	{
+		var t = New();
+		ElementDeclaration El(string name) => new() { Id = ElementId.Hash(name), BackgroundColor = new Color(255, 255, 255, 255) };
+		void Window(string name, float width, bool sticky)
+		{
+			t.OpenElement(El(name) with { Sticky = sticky ? Vector2.Zero : null }, Fx(width, 20));
+			t.OpenElement(El(name + "/in"), Fx(5, 5));
+			t.CloseElement();
+			t.CloseElement();
+		}
+		t.BeginLayout();
+		Window("first", 10.5f, sticky: true);
+		Window("second", 20.25f, sticky: false);
+		Window("third", 30, sticky: true);
+		t.OpenElement(El("float"), Abs(Fx(10, 10), 3, 40));
+		t.CloseElement();
+		var at = t.EndLayout().ToArray().Select(c => c.Window).ToArray();
+		Vector2 first = default, second = new(10.5f, 0), third = new(30.75f, 0);
+		Assert.Equal([second, second, first, first, third, third, new(3, 40)], at);
+	}
+
+	// With no scroll box around it, a sticky window stays in the flow, whatever another window scrolls.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void A_sticky_window_does_not_follow_another_windows_scroll_box(bool first)
+	{
+		var t = New();
+		void Sticky(string name)
+		{
+			t.OpenElement(new() { Id = ElementId.Hash(name), Sticky = Vector2.Zero }, Fx(30, 20));
+			t.CloseElement();
+		}
+		void Layout()
+		{
+			t.BeginLayout();
+			if (first) Sticky("window");
+			t.OpenElement(new() { Id = ElementId.Hash("list"), Scroll = new ScrollConfig(false, true) }, Fx(100, 50));
+			t.OpenElement(new() { Id = ElementId.Hash("content") }, Fx(100, 400));
+			Sticky("inside");
+			t.CloseElement();
+			t.CloseElement();
+			if (!first) Sticky("window");
+			t.EndLayout();
+		}
+		Layout();
+		t.SetScrollPosition(ElementId.Hash("list"), new Vector2(0, 80));
+		Layout();
+		Assert.Equal(-80, Bb(t, "content").Item2);
+		Assert.Equal((first ? 30f : 0f, 0f, 30f, 20f), Bb(t, "inside"));
+		Assert.Equal((first ? 0f : 100f, 0f, 30f, 20f), Bb(t, "window"));
+	}
+
 	[Fact]
 	public void Percent_takes_what_fixed_siblings_and_gaps_leave()
 	{
