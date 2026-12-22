@@ -18,6 +18,9 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TinyEcs.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Render" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Render.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Audio" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TinyEcs\TinyEcs.csproj" />

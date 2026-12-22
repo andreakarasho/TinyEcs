@@ -1,4 +1,4 @@
-namespace TinyEcs.Bevy.Render;
+namespace TinyEcs.Bevy;
 
 /// <summary>Names an asset in an <see cref="Assets{T}"/>. The default value is "no asset".</summary>
 public readonly record struct Handle<T>(uint Index, uint Generation);
