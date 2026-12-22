@@ -311,6 +311,24 @@ public class UiPaintListTests
 	}
 
 	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	public void TextUnderAnEmptyClipMakesNoGlyphs(float width)
+	{
+		var atlas = new GlyphAtlas(256);
+		atlas.Pages[0].TakeChanged();
+		var list = new UiPaintList(new(Measurer(), atlas), new(null!));
+		Clip(10, 10, width, 20);
+		_commands.Add(Command(RenderCommandType.Text, 0, 0, 100, 40) with { Text = new() { Text = "words that wrap", FontSize = 16, TextColor = Red } });
+		_ui.Multiline[2] = (new() { Value = "a field" }, new() { Size = 16 }, Red);
+		_commands.Add(Command(RenderCommandType.Custom, 0, 0, 100, 40, id: 2));
+		EndClip();
+		(_ui.Commands, _ui.Count) = (_commands.ToArray(), _commands.Count);
+		list.Build(_ui, 100, 100);
+		Assert.Equal(width == 0, atlas.Pages[0].TakeChanged().IsEmpty);
+	}
+
+	[Theory]
 	[InlineData(20, 20, 0, 40)]
 	[InlineData(20, 20, 40, 0)]
 	[InlineData(60, 60, 20, 20)]
