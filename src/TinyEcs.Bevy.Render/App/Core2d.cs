@@ -25,6 +25,9 @@ public static class FinishSets
 
 internal static unsafe class Core2d
 {
+	/// <summary>The last step of a camera: its picture goes over its output.</summary>
+	public static readonly SystemSet Composited = new("core2d:composited");
+
 	public static void Build(App render)
 	{
 		render.ConfigureSets(Core2dSets.MainPass, Core2dSets.PostProcess).Chain();
@@ -37,7 +40,7 @@ internal static unsafe class Core2d
 
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderFrame> frame)
 				=> Composite(views.Value.Views[current.Value.Index], textures.Value, outputs.Value, blitter.Value, frame.Value))
-			.InStage(RenderSteps.Core2d).After(Core2dSets.MainPass).After(Core2dSets.PostProcess).Build();
+			.InStage(RenderSteps.Core2d).InSet(Composited).After(Core2dSets.MainPass).After(Core2dSets.PostProcess).Build();
 	}
 
 	private static void MainPass(int index, ExtractedViews views, ViewUniforms uniforms, RenderPhases phases, CameraTextures textures, RenderFrame frame, RenderDevice device)
