@@ -1,6 +1,7 @@
 using System.Numerics;
 using SDL;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Sdl;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Markup;
@@ -331,6 +332,85 @@ public class DocExamples
 		Assert.NotEqual((0, 0, 0, 255), h.Pixel(65, 32));
 		Assert.NotEqual((0, 0, 0, 255), h.Pixel(85, 68));  // the bottom moved right by 20
 		Assert.Equal((0, 0, 0, 255), h.Pixel(65, 68));
+	}
+
+	private struct Stripes3d : IMaterial<Stripes3d>
+	{
+		public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Color.Green.ToLinear());
+
+		public const string Shader = """
+			#import tinyecs::pbr
+			@group(2) @binding(0) var<uniform> color: vec4f;
+
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+			    var pbr_input = pbr_input_new();
+			    pbr_input.material.base_color = color * step(0.5, fract(in.uv.x * 8.0));
+			    pbr_input.world_position = in.world_position;
+			    pbr_input.world_normal = normalize(in.world_normal);
+			    pbr_input.N = pbr_input.world_normal;
+			    pbr_input.V = calculate_view(in.world_position);
+			    return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void BallInTheSun()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Transform.FromXYZ(0, 2, 6).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(1)) })
+				.Insert(new MeshMaterial3d<StandardMaterial>
+				{
+					Material = materials.Value.Add(new() { BaseColor = Color.Red, PerceptualRoughness = 0.3f }),
+				});
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 3000 })
+				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.AddSystem((Query<Data<Camera>> cameras) =>
+		{
+			foreach (var (_, camera) in cameras)
+				camera.Ref.Target = new() { Image = h.Target };
+		})
+		.InStage(Stage.First).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var (lit, dark) = (h.Pixel(36, 24), h.Pixel(26, 41));
+		Assert.True(lit.R > 100 && lit.R > lit.B + 50, $"{lit}");
+		Assert.InRange(dark.R, 5, lit.R / 2);   // the ambient light
+	}
+
+	[GpuFact]
+	public void MaterialThatIsLit()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = Stripes3d.Shader }) });
+		var camera = h.Spawn(new Camera3d(), new Camera { Target = new() { Image = h.Target } });
+		app.GetWorld().Set(camera, Transform.FromXYZ(0, 0, 3));
+		h.Spawn(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(4, 4)) },
+			new MeshMaterial3d<Stripes3d> { Material = app.GetResource<Assets<Stripes3d>>().Add(new()) });
+		var sun = h.Spawn(new DirectionalLight { Illuminance = 3000 });
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		// Each half metre is dark and then green.
+		var (stripe, gap) = (h.Pixel(41, 32), h.Pixel(34, 32));
+		Assert.True(stripe.G > stripe.R + 100 && Math.Abs(gap.G - gap.R) <= 1, $"{stripe}, {gap}");
+		app.GetWorld().Delete(sun);
+		h.Frame();
+		Assert.True(h.Pixel(41, 32).G < stripe.G - 50);
 	}
 
 	[Fact]
