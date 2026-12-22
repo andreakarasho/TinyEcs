@@ -9,7 +9,7 @@ internal sealed class GpuBuffer<T>(string label, WGPUBufferUsage usage) : IDispo
 	private T[] _items = [];
 	private int _capacity;
 
-	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported. Another one after it grew: it goes into no bind group kept longer.</summary>
+	/// <summary>Null until the first <see cref="Upload"/> of anything, and when the GPU refused its size, which was reported: draw nothing then, as wgpu-native ends the process when a pass gets a null buffer. Another one after it grew: it goes into no bind group kept longer.</summary>
 	public WGPUBuffer Buffer { get; private set; }
 
 	public int Count { get; private set; }

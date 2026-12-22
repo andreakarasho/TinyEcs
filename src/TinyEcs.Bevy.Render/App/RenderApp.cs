@@ -204,6 +204,8 @@ internal sealed unsafe class RenderFrame(RenderDevice device)
 			fixed (WGPUCommandBuffer* commands = CollectionsMarshal.AsSpan(_commands))
 				wgpuQueueSubmit(device.Queue, (nuint)_commands.Count, commands);
 		}
+		else
+			Next(""); // makes a lost device say so, which tells the caller why it failed
 		Release();
 		return _good;
 	}

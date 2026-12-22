@@ -168,7 +168,7 @@ public sealed unsafe class QuadDrawer : IDrawer, IDisposable
 		var key = new PipelineKey(shader, quad.Fragment == default ? shader : quad.Fragment, 0, _layout, pass.Format, pass.Samples,
 			quad.Phase == QuadPhase.Transparent ? PipelineCache.BlendWithDepth : PipelineCache.Opaque);
 		var group = _groups[quad.Image == default ? _white : quad.Image].Group;
-		if (group.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
+		if (group.IsNull || _instances.Buffer.IsNull || !_render.App.GetResource<PipelineCache>().TryGet(key, out var pipeline))
 			return;
 
 		wgpuRenderPassEncoderSetPipeline(pass.Encoder, pipeline);

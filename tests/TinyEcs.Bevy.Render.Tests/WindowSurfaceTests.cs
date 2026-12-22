@@ -162,24 +162,53 @@ public sealed unsafe class WindowSurfaceTests
 
 	// In its own process: after it, Vulkan crashes when another device presents.
 	[WindowsGpuFact]
-	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild), "run");
+	public void DeviceLostWhileTheWindowsTextureIsHeld() => ChildProcess.Run(nameof(LostInPresentChild));
 
 	/// <summary>What the Present system does, with the loss in the middle of it.</summary>
 	[ChildFact]
 	public void LostInPresentChild()
 	{
+		using (var p = new Presenter())
+		{
+			p.Frames();
+			Present(p, _ => wgpuDeviceDestroy(p.Device.Device));
+			Assert.Equal(0, p.Frames());
+			Assert.Contains("lost", Assert.Single(p.Errors));
+		}
+		File.WriteAllText(ChildProcess.Result!, "done");
+	}
+
+	[WindowsGpuFact]
+	public void CopyToTheWindowThatFailsDoesNotStopTheNextFrames()
+	{
 		using var p = new Presenter();
 		p.Frames();
+		for (var i = 0; i < 8; i++) // more than a window has textures
+		{
+			Present(p, frame =>
+			{
+				var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
+				wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+				wgpuRenderPassEncoderEnd(pass);
+				wgpuRenderPassEncoderRelease(pass);
+			});
+		}
+		Assert.InRange(p.Frames(), 5, 6);
+		Assert.StartsWith("bad copy", Assert.Single(p.Errors));
+	}
+
+	// The steps of the Present system, with something between the acquire and the submit.
+	private static void Present(Presenter p, Action<RenderFrame> between)
+	{
 		var frame = p.Resource<RenderFrame>();
 		var surface = p.Resource<WindowSurface>();
 		frame.Begin();
 		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
 		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>(), frame));
-		wgpuDeviceDestroy(p.Device.Device);
-		surface.Finish(frame.Submit());
-
-		Assert.Equal(0, p.Frames());
-		Assert.Contains("lost", Assert.Single(p.Errors));
+		between(frame);
+		var submitted = frame.Submit();
+		Assert.False(submitted);
+		surface.Finish(submitted);
 	}
 
 	[WindowsGpuFact]

@@ -7,7 +7,7 @@ public sealed class ChildFactAttribute : FactAttribute
 {
 	public ChildFactAttribute()
 	{
-		if (ChildProcess.Argument is null)
+		if (ChildProcess.Result is null)
 			Skip = "run by another test, in its own process";
 	}
 }
@@ -17,22 +17,33 @@ public static class ChildProcess
 {
 	private const string Variable = "TINYECS_TEST_CHILD";
 
-	/// <summary>What <see cref="Run"/> gave to this process; null in the one that runs the suite.</summary>
-	public static string? Argument => Environment.GetEnvironmentVariable(Variable);
+	/// <summary>File for what the test found, written as its last step; null in the process that runs the suite.</summary>
+	public static string? Result => Environment.GetEnvironmentVariable(Variable);
 
-	/// <summary>Fails with its output when the test does, or ends the process.</summary>
-	public static void Run(string test, string argument, string? backend = null)
+	/// <summary>Returns what the test wrote. Fails with its output when the test failed, ended the process, or did not run to its end.</summary>
+	public static string Run(string test, string? backend = null)
 	{
+		var file = Path.GetTempFileName();
 		var start = new ProcessStartInfo("dotnet", ["vstest", typeof(ChildProcess).Assembly.Location, $"/Tests:{test}"])
 		{
 			RedirectStandardOutput = true,
-			Environment = { [Variable] = argument },
+			Environment = { [Variable] = file },
 		};
 		if (backend is not null)
 			start.Environment["WGPU_BACKEND"] = backend;
-		using var child = Process.Start(start)!;
-		var output = child.StandardOutput.ReadToEnd();
-		child.WaitForExit();
-		Assert.True(child.ExitCode == 0, output);
+		try
+		{
+			using var child = Process.Start(start)!;
+			var output = child.StandardOutput.ReadToEnd();
+			child.WaitForExit();
+			var result = File.ReadAllText(file);
+			// The exit code is 0 as well when no test has the name, or it was skipped.
+			Assert.True(child.ExitCode == 0 && result != "", output);
+			return result;
+		}
+		finally
+		{
+			File.Delete(file);
+		}
 	}
 }

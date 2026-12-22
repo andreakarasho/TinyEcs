@@ -318,6 +318,27 @@ public class RenderCoreTests
 		Assert.Equal(errors + 1, h.Errors.Count);
 	}
 
+	// wgpu-native ends the process when it is given an entry with nothing in it.
+	[GpuFact]
+	public void BindGroupWithNothingInAnEntryIsReportedAndNotMade()
+	{
+		using var h = new RenderHarness();
+		var views = h.Render.App.GetResource<ViewUniforms>();
+		Assert.True(h.Render.Device.CreateBindGroup("no buffer", views.Layout, [new() { binding = 3, size = 64 }]).IsNull);
+		Assert.True(h.Render.Device.CreateBindGroup("no layout", default, []).IsNull);
+
+		// What draws with such a group draws nothing, and the frame goes on.
+		h.Render.App.AddSystem((ResMut<Outputs> outputs, ResMut<RenderFrame> frame, ResMut<Blitter> blitter) =>
+		{
+			outputs.Value.TryGet(new() { Image = h.Target }, out var output);
+			blitter.Value.Draw(frame.Value, default, output.Srgb, WGPUTextureFormat.RGBA8UnormSrgb, PipelineCache.Blend, WGPULoadOp.Load, new() { Width = 64, Height = 64 });
+		}).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+		h.Frame();
+		Assert.Equal(["blit", "no buffer", "no layout"], h.Errors.Select(e => e.Source).Order());
+		Assert.Contains("3", h.Errors.Single(e => e.Source == "no buffer").Error.Message);
+		Assert.Equal(Black, h.Pixel(32, 32));
+	}
+
 	[GpuFact]
 	public void BufferTheGpuRefusesIsReportedByName()
 	{
@@ -743,21 +764,9 @@ public class RenderCoreTests
 	}
 
 	// Another process: a device reads the variable once, when it is made.
-	private static string ReadBackend(string backend)
-	{
-		var file = Path.GetTempFileName();
-		try
-		{
-			ChildProcess.Run(nameof(BackendChild), file, backend);
-			return File.ReadAllText(file);
-		}
-		finally
-		{
-			File.Delete(file);
-		}
-	}
+	private static string ReadBackend(string backend) => ChildProcess.Run(nameof(BackendChild), backend);
 
-	/// <summary>Writes the backend and the errors to the file it is given.</summary>
+	/// <summary>Writes the backend and the errors.</summary>
 	[ChildFact]
 	public void BackendChild()
 	{
@@ -767,6 +776,6 @@ public class RenderCoreTests
 		var text = $"{RenderHarness.Device.Backend}";
 		foreach (var (source, error) in h.Errors)
 			text += $" {source} {error.Message}";
-		File.WriteAllText(ChildProcess.Argument!, text);
+		File.WriteAllText(ChildProcess.Result!, text);
 	}
 }
