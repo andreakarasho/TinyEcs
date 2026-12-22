@@ -32,7 +32,7 @@ public sealed unsafe class RenderDevice : IDisposable
 	/// <summary>The largest width or height of a texture.</summary>
 	internal readonly int MaxTextureSize;
 
-	/// <summary>For tests: whether the GPU is to refuse the texture or buffer with this label.</summary>
+	/// <summary>For tests: whether the GPU is to refuse the texture, buffer or bind group with this label.</summary>
 	internal Func<string, bool>? Refuses;
 
 	private bool _disposed;
@@ -300,6 +300,8 @@ public sealed unsafe class RenderDevice : IDisposable
 
 	internal WGPUBindGroup CreateBindGroup(string label, WGPUBindGroupLayout layout, ReadOnlySpan<WGPUBindGroupEntry> entries)
 	{
+		if (IsRefused(label))
+			return default;
 		// wgpu-native ends the process on these.
 		if (layout.IsNull)
 		{

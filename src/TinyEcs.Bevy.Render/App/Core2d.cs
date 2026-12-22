@@ -109,13 +109,26 @@ internal sealed unsafe class Blitter : IDisposable
 	/// <param name="blend">A constant of <see cref="PipelineCache"/> for a pass without depth.</param>
 	public void Draw(RenderFrame frame, WGPUTextureView source, WGPUTextureView target, WGPUTextureFormat format, int blend, WGPULoadOp load, in Viewport viewport)
 	{
-		if (!_pipelines.TryGet(new(_shader, _shader, 0, _layout, format, 1, blend), out var pipeline))
+		if (!TryBind(source, format, blend, out var pipeline, out var group))
 			return;
+		Draw(frame, pipeline, group, target, load, viewport);
+		wgpuBindGroupRelease(group);
+	}
+
+	/// <summary>All of <see cref="Draw(RenderFrame, WGPUTextureView, WGPUTextureView, WGPUTextureFormat, int, WGPULoadOp, in Viewport)"/> that the GPU may refuse. The caller releases the group.</summary>
+	public bool TryBind(WGPUTextureView source, WGPUTextureFormat format, int blend, out WGPURenderPipeline pipeline, out WGPUBindGroup group)
+	{
+		group = default;
+		if (!_pipelines.TryGet(new(_shader, _shader, 0, _layout, format, 1, blend), out pipeline))
+			return false;
 
 		// Made each time: it costs little, and nothing has to notice that a texture was replaced.
-		var group = _device.CreateBindGroup("blit", _group, [new() { binding = 0, textureView = source }]);
-		if (group.IsNull)
-			return;
+		group = _device.CreateBindGroup("blit", _group, [new() { binding = 0, textureView = source }]);
+		return group.IsNotNull;
+	}
+
+	public static void Draw(RenderFrame frame, WGPURenderPipeline pipeline, WGPUBindGroup group, WGPUTextureView target, WGPULoadOp load, in Viewport viewport)
+	{
 		var pass = frame.BeginPass(target, load, default, label: "blit pass");
 		wgpuRenderPassEncoderSetViewport(pass, viewport.X, viewport.Y, viewport.Width, viewport.Height, 0, 1);
 		wgpuRenderPassEncoderSetPipeline(pass, pipeline);
@@ -123,7 +136,6 @@ internal sealed unsafe class Blitter : IDisposable
 		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 		wgpuRenderPassEncoderEnd(pass);
 		wgpuRenderPassEncoderRelease(pass);
-		wgpuBindGroupRelease(group);
 	}
 
 	public void Dispose()

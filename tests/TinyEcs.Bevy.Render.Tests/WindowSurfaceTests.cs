@@ -19,12 +19,20 @@ public sealed unsafe class WindowSurfaceTests
 		public readonly App App = new(ThreadingMode.Single);
 		public readonly List<string> Errors = [];
 
-		public Presenter()
+		/// <param name="shown">Not hidden, which has no picture, but off the screen, and without taking the focus.</param>
+		public Presenter(bool shown = false)
 		{
 			// SdlWindowTests chooses the dummy driver.
 			Assert.True(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "windows"u8, SDL_HintPriority.SDL_HINT_OVERRIDE));
 			Assert.True(SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO));
-			_window = SDL_CreateWindow("test", 320, 200, SDL_WindowFlags.SDL_WINDOW_HIDDEN | SDL_WindowFlags.SDL_WINDOW_RESIZABLE);
+			_window = SDL_CreateWindow("test", 320, 200, SDL_WindowFlags.SDL_WINDOW_HIDDEN
+				| (shown ? SDL_WindowFlags.SDL_WINDOW_NOT_FOCUSABLE | SDL_WindowFlags.SDL_WINDOW_UTILITY | SDL_WindowFlags.SDL_WINDOW_BORDERLESS : SDL_WindowFlags.SDL_WINDOW_RESIZABLE));
+			if (shown)
+			{
+				SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN"u8, "0"u8);
+				SDL_SetWindowPosition(_window, -5000, -5000);
+				SDL_ShowWindow(_window);
+			}
 			var props = SDL_GetWindowProperties(_window);
 			Handle = new(WindowSystem.Win32, SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0),
 				SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, 0));
@@ -218,7 +226,7 @@ public sealed unsafe class WindowSurfaceTests
 		using (var p = new Presenter())
 		{
 			p.Frames();
-			Present(p, _ => wgpuDeviceDestroy(p.Device.Device));
+			Present(p, static (p, _) => wgpuDeviceDestroy(p.Device.Device));
 			Assert.Equal(0, p.Frames());
 			Assert.Contains("lost", Assert.Single(p.Errors));
 		}
@@ -231,31 +239,63 @@ public sealed unsafe class WindowSurfaceTests
 		using var p = new Presenter();
 		p.Frames();
 		for (var i = 0; i < 8; i++) // more than a window has textures
-		{
-			Present(p, frame =>
-			{
-				var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
-				wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-				wgpuRenderPassEncoderEnd(pass);
-				wgpuRenderPassEncoderRelease(pass);
-			});
-		}
+			Present(p, WrongPass);
 		Assert.InRange(p.Frames(), 5, 6);
 		Assert.StartsWith("bad copy", Assert.Single(p.Errors));
 	}
 
+	// DirectX 12 has the frames before the last in the textures it gives, and showed them in turns.
+	[WindowsGpuFact]
+	public void WindowKeepsTheLastPictureWhenACopyFails()
+	{
+		using var p = new Presenter(shown: true);
+		(int, int, int) Shown() => WindowPicture.Middle(p.Handle.Window, 320, 200);
+		void Good(Color color)
+		{
+			p.App.GetResource<ClearColor>().Value = color;
+			Assert.Equal(1, p.Frames(1));
+		}
+		foreach (var color in new[] { Color.Red, Color.Blue, Color.Red, Color.Green })
+			Good(color);
+		Assert.Equal((0, 255, 0), Shown());
+
+		for (var i = 0; i < 4; i++)
+		{
+			Present(p, WrongPass);
+			Assert.Equal((0, 255, 0), Shown());
+		}
+
+		// Refused before the window is asked for a texture: it is left alone.
+		p.App.GetResource<ClearColor>().Value = Color.Blue;
+		p.Device.Refuses = label => label == "blit";
+		Assert.Equal(0, p.Frames(4));
+		p.Device.Refuses = null;
+		Assert.Equal((0, 255, 0), Shown());
+		Assert.Equal(["bad copy", "blit"], p.Errors.Select(e => e.Split(':')[0]));
+		Good(Color.Blue);
+		Assert.Equal((0, 0, 255), Shown());
+	}
+
+	private static void WrongPass(Presenter p, RenderFrame frame)
+	{
+		var pass = frame.BeginPass(p.Resource<Outputs>().TryGet(default, out var output) ? output.Srgb : default, WGPULoadOp.Load, default, label: "bad copy");
+		wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+		wgpuRenderPassEncoderEnd(pass);
+		wgpuRenderPassEncoderRelease(pass);
+	}
+
 	// The steps of the Present system, with something between the acquire and the submit.
-	private static void Present(Presenter p, Action<RenderFrame> between)
+	private static void Present(Presenter p, Action<Presenter, RenderFrame> between)
 	{
 		var frame = p.Resource<RenderFrame>();
 		var surface = p.Resource<WindowSurface>();
 		frame.Begin();
 		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
 		Assert.True(surface.Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>(), frame));
-		between(frame);
+		between(p, frame);
 		var submitted = frame.Submit();
 		Assert.False(submitted);
-		surface.Finish(submitted);
+		surface.Finish(submitted, frame);
 	}
 
 	[WindowsGpuFact]

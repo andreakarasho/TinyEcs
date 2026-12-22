@@ -159,7 +159,7 @@ public struct RenderPlugin : IPlugin
 		var shown = surface.Draw(window, outputs, blitter, frame);
 		var submitted = frame.Submit();
 		if (shown)
-			surface.Finish(submitted);
+			surface.Finish(submitted, frame);
 		textures.FreeUnused();
 	}
 

@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.UI.Render;
 using WebGPU;
 using static WebGPU.WebGPU;
 
@@ -349,6 +350,46 @@ public class RenderCoreTests
 		Assert.True(RenderHarness.Device.CreateBuffer("too much", WGPUBufferUsage.Vertex, 1UL << 60).IsNull);
 		errors.Drain(seen);
 		Assert.Equal("too much", Assert.Single(seen).Source);
+	}
+
+	// When it is made, and when it has to grow. The UI needs none, and is painted all the same.
+	[GpuFact]
+	public void RefusedViewBufferCostsTheCamerasOnly()
+	{
+		using var h = new RenderHarness();
+		var screen = h.Images.Add(Image.NewRenderTarget(16, 16));
+		h.App.AddPlugin(new UiRenderPlugin { Target = new() { Image = screen } });
+		h.App.GetWorld().Entity().Set(UI.Node.Default with { Width = UI.Val.Px(16), Height = UI.Val.Px(16) }).Set(new UI.BackgroundColor(UI.Paint.Color.Green));
+		h.Spawn(Sprite.FromColor(Color.Red, new(16, 16)));
+
+		void Refused()
+		{
+			RenderHarness.Device.Refuses = label => label == "views";
+			try
+			{
+				h.Frame();
+				h.Frame();
+			}
+			finally
+			{
+				RenderHarness.Device.Refuses = null;
+			}
+			Assert.Equal("views", Assert.Single(h.Errors).Source);
+			Assert.Empty(h.Render.App.GetResource<ExtractedViews>().Views);
+			Assert.Equal([0, 255, 0, 255], h.Render.ReadImage(screen)[..4]);
+		}
+		Refused();
+		h.Frame();
+		Assert.Equal(Red, h.Pixel(32, 32));
+
+		for (var i = 1; i <= 16; i++)
+			h.SpawnCamera(i, ClearColorConfig.None);
+		h.Get<Camera>(h.Camera).ClearColor = ClearColorConfig.Custom(Color.Green);
+		Refused();
+		Assert.Equal(Red, h.Pixel(32, 32)); // as it was left
+		h.Frame();
+		Assert.Equal((Red, Green), (h.Pixel(32, 32), h.Pixel(2, 2)));
+		Assert.Single(h.Errors);
 	}
 
 	[GpuFact]
