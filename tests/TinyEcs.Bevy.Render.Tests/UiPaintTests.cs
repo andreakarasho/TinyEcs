@@ -10,67 +10,8 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>The UI from entities to pixels.</summary>
-public sealed class UiPaintTests : IDisposable
+public sealed class UiPaintTests : UiScene
 {
-	private static readonly UiColor Red = UiColor.Red, Green = UiColor.Green, Blue = UiColor.Blue, White = UiColor.White, Black = UiColor.Black;
-
-	private RenderHarness _h = null!;
-	private int _z;
-
-	// 100x100, one layout unit per pixel, black behind the UI.
-	private void Start(bool camera = true, Color? clear = null, int size = 100)
-	{
-		_h = new(size, size, camera);
-		_h.App.GetResource<ClearColor>().Value = clear ?? Color.Black;
-		_h.App.AddPlugin(new UiRenderPlugin { Target = new() { Image = _h.Target } });
-		_h.App.AddPlugin(new UiScrollbarPlugin());
-	}
-
-	public void Dispose() => _h?.Dispose();
-
-	// Later ones over earlier ones.
-	private EntityView Node(float x, float y, float width, float height) => _h.App.GetWorld().Entity()
-		.Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(x), Top = Val.Px(y), Width = Val.Px(width), Height = Val.Px(height) })
-		.Set(new GlobalZIndex(++_z));
-
-	private EntityView Box(float x, float y, float width, float height, UiColor color) => Node(x, y, width, height).Set(new BackgroundColor(color));
-
-	// In the flow of a parent, so that its clip applies.
-	private EntityView Child(EntityView parent, float width, float height, UiColor? color = null)
-	{
-		var child = _h.App.GetWorld().Entity().Set(UiNode.Default with { Width = Val.Px(width), Height = Val.Px(height), FlexShrink = 0 });
-		if (color is { } c)
-			child.Set(new BackgroundColor(c));
-		_h.App.GetWorld().AddChild(parent.ID, child.ID);
-		return child;
-	}
-
-	private static void Clip(EntityView box) => box.Get<UiNode>().Overflow = Overflow.Clip;
-
-	private void Frames(int count = 2)
-	{
-		for (var i = 0; i < count; i++)
-			_h.Frame();
-		Assert.Empty(_h.Errors);
-	}
-
-	private Vector4 At(int x, int y)
-	{
-		var (r, g, b, a) = _h.Pixel(x, y);
-		return new(r, g, b, a);
-	}
-
-	private static void Near(Vector4 expected, Vector4 actual, float tolerance = 1)
-		=> Assert.True(Vector4.Abs(expected - actual) is var d && MathF.Max(MathF.Max(d.X, d.Y), MathF.Max(d.Z, d.W)) <= tolerance, $"expected {expected}, was {actual}");
-
-	private static Vector4 Of(UiColor c) => new(c.R, c.G, c.B, c.A);
-
-	private void Is(UiColor expected, params (int X, int Y)[] points)
-	{
-		foreach (var (x, y) in points)
-			Assert.True(At(x, y) == Of(expected), $"({x}, {y}): expected {Of(expected)}, was {At(x, y)}");
-	}
-
 	// The part of a pixel for which `inside` holds, by samples.
 	private static float Covered(int x, int y, Func<Vector2, bool> inside)
 	{

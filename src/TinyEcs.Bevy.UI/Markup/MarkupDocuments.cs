@@ -92,6 +92,12 @@ public sealed partial class MarkupDocuments
 		return File.Exists(at) ? at : path;
 	}
 
+	/// <summary>The file of an image the page asks for, for a <see cref="MarkupHooks.Image"/> that reads files.</summary>
+	public string ImageFile(in ImageRequest image)
+		=> Themed(Shared is { } s && image.Src.StartsWith("theme:/", StringComparison.Ordinal)
+			? JoinPath(FolderOf(NormalizePath(s.Path)), image.Src["theme:/".Length..])
+			: JoinPath(image.Base, image.Src));
+
 	/// The theme's file, else the file on disk, else its built-in copy.
 	private string? Read(string path)
 	{

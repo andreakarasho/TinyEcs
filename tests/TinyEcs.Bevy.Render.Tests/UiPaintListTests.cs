@@ -20,7 +20,14 @@ public class UiPaintListTests
 
 	private readonly List<RenderCommand> _commands = new();
 	private readonly ExtractedUi _ui = new() { LogicalSize = new(100, 100) };
-	private readonly UiPaintList _list = new();
+	private readonly UiPaintList _list = new(new(Measurer(), new(256)), new(null!));
+
+	private static FontTextMeasurer Measurer()
+	{
+		var fonts = new UiFontRegistry();
+		fonts.Register(0, FontTests.Roboto);
+		return new(fonts);
+	}
 
 	private static RenderCommand Command(RenderCommandType type, float x, float y, float width, float height, uint id = 1)
 		=> new() { CommandType = type, BoundingBox = new(x, y, width, height), Id = id };
@@ -499,8 +506,9 @@ public class UiPaintListTests
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
-				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides) =>
-				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides))
+				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
+				Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
 			.InStage(Stage.Last).Build();
 		app.GetWorld().Entity().Set(new PrimaryWindow())
 			.Set(new Window { LogicalSize = new(200, 200), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -590,8 +598,9 @@ public class UiPaintListTests
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> uiScale, Res<ScrollbarOverlays> bars,
-				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides) =>
-				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides))
+				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
+				Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides, spans, fields))
 			.InStage(Stage.Last).Build();
 		var world = app.GetWorld();
 		world.Entity().Set(new PrimaryWindow()).Set(new Window { LogicalSize = new(400, 400), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -603,6 +612,7 @@ public class UiPaintListTests
 		var list = world.Entity().Set(UiNode.Default with { Width = Val.Px(41), Height = Val.Px(41), OverflowY = Overflow.Scroll })
 			.Set(new ScrollPosition()).Set(new UiScrollbar { Style = UiScrollbarStyle.Flat });
 		world.AddChild(window.ID, list.ID);
+		world.AddChild(window.ID, world.Entity().Set(UiNode.Default).Set(new Text("a text")).Set(new TextFont { Size = 13 }).Set(new TextColor(Red)).ID);
 		world.AddChild(list.ID, world.Entity().Set(UiNode.Default with { Width = Val.Px(23), Height = Val.Px(203), FlexShrink = 0 }).Set(new BackgroundColor(Blue)).ID);
 
 		string? first = null;
@@ -653,7 +663,7 @@ public class UiPaintListTests
 	{
 		var app = Game(_ui);
 		app.Update();
-		Assert.Equal((0u, 0), (_ui.CaretId, _ui.SelectionCount));
+		Assert.False(_ui.Edit.Active);
 
 		var edit = app.GetResource<SelfEditOverlay>();
 		edit.Active = edit.CaretOn = true;
@@ -662,13 +672,14 @@ public class UiPaintListTests
 		for (var i = 0; i < 10; i++)
 			edit.AddSelRect(i, 0, 5, 6);
 		app.Update();
-		Assert.Equal((8u, new BoundingBox(1, 2, 3, 4), Red), (_ui.CaretId, _ui.CaretBox, _ui.CaretColor));
-		Assert.Equal((9u, 10), (_ui.SelectionId, _ui.SelectionCount));
-		Assert.Equal(9, _ui.Selection[9].X);
+		var copy = _ui.Edit;
+		Assert.Equal((8u, 1, 2, 3, 4, Red), (copy.CaretPaintId, copy.CaretX, copy.CaretY, copy.CaretW, copy.CaretH, copy.CaretColor));
+		Assert.Equal((true, true, true, 9u, 10), (copy.Active, copy.CaretOn, copy.SelOn, copy.SelPaintId, copy.SelRectCount));
+		Assert.Equal(9, copy.SelRects[9].X);
 
 		edit.Active = false;
 		app.Update();
-		Assert.Equal((0u, 0), (_ui.CaretId, _ui.SelectionCount));
+		Assert.False(_ui.Edit.Active);
 	}
 
 	[Fact]
@@ -679,15 +690,17 @@ public class UiPaintListTests
 				.Insert(new BoxShadow { Color = UiColor.Black, BlurRadius = 4 })
 				.Insert(new UiGradient([new Gradient { Stops = [(0, Red), (1, Blue)] }]))
 				.Insert(new BackdropBlur { Radius = 4 })
-				.Insert(new UiCustom { Data = new NoPainter() }))
+				.Insert(new UiCustom { Data = new NoPainter() })
+				.Insert(new Text("text")).Insert(new TextSpans { Spans = [new() { Start = 1, Length = 1, Color = Red }] }))
 			.InStage(Stage.Startup).Build();
 		long before = 0, allocated = 0;
 		app.AddSystem(() => { before = GC.GetAllocatedBytesForCurrentThread(); })
 			.InStage(Stage.Last).Label("before").Build();
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
-			Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides) =>
+			Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
+			Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
 		{
-			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides);
+			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields);
 			_list.Build(_ui, 400, 400);
 			allocated += GC.GetAllocatedBytesForCurrentThread() - before;
 		}).InStage(Stage.Last).After("before").Build();
@@ -696,6 +709,7 @@ public class UiPaintListTests
 			app.Update();
 		Assert.Contains(_list.Quads, q => q.Kind == UiQuadKind.Shadow);
 		Assert.Contains(_list.Quads, q => q.Kind == UiQuadKind.LinearGradient);
+		Assert.Contains(_list.Quads, q => q.Kind == UiQuadKind.Glyph);
 		Assert.Contains(_list.Steps, s => s.Kind == UiStepKind.Backdrop);
 		Assert.Contains(_list.Steps, s => s.Kind == UiStepKind.Custom);
 		allocated = 0;

@@ -140,6 +140,9 @@ public class UiMarkupCssTests
 		Assert.Equal((0, 0, 50, 0), At("left"));
 		Assert.Equal((25, 0, 0, 20), At("25% 2em"));
 		Assert.Null(ImageFit.Position("nonsense here", C));
+		// The whole image, also what the box cuts off.
+		Assert.Equal(new Vector4(0, -25, 100, 100), Fit("cover", "center").Placed(100, 50, 20, 20));
+		Assert.Null(Fit("cover", "center").Placed(100, 50, 0, 20));
 	}
 
 	[Fact]

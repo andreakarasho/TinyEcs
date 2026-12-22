@@ -106,9 +106,9 @@ public readonly record struct ImageFit
 	internal static float ParseRotation(string? v)
 		=> v != null && v.Trim() is var t && t.EndsWith("deg") && CssValue.Float(t[..^3].Trim(), out var d) ? d * MathF.PI / 180 : 0;
 
-	/// <summary>The draw of a `tex` sized image in a box, null when nothing of it shows. `pxScale`: screen pixels
-	/// per CSS px.</summary>
-	public FitRects? Rects(float boxWidth, float boxHeight, int texWidth, int texHeight, float pxScale = 1)
+	/// <summary>The whole image in a box (x, y, width, height), what sticks out included; null when it has no size.
+	/// `pxScale`: screen pixels per CSS px.</summary>
+	public Vector4? Placed(float boxWidth, float boxHeight, int texWidth, int texHeight, float pxScale = 1)
 	{
 		float tw = texWidth, th = texHeight;
 		if (tw <= 0 || th <= 0 || boxWidth <= 0 || boxHeight <= 0)
@@ -132,9 +132,17 @@ public readonly record struct ImageFit
 		}
 		if (iw <= 0 || ih <= 0)
 			return null;
-		(float At, float Length, int From, int Count)? Axis(BackgroundOffset o, float boxed, float image, float tex)
+		return new Vector4(X.Percent / 100 * (boxWidth - iw) + X.Px * pxScale, Y.Percent / 100 * (boxHeight - ih) + Y.Px * pxScale, iw, ih);
+	}
+
+	/// <summary>The draw of a `tex` sized image in a box, null when nothing of it shows. `pxScale`: screen pixels
+	/// per CSS px.</summary>
+	public FitRects? Rects(float boxWidth, float boxHeight, int texWidth, int texHeight, float pxScale = 1)
+	{
+		if (Placed(boxWidth, boxHeight, texWidth, texHeight, pxScale) is not { } p)
+			return null;
+		static (float At, float Length, int From, int Count)? Axis(float at, float boxed, float image, float tex)
 		{
-			var at = o.Percent / 100 * (boxed - image) + o.Px * pxScale;
 			float a = MathF.Max(at, 0), b = MathF.Min(at + image, boxed);
 			if (b <= a)
 				return null;
@@ -143,7 +151,7 @@ public readonly record struct ImageFit
 			var s1 = Math.Clamp((int)MathF.Round((b - at) / image * tex, MidpointRounding.AwayFromZero), s0 + 1, (int)tex);
 			return (a, b - a, s0, s1 - s0);
 		}
-		return Axis(X, boxWidth, iw, tw) is { } x && Axis(Y, boxHeight, ih, th) is { } y
+		return Axis(p.X, boxWidth, p.Z, texWidth) is { } x && Axis(p.Y, boxHeight, p.W, texHeight) is { } y
 			? new FitRects(new Vector4(x.At, y.At, x.Length, y.Length), (x.From, y.From, x.Count, y.Count))
 			: null;
 	}

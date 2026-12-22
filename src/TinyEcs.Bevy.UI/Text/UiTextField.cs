@@ -80,6 +80,7 @@ public static class UiTextField
 				.Insert(new Node { Width = Val.Px(o.WrapWidth), Height = Val.Px(font.Size) })
 				.Insert(new MultilineText(o.WrapWidth, initial, o.MultilineStyle))
 				.Insert(font)
+				.Insert(new TextColor(o.Color))
 				.Insert<TextInput>()
 				.Insert<EditableText>()
 				.Insert<UiNoWindowDrag>()

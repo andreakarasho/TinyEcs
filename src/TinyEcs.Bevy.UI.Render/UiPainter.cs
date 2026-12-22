@@ -50,15 +50,21 @@ internal sealed unsafe class UiPainter : IDisposable
 	private readonly RenderTarget _target;
 	private readonly PipelineKey _key;
 	private readonly UiBackdrop _backdrop;
-	private readonly UiPaintList _list = new();
+	private readonly GlyphAtlas _atlas;
+	private readonly UiTextures _textures;
+	private readonly UiPaintList _list;
 	private readonly GpuBuffer<Vector4> _size = new("ui size", WGPUBufferUsage.Uniform);
 	private readonly GpuBuffer<UiQuad> _quads = new("ui quads", WGPUBufferUsage.Storage);
 	private readonly GpuBuffer<UiStop> _stops = new("ui gradient stops", WGPUBufferUsage.Storage);
 	private WGPUBindGroupLayout _layout;
 
-	public UiPainter(RenderDevice device, PipelineCache pipelines, Assets<Shader> shaders, RenderTarget target)
+	/// <param name="largestPage">What a page of the glyph atlas grows up to, in texels.</param>
+	public UiPainter(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, FontTextMeasurer measurer, RenderTarget target, int largestPage)
 	{
 		(_device, _pipelines, _target) = (device, pipelines, target);
+		_atlas = new(Math.Min(largestPage, device.MaxTextureSize));
+		_textures = new(device, images);
+		_list = new(new(measurer, _atlas), images, target.Image);
 		// With the sizes, a struct that is another one in WGSL fails when the pipeline is made.
 		_layout = device.CreateLayout("ui",
 		[
@@ -68,16 +74,20 @@ internal sealed unsafe class UiPainter : IDisposable
 		]);
 		shaders.Add(new() { ImportName = UiQuadShader.CommonName, Source = UiQuadShader.Common });
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
-		_key = new(shader, shader, 0, pipelines.AddLayout([_layout]), Format, 1, PipelineCache.Blend);
+		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, PipelineCache.Blend);
 		_backdrop = new(device, pipelines, shaders, _layout);
 	}
 
 	public void Paint(ExtractedUi ui, Outputs outputs, RenderFrame frame)
 	{
+		_textures.BeginFrame();
 		// Also when there is nothing to paint: without a camera, this is what clears it.
 		if (!outputs.TryGet(_target, out var output))
 			return;
+		_atlas.BeginFrame();
 		_list.Build(ui, output.Width, output.Height);
+		if (_list.ShowsTarget)
+			_device.Errors.Add(UiLabel, "an element shows the image that the UI is painted to: it is left out, as an image cannot be read while it is drawn to");
 		if (_list.Steps.Count == 0 || !_pipelines.TryGet(_key, out var pipeline))
 			return;
 
@@ -94,7 +104,8 @@ internal sealed unsafe class UiPainter : IDisposable
 
 		var label = UiLabel;
 		var pass = frame.BeginPass(output.Unorm, WGPULoadOp.Load, default, label: label);
-		var isSet = false; // the pipeline, its group and the viewport
+		var isSet = false; // the pipeline, its groups and the viewport
+		WGPUBindGroup shown = default;
 		var backdrop = _list.Quads.Count;
 		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
 		{
@@ -105,10 +116,16 @@ internal sealed unsafe class UiPainter : IDisposable
 					if (!isSet)
 					{
 						isSet = true;
+						shown = default;
 						wgpuRenderPassEncoderSetViewport(pass, 0, 0, output.Width, output.Height, 0, 1);
 						wgpuRenderPassEncoderSetPipeline(pass, pipeline);
 						wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, null);
 					}
+					var texture = _textures.Get(step.Texture);
+					if (texture.IsNull)
+						break;
+					if (texture != shown)
+						wgpuRenderPassEncoderSetBindGroup(pass, 1, shown = texture, 0, null);
 					Clip(pass, step.Scissor);
 					wgpuRenderPassEncoderDraw(pass, 6, (uint)step.Count, 0, (uint)step.First);
 					break;
@@ -184,6 +201,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		if (_stops.Count == 0)
 			_stops.Add(default);
 		_stops.Upload(_device);
+		_textures.Upload(_atlas);
 		return _size.Buffer.IsNotNull && _quads.Buffer.IsNotNull && _stops.Buffer.IsNotNull;
 	}
 
@@ -222,6 +240,7 @@ internal sealed unsafe class UiPainter : IDisposable
 	public void Dispose()
 	{
 		_backdrop.Dispose();
+		_textures.Dispose();
 		_size.Dispose();
 		_quads.Dispose();
 		_stops.Dispose();

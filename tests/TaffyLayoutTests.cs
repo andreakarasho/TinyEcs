@@ -208,6 +208,26 @@ public class TaffyLayoutTests
 	}
 
 	[Fact]
+	public void Newlines_text_breaks_at_newlines_only()
+	{
+		var t = New();
+		var pre = new TextConfig { FontSize = 10, WrapMode = TextWrapMode.Newlines };
+		const string text = "hello there\ngeneral kenobi";
+		Declare(t,
+			new Open("col", Col(St(Len(100), Dimension.Auto))), new Txt(text, pre), C,
+			new Open("row", St(Len(100), Dimension.Auto)), new Txt(text, pre), C);
+		Assert.Equal((0f, 0f, 140f, 20f), TextBb(t, "col"));
+		Assert.Equal((100f, 0f, 140f, 20f), TextBb(t, "row"));
+		Assert.Equal(20f, Bb(t, "col").Item4);
+
+		// The same run wraps once its mode says so, and is whole again after.
+		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T(text), C);
+		Assert.Equal((0f, 0f, 70f, 40f), TextBb(t, "row"));
+		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), new Txt(text, pre), C);
+		Assert.Equal((0f, 0f, 140f, 20f), TextBb(t, "row"));
+	}
+
+	[Fact]
 	public void Scroll_offsets_children_not_absolute_ones()
 	{
 		var t = New();
