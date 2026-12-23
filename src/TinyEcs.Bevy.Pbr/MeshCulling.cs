@@ -282,7 +282,7 @@ internal sealed class CpuCulling
 		const tinyecs_culling_block_size = 256u;
 
 		// CullView.
-		struct TinyecsCullView {
+		struct tinyecs_CullView {
 			planes: array<vec4f, 6>,
 			position: vec3f,
 			range: f32,
@@ -292,16 +292,16 @@ internal sealed class CpuCulling
 			has_range: u32,
 		}
 
-		struct TinyecsCulling {
+		struct tinyecs_Culling {
 			things: u32,
 			words: u32,
 			blocks: u32,
 			groups: u32,
 			cameras: u32,
-			views: array<TinyecsCullView>,
+			views: array<tinyecs_CullView>,
 		}
 
-		@group(0) @binding(0) var<storage, read> tinyecs_culling: TinyecsCulling;
+		@group(0) @binding(0) var<storage, read> tinyecs_culling: tinyecs_Culling;
 
 		// Of a word in bits and ranks, and of a block in sums.
 		fn tinyecs_culling_at(view: u32, word: u32) -> u32 {

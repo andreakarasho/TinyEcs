@@ -79,7 +79,22 @@ public sealed class GpuCullingTests : IDisposable
 		}
 		if (eye.Range is not { } range)
 			return isOutside;
-		return thing.Box.IsWithin(world, eye.Position, range + (float)size) && (isOutside || !thing.Box.IsWithin(world, eye.Position, range - (float)size));
+		var beyond = Beyond(eye.Position, thing.Box, world) - range;
+		return beyond <= size && (isOutside || beyond > 0);
+	}
+
+	/// <summary><see cref="Aabb.IsWithin"/> in doubles: how far the box around a box, that is not turned, is from a point.</summary>
+	private static double Beyond(Vector3 point, in Aabb box, in Matrix4x4 m)
+	{
+		var sum = 0.0;
+		for (var i = 0; i < 3; i++)
+		{
+			var center = (double)m[0, i] * box.Center.X + (double)m[1, i] * box.Center.Y + (double)m[2, i] * box.Center.Z + m[3, i];
+			var half = Math.Abs((double)m[0, i] * box.HalfExtents.X) + Math.Abs((double)m[1, i] * box.HalfExtents.Y) + Math.Abs((double)m[2, i] * box.HalfExtents.Z);
+			var beyond = Math.Max(Math.Abs(center - point[i]) - half, 0);
+			sum += beyond * beyond;
+		}
+		return Math.Sqrt(sum);
 	}
 
 	/// <summary>Compares what is on the GPU with the formula in C#, which <see cref="MeshCullingTests"/> compares with a loop. Gives how many were seen, and how many by one of the two alone.</summary>
@@ -140,6 +155,15 @@ public sealed class GpuCullingTests : IDisposable
 					var thing = make.AnyThing(eyes[random.Next(views)]);
 					if (random.Next(20) == 0)
 						thing = thing with { World = Matrix4x4.CreateTranslation(NaN, float.PositiveInfinity, i) };
+					else if (random.Next(3) == 0)
+					{
+						// Made far away from its origin and put where the others are: rounding takes metres of its place, and only its own slack makes up for that.
+						var box = thing.Box;
+						box.Center = Vector3.Normalize(new(random.NextSingle() + 0.1f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f)) * MathF.Pow(10, 6 + random.NextSingle() * 3);
+						var world = thing.World;
+						world.Translation -= Vector3.TransformNormal(box.Center, world);
+						thing = thing with { Box = box, World = world };
+					}
 					else if (random.Next(20) == 0)
 						thing = thing with { Box = new() { Center = new(3e38f), HalfExtents = new(i) } };
 					things[i] = thing;
@@ -319,6 +343,39 @@ public sealed class GpuCullingTests : IDisposable
 		Assert.Empty(device.Mistakes);
 	}
 
+	// Buffers that grow by doubling, and never shrink, would take up to twice as much. At most 5,500 instances here, for both together.
+	[Fact]
+	public void ResultsStayWithinTheirLimit()
+	{
+		var device = new BlankDevice();
+		Start(device);
+		const int Most = 5500;
+		Settings.MostResults = Most * 48;
+		void Expect(int things, int views, int cameras, int results, int before)
+		{
+			Assert.True(Cull(Some(things), [.. new CullView[views]], cameras));
+			int Room(string label) => (int)(device.Buffers.Single(buffer => buffer.Label == label).Size / 48);
+			Assert.Equal((results, before), (Room("culled meshes"), Room("culled meshes before")));
+			Assert.InRange(results + before, 0, Most);
+		}
+		// One stands for none.
+		Expect(1000, 1, 0, 1000, 1);
+		Expect(1001, 1, 1, 2000, 1001);
+		// Twice as many as they had is more than there is.
+		Expect(2700, 1, 1, 2800, 2700);
+		Expect(2750, 1, 1, 2750, 2750);
+		// What one has more than it needs is what the other needs.
+		Expect(5499, 1, 0, 5499, 1);
+		Expect(2000, 1, 1, 2000, 2000);
+		// The same again: nothing is made anew.
+		device.Calls.Clear();
+		Expect(2000, 1, 1, 2000, 2000);
+		Assert.DoesNotContain("MakeBuffer", device.Calls);
+		Settings.MostResults--;
+		Expect(2749, 1, 1, 2750, 2749);
+		Assert.Empty(device.Mistakes);
+	}
+
 	[GpuTheory]
 	[InlineData("mark")]
 	[InlineData("rank")]
@@ -384,6 +441,22 @@ public sealed class GpuCullingTests : IDisposable
 		Buffers.Dispose();
 		Assert.True(Cull(table, [default], 1));
 		Expect(table);
+		// Fewer groups than before, and then those that there were: the new buffer does not have them.
+		MeshTable Of(int groups)
+		{
+			var table = Some(400);
+			table.Groups.Clear();
+			for (var i = 0; i < groups; i++)
+				table.Groups.Add(new() { First = i * 100, Count = 100 });
+			return table;
+		}
+		Assert.True(Cull(Of(4), [default], 1));
+		Buffers.Dispose();
+		for (var groups = 1; groups <= 4; groups++)
+		{
+			Assert.True(Cull(Of(groups), [default], 1));
+			Expect(Of(groups));
+		}
 		Assert.Empty(device.Mistakes);
 	}
 

@@ -47,7 +47,7 @@ internal struct CullGroup
 /// </summary>
 internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 {
-	/// <summary>A buffer that grows and never shrinks.</summary>
+	/// <summary>A buffer that grows.</summary>
 	private sealed class Room(string label, int stride, BufferUsage usage = 0)
 	{
 		public string Label => label;
@@ -102,24 +102,37 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	};
 
 	/// <summary>Makes room for all of it. False when the GPU refused something, which was reported.</summary>
-	public bool TryReserve(MeshTable table, int views, int cameras, BindGroupLayoutId[] layouts)
+	/// <param name="most">The bytes that <see cref="Results"/> and <see cref="Before"/> have together at most. They need no more.</param>
+	public bool TryReserve(MeshTable table, int views, int cameras, ulong most, BindGroupLayoutId[] layouts)
 	{
 		var words = (table.Count + CpuCulling.WordSize - 1) / CpuCulling.WordSize;
 		var blocks = (words + CpuCulling.BlockSize - 1) / CpuCulling.BlockSize;
 		_counts = new() { Things = table.Count, Words = words, Blocks = blocks, Groups = table.Groups.Count, Cameras = cameras };
 		_viewCount = views;
 		// The two of the last frame are bound without such cameras too: one item stands for none.
+		var (results, before) = (views * table.Count, Math.Max(cameras * table.Count, 1));
+		// One may have more than it needs, which the other needs now. What was in them is made anew in each frame.
+		if (BytesOf(_results, results) + BytesOf(_resultsBefore, before) > most)
+		{
+			ReleaseBindGroups();
+			Release(_results);
+			Release(_resultsBefore);
+		}
 		return Reserve(_worlds, table.Count) && Reserve(_before, cameras > 0 ? table.Count : 1) && Reserve(_bounds, table.Count) && Reserve(_groups, table.Groups.Count)
 			&& Reserve(_views, sizeof(Counts) + views * sizeof(CullView)) && Reserve(_bits, views * words) && Reserve(_ranks, views * words) && Reserve(_sums, views * (blocks + 1))
-			&& Reserve(_results, views * table.Count) && Reserve(_resultsBefore, Math.Max(cameras * table.Count, 1)) && Reserve(_draws, views * table.Groups.Count)
+			&& Reserve(_results, results, most - BytesOf(_resultsBefore, before)) && Reserve(_resultsBefore, before, most - BytesOf(_results, results)) && Reserve(_draws, views * table.Groups.Count)
 			&& TryBind(layouts);
 	}
 
-	private bool Reserve(Room room, int count)
+	// That it has, or will have at least.
+	private static ulong BytesOf(Room room, int count) => (ulong)Math.Max(room.Capacity, count) * (ulong)room.Stride;
+
+	// It gets no more than `most` bytes for later. What it needs it gets.
+	private bool Reserve(Room room, int count, ulong most = ulong.MaxValue)
 	{
 		if (count <= room.Capacity)
 			return true;
-		var capacity = (int)Math.Max(count, Math.Min(room.Capacity * 2L, (long)Math.Min(device.MaxBufferSize / (ulong)room.Stride, int.MaxValue)));
+		var capacity = (int)Math.Max(count, Math.Min(room.Capacity * 2L, (long)Math.Min(Math.Min(device.MaxBufferSize, most) / (ulong)room.Stride, int.MaxValue)));
 		ReleaseBindGroups();
 		device.Release(room.Buffer);
 		room.Buffer = device.CreateBuffer(room.Label, room.Usage, room.Stride, count, ref capacity);
@@ -204,10 +217,14 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	{
 		ReleaseBindGroups();
 		foreach (var room in (ReadOnlySpan<Room>)[_worlds, _before, _bounds, _groups, _views, _bits, _ranks, _sums, _results, _resultsBefore, _draws])
-		{
-			device.Release(room.Buffer);
-			(room.Buffer, room.Capacity) = (default, 0);
-		}
+			Release(room);
+		_sentGroups = [];
+	}
+
+	private void Release(Room room)
+	{
+		device.Release(room.Buffer);
+		(room.Buffer, room.Capacity) = (default, 0);
 	}
 
 	private void ReleaseBindGroups()
@@ -294,7 +311,7 @@ internal sealed class GpuCulling : IDisposable
 			if (!_pipelines.TryGet(_keys[step], out _ready[step]))
 				return false;
 		}
-		if (!buffers.TryReserve(table, views, cameras, _layouts))
+		if (!buffers.TryReserve(table, views, cameras, _settings.MostResults, _layouts))
 		{
 			_isRefused = true;
 			buffers.Dispose();
@@ -308,7 +325,8 @@ internal sealed class GpuCulling : IDisposable
 	private unsafe bool HasRoom(MeshTable table, int views, int cameras)
 	{
 		var results = (ulong)views * (ulong)table.Count * (ulong)sizeof(MeshInstance);
-		var before = (ulong)cameras * (ulong)table.Count * (ulong)sizeof(MeshInstance);
+		// As in CullBuffers: one stands for none.
+		var before = Math.Max((ulong)cameras * (ulong)table.Count, 1) * (ulong)sizeof(MeshInstance);
 		var draws = (ulong)views * (ulong)table.Groups.Count * CullBuffers.DrawSize;
 		// All other buffers are smaller than one of these, or than what every GPU takes.
 		return draws > 0 && results > 0 && results + before <= _settings.MostResults && Math.Max(results, draws) <= _device.MaxBufferSize
