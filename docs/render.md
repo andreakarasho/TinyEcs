@@ -844,11 +844,12 @@ commands.Spawn().Insert(new Camera3d()).Insert(Msaa.Off).Insert(new TemporalAnti
 ```
 
 - **It needs `Msaa.Off`.** With several samples it is left out, and that is reported once. The same holds for [ambient occlusion](#ambient-occlusion).
-- When the camera jumps, as at a cut, set `Reset`: the pictures before that are forgotten. It is false again afterwards.
+- When the camera jumps, as at a cut, set `Reset`: the pictures before that are forgotten. It is false again afterwards. After a resize, a change of `Hdr`, a dropped frame, or a frame in which the camera was off,
+  it starts anew by itself.
 - The textures of a `StandardMaterial` are read a little sharper, as mixing makes them softer.
 - What blends, as glass and fire, may leave a trail.
-- Each new picture counts for at least 1/16, where Bevy goes down to 0.015, and it takes longer until a pixel at rest is trusted. So shadows and lights that go by leave no trail, but what rests may flicker a
-  little. A few pixels of a busy picture can keep an old colour.
+- Each new picture counts for at least 1/16. In Bevy that goes down to 0.015, and in fewer frames. What a shadow or a light leaves behind fades within about a second, at 60 frames a second, sooner than in Bevy;
+  for that, what rests may flicker a little. A few pixels of a busy picture can keep an old colour.
 - A camera over another one, as for a weapon in the hand, flickers a little at its edges against what is below. Use `Msaa` or `Fxaa` for that camera.
 
 ### Ambient occlusion
@@ -895,9 +896,9 @@ commands.Spawn()
 ```
 
 - **Do you see no blur?** The defaults are those of Bevy, and of a real lens: `ApertureFStops` is 1, and at 10 metres nearly all is sharp. A smaller number blurs more, and so does a narrower field of view.
-- To keep something sharp, set `FocalDistance` to its distance in each frame.
-- `Mode` is `Gaussian`, a soft blur, or `Bokeh`, which makes a hexagon of each bright dot, as the blades of a lens do. The hexagon has the weights of Bevy, in which its three parts differ in brightness: a bright dot
-  looks like a little cube.
+- To keep something sharp, set `FocalDistance` in each frame to how far in front of the camera it is: along the view, not in a straight line to it, which is farther for what is at the side.
+- `Mode` is `Gaussian`, a soft blur, or `Bokeh`, which makes a hexagon of each bright dot, as the blades of a lens do. The hexagon has the weights of Bevy, in which one of its three parts is twice as bright as the other two: a
+  bright dot looks like a little cube.
 - `MaxCircleOfConfusionDiameter` is the widest blur, 64 pixels. A wider one takes longer, and more than 256 counts as 256.
 - `MaxDepth` keeps a sky from being blurred as much as it would be: what is farther away is blurred as if it were there.
 - What is sharp in front of something blurred bleeds a little into it, as in Bevy.
@@ -907,12 +908,13 @@ commands.Spawn()
 
 The last four effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
 
-- The meshes of such a camera are drawn twice. That counts where there are very many small triangles. For that nothing is lit that is hidden, so with many pixels and lights the frame can get faster: see
+- The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
   [How fast](#the-render-app).
 - **What blends is not in it**, as in Bevy: both blurs treat glass and fire as what is behind them. What an `IDrawer` of yours draws is not in it either, but the blurs and TAA know its depth.
 - In 1920x1080 the prepass takes 17 MB, and four times that with 4 samples. Ambient occlusion takes 28 MB, TAA 33 MB for each camera, and a second picture for TAA and the blurs 8 MB, or 17 MB with `Hdr`. `Bokeh` takes as much again
   for a third. All but the 33 MB are shared by cameras of one size.
 - Materials of your own need [a line more](#a-3d-material-of-your-own) when they have holes.
+- A value of 0 or less, or one that is not finite, turns ambient occlusion, motion blur or depth of field off, and is not reported; only `MaxDepth` may be infinite. Nor is it reported that `DepthOfField` does nothing with an orthographic camera.
 
 ### Several cameras
 
@@ -1362,7 +1364,7 @@ On an RTX 4080, in 1600x900:
 | `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
 | `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
 
-What the effects cost: in a window of 2400x1350 with 10,000 cubes all of them add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
+What the effects cost: in a window of 2400x1350 with 10,000 cubes `sky,light,fog,bloom,fxaa` together add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
 the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot out.png --scale 4 --effects ...`, 5120x2880 pixels, on the same machine.
 
 | `--effects` | Vulkan | DirectX 12 |
@@ -1388,7 +1390,7 @@ The four effects with a [prepass](#the-prepass), on the same machine with .NET 1
 | `ssao,taa,motion-blur,dof` | 6.75 ms | 7.02 ms |
 | `all`, the nine | 8.05 ms | 8.54 ms |
 
-In runs of another day `fxaa` took 4.43 and 4.53 ms, and `fxaa,motion-blur` 3.69 and 3.87 ms. These are faster than `fxaa` alone because the prepass spares the light on what is hidden, about 1.1 ms here. With 10,000 cubes in 2400x1350,
+In earlier runs `fxaa` took 4.43 and 4.53 ms, and `fxaa,motion-blur` 3.69 and 3.87 ms. `taa` and `fxaa,motion-blur` are faster than `fxaa` alone because the prepass spares the light on what is hidden, about 1.1 ms here. With 10,000 cubes in 2400x1350,
 where the CPU sets the pace, a prepass made no difference that could be told from chance.
 
 Depth of field costs more, the wider the blur. With every pixel at the widest, beside `ssao`, in one run each: `Bokeh` of 64 pixels 11.8 and 12.0 ms, `Bokeh` of 256 pixels 29.2 and 30.5 ms, `Gaussian` of 256 pixels 13.7 and 14.3 ms.
@@ -1560,6 +1562,9 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
+
+**With `CanPrepass`, `tinyecs::mesh3d_vertex` must give the same position with `PREPASS` and without, to the last bit**, or lit meshes have holes or flicker. Compute it in the same way in both, and keep the `@invariant` that it
+has in WGSL: `precise` in HLSL, `invariant` in GLSL.
 
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
