@@ -94,6 +94,9 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <summary>The same without the bind groups after the material's.</summary>
 	public int DepthLayout { get; private set; } = -1;
 
+	/// <summary>One more, with other bind groups after the material's and other vertex buffers, once a material is ready.</summary>
+	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers) => _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. more], buffers);
+
 	/// <summary>By the index of its handle, for one that was ready this frame.</summary>
 	public Material this[uint index] => _materials[index];
 
@@ -192,8 +195,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 
 		if (Layout >= 0 || !IsReady(material))
 			return;
-		DepthLayout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout], _buffers);
-		Layout = _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. _more], _buffers);
+		DepthLayout = AddLayout([], _buffers);
+		Layout = AddLayout(_more, _buffers);
 	}
 
 	// What the GPU refuses is reported under the label of the object. This adds which material it was for.

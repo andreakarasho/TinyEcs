@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
 
@@ -17,15 +18,110 @@ internal struct PrepassView
 	public bool HasTaa;
 	public MotionBlur? MotionBlur;
 	public DepthOfField? DepthOfField;
+	/// <summary>What is kept of the camera from frame to frame.</summary>
+	public CameraRecord Record;
+}
+
+/// <summary>Component of a <see cref="Mesh3d"/>, only while a camera has an effect: where it was when it was last extracted and not hidden.</summary>
+internal struct PreviousTransform
+{
+	public Matrix4x4 World;
+	/// <summary>Of <see cref="Prepasses"/>: when it is not the last one, it is as if there were none.</summary>
+	public uint Frame;
+}
+
+/// <summary>What is kept of a camera with an effect from frame to frame. One that was not drawn in a frame, or whose frame was dropped, gets another.</summary>
+internal sealed class CameraRecord
+{
+	/// <summary>From the world to clip space in the last frame, without jitter; that of this frame when it <see cref="IsNew"/>.</summary>
+	public Matrix4x4 PreviousClipFromWorld;
+	/// <summary>How many it was drawn in before this one, since it was new.</summary>
+	public int Frame;
+	/// <summary>Whether nothing of the last frame is of use: also when its size changed.</summary>
+	public bool IsNew;
+
+	/// <summary>For <see cref="Prepasses"/>.</summary>
+	public ulong Camera;
+	public Matrix4x4 ClipFromWorld;
+	public (int Width, int Height) Size;
+	public bool WasDrawn;
+}
+
+/// <summary>In <see cref="RenderStages.Extract"/>: what extracts meshes runs between the two.</summary>
+internal static class PrepassSets
+{
+	/// <summary>Settles <see cref="Prepasses.IsWanted"/>.</summary>
+	public static readonly SystemSet Wanted = new("extract:prepass");
+	/// <summary>Writes each <see cref="PreviousTransform"/>, for the next frame.</summary>
+	public static readonly SystemSet Remembered = new("extract:previous transforms");
 }
 
 /// <summary>
 /// Resource of the render app: draws what is opaque a first time for the cameras with an effect. The main pass goes on with the depth of that, so what is hidden is not lit.
 /// </summary>
-internal sealed class Prepasses(RenderDevice device) : IDisposable
+internal sealed unsafe class Prepasses : IDisposable
 {
 	/// <summary>What the pipelines of the pass draw into.</summary>
 	public const TextureFormat NormalFormat = TextureFormat.Rgb10a2Unorm, MotionFormat = TextureFormat.Rg16Float;
+
+	/// <summary><c>tinyecs::motion</c>: what the shaders of meshes and of the sky share.</summary>
+	public const string MotionShader = """
+		struct tinyecs_Prepass {
+			// Both without jitter.
+			clip_from_world: mat4x4f,
+			previous_clip_from_world: mat4x4f,
+			mip_bias: f32,
+		}
+
+		// In widths and heights of the picture, to the right and down.
+		fn tinyecs_motion(now: vec4f, before: vec4f) -> vec2f {
+			// What was behind the camera came from far beyond the edge it was nearest to. The texture holds no more than 65504.
+			let way = now.xy / max(now.w, 1e-6) - before.xy / max(before.w, 1e-6);
+			return clamp(way * vec2f(0.5, -0.5), vec2f(-65504), vec2f(65504));
+		}
+		""";
+
+	/// <summary>Where nothing is, all is infinitely far away: only the turn of the camera moves it.</summary>
+	public const string SkyShader = """
+		#import tinyecs::motion
+		@group(0) @binding(0) var<uniform> prepass: tinyecs_Prepass;
+
+		struct Varyings { @builtin(position) position: vec4f, @location(0) at: vec2f }
+
+		// One triangle, twice as wide and high as the picture, as far away as anything can be.
+		@vertex fn vertex(@builtin(vertex_index) i: u32) -> Varyings {
+			let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2 - 1;
+			return Varyings(vec4f(corner, 0, 1), corner);
+		}
+
+		struct Output { @location(0) normal: vec4f, @location(1) motion: vec2f }
+
+		@fragment fn fragment(in: Varyings) -> Output {
+			// The direction that is seen here: x is that part of w, and y is.
+			let rows = transpose(prepass.clip_from_world);
+			let direction = vec4f(normalize(cross(rows[0].xyz - rows[3].xyz * in.at.x, rows[1].xyz - rows[3].xyz * in.at.y)), 0);
+			let now = prepass.clip_from_world * direction;
+			let before = prepass.previous_clip_from_world * direction;
+			// An orthographic view looks the same way everywhere: there is no telling where this was.
+			if (now.w == 0 || before.w == 0) {
+				return Output(vec4f(0), vec2f(0));
+			}
+			// Or the opposite of the direction.
+			let side = sign(now.w);
+			return Output(vec4f(0), tinyecs_motion(now * side, before * side));
+		}
+		""";
+
+	// tinyecs_Prepass in the shader. As far apart as every GPU takes the offsets.
+	[StructLayout(LayoutKind.Sequential, Size = 256)]
+	private struct Uniform
+	{
+		public Matrix4x4 ClipFromWorld, PreviousClipFromWorld;
+		public float MipBias;
+	}
+
+	// Of tinyecs_Prepass in the shader: a struct there ends at a multiple of 16.
+	private const int UniformSize = 144;
 
 	/// <summary>What the pass draws into beside the depth. Cameras of one size share it, as each is done before the next begins.</summary>
 	private sealed class Targets : IDisposable
@@ -62,10 +158,38 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 		}
 	}
 
+	private readonly RenderDevice _device;
+	private readonly PipelineCache _pipelines;
+	private readonly GpuImages _images;
+	private readonly Handle<Shader> _skyShader;
+	private readonly int _skyLayout;
+	private readonly GpuBuffer<Uniform> _uniforms = new("prepass uniforms", BufferUsage.Uniform);
+	private BufferId _bound;
+	private BindGroupId _group;
+	private readonly List<CameraRecord> _records = [];
+	// Goes on by one for each frame, and by two after one that did not reach the GPU.
+	private uint _frame, _sent;
+	private bool _isLost;
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
 	private readonly List<PrepassView> _views = [];
 	private readonly List<Targets> _targets = [];
 	private bool _reportedDevice, _reportedOcclusion, _reportedTaa;
+
+	private Prepasses(RenderApp render, Handle<Shader> skyShader)
+	{
+		_device = render.Device;
+		_pipelines = render.App.GetResource<PipelineCache>();
+		_images = render.App.GetResource<GpuImages>();
+		_skyShader = skyShader;
+		// Nothing is made with the device of a disposed one, and nothing drawn.
+		if (render.IsDisposed)
+			return;
+		Layout = _device.CreateLayout("prepass", [new(0, BindingKind.Uniform, ShaderStages.Fragment, UniformSize, HasOffset: true)]);
+		_skyLayout = _pipelines.AddLayout([Layout]);
+	}
+
+	/// <summary>Of <c>@group(3)</c> in the prepass.</summary>
+	public BindGroupLayoutId Layout { get; private set; }
 
 	/// <summary>Whether some camera of the frame has an effect that is on.</summary>
 	public bool IsWanted => _wanted.Count > 0;
@@ -77,12 +201,20 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 	public static void AddTo(App app)
 	{
 		var render = RenderApp.Of(app);
-		render.Own(new Prepasses(render.Device));
+		var shaders = app.GetResource<Assets<Shader>>();
+		shaders.Add(new() { ImportName = "tinyecs::motion", Source = MotionShader });
+		render.Own(new Prepasses(render, shaders.Add(new() { ImportName = "tinyecs::prepass_sky", Source = SkyShader })));
+		app.ConfigureSets(PrepassSets.Wanted, PrepassSets.Remembered).Chain();
 		app.AddSystem((
 				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField>,
 					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>>> cameras,
 				RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras))
-			.InStage(RenderStages.Extract).Build();
+			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
+		app.AddSystem((
+				QueryWriting<PreviousTransform, Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> known,
+				Query<View<GlobalTransform, InheritedVisibility>, Filter<With<Mesh3d>, Without<PreviousTransform>>> others,
+				Query<View<PreviousTransform>> all, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(known.Query, others, all, commands))
+			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures) => prepasses.Value.Prepare(views.Value.Views, textures.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<ViewUniforms> uniforms,
@@ -95,6 +227,9 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField>,
 			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>>> cameras)
 	{
+		_isLost = _images.FramesSent == _sent;
+		_sent = _images.FramesSent;
+		_frame += _isLost ? 2u : 1;
 		_wanted.Clear();
 		foreach (var (entity, camera, msaa, occlusion, taa, motionBlur, depthOfField) in cameras)
 		{
@@ -108,7 +243,7 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 				// An orthographic view has no lens.
 				DepthOfField = depthOfField.IsValid() && depthOfField.Ref.IsOn && camera.Ref.ClipFromView.M34 != 0 ? depthOfField.Ref : null,
 			};
-			if (device.CanPrepass && (!msaa.IsValid() || msaa.Ref != Msaa.Off))
+			if (_device.CanPrepass && (!msaa.IsValid() || msaa.Ref != Msaa.Off))
 			{
 				if (effects.Occlusion is not null)
 					ReportSamples(nameof(ScreenSpaceAmbientOcclusion), ref _reportedOcclusion);
@@ -118,13 +253,13 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 			}
 			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null)
 				continue;
-			if (device.CanPrepass)
+			if (_device.CanPrepass)
 			{
 				_wanted.Add((entity.Ref, effects));
 				continue;
 			}
 			if (!_reportedDevice)
-				device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)} and {nameof(DepthOfField)} need: they are left out.");
+				_device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)} and {nameof(DepthOfField)} need: they are left out.");
 			_reportedDevice = true;
 		}
 	}
@@ -132,39 +267,113 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 	private void ReportSamples(string effect, ref bool reported)
 	{
 		if (!reported)
-			device.Errors.Add("cameras", $"{effect} needs a camera with {nameof(Msaa)}.{nameof(Msaa.Off)}: insert that beside it. It is left out until then.");
+			_device.Errors.Add("cameras", $"{effect} needs a camera with {nameof(Msaa)}.{nameof(Msaa.Off)}: insert that beside it. It is left out until then.");
 		reported = true;
+	}
+
+	/// <summary>Where a mesh was in the last frame; where it is when that is not known, or is nowhere.</summary>
+	public Matrix4x4 Before(PtrRO<PreviousTransform> previous, in Matrix4x4 world)
+		=> previous.IsValid() && previous.Ref.Frame == _frame - 1 && previous.Ref.World * 0 == default(Matrix4x4) ? previous.Ref.World : world;
+
+	private void Remember(
+		Query<Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> known,
+		Query<View<GlobalTransform, InheritedVisibility>, Filter<With<Mesh3d>, Without<PreviousTransform>>> others,
+		Query<View<PreviousTransform>> all, Commands commands)
+	{
+		if (!IsWanted)
+		{
+			foreach (var (entity, _) in all)
+				commands.Entity(entity.Ref).Remove<PreviousTransform>();
+			return;
+		}
+		// Not of a hidden one: it may be shown again elsewhere.
+		foreach (var (_, world, shown, previous) in known)
+		{
+			if (shown.Ref.Value)
+				previous.Ref = new() { World = world.Ref.Value, Frame = _frame };
+		}
+		foreach (var (entity, world, shown) in others)
+		{
+			if (shown.Ref.Value)
+				commands.Entity(entity.Ref).Insert(new PreviousTransform { World = world.Ref.Value, Frame = _frame });
+		}
 	}
 
 	private void Prepare(List<ExtractedView> views, CameraTextures cameras)
 	{
+		for (var i = _records.Count - 1; i >= 0; i--)
+		{
+			if (_isLost || !_records[i].WasDrawn)
+				_records.RemoveAt(i);
+			else
+				_records[i].WasDrawn = false;
+		}
 		_views.Clear();
-		foreach (ref var view in CollectionsMarshal.AsSpan(views))
-			_views.Add(Of(ref view, cameras));
+		_uniforms.Clear();
+		var all = CollectionsMarshal.AsSpan(views);
+		foreach (ref readonly var view in all)
+		{
+			var effects = EffectsOf(view);
+			_views.Add(effects);
+			if (IsWanted)
+				_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, PreviousClipFromWorld = effects.Record?.PreviousClipFromWorld ?? default });
+		}
+		_uniforms.Upload(_device);
+		if (_bound != _uniforms.Buffer)
+		{
+			_device.Release(_group);
+			_bound = _uniforms.Buffer;
+			_group = _bound.IsNull ? default : _device.CreateBindGroup("prepass", Layout, [new(0, _bound, size: UniformSize)]);
+		}
+		for (var i = 0; i < all.Length; i++)
+			_views[i] = _group.IsNull || _views[i].Record is null ? default : Of(ref all[i], _views[i], cameras);
 		FreeUnused();
 	}
 
-	private PrepassView Of(ref ExtractedView view, CameraTextures cameras)
+	private PrepassView EffectsOf(in ExtractedView view)
 	{
 		foreach (ref readonly var wanted in CollectionsMarshal.AsSpan(_wanted))
 		{
-			if (wanted.Camera != view.Camera)
-				continue;
-			var targets = Get((view.Viewport.Width, view.Viewport.Height, view.Samples));
-			if (!targets.IsUsable)
-				break;
-			// Before its texture is asked for: only one with it has a depth that can be read.
-			view.HasPrepass = true;
-			var picture = cameras.Get(view);
-			if (!picture.IsUsable)
-			{
-				// Perhaps one without is to be had.
-				view.HasPrepass = false;
-				break;
-			}
-			return wanted.Effects with { Exists = true, Normal = targets.Normal, Motion = targets.Motion, Depth = picture.Depth, Samples = view.Samples, Format = picture.Format };
+			if (wanted.Camera == view.Camera)
+				return wanted.Effects with { Record = RecordOf(view) };
 		}
 		return default;
+	}
+
+	private CameraRecord RecordOf(in ExtractedView view)
+	{
+		CameraRecord? record = null;
+		foreach (var there in _records)
+		{
+			if (there.Camera == view.Camera)
+				record = there;
+		}
+		if (record is null)
+			_records.Add(record = new() { Camera = view.Camera });
+		var size = (view.Viewport.Width, view.Viewport.Height);
+		// No picture has a size of 0, so this is so for one just made.
+		record.IsNew = record.Size != size;
+		record.Frame = record.IsNew ? 0 : record.Frame + 1;
+		record.PreviousClipFromWorld = record.IsNew ? view.ClipFromWorld : record.ClipFromWorld;
+		(record.ClipFromWorld, record.Size) = (view.ClipFromWorld, size);
+		return record;
+	}
+
+	private PrepassView Of(ref ExtractedView view, in PrepassView effects, CameraTextures cameras)
+	{
+		var targets = Get((view.Viewport.Width, view.Viewport.Height, view.Samples));
+		if (!targets.IsUsable)
+			return default;
+		// Before its texture is asked for: only one with it has a depth that can be read.
+		view.HasPrepass = true;
+		var picture = cameras.Get(view);
+		if (!picture.IsUsable)
+		{
+			// Perhaps one without is to be had.
+			view.HasPrepass = false;
+			return default;
+		}
+		return effects with { Exists = true, Normal = targets.Normal, Motion = targets.Motion, Depth = picture.Depth, Samples = view.Samples, Format = picture.Format };
 	}
 
 	private Targets Get((int, int, int) size)
@@ -177,7 +386,7 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 				return targets;
 			}
 		}
-		var added = new Targets(device, size) { Used = true };
+		var added = new Targets(_device, size) { Used = true };
 		_targets.Add(added);
 		return added;
 	}
@@ -196,17 +405,28 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 		}
 	}
 
+	/// <summary>Sets what the shaders of the prepass read of a view.</summary>
+	public void Bind(PassState pass, int group, int view) => pass.SetBindGroup(group, _group, (uint)(view * sizeof(Uniform)));
+
 	private void Draw(int index, List<ExtractedView> views, CameraTextures textures, ViewUniforms uniforms, RenderPhases phases, PassState state)
 	{
 		ref readonly var view = ref this[index];
 		if (!view.Exists)
 			return;
-		var pass = device.BeginPass("prepass", new(view.Normal, LoadOp.Clear, Depth: view.Depth, KeepDepth: true, Second: view.Motion));
+		var pass = _device.BeginPass("prepass", new(view.Normal, LoadOp.Clear, Depth: view.Depth, KeepDepth: true, Second: view.Motion));
 		state.Begin(pass);
 		uniforms.Bind(state, index);
 		var renderPass = new RenderPass(state, NormalFormat, view.Samples, isPrepass: true);
-		phases.DrawPrepass(ref renderPass, index, device.Errors);
+		phases.DrawPrepass(ref renderPass, index, _device.Errors);
+		// It blends nothing over the normals, and passes only where the depth is still 0.
+		if (_pipelines.TryGet(new(_skyShader, _skyShader, 0, _skyLayout, NormalFormat, view.Samples, BlendMode.BlendWithDepth, Second: MotionFormat), out var sky))
+		{
+			state.SetPipeline(sky);
+			Bind(state, 0, index);
+			state.Draw(3, 1, 0);
+		}
 		pass.End();
+		view.Record.WasDrawn = true;
 		textures.Get(views[index]).HasDepth = true;
 	}
 
@@ -215,5 +435,10 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 		foreach (var targets in _targets)
 			targets.Dispose();
 		_targets.Clear();
+		_device.Release(_group);
+		_group = default;
+		_uniforms.Dispose();
+		_device.Release(Layout);
+		Layout = default;
 	}
 }
