@@ -30,12 +30,12 @@ internal sealed class QueryRows
 		return _rows;
 	}
 
-	/// <summary>How many rows <see cref="Of"/> gives.</summary>
-	public int CountOf(int part, int parts) => (int)((long)_rows * (part + 1) / parts) - (int)((long)_rows * part / parts);
+	/// <summary>How many rows are before those that <see cref="Of"/> gives, which end where those of the next part begin.</summary>
+	public int FirstOf(int part, int parts) => (int)((long)_rows * part / parts);
 
 	/// <summary>The rows of one part, in the order of the queries: those of all parts, one after another, are the whole. A part may have none.</summary>
 	public Enumerator Of(int part, int parts)
-		=> new(CollectionsMarshal.AsSpan(_archetypes), (int)((long)_rows * part / parts), (int)((long)_rows * (part + 1) / parts));
+		=> new(CollectionsMarshal.AsSpan(_archetypes), FirstOf(part, parts), FirstOf(part + 1, parts));
 
 	/// <summary>The components of all rows of an archetype, empty when it has none of that type. Not for tags, which have no column. Any thread, for what the query names.</summary>
 	public static Span<T> Column<T>(Archetype archetype) where T : struct => archetype.GetSpan<T>(archetype.GetComponentIndex<T>());

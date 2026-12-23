@@ -488,17 +488,17 @@ public sealed class MotionTests : LitScene
 		var camera = world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		var mesh = world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) })
 			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new()) });
-		var extracted = h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>();
+		var table = h.Render.App.GetResource<MeshList<StandardMaterial>>().Table;
 		for (var i = 0; i < 2; i++)
 		{
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, 0), (extracted.Count, extracted.PreviousCount));
+			Assert.Equal((1, 0), (table.Count, table.Before.Length));
 			Assert.DoesNotContain(Before, device.Live);
 			camera.Set(new MotionBlur());
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, 1), (extracted.Count, extracted.PreviousCount));
+			Assert.Equal((1, true), (table.Count, table.Before.Length > 0));
 			Assert.Single(device.Live, Before);
 			camera.Unset<MotionBlur>();
 		}

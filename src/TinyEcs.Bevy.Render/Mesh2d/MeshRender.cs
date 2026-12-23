@@ -31,6 +31,10 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	private List<Vector3> _normals = [];
 	// 0, 1, 2 and so on, for meshes that bring no indices.
 	private uint[] _counting = [];
+	// See NumberOf: by the index of a handle; the meshes in their order; and the ListVersion they are of.
+	private (uint Generation, int Number)[] _numbers = [];
+	private ulong[] _order = [];
+	private uint? _numbered;
 	// Vertices of the largest mesh of the frame, and frames in a row that needed less than half the room.
 	private int _largest, _unneeded;
 
@@ -67,6 +71,35 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	public bool Contains(Handle<Mesh> handle) => _meshes.TryGetValue(handle.Index, out var mesh) && mesh.Generation == handle.Generation;
 
 	public GpuMesh this[uint index] => _meshes[index];
+
+	/// <summary>For <see cref="NumberOf"/>, when <see cref="ListVersion"/> went on.</summary>
+	public void Number()
+	{
+		if (_numbered == ListVersion)
+			return;
+		_numbered = ListVersion;
+		if (_order.Length < _meshes.Count)
+			_order = new ulong[Math.Max(_meshes.Count, _order.Length * 2)];
+		var (count, indices) = (0, 0u);
+		foreach (var (index, mesh) in _meshes)
+		{
+			_order[count++] = (ulong)mesh.Vertices.Buffer << 48 | (ulong)mesh.Indices.Buffer << 32 | index;
+			indices = Math.Max(indices, index + 1);
+		}
+		Array.Sort(_order, 0, count);
+		if (_numbers.Length < indices)
+			_numbers = new (uint, int)[Math.Max((int)indices, _numbers.Length * 2)];
+		Array.Fill(_numbers, (0u, -1));
+		for (var i = 0; i < count; i++)
+			_numbers[(uint)_order[i]] = (_meshes[(uint)_order[i]].Generation, i);
+	}
+
+	/// <summary>The index of the handle of a mesh, by the <see cref="NumberOf"/> it.</summary>
+	public uint IndexOf(int number) => (uint)_order[number];
+
+	/// <summary>One for each mesh, from 0 on, so that those in the same buffers follow each other, by their index; -1 for one that is not there. Any thread, after <see cref="Number"/>.</summary>
+	public int NumberOf(Handle<Mesh> handle)
+		=> handle.Index < (uint)_numbers.Length && _numbers[handle.Index] is var (generation, number) && generation == handle.Generation ? number : -1;
 
 	/// <summary>Draws a mesh once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
 	public void Draw(PassState pass, in GpuMesh mesh, BufferId instances, int count, int first)
@@ -183,6 +216,10 @@ internal struct MeshInstance
 		ZAxis = new(world.M31, world.M32, world.M33);
 		Origin = world.Translation;
 	}
+
+	/// <summary>Where a point of the mesh is in the world. It rounds as the matrix does, so that what is as deep as something else stays so.</summary>
+	public readonly Vector3 Transform(Vector3 point)
+		=> Vector3.Transform(point, new Matrix4x4(XAxis.X, XAxis.Y, XAxis.Z, 0, YAxis.X, YAxis.Y, YAxis.Z, 0, ZAxis.X, ZAxis.Y, ZAxis.Z, 0, Origin.X, Origin.Y, Origin.Z, 1));
 }
 
 internal struct ExtractedMesh<T> where T : struct, IMaterial2d<T>

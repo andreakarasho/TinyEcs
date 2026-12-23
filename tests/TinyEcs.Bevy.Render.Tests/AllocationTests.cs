@@ -134,8 +134,8 @@ public sealed class AllocationTests : UiScene
 		}).InStage(Stage.Update).Build();
 		for (var i = 0; i < 60; i++)
 			_h.App.Update();
-		var extracted = _h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>();
-		Assert.Equal((10, 1000, 1000), (extracted.Parts, extracted.Count, extracted.PreviousCount));
+		var table = _h.Render.App.GetResource<MeshList<StandardMaterial>>().Table;
+		Assert.Equal((10, 1000, true), (_h.App.PartsFor(table.Count), table.Count, table.Before.Length >= 1000));
 		// One for the mesh and the material that all of them have.
 		Assert.Single(_h.Render.App.GetResource<RenderPhases>()[0].Opaque);
 

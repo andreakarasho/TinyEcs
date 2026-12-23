@@ -97,12 +97,17 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <summary>One more, with other bind groups after the material's and other vertex buffers, once a material is ready.</summary>
 	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers) => _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. more], buffers);
 
-	/// <summary>By the index of its handle, for one that was ready this frame.</summary>
+	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
+	public uint ListVersion { get; private set; }
+
+	/// <summary>By the index of its handle, for one that is there.</summary>
 	public Material this[uint index] => _materials[index];
 
-	/// <summary>False when the material was removed, was not added yet or cannot be drawn.</summary>
-	public bool TryGet(Handle<T> handle, out Material material)
-		=> _materials.TryGetValue(handle.Index, out material!) && material.Generation == handle.Generation && IsReady(material);
+	/// <summary>False when the material was removed or was not added yet.</summary>
+	public bool TryGetAny(Handle<T> handle, out Material material) => _materials.TryGetValue(handle.Index, out material!) && material.Generation == handle.Generation;
+
+	/// <summary>False also while it cannot be drawn.</summary>
+	public bool TryGet(Handle<T> handle, out Material material) => TryGetAny(handle, out material) && IsReady(material);
 
 	/// <summary>For <see cref="PipelineKey.Defines"/>.</summary>
 	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
@@ -129,14 +134,18 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	{
 		foreach (var handle in extracted.Removed)
 		{
-			if (_materials.Remove(handle.Index, out var material))
-				material.Dispose();
+			if (!_materials.Remove(handle.Index, out var material))
+				continue;
+			material.Dispose();
+			ListVersion++;
 		}
 		for (var i = 0; i < extracted.Changed.Count; i++)
 		{
 			var handle = extracted.Changed[i];
 			if (!_materials.TryGetValue(handle.Index, out var material))
 				_materials.Add(handle.Index, material = new());
+			if (material.Generation != handle.Generation)
+				ListVersion++;
 			(material.Generation, material.Value, material.Changed) = (handle.Generation, extracted.Values[i], true);
 		}
 
@@ -160,7 +169,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 
 	private BoundGroup ThresholdOf(Material material) => material.Traits.Alpha == AlphaKind.Mask ? material.Threshold : _noThreshold;
 
-	private bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
+	/// <summary>Whether it can be drawn: not while an image of it is missing.</summary>
+	public bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
 
 	// Once a frame at most for each: a second write would change what the first one is used for too.
 	private void Bind(Material material)
@@ -169,7 +179,10 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		var (errors, misuses) = (_device.Errors.Count, _images.Misuses);
 		try
 		{
+			var before = material.Traits;
 			material.Traits = TKind.Traits(material.Value);
+			if ((before.Alpha, before.NeedsTangents) != (material.Traits.Alpha, material.Traits.NeedsTangents))
+				ListVersion++;
 			var threshold = ThresholdOf(material);
 			if (threshold != _noThreshold || threshold.Group.IsNull)
 			{
