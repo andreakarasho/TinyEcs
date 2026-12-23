@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Numerics;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
+using TinyEcsRender;
 using TinyEcsRender3d;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -40,6 +43,88 @@ public class Sample3dTests
 		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
 			Assert.Null(Options.Parse(["--size", wrong], out _));
 		Assert.Null(Options.Parse(["--sky"], out _));
+	}
+
+	[Fact]
+	public void LightsOfTheArguments()
+	{
+		static (int, float, bool) Of(params string[] args)
+		{
+			var options = Options.Parse(args, out _)!.Value;
+			return (options.Lights, options.Range, options.Still);
+		}
+		Assert.Equal((16, 20f, false), Of("--stress", "1000"));
+		Assert.Equal((1000, 5f, true), Of("--stress", "1000", "--lights", "1000", "--range", "5", "--still"));
+		Assert.Equal((1000, 5f, true), Of("--still", "--lights", "1000", "--range", "5", "--stress", "1000"));
+		Assert.Equal(0, Of("--stress", "1000", "--lights", "0").Item1);
+	}
+
+	[Fact]
+	public void WrongLightsOfTheArguments()
+	{
+		foreach (var (option, value) in new[] { ("--lights", "-1"), ("--lights", "x"), ("--range", "0"), ("--range", "nan") })
+		{
+			Assert.Null(Options.Parse(["--stress", "10", option, value], out var message));
+			Assert.StartsWith($"{option} needs ", message);
+		}
+		foreach (var args in new string[][] { ["--lights", "1"], ["--range", "1"], ["--still"] })
+		{
+			Assert.Null(Options.Parse(args, out var message));
+			Assert.Equal($"{args[0]} needs --stress", message);
+		}
+	}
+
+	[Theory]
+	[InlineData(16, 20, 5, 2_000_000)]
+	[InlineData(3, 20, 5, 2_000_000)]
+	[InlineData(64, 5, 2.5, 500_000)]
+	[InlineData(0, 20, 5, 0)]
+	public void LampsOfTheStressMode(int lights, float range, float height, float intensity)
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		h.App.AddPlugin(new CubeStress { Count = 4, Target = new() { Image = h.Target }, Lights = lights, Range = range, Still = true });
+		h.Frame();
+		h.Frame();
+
+		var places = new List<Vector3>();
+		foreach (var (light, transform) in h.App.GetWorld().Query<Data<PointLight, Transform>>())
+		{
+			Assert.Equal((range, intensity), (light.Ref.Range, light.Ref.Intensity));
+			places.Add(transform.Ref.Translation);
+		}
+		// A square grid over the field of 100 metres.
+		var side = (int)MathF.Ceiling(MathF.Sqrt(lights));
+		Assert.Equal(Enumerable.Range(0, lights).Select(i => new Vector3((i % side + 0.5f) * 100 / side - 50, height, (i / side + 0.5f) * 100 / side - 50)).OrderBy(p => (p.Z, p.X)),
+			places.OrderBy(p => (p.Z, p.X)));
+		foreach (var (_, transform) in h.App.GetWorld().Query<Data<Transform>, With<Mesh3d>>())
+			Assert.Equal(Quaternion.Identity, transform.Ref.Rotation);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void StepsOfTheFrame()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		h.App.AddPlugin(new CubeStress { Count = 4, Target = new() { Image = h.Target }, Lights = 1, Range = 20, Still = true });
+		var times = new FrameTimes(h.App, "4 cubes", new Vector2(64, 64));
+		times.AddSteps(h.App);
+		// The first 60 frames are not counted.
+		for (var i = 0; i < 63; i++)
+		{
+			var start = Stopwatch.GetTimestamp();
+			h.Frame();
+			times.FrameDone(start);
+			times.WaitForGpu();
+		}
+		var output = new StringWriter();
+		times.Print(output);
+
+		const string Ms = @" \d+[.,]\d\d";
+		var steps = new[] { "update", "transforms", "visibility", "extract", "assets and views", "queue", "sort", "prepare", "record" };
+		Assert.Matches($"(?m)^steps, median ms: {string.Join(", ", steps.Select(s => s + Ms))}\r?$", output.ToString());
+		Assert.Matches($"(?m)^GPU after the CPU: median{Ms} ms\r?$", output.ToString());
+		Assert.Contains("4 cubes, 3 frames", output.ToString());
+		Assert.Empty(h.Errors);
 	}
 
 	[Theory]
