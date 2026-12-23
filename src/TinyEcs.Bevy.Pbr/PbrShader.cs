@@ -286,11 +286,16 @@ internal static class PbrShader
 		var<private> tinyecs_has_sun_shadows: bool = false;
 
 		fn tinyecs_look_up_suns(in: PbrInput, is_lit: bool) {
-			var is_needed = in.fog && any(lights.fog_sun_color != vec3f(0));
-		#ifdef NOT_SHADOW_RECEIVER
-			// Its light has no shadows, but the fog before it has them, as in Bevy.
+		#ifdef ADD
+			// It gets no glow.
+			var is_needed = false;
 		#else
-			is_needed = is_needed || is_lit;
+			var is_needed = any(lights.fog_sun_color != vec3f(0));
+		#endif
+		#ifdef NOT_SHADOW_RECEIVER
+			// Its light has no shadows, but the fog before it has them, as in Bevy. in.fog may be another by the time that comes.
+		#else
+			is_needed = is_lit || in.fog && is_needed;
 		#endif
 			tinyecs_sun_shadows = vec4f(1);
 			tinyecs_has_sun_shadows = true;
@@ -377,6 +382,8 @@ internal static class PbrShader
 				var facing = in;
 				facing.world_normal = -direction;
 				tinyecs_look_up_suns(facing, false);
+				// Only for here: the next call may be for another place.
+				tinyecs_has_sun_shadows = false;
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
 				let ahead = dot(direction, lights.directional[i].direction_to_light);

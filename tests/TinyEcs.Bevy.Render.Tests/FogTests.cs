@@ -227,6 +227,40 @@ public sealed class FogTests : LitScene
 		Shows(shadow, 0, 1);
 	}
 
+	// The suns are looked up for the place and the surface that the fog is asked for: one asked for before is another's, and light without fog says nothing about it.
+	[GpuTheory]
+	[InlineData("main_pass_post_lighting_processing(pbr_input, color)", """
+		var elsewhere = pbr_input;
+			elsewhere.world_position = vec4f(ELSEWHERE, 1);
+			let other = main_pass_post_lighting_processing(elsewhere, color);
+			return main_pass_post_lighting_processing(pbr_input, color + other * 0.0)
+		""", false)]
+	[InlineData("main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input))", """
+		var lit = pbr_input;
+			lit.fog = false;
+			let light = apply_pbr_lighting(lit);
+			return main_pass_post_lighting_processing(pbr_input, light)
+		""", true)]
+	public void SunsAreLookedUpForTheFogItself(string whole, string inParts, bool isNotShadowReceiver)
+	{
+		string ShaderOf(string end) => LightTests.LitMaterial.Shader.Replace("return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input))", end);
+		var shader = UseLitMaterial(ShaderOf("return " + whole));
+		var ground = Spawn(Meshes.Add(Mesh.Plane3d(60, 60)), new LightTests.LitMaterial { Color = Vector4.UnitW }, At(0, -1, 0));
+		if (isNotShadowReceiver)
+			World.Entity(ground).Set<NotShadowReceiver>();
+		Fog = Sunny(FogFalloff.Exponential(0.2f), 2);
+		Light(s_sun with { ShadowMapsEnabled = true }, s_sunAt);
+		var hidden = Eye + RayOf(16, 56) * (-1 / RayOf(16, 56).Y);
+		Cube(s_black, new Transform { Translation = hidden - s_sunAt.Forward * 2, Scale = new(0.5f) });
+		Frame();
+		var expected = All();
+		Assert.True(Pixel(16, 56).R + 20 < Pixel(62, 56).R, $"{Pixel(16, 56)} in the shadow, {Pixel(62, 56)} beside it");
+
+		_h.Shaders.GetMut(shader).Source = ShaderOf(inParts.Replace("ELSEWHERE", FormattableString.Invariant($"{hidden.X}, {hidden.Y}, {hidden.Z}")));
+		Frame();
+		Assert.Equal(expected, All());
+	}
+
 	// The shadow is on the fog before it, and not on itself.
 	[GpuFact]
 	public void NotShadowReceiverKeepsItsLight()
@@ -243,6 +277,19 @@ public sealed class FogTests : LitScene
 		var light = LightMath.Radiance(rough, Vector3.UnitY, -RayOf(16, 56), Eye + way, sun, s_sunAt);
 		Assert.True(light.X > 0.1f);
 		ShowsLight(LightMath.Fog(fog, light, way), 16, 56);
+	}
+
+	// It gets no glow, so the suns are looked up for its light alone.
+	[GpuFact]
+	public void AddKeepsItsShadow()
+	{
+		Spawn(Meshes.Add(Mesh.Plane3d(60, 60)), new StandardMaterial { PerceptualRoughness = 1, AlphaMode = AlphaMode.Add }, At(0, -1, 0));
+		Fog = Sunny(FogFalloff.Exponential(0.2f), 2);
+		Light(s_sun with { ShadowMapsEnabled = true }, s_sunAt);
+		Cube(s_black, new Transform { Translation = Eye + RayOf(16, 56) * (-1 / RayOf(16, 56).Y) - s_sunAt.Forward * 2, Scale = new(0.5f) });
+		Frame();
+		Assert.Equal(Black, Pixel(16, 56));
+		Assert.True(Pixel(62, 56).R > 50, $"{Pixel(62, 56)}");
 	}
 
 	/// <summary>A picture of flat black ground from 1.7 m above it, through all cascades, with a sun ahead at so many degrees.</summary>
@@ -404,8 +451,12 @@ public sealed class FogTests : LitScene
 		ShowsLinear(0.25f, 0, 0, 48);
 	}
 
-	private void UseLitMaterial(string shader)
-		=> _h.App.AddPlugin(new MaterialPlugin<LightTests.LitMaterial> { FragmentShader = _h.Shaders.Add(new() { ImportName = "test::lit", Source = shader }) });
+	private Handle<Shader> UseLitMaterial(string shader)
+	{
+		var handle = _h.Shaders.Add(new() { ImportName = "test::lit", Source = shader });
+		_h.App.AddPlugin(new MaterialPlugin<LightTests.LitMaterial> { FragmentShader = handle });
+		return handle;
+	}
 
 	// The second one has names of its own that Bevy's fog has.
 	[GpuTheory]
