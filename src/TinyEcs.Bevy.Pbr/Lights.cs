@@ -5,8 +5,8 @@ namespace TinyEcs.Bevy.Pbr;
 /// <summary>
 /// Component: shines from its place in every direction, as a bulb does. It gets a <see cref="Transform"/> and a
 /// <see cref="Visibility"/> when it has none; a hidden light is dark. It lights what the cameras see that share a
-/// <see cref="RenderLayers"/> layer with it. Of point and spot lights together, 64 light the picture of a camera: those nearest to it, of
-/// the ones that reach into its view.
+/// <see cref="RenderLayers"/> layer with it. All point and spot lights that reach into the view of a camera light its picture: with a short
+/// <see cref="Range"/>, many of them are cheap.
 /// </summary>
 public struct PointLight
 {

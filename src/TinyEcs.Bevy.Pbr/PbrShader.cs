@@ -117,7 +117,7 @@ internal static class PbrShader
 			let last = vec3f(size) - 1;
 			let column = u32(clamp((0.5 + 0.5 * at.x / at.w) * f32(size.x), 0, last.x));
 			let row = u32(clamp((0.5 - 0.5 * at.y / at.w) * f32(size.y), 0, last.y));
-			return lights.first_cluster + (row * size.x + column) * size.z + u32(clamp(slice, 0, last.z));
+			return lights.first_cluster + (u32(clamp(slice, 0, last.z)) * size.y + row) * size.x + column;
 		}
 
 		struct StandardMaterial {

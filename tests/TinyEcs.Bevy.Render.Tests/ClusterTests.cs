@@ -55,6 +55,8 @@ public class ClusterTests
 		return [.. lists.Indices[first..(first + casters + others)]];
 	}
 
+	private static int SliceOf(in ClusterGrid grid, int cluster) => cluster / (grid.X * grid.Y);
+
 	private static int[] ClustersWith(ClusterLists lists, int lamp) => [.. Enumerable.Range(0, lists.Clusters.Count - 1).Where(cluster => ListOf(lists, cluster).Contains(lamp))];
 
 	// The lamps of the program that measured what a frame costs.
@@ -113,7 +115,7 @@ public class ClusterTests
 		{
 			var cluster = grid.ClusterOf(new(0, 0, -distance));
 			Assert.InRange(cluster, 0, grid.Count - 1);
-			return cluster % grid.Z;
+			return SliceOf(grid, cluster);
 		}
 	}
 
@@ -128,7 +130,10 @@ public class ClusterTests
 			for (var x = 0; x < 4; x++)
 			{
 				foreach (var (u, v) in new[] { (0.01f, 0.01f), (0.99f, 0.99f), (0.5f, 0.5f) })
-					Assert.Equal((y * 4 + x) * 2, grid.ClusterOf(At(view, (x + u) / 4 * 2 - 1, 1 - (y + v) / 3 * 2, 3)));
+				{
+					Assert.Equal(y * 4 + x, grid.ClusterOf(At(view, (x + u) / 4 * 2 - 1, 1 - (y + v) / 3 * 2, 3)));
+					Assert.Equal((3 + y) * 4 + x, grid.ClusterOf(At(view, (x + u) / 4 * 2 - 1, 1 - (y + v) / 3 * 2, 30)));
+				}
 			}
 		}
 		Assert.Equal(0, grid.ClusterOf(At(view, -1.0009f, 1.0009f, 3)));
@@ -332,10 +337,13 @@ public class ClusterTests
 		return along > Math.Cos(lamp.OuterAngle) * Math.Sqrt((double)d.X * d.X + (double)d.Y * d.Y + (double)d.Z * d.Z);
 	}
 
-	[Fact]
-	public void FewNeedless()
+	// The large ones hold some slices whole, and end in others.
+	[Theory]
+	[InlineData(64, 8, 1.5)]
+	[InlineData(16, 100, 1.1)]
+	public void FewNeedless(int count, float range, double bound)
 	{
-		var (view, lamps) = SceneOfTheFacts(64, 8);
+		var (view, lamps) = SceneOfTheFacts(count, range);
 		var (grid, lists) = Assign(new(), view, lamps);
 		var farthest = ClusterLists.FarthestOf(view, lamps, [.. Enumerable.Range(0, lamps.Length)]);
 		int found = 0, needed = 0;
@@ -350,12 +358,12 @@ public class ClusterTests
 			}
 		}
 		Assert.True(needed > 500, $"{needed}");
-		Assert.True(found <= 1.5 * needed, $"{found} entries, {needed} needed");
+		Assert.True(found <= bound * needed, $"{found} entries, {needed} needed");
 
 		// Whether the ball meets the cluster itself: how far the nearest point of it is, found by turns as Dykstra does.
 		bool Meets(int cluster, ExtractedLight lamp)
 		{
-			var (x, y, z) = (cluster / grid.Z % grid.X, cluster / grid.Z / grid.X, cluster % grid.Z);
+			var (x, y, z) = (cluster % grid.X, cluster / grid.X % grid.Y, SliceOf(grid, cluster));
 			double DepthOf(int slice) => slice == 0 ? 0 : 5 * Math.Pow(farthest / 5.0, (slice - 1) / 23.0);
 			var clip = view.ClipFromView;
 			// Inside where n * p <= d.
@@ -394,6 +402,11 @@ public class ClusterTests
 		// Behind its back.
 		Assert.DoesNotContain(0, ListOf(lists, grid.ClusterOf(new(-3, 0, -20))));
 		Assert.Contains(1, ListOf(lists, grid.ClusterOf(new(-3, 0, -20))));
+
+		// And than the ball around all that it lights, which is cut before the cone is.
+		var spot = ExtractedLight.From(new SpotLight { Range = 40, OuterAngle = 0.15f, InnerAngle = 0 }, Transform.FromXYZ(-15, 0, -40).LookingAt(new(1, 0, -40), Vector3.UnitY).ToMatrix(), new());
+		(_, lists) = Assign(new(), view, [spot, Lamp(spot.ReachCenter.X, spot.ReachCenter.Y, spot.ReachCenter.Z, spot.Reach)]);
+		Assert.InRange(ClustersWith(lists, 0).Length, 1, ClustersWith(lists, 1).Length / 3);
 	}
 
 	[Fact]
@@ -416,10 +429,10 @@ public class ClusterTests
 		var (grid, lists) = Assign(new(), Plain(), [Lamp(0, 0, 0.5f, 2), Lamp(1, 0, 3, 2), Lamp(0, 0, -50, 60)]);
 		foreach (var point in new[] { new Vector3(0, 0, -0.01f), new(0.2f, 0.1f, -0.6f), new(0, 0, -1.4f) })
 		{
-			Assert.Equal(0, grid.ClusterOf(point) % grid.Z);
+			Assert.Equal(0, SliceOf(grid, grid.ClusterOf(point)));
 			Assert.Equal([0, 2], ListOf(lists, grid.ClusterOf(point)));
 		}
-		Assert.All(ClustersWith(lists, 0), cluster => Assert.Equal(0, cluster % grid.Z));
+		Assert.All(ClustersWith(lists, 0), cluster => Assert.Equal(0, SliceOf(grid, cluster)));
 		Assert.Empty(ClustersWith(lists, 1));
 		Assert.Equal([0, 1, 2], ListOf(lists, All));
 	}
@@ -443,8 +456,8 @@ public class ClusterTests
 				(grid, lists) = Assign(new(), orthographic ? View(Matrix4x4.Identity, Orthographic(20, 0, 1000)) : view, some);
 				Assert.True(float.IsFinite(grid.Slices.X) && float.IsFinite(grid.Slices.Y));
 				// The first slice ends at 5 metres, or all do.
-				Assert.Equal(orthographic ? 23 : 0, grid.ClusterOf(new(0, 0, -4.95f)) % 24);
-				Assert.Equal(23, grid.ClusterOf(new(0, 0, -5.1f)) % 24);
+				Assert.Equal(orthographic ? 23 : 0, SliceOf(grid, grid.ClusterOf(new(0, 0, -4.95f))));
+				Assert.Equal(23, SliceOf(grid, grid.ClusterOf(new(0, 0, -5.1f))));
 				Assert.All(Enumerable.Range(0, grid.Count + 1), cluster => Assert.Equal(Enumerable.Range(0, some.Length), ListOf(lists, cluster)));
 			}
 		}
@@ -593,23 +606,97 @@ public class ClusterTests
 	}
 
 	[Fact]
-	public void FullListLeavesOutTheFarthest()
+	public void LampsThatReachEverythingShareLists()
 	{
-		var (view, lamps) = SceneOfTheFacts(25, 12);
+		// Around the camera, and it sees so narrow a part that they reach the corners of the last slice too.
+		var view = View(Matrix4x4.Identity, Projection.Perspective(MathF.PI / 9));
+		ExtractedLight[] lamps = [.. Enumerable.Range(0, 16).Select(i => Lamp(i % 4 - 1.5f, i / 4 - 1.5f, 0, 300)).OrderBy(lamp => lamp.Position.LengthSquared())];
+		bool[] casts = [.. lamps.Select((_, i) => i % 5 == 2)];
+		var (grid, lists) = Assign(new(), view, lamps, casts);
+		Assert.Equal(17 * 9 * 24, grid.Count);
+		for (var cluster = 0; cluster <= grid.Count; cluster++)
+		{
+			Assert.Equal([2, 7, 12, 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 15], ListOf(lists, cluster));
+			Assert.Equal(3, lists.Clusters[cluster].Casters);
+		}
+		Assert.InRange(lists.Indices.Count, 16, 3999);
+
+		// In a wider view not all of them reach the corners farthest away.
+		(view, lamps) = SceneOfTheFacts(16, 300);
+		Assert.Equal(16, lamps.Length);
+		Assert.InRange(Assign(new(), view, lamps).Lists.Indices.Count, 16, 3999);
+	}
+
+	[Fact]
+	public void SharedListsAreThoseOfEachClusterAlone()
+	{
+		var random = new Random(17);
+		float Between(float a, float b) => a + (b - a) * random.NextSingle();
+		var world = Matrix4x4.CreateFromYawPitchRoll(0.7f, -0.4f, 0.2f) * Matrix4x4.CreateTranslation(300, -20, 70);
+		foreach (var view in new[]
+		{
+			View(world, Projection.Perspective()), View(world, Projection.Perspective(MathF.PI * 2 / 3)), View(world, Orthographic(40, 0.1f, 150)), View(world, Orthographic(40, -80, 150)),
+			View(world, Projection.Perspective(), 1920, 30), View(Matrix4x4.CreateScale(1, 3, 1) * world, Projection.Perspective()), View(Matrix4x4.CreateScale(-2, 2, 2) * world, Projection.Perspective()),
+		})
+		{
+			var lamps = new ExtractedLight[40];
+			for (var i = 0; i < lamps.Length; i++)
+			{
+				var at = new Transform { Translation = At(view, Between(-1.2f, 1.2f), Between(-1.2f, 1.2f), Between(0.1f, 150)) };
+				var range = i == 7 ? 200_000 : 0.3f * MathF.Pow(1000, random.NextSingle());
+				lamps[i] = i % 3 != 0
+					? ExtractedLight.From(new PointLight { Range = range }, at.ToMatrix(), new())
+					: ExtractedLight.From(new SpotLight { Range = range, OuterAngle = Between(0.02f, 1.5f), InnerAngle = 0 }, at.LookingAt(view.WorldPosition, Vector3.UnitX).ToMatrix(), new());
+			}
+			bool[] casts = [.. lamps.Select(_ => random.Next(3) == 0)];
+			foreach (var config in new[] { new(), ClusterConfig.Single, ClusterConfig.XYZ(1, 1, 24), ClusterConfig.XYZ(16, 9, 1), ClusterConfig.XYZ(4, 5, 6, new() { FarZMode = ClusterFarZMode.Constant(30) }) })
+			{
+				var (grid, lists) = Assign(config, view, lamps, casts);
+				var expected = Enumerable.Range(0, grid.Count + 1).Select(_ => new List<int>()).ToArray();
+				var alone = new ClusterLists();
+				foreach (var lamp in Enumerable.Range(0, lamps.Length).OrderBy(lamp => !casts[lamp]))
+				{
+					alone.Assign(grid, view, [lamps[lamp]], [0], [false]);
+					for (var cluster = 0; cluster <= grid.Count; cluster++)
+					{
+						if (alone.Clusters[cluster].Others == 1)
+							expected[cluster].Add(lamp);
+					}
+				}
+				for (var cluster = 0; cluster <= grid.Count; cluster++)
+				{
+					Assert.Equal(expected[cluster], ListOf(lists, cluster));
+					Assert.Equal(expected[cluster].Count(lamp => casts[lamp]), lists.Clusters[cluster].Casters);
+				}
+				if (grid.Count > 1000)
+					Assert.InRange(lists.Indices.Count, 1, expected.Sum(list => list.Count) * 3 / 4);
+			}
+		}
+	}
+
+	// Room is counted as if each cluster had a list of its own.
+	[Theory]
+	[InlineData(12)]
+	[InlineData(300)]
+	public void FullListLeavesOutTheFarthest(float range)
+	{
+		var (view, lamps) = SceneOfTheFacts(25, range);
 		lamps = lamps[..20];
 		var (grid, all) = Assign(new(), view, lamps);
 		int[] chosen = [.. Enumerable.Range(0, 20)];
 		// The last list, which has each once, takes room as well.
-		var room = all.Indices.Count(place => place < 10);
+		int RoomFor(int count) => Enumerable.Range(0, grid.Count + 1).Sum(cluster => ListOf(all, cluster).Count(place => place < count));
+		var room = RoomFor(10);
 		var lists = new ClusterLists();
 		Assert.Equal(10, lists.Assign(grid, view, lamps, chosen, new bool[20], room));
-		Assert.Equal(room, lists.Indices.Count);
+		Assert.InRange(lists.Indices.Count, 10, room - 1);
 		for (var cluster = 0; cluster <= grid.Count; cluster++)
 			Assert.Equal(ListOf(all, cluster).Where(place => place < 10), ListOf(lists, cluster));
 		Assert.Equal(9, lists.Assign(grid, view, lamps, chosen, new bool[20], room - 1));
-		Assert.Equal(20, lists.Assign(grid, view, lamps, chosen, new bool[20], all.Indices.Count));
+		Assert.Equal(20, lists.Assign(grid, view, lamps, chosen, new bool[20], RoomFor(20)));
 		Assert.Equal(0, lists.Assign(grid, view, lamps, chosen, new bool[20], 0));
 		Assert.Equal(grid.Count + 1, lists.Clusters.Count);
+		Assert.All(lists.Clusters, cluster => Assert.Equal(default, cluster));
 		Assert.Empty(lists.Indices);
 	}
 
@@ -651,6 +738,8 @@ public class ClusterTests
 		for (var i = 0; i < lamps.Length; i += 3)
 			lamps[i] = ExtractedLight.From(new SpotLight { Range = 12 }, new Transform { Translation = lamps[i].Position }.LookingAt(new(random.Next(50), 0, 0), Vector3.UnitY).ToMatrix(), new());
 		int[] chosen = [.. Enumerable.Range(0, lamps.Length)];
+		for (var i = 1; i < lamps.Length; i += 9)
+			lamps[i] = Lamp(lamps[i].Position.X, lamps[i].Position.Y, lamps[i].Position.Z, 300);
 		var casts = new bool[lamps.Length];
 		var lists = new ClusterLists();
 		Run();

@@ -95,7 +95,7 @@ internal struct ClusterGrid
 			return Count;
 		var x = (int)Math.Clamp((0.5f + 0.5f * at.X / at.W) * X, 0, X - 1);
 		var y = (int)Math.Clamp((0.5f - 0.5f * at.Y / at.W) * Y, 0, Y - 1);
-		return (y * X + x) * Z + (int)Math.Clamp(slice, 0, Z - 1);
+		return ((int)Math.Clamp(slice, 0, Z - 1) * Y + y) * X + x;
 	}
 
 	/// <summary>Not rounded, and not limited to the slices there are.</summary>
@@ -126,19 +126,33 @@ internal sealed class ClusterLists
 	// Such a light is in every cluster, and does not count for how far the slices go.
 	private const float EndlessRange = 1e5f;
 
-	/// <summary>One for each cluster, and a last one with all lights.</summary>
+	/// <summary>One for each cluster, and a last one with all lights. Neighbours with the same lights share a list.</summary>
 	public readonly List<Cluster> Clusters = [];
-	/// <summary>Places in <c>chosen</c>, those of each cluster together and in that order.</summary>
+	/// <summary>Places in <c>chosen</c>, those of each list together and in that order.</summary>
 	public readonly List<int> Indices = [];
 
-	// The clusters that each light reaches, one light after another, and where those of each end.
-	private readonly List<int> _hits = [], _ends = [];
-	// For each cluster, for those that cast shadows and for the others: how many there are, then where the next one goes.
+	// Clusters that a light reaches, from the first to before the end. Those of a light are together, and in order.
+	private readonly record struct Run(int Light, int First, int End);
+
+	// What is different in a cluster from the one before it: how many more lights it has, and whether any begins or ends here. If so it has a list of its own, and else that of the one before it.
+	private struct Change
+	{
+		public int Casters, Others;
+		public bool IsAny;
+		// How many lists there are before it.
+		public int List;
+	}
+
+	private readonly List<Run> _runs = [];
+	// One for each of Clusters, and one behind them.
+	private readonly List<Change> _changes = [];
+	// For each list, for those that cast shadows and for the others: where the next one goes.
 	private readonly List<int> _next = [];
 	// In the space of the camera, inside where dot(plane, (p, 1)) >= 0: what is right of where a column begins, and above where a row begins, which are counted from the bottom here.
 	private readonly List<Vector4> _columns = [], _rows = [];
-	// Where the slices begin.
+	// Where the slices begin, and the corners of the view there: left, bottom, right and top.
 	private readonly List<float> _slices = [];
+	private readonly List<Vector4> _corners = [];
 	// Middle and radius of the ball around each cluster, 0 until it is asked for.
 	private readonly List<Vector4> _balls = [];
 
@@ -165,7 +179,7 @@ internal sealed class ClusterLists
 	/// <param name="lights">All lights.</param>
 	/// <param name="chosen">Which of them reach into the view, the most important first.</param>
 	/// <param name="casts">For each of <paramref name="chosen"/> whether it has a shadow map.</param>
-	/// <param name="maxIndices">How many indices there may be, those of the last list too.</param>
+	/// <param name="maxIndices">How many indices there may be, those of the last list too, if no two clusters shared a list.</param>
 	/// <returns>How many of <paramref name="chosen"/> found room, from the first on. The others are in no list.</returns>
 	public int Assign(in ClusterGrid grid, in ExtractedView view, ReadOnlySpan<ExtractedLight> lights, ReadOnlySpan<int> chosen, ReadOnlySpan<bool> casts, int maxIndices = MaxIndices)
 	{
@@ -178,61 +192,85 @@ internal sealed class ClusterLists
 		}
 
 		Cut(grid, view.ClipFromView);
-		_hits.Clear();
-		_ends.Clear();
+		_runs.Clear();
 		var space = new CameraSpace(grid, view);
-		foreach (var index in chosen)
+		var (count, indices) = (0, 0);
+		for (; count < chosen.Length; count++)
 		{
-			var before = _hits.Count;
-			ref readonly var light = ref lights[index];
-			// Room for all clusters, and for the last list.
-			CollectionsMarshal.SetCount(_hits, before + grid.Count + 1);
-			var hits = CollectionsMarshal.AsSpan(_hits)[before..];
-			var count = Collect(grid, view.ClipFromView, space, light, hits);
-			hits[count++] = grid.Count;
-			CollectionsMarshal.SetCount(_hits, before + count);
-			if (_hits.Count > maxIndices)
+			var before = _runs.Count;
+			Collect(grid, view.ClipFromView, space, lights[chosen[count]], count);
+			Add(count, grid.Count, grid.Count + 1);
+			foreach (var run in CollectionsMarshal.AsSpan(_runs)[before..])
+				indices += run.End - run.First;
+			if (indices > maxIndices)
 			{
-				CollectionsMarshal.SetCount(_hits, before);
+				CollectionsMarshal.SetCount(_runs, before);
 				break;
 			}
-			_ends.Add(_hits.Count);
 		}
 		Write(grid.Count + 1, casts);
-		return _ends.Count;
+		return count;
 	}
 
-	private void Write(int clusters, ReadOnlySpan<bool> casts)
+	// Goes on with the last run of the light where it can.
+	private void Add(int light, int first, int end)
 	{
-		var next = Cleared(_next, clusters * 2);
-		var hits = CollectionsMarshal.AsSpan(_hits);
-		var start = 0;
-		for (var light = 0; light < _ends.Count; light++)
+		var runs = CollectionsMarshal.AsSpan(_runs);
+		if (runs.Length > 0 && runs[^1].Light == light && runs[^1].End == first)
+			runs[^1] = new(light, runs[^1].First, end);
+		else
+			_runs.Add(new(light, first, end));
+	}
+
+	private void Write(int count, ReadOnlySpan<bool> casts)
+	{
+		var changes = Cleared(_changes, count + 1);
+		var runs = CollectionsMarshal.AsSpan(_runs);
+		foreach (var run in runs)
 		{
-			var other = casts[light] ? 0 : 1;
-			foreach (var cluster in hits[start.._ends[light]])
-				next[cluster * 2 + other]++;
-			start = _ends[light];
+			ref var first = ref changes[run.First];
+			ref var end = ref changes[run.End];
+			first.IsAny = end.IsAny = true;
+			if (casts[run.Light])
+			{
+				first.Casters++;
+				end.Casters--;
+			}
+			else
+			{
+				first.Others++;
+				end.Others--;
+			}
 		}
 
-		var first = 0;
-		for (var i = 0; i < next.Length; i += 2)
+		CollectionsMarshal.SetCount(Clusters, count);
+		var clusters = CollectionsMarshal.AsSpan(Clusters);
+		CollectionsMarshal.SetCount(_next, count * 2);
+		var next = CollectionsMarshal.AsSpan(_next);
+		var (lists, indices, current) = (0, 0, default(Cluster));
+		for (var i = 0; i < count; i++)
 		{
-			var (casters, others) = (next[i], next[i + 1]);
-			Clusters.Add(new(first, casters, others));
-			(next[i], next[i + 1]) = (first, first + casters);
-			first += casters + others;
+			ref var change = ref changes[i];
+			change.List = lists;
+			if (change.IsAny)
+			{
+				current = new(indices, current.Casters + change.Casters, current.Others + change.Others);
+				(next[lists * 2], next[lists * 2 + 1]) = (indices, indices + current.Casters);
+				indices += current.Casters + current.Others;
+				lists++;
+			}
+			clusters[i] = current;
 		}
+		changes[count].List = lists;
 
-		CollectionsMarshal.SetCount(Indices, first);
-		var indices = CollectionsMarshal.AsSpan(Indices);
-		start = 0;
-		for (var light = 0; light < _ends.Count; light++)
+		CollectionsMarshal.SetCount(Indices, indices);
+		var places = CollectionsMarshal.AsSpan(Indices);
+		foreach (var run in runs)
 		{
-			var other = casts[light] ? 0 : 1;
-			foreach (var cluster in hits[start.._ends[light]])
-				indices[next[cluster * 2 + other]++] = light;
-			start = _ends[light];
+			var other = casts[run.Light] ? 0 : 1;
+			var end = changes[run.End].List;
+			for (var list = changes[run.First].List; list < end; list++)
+				places[next[list * 2 + other]++] = run.Light;
 		}
 	}
 
@@ -243,8 +281,14 @@ internal sealed class ClusterLists
 		Planes(_columns, grid.X, x, w);
 		Planes(_rows, grid.Y, y, w);
 		_slices.Clear();
+		_corners.Clear();
 		for (var i = 0; i <= grid.Z; i++)
-			_slices.Add(grid.StartOf(i));
+		{
+			var start = grid.StartOf(i);
+			var edge = ClusterGrid.EdgeOf(1, 1) * (grid.IsOrthographic ? 1 : start);
+			_slices.Add(start);
+			_corners.Add(new((-edge - clipFromView.M41) / clipFromView.M11, (-edge - clipFromView.M42) / clipFromView.M22, (edge - clipFromView.M41) / clipFromView.M11, (edge - clipFromView.M42) / clipFromView.M22));
+		}
 		Cleared(_balls, grid.Count);
 
 		static void Planes(List<Vector4> planes, int count, Vector4 axis, Vector4 w)
@@ -286,8 +330,8 @@ internal sealed class ClusterLists
 		public float MarginOf(Vector3 world, Vector3 center, float reach) => (0.001f * reach + 1e-6f * world.Length()) * Stretch + _perMetre * (center.Length() + reach * Stretch) + _rounding;
 	}
 
-	// Writes the clusters that a light may reach, and returns how many.
-	private int Collect(in ClusterGrid grid, in Matrix4x4 clipFromView, in CameraSpace space, in ExtractedLight light, Span<int> hits)
+	// Adds the clusters that a light may reach.
+	private void Collect(in ClusterGrid grid, in Matrix4x4 clipFromView, in CameraSpace space, in ExtractedLight light, int place)
 	{
 		var center = Vector3.Transform(light.ReachCenter, space.FromWorld);
 		var margin = space.MarginOf(light.ReachCenter, center, light.Reach);
@@ -295,14 +339,13 @@ internal sealed class ClusterLists
 		// Not `>=`: what is not a number is everywhere too.
 		if (!(light.Range <= EndlessRange && center.Length() + radius < ClusterGrid.Farthest))
 		{
-			for (var i = 0; i < grid.Count; i++)
-				hits[i] = i;
-			return grid.Count;
+			Add(place, 0, grid.Count);
+			return;
 		}
 		var (nearest, farthest) = (-center.Z - radius, -center.Z + radius);
 		var slices = CollectionsMarshal.AsSpan(_slices);
 		if (!(farthest >= slices[0]))
-			return 0;
+			return;
 
 		// The box around it, seen from where it is nearest and where it is farthest. What is behind the camera has no place in the picture.
 		nearest = MathF.Max(nearest, grid.IsOrthographic ? slices[0] : 1.2e-38f);
@@ -313,8 +356,8 @@ internal sealed class ClusterLists
 			foreach (var side in (ReadOnlySpan<float>)[-radius, radius])
 			{
 				var corner = Vector4.Transform(new Vector3(center.X + side, center.Y + side, -distance), clipFromView);
-				var place = corner.AsVector2() / corner.W;
-				(min, max) = (Vector2.Min(min, place), Vector2.Max(max, place));
+				var seen = corner.AsVector2() / corner.W;
+				(min, max) = (Vector2.Min(min, seen), Vector2.Max(max, seen));
 			}
 		}
 		var (left, right) = (Part(min.X, grid.X), Part(max.X, grid.X));
@@ -325,9 +368,20 @@ internal sealed class ClusterLists
 		var cone = hasCone ? new Cone(light, space, margin) : default;
 		var columns = CollectionsMarshal.AsSpan(_columns);
 		var rows = CollectionsMarshal.AsSpan(_rows);
-		var count = 0;
+		var corners = CollectionsMarshal.AsSpan(_corners);
+		var mayHold = !hasCone && left == 0 && right == grid.X - 1 && bottom == 0 && top == grid.Y - 1;
+		var holdsEnd = mayHold && Holds(center, radius, corners[front], slices[front]);
 		for (var z = front; z <= back; z++)
 		{
+			// With all corners of a slice the ball holds the whole slice. The last one has no end, so it is never held.
+			var holdsStart = holdsEnd;
+			holdsEnd = mayHold && Holds(center, radius, corners[z + 1], slices[z + 1]);
+			if (holdsStart && holdsEnd)
+			{
+				Add(place, z * grid.Y * grid.X, (z + 1) * grid.Y * grid.X);
+				continue;
+			}
+
 			// Cut by a plane that it is not in the middle of, what is left of the ball fits into a smaller one.
 			var (inSlice, inSliceRadius) = (center, radius);
 			var beyond = MathF.Max(slices[z] + center.Z, -center.Z - slices[z + 1]);
@@ -339,10 +393,12 @@ internal sealed class ClusterLists
 				inSliceRadius = MathF.Sqrt(radius * radius - beyond * beyond);
 			}
 
-			for (var y = bottom; y <= top; y++)
+			Vector4 slice = new(inSlice, 1);
+			// From the top, as clusters are numbered.
+			for (var y = top; y >= bottom; y--)
 			{
 				var (inRow, inRowRadius) = (inSlice, inSliceRadius);
-				var (below, above) = (-Vector4.Dot(rows[y], new(inSlice, 1)), Vector4.Dot(rows[y + 1], new(inSlice, 1)));
+				var (below, above) = (-Vector4.Dot(rows[y], slice), Vector4.Dot(rows[y + 1], slice));
 				beyond = MathF.Max(below, above);
 				if (beyond > 0)
 				{
@@ -352,22 +408,32 @@ internal sealed class ClusterLists
 					inRowRadius = MathF.Sqrt(inSliceRadius * inSliceRadius - beyond * beyond);
 				}
 
+				Vector4 row = new(inRow, 1);
 				var (from, to) = (left, right);
-				while (from <= to && Vector4.Dot(columns[from + 1], new(inRow, 1)) > inRowRadius)
+				while (from <= to && Vector4.Dot(columns[from + 1], row) > inRowRadius)
 					from++;
-				while (from <= to && -Vector4.Dot(columns[to], new(inRow, 1)) > inRowRadius)
+				while (from <= to && -Vector4.Dot(columns[to], row) > inRowRadius)
 					to--;
-				for (var x = from; x <= to; x++)
+				var first = (z * grid.Y + grid.Y - 1 - y) * grid.X;
+				for (var x = from; hasCone && z < grid.Z - 1 && x <= to; x++)
 				{
-					// Rows are counted from the top.
-					var cluster = ((grid.Y - 1 - y) * grid.X + x) * grid.Z + z;
-					if (!hasCone || z == grid.Z - 1 || cone.Meets(BallOf(grid, clipFromView, cluster, x, y, z)))
-						hits[count++] = cluster;
+					if (cone.Meets(BallOf(grid, clipFromView, first + x, x, y, z)))
+						continue;
+					if (from < x)
+						Add(place, first + from, first + x);
+					from = x + 1;
 				}
+				if (from <= to)
+					Add(place, first + from, first + to + 1);
 			}
 		}
-		return count;
 
+		static bool Holds(Vector3 center, float radius, Vector4 corners, float distance)
+		{
+			// Of the four, the one farthest away.
+			var away = Vector2.Max(Vector2.Abs(corners.AsVector2() - center.AsVector2()), Vector2.Abs(new Vector2(corners.Z, corners.W) - center.AsVector2()));
+			return new Vector3(away, distance + center.Z).LengthSquared() <= radius * radius;
+		}
 		static int Part(float place, int count) => (int)Math.Clamp((0.5f + 0.5f * place) * count, 0, count - 1);
 		static int Slice(in ClusterGrid grid, float distance) => (int)Math.Clamp(grid.SliceOf(distance), 0, grid.Z - 1);
 	}
