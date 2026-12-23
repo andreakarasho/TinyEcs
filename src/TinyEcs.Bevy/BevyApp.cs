@@ -291,8 +291,9 @@ internal sealed class EventChannel<T> : IEventChannel
 	/// <summary>The end of a frame.</summary>
 	public void Flush()
 	{
-		using var toNotify = new PooledList<T>(8);
-		using var observersSnapshot = new PooledList<Action<T>>(4);
+		// Rented only once something is added: the runtime empties the pool when memory is scarce, and then a frame without events would allocate.
+		using var toNotify = default(PooledList<T>);
+		using var observersSnapshot = default(PooledList<Action<T>>);
 		bool haveWork = false;
 
 		lock (_lock)

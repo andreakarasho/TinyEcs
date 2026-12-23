@@ -251,6 +251,18 @@ public class ImageTests
 		}
 	}
 
+	// Reading past the end throws, also where a decoder only tries: these files have the least to try on.
+	[Theory]
+	[InlineData("tga")]
+	[InlineData("bmp")]
+	public void SmallestFilesAreRead(string kind)
+	{
+		byte[] pixel = [30, 20, 10]; // blue first
+		byte[] file = kind == "tga" ? [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, .. pixel] : [.. Bmp(1, 1)[..54], .. pixel, 0];
+		Assert.Equal((1, 1), Image.SizeOf(file));
+		Assert.Equal([10, 20, 30, 255], Image.FromEncoded(file).Data);
+	}
+
 	[Fact]
 	public void BmpWithRowsFromTheTopHasASize()
 	{

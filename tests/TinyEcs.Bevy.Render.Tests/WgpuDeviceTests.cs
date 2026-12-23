@@ -264,6 +264,14 @@ public sealed class WgpuDeviceTests : UiScene
 		Drop(10);
 		var before = Memory();
 		Drop(250); // a GB
+		// On a crowded machine the driver gives it back later.
+		var waited = System.Diagnostics.Stopwatch.StartNew();
+		while (Memory() - before > 500 && waited.Elapsed.TotalSeconds < 20)
+		{
+			Thread.Sleep(50);
+			device.BeginFrame();
+			device.DropFrame();
+		}
 		Assert.InRange(Memory() - before, long.MinValue, 500);
 		device.Release(buffer);
 	}

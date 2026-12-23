@@ -62,6 +62,27 @@ namespace TinyEcs.Tests
 		public void AnEventIsGoneAfterTheFrameThatFollowsIt()
 			=> Assert.Equal(new[] { "3:2", "3:3", "7:6", "7:7" }, Read(Stage.PostUpdate, 8, f => f % 4 == 3));
 
+		private struct Sound { public int Id; }
+
+		// Arrays from the shared pool are not free: the runtime empties it when memory is scarce, and then a frame without events allocated.
+		[Fact]
+		public void AFrameWithoutEventsRentsNoArray()
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddSystem((EventReader<Sound> r) => { foreach (var _ in r) { } }).InStage(Stage.Update).Build();
+			for (var i = 0; i < 3; i++)
+				app.Update();
+			long Allocated<T>()
+			{
+				var before = System.GC.GetAllocatedBytesForCurrentThread();
+				System.Buffers.ArrayPool<T>.Shared.Rent(16);
+				return System.GC.GetAllocatedBytesForCurrentThread() - before;
+			}
+			// One that was rented before would come back from the pool.
+			Assert.True(Allocated<Sound>() > 0);
+			Assert.True(Allocated<System.Action<Sound>>() > 0);
+		}
+
 		[Fact]
 		public void ObserversAndEveryReaderGetEachEventOnce()
 		{
