@@ -363,7 +363,7 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 
 - `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
-- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`): those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Prepass.cs` draws depth, normal and motion before the lit pass, for `AmbientOcclusion.cs`, `TemporalAntiAliasing.cs`, `MotionBlur.cs` and `DepthOfField.cs`: a camera without one of these has none. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
+- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are at `@group(3)`, written before the passes (`LightRender.cs`): suns, shadow matrices and fog in one uniform, point and spot lights in three storage buffers (lights, clusters, indices). In each cluster those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Prepass.cs` draws depth, normal and motion before the lit pass, for `AmbientOcclusion.cs`, `TemporalAntiAliasing.cs`, `MotionBlur.cs` and `DepthOfField.cs`: a camera without one of these has none. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
@@ -381,10 +381,26 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `RenderStages.Extract` (game app, after `Stage.Last`) is the only place that touches both: a system copies into `RenderRes<T>`, a resource of the render app. No allocation per frame.
 - `RenderStages.Render` runs the render app: `RenderSteps.PrepareAssets` → `PrepareViews` → `Queue` → `PhaseSort` → `Prepare`, then the schedule `Core2d` or `Core3d` once per camera, then `Finish` (`FinishSets.Ui`, `FinishSets.Present`).
 - A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs`, `MeshRender.cs` and `Mesh3dRender.cs` are the examples.
+- `Mesh3dRender.cs` adds one `PhaseItem` per group and view to `Opaque` and `AlphaMask`, not one per mesh: `MeshGroups` counts the meshes of each group (material, mesh, mirrored, unshadowed) in parts and gives each its place in the buffer, as a stable sort would. What blends is one item per mesh.
 - Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
 - The prepass draws the lists `Opaque` and `AlphaMask` a second time, with the drawers that are an `IPrepassDrawer`: only that of `Mesh3d`. The lit pass goes on with its depth. `Prepasses` keeps the `CameraRecord` of each camera: its matrix of the last frame and the history of TAA.
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
+
+**Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
+- A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
+- `ClusterGrid.ClusterOf` in C# and `tinyecs_cluster_of` in `PbrShader.cs` are the same formula, line by line: change both.
+- Neighbours with the same lights share a list. The limit `ClusterLists.MaxIndices` counts as if they did not: clusters times lamps.
+
+**Work in parts** (`App.PartsFor`, `App.RunParts`, both internal; `QueryRows`, `HierarchyWalk`): transforms, visibility, extraction and grouping of 3D meshes.
+- A part only reads the world and writes components in place. No `Commands`, no `SetChanged`, no filter that asks for ticks, no iterator or lookup of a `Query`: those write into the query. The caller matches with `QueryRows.Match`; a part takes its rows with `Of`, which may be none, and finds a single entity with `World.TryGetRow`.
+- Nor may a part be the first to ask for a component type: register it in `Build`.
+- The result must not depend on the number of threads: `ThreadTests`, `HierarchyParts`. A row has one writer.
+- Keep the delegate in a field, or each call allocates one. Lists that parts write to must not share cache lines: that made extraction up to three times slower.
+- Below `App.FewThings` (2000) the caller works alone, as when another system has the threads. Tests set it to 1. `ThreadingMode.Single` starts no thread: `SingleStartsNoThread`.
+- `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
+
+**DXC**: `WgpuDevice.Create` uses `dxcompiler.dll` beside the program on DX12, and opens the device anew without it when it does not work. It is not in the repository. DXC refuses labels with `::`, so wgpu gets them with a space.
 
 **Rules**:
 - Errors while drawing never throw into the game: `RenderDevice.Errors` → `App.ReportError`, each message once. One invalid draw drops the frame.
@@ -392,7 +408,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - With `Hdr` that texture is `Rgba16Float`, `view.tonemapping` is 0, and materials return light, limited to 65504: infinity ends as black. `FinalPass.cs` then mixes in the bloom, applies the tone curve and, with `Fxaa`, smooths. Without `Hdr`
   materials apply the curve themselves. A camera without effects records the same passes as before: `CameraWithoutHdrRecordsWhatItDid`.
 - New names in `tinyecs::pbr` and `tinyecs::tonemapping` begin with `tinyecs_`: a user's shader may have any other. `View` keeps its fields and its 160 bytes.
-- A lit shader takes 1.3 seconds to compile on DX12. Each place that calls a function compiles it anew there: call `fetch_directional_shadow` in one place only.
+- A lit shader takes 1.3 seconds to compile on DX12 with FXC. Each place that calls a function compiles it anew there: call `fetch_directional_shadow`, `fetch_spot_shadow` and `fetch_point_shadow` in one place only.
 - `Support/WholeScene.cs` and the scene of `BlankDeviceTests` have one of everything: add what is new to both. That is what checks 0 bytes per frame, any order of systems, and that everything is released.
 - Two targets, depth that is loaded, and textures with samples in shaders need `RenderDevice.CanPrepass`; compute shaders need `CanCompute`, and write four textures at most. Both are false unless a device overrides them: without them the effects are left out, which is reported.
 - A buffer or texture is written before the first command of the frame that uses it: `BlankDeviceTests` finds what breaks this and the other rules of `RenderDevice`, without a GPU. Another device: `docs/render.md`, "Another implementation".
@@ -406,9 +422,10 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
-`WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with.
+`WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
 
 ## Audio (`docs/audio.md`)
 

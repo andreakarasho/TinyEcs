@@ -669,6 +669,33 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void LampsSeenFromAbove()
+	{
+		using var h = New3d();
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(ClusterConfig.FixedZ(zSlices: 4))      // instead of 24
+				.Insert(Transform.FromXYZ(0, 40, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(60, 60)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
+			for (var i = 0; i < 100; i++)
+				commands.Spawn().Insert(new PointLight { Range = 3 }).Insert(Transform.FromXYZ(i % 10 * 8 - 36, 2, i / 10 * 8 - 36));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+
+		// 1.9 pixels for a metre: under the lamp at (4, 4), and between four of them.
+		Assert.True(h.Pixel(39, 39).R > h.Pixel(32, 32).R + 60, $"{h.Pixel(39, 39)}, {h.Pixel(32, 32)}");
+		var few = h.Render.ReadImage(h.Target);
+		app.GetWorld().Get<ClusterConfig>(Only<Camera3d>(app)) = new();
+		h.Frame();
+		Assert.All(few.Zip(h.Render.ReadImage(h.Target)), pair => Assert.InRange(pair.First - pair.Second, -1, 1));
+	}
+
+	[GpuFact]
 	public void ShadowsOnTheFloor()
 	{
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));

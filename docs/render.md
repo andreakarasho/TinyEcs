@@ -156,6 +156,9 @@ app.AddSystem((Query<Data<Transform>, With<Tank>> tanks, Res<Time> time) =>
 - `new Transform()` has scale 1. `default(Transform)` has scale 0, so nothing shows.
 - A child of an entity without a `Transform` is placed in the world, as if it had no
   parent.
+- Link with `AddChild` and `RemoveChild`, and do not insert a `Parent` by hand. An entity whose `Parent` names
+  another than the one that has it among its `Children` is not computed: it stays at its last place, and its visibility
+  stays too.
 
 `GlobalTransform` is where the entity ended up in the world, a matrix for row vectors
 (`Vector3.Transform(point, matrix)`). `TransformPlugin` adds it and writes it in
@@ -375,7 +378,7 @@ app.GetResource<SdlWindow>().Dispose();
 
 The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all. The keys 1 to 9 turn its effects on and off, and so
 does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
-picture, and `--stress 10000` measures.
+picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, and `--still` for cubes that do not turn.
 
 ### Lights
 
@@ -390,11 +393,42 @@ picture, and `--stress 10000` measures.
 - `Range`, 20 metres, is where a point or spot light ends. A larger `Radius` makes its highlights larger.
 - A light needs no more than its component. A hidden one is dark, and one with `RenderLayers` lights only what the cameras of
   these layers see: all of it, as in Bevy.
-- 64 point and spot lights together and 4 directional ones shine for each camera. Of more, the 64 nearest to it that reach into
-  its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
+- All point and spot lights that reach into the view of a camera shine: see [many lamps](#many-lamps). Of directional ones 4 do for each camera: of
+  more, those that cast shadows first, then those with the lowest entity id. That is reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture: see [tone curves](#tone-curves).
+
+### Many lamps
+
+There may be hundreds of point and spot lights. The view of a camera is cut into clusters, and a pixel adds up only the lamps that may reach into its own.
+
+- **Keep `Range` short.** The GPU pays in each pixel for each lamp that reaches there. Lamps that reach everything are cheap for the CPU, but every one of them counts in
+  every pixel, as do many that all reach the same place.
+- The room of a camera is 4,194,304 places, and a lamp takes one in each cluster that it reaches. With the default clusters more than 1,000 lamps that reach everything
+  fit in. When it is full, the lamps that are farthest from the camera do not shine, and that is reported once for each camera.
+- A material whose shader moves the `world_position` out of the view, or gives none, gets all lamps of the camera there, and pays for each.
+
+Every `Camera3d` gets a `ClusterConfig`, which says how its view is cut. The default suits most scenes. Seen from above, all lamps are about as far away: then
+few slices are better, as each is cut into more parts.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(ClusterConfig.FixedZ(zSlices: 4))      // instead of 24
+    .Insert(Transform.FromXYZ(0, 40, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+```
+
+| `ClusterConfig` | |
+|---|---|
+| `FixedZ(4096, 24)` (default) | At most so many clusters, in so many slices from near to far. Each slice is cut into parts that are about square on the screen. |
+| `XYZ(16, 9, 24)` | So many across, from top to bottom, and from near to far. |
+| `Single` | One: each pixel adds up all lamps of the camera. For a few that reach everything, or to compare with. |
+| `None` | No point or spot light shines for this camera, as for one that shows a scene in the light of the sun alone. |
+
+- `FixedZ` and `XYZ` take a `ClusterZConfig` too. `FirstSliceDepth`, 5, is where the first slice ends; the others get deeper with the distance. In an orthographic view all are equally deep.
+  `FarZMode` is how far they go: as far as the lamps in view reach, or `ClusterFarZMode.Constant(depth)`. What is farther away belongs to the last slice, so no lamp goes out there.
+- With more than 4096 clusters, or numbers that make no sense, as in `default(ClusterConfig)`, the default is used, and that is reported once for each camera.
 
 ### Shadows
 
@@ -541,7 +575,7 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 ```
 
 `pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the fog, the tone curve and the alpha. Without a `world_position` it
-has no fog. Make a `PbrInput` with `pbr_input_new()`, not with its constructor: it gets new fields, `fog` is one.
+has no fog, and adds up [all lamps](#many-lamps) of the camera. Make a `PbrInput` with `pbr_input_new()`, not with its constructor: it gets new fields, `fog` is one.
 `MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 
@@ -1310,7 +1344,7 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderStages.Extract` | the game | Systems copy what is drawn into resources of the render app, through `RenderRes<T>`. |
 | `RenderStages.Render` | the game | Runs the render app: |
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
-| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. After them the shadow maps of spot and point lights are drawn. |
+| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. 3D meshes that do not blend have one item for all that are one draw. After them the shadow maps of spot and point lights are drawn. |
 | `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
 | `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `Prepass`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
@@ -1368,15 +1402,25 @@ sealed class CountPlugin : IPlugin
 - **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
   `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
 
-**How fast.** `--stress N` of both samples draws without vertical sync, and prints the time of the frames and the part the CPU takes.
+**How fast.** `--stress N` of both samples draws without vertical sync, and prints the time of the frames and the part the CPU takes. That of 3D also prints what each step takes, and with
+`--screenshot` how long the GPU was still busy after the CPU.
 On an RTX 4080, in 1600x900:
 
 | | Vulkan | DirectX 12 |
 |---|---|---|
-| `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
-| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
+| `TinyEcsRender --stress 100000`: moving sprites | TODO-NUMBERS ms | not measured |
+| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | TODO-NUMBERS ms | TODO-NUMBERS ms |
+| `TinyEcsRender3d --stress 100000`: the same with more cubes | TODO-NUMBERS ms | TODO-NUMBERS ms |
+| `TinyEcsRender3d --stress 1000 --lights 1000 --range 5`: many small lamps | TODO-NUMBERS ms | TODO-NUMBERS ms |
 
-What the effects cost: in a window of 2400x1350 with 10,000 cubes `sky,light,fog,bloom,fxaa` together add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
+**On several cores.** Transforms, visibility and the meshes of 3D are shared out among a few threads, each of them once there are 2,000 things to go through. The picture is the same with any number of threads.
+
+- An app has one thread less for that than the machine has cores, at most 4, beside the one that calls `Update`, and as many again for systems that run at the same time. `TINYECS_WORKERS`, an environment
+  variable that is read when the app is made, sets another number. With one or two cores they bring little or nothing. `ThreadingMode.Single` starts none.
+- When two systems want these threads at the same time, one gets them and the other works alone. So of two types of material whose meshes are extracted at the same time, one runs on one thread.
+- Meshes that do not blend, with the same mesh and material, are one draw, however many there are. Different ones are a draw each, which is most of the work with thousands of them: share the handles.
+
+What the effects cost was measured before a pixel paid only for the lamps of its cluster, in both tables below: compare the rows, as whole frames are faster now. In a window of 2400x1350 with 10,000 cubes `sky,light,fog,bloom,fxaa` together add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
 the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot out.png --scale 4 --effects ...`, 5120x2880 pixels, on the same machine.
 
 | `--effects` | Vulkan | DirectX 12 |
@@ -1408,10 +1452,27 @@ where the CPU sets the pace, a prepass made no difference that could be told fro
 Depth of field costs more, the wider the blur. With every pixel at the widest, beside `ssao`, in one run each: `Bokeh` of 64 pixels 11.8 and 12.0 ms, `Bokeh` of 256 pixels 29.2 and 30.5 ms, `Gaussian` of 256 pixels 13.7 and 14.3 ms.
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
-second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
+second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
 object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. So a game
-freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan, or show one object of
+freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
 each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
+
+**DXC compiles faster.** It is Microsoft's newer compiler. When its file `dxcompiler.dll` lies beside your program, in `AppContext.BaseDirectory`, `WgpuPlugin` has DirectX 12 use it. TinyEcs does not
+come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU:
+
+| DirectX 12 with FXC | DirectX 12 with DXC | Vulkan |
+|---|---|---|
+| TODO-NUMBERS ms | TODO-NUMBERS ms | TODO-NUMBERS ms |
+
+- Only DirectX 12 has a use for it. With Vulkan the file changes nothing, and later frames are as fast with one compiler as with the other.
+- Microsoft offers it in three places (looked up in December 2026): the [releases of DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler/releases), a zip of 31 MB; the NuGet package
+  [Microsoft.Direct3D.DXC](https://www.nuget.org/packages/Microsoft.Direct3D.DXC), 51 MB; and the Windows SDK, in `Windows Kits\10\Redist\D3D\x64`. Take the file for the architecture of your program. Only that of the
+  SDK was tried, version 1.9.2602 for x64, which has the 14 MB.
+- The project and the NuGet package have the University of Illinois Open Source License, which allows you to pass the file on together with its notice. Read the licence that comes with the file you take.
+- `dxil.dll` is not needed beside it: not with the version that was tried, and according to Microsoft not since [1.8.2502](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.8.2502).
+- A file that cannot be used is reported once, under `shader compiler`, and FXC compiles. Without `WGPU_BACKEND` a machine may then get Vulkan where it would have got DirectX 12: that is not reported, and
+  `RenderDevice.GraphicsApi` tells.
+- In messages of wgpu itself the name of a shader has a space for `::`.
 
 ## Another implementation
 
@@ -1427,7 +1488,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that the vertex shader reads.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
@@ -1579,6 +1640,9 @@ These are the names that a stage can have, and what is defined for it:
 **With `CanPrepass`, `tinyecs::mesh3d_vertex` must give the same position with `PREPASS` and without, to the last bit**, or lit meshes have holes or flicker. Compute it in the same way in both, and keep the `@invariant` that it
 has in WGSL: `precise` in HLSL, `invariant` in GLSL.
 
+The lamps of a lit shader are in three storage buffers of `@group(3)`, for all cameras together: `@binding(10)` the point and spot lights, `11` the clusters, and `12` the indices of the lights in each. A version of your
+own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrShader.cs` does, or lamps go out.
+
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
@@ -1671,6 +1735,12 @@ One thing changed with ambient occlusion, TAA, motion blur and depth of field:
 - **A `PrepassFragmentShader`** that returns nothing keeps its shadows, and only those: a `Mask` with one is left out of the [prepass](#the-prepass), which is reported once a camera has one of these effects. Let it return a
   `tinyecs_PrepassOutput`, as [here](#a-3d-material-of-your-own).
 
+Three things changed when lamps went into [clusters](#many-lamps) and the work onto several cores. No code has to change for them:
+
+- **All point and spot lights shine**, not only the 64 nearest: a scene with more of them is brighter.
+- **A `Parent` that was inserted by hand** no longer moves an entity with the parent that has it among its `Children`: link with `AddChild`, as [here](#transforms).
+- **`RenderPhases`** has one item in `Opaque` and `AlphaMask` for all 3D meshes that are one draw, not one for each mesh. That matters only to a system of yours that counts them.
+
 If you wrote a [device of your own](#another-implementation):
 
 - **`RenderDevice.Write` for textures** has a new last parameter, `int layer`: the layer to write to. Without it your override does not compile.
@@ -1679,6 +1749,9 @@ If you wrote a [device of your own](#another-implementation):
 - **`CanPrepass` and `CanCompute`** are new, and false until you override them. Until then the renderer asks nothing new of your device, and TAA, ambient occlusion and the two blurs are left out, which is reported.
 - **Shaders**, if you bring your own version of them: `tinyecs::final_pass`, `fxaa`, `bloom`, `skybox` and `environment_filter` are new, `tinyecs::blit` is the vertex shader of the first three, and those of
   sprites, `ColorMaterial` and `StandardMaterial` have changed. The effects with a prepass have [their own](#shaders-1).
+- **Lamps in clusters** add nothing to `RenderDevice`, but a fragment shader now reads three storage buffers. A device that translates the text of shaders goes on working. One with its own versions has to change that of
+  `tinyecs::standard_material`, and those of the game's materials that are lit: the array of 64 lights is gone from the uniform at `@group(3) @binding(0)`, whose other fields have moved, and the lamps are
+  in [three buffers](#shaders-1).
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
@@ -1699,7 +1772,7 @@ If you wrote a [device of your own](#another-implementation):
   smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
   begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
   has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
-- **DirectX 12** freezes for about a second when a kind of lit material is first drawn: see [How fast](#the-render-app), at its end.
+- **DirectX 12** freezes for about a second when a kind of lit material is first drawn, and for less with DXC: see [How fast](#the-render-app), at its end.
 - **DirectX 12 on NVIDIA cards.** With `Msaa`, edges below something see-through are less smooth than on Vulkan. It is a fault of the driver, seen on an RTX 4080. Use Vulkan, or `Fxaa` with `Msaa.Off`.
 - **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
