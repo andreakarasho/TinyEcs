@@ -55,4 +55,55 @@ internal static class EffectMath
 		}
 		return count > 0 ? sum / count : color;
 	}
+
+	/// <summary>A picture after <c>DepthOfField</c>, row by row.</summary>
+	/// <param name="diameterOf">How many pixels wide a point becomes, by its depth.</param>
+	/// <param name="isHexagon">Of <c>Bokeh</c>; else a soft spot.</param>
+	public static Vector4[] OutOfFocus(Func<int, int, Seen> picture, int width, int height, Func<float, float> diameterOf, bool isHexagon)
+	{
+		// The first pass, or the second, along one direction.
+		Func<int, int, Seen> Along(Func<int, int, Seen> from, float x, float y)
+		{
+			var blurred = new Seen[width * height];
+			for (var i = 0; i < blurred.Length; i++)
+			{
+				Vector2 place = new(i % width + 0.5f, i / width + 0.5f);
+				var seen = from(i % width, i / width);
+				var diameter = diameterOf(seen.Depth);
+				var (sum, weights) = (Vector4.Zero, 0f);
+				void Add(int step, float weight)
+				{
+					sum += Filtered(from, width, height, place + step * new Vector2(x, y)) * weight;
+					weights += weight;
+				}
+				if (diameter < 1)
+					Add(0, 1);
+				else if (isHexagon)
+					Enumerable.Range(0, (int)MathF.Round(diameter / 2) + 1).ToList().ForEach(step => Add(step, 1));
+				else
+				{
+					var sigma = diameter / 4;
+					// Two pixels at a time to each side, so always an even number of them.
+					var most = (int)MathF.Ceiling(sigma * 1.5f);
+					most += most % 2;
+					Enumerable.Range(-most, 2 * most + 1).ToList().ForEach(step => Add(step, MathF.Exp(-step * step / (2 * sigma * sigma))));
+				}
+				blurred[i] = seen with { Color = sum / weights };
+			}
+			return (x, y) => blurred[y * width + x];
+		}
+		static Func<int, int, Seen> Mean(Func<int, int, Seen> a, Func<int, int, Seen> b) => (x, y) => a(x, y) with { Color = (a(x, y).Color + b(x, y).Color) / 2 };
+
+		Func<int, int, Seen> result;
+		if (isHexagon)
+		{
+			// Down, and up to each side: each two of the three directions make a rhombus with a corner at the pixel.
+			var (right, up) = (MathF.Cos(MathF.PI / 6), -MathF.Sin(MathF.PI / 6));
+			var down = Along(picture, 0, 1);
+			result = Mean(Along(down, right, up), Along(Mean(down, Along(picture, right, up)), -right, up));
+		}
+		else
+			result = Along(Along(picture, 1, 0), 0, 1);
+		return [.. Enumerable.Range(0, width * height).Select(i => result(i % width, i / width).Color)];
+	}
 }
