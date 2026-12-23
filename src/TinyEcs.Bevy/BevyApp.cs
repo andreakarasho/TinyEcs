@@ -634,6 +634,26 @@ public partial class App
 			: new SequentialSystemExecutor(),
 	};
 
+	/// <summary>With less than that many things a system does its work alone.</summary>
+	// To cull boxes and write their instances, two calls of RunParts with 4 workers, took on 28 threads, alone / in
+	// parts, in microseconds: 500 things 14 / 15, 1000 29 / 19, 2000 57 / 28, 5000 144 / 47, 100,000 2905 / 601. An
+	// empty call takes 8, and 14 go by until all are awake. Below 2000 there are 30 to win at most, for four cores woken.
+	internal int FewThings = 2000;
+
+	/// <summary>In how many parts to go through so many things: 1 for less than <see cref="FewThings"/>, or without threads.</summary>
+	// Two for each thread: with 100,000 even things 1, 2 and 4 took the same (611, 601, 594 microseconds), but
+	// with only the first half of them in view 593, 373 and 370. For the workers, 1 / 2 / 3 / 4 / 7 of them took
+	// 1458 / 1028 / 736 / 601 / 554, and 7 are slower than 4 up to 5000 things: they keep the number of the systems.
+	internal int PartsFor(int things) => things < FewThings || _executor.Threads == 1 ? 1 : _executor.Threads * 2;
+
+	/// <summary>
+	/// Runs <c>work(part, parts)</c> once for each part from 0, on several threads where the app has them, and comes back
+	/// when all have ended. If some threw, it then throws one of those exceptions. Systems may call it at the same time,
+	/// and a part may as well: who finds the threads taken runs its parts alone. A part only reads the world and writes
+	/// to components in place: no <see cref="Commands"/>, no <see cref="Query{TQueryData}"/>, no filter that asks for ticks.
+	/// </summary>
+	internal void RunParts(Action<int, int> work, int parts) => _executor.RunParts(work, parts);
+
 	// Call this after all systems and stages are added (before first Run())
 	private void BuildExecutionOrder()
 	{

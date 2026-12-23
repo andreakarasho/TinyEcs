@@ -17,11 +17,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Internal in both. -->
-    <Compile Include="..\TinyEcs.Bevy\QueryWriting.cs" Link="Camera\QueryWriting.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
     <EmbeddedResource Include="Assets\Luts\tony_mc_mapface.dds" LogicalName="tony_mc_mapface.dds" />
     <None Include="Assets\Luts\tony_mc_mapface.LICENSE-MIT.txt" Pack="true" PackagePath="\" />
   </ItemGroup>
