@@ -55,6 +55,7 @@ An entity with an `AudioPlayer` starts to play in `Stage.PostUpdate` of the fram
 | `Speed` | 1 | from 0.01 to 100; 2 is twice as fast, and an octave higher |
 | `Paused`, `Muted` | false | starts so |
 | `Spatial`, `SpatialScale` | false, none | [a place in the world](#sounds-with-a-place) |
+| `Ears` | none | what each ear gets, from 0 to 1, of a sound without a place: `new EarGains(1, 0.5f)` is more to the left |
 | `StartPosition`, `Duration` | none | the part of the recording that is played, and repeated in a loop |
 
 | `Mode` | At the end |

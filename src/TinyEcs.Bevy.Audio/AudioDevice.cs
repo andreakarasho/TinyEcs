@@ -36,7 +36,7 @@ public readonly record struct VoiceSettings()
 	public TimeSpan? Duration { get; init; }
 	/// <summary>As in <see cref="AudioDevice.SetGain"/>.</summary>
 	public float Gain { get; init; } = 1;
-	/// <summary>As in <see cref="AudioDevice.SetEars"/>; none for a sound without a place, whose channels go out as they are.</summary>
+	/// <summary>As in <see cref="AudioDevice.SetEars"/>; none for channels that go out as they are.</summary>
 	public EarGains? Ears { get; init; }
 	/// <summary>As in <see cref="AudioDevice.SetSpeed"/>.</summary>
 	public float Speed { get; init; } = 1;
