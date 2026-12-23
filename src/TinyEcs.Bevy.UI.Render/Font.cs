@@ -11,33 +11,35 @@ public sealed unsafe class Font
 {
 	private readonly stbtt_fontinfo _info;
 	private readonly int _ascent, _descent, _capHeight, _inkBottom;
+	private readonly bool _isHeavy;
 
-	private Font(stbtt_fontinfo info)
+	private Font(stbtt_fontinfo info, float lineGap, bool isHeavy)
 	{
-		_info = info;
-		int ascent, descent, lineGap, bottom, top;
-		stbtt_GetFontVMetrics(info, &ascent, &descent, &lineGap);
+		(_info, LineGap, _isHeavy) = (info, lineGap, isHeavy);
+		int ascent, descent, gap, bottom, top;
+		stbtt_GetFontVMetrics(info, &ascent, &descent, &gap);
 		(_ascent, _descent) = (ascent, descent);
 		_capHeight = stbtt_GetGlyphBox(info, Glyph('H'), null, null, null, &top) != 0 ? top : ascent;
 		_inkBottom = stbtt_GetGlyphBox(info, Glyph('g'), null, &bottom, null, null) != 0 ? bottom : descent;
 	}
 
 	/// <summary>Loads a TTF or OTF file, as <see cref="FromBytes"/> does.</summary>
-	public static Font FromFile(string path) => FromBytes(File.ReadAllBytes(path));
+	public static Font FromFile(string path, float lineGap = 0) => FromBytes(File.ReadAllBytes(path), lineGap);
 
 	/// <summary>
 	/// Makes a font of the bytes of a TTF or OTF file, which are copied. Take them from a source you trust: the glyphs
 	/// inside are read without a check, so a damaged or malicious file can end the process.
 	/// </summary>
+	/// <param name="lineGap">Pixels added under every line, at any size. The gap the file asks for is not used.</param>
 	/// <exception cref="InvalidDataException">The bytes are no font, are cut short, have no table for Unicode, as some symbol fonts, or its lines have no height.</exception>
-	public static Font FromBytes(byte[] data)
+	public static Font FromBytes(byte[] data, float lineGap = 0)
 	{
 		Font font;
 		try
 		{
 			if (!TablesFit(data) || CreateFont(data, 0) is not { } info)
 				throw new InvalidDataException("Not a TrueType or OpenType font.");
-			font = new Font(info);
+			font = new Font(info, lineGap, false);
 		}
 		catch (Exception e) when (e is not InvalidDataException)
 		{
@@ -48,6 +50,9 @@ public sealed unsafe class Font
 			throw new InvalidDataException("The font's ascender is not above its descender.");
 		return font;
 	}
+
+	/// <summary>The same face with thicker strokes, for a family that has no bold one. Text stays as wide.</summary>
+	public Font Heavier() => new(_info, LineGap, true);
 
 	// stb_truetype reads through pointers and checks no length.
 	private static bool TablesFit(ReadOnlySpan<byte> data)
@@ -68,7 +73,10 @@ public sealed unsafe class Font
 	}
 
 	/// <summary>Distance between the baselines of two lines at this size.</summary>
-	public float LineHeight(float px) => px;
+	public float LineHeight(float px) => px + LineGap;
+
+	/// <summary>What is added under every line.</summary>
+	public float LineGap { get; }
 
 	/// <summary>Distance from a line's top to its baseline.</summary>
 	public float Ascent(float px) => _ascent * Scale(px);
@@ -82,23 +90,25 @@ public sealed unsafe class Font
 	private float Scale(float px) => px / (_ascent - _descent);
 
 	/// <summary>The glyph of a character; 0, the missing glyph, when the font lacks it.</summary>
-	internal int Glyph(int codepoint) => stbtt_FindGlyphIndex(_info, codepoint);
+	public int Glyph(int codepoint) => stbtt_FindGlyphIndex(_info, codepoint);
 
-	internal float Advance(int glyph, float px)
+	/// <summary>How far the pen goes from a glyph to the next.</summary>
+	public float Advance(int glyph, float px)
 	{
 		int advance, bearing;
 		stbtt_GetGlyphHMetrics(_info, glyph, &advance, &bearing);
 		return advance * Scale(px);
 	}
 
-	internal float Kerning(int left, int right, float px) => stbtt_GetGlyphKernAdvance(_info, left, right) * Scale(px);
+	/// <summary>What is added to the advance of a glyph before another.</summary>
+	public float Kerning(int left, int right, float px) => stbtt_GetGlyphKernAdvance(_info, left, right) * Scale(px);
 
 	/// <summary>
 	/// Coverage of a glyph; false when it has no ink. The missing glyph always has some. The coverage is null when a side
 	/// is over <paramref name="largest"/>: the size of a malformed glyph can be more than there is memory for, and its
 	/// area more than an int counts.
 	/// </summary>
-	internal bool Rasterize(int glyph, float px, out GlyphBitmap bitmap, int largest = 4096)
+	public bool Rasterize(int glyph, float px, out GlyphBitmap bitmap, int largest = 4096)
 	{
 		var scale = Scale(px);
 		int x0, y0, x1, y1;
@@ -111,12 +121,30 @@ public sealed unsafe class Font
 			bitmap = MissingBox(px, largest);
 			return true;
 		}
-		if (Math.Max(bitmap.Width, bitmap.Height) > largest)
+		var thicker = _isHeavy ? Math.Max(1, (int)MathF.Round(px / 24)) : 0;
+		if (Math.Max(bitmap.Width + thicker, bitmap.Height) > largest)
 			return true;
 		bitmap.Coverage = new byte[bitmap.Width * bitmap.Height];
 		fixed (byte* coverage = bitmap.Coverage)
 			stbtt_MakeGlyphBitmap(_info, coverage, bitmap.Width, bitmap.Height, bitmap.Width, scale, scale, glyph);
+		if (thicker > 0)
+			bitmap = Thicken(bitmap, thicker);
 		return true;
+	}
+
+	// As if it were drawn again at each pixel further right.
+	private static GlyphBitmap Thicken(in GlyphBitmap thin, int by)
+	{
+		var bitmap = thin with { Width = thin.Width + by, Coverage = new byte[(thin.Width + by) * thin.Height] };
+		for (var y = 0; y < bitmap.Height; y++)
+			for (var x = 0; x < bitmap.Width; x++)
+			{
+				var clear = 1f;
+				for (var from = Math.Max(0, x - by); from <= Math.Min(x, thin.Width - 1); from++)
+					clear *= 1 - thin.Coverage[y * thin.Width + from] / 255f;
+				bitmap.Coverage[y * bitmap.Width + x] = (byte)MathF.Round((1 - clear) * 255);
+			}
+		return bitmap;
 	}
 
 	private GlyphBitmap MissingBox(float px, int largest)
@@ -141,8 +169,10 @@ public sealed unsafe class Font
 
 /// <summary>8-bit coverage of a glyph, row by row from the top. <see cref="Left"/> and <see cref="Top"/> go from the
 /// pen, on the baseline, to the first pixel; Y down, so <see cref="Top"/> is negative above the baseline.</summary>
-internal struct GlyphBitmap
+public struct GlyphBitmap
 {
+	/// <summary>0 is outside the glyph, 255 inside.</summary>
 	public byte[] Coverage;
+	/// <summary>In pixels.</summary>
 	public int Width, Height, Left, Top;
 }

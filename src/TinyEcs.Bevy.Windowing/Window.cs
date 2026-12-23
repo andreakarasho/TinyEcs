@@ -15,6 +15,8 @@ public struct Window
 	public PresentMode PresentMode;
 	/// <summary>Whether the mouse cursor shows over the window.</summary>
 	public bool CursorVisible;
+	/// <summary>Whether the window has the keyboard, filled in by the host.</summary>
+	public bool Focused;
 	/// <summary>
 	/// The native window, filled in by the host that opens it. The host sets it to its default before it destroys the
 	/// window: presenting to one that is gone can end the process. The second frame without one lets go of the window.
@@ -29,6 +31,7 @@ public struct Window
 		ScaleFactor = 1;
 		PresentMode = PresentMode.AutoVsync;
 		CursorVisible = true;
+		Focused = true;
 		Handle = default;
 	}
 
@@ -63,6 +66,8 @@ public enum WindowSystem
 	Wayland,
 	/// <summary><c>Window</c> is the CAMetalLayer.</summary>
 	Metal,
+	/// <summary>A window that only the app's own <c>RenderDevice</c> can draw to; the two handles are its own.</summary>
+	Other,
 }
 
 /// <summary>The native handles of a window.</summary>

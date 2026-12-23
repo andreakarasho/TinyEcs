@@ -33,6 +33,42 @@ public class ImageTests
 	}
 
 	[Fact]
+	public void WriteChecksItsRegionAndPixels()
+	{
+		var image = new Image { Width = 4, Height = 4, Format = ImageFormat.R8Unorm };
+		Assert.Throws<ArgumentException>(() => image.Write(RectInt.FromSize(3, 0, 2, 1), new byte[2]));
+		Assert.Throws<ArgumentException>(() => image.Write(RectInt.FromSize(-1, 0, 2, 1), new byte[2]));
+		Assert.Throws<ArgumentException>(() => image.Write(RectInt.FromSize(0, 0, 2, 2), new byte[3]));
+		Assert.Throws<InvalidOperationException>(() => Image.NewRenderTarget(4, 4).Write(RectInt.FromSize(0, 0, 1, 1), new byte[4]));
+		image.Write(default, []);
+		Assert.Empty(image.Writes);
+		image.Write(RectInt.FromSize(1, 1, 2, 2), new byte[4]);
+		image.Write(RectInt.FromSize(0, 0, 4, 4), new byte[16]);
+		Assert.Single(image.Writes); // the first is covered
+	}
+
+	[Fact]
+	public void WriteGoesIntoTheDataWhenThereIsSome()
+	{
+		var image = Image.FromPixels(3, 2, new byte[6], ImageFormat.R8Unorm);
+		image.Write(RectInt.FromSize(1, 0, 2, 2), [1, 2, 3, 4]);
+		Assert.Equal([0, 1, 2, 0, 3, 4], image.Data!);
+		Assert.Empty(image.Writes);
+	}
+
+	[Fact]
+	public void RectIntMeetsAndJoins()
+	{
+		var a = RectInt.FromSize(0, 0, 10, 10);
+		Assert.Equal(RectInt.FromSize(5, 6, 5, 4), a.Intersect(RectInt.FromSize(5, 6, 20, 20)));
+		Assert.True(a.Intersect(RectInt.FromSize(30, 30, 5, 5)).IsEmpty);
+		Assert.Equal(new(new(0, 0), new(12, 10)), a.Union(RectInt.FromSize(11, 2, 1, 1)));
+		Assert.Equal(a, a.Union(default));
+		Assert.Equal(a, default(RectInt).Union(a));
+		Assert.True(a.Contains(new(9, 0)) && !a.Contains(new(10, 0)));
+	}
+
+	[Fact]
 	public void EncodedGarbageThrows()
 	{
 		var e = Assert.Throws<InvalidDataException>(() => Image.FromEncoded([1, 2, 3, 4, 5]));

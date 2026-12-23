@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using StbImageSharp;
@@ -189,6 +190,55 @@ public sealed partial class Image
 		if (data.Length != expected)
 			throw new ArgumentException($"A {width}x{height} {format} image takes {expected} bytes, not {data.Length}.", nameof(data));
 		return new() { Width = width, Height = height, Data = data, Format = format };
+	}
+
+	// Written to the texture, in order, at the next upload. The arrays are from the pool, and may be longer.
+	internal readonly List<(RectInt Region, byte[] Pixels)> Writes = [];
+
+	/// <summary>
+	/// Writes pixels over a part of the image. When its <see cref="Data"/> is null, only that part goes to the GPU, which alone keeps it: for an atlas that is filled
+	/// bit by bit. Such an image starts out as zeros, and loses what was written when its size, <see cref="Format"/> or <see cref="Mipmaps"/> change. Else it goes into
+	/// <see cref="Data"/>, and all of that is uploaded again. Call it on what <see cref="Assets{T}.GetMut"/> gives.
+	/// </summary>
+	/// <param name="region">A part of the image. Nothing is written when it is empty.</param>
+	/// <param name="pixels">Its rows from the top, without gaps. They are copied.</param>
+	/// <exception cref="ArgumentException">The region sticks out of the image, or the pixels do not fit its size and the format.</exception>
+	/// <exception cref="InvalidOperationException">It is a render target or a cube.</exception>
+	public void Write(RectInt region, ReadOnlySpan<byte> pixels)
+	{
+		if (IsRenderTarget || IsCube)
+			throw new InvalidOperationException("Only a picture can be written to, not a render target or a cube.");
+		if (region.IsEmpty)
+			return;
+		if (!Holds(region))
+			throw new ArgumentException($"{region} sticks out of a {Width}x{Height} image.", nameof(region));
+		var row = region.Width * BytesPerPixel(Format);
+		if (pixels.Length != (long)row * region.Height)
+			throw new ArgumentException($"{region.Width}x{region.Height} pixels of {Format} take {(long)row * region.Height} bytes, not {pixels.Length}.", nameof(pixels));
+
+		if (Data is { } data)
+		{
+			var stride = Width * BytesPerPixel(Format);
+			for (var y = 0; y < region.Height; y++)
+				pixels.Slice(y * row, row).CopyTo(data.AsSpan((region.Min.Y + y) * stride + region.Min.X * BytesPerPixel(Format)));
+			return;
+		}
+
+		// Nothing is left of the earlier ones: they would pile up while no frame is drawn.
+		if (region.Width == Width && region.Height == Height)
+			DropWrites();
+		var copy = ArrayPool<byte>.Shared.Rent(pixels.Length);
+		pixels.CopyTo(copy);
+		Writes.Add((region, copy));
+	}
+
+	internal bool Holds(RectInt region) => region.Min.X >= 0 && region.Min.Y >= 0 && region.Max.X <= Width && region.Max.Y <= Height;
+
+	internal void DropWrites()
+	{
+		foreach (var (_, pixels) in Writes)
+			ArrayPool<byte>.Shared.Return(pixels);
+		Writes.Clear();
 	}
 
 	internal static int BytesPerPixel(ImageFormat format) => format switch

@@ -540,6 +540,8 @@ public abstract class RenderDevice : IDisposable
 			return "it has no fragment shader";
 		if (pipeline.Format == TextureFormat.None != (pipeline.Blend == BlendMode.DepthOnly))
 			return $"it is for {pipeline.Format} with {pipeline.Blend}";
+		if (pipeline.Custom is not null && pipeline.Blend == BlendMode.DepthOnly)
+			return "it blends in its own way, but has no colour target";
 		if (pipeline.ClampsDepth && !CanClampDepth)
 			return "it clamps depth, which this GPU cannot";
 		if (pipeline.Groups is null)

@@ -812,7 +812,11 @@ public class DocExamples
 		var mask = images.Add(Image.FromPixels(4, 4, pixels, ImageFormat.R8Unorm));   // not copied
 		var screen = images.Add(Image.NewRenderTarget(320, 180));                     // for a camera to draw into
 
-		Assert.Equal(3, images.Count);
+		var sprite = new byte[32 * 32 * 4];
+		var atlas = images.Add(new Image { Width = 4096, Height = 4096 });            // zeros, only on the GPU
+		images.GetMut(atlas).Write(RectInt.FromSize(64, 0, 32, 32), sprite);          // uploads that part, not all of it
+
+		Assert.Equal(4, images.Count);
 		Assert.True(images.TryGet(pepe, out var decoded) && decoded.Format == ImageFormat.Rgba8UnormSrgb);
 		Assert.True(images.TryGet(mask, out var wrapped) && wrapped.Data == pixels);
 		Assert.True(images.TryGet(screen, out var target) && target.IsRenderTarget && target.Data is null);

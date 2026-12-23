@@ -626,6 +626,9 @@ images.Remove(handle);
 var pepe = images.Add(Image.FromFile("Content/pepe.png"));                    // PNG, JPEG, BMP, TGA
 var mask = images.Add(Image.FromPixels(4, 4, pixels, ImageFormat.R8Unorm));   // not copied
 var screen = images.Add(Image.NewRenderTarget(320, 180));                     // for a camera to draw into
+
+var atlas = images.Add(new Image { Width = 4096, Height = 4096 });            // zeros, only on the GPU
+images.GetMut(atlas).Write(RectInt.FromSize(64, 0, 32, 32), sprite);          // uploads that part, not all of it
 ```
 
 Rows go from the top. A decoded file is `Rgba8UnormSrgb`, but a `.hdr` file (Radiance) is `Rgba16Float`: linear, with light above 1, up to 65504. `Filter` is `Linear` (smooth)
@@ -978,6 +981,8 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
 
 - `DefaultFont` is id 0, what a `TextFont` has unless set. Text with a number no font has is
   not drawn, takes no space, and is reported once.
+- A line is as high as the size of its text. `Font.FromFile(path, lineGap: 2)` puts space between lines, and
+  `font.Heavier()` is the font with thicker strokes, for a family without a bold one.
 - The UI follows the scale of the display by itself. Zoom it with `UiZoom`.
 - `Target` paints it into an image instead of the window, which then also gives the layout its
   size. It is painted after the last camera that draws to the image, or before all cameras when none does,
@@ -1133,8 +1138,9 @@ and does what `SdlWindowPlugin` does:
   pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
   (`TimePlugin`).
 - Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
-- Fill `Handle`, and keep it, `LogicalSize` and `ScaleFactor` as the real window has them, also
+- Fill `Handle`, and keep it, `LogicalSize`, `ScaleFactor` and `Focused` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
+  A window that only your own `RenderDevice` can draw to has the system `WindowSystem.Other`.
   `LogicalSize * ScaleFactor` has to round to the drawable's size in pixels: the renderer
   configures the surface with it.
   Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
@@ -1248,6 +1254,8 @@ sealed class CountPlugin : IPlugin
   Release nothing that you set before the pass has ended. The helpers the built-in drawers use are not public.
 - A pass of your own, as for a picture that you draw first: `RenderDevice.BeginPass` with a label, in a system of the
   render app from `RenderSteps.PrepareAssets` to before `FinishSets.Present`, while no other is open. `End` it there.
+  To draw into an `Image` so, which the UI or a sprite then shows, make it with `Image.NewRenderTarget`, let no camera draw to it, and begin the pass on the view that `GpuImages.TryGetTarget`
+  gives from `RenderSteps.Queue` on. It takes sRGB values times alpha, as the UI writes them.
 - For what these two do not have, call wgpu itself: with `WgpuPlugin`, `RenderApp.Device` is a `WgpuDevice`, whose `Device` and `Queue` are
   wgpu's own, and `WgpuDevice.Native` gives the handle of each object and of an open pass. wgpu ends the process when it
   gets one that is null.
@@ -1378,6 +1386,8 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
   own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
+  A pass with `LoadDepth` begins with the depth that the last one kept, in place of 0.
+- **A pipeline with a `CustomBlend`** blends by its factors and uses depth as its `DepthUse` says: its `BlendMode` then says nothing.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
 - **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
@@ -1538,7 +1548,7 @@ If you wrote a [device of your own](#another-implementation):
 - **Translucent UI in an image.** On a sprite it looks right, unless a camera draws to the same image: where
   that leaves the image translucent, the UI over it is too dark. The two multiply by alpha in different spaces, and
   a pixel does not say which it was. Give the camera an opaque clear colour.
-- **Images that only the UI draws to** hold sRGB values times alpha, the clear colour too. Sprites allow for that, and
+- **Images that only the UI draws to**, or passes of your own, hold sRGB values times alpha, the clear colour too. Sprites allow for that, and
   smooth such an image in sRGB values, not in linear ones: scaled, also an opaque one looks a little different when a camera
   begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
   has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
