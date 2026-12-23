@@ -115,13 +115,13 @@ public abstract class PassEncoder : FrameEncoder
 	/// </summary>
 	/// <param name="draws">One with <see cref="BufferUsage.Indirect"/>. Nobody looks at its numbers: what a draw shows whose indices or instances lie outside of their buffers is up to the GPU.</param>
 	/// <param name="offset">Where the first draw begins, in bytes: a multiple of 4.</param>
-	/// <param name="count">How many draws. For none it does nothing.</param>
+	/// <param name="count">How many draws. For none it draws nothing, but still reports what is wrong with the rest.</param>
 	public void DrawIndexedIndirect(BufferId draws, ulong offset, int count)
 	{
 		var mistake = !Records ? ""
 			: !DrawsIndirectly ? RenderDevice.NoIndirect
 			: draws.IsNull ? "it was given a buffer of draws that is none"
-			: offset % 4 != 0 ? $"it was given draws from byte {offset} on, not from a multiple of 4"
+			: offset % 4 != 0 ? "it was given draws that do not begin at a multiple of 4"
 			: count < 0 ? "it was given a draw with a negative number"
 			: null;
 		if (mistake is not null)

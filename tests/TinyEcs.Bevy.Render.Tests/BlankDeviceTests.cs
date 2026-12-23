@@ -128,6 +128,7 @@ public sealed class BlankDeviceTests
 		{
 			Uniform = Device.CreateBuffer("uniform", BufferUsage.Uniform, 16);
 			Vertices = Device.CreateBuffer("vertices", BufferUsage.Vertex, 16);
+			Device.WriteBuffer(Vertices, 0, new byte[16]);
 			Indices = Device.CreateBuffer("indices", BufferUsage.Index, 16);
 			Texture = Device.CreateTexture("texture", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget));
 			Target = Device.CreateTexture("target", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource));
@@ -199,10 +200,15 @@ public sealed class BlankDeviceTests
 			pass.End();
 		}
 
+		/// <summary>A buffer that dispatches write, and that draws read as vertices.</summary>
+		public BufferId MakeResults() => Device.CreateBuffer("results", BufferUsage.Vertex | BufferUsage.Storage, 64);
+
 		/// <summary>An indirect draw that has all else it needs, in a pass of its own.</summary>
-		public void DrawIndirect(BufferId draws, ulong offset = 0, int count = 1)
+		public void DrawIndirect(BufferId draws, ulong offset = 0, int count = 1, BufferId? vertices = null)
 		{
 			var pass = Ready();
+			if (vertices is { } other)
+				pass.SetVertexBuffer(0, other);
 			pass.DrawIndexedIndirect(draws, offset, count);
 			pass.End();
 		}
@@ -481,7 +487,7 @@ public sealed class BlankDeviceTests
 		{ "pass: it draws indirectly, which this GPU cannot", b => { var draws = b.MakeDraws(); b.Device.HasIndirect = false; b.DrawIndirect(draws); } },
 		{ "pass: it was given a buffer of draws that is none", b => b.DrawIndirect(default) },
 		{ "pass: it was given a draw with a negative number", b => b.DrawIndirect(b.MakeDraws(), count: -1) },
-		{ "pass: it was given draws from byte 6 on, not from a multiple of 4", b => b.DrawIndirect(b.MakeDraws(), 6) },
+		{ "pass: it was given draws that do not begin at a multiple of 4", b => b.DrawIndirect(b.MakeDraws(), 6) },
 		{ "pass: it was used after it ended", b => { var draws = b.MakeDraws(); var pass = b.Ready(); pass.End(); pass.DrawIndexedIndirect(draws, 0, 1); } },
 
 		{ "pass: a buffer of draws that is unknown or released", b => b.DrawIndirect(s_unknown) },
@@ -503,6 +509,13 @@ public sealed class BlankDeviceTests
 				var draws = b.MakeDraws(isWritten: false);
 				b.Dispatch([Bench.ReadBuffer()], draws);
 				b.DrawIndirect(draws);
+			} },
+		{ "pass: an indirect draw with a vertex buffer 0 that neither the CPU nor a dispatch of the frame wrote", b => b.DrawIndirect(b.MakeDraws(), vertices: b.MakeResults()) },
+		{ "pass: an indirect draw with a vertex buffer 0 that neither the CPU nor a dispatch of the frame wrote", b => // the dispatch comes too late
+			{
+				var (draws, results) = (b.MakeDraws(), b.MakeResults());
+				b.DrawIndirect(draws, vertices: results);
+				b.Dispatch([Bench.WrittenBuffer()], results);
 			} },
 		{ "pass: a draw without an index buffer", b =>
 			{
@@ -601,7 +614,7 @@ public sealed class BlankDeviceTests
 		var b = new Bench();
 		b.Device.KeepsData = true;
 		var (draws, own) = (b.MakeDraws(isWritten: false), b.MakeDraws());
-		var results = b.Device.CreateBuffer("results", BufferUsage.Vertex | BufferUsage.Storage, 64);
+		var results = b.MakeResults();
 		for (var frame = 0; frame < 3; frame++)
 		{
 			b.Device.BeginFrame();

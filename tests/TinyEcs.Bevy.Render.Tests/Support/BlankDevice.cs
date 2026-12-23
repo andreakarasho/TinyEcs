@@ -202,6 +202,9 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{label}: a bind group with an offset that its layout does not have");
 	}
 
+	// Whether what is in a buffer is known to be there: a dispatch of an earlier frame may have been dropped with it.
+	private bool IsWritten(Item buffer) => buffer.IsOfCpu || _dispatched.Contains(buffer);
+
 	private bool IsLostDepth(Item view) => view.Format == TextureFormat.Depth32Float && !IsKept(view);
 
 	/// <summary>Uses those that the pipeline has, and gives them.</summary>
@@ -626,7 +629,7 @@ public sealed class BlankDevice : RenderDevice
 					Mistake("an indirect draw from a buffer without Indirect");
 				else if (bytes > item.Size || offset > item.Size - bytes)
 					Mistake("an indirect draw beyond the end of its buffer");
-				else if (!item.IsOfCpu && !device._dispatched.Contains(item))
+				else if (!device.IsWritten(item))
 					Mistake("an indirect draw with numbers that neither the CPU nor a dispatch of the frame wrote");
 			}
 			Draw(0, 0, new(draws, offset, count));
@@ -653,10 +656,14 @@ public sealed class BlankDevice : RenderDevice
 			device.UseGroups(_label, "draw", _pipeline, _groups);
 			for (var i = 0; i < _pipeline.Buffers; i++)
 			{
-				if (_buffers.TryGetValue(i, out var buffer))
-					device.Use(buffer);
-				else
+				if (!_buffers.TryGetValue(i, out var buffer))
+				{
 					Mistake($"a draw without vertex buffer {i} of its pipeline");
+					continue;
+				}
+				device.Use(buffer);
+				if (indirect is not null && !device.IsWritten(buffer))
+					Mistake($"an indirect draw with a vertex buffer {i} that neither the CPU nor a dispatch of the frame wrote");
 			}
 		}
 
