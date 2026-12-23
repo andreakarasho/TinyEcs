@@ -32,6 +32,8 @@ internal enum UiImageFlags : uint
 	Repeat = 1,
 	/// <summary>A camera drew it: its linear colours are multiplied by its alpha.</summary>
 	Premultiplied = 2,
+	/// <summary>It holds what the UI writes, sRGB values times alpha: they are taken as they are.</summary>
+	Ui = 4,
 }
 
 /// <summary>
@@ -354,7 +356,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		quad.Kind = UiQuadKind.Image;
 		quad.Element = quad.Box;
 		quad.Turn = new(shape.Pivot, cos, sin);
-		quad.ImageFlags = (shape.Repeat ? UiImageFlags.Repeat : 0) | (image.Srgb.IsNotNull ? UiImageFlags.Premultiplied : 0);
+		quad.ImageFlags = (shape.Repeat ? UiImageFlags.Repeat : 0) | (image.IsUi ? UiImageFlags.Ui : image.Srgb.IsNotNull ? UiImageFlags.Premultiplied : 0);
 
 		var whole = new Vector4(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity);
 		foreach (ref var piece in CollectionsMarshal.AsSpan(_pieces))
@@ -418,7 +420,10 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		var thumb = bar.Horizontal
 			? new BoundingBox(bar.ThumbTop, bar.TrackY, bar.ThumbHeight, bar.TrackHeight)
 			: new BoundingBox(bar.TrackX, bar.ThumbTop, bar.TrackWidth, bar.ThumbHeight);
-		AddRectangle(thumb, round, bar.Colors?.Thumb ?? (bar.ThumbHovered ? HoveredThumb : Thumb));
+		var color = bar.Colors?.Thumb ?? (bar.ThumbHovered ? HoveredThumb : Thumb);
+		if (bar is { Colors: not null, ThumbHovered: true })
+			color.A = (byte)Math.Min(color.A * 2, 255); // the only way to show it in a colour of the app's
+		AddRectangle(thumb, round, color);
 	}
 
 	// Appends to the run of the last step when that is under the same clip and shows no other texture.

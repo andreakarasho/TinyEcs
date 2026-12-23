@@ -60,6 +60,7 @@ internal static class UiQuadShader
 		// UiImageFlags
 		const REPEAT = 1u;
 		const PREMULTIPLIED = 2u;
+		const UI = 4u;
 
 		@group(1) @binding(0) var picture: texture_2d<f32>;
 		@group(1) @binding(1) var picture_sampler: sampler;
@@ -151,7 +152,7 @@ internal static class UiQuadShader
 			let l = saturate(c);
 			return select(1.055 * pow(l, vec3f(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3f(0.0031308));
 		}
-		// An image is sampled as linear values, whatever its format, and the UI blends sRGB ones.
+		// An image is sampled as linear values, whatever its format, and the UI blends sRGB ones. One with UI has those already.
 		fn image(at: vec2f, quad: Quad) -> vec4f {
 			let turn = quad.right_color; // the pivot, cosine and sine
 			let limits = quad.bottom_color;
@@ -164,6 +165,7 @@ internal static class UiQuadShader
 			var color = textureSampleLevel(picture, picture_sampler, max(min(texel, limits.zw), limits.xy) / size, 0.0);
 			if ((quad.first_stop & PREMULTIPLIED) != 0u) { color = vec4f(color.rgb / max(color.a, 1e-4), color.a); }
 			let shown = min(coverage(p, quad.widths, quad.radii, quad.radii), coverage(p, quad.left_color, vec4f(0), vec4f(0)));
+			if ((quad.first_stop & UI) != 0u) { return color * quad.color * shown; }
 			return vec4f(to_srgb(color.rgb) * color.a, color.a) * quad.color * shown;
 		}
 

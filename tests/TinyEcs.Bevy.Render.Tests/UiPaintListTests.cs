@@ -507,6 +507,10 @@ public class UiPaintListTests
 		Build();
 		Assert.Equal([new Vector4(0, 1, 0, 1), new Vector4(1, 0, 0, 1)], _list.Quads.Select(q => q.Color));
 
+		_ui.Scrollbars[5] = Bar() with { Colors = new UiScrollbarColors { Thumb = new(255, 0, 0, 51), Track = Green }, ThumbHovered = true };
+		Build();
+		Assert.Equal(new Vector4(0.4f, 0, 0, 0.4f), _list.Quads[1].Color); // premultiplied
+
 		// Only a thumb.
 		_ui.Scrollbars[5] = Bar() with { ThumbArt = 3 };
 		Build();

@@ -26,6 +26,41 @@ public class FontTests
 	}
 
 	[Fact]
+	public void LineGapIsAddedToEachLine()
+	{
+		var fonts = new UiFontRegistry();
+		fonts.Register(0, Font.FromFile(RobotoPath, lineGap: 2));
+		var measurer = new FontTextMeasurer(fonts);
+		Assert.Equal(15f, measurer.LineHeight(0, 13));
+		Assert.Equal(30f, measurer.MeasureText("a\nb", 0, 13, 0, 0).Height);
+		Assert.Equal(13f, Roboto.LineHeight(13));
+	}
+
+	[Fact]
+	public void HeavierFontIsAsWideWithThickerStrokes()
+	{
+		var heavy = Roboto.Heavier();
+		foreach (var px in new[] { 13f, 60f })
+		{
+			var glyph = Roboto.Glyph('l');
+			Assert.Equal(Roboto.Advance(glyph, px), heavy.Advance(heavy.Glyph('l'), px));
+			Assert.True(Roboto.Rasterize(glyph, px, out var plain));
+			Assert.True(heavy.Rasterize(glyph, px, out var thick));
+			Assert.Equal((plain.Left, plain.Top, plain.Height), (thick.Left, thick.Top, thick.Height));
+			Assert.Equal(plain.Width + (int)MathF.Max(1, MathF.Round(px / 24)), thick.Width);
+			Assert.True(Ink(thick) > Ink(plain));
+		}
+
+		static int Ink(in GlyphBitmap glyph)
+		{
+			var sum = 0;
+			for (var i = 0; i < glyph.Width * glyph.Height; i++)
+				sum += glyph.Coverage[i];
+			return sum;
+		}
+	}
+
+	[Fact]
 	public void BytesThatAreNoFontThrow()
 	{
 		var cut = File.ReadAllBytes(RobotoPath)[..50_000];

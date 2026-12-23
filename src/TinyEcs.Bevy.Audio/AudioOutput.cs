@@ -168,7 +168,7 @@ public sealed class AudioOutput : IDisposable
 				Start = NotNegative(settings.StartPosition ?? default),
 				Duration = settings.Duration is { } duration ? NotNegative(duration) : null,
 				Gain = slot.Gain,
-				Ears = slot.Spatial ? slot.Ears : null,
+				Ears = slot.Spatial ? slot.Ears : settings.Ears is { } ears ? new(UsableEar(ears.Left), UsableEar(ears.Right)) : null,
 				Speed = slot.Speed,
 				Paused = slot.Paused,
 			});
@@ -191,6 +191,8 @@ public sealed class AudioOutput : IDisposable
 		sink = new(this, index, slot.Generation);
 		return true;
 	}
+
+	private static float UsableEar(float gain) => float.IsNaN(gain) ? 1 : Math.Clamp(gain, 0, 1);
 
 	internal static float UsableSpeed(float speed) => float.IsNaN(speed) ? 1 : Math.Clamp(speed, 0.01f, 100);
 

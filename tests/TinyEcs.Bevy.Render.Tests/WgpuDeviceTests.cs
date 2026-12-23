@@ -300,6 +300,53 @@ public sealed class WgpuDeviceTests : UiScene
 		device.Release(texture);
 	}
 
+	// A second pass draws over the first by its depth, with a blend that no mode has.
+	[GpuFact]
+	public void PassThatLoadsDepthGoesOnWithTheOneBefore()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		var depth = device.CreateTexture("test depth", new(4, 4, TextureFormat.Depth32Float, TextureUsage.Target));
+		var depthView = device.CreateView("test depth", depth, new(TextureFormat.Depth32Float));
+		PipelineId Pipeline(string z, string color, DepthUse use)
+		{
+			var stage = new ShaderStage("test", null, $$"""
+				@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+					return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(i & 2u) * 2.0, {{z}}, 1.0);
+				}
+				@fragment fn fragment() -> @location(0) vec4f { return vec4f({{color}}); }
+				""", []);
+			var add = new BlendPart(BlendFactor.One, BlendFactor.One);
+			return device.CreatePipeline("test", new(stage, stage, [], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Blend, CullMode.None, false, 0, Custom: new(add, add, use)));
+		}
+		PipelineId near = default, behind = default, before = default;
+		Assert.Empty(ErrorsOf(() =>
+		{
+			near = Pipeline("0.5", "1.0, 0.0, 0.0, 0.0", DepthUse.TestAndWrite);
+			behind = Pipeline("0.2", "0.0, 1.0, 0.0, 0.0", DepthUse.Test);
+			before = Pipeline("0.8", "0.0, 0.0, 1.0, 0.0", DepthUse.Test);
+			device.BeginFrame();
+			var pass = device.BeginPass("first", new(view, LoadOp.Clear, Vector4.UnitW, Depth: depthView, KeepDepth: true));
+			pass.SetPipeline(near);
+			pass.Draw(3);
+			pass.End();
+			pass = device.BeginPass("second", new(view, LoadOp.Load, Depth: depthView, LoadDepth: true));
+			pass.SetPipeline(behind);
+			pass.Draw(3);
+			pass.SetPipeline(before);
+			pass.Draw(3);
+			pass.End();
+			Assert.True(device.SubmitFrame());
+		}));
+		Assert.Equal([255, 0, 255, 255], device.ReadTexture(texture, 4, 4)![..4]);
+		foreach (var pipeline in new[] { near, behind, before })
+			device.Release(pipeline);
+		device.Release(depthView);
+		device.Release(depth);
+		device.Release(view);
+		device.Release(texture);
+	}
+
 	[GpuFact]
 	public void ReadTextureGivesRowsWithoutGaps()
 	{

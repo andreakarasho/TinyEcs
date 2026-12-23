@@ -359,12 +359,30 @@ public sealed class UiPaintTests : UiScene
 				for (var i = -reach; i <= reach; i++)
 				{
 					var weight = MathF.Exp(-i * i / (2 * sigma * sigma));
-					sum += weight * source[Math.Clamp(y + dy * i, top, bottom - 1) * 100 + Math.Clamp(x + dx * i, left, right - 1)];
+					sum += weight * source[(top + Mirrored(y + dy * i - top, bottom - top)) * 100 + left + Mirrored(x + dx * i - left, right - left)];
 					total += weight;
 				}
 				picture[y * 100 + x] = sum / total;
 			}
 		}
+	}
+
+	private static int Mirrored(int at, int size)
+	{
+		at = ((at % (size * 2)) + size * 2) % (size * 2);
+		return at < size ? at : size * 2 - 1 - at;
+	}
+
+	// A line at the edge of the box is blurred as one line, not as if all beyond it were of its colour.
+	[GpuFact]
+	public void BackdropMakesNoGlowOfALineAtItsEdge()
+	{
+		Start();
+		Box(69, 0, 1, 100, White);
+		Node(30, 30, 40, 40).Set(new BackdropBlur { Radius = 4 });
+		Frames();
+		Assert.InRange(At(69, 50).X, 40, 60);
+		Is(White, (69, 29));
 	}
 
 	private void Matches(Vector4[] expected, float tolerance = 2)

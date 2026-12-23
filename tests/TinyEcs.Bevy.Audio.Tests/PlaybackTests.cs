@@ -41,6 +41,19 @@ public class PlaybackTests
 		Assert.Equal(Volume.Linear(0.25f), scene.Sink(first).Volume);
 	}
 
+	// As one that is panned by hand: whatever the caller gives, the device gets what it may.
+	[Fact]
+	public void EarsOfASoundWithoutAPlaceAreTheOnesGiven()
+	{
+		using var scene = new AudioScene();
+		scene.Play(1, PlaybackSettings.Once with { Ears = new(0.25f, 1) });
+		scene.Play(1, PlaybackSettings.Once with { Ears = new(-1, float.NaN) });
+		scene.Play(1);
+		scene.Frames(2);
+
+		Assert.Equal([new EarGains(0.25f, 1), new EarGains(0, 1), null], scene.Fake.Live.Select(v => v.Ears));
+	}
+
 	[Fact]
 	public void OnceLeavesTheSink()
 	{

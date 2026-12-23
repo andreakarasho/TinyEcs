@@ -101,6 +101,14 @@ internal static unsafe class WgpuPipelines
 		WGPUBlendState blend = new() { color = over, alpha = over };
 		if (pipeline.Blend == BlendMode.BlendStraightWithDepth)
 			blend.color.srcFactor = WGPUBlendFactor.SrcAlpha;
+		if (pipeline.Custom is { } custom)
+			blend = new() { color = Native(custom.Color), alpha = Native(custom.Alpha) };
+		var depthUse = pipeline.Custom?.Depth ?? pipeline.Blend switch
+		{
+			BlendMode.Opaque or BlendMode.DepthOnly => DepthUse.TestAndWrite,
+			BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth => DepthUse.Test,
+			_ => DepthUse.None,
+		};
 		WGPUStencilFaceState stencil = new()
 		{
 			compare = WGPUCompareFunction.Always, failOp = WGPUStencilOperation.Keep, depthFailOp = WGPUStencilOperation.Keep, passOp = WGPUStencilOperation.Keep,
@@ -108,8 +116,8 @@ internal static unsafe class WgpuPipelines
 		WGPUDepthStencilState depth = new()
 		{
 			format = WGPUTextureFormat.Depth32Float,
-			depthWriteEnabled = pipeline.Blend is BlendMode.Opaque or BlendMode.DepthOnly ? WGPUOptionalBool.True : WGPUOptionalBool.False,
-			depthCompare = WGPUCompareFunction.GreaterEqual,
+			depthWriteEnabled = depthUse == DepthUse.TestAndWrite ? WGPUOptionalBool.True : WGPUOptionalBool.False,
+			depthCompare = depthUse == DepthUse.Unused ? WGPUCompareFunction.Always : WGPUCompareFunction.GreaterEqual,
 			depthBias = pipeline.DepthBias,
 			stencilFront = stencil,
 			stencilBack = stencil,
@@ -125,7 +133,7 @@ internal static unsafe class WgpuPipelines
 			targets[0] = new()
 			{
 				format = WgpuDevice.Native(pipeline.Format),
-				blend = pipeline.Blend is BlendMode.Blend or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &blend : null,
+				blend = pipeline.Custom is not null || pipeline.Blend is BlendMode.Blend or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &blend : null,
 				writeMask = WGPUColorWriteMask.All,
 			};
 			targets[1] = new() { format = WgpuDevice.Native(pipeline.SecondFormat), writeMask = WGPUColorWriteMask.All };
@@ -143,7 +151,7 @@ internal static unsafe class WgpuPipelines
 					cullMode = pipeline.Cull switch { CullMode.Front => WGPUCullMode.Front, CullMode.Back => WGPUCullMode.Back, _ => WGPUCullMode.None },
 					unclippedDepth = pipeline.ClampsDepth,
 				},
-				depthStencil = pipeline.Blend is BlendMode.Opaque or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth or BlendMode.DepthOnly ? &depth : null,
+				depthStencil = depthUse != DepthUse.None ? &depth : null,
 				multisample = new() { count = (uint)pipeline.Samples, mask = ~0u },
 				fragment = fragment.IsNotNull ? &fragmentState : null,
 			};
@@ -156,12 +164,38 @@ internal static unsafe class WgpuPipelines
 		}
 	}
 
+	private static WGPUBlendComponent Native(in BlendPart part) => new() { operation = Native(part.Operation), srcFactor = Native(part.Source), dstFactor = Native(part.Target) };
+
+	private static WGPUBlendFactor Native(BlendFactor factor) => factor switch
+	{
+		BlendFactor.One => WGPUBlendFactor.One,
+		BlendFactor.Source => WGPUBlendFactor.Src,
+		BlendFactor.OneMinusSource => WGPUBlendFactor.OneMinusSrc,
+		BlendFactor.SourceAlpha => WGPUBlendFactor.SrcAlpha,
+		BlendFactor.OneMinusSourceAlpha => WGPUBlendFactor.OneMinusSrcAlpha,
+		BlendFactor.Target => WGPUBlendFactor.Dst,
+		BlendFactor.OneMinusTarget => WGPUBlendFactor.OneMinusDst,
+		BlendFactor.TargetAlpha => WGPUBlendFactor.DstAlpha,
+		BlendFactor.OneMinusTargetAlpha => WGPUBlendFactor.OneMinusDstAlpha,
+		_ => WGPUBlendFactor.Zero,
+	};
+
+	private static WGPUBlendOperation Native(BlendOperation operation) => operation switch
+	{
+		BlendOperation.Subtract => WGPUBlendOperation.Subtract,
+		BlendOperation.ReverseSubtract => WGPUBlendOperation.ReverseSubtract,
+		BlendOperation.Max => WGPUBlendOperation.Max,
+		BlendOperation.Min => WGPUBlendOperation.Min,
+		_ => WGPUBlendOperation.Add,
+	};
+
 	private static WGPUVertexFormat Format(VertexFormat format) => format switch
 	{
 		VertexFormat.Float32 => WGPUVertexFormat.Float32,
 		VertexFormat.Float32x2 => WGPUVertexFormat.Float32x2,
 		VertexFormat.Float32x3 => WGPUVertexFormat.Float32x3,
 		VertexFormat.Float32x4 => WGPUVertexFormat.Float32x4,
+		VertexFormat.Unorm8x4 => WGPUVertexFormat.Unorm8x4,
 		_ => WGPUVertexFormat.Uint32,
 	};
 }

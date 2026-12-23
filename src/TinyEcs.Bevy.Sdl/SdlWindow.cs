@@ -77,7 +77,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		_focused = (SDL_GetWindowFlags(_window) & SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS) != 0;
 		Measure();
 		_world = world;
-		_entity = world.Entity().Set(window with { LogicalSize = _size, ScaleFactor = _scale, Handle = _handle }).Set<PrimaryWindow>().ID;
+		_entity = world.Entity().Set(window with { LogicalSize = _size, ScaleFactor = _scale, Focused = _focused, Handle = _handle }).Set<PrimaryWindow>().ID;
 	}
 
 	// Undoes what the constructor opened.
@@ -176,10 +176,11 @@ public sealed unsafe class SdlWindow : IDisposable
 			current.Deconstruct(out var window);
 			ref var w = ref window.Ref;
 			// Also puts back what a whole new Window, inserted over the old one, has lost.
-			if (w.LogicalSize != _size || w.ScaleFactor != _scale || w.Handle != _handle)
+			if (w.LogicalSize != _size || w.ScaleFactor != _scale || w.Focused != _focused || w.Handle != _handle)
 			{
 				w.LogicalSize = _size;
 				w.ScaleFactor = _scale;
+				w.Focused = _focused;
 				w.Handle = _handle;
 				windows.SetChanged<Window>(_entity);
 			}

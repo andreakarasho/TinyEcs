@@ -213,6 +213,8 @@ public enum VertexFormat : byte
 	Float32x4,
 	/// <summary>A <c>u32</c>.</summary>
 	Uint32,
+	/// <summary>Four bytes, each from 0 to 1 in the shader: a colour.</summary>
+	Unorm8x4,
 }
 
 /// <summary>How a pipeline blends and uses depth.</summary>
@@ -231,6 +233,71 @@ public enum BlendMode : byte
 	/// <summary>Tests and writes depth, in a pass without a colour target.</summary>
 	DepthOnly,
 }
+
+/// <summary>What a colour is multiplied with before it is blended. Source is what the shader gives, target what is there already.</summary>
+public enum BlendFactor : byte
+{
+	/// <summary>1.</summary>
+	One,
+	/// <summary>0.</summary>
+	Zero,
+	/// <summary>The source, each channel with its own.</summary>
+	Source,
+	/// <summary>1 minus the source.</summary>
+	OneMinusSource,
+	/// <summary>The alpha of the source.</summary>
+	SourceAlpha,
+	/// <summary>1 minus the alpha of the source.</summary>
+	OneMinusSourceAlpha,
+	/// <summary>The target, each channel with its own.</summary>
+	Target,
+	/// <summary>1 minus the target.</summary>
+	OneMinusTarget,
+	/// <summary>The alpha of the target.</summary>
+	TargetAlpha,
+	/// <summary>1 minus the alpha of the target.</summary>
+	OneMinusTargetAlpha,
+}
+
+/// <summary>What is made of source and target, each multiplied with its factor.</summary>
+public enum BlendOperation : byte
+{
+	/// <summary>Their sum.</summary>
+	Add,
+	/// <summary>Source minus target.</summary>
+	Subtract,
+	/// <summary>Target minus source.</summary>
+	ReverseSubtract,
+	/// <summary>The larger one. Both factors have to be <see cref="BlendFactor.One"/>.</summary>
+	Max,
+	/// <summary>The smaller one. Both factors have to be <see cref="BlendFactor.One"/>.</summary>
+	Min,
+}
+
+/// <summary>What a pipeline does with the depth buffer.</summary>
+public enum DepthUse : byte
+{
+	/// <summary>Its passes have none.</summary>
+	None,
+	/// <summary>Its passes have one, which it leaves alone.</summary>
+	Unused,
+	/// <summary>It draws what is not behind it.</summary>
+	Test,
+	/// <summary>It draws what is not behind it, and writes its own depth.</summary>
+	TestAndWrite,
+}
+
+/// <summary>How the colour or the alpha is blended.</summary>
+/// <param name="Source">Factor of what the shader gives.</param>
+/// <param name="Target">Factor of what is there already.</param>
+/// <param name="Operation">What is made of the two.</param>
+public readonly record struct BlendPart(BlendFactor Source, BlendFactor Target, BlendOperation Operation = BlendOperation.Add);
+
+/// <summary>What no <see cref="BlendMode"/> does.</summary>
+/// <param name="Color">How red, green and blue are blended.</param>
+/// <param name="Alpha">How alpha is blended.</param>
+/// <param name="Depth">What it does with the depth buffer.</param>
+public readonly record struct CustomBlend(BlendPart Color, BlendPart Alpha, DepthUse Depth = DepthUse.None);
 
 /// <summary>A 2D texture to make. One with <see cref="TextureFormat.Rgba8Unorm"/> or <see cref="TextureFormat.Rgba8UnormSrgb"/> can be viewed as both.</summary>
 /// <param name="Width">In pixels.</param>
@@ -323,10 +390,11 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 /// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
 /// <param name="ClampsDepth">Whether what is in front of the near plane or beyond the far one is drawn with the depth of that plane, not cut off. Only when <see cref="RenderDevice.CanClampDepth"/>.</param>
+/// <param name="Custom">Used instead of <paramref name="Blend"/>, which only says then that there is a colour target.</param>
 /// <param name="SecondFormat">Format of <see cref="PassDescriptor.Second"/>, which gets <c>@location(1)</c> and never blends; <see cref="TextureFormat.None"/> without one. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
 	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false,
-	TextureFormat SecondFormat = TextureFormat.None);
+	CustomBlend? Custom = null, TextureFormat SecondFormat = TextureFormat.None);
 
 /// <summary>A pipeline with a compute shader to make.</summary>
 /// <param name="Shader">The shader.</param>

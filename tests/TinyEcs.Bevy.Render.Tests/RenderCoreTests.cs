@@ -586,6 +586,30 @@ public class RenderCoreTests
 	}
 
 	[GpuFact]
+	public void WriteGoesToTheTextureThatIsThere()
+	{
+		using var h = new RenderHarness();
+		var image = h.Images.Add(new Image { Width = 3, Height = 2 });
+		h.Images.GetMut(image).Write(RectInt.FromSize(1, 0, 2, 1), [1, 2, 3, 4, 5, 6, 7, 8]);
+		h.Frame();
+		Assert.True(h.GpuImages.TryGet(image, out var before));
+		h.Images.GetMut(image).Write(RectInt.FromSize(0, 1, 1, 1), [9, 9, 9, 9]);
+		h.Images.GetMut(image).Write(RectInt.FromSize(2, 0, 1, 1), [8, 8, 8, 8]);
+		h.Frame();
+		Assert.Equal([0, 0, 0, 0, 1, 2, 3, 4, 8, 8, 8, 8, 9, 9, 9, 9, 0, 0, 0, 0, 0, 0, 0, 0], h.Render.ReadImage(image));
+		Assert.True(h.GpuImages.TryGet(image, out var after));
+		Assert.Equal(before.Texture, after.Texture);
+		Assert.NotEqual(before.Version, after.Version);
+
+		// What was written for another size does not fit any more.
+		h.Images.GetMut(image).Write(RectInt.FromSize(2, 1, 1, 1), [7, 7, 7, 7]);
+		(h.Images.GetMut(image).Width, h.Images.GetMut(image).Height) = (2, 1);
+		h.Frame();
+		Assert.Equal(new byte[8], h.Render.ReadImage(image));
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
 	public void RemovedImageIsFreed()
 	{
 		using var h = new RenderHarness();

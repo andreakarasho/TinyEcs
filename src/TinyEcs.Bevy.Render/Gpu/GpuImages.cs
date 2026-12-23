@@ -89,6 +89,19 @@ public sealed class GpuImages : IDisposable
 
 	private static string ViewNameOf(Handle<Image> handle) => NameOf(handle) + " view";
 
+	/// <summary>
+	/// The view of a render target for passes of your own, which writes the bytes as they are: in <see cref="TextureFormat.Rgba8Unorm"/>, without samples or a depth. Everything that
+	/// shows the image takes what is in it as sRGB values times alpha from then on, so let no camera draw to it. A new image has been cleared by
+	/// <see cref="RenderSteps.Queue"/>, and has another view: ask for it in each frame, there or later. Release nothing of it.
+	/// </summary>
+	/// <returns>False when the image is not there, or its <see cref="Image.IsRenderTarget"/> is false.</returns>
+	public bool TryGetTarget(Handle<Image> handle, out TextureViewId view)
+	{
+		SetIsUi(handle, true);
+		view = _images.TryGetValue(handle, out var image) ? image.Unorm : default;
+		return view.IsNotNull;
+	}
+
 	/// <summary>Sets <see cref="GpuImage.IsUi"/>, after <see cref="Prepare"/>, as a new texture does not have it.</summary>
 	internal void SetIsUi(Handle<Image> handle, bool isUi)
 	{
@@ -238,7 +251,17 @@ public sealed class GpuImages : IDisposable
 			_needMipmaps.TryAdd(handle, 0);
 
 		if (source.Data is not { } data)
+		{
+			// Those from before it got another size or format may not fit.
+			foreach (var (region, pixels) in source.Writes)
+			{
+				var row = region.Width * Image.BytesPerPixel(source.Format);
+				if (source.Holds(region) && pixels.Length >= row * region.Height)
+					_device.WriteTexture(image.Texture, region.Min.X, region.Min.Y, region.Width, region.Height, pixels.AsSpan(0, row * region.Height), row);
+			}
+			source.DropWrites();
 			return;
+		}
 		if (source is { IsCube: true, Format: ImageFormat.Rgba16Float })
 			data = Image.WithoutInfinity(data);
 		var length = data.Length / layers;

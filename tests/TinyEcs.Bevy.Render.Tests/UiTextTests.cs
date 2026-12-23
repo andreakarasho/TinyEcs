@@ -137,7 +137,7 @@ public class UiTextTests
 	public void ChangedIsWhatWasAdded()
 	{
 		var page = new GlyphAtlas(1024).Pages[0];
-		Assert.Equal(new TexelRect(0, 0, page.Size, page.Size), page.TakeChanged());
+		Assert.Equal(RectInt.FromSize(0, 0, page.Size, page.Size), page.TakeChanged());
 
 		var atlas = new GlyphAtlas(1024);
 		page = atlas.Pages[0];
@@ -146,8 +146,8 @@ public class UiTextTests
 		atlas.TryGet(Roboto, Roboto.Glyph('b'), 40, out var b);
 		var changed = page.TakeChanged();
 		foreach (var slot in new[] { a, b })
-			Assert.True(changed.Left <= slot.X && changed.Top <= slot.Y && changed.Right >= slot.X + slot.Width && changed.Bottom >= slot.Y + slot.Height);
-		Assert.True(changed.Right < page.Size && changed.Bottom < page.Size);
+			Assert.True(changed.Min.X <= slot.X && changed.Min.Y <= slot.Y && changed.Max.X >= slot.X + slot.Width && changed.Max.Y >= slot.Y + slot.Height);
+		Assert.True(changed.Max.X < page.Size && changed.Max.Y < page.Size);
 		Assert.True(page.TakeChanged().IsEmpty);
 	}
 
@@ -163,7 +163,7 @@ public class UiTextTests
 
 		Assert.Same(page, Assert.Single(atlas.Pages));
 		Assert.NotEqual(generation, page.Generation);
-		Assert.Equal(new TexelRect(0, 0, page.Size, page.Size), page.TakeChanged());
+		Assert.Equal(RectInt.FromSize(0, 0, page.Size, page.Size), page.TakeChanged());
 		Roboto.Rasterize(Roboto.Glyph('a'), 40, out var bitmap);
 		for (var y = 0; y < first.Height; y++)
 			Assert.Equal(bitmap.Coverage.AsSpan(y * bitmap.Width, bitmap.Width).ToArray(),
