@@ -28,11 +28,11 @@ internal struct PrepassView
 	public readonly float MipBias => HasTaa ? -1 : 0;
 }
 
-/// <summary>Component of a <see cref="Mesh3d"/>, only while a camera has an effect: where it was when it was last extracted and not hidden.</summary>
+/// <summary>Component of each <see cref="Mesh3d"/>: where it was when it was last extracted and not hidden, while a camera had an effect.</summary>
 internal struct PreviousTransform
 {
 	public Matrix4x4 World;
-	/// <summary>Of <see cref="Prepasses"/>: when it is not the last one, it is as if there were none.</summary>
+	/// <summary>Of <see cref="Prepasses"/>: when it is not the last one, nothing is known. 0 for a new one, which no frame has as its last: the first is 2.</summary>
 	public uint Frame;
 }
 
@@ -233,7 +233,7 @@ internal sealed unsafe class Prepasses : IDisposable
 	private BufferId _bound;
 	private BindGroupId _group;
 	private readonly List<CameraRecord> _records = [];
-	// Goes on by one for each frame, and by two after one that did not reach the GPU.
+	// Goes on by one for each frame, and by two for the first and after one that did not reach the GPU.
 	private uint _frame, _sent;
 	private bool _isLost;
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
@@ -277,9 +277,8 @@ internal sealed unsafe class Prepasses : IDisposable
 				Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
-				QueryWriting<PreviousTransform, Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> known,
-				Query<View<GlobalTransform, InheritedVisibility>, Filter<With<Mesh3d>, Without<PreviousTransform>>> others,
-				Query<View<PreviousTransform>> all, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(known.Query, others, all, commands))
+				QueryWriting<PreviousTransform, Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> meshes,
+				RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(meshes.Query))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<TemporalRender> temporal)
 				=> prepasses.Value.Prepare(views.Value.Views, textures.Value, temporal.Value))
@@ -351,30 +350,18 @@ internal sealed unsafe class Prepasses : IDisposable
 	}
 
 	/// <summary>Where a mesh was in the last frame; where it is when that is not known, or is nowhere.</summary>
-	public Matrix4x4 Before(Ptr<PreviousTransform> previous, in Matrix4x4 world)
-		=> previous.IsValid() && previous.Ref.Frame == _frame - 1 && previous.Ref.World * 0 == default(Matrix4x4) ? previous.Ref.World : world;
+	public Matrix4x4 Before(in PreviousTransform previous, in Matrix4x4 world)
+		=> previous.Frame == _frame - 1 && previous.World * 0 == default(Matrix4x4) ? previous.World : world;
 
-	private void Remember(
-		Query<Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> known,
-		Query<View<GlobalTransform, InheritedVisibility>, Filter<With<Mesh3d>, Without<PreviousTransform>>> others,
-		Query<View<PreviousTransform>> all, Commands commands)
+	private void Remember(Query<Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> meshes)
 	{
 		if (!IsWanted)
-		{
-			foreach (var (entity, _) in all)
-				commands.Entity(entity.Ref).Remove<PreviousTransform>();
 			return;
-		}
-		// Not of a hidden one: it may be shown again elsewhere.
-		foreach (var (_, world, shown, previous) in known)
+		foreach (var (_, world, shown, previous) in meshes)
 		{
+			// Not of a hidden one: it may be shown again elsewhere.
 			if (shown.Ref.Value)
 				previous.Ref = new() { World = world.Ref.Value, Frame = _frame };
-		}
-		foreach (var (entity, world, shown) in others)
-		{
-			if (shown.Ref.Value)
-				commands.Entity(entity.Ref).Insert(new PreviousTransform { World = world.Ref.Value, Frame = _frame });
 		}
 	}
 

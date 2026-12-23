@@ -140,9 +140,9 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 
 		app.AddSystem((
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
-				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> culled,
+				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
-				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> unculled,
+				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
 			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses))
 			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).Before(PrepassSets.Remembered).Build();
 

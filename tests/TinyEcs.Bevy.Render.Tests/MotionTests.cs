@@ -478,14 +478,6 @@ public sealed class MotionTests : LitScene
 		}
 	}
 
-	private static int Remembered(RenderHarness h)
-	{
-		var count = 0;
-		foreach (var _ in h.App.GetWorld().Query<Data<PreviousTransform>>())
-			count++;
-		return count;
-	}
-
 	[Fact]
 	public void NoCostWithout()
 	{
@@ -501,12 +493,12 @@ public sealed class MotionTests : LitScene
 		{
 			h.Frame();
 			h.Frame();
-			Assert.Equal((0, 1, 0), (Remembered(h), extracted.Count, extracted.PreviousCount));
+			Assert.Equal((1, 0), (extracted.Count, extracted.PreviousCount));
 			Assert.DoesNotContain(Before, device.Live);
 			camera.Set(new MotionBlur());
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, 1, 1), (Remembered(h), extracted.Count, extracted.PreviousCount));
+			Assert.Equal((1, 1), (extracted.Count, extracted.PreviousCount));
 			Assert.Single(device.Live, Before);
 			camera.Unset<MotionBlur>();
 		}

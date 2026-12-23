@@ -82,7 +82,7 @@ internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 			var seen = QueryRows.Column<ViewVisibility>(archetype).Slice(first, count);
 			OptionalColumn<Aabb> boxes = new(archetype, first);
 			OptionalColumn<RenderLayers> layers = new(archetype, first);
-			OptionalColumn<PreviousTransform> previous = new(archetype, first);
+			var previous = QueryRows.Column<PreviousTransform>(archetype).Slice(first, count);
 			var isCulled = Without<NoFrustumCulling>.Matches(archetype);
 			var canCast = _hasShadows && Without<NotShadowCaster>.Matches(archetype);
 			var receives = !_hasShadows || Without<NotShadowReceiver>.Matches(archetype);

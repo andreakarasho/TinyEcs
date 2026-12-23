@@ -22,6 +22,7 @@ internal static class Mesh3dBounds
 		app.RequireComponent<Mesh3d, Transform>(() => new Transform());
 		app.RequireComponent<Mesh3d, Visibility>();
 		app.RequireComponent<Mesh3d, Aabb>();
+		app.RequireComponent<Mesh3d, PreviousTransform>();
 
 		app.AddSystem((QueryWriting<Aabb, Data<Mesh3d, Aabb>, Empty> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
 		{
