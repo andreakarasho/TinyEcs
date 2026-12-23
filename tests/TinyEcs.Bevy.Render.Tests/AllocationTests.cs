@@ -114,7 +114,8 @@ public sealed class AllocationTests : UiScene
 		Assert.Empty(_h.Errors);
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
-		Assert.Equal((hasEffects, hasEffects, hasEffects), (render.GetResource<BloomRender>().GlowOf(3).View.IsNotNull, smoothed, render.GetResource<Prepasses>()[1].Exists));
+		var prepasses = render.GetResource<Prepasses>();
+		Assert.Equal((hasEffects, hasEffects, hasEffects, hasEffects), (render.GetResource<BloomRender>().GlowOf(3).View.IsNotNull, smoothed, prepasses[1].Exists, prepasses[2].HasTaa));
 	}
 
 	[GpuFact]

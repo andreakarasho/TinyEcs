@@ -15,11 +15,17 @@ internal struct PrepassView
 	/// <summary>Of the camera's texture, which the main pass draws into.</summary>
 	public TextureFormat Format;
 	public ScreenSpaceAmbientOcclusion? Occlusion;
+	/// <summary>Not when the GPU refused something for it: then nothing is moved in the frame either.</summary>
 	public bool HasTaa;
+	/// <summary>Whether <see cref="TemporalAntiAliasing.Reset"/> was set.</summary>
+	public bool IsReset;
 	public MotionBlur? MotionBlur;
 	public DepthOfField? DepthOfField;
 	/// <summary>What is kept of the camera from frame to frame.</summary>
 	public CameraRecord Record;
+
+	/// <summary>How many levels of its mipmaps sharper a texture is read.</summary>
+	public readonly float MipBias => HasTaa ? -1 : 0;
 }
 
 /// <summary>Component of a <see cref="Mesh3d"/>, only while a camera has an effect: where it was when it was last extracted and not hidden.</summary>
@@ -37,14 +43,66 @@ internal sealed class CameraRecord
 	public Matrix4x4 PreviousClipFromWorld;
 	/// <summary>How many it was drawn in before this one, since it was new.</summary>
 	public int Frame;
-	/// <summary>Whether nothing of the last frame is of use: also when its size changed.</summary>
+	/// <summary>Whether nothing of the last frame is of use: also when its size or <see cref="Hdr"/> changed, or at a <see cref="TemporalAntiAliasing.Reset"/>.</summary>
 	public bool IsNew;
+	/// <summary>For <see cref="TemporalAntiAliasing"/>: the light of the pictures before this one, and where it goes with that of this one. Null without the effect.</summary>
+	public TextureViewId History, NextHistory;
+	/// <summary>How many pictures without a break, before this one, <see cref="History"/> is of.</summary>
+	public int Mixed;
+
+	private TextureId _history, _nextHistory;
+	// Tried too: a refused one is not asked for again.
+	private bool _isMade;
 
 	/// <summary>For <see cref="Prepasses"/>.</summary>
 	public ulong Camera;
 	public Matrix4x4 ClipFromWorld;
 	public (int Width, int Height) Size;
-	public bool WasDrawn;
+	public bool IsHdr, WasDrawn, WasMixed;
+
+	/// <summary>False when the GPU refused the history, which was reported.</summary>
+	public bool TryMakeHistory(RenderDevice device)
+	{
+		if (!_isMade)
+		{
+			_isMade = true;
+			(_history, History) = Make(device);
+			if (History.IsNotNull)
+				(_nextHistory, NextHistory) = Make(device);
+			if (NextHistory.IsNull)
+				RefuseHistory(device);
+		}
+		return History.IsNotNull;
+	}
+
+	private (TextureId, TextureViewId) Make(RenderDevice device)
+	{
+		var texture = device.CreateTexture("taa history", new(Size.Width, Size.Height, TemporalRender.HistoryFormat, TextureUsage.Target | TextureUsage.Sampled));
+		return (texture, device.CreateView("taa history view", texture, new(TemporalRender.HistoryFormat)));
+	}
+
+	/// <summary>The picture is in <see cref="NextHistory"/> now.</summary>
+	public void SwapHistory()
+	{
+		(History, NextHistory, _history, _nextHistory) = (NextHistory, History, _nextHistory, _history);
+		WasMixed = true;
+	}
+
+	/// <summary>Frees the history. It is not made again before <see cref="ReleaseHistory"/>.</summary>
+	public void RefuseHistory(RenderDevice device)
+	{
+		ReleaseHistory(device);
+		_isMade = true;
+	}
+
+	public void ReleaseHistory(RenderDevice device)
+	{
+		device.Release(History);
+		device.Release(_history);
+		device.Release(NextHistory);
+		device.Release(_nextHistory);
+		(History, NextHistory, _history, _nextHistory, _isMade) = (default, default, default, default, false);
+	}
 }
 
 /// <summary>In <see cref="RenderStages.Extract"/>: what extracts meshes runs between the two.</summary>
@@ -216,14 +274,15 @@ internal sealed unsafe class Prepasses : IDisposable
 		app.AddSystem((
 				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField>,
 					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>>> cameras,
-				RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras))
+				Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
 				QueryWriting<PreviousTransform, Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> known,
 				Query<View<GlobalTransform, InheritedVisibility>, Filter<With<Mesh3d>, Without<PreviousTransform>>> others,
 				Query<View<PreviousTransform>> all, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(known.Query, others, all, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
-		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures) => prepasses.Value.Prepare(views.Value.Views, textures.Value))
+		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<TemporalRender> temporal)
+				=> prepasses.Value.Prepare(views.Value.Views, textures.Value, temporal.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<ViewUniforms> uniforms,
 				Res<RenderPhases> phases, Res<PassState> state)
@@ -234,7 +293,7 @@ internal sealed unsafe class Prepasses : IDisposable
 
 	private void Extract(
 		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField>,
-			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>>> cameras)
+			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>>> cameras, Commands commands)
 	{
 		_isLost = _images.FramesSent == _sent;
 		_sent = _images.FramesSent;
@@ -270,6 +329,11 @@ internal sealed unsafe class Prepasses : IDisposable
 				continue;
 			if (_device.CanPrepass)
 			{
+				if (effects.HasTaa && taa.Ref.Reset)
+				{
+					effects.IsReset = true;
+					commands.Entity(entity.Ref).Insert(taa.Ref with { Reset = false });
+				}
 				_wanted.Add((entity.Ref, effects));
 				continue;
 			}
@@ -314,24 +378,29 @@ internal sealed unsafe class Prepasses : IDisposable
 		}
 	}
 
-	private void Prepare(List<ExtractedView> views, CameraTextures cameras)
+	private void Prepare(List<ExtractedView> views, CameraTextures cameras, TemporalRender temporal)
 	{
 		for (var i = _records.Count - 1; i >= 0; i--)
 		{
-			if (_isLost || !_records[i].WasDrawn)
+			var record = _records[i];
+			if (_isLost || !record.WasDrawn)
+			{
+				record.ReleaseHistory(_device);
 				_records.RemoveAt(i);
-			else
-				_records[i].WasDrawn = false;
+			}
+			record.WasDrawn = false;
 		}
 		_views.Clear();
 		_uniforms.Clear();
 		var all = CollectionsMarshal.AsSpan(views);
-		foreach (ref readonly var view in all)
+		foreach (ref var view in all)
 		{
 			var effects = EffectsOf(view);
+			if (effects.Record is not null)
+				effects = Of(ref view, effects, cameras, temporal);
 			_views.Add(effects);
 			if (IsWanted)
-				_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, PreviousClipFromWorld = effects.Record?.PreviousClipFromWorld ?? default });
+				_uniforms.Add(new() { ClipFromWorld = view.ClipFromWorld, PreviousClipFromWorld = effects.Record?.PreviousClipFromWorld ?? default, MipBias = effects.MipBias });
 		}
 		_uniforms.Upload(_device);
 		if (_bound != _uniforms.Buffer)
@@ -340,8 +409,8 @@ internal sealed unsafe class Prepasses : IDisposable
 			_bound = _uniforms.Buffer;
 			_group = _bound.IsNull ? default : _device.CreateBindGroup("prepass", Layout, [new(0, _bound, size: UniformSize)]);
 		}
-		for (var i = 0; i < all.Length; i++)
-			_views[i] = _group.IsNull || _views[i].Record is null ? default : Of(ref all[i], _views[i], cameras);
+		for (var i = 0; _group.IsNull && i < all.Length; i++)
+			(_views[i], all[i].HasPrepass, all[i].Jitter) = (default, false, default);
 		FreeUnused();
 	}
 
@@ -350,12 +419,12 @@ internal sealed unsafe class Prepasses : IDisposable
 		foreach (ref readonly var wanted in CollectionsMarshal.AsSpan(_wanted))
 		{
 			if (wanted.Camera == view.Camera)
-				return wanted.Effects with { Record = RecordOf(view) };
+				return wanted.Effects with { Record = RecordOf(view, wanted.Effects.IsReset) };
 		}
 		return default;
 	}
 
-	private CameraRecord RecordOf(in ExtractedView view)
+	private CameraRecord RecordOf(in ExtractedView view, bool isReset)
 	{
 		CameraRecord? record = null;
 		foreach (var there in _records)
@@ -367,14 +436,17 @@ internal sealed unsafe class Prepasses : IDisposable
 			_records.Add(record = new() { Camera = view.Camera });
 		var size = (view.Viewport.Width, view.Viewport.Height);
 		// No picture has a size of 0, so this is so for one just made.
-		record.IsNew = record.Size != size;
+		record.IsNew = record.Size != size || record.IsHdr != view.IsHdr || isReset;
 		record.Frame = record.IsNew ? 0 : record.Frame + 1;
+		record.Mixed = record.IsNew || !record.WasMixed ? 0 : record.Mixed + 1;
 		record.PreviousClipFromWorld = record.IsNew ? view.ClipFromWorld : record.ClipFromWorld;
-		(record.ClipFromWorld, record.Size) = (view.ClipFromWorld, size);
+		if (record.Size != size)
+			record.ReleaseHistory(_device);
+		(record.ClipFromWorld, record.Size, record.IsHdr, record.WasMixed) = (view.ClipFromWorld, size, view.IsHdr, false);
 		return record;
 	}
 
-	private PrepassView Of(ref ExtractedView view, in PrepassView effects, CameraTextures cameras)
+	private PrepassView Of(ref ExtractedView view, in PrepassView effects, CameraTextures cameras, TemporalRender temporal)
 	{
 		var targets = Get((view.Viewport.Width, view.Viewport.Height, view.Samples));
 		if (!targets.IsUsable)
@@ -388,7 +460,21 @@ internal sealed unsafe class Prepasses : IDisposable
 			view.HasPrepass = false;
 			return default;
 		}
-		return effects with { Exists = true, Normal = targets.Normal, Motion = targets.Motion, Depth = picture.Depth, Samples = view.Samples, Format = picture.Format };
+		if (!effects.HasTaa)
+			effects.Record.ReleaseHistory(_device);
+		var hasTaa = effects.HasTaa && temporal.CanDraw(picture, effects.Record);
+		if (hasTaa)
+			view.Jitter = TemporalRender.JitterOf(effects.Record);
+		return effects with
+		{
+			Exists = true,
+			Normal = targets.Normal,
+			Motion = targets.Motion,
+			Depth = picture.Depth,
+			Samples = view.Samples,
+			Format = picture.Format,
+			HasTaa = hasTaa,
+		};
 	}
 
 	private Targets Get((int, int, int) size)
@@ -450,6 +536,9 @@ internal sealed unsafe class Prepasses : IDisposable
 		foreach (var targets in _targets)
 			targets.Dispose();
 		_targets.Clear();
+		foreach (var record in _records)
+			record.ReleaseHistory(_device);
+		_records.Clear();
 		_device.Release(_group);
 		_group = default;
 		_uniforms.Dispose();

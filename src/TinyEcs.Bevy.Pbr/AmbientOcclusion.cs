@@ -479,7 +479,8 @@ internal sealed unsafe class AmbientOcclusion : IDisposable
 
 	private static Uniform UniformOf(in ExtractedView view, in ScreenSpaceAmbientOcclusion effect, in PrepassView prepass)
 	{
-		var clip = view.ClipFromView;
+		// That of the depth, or each frame would look for its pixels in another place than they are.
+		var clip = view.Jittered(view.ClipFromView);
 		// The distance from which a perspective of 45 degrees sees as much.
 		var flat = clip.M34 == 0 ? 2.41421356f / MathF.Abs(clip.M22) : 0;
 		return new()

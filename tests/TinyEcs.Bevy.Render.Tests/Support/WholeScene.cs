@@ -73,7 +73,7 @@ internal static class WholeScene
 		if (hasEffects)
 		{
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
-			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion());
+			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
 			sprites.Set(new Bloom());
 		}
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -79,10 +80,18 @@ public sealed class PrepassTests : LitScene
 	[InlineData(Msaa.Off, true)]
 	[InlineData(Msaa.Sample4, false)]
 	[InlineData(Msaa.Sample4, true)]
-	public void RestingPictureStaysTheSame(Msaa msaa, bool isHdr)
+	// As TAA moves the picture in its fourth frame, and in its fifth.
+	[InlineData(Msaa.Off, false, 3)]
+	[InlineData(Msaa.Off, false, 4)]
+	public void RestingPictureStaysTheSame(Msaa msaa, bool isHdr, int jitter = 0)
 	{
 		var (h, cameras) = Resting(msaa, isHdr);
 		using var used = h;
+		h.Render.App.AddSystem((Res<ExtractedViews> views) =>
+		{
+			foreach (ref var view in CollectionsMarshal.AsSpan(views.Value.Views))
+				view.Jitter = EffectMath.Jitter[jitter] * new Vector2(2, -2) / new Vector2(view.Viewport.Width, view.Viewport.Height);
+		}).InStage(RenderSteps.PrepareViews).After(ViewSets.Cameras).Before(ViewSets.Upload).Build();
 		h.Frame();
 		h.Frame();
 		var expected = h.Render.ReadImage(h.Target);

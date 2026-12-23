@@ -140,7 +140,18 @@ internal sealed class PrepassProbe : IDisposable
 	}
 }
 
-/// <summary>What the picture of a 3D camera with <see cref="Hdr"/> had in the last frame, after the effects and before the bloom: the light itself, which its output cannot show.</summary>
+/// <summary>What a <see cref="LightProbe"/> looks at.</summary>
+internal enum ProbedLight
+{
+	/// <summary>The picture after the effects and before the bloom.</summary>
+	Picture,
+	/// <summary>The picture before the effects.</summary>
+	BeforeEffects,
+	/// <summary>What <see cref="TemporalAntiAliasing"/> keeps for the next frame.</summary>
+	History,
+}
+
+/// <summary>What the picture of a 3D camera had in the last frame: the light itself, which with <see cref="Hdr"/> its output cannot show.</summary>
 internal sealed class LightProbe : IDisposable
 {
 	private readonly RenderDevice _device;
@@ -151,15 +162,18 @@ internal sealed class LightProbe : IDisposable
 	/// <param name="h">What draws. It has one camera, whose size stays.</param>
 	/// <param name="width">Of the picture.</param>
 	/// <param name="height">Of the picture.</param>
-	public LightProbe(RenderHarness h, int width = 64, int height = 64)
+	/// <param name="light">What it looks at.</param>
+	public LightProbe(RenderHarness h, int width = 64, int height = 64, ProbedLight light = ProbedLight.Picture)
 	{
 		(_device, _width, _height) = (h.Render.Device, width, height);
 		_texture = _device.CreateTexture("light probe", new(width, height, BitProbe.Format, TextureUsage.Target | TextureUsage.CopySource));
 		_target = _device.CreateView("light probe", _texture, new(BitProbe.Format));
 		h.Render.Own(this);
-		h.Render.App.AddSystem((Res<ExtractedViews> views, Res<CameraTextures> textures) => BitProbe.Draw(_device, _target, "@group(0) @binding(0) var picture: texture_2d<f32>;",
-				"pack2x16float(textureLoad(picture, at, 0).ra)", [new(0, BindingKind.Texture, ShaderStages.Fragment)], [new(0, textures.Value.Get(views.Value.Views[0]).View)]))
-			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess).After(EffectSets.DepthOfField).Before(BloomSets.Bloom).Build();
+		var system = h.Render.App.AddSystem((Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Prepasses> prepasses) =>
+				BitProbe.Draw(_device, _target, "@group(0) @binding(0) var picture: texture_2d<f32>;", "pack2x16float(textureLoad(picture, at, 0).ra)",
+					[new(0, BindingKind.Texture, ShaderStages.Fragment)], [new(0, light == ProbedLight.History ? prepasses.Value[0].Record.History : textures.Value.Get(views.Value.Views[0]).View)]))
+			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess);
+		(light == ProbedLight.BeforeEffects ? system.Before(EffectSets.Temporal) : system.After(EffectSets.DepthOfField).Before(BloomSets.Bloom)).Build();
 	}
 
 	public void Dispose()

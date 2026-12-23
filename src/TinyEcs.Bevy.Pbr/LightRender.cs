@@ -379,7 +379,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(NearZ + 32)] public Vector4 EnvironmentRotation;
 		[FieldOffset(NearZ + 48)] public float EnvironmentIntensity;
 		[FieldOffset(NearZ + 52)] public int EnvironmentLevels;
-		// 4 bytes for the mip bias of TAA.
+		[FieldOffset(NearZ + 56)] public float MipBias;
 		[FieldOffset(NearZ + 60)] public int HasOcclusion;
 		[FieldOffset(NearZ + 64)] public FogUniform Fog;
 	}
@@ -427,11 +427,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 	public BindGroupLayoutId Layout { get; private set; }
 
 	/// <summary>Copies the lights of each view to the GPU.</summary>
-	public void Upload(ExtractedLights lights, LightChoices choices, List<ExtractedView> views)
+	public void Upload(ExtractedLights lights, LightChoices choices, List<ExtractedView> views, Prepasses prepasses)
 	{
 		_uniforms.Clear();
 		for (var i = 0; i < views.Count; i++)
-			_uniforms.Add(views[i].Is3d ? Of(i, views[i].Camera, lights, choices) : default);
+			_uniforms.Add(views[i].Is3d ? Of(i, views[i].Camera, lights, choices, prepasses[i].MipBias) : default);
 		_uniforms.Upload(_device);
 
 		_ofView.Clear();
@@ -496,7 +496,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		Layout = default;
 	}
 
-	private Uniform Of(int view, ulong camera, ExtractedLights lights, LightChoices choices)
+	private Uniform Of(int view, ulong camera, ExtractedLights lights, LightChoices choices, float mipBias)
 	{
 		// From the middle of a pixel to its corner.
 		const float Diagonal = 1.41421356f;
@@ -507,6 +507,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 			EnvironmentRotation = Skybox.RotationOf(surroundings.Rotation),
 			EnvironmentIntensity = surroundings.Intensity,
 			EnvironmentLevels = environment.Levels,
+			MipBias = mipBias,
 			HasOcclusion = _occlusion.Has(view) ? 1 : 0,
 			Fog = lights.FogOf(camera),
 			Ambient = lights.AmbientOf(camera),
@@ -620,8 +621,8 @@ internal static class LightPlugin
 				maps.Value.Place(lights.Value, choices.Value, views.Value.Views, extra.Value.Views);
 			})
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Extra).Build();
-		render.App.AddSystem((Res<ExtractedLights> lights, Res<ExtractedViews> views, Res<LightChoices> choices, Res<LightUniforms> uniforms)
-				=> uniforms.Value.Upload(lights.Value, choices.Value, views.Value.Views))
+		render.App.AddSystem((Res<ExtractedLights> lights, Res<ExtractedViews> views, Res<LightChoices> choices, Res<LightUniforms> uniforms, Res<Prepasses> prepasses)
+				=> uniforms.Value.Upload(lights.Value, choices.Value, views.Value.Views, prepasses.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Upload).Build();
 
 		render.App.AddStage(PbrSteps.Shadows).After(RenderSteps.Prepare);

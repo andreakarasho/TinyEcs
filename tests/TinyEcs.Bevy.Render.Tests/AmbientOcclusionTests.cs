@@ -82,6 +82,15 @@ public sealed class AmbientOcclusionTests : LitScene
 	private Handle<Shader> ShaderOf(string name)
 		=> Enumerable.Range(0, _h.Shaders.Count).Select(i => new Handle<Shader>((uint)i, 1)).First(handle => _h.Shaders.TryGet(handle, out var shader) && shader.ImportName == name);
 
+	/// <summary>What the lights read is what <c>tinyecs::ssao</c> writes.</summary>
+	private void LeaveNoise() => _h.Shaders.GetMut(ShaderOf("tinyecs::ssao_denoise")).Source = """
+		@group(0) @binding(0) var noisy: texture_2d<f32>;
+		@group(0) @binding(2) var written: texture_storage_2d<r32float, write>;
+		@compute @workgroup_size(8, 8) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			textureStore(written, id.xy, textureLoad(noisy, id.xy, 0));
+		}
+		""";
+
 	/// <summary>What the effect gives each pixel, whatever is drawn.</summary>
 	private void Occlude(float visibility) => _h.Shaders.GetMut(ShaderOf("tinyecs::ssao_denoise")).Source = FormattableString.Invariant($$"""
 		@group(0) @binding(2) var written: texture_storage_2d<r32float, write>;
@@ -455,6 +464,36 @@ public sealed class AmbientOcclusionTests : LitScene
 		Assert.NotEqual(Bytes(), Bytes());
 	}
 
+	// The depth is of a picture that TAA moves another way in each frame. By the matrix without that, what is slanted would be up to 2 cm beside its place.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PositionsAreWhereTheDepthIsWithTemporalAntiAliasing(bool isOrthographic)
+	{
+		if (isOrthographic)
+			SeeOrthographic(4);
+		var turn = Quaternion.CreateFromYawPitchRoll(0.6f, 0.5f, 0);
+		var normal = Vector3.Transform(Vector3.UnitZ, turn);
+		Spawn(Meshes.Add(Mesh.Rectangle(20, 20)), Chalk, new Transform { Rotation = turn });
+		var shader = _h.Shaders.GetMut(ShaderOf("tinyecs::ssao"));
+		const string last = "textureStore(written, pixel, vec4f(clamp(1 - f32(covered) / f32(slices * 32), 0.03, 1)));";
+		Assert.Contains(last, shader.Source);
+		// The camera looks from 5 m along z.
+		shader.Source = shader.Source.Replace(last, FormattableString.Invariant(
+			$"textureStore(written, pixel, vec4f(select(0.0, 1.0, abs(dot(on_surface + vec3f(0, 0, 5), vec3f({normal.X}, {normal.Y}, {normal.Z}))) < 0.002)));"));
+		LeaveNoise();
+		var probe = new LightProbe(_h, light: ProbedLight.BeforeEffects);
+		Frame();
+		var light = probe.Read()[0].Red;
+		Assert.True(light > 0.1f);
+		Seen.Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+		for (var frame = 0; frame < 9; frame++)
+		{
+			Frame();
+			Assert.All(probe.Read(), pixel => Assert.InRange(pixel.Red, 0.9f * light, 1.1f * light));
+		}
+	}
+
 	private static readonly string[] s_without = ["camera pass", "clear pass", "blit pass"],
 		s_prepass = ["prepass", .. s_without], s_motionBlur = ["prepass", "camera pass", "motion blur", "clear pass", "blit pass"], s_with = ["prepass", "ssao depth", "ssao", "ssao denoise", .. s_without];
 
@@ -585,13 +624,7 @@ public sealed class AmbientOcclusionTests : LitScene
 				textureStore(written, id.xy, vec4f(select(0.0, 1.0, textureLoad(levels, id.xy / 2, 0).r > 4.65)));
 			}
 			""";
-		_h.Shaders.GetMut(ShaderOf("tinyecs::ssao_denoise")).Source = """
-			@group(0) @binding(0) var noisy: texture_2d<f32>;
-			@group(0) @binding(2) var written: texture_storage_2d<r32float, write>;
-			@compute @workgroup_size(8, 8) fn compute(@builtin(global_invocation_id) id: vec3u) {
-				textureStore(written, id.xy, textureLoad(noisy, id.xy, 0));
-			}
-			""";
+		LeaveNoise();
 		bool[] LeftAt32(float radius)
 		{
 			var left = Left(new() { Radius = radius });

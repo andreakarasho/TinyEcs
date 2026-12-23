@@ -22,6 +22,7 @@ public struct PbrPlugin : IPlugin
 		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
 		Prepasses.AddTo(app);
+		TemporalRender.AddTo(app);
 		MotionBlurRender.AddTo(app);
 		DepthOfFieldRender.AddTo(app);
 		SkyboxDrawer.AddTo(app);

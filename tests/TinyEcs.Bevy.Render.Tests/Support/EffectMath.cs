@@ -56,6 +56,73 @@ internal static class EffectMath
 		return count > 0 ? sum / count : color;
 	}
 
+	/// <summary>How much of a pixel something covers, by 64 samples of it.</summary>
+	/// <param name="isInside">Of a point of the picture, in pixels from its top left.</param>
+	public static float Covered(Func<Vector2, bool> isInside, int x, int y)
+		=> Enumerable.Range(0, 64).Count(i => isInside(new(x + (i % 8 + 0.5f) / 8, y + (i / 8 + 0.5f) / 8))) / 64f;
+
+	/// <summary>How many pixels to the right and down the picture is moved for <c>TemporalAntiAliasing</c>, in each of eight frames.</summary>
+	public static readonly Vector2[] Jitter = [new(0, 0), new(0, -0.1667f), new(-0.25f, 0.1667f), new(0.25f, -0.3889f), new(-0.375f, -0.0556f), new(0.125f, 0.2778f), new(-0.125f, -0.2778f), new(0.375f, 0.0556f)];
+
+	/// <summary>The light of a picture after <c>TemporalAntiAliasing</c>, row by row; W is how sure it is of it.</summary>
+	/// <param name="history">What this gave for the last frame.</param>
+	/// <param name="slip">How many pixels beside the right places it reads the history.</param>
+	public static Vector4[] Mixed(Func<int, int, Seen> picture, Vector4[] history, int width, int height, bool isHdr, Vector2 slip)
+	{
+		Vector3 Compressed(Vector4 color) => isHdr ? color.AsVector3() / (1 + Math.Max(color.X, Math.Max(color.Y, color.Z))) : color.AsVector3();
+		static Vector3 YCoCg(Vector3 c) => new(c.X / 4 + c.Y / 2 + c.Z / 4, c.X / 2 - c.Z / 2, -c.X / 4 + c.Y / 2 - c.Z / 4);
+		static Vector3 Rgb(Vector3 c) => new(c.X + c.Y - c.Z, c.X + c.Z, c.X - c.Y - c.Z);
+		Seen At(int x, int y) => picture(Math.Clamp(x, 0, width - 1), Math.Clamp(y, 0, height - 1));
+		// The weights of Catmull and Rom, of the two in the middle together.
+		static (float Before, float Middle, float After, float Place) Weights(float f)
+		{
+			var (w1, w2) = (1 + f * f * (-2.5f + 1.5f * f), f * (0.5f + f * (2 - 1.5f * f)));
+			return (f * (-0.5f + f * (1 - 0.5f * f)), w1 + w2, f * f * (-0.5f + 0.5f * f), w2 / (w1 + w2));
+		}
+
+		Vector2 size = new(width, height);
+		var mixed = new Vector4[width * height];
+		for (var y = 0; y < height; y++)
+		for (var x = 0; x < width; x++)
+		{
+			var nearest = At(x, y);
+			foreach (var (right, down) in new[] { (-2, -2), (2, -2), (-2, 2), (2, 2) })
+			{
+				if (At(x + right, y + down) is var there && there.Depth > nearest.Depth)
+					nearest = there;
+			}
+			var way = nearest.Motion * size;
+			var place = new Vector2(x + 0.5f, y + 0.5f) - way;
+			var current = Compressed(At(x, y).Color);
+			var (old, share, sure) = (Vector3.Zero, 1f, 1f);
+			if (place.X >= 0 && place.Y >= 0 && place.X <= width && place.Y <= height)
+			{
+				var (left, top) = (MathF.Floor(place.X - 0.5f) + 0.5f, MathF.Floor(place.Y - 0.5f) + 0.5f);
+				var (wx, wy) = (Weights(place.X - left), Weights(place.Y - top));
+				var weights = 0f;
+				foreach (var (tapX, tapY, weight) in new[]
+				{
+					(left + wx.Place, top - 1, wx.Middle * wy.Before), (left - 1, top + wy.Place, wx.Before * wy.Middle), (left + wx.Place, top + wy.Place, wx.Middle * wy.Middle),
+					(left + 2, top + wy.Place, wx.After * wy.Middle), (left + wx.Place, top + 2, wx.Middle * wy.After),
+				})
+				{
+					old += Compressed(Filtered((x, y) => new(history[y * width + x], default, 0), width, height, new Vector2(tapX, tapY) + slip)) * weight;
+					weights += weight;
+				}
+				var around = Enumerable.Range(0, 9).Select(i => YCoCg(Compressed(At(x + i % 3 - 1, y + i / 3 - 1).Color))).ToArray();
+				var mean = around.Aggregate(Vector3.Add) / 9;
+				var deviation = Vector3.SquareRoot(Vector3.Max(around.Aggregate(Vector3.Zero, (sum, c) => sum + c * c) / 9 - mean * mean, Vector3.Zero)) + new Vector3(1e-8f);
+				var beyond = Vector3.Abs((YCoCg(old / weights) - mean) / deviation);
+				old = Vector3.Clamp(Rgb(mean + (YCoCg(old / weights) - mean) / Math.Max(1, Math.Max(beyond.X, Math.Max(beyond.Y, beyond.Z)))), Vector3.Zero, Vector3.One);
+				sure = Math.Abs(way.X) < 0.01f && Math.Abs(way.Y) < 0.01f ? history[y * width + x].W + 1 : 1;
+				share = Math.Clamp(1 / sure, 0.015f, 0.1f);
+			}
+			var color = Vector3.Lerp(old, current, share);
+			mixed[y * width + x] = new(isHdr ? color / (1 - Math.Max(color.X, Math.Max(color.Y, color.Z))) : color, sure);
+		}
+		return mixed;
+	}
+
 	/// <summary>A picture after <c>DepthOfField</c>, row by row.</summary>
 	/// <param name="diameterOf">How many pixels wide a point becomes, by its depth.</param>
 	/// <param name="isHexagon">Of <c>Bokeh</c>; else a soft spot.</param>

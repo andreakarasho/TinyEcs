@@ -38,6 +38,11 @@ public struct ExtractedView
 	internal Fxaa Fxaa;
 	/// <summary>Whether there is a prepass for it. Settled in <see cref="ViewSets.Cameras"/>.</summary>
 	internal bool HasPrepass;
+	/// <summary>
+	/// How far what it draws is moved in clip space, by less than a pixel, for TAA: another way in each frame, and none without it. Settled in <see cref="ViewSets.Cameras"/>. No matrix here has it:
+	/// whoever draws, or reads the depth of what was drawn, asks <see cref="Jittered"/>.
+	/// </summary>
+	internal Vector2 Jitter;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>
@@ -50,6 +55,17 @@ public struct ExtractedView
 	public int Samples;
 
 	internal int Spawned;
+
+	/// <summary><see cref="ClipFromWorld"/> or <see cref="ClipFromView"/>, with the <see cref="Jitter"/>.</summary>
+	internal readonly Matrix4x4 Jittered(Matrix4x4 clip)
+	{
+		// Times w, by which it is divided: 1 in an orthographic view.
+		(clip.M11, clip.M12) = (clip.M11 + Jitter.X * clip.M14, clip.M12 + Jitter.Y * clip.M14);
+		(clip.M21, clip.M22) = (clip.M21 + Jitter.X * clip.M24, clip.M22 + Jitter.Y * clip.M24);
+		(clip.M31, clip.M32) = (clip.M31 + Jitter.X * clip.M34, clip.M32 + Jitter.Y * clip.M34);
+		(clip.M41, clip.M42) = (clip.M41 + Jitter.X * clip.M44, clip.M42 + Jitter.Y * clip.M44);
+		return clip;
+	}
 }
 
 /// <summary>Resource of the render app: the views of the frame, in the order they are drawn.</summary>
@@ -204,7 +220,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
 			_uniforms.Add(new()
 			{
-				ClipFromWorld = view.ClipFromWorld,
+				ClipFromWorld = view.Jittered(view.ClipFromWorld),
 				ViewFromWorld = view.ViewFromWorld,
 				WorldPosition = view.WorldPosition,
 				Exposure = view.Exposure,
