@@ -4,13 +4,16 @@ namespace TinyEcs.Bevy.Render;
 /// A pass over a camera's texture, or for the renderer's own drawers over a shadow map. Its pipelines have <see cref="Format"/>, <see cref="Samples"/> and a
 /// Depth32Float buffer in which nearer is greater (1 at the near plane, cleared to 0, or with the depth of the prepass in it when the camera has one), and write colours with
 /// premultiplied alpha. <c>@group(0)</c>
-/// is bound to the camera's view (<c>#import tinyecs::view</c>) and must stay so.
+/// is bound to the camera's view (<c>#import tinyecs::view</c>), and is so again after each draw: see <see cref="BindView"/>.
 /// </summary>
 public readonly ref struct RenderPass
 {
 	/// <summary>Records the draws. Read it in each <see cref="IDrawer.Draw"/>, and set all that you draw with: other drawers use it too.</summary>
 	// Whoever gets it may set anything with it.
 	public PassEncoder Encoder => State.Forget();
+	/// <summary>Binds <c>@group(0)</c> to the camera's view again. What set a group of its own there does this before its <see cref="IDrawer.Draw"/> ends.</summary>
+	public void BindView() => State.BindView();
+
 	/// <summary>Format of the colour target.</summary>
 	public TextureFormat Format { get; }
 	/// <summary>Samples per pixel.</summary>
@@ -47,6 +50,7 @@ internal sealed class PassState
 	private (BufferId Buffer, ulong Offset, ulong? Size) _indices;
 	private PipelineId _pipeline;
 	private PassEncoder _encoder = null!;
+	private (BindGroupId Group, uint? Offset) _view;
 
 	/// <summary>How often something was set in this pass.</summary>
 	public int Sets { get; private set; }
@@ -81,6 +85,14 @@ internal sealed class PassState
 		if (IsNew(ref _groups[index], (group, offset)))
 			_encoder.SetBindGroup(index, group, offset);
 	}
+
+	public void SetView(BindGroupId group, uint offset)
+	{
+		_view = (group, offset);
+		BindView();
+	}
+
+	public void BindView() => SetBindGroup(0, _view.Group, _view.Offset);
 
 	public void SetVertexBuffer(int slot, BufferId buffer, ulong offset = 0, ulong? size = null)
 	{

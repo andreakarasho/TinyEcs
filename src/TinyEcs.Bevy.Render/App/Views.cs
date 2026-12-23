@@ -241,7 +241,7 @@ internal sealed unsafe class ViewUniforms : IDisposable
 	}
 
 	/// <summary>Sets <c>@group(0)</c> to a view.</summary>
-	public void Bind(PassState pass, int view) => pass.SetBindGroup(0, _group, (uint)(view * sizeof(Uniform)));
+	public void Bind(PassState pass, int view) => pass.SetView(_group, (uint)(view * sizeof(Uniform)));
 
 	public void Dispose()
 	{

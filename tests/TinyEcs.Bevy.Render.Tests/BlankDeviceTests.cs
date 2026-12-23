@@ -689,6 +689,40 @@ public sealed class BlankDeviceTests
 		Assert.Empty(device.Mistakes);
 	}
 
+	// Draws with a group 0 of its own, and gives the camera's back.
+	private sealed class OwnGroupDrawer(RenderDevice device) : IDrawer
+	{
+		private readonly BindGroupLayoutId _layout = device.CreateLayout("own group", [new(0, BindingKind.Uniform, ShaderStages.Fragment, 16)]);
+
+		public bool GivesBack = true;
+
+		public void Prepare(int view, Span<PhaseItem> run) { }
+
+		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
+		{
+			var encoder = pass.Encoder;
+			encoder.SetPipeline(device.CreatePipeline("own group", new(s_shader, s_shader, [_layout], [], TextureFormat.Rgba8UnormSrgb, 4, BlendMode.BlendWithDepth, CullMode.None, false, 0)));
+			encoder.SetBindGroup(0, device.CreateBindGroup("own group", _layout, [new(0, device.CreateBuffer("own group", BufferUsage.Uniform, 16))]));
+			encoder.Draw(3);
+			if (GivesBack)
+				pass.BindView();
+		}
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void DrawerMayBindAGroupOfItsOwnInThePlaceOfTheView(bool givesBack)
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		var phases = h.Render.App.GetResource<RenderPhases>();
+		var (own, view) = (phases.AddDrawer(new OwnGroupDrawer(device) { GivesBack = givesBack }), phases.AddDrawer(new OwnViewDrawer(device)));
+		h.Render.App.AddSystem((ResMut<RenderPhases> phases) => phases.Value[0].Transparent.AddRange([new() { Drawer = own }, new() { Drawer = view }])).InStage(RenderSteps.Queue).Build();
+		h.Frame();
+		Assert.Equal(givesBack, device.Mistakes.Count == 0);
+	}
+
 	public enum UiTarget { Window, Image, ImageOfACamera }
 
 	// Fills its element, with objects of its own.

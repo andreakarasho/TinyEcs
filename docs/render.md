@@ -1358,7 +1358,7 @@ sealed class CountPlugin : IPlugin
   gets one that is null.
 - A camera's depth is 1 at `Near` and 0 at `Far`, and its buffer is cleared to 0. A pipeline of your
   own that tests depth compares with `GreaterEqual`.
-- In a camera's pass `@group(0)` is set, and must stay so. It holds the view, one uniform at `@binding(0)`:
+- In a camera's pass `@group(0)` is set, and must be so for the next drawer: one that sets its own there calls `RenderPass.BindView` at its end. It holds the view, one uniform at `@binding(0)`:
   `struct View { clip_from_world: mat4x4f, view_from_world: mat4x4f, world_position: vec3f, exposure: f32, tonemapping: u32 }`.
   Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
   offset and a `minBindingSize` of 160. The other groups are yours, but for the fragment shaders of a 3D material: group 3 is the lights.
