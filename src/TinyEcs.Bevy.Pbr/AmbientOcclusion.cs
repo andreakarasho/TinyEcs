@@ -180,14 +180,9 @@ internal static class OcclusionShader
 			return position_at(middle, textureLoad(levels, pixel, level - 1).r);
 		}
 
-		// The sectors below a share of the half circle.
-		fn sectors_below(share: f32, dither: f32) -> u32 {
-			let count = u32(share * 32 + dither);
-			return select((1u << (count & 31)) - 1, 0xffffffffu, count >= 32);
-		}
-
-		// Those that something covers, up to its back.
-		fn sectors_of(at: vec2f, level: u32, P: vec3f, N: vec3f, V: vec3f, side: f32, middle: f32, dither: f32) -> u32 {
+		// The sectors of the half circle that something covers, up to its back. Rounded outwards, as in Bevy: that leaves no gaps between samples along a wall, but gives even a leaf
+		// far in front of one a whole sector, and so a faint rim.
+		fn sectors_of(at: vec2f, level: u32, P: vec3f, N: vec3f, V: vec3f, side: f32, middle: f32, count: f32) -> u32 {
 			// Nobody knows what is beyond the picture.
 			if (any(at < vec2f(0)) || any(at >= vec2f(textureDimensions(depths)))) {
 				return 0;
@@ -200,7 +195,8 @@ internal static class OcclusionShader
 			}
 			let angles = acos(clamp(vec2f(dot(normalize(way), V), dot(normalize(way - V * settings.thickness), V)), vec2f(-1), vec2f(1)));
 			let shares = saturate(middle + side * angles / PI);
-			return sectors_below(max(shares.x, shares.y), dither) & ~sectors_below(min(shares.x, shares.y), dither);
+			let least = min(shares.x, shares.y);
+			return insertBits(0u, 0xffffffffu, u32(least * count), u32(ceil((max(shares.x, shares.y) - least) * count)));
 		}
 
 		// To the left, the right, above and below: 1 where the neighbour goes on with the surface, slanted as it is, and 0 at an edge.
@@ -236,6 +232,7 @@ internal static class OcclusionShader
 
 			let slices = min(settings.slices, 32);
 			let samples = min(settings.samples, 16);
+			let sector_count = samples * 2;
 			var covered = 0u;
 			for (var slice = 0u; slice < slices; slice++) {
 				let angle = PI / f32(slices) * (f32(slice) + noise.x);
@@ -246,20 +243,18 @@ internal static class OcclusionShader
 				let projected = N - axis * dot(N, axis);
 				let tilt = sign(dot(across, projected)) * acos(saturate(dot(projected, V) / max(length(projected), 1e-6)));
 				let middle = 0.5 - tilt / PI;
-				// Bevy rounds outwards to twice as many sectors as there are samples. That way even a leaf in front of a wall covers a whole one, and has a dark rim.
-				let dither = fract(noise.x + noise.y + f32(slice) * 0.618034);
 
 				var sectors = 0u;
 				for (var i = 0u; i < samples; i++) {
 					let s = (f32(i) + fract(noise.y + f32(slice + i * samples) * 0.618034)) / f32(samples);
 					let offset = s * s * direction.xy * reach;
 					let level = u32(clamp(round(log2(max(length(offset), 1)) - 3.3), 0, f32(settings.levels)));
-					sectors |= sectors_of(vec2f(pixel) + 0.5 + offset, level, P, N, V, 1, middle, dither);
-					sectors |= sectors_of(vec2f(pixel) + 0.5 - offset, level, P, N, V, -1, middle, dither);
+					sectors |= sectors_of(vec2f(pixel) + 0.5 + offset, level, P, N, V, 1, middle, f32(sector_count));
+					sectors |= sectors_of(vec2f(pixel) + 0.5 - offset, level, P, N, V, -1, middle, f32(sector_count));
 				}
 				covered += countOneBits(sectors);
 			}
-			textureStore(written, pixel, vec4f(clamp(1 - f32(covered) / f32(slices * 32), 0.03, 1)));
+			textureStore(written, pixel, vec4f(clamp(1 - f32(covered) / f32(slices * sector_count), 0.03, 1)));
 		}
 		""";
 

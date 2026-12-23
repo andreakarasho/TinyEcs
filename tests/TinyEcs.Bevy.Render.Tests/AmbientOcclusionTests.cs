@@ -144,7 +144,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		// Along the wall, and between both.
 		var places = new[] { 0.06f, 0.2f, 0.4f, 0.6f }.Select(at => Around(left, 2, 0, at)).ToArray();
 		var corner = Around(left, 0.12f, 0, 0.12f);
-		Assert.True(corner < 0.85f, $"{corner} in the corner");
+		Assert.True(corner < 0.75f, $"{corner} in the corner");
 		Assert.True(corner < places[0], $"{corner} in the corner, {places[0]} at the wall");
 		for (var i = 1; i < places.Length; i++)
 			Assert.True(places[i] > places[i - 1], "from the wall: " + string.Join(", ", places));
@@ -185,10 +185,11 @@ public sealed class AmbientOcclusionTests : LitScene
 		Assert.InRange(Light(Level.Custom(99, 99)) / best, 0.85f, 0.95f);
 	}
 
+	// Sectors are rounded outwards, as in Bevy: even something far in front of a wall covers a whole one. With more samples they are smaller.
 	[GpuTheory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public void NoDarkRim(bool isOrthographic)
+	public void FaintRimAroundWhatIsFarInFront(bool isOrthographic)
 	{
 		Size(128, 128);
 		Spawn(Meshes.Add(Mesh.Rectangle(9, 9)), Chalk, At(0, 0, -3));
@@ -196,9 +197,12 @@ public sealed class AmbientOcclusionTests : LitScene
 		if (isOrthographic)
 			SeeOrthographic(3);
 		// Red has no green, so nothing is left of it.
-		var left = Left();
-		Assert.InRange(left.Count(float.IsNaN), 1000, 10000);
-		Assert.InRange(left.Where(float.IsFinite).Min(), 0.97f, 1);
+		foreach (var (level, least, most) in new[] { (Level.Low, 0.8f, 0.88f), (Level.High, 0.86f, 0.93f), (Level.Custom(9, 16), 0.95f, 1) })
+		{
+			var left = Left(new() { QualityLevel = level });
+			Assert.InRange(left.Count(float.IsNaN), 1000, 10000);
+			Assert.InRange(left.Where(float.IsFinite).Min(), least, most);
+		}
 	}
 
 	// The normals of a ball turn away from the camera a little before its flat triangles do.
@@ -476,7 +480,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		var normal = Vector3.Transform(Vector3.UnitZ, turn);
 		Spawn(Meshes.Add(Mesh.Rectangle(20, 20)), Chalk, new Transform { Rotation = turn });
 		var shader = _h.Shaders.GetMut(ShaderOf("tinyecs::ssao"));
-		const string last = "textureStore(written, pixel, vec4f(clamp(1 - f32(covered) / f32(slices * 32), 0.03, 1)));";
+		const string last = "textureStore(written, pixel, vec4f(clamp(1 - f32(covered) / f32(slices * sector_count), 0.03, 1)));";
 		Assert.Contains(last, shader.Source);
 		// The camera looks from 5 m along z.
 		shader.Source = shader.Source.Replace(last, FormattableString.Invariant(

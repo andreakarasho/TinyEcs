@@ -114,7 +114,8 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 	/// and the depth and normals that <see cref="ScreenSpaceAmbientOcclusion"/>, <see cref="TemporalAntiAliasing"/>, <see cref="MotionBlur"/> and <see cref="DepthOfField"/> need.
 	/// It gets the same <c>VertexOutput</c>; <c>prepass_alpha_discard(color)</c> does what the <see cref="AlphaMode"/> says. Its last line is
 	/// <c>return tinyecs_prepass_output(in, in.world_normal);</c>, or with a normal of your own, and it returns a <c>tinyecs_PrepassOutput</c>. One that returns nothing is for shadows
-	/// alone. When not given, all of the mesh casts, as it does when the material is opaque, and what has an <see cref="AlphaMode.Mask"/> is drawn, but those effects do not know of it.
+	/// alone. When not given, all of the mesh casts, as it does when the material is opaque, and what has an <see cref="AlphaMode.Mask"/> is drawn, but
+	/// has no ambient occlusion, and the second and third take it to move as what is behind it.
 	/// </summary>
 	public Handle<Shader> PrepassFragmentShader;
 

@@ -872,8 +872,8 @@ commands.Spawn()
 - `Radius` is how far away something may be to dim a place, 0.73 metres. `ConstantObjectThickness` is how thick things are taken to be, 0.25 metres: only their fronts are known.
 - It knows only what is on the screen, so it changes near the edges of the picture.
 - There is none on what blends.
-- **Unlike in Bevy** there is no dark rim around a thing far in front of a wall, as directions that are covered only in part are not counted as covered. For that it dims less: about 30% less with
-  `High` and `Ultra`, and half as much with `Low` and `Medium`.
+- A thing far in front of a wall has a faint dark rim, as in Bevy: a direction that is covered in part counts as covered. It takes about 11% of the ambient light with `High`, and 16% with `Low`. More samples make it fainter,
+  as `Custom(9, 16)`, and take longer.
 - It needs a GPU with compute shaders. Without them it is left out, and that is reported once.
 
 ### Motion blur
