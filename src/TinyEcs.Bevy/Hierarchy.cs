@@ -10,6 +10,9 @@ namespace TinyEcs.Bevy;
 /// </summary>
 // Level by level: all roots, then all of their children, and so on. So a parent is always written before its children, and
 // the children of one parent are shared out like those of many.
+// A child is what is in the list of its parent and names it: so each has one parent, and one part writes it. The two
+// differ only when they are set by hand. Without a Parent it is then a root; one that names another parent, which has both
+// but not this child, is not written at all.
 internal abstract class HierarchyWalk<TOwn, TWorld>
 	where TOwn : struct
 	where TWorld : struct
@@ -17,18 +20,19 @@ internal abstract class HierarchyWalk<TOwn, TWorld>
 	// Those of one level with children, that one part has written.
 	private struct Parents
 	{
-		public (List<ulong> Children, int Before, TWorld World)[] Items;
+		public (ulong Id, List<ulong> Children, int Before, TWorld World)[] Items;
 		public int Count;
 		/// <summary>Of all of them. An item has the number of those before its own.</summary>
 		public int Children;
 
-		public void Add(List<ulong>? children, in TWorld world)
+		public void Add(ulong id, List<ulong>? children, in TWorld world)
 		{
 			if (children is not { Count: > 0 })
 				return;
 			if (Count == (Items?.Length ?? 0))
 				Array.Resize(ref Items, Math.Max(16, Count * 2));
 			ref var item = ref Items![Count++];
+			item.Id = id;
 			item.Children = children;
 			item.Before = Children;
 			item.World = world;
@@ -57,6 +61,7 @@ internal abstract class HierarchyWalk<TOwn, TWorld>
 		private Archetype? _archetype;
 		public Span<TOwn> Own;
 		public Span<TWorld> World;
+		public Span<Parent> Parent;
 		public Span<Children> Children;
 
 		/// <summary>False when the archetype lacks one of the two.</summary>
@@ -68,6 +73,7 @@ internal abstract class HierarchyWalk<TOwn, TWorld>
 				_archetype = archetype;
 				Own = QueryRows.Column<TOwn>(archetype);
 				World = QueryRows.Column<TWorld>(archetype);
+				Parent = QueryRows.Column<Parent>(archetype);
 				Children = QueryRows.Column<Children>(archetype);
 			}
 			return !Own.IsEmpty && !World.IsEmpty;
@@ -147,7 +153,7 @@ internal abstract class HierarchyWalk<TOwn, TWorld>
 
 				world[i] = Of(own[i]);
 				if (!children.IsEmpty)
-					below.Add(ListOf(children[first + i]), world[i]);
+					below.Add(archetype.EntityIdAt(first + i), ListOf(children[first + i]), world[i]);
 			}
 		}
 		_below[part] = below;
@@ -179,10 +185,12 @@ internal abstract class HierarchyWalk<TOwn, TWorld>
 				{
 					if (!_world!.TryGetRow(child, out var archetype, out var row) || !columns.Take(archetype))
 						continue;
+					if (columns.Parent.IsEmpty || columns.Parent[row].Id != parent.Id)
+						continue;
 					ref var world = ref columns.World[row];
 					world = Of(columns.Own[row], parent.World);
 					if (!columns.Children.IsEmpty)
-						below.Add(ListOf(columns.Children[row]), world);
+						below.Add(child, ListOf(columns.Children[row]), world);
 				}
 			}
 			if (left == 0)

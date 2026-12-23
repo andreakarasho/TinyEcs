@@ -31,7 +31,7 @@ internal sealed class QueryRows
 	public Enumerator Of(int part, int parts)
 		=> new(CollectionsMarshal.AsSpan(_archetypes), (int)((long)_rows * part / parts), (int)((long)_rows * (part + 1) / parts));
 
-	/// <summary>The components of all rows of an archetype, empty when it has none of that type. Any thread, for what the query names.</summary>
+	/// <summary>The components of all rows of an archetype, empty when it has none of that type. Not for tags, which have no column. Any thread, for what the query names.</summary>
 	public static Span<T> Column<T>(Archetype archetype) where T : struct => archetype.GetSpan<T>(archetype.GetComponentIndex<T>());
 
 	/// <summary>Goes through pieces of archetypes, each with one row at least.</summary>

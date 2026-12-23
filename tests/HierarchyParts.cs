@@ -211,6 +211,71 @@ public class HierarchyPartsTests
 		Assert.Equal(3, world.Get<GlobalTransform>(below).Translation.X);
 	}
 
+	// Children is public: one list may be under several parents. Each child is written once, for the parent that it names.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void ASharedListBelongsToTheParentThatIsNamed(int workers)
+	{
+		var app = NewApp(workers);
+		var world = app.GetWorld();
+		var parent = world.Entity().Set(Transform.FromXYZ(1, 1, 1)).ID;
+		var children = new List<ulong>();
+		for (var i = 0; i < 2000; i++)
+		{
+			children.Add(world.Entity().Set(new Transform()).ID);
+			world.AddChild(parent, children[^1]);
+		}
+		for (var other = 2; other < 6; other++)
+			world.Entity().Set(Transform.FromXYZ(other, other, other)).Set(world.Get<Children>(parent));
+
+		for (var frame = 0; frame < 500; frame++)
+		{
+			app.Update();
+			foreach (var child in children)
+				Assert.Equal(Vector3.One, world.Get<GlobalTransform>(child).Translation);
+		}
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(4)]
+	public void ParentUnsetByHandMakesARoot(int workers)
+	{
+		var app = NewApp(workers);
+		var world = app.GetWorld();
+		var parent = world.Entity().Set(Transform.FromXY(100, 0)).ID;
+		var child = world.Entity().Set(Transform.FromXY(10, 0)).ID;
+		var grandchild = world.Entity().Set(Transform.FromXY(1, 0)).ID;
+		world.AddChild(parent, child);
+		world.AddChild(child, grandchild);
+		world.Unset<Parent>(child);
+
+		app.Update();
+		Assert.Equal(10, world.Get<GlobalTransform>(child).Translation.X);
+		Assert.Equal(11, world.Get<GlobalTransform>(grandchild).Translation.X);
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(4)]
+	public void ACycleBelowARootEnds(int workers)
+	{
+		var app = NewApp(workers);
+		var world = app.GetWorld();
+		var entities = Enumerable.Range(0, 3).Select(_ => world.Entity().Set(Transform.FromXY(1, 0)).ID).ToArray();
+		for (var i = 0; i < 3; i++)
+			world.AddChild(entities[i], entities[(i + 1) % 3]);
+		world.Unset<Parent>(entities[0]);
+
+		// On a thread of its own: without an end the test fails, and does not hang.
+		var thread = new Thread(app.Update) { IsBackground = true };
+		thread.Start();
+		Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "It goes round and round.");
+		Assert.Equal([1, 2, 3], entities.Select(e => world.Get<GlobalTransform>(e).Translation.X));
+	}
+
 	[Theory]
 	[InlineData(0)]
 	[InlineData(1)]

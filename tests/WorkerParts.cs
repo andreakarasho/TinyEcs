@@ -306,8 +306,8 @@ public class WorkerPartsTests
 		};
 		Action<int, int> work = (part, _) => Interlocked.Add(ref sum, part);
 
-		// The first one warms. On .NET 11 the waits of the pool allocate 56 bytes once more, at no fixed time (once or twice
-		// in 100,000 calls): what each call allocates is in all of the rounds.
+		// The first one warms. On .NET 11 a lock allocates 56 bytes when two threads first want it at once, which may be late.
+		// The pool has two such locks, so 2 rounds more are spoiled at most. What each call allocates is in all of them.
 		for (var round = 0; round < 2 || round < 6 && bytes.Any(b => b != 0); round++)
 		{
 			arrived = 0;

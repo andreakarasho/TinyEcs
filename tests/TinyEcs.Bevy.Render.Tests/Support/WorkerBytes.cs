@@ -22,8 +22,8 @@ internal static class WorkerBytes
 	}
 
 	/// <summary>What 100 frames allocate once all is warm: the least of up to 5 times that many.</summary>
-	// On .NET 11 the waits of the pool itself allocate 56 bytes once more, at no fixed time: once or twice in 100,000
-	// calls. What is allocated each frame is in all of the 5.
+	// On .NET 11 a lock allocates 56 bytes when two threads first want it at once, which may be late. A pool has two such
+	// locks, and there are two pools: 4 rounds are spoiled at most. What is allocated each frame is in all of the 5.
 	public static long OfWarmFrames(App app)
 	{
 		for (var i = 0; i < 50; i++)

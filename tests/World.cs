@@ -77,6 +77,10 @@
             Assert.True(world.TryGetRow(again, out var found, out var at));
             Assert.Equal(-1, found.GetReferenceAt<IntComponent>(found.GetComponentIndex<IntComponent>(), at).Value);
             Assert.Equal(again, found.EntityIdAt(at));
+
+            // More bits than an id has, beside those of a live one.
+            Assert.False(world.TryGetRow(again | 1ul << 48, out _, out _));
+            Assert.False(world.TryGetRow(again | 1ul << 63, out _, out _));
         }
     }
 }

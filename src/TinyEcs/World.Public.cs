@@ -561,7 +561,7 @@ public sealed partial class World
 	}
 
 	/// <summary>
-	/// Where the components of an entity are, until it gets or loses one, or another entity of its archetype does or is deleted.
+	/// Where the components of an entity are, until it gets or loses one or is deleted, or another entity of its archetype does or is.
 	/// Any thread may ask, and several at once, while nothing is added or removed: no entity, no component.
 	/// </summary>
 	/// <param name="entity">Any number.</param>
@@ -570,7 +570,10 @@ public sealed partial class World
 	/// <returns>False when the entity is dead or never was.</returns>
 	public bool TryGetRow(EcsID entity, [NotNullWhen(true)] out Archetype? archetype, out int row)
 	{
-		ref var record = ref TryGetRecord(entity);
+		// The table looks only at the bits that an id has.
+		ref var record = ref ((entity & ~(EcsConst.ECS_ENTITY_MASK | EcsConst.ECS_GENERATION_MASK)) == 0
+			? ref TryGetRecord(entity)
+			: ref Unsafe.NullRef<EcsRecord>());
 		if (Unsafe.IsNullRef(ref record))
 		{
 			archetype = null;
