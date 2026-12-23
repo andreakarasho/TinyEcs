@@ -55,7 +55,7 @@ internal readonly record struct Glow(TextureViewId View, BufferId Settings, ulon
 /// </summary>
 internal sealed unsafe class BloomRender : IDisposable
 {
-	/// <summary><c>tinyecs::bloom_light</c>: what the passes here and the last pass have in common.</summary>
+	/// <summary><c>tinyecs::bloom_light</c>: what the passes here and the last pass have in common, and <c>color_at</c> for all that filters a picture.</summary>
 	public const string LightSource = """
 		#import tinyecs::tonemapping
 		struct Bloom {
@@ -68,15 +68,19 @@ internal sealed unsafe class BloomRender : IDisposable
 		}
 
 		// A linear filter makes no number of infinity. There the nearest pixel counts, and is dark if it is no number itself. By their bits, as compilers take all to be numbers.
-		fn light_at(picture: texture_2d<f32>, bilinear: sampler, uv: vec2f) -> vec3f {
-			const infinity = vec3u(0x7f800000u);
-			let light = textureSampleLevel(picture, bilinear, uv, 0).rgb;
-			if (all((bitcast<vec3u>(light) & vec3u(0x7fffffffu)) < infinity)) {
-				return max(light, vec3f(0));
+		fn color_at(picture: texture_2d<f32>, bilinear: sampler, uv: vec2f) -> vec4f {
+			const infinity = vec4u(0x7f800000u);
+			let color = textureSampleLevel(picture, bilinear, uv, 0);
+			if (all((bitcast<vec4u>(color) & vec4u(0x7fffffffu)) < infinity)) {
+				return max(color, vec4f(0));
 			}
 			let size = vec2f(textureDimensions(picture));
-			let nearest = textureLoad(picture, vec2i(clamp(uv * size, vec2f(0), size - 1)), 0).rgb;
-			return select(clamp(nearest, vec3f(0), vec3f(tinyecs_most_light)), vec3f(0), (bitcast<vec3u>(nearest) & vec3u(0x7fffffffu)) > infinity);
+			let nearest = textureLoad(picture, vec2i(clamp(uv * size, vec2f(0), size - 1)), 0);
+			return select(clamp(nearest, vec4f(0), vec4f(tinyecs_most_light)), vec4f(0), (bitcast<vec4u>(nearest) & vec4u(0x7fffffffu)) > infinity);
+		}
+
+		fn light_at(picture: texture_2d<f32>, bilinear: sampler, uv: vec2f) -> vec3f {
+			return color_at(picture, bilinear, uv).rgb;
 		}
 
 		// Nine samples, a pixel of the picture apart.

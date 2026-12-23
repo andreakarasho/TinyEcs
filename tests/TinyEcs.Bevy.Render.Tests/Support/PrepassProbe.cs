@@ -133,3 +133,28 @@ internal sealed class PrepassProbe
 			[new(0, prepass.Normal), new(1, prepass.Motion), new(2, prepass.Depth)]);
 	}
 }
+
+/// <summary>What the picture of a 3D camera with <see cref="Hdr"/> had in the last frame, after the effects and before the bloom: the light itself, which its output cannot show.</summary>
+internal sealed class LightProbe
+{
+	private readonly RenderDevice _device;
+	private readonly TextureId _texture;
+	private readonly int _width, _height;
+
+	/// <param name="h">What draws. It has one camera, whose size stays.</param>
+	/// <param name="width">Of the picture.</param>
+	/// <param name="height">Of the picture.</param>
+	public LightProbe(RenderHarness h, int width = 64, int height = 64)
+	{
+		(_device, _width, _height) = (h.Render.Device, width, height);
+		_texture = _device.CreateTexture("light probe", new(width, height, BitProbe.Format, TextureUsage.Target | TextureUsage.CopySource));
+		var target = _device.CreateView("light probe", _texture, new(BitProbe.Format));
+		h.Render.App.AddSystem((Res<ExtractedViews> views, Res<CameraTextures> textures) => BitProbe.Draw(_device, target, "@group(0) @binding(0) var picture: texture_2d<f32>;",
+				"pack2x16float(textureLoad(picture, at, 0).ra)", [new(0, BindingKind.Texture, ShaderStages.Fragment)], [new(0, textures.Value.Get(views.Value.Views[0]).View)]))
+			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess).After(EffectSets.DepthOfField).Before(BloomSets.Bloom).Build();
+	}
+
+	/// <summary>Red and alpha of each pixel, row by row.</summary>
+	public (float Red, float Alpha)[] Read()
+		=> [.. BitProbe.Read(_device, _texture, _width, _height).Select(bits => ((float)BitConverter.UInt16BitsToHalf((ushort)bits), (float)BitConverter.UInt16BitsToHalf((ushort)(bits >> 16))))];
+}

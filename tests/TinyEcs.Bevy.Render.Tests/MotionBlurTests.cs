@@ -276,6 +276,26 @@ public sealed class MotionBlurTests : LitScene
 			Assert.All(Enumerable.Range(30, 4), x => Assert.Equal(Blue, Pixel(x, y)));
 	}
 
+	// How far it came along the way of the square is what counts, not how fast it is.
+	[GpuTheory]
+	[InlineData(0)]
+	[InlineData(5)]
+	public void MovingAcrossInFront(int along)
+	{
+		// As the bar at rest, but it moves up, and a little to the right.
+		var bar = Spawn(Meshes.Add(Mesh.Rectangle(4 * s_pixel * 0.8f, 6)), Unlit(Color.Blue), At(-along * s_pixel * 0.8f, -30 * s_pixel * 0.8f, 1));
+		MotionBlur blur = new() { Samples = 8 };
+		Seen.Set(blur);
+		var square = Square(Unlit(Color.White));
+		World.Get<Transform>(square).Translation.X = -40 * s_pixel;
+		Frame();
+		World.Get<Transform>(square).Translation.X = 0;
+		World.Get<Transform>(bar).Translation = new(0, 0, 1);
+		Frame();
+		var moving = Scene(Vector4.One);
+		Shows((x, y) => x is >= 30 and < 34 ? new(new(0, 0, 1, 1), new(along / 64f, -30 / 64f), 0.1f / 4) : moving(x, y), blur, within: 12);
+	}
+
 	// A thing that moves over a wall takes the light of the wall in.
 	[GpuFact]
 	public void RestingBehind()
@@ -363,6 +383,79 @@ public sealed class MotionBlurTests : LitScene
 		Standard.GetMut(material).Emissive = new(10);
 		Moves(square);
 		Assert.Equal(0, Faded());
+	}
+
+	// Of a material of the user. A filter makes no number of all that it touches.
+	[GpuTheory]
+	[InlineData(float.PositiveInfinity)]
+	[InlineData(float.NaN)]
+	public void LightThatIsNoNumberDoesNotSpread(float light)
+	{
+		_h.App.AddPlugin(new MaterialPlugin<HdrTests.Unlimited> { FragmentShader = _h.Shaders.Add(new() { ImportName = "test::unlimited", Source = HdrTests.Unlimited.Shader }) });
+		Seen.Set<Hdr>().Set(new MotionBlur { Samples = 8 });
+		var probe = new LightProbe(_h);
+		var square = Square(Unlit(Color.White));
+		Moves(square);
+		var without = probe.Read();
+		// Two pixels wide and high, in the middle of the square.
+		var spot = Spawn(Meshes.Add(Mesh.Rectangle(2 * s_pixel, 2 * s_pixel)), new HdrTests.Unlimited { Light = new(new Vector3(light), 1) }, At(-40 * s_pixel, 0, 0.001f));
+		World.Get<Transform>(square).Translation.X = -40 * s_pixel;
+		Frame();
+		World.Get<Transform>(square).Translation.X = World.Get<Transform>(spot).Translation.X = 0;
+		Frame();
+		// Infinity counts as the most that a picture holds, and what is no number as black: that is two or three of the sixteen samples.
+		foreach (var (expected, got) in without.Zip(probe.Read()))
+			Assert.True(got.Red >= expected.Red * 0.75f && got.Red <= 65504 && got.Alpha == 1, $"{expected} => {got}");
+		Assert.InRange(probe.Read().Count(pixel => pixel.Red > 2), float.IsNaN(light) ? 0 : 20, float.IsNaN(light) ? 0 : 50);
+	}
+
+	/// <summary>A material whose prepass says what its motion is.</summary>
+	private struct Gone : IMaterial<Gone>
+	{
+		public const string Fragment = """
+			#import tinyecs::mesh3d
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+				return vec4f(in.uv, 0.5, 1);
+			}
+			""";
+
+		public const string Prepass = """
+			#import tinyecs::mesh3d
+			@group(2) @binding(0) var<uniform> motion: vec4f;
+			@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
+				var output = tinyecs_prepass_output(in, in.world_normal);
+			#ifdef PREPASS
+				output.motion = motion.xy;
+			#endif
+				return output;
+			}
+			""";
+
+		public Vector2 Motion;
+
+		public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, new Vector4(Motion, 0, 0));
+	}
+
+	[GpuFact]
+	public void MotionThatIsNoNumber()
+	{
+		_h.App.AddPlugin(new MaterialPlugin<Gone>
+		{
+			FragmentShader = _h.Shaders.Add(new() { ImportName = "test::gone", Source = Gone.Fragment }), PrepassFragmentShader = _h.Shaders.Add(new() { ImportName = "test::gone_prepass", Source = Gone.Prepass }),
+		});
+		var material = Materials<Gone>().Add(new());
+		Spawn(Meshes.Add(Mesh.Rectangle(3, 3)), material);
+		var expected = Picture();
+		Seen.Set(new MotionBlur { Samples = 8 });
+		Materials<Gone>().GetMut(material).Motion = new(0.5f, 0);
+		Assert.NotEqual(expected, Picture());
+		foreach (var motion in new Vector2[] { new(float.NaN), new(float.NaN, 0), new(0, float.NaN), new(float.PositiveInfinity, 0), new(float.NegativeInfinity) })
+		{
+			Materials<Gone>().GetMut(material).Motion = motion;
+			Assert.Equal(expected, Picture());
+		}
 	}
 
 	[GpuFact]

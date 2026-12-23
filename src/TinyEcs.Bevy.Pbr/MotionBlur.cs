@@ -22,6 +22,7 @@ internal sealed class MotionBlurRender : IDisposable
 {
 	/// <summary>Its vertex shader is that of the <see cref="Blitter"/>. The formula is that of Bevy 0.20 (MIT or Apache-2.0, bevy.org).</summary>
 	public const string ShaderSource = """
+		#import tinyecs::bloom_light
 		struct MotionBlur {
 			shutter_angle: f32,
 			samples: i32,
@@ -52,7 +53,9 @@ internal sealed class MotionBlurRender : IDisposable
 			let color = textureLoad(picture, pixel, 0);
 			// The 0 is the level here, and the first sample where there are several.
 			let motion = textureLoad(motions, pixel, 0).xy;
-			if (length(motion * size) < 1) {
+			// By their bits, as compilers take all to be numbers.
+			let is_number = all((bitcast<vec2u>(motion) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u));
+			if (!is_number || length(motion * size) < 1) {
 				return color;
 			}
 
@@ -75,7 +78,7 @@ internal sealed class MotionBlurRender : IDisposable
 					continue;
 				}
 				// With the alpha: a thing that fades lets through what is below the camera.
-				sum += textureSampleLevel(picture, bilinear, place / size, 0);
+				sum += color_at(picture, bilinear, place / size);
 				count += 1;
 			}
 			if (count == 0) {

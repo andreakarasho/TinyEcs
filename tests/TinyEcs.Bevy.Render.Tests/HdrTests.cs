@@ -147,7 +147,7 @@ public sealed class HdrTests : LitScene
 		AreAlike(without, All(), 1);
 	}
 
-	private struct Unlimited : IMaterial<Unlimited>
+	internal struct Unlimited : IMaterial<Unlimited>
 	{
 		public const string Shader = """
 			#import tinyecs::mesh3d
