@@ -69,6 +69,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanCompute { get; }
 
+	/// <inheritdoc/>
+	public override bool CanDrawIndirect { get; }
+
 	/// <summary>Whether DXC compiles the shaders. Only on DirectX 12; there FXC, which is part of Windows, does it otherwise.</summary>
 	internal bool HasDxc { get; }
 
@@ -162,8 +165,16 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		CanCompute = limits is { maxComputeWorkgroupsPerDimension: > 0, maxStorageTexturesPerShaderStage: >= 4 }; // all of compute is 0 for a GPU without
 
 		CanClampDepth = wgpuAdapterHasFeature(Adapter, WGPUFeatureName.DepthClipControl);
-		var clamp = WGPUFeatureName.DepthClipControl;
-		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = &clamp, requiredFeatureCount = CanClampDepth ? 1u : 0 };
+		// Many draws in one call need no feature: where the GPU has none, wgpu makes them one by one.
+		CanDrawIndirect = CanCompute && limits.maxStorageBuffersPerShaderStage >= 8 && Backend is not (WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
+			&& wgpuAdapterHasFeature(Adapter, WGPUFeatureName.IndirectFirstInstance);
+		var features = stackalloc WGPUFeatureName[2];
+		var featureCount = 0u;
+		if (CanClampDepth)
+			features[featureCount++] = WGPUFeatureName.DepthClipControl;
+		if (CanDrawIndirect)
+			features[featureCount++] = WGPUFeatureName.IndirectFirstInstance;
+		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = features, requiredFeatureCount = featureCount };
 		Calls.Attach(ref descriptor);
 		WGPUDevice device = default;
 		wgpuAdapterRequestDevice(Adapter, &descriptor, new WGPURequestDeviceCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnDevice, userdata1 = &device });
@@ -225,6 +236,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		{
 			chain = new() { sType = (WGPUSType)WGPUNativeSType.InstanceExtras },
 			backends = backends,
+			// With its check of indirect draws, though it takes time for each: without it @builtin(vertex_index) is wrong in them on DirectX 12.
 			flags = WGPUInstanceFlag.Default,
 		};
 		var path = Encoding.UTF8.GetBytes(dxc ?? "");
@@ -350,6 +362,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			native |= WGPUBufferUsage.Uniform;
 		if (usage.HasFlag(BufferUsage.Storage))
 			native |= WGPUBufferUsage.Storage;
+		if (usage.HasFlag(BufferUsage.Indirect))
+			native |= WGPUBufferUsage.Indirect;
 		return new(MakeBuffer(label, native, size).Handle);
 	}
 
@@ -482,9 +496,15 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			{
 				case BindingKind.Uniform:
 				case BindingKind.Storage:
+				case BindingKind.StorageWrite:
 					entry.buffer = new()
 					{
-						type = binding.Kind == BindingKind.Uniform ? WGPUBufferBindingType.Uniform : WGPUBufferBindingType.ReadOnlyStorage,
+						type = binding.Kind switch
+						{
+							BindingKind.Uniform => WGPUBufferBindingType.Uniform,
+							BindingKind.Storage => WGPUBufferBindingType.ReadOnlyStorage,
+							_ => WGPUBufferBindingType.Storage,
+						},
 						hasDynamicOffset = binding.HasOffset,
 						minBindingSize = (ulong)binding.Size,
 					};

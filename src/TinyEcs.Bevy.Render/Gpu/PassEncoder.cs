@@ -109,6 +109,27 @@ public abstract class PassEncoder : FrameEncoder
 			Refuse("it was given a draw with a negative number");
 	}
 
+	/// <summary>
+	/// Makes draws as <see cref="DrawIndexed"/> does, with numbers that are in a buffer, as a compute shader may have written them. Each draw has five of 32 bits, one draw behind the other: indices, instances,
+	/// first index, base vertex and first instance. One with no indices or no instances draws nothing. Only when <see cref="RenderDevice.CanDrawIndirect"/>.
+	/// </summary>
+	/// <param name="draws">One with <see cref="BufferUsage.Indirect"/>. Nobody looks at its numbers: what a draw shows whose indices or instances lie outside of their buffers is up to the GPU.</param>
+	/// <param name="offset">Where the first draw begins, in bytes: a multiple of 4.</param>
+	/// <param name="count">How many draws. For none it does nothing.</param>
+	public void DrawIndexedIndirect(BufferId draws, ulong offset, int count)
+	{
+		var mistake = !Records ? ""
+			: !DrawsIndirectly ? RenderDevice.NoIndirect
+			: draws.IsNull ? "it was given a buffer of draws that is none"
+			: offset % 4 != 0 ? $"it was given draws from byte {offset} on, not from a multiple of 4"
+			: count < 0 ? "it was given a draw with a negative number"
+			: null;
+		if (mistake is not null)
+			Refuse(mistake);
+		else if (count > 0)
+			RecordDrawIndexedIndirect(draws, offset, count);
+	}
+
 	/// <summary>Does what <see cref="SetPipeline"/> says. The pass is open and the pipeline never none; the same for all of these.</summary>
 	protected abstract void RecordPipeline(PipelineId pipeline);
 
@@ -129,6 +150,9 @@ public abstract class PassEncoder : FrameEncoder
 
 	/// <summary>Does what <see cref="DrawIndexed"/> says. No number is negative.</summary>
 	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex);
+
+	/// <summary>Does what <see cref="DrawIndexedIndirect"/> says. Only with <see cref="RenderDevice.CanDrawIndirect"/>. The buffer is never none, the offset a multiple of 4, and there is one draw at least.</summary>
+	protected virtual void RecordDrawIndexedIndirect(BufferId draws, ulong offset, int count) { }
 }
 
 /// <summary>Stands for a pass that could not begin, which was reported.</summary>

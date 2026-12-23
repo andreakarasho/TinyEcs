@@ -35,6 +35,9 @@ internal sealed unsafe class WgpuPass : PassEncoder
 	protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex)
 		=> wgpuRenderPassEncoderDrawIndexed(Encoder, (uint)indices, (uint)instances, (uint)firstIndex, baseVertex, (uint)firstInstance);
 
+	protected override void RecordDrawIndexedIndirect(BufferId draws, ulong offset, int count)
+		=> wgpuRenderPassEncoderMultiDrawIndexedIndirect(Encoder, WgpuDevice.Native(draws), offset, (uint)count);
+
 	protected override void RecordEnd()
 	{
 		wgpuRenderPassEncoderEnd(Encoder);

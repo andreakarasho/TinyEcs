@@ -1,7 +1,8 @@
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>
-/// Records the dispatches of one compute pass of a <see cref="RenderDevice"/>. It begins with nothing set. What a dispatch wrote is there for those after it, also in the same pass.
+/// Records the dispatches of one compute pass of a <see cref="RenderDevice"/>. It begins with nothing set. What a dispatch wrote, into a texture or a buffer, is there for those after it,
+/// also in the same pass, and for the passes after this one.
 /// Bind groups may be set before any pipeline, and stay set when the pipeline changes.
 /// <para>A mistake, such as an object that is none, is reported once under the label of the pass. Nothing more is recorded in that pass then, and the frame is dropped.</para>
 /// <para>The device may give the same object for each pass: do not keep it after <see cref="FrameEncoder.End"/>.</para>
