@@ -549,15 +549,56 @@ public sealed class AmbientOcclusionTests : LitScene
 	{
 		var device = new BlankDevice();
 		var asked = 0;
-		device.Refuses = made => made == label && asked++ == 0;
+		var isRefused = true;
+		device.Refuses = made => made == label && asked++ >= 0 && isRefused;
 		var (h, _) = Blank(device);
 		using var used = h;
+		// One without the effect.
+		h.App.GetWorld().Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { Order = 1, Target = new() { Image = h.Target } });
+		string[] passes = [.. s_with.Where(pass => pass != "clear pass"), "camera pass", "blit pass"];
 		for (var i = 0; i < 3; i++)
 			h.Frame();
-		Assert.Equal((label, 2), (Assert.Single(h.Errors).Source, asked));
-		Assert.Equal(s_with, device.Passes);
-		Assert.Equal(4, device.Draws);
+		Assert.Equal((label, 3), (Assert.Single(h.Errors).Source, asked));
+		Assert.Equal(passes, device.Passes.Where(pass => pass != "clear pass"));
+		// The first camera draws the cube. The second one only has its picture put over the output.
+		Assert.Equal(5, device.Draws);
+		isRefused = false;
+		h.Frame();
+		h.Frame();
+		Assert.Equal((4, 6), (asked, device.Draws));
+		Assert.Single(h.Errors);
 		Assert.Empty(device.Mistakes);
+	}
+
+	// What is far behind the nearest of four pixels does not count for the next level: how far that is follows from the radius.
+	[GpuFact]
+	public void LevelsOfTheDepthFollowTheRadius()
+	{
+		Wall(Chalk);
+		// Half a metre before it, and up to the middle of a pixel of level 1.
+		Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), Chalk, At(4.5f * MathF.Tan(MathF.PI / 8) / 32 - 3, 0, 0.5f));
+		// Light only where level 1 is more than 4.65 m away. The mean there is 4.75, or 4.56 when what is behind counts for 0.14.
+		_h.Shaders.GetMut(ShaderOf("tinyecs::ssao")).Source = """
+			@group(0) @binding(2) var levels: texture_2d<f32>;
+			@group(0) @binding(4) var written: texture_storage_2d<r32float, write>;
+			@compute @workgroup_size(8, 8) fn compute(@builtin(global_invocation_id) id: vec3u) {
+				textureStore(written, id.xy, vec4f(select(0.0, 1.0, textureLoad(levels, id.xy / 2, 0).r > 4.65)));
+			}
+			""";
+		_h.Shaders.GetMut(ShaderOf("tinyecs::ssao_denoise")).Source = """
+			@group(0) @binding(0) var noisy: texture_2d<f32>;
+			@group(0) @binding(2) var written: texture_storage_2d<r32float, write>;
+			@compute @workgroup_size(8, 8) fn compute(@builtin(global_invocation_id) id: vec3u) {
+				textureStore(written, id.xy, textureLoad(noisy, id.xy, 0));
+			}
+			""";
+		bool[] LeftAt32(float radius)
+		{
+			var left = Left(new() { Radius = radius });
+			return [.. Enumerable.Range(31, 4).Select(x => left[32 * 64 + x] > 0.5f)];
+		}
+		Assert.Equal([false, false, false, true], LeftAt32(Radius));
+		Assert.Equal([false, true, true, true], LeftAt32(10));
 	}
 
 	[GpuTheory]

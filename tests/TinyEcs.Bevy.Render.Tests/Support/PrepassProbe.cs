@@ -43,7 +43,7 @@ internal static class BitProbe
 }
 
 /// <summary>What the prepass of a view had in the last frame, before the main pass: of the first of its samples.</summary>
-internal sealed class PrepassProbe
+internal sealed class PrepassProbe : IDisposable
 {
 	private readonly RenderDevice _device;
 	private readonly int _view;
@@ -58,6 +58,7 @@ internal sealed class PrepassProbe
 	public PrepassProbe(RenderHarness h, int view = 0, SystemSet? set = null)
 	{
 		(_device, _view) = (h.Render.Device, view);
+		h.Render.Own(this);
 		var system = h.Render.App.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<Prepasses> prepasses) =>
 		{
 			if (current.Value.Index == view)
@@ -96,6 +97,12 @@ internal sealed class PrepassProbe
 		return _bits[(y * 3 + picture) * _width + x];
 	}
 
+	public void Dispose()
+	{
+		_device.Release(_target);
+		_device.Release(_texture);
+	}
+
 	private void Look(in ExtractedView view, in PrepassView prepass)
 	{
 		_bits = [];
@@ -104,8 +111,7 @@ internal sealed class PrepassProbe
 			return;
 		if ((_width, _height) != (view.Viewport.Width, view.Viewport.Height))
 		{
-			_device.Release(_target);
-			_device.Release(_texture);
+			Dispose();
 			(_width, _height) = (view.Viewport.Width, view.Viewport.Height);
 			_texture = _device.CreateTexture("prepass probe", new(_width * 3, _height, BitProbe.Format, TextureUsage.Target | TextureUsage.CopySource));
 			_target = _device.CreateView("prepass probe", _texture, new(BitProbe.Format));
@@ -135,10 +141,11 @@ internal sealed class PrepassProbe
 }
 
 /// <summary>What the picture of a 3D camera with <see cref="Hdr"/> had in the last frame, after the effects and before the bloom: the light itself, which its output cannot show.</summary>
-internal sealed class LightProbe
+internal sealed class LightProbe : IDisposable
 {
 	private readonly RenderDevice _device;
 	private readonly TextureId _texture;
+	private readonly TextureViewId _target;
 	private readonly int _width, _height;
 
 	/// <param name="h">What draws. It has one camera, whose size stays.</param>
@@ -148,10 +155,17 @@ internal sealed class LightProbe
 	{
 		(_device, _width, _height) = (h.Render.Device, width, height);
 		_texture = _device.CreateTexture("light probe", new(width, height, BitProbe.Format, TextureUsage.Target | TextureUsage.CopySource));
-		var target = _device.CreateView("light probe", _texture, new(BitProbe.Format));
-		h.Render.App.AddSystem((Res<ExtractedViews> views, Res<CameraTextures> textures) => BitProbe.Draw(_device, target, "@group(0) @binding(0) var picture: texture_2d<f32>;",
+		_target = _device.CreateView("light probe", _texture, new(BitProbe.Format));
+		h.Render.Own(this);
+		h.Render.App.AddSystem((Res<ExtractedViews> views, Res<CameraTextures> textures) => BitProbe.Draw(_device, _target, "@group(0) @binding(0) var picture: texture_2d<f32>;",
 				"pack2x16float(textureLoad(picture, at, 0).ra)", [new(0, BindingKind.Texture, ShaderStages.Fragment)], [new(0, textures.Value.Get(views.Value.Views[0]).View)]))
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess).After(EffectSets.DepthOfField).Before(BloomSets.Bloom).Build();
+	}
+
+	public void Dispose()
+	{
+		_device.Release(_target);
+		_device.Release(_texture);
 	}
 
 	/// <summary>Red and alpha of each pixel, row by row.</summary>

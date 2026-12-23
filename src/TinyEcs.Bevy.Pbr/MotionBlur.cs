@@ -22,7 +22,7 @@ internal sealed class MotionBlurRender : IDisposable
 {
 	/// <summary>Its vertex shader is that of the <see cref="Blitter"/>. The formula is that of Bevy 0.20 (MIT or Apache-2.0, bevy.org).</summary>
 	public const string ShaderSource = """
-		#import tinyecs::bloom_light
+		#import tinyecs::color_at
 		struct MotionBlur {
 			shutter_angle: f32,
 			samples: i32,

@@ -161,7 +161,7 @@ internal sealed class CameraTexture : IDisposable
 	public TextureViewId Finished() => Get(ref _finished, "camera finished", FinishedFormat, TextureUsage.Target | TextureUsage.Sampled);
 
 	/// <summary>
-	/// What an effect draws into, as it cannot read what it writes; then it calls <see cref="Swap"/>. As <see cref="Texture"/>, with what an earlier pass left in it.
+	/// What an effect draws into, as it cannot read what it writes; then it calls <see cref="Swap"/>, or draws back. As <see cref="Texture"/>, with what an earlier pass left in it.
 	/// Asked for before the first pass of the frame too, so that it is made there. False when the GPU refused it, which was reported.
 	/// </summary>
 	public bool TryGetOther(out TextureViewId other)

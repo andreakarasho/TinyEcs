@@ -104,8 +104,8 @@ internal static class OcclusionShader
 
 		// What is far behind the nearest does not count.
 		fn mean(d: vec4f) -> f32 {
-			const radius = 0.75 * 0.5 * 1.457;
-			const range = 0.615 * radius;
+			let radius = 0.75 * settings.radius;
+			let range = 0.615 * radius;
 			let nearest = min(min(d.x, d.y), min(d.z, d.w));
 			let weights = saturate((nearest - d) / range + (radius - range) / range + 1);
 			return dot(weights, d) / dot(weights, vec4f(1));

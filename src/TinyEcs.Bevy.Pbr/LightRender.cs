@@ -445,11 +445,14 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_device.Release(_groups[i].Group);
 			_groups.RemoveAt(i);
 		}
-		if (views.Count == 0 || _uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true } || _device.CanCompute && _occlusion.Of(0).IsNull)
+		if (views.Count == 0 || _uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
 			return;
 		_bound = current;
 		for (var i = 0; i < views.Count; i++)
-			_ofView.Add(views[i].Is3d ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.EnvironmentMap, _occlusion.Of(i)) : default);
+		{
+			var occlusion = _occlusion.Of(i);
+			_ofView.Add(views[i].Is3d && !(_device.CanCompute && occlusion.IsNull) ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.EnvironmentMap, occlusion) : default);
+		}
 	}
 
 	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.

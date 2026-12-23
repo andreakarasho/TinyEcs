@@ -134,6 +134,7 @@ public struct RenderPlugin : IPlugin
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
+		shaders.Add(new() { ImportName = "tinyecs::color_at", Source = BloomRender.ColorSource });
 		shaders.Add(new() { ImportName = "tinyecs::bloom_light", Source = BloomRender.LightSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));

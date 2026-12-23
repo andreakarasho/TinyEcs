@@ -75,7 +75,7 @@ internal sealed class DepthOfFieldRender : IDisposable
 {
 	/// <summary>Its vertex shader is that of the <see cref="Blitter"/>. The filters are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org).</summary>
 	public const string ShaderSource = """
-		#import tinyecs::bloom_light
+		#import tinyecs::color_at
 		// Distances are as the depth buffer has them: the near plane's divided by them.
 		struct DepthOfField {
 			focus: f32,
