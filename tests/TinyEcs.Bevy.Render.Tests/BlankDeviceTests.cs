@@ -327,6 +327,18 @@ public sealed class BlankDeviceTests
 				var second = b.MakeTarget(TextureFormat.Rg16Float);
 				b.Begin(new(b.TargetView, LoadOp.Clear, Second: second)).SetBindGroup(0, b.MakeGroup(BindingKind.Texture, second));
 			} },
+		{ "other: a texture in Rg16Float, without CanPrepass", b => { b.Device.HasPrepass = false; b.MakeTexture(TextureFormat.Rg16Float, TextureUsage.Target); } },
+		{ "other: a texture in Rgb10a2Unorm, without CanPrepass", b => { b.Device.HasPrepass = false; b.MakeTexture(TextureFormat.Rgb10a2Unorm, TextureUsage.Target); } },
+		{ "late: a layout with a DepthTexture, without CanPrepass", b => { b.Device.HasPrepass = false; b.Device.CreateLayout("late", [new(0, BindingKind.DepthTexture, ShaderStages.Fragment)]); } },
+		{ "late: a layout with a MultisampledDepthTexture, without CanPrepass", b => { b.Device.HasPrepass = false; b.Device.CreateLayout("late", [new(0, BindingKind.MultisampledDepthTexture, ShaderStages.Fragment)]); } },
+		{ "late: a layout with a MultisampledTexture, without CanPrepass", b => { b.Device.HasPrepass = false; b.Device.CreateLayout("late", [new(0, BindingKind.MultisampledTexture, ShaderStages.Fragment)]); } },
+		{ "pass: it keeps the depth of a pass with colours, without CanPrepass", b => { b.Device.HasPrepass = false; b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)); } },
+		{ "pass: it goes on with a depth, without CanPrepass", b =>
+			{
+				b.Device.HasPrepass = false;
+				b.Begin(new(default, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)).End(); // as for a shadow map, which every device can
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, LoadDepth: true));
+			} },
 		{ "pass: a bind group with a texture that the pass draws into", b => // one layer of all
 			b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)).SetBindGroup(0, b.MakeGroup(BindingKind.DepthTextureArray, b.DepthLayers)) },
 	};

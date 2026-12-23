@@ -150,6 +150,8 @@ public sealed class BlankDevice : RenderDevice
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture)
 	{
 		Called();
+		if (!HasPrepass && texture.Format is TextureFormat.Rg16Float or TextureFormat.Rgb10a2Unorm)
+			Mistakes.Add($"{label}: a texture in {texture.Format}, without CanPrepass");
 		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers, Samples = texture.Samples }));
 	}
 
@@ -184,6 +186,11 @@ public sealed class BlankDevice : RenderDevice
 	protected override BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings)
 	{
 		Called();
+		foreach (ref readonly var binding in bindings)
+		{
+			if (!HasPrepass && binding.Kind is BindingKind.DepthTexture or BindingKind.MultisampledDepthTexture or BindingKind.MultisampledTexture)
+				Mistakes.Add($"{label}: a layout with a {binding.Kind}, without CanPrepass");
+		}
 		return new(Add(new(label) { Bindings = [.. bindings.ToArray().OrderBy(binding => binding.Slot)] }));
 	}
 
@@ -384,6 +391,10 @@ public sealed class BlankDevice : RenderDevice
 					Mistake("it goes on with a depth that no pass of the frame kept");
 				device._depths[(depth.Memory[0], depth.Layer ?? 0)] = pass.KeepDepth;
 			}
+			if (!device.HasPrepass && pass.LoadDepth)
+				Mistake("it goes on with a depth, without CanPrepass");
+			if (!device.HasPrepass && pass.KeepDepth && pass.Target.IsNotNull)
+				Mistake("it keeps the depth of a pass with colours, without CanPrepass");
 			_targets.AddRange(_given);
 			foreach (var target in _targets)
 			{
