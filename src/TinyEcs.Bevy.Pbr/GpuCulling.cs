@@ -120,8 +120,11 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		}
 		return Reserve(_worlds, table.Count) && Reserve(_before, cameras > 0 ? table.Count : 1) && Reserve(_bounds, table.Count) && Reserve(_groups, table.Groups.Count)
 			&& Reserve(_views, sizeof(Counts) + views * sizeof(CullView)) && Reserve(_bits, views * words) && Reserve(_ranks, views * words) && Reserve(_sums, views * (blocks + 1))
-			&& Reserve(_results, results, most - BytesOf(_resultsBefore, before)) && Reserve(_resultsBefore, before, most - BytesOf(_results, results)) && Reserve(_draws, views * table.Groups.Count)
+			&& Reserve(_results, results, Math.Min(ShareOf(results), most - BytesOf(_resultsBefore, before))) && Reserve(_resultsBefore, before, Math.Min(ShareOf(before), most - BytesOf(_results, results))) && Reserve(_draws, views * table.Groups.Count)
 			&& TryBind(layouts);
+
+		// For later each takes only as much of the limit as it needs of both now: else the other had no room to grow, and both would be made anew with each thing more.
+		ulong ShareOf(int count) => (ulong)((double)most / ((long)results + before) * count);
 	}
 
 	// That it has, or will have at least.

@@ -361,8 +361,8 @@ public sealed class GpuCullingTests : IDisposable
 		// One stands for none.
 		Expect(1000, 1, 0, 1000, 1);
 		Expect(1001, 1, 1, 2000, 1001);
-		// Twice as many as they had is more than there is.
-		Expect(2700, 1, 1, 2800, 2700);
+		// Twice as many as they had is more than their half.
+		Expect(2700, 1, 1, 2750, 2700);
 		Expect(2750, 1, 1, 2750, 2750);
 		// What one has more than it needs is what the other needs.
 		Expect(5499, 1, 0, 5499, 1);
@@ -372,7 +372,26 @@ public sealed class GpuCullingTests : IDisposable
 		Expect(2000, 1, 1, 2000, 2000);
 		Assert.DoesNotContain("MakeBuffer", device.Calls);
 		Settings.MostResults--;
-		Expect(2749, 1, 1, 2750, 2749);
+		Expect(2749, 1, 1, 2749, 2749);
+		Assert.Empty(device.Mistakes);
+	}
+
+	// Room that one of the two takes is not there for the other: near the limit both would be made anew again and again.
+	[Fact]
+	public void GrowingTableSettles()
+	{
+		var device = new BlankDevice();
+		Start(device);
+		const int Things = 1000, Views = 5;
+		Settings.MostResults = Things * (Views + 1) * 48;
+		HashSet<BufferId> made = [];
+		for (var things = 1; things <= Things; things++)
+		{
+			Assert.True(Cull(Some(things), [.. new CullView[Views]], 1));
+			made.Add(Buffers.Results);
+		}
+		// The first, and one for each time that they had to double.
+		Assert.InRange(made.Count, 1, 1 + (int)Math.Ceiling(Math.Log2(Things)));
 		Assert.Empty(device.Mistakes);
 	}
 
