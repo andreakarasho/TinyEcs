@@ -114,6 +114,10 @@ internal sealed class CameraTexture : IDisposable
 	public readonly TextureViewId View;
 	/// <summary>With <see cref="Samples"/>; the first is null when that is 1.</summary>
 	public readonly TextureViewId Multisampled, Depth;
+	/// <summary>Whether it is for views with <see cref="ExtractedView.HasPrepass"/>: only then shaders can read <see cref="Depth"/>.</summary>
+	public readonly bool HasPrepass;
+	/// <summary>Whether <see cref="Depth"/> is that of a prepass, with which the main pass goes on.</summary>
+	public bool HasDepth;
 	private readonly RenderDevice _device;
 	private readonly TextureId _multisampled, _depth;
 	private TextureId _finished;
@@ -129,9 +133,9 @@ internal sealed class CameraTexture : IDisposable
 	/// <summary>False when the GPU refused any of it, as when it is too large, which was reported.</summary>
 	public bool IsUsable => View.IsNotNull && Depth.IsNotNull && (Samples == 1 || Multisampled.IsNotNull);
 
-	public CameraTexture(RenderDevice device, int width, int height, int samples, TextureFormat format)
+	public CameraTexture(RenderDevice device, int width, int height, int samples, TextureFormat format, bool hasPrepass)
 	{
-		(_device, Width, Height, Samples, Format) = (device, width, height, samples, format);
+		(_device, Width, Height, Samples, Format, HasPrepass) = (device, width, height, samples, format, hasPrepass);
 		Texture = device.CreateTexture("camera", new(width, height, Format,
 			TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
 		View = device.CreateView("camera view", Texture, new(Format));
@@ -140,7 +144,7 @@ internal sealed class CameraTexture : IDisposable
 			_multisampled = device.CreateTexture("camera samples", new(width, height, Format, TextureUsage.Target, Samples: samples));
 			Multisampled = device.CreateView("camera samples view", _multisampled, new(Format));
 		}
-		_depth = device.CreateTexture("camera depth", new(width, height, PipelineCache.DepthFormat, TextureUsage.Target, Samples: samples));
+		_depth = device.CreateTexture("camera depth", new(width, height, PipelineCache.DepthFormat, hasPrepass ? TextureUsage.Target | TextureUsage.Sampled : TextureUsage.Target, Samples: samples));
 		Depth = device.CreateView("camera depth view", _depth, new(PipelineCache.DepthFormat));
 	}
 
@@ -199,13 +203,14 @@ internal sealed class CameraTextures(RenderDevice device) : IDisposable
 		var format = view.IsHdr ? TextureFormat.Rgba16Float : TextureFormat.Rgba8UnormSrgb;
 		foreach (var texture in _textures)
 		{
-			if (texture.Width == view.Viewport.Width && texture.Height == view.Viewport.Height && texture.Samples == view.Samples && texture.Format == format)
+			if (texture.Width == view.Viewport.Width && texture.Height == view.Viewport.Height && texture.Samples == view.Samples && texture.Format == format
+				&& texture.HasPrepass == view.HasPrepass)
 			{
 				texture.Used = true;
 				return texture;
 			}
 		}
-		var added = new CameraTexture(device, view.Viewport.Width, view.Viewport.Height, view.Samples, format) { Used = true };
+		var added = new CameraTexture(device, view.Viewport.Width, view.Viewport.Height, view.Samples, format, view.HasPrepass) { Used = true };
 		_textures.Add(added);
 		return added;
 	}

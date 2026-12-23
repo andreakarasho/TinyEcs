@@ -105,12 +105,13 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
 
 	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
-	public bool TryGetPipeline(in PipelineKey key, out PipelineId pipeline)
+	/// <param name="consequence">What becomes of the material then.</param>
+	public bool TryGetPipeline(in PipelineKey key, out PipelineId pipeline, string consequence = "Its pipeline could not be made: nothing with this material is drawn.")
 	{
 		var errors = _device.Errors.Count;
 		if (_pipelines.TryGet(key, out pipeline))
 			return true;
-		NameErrorsSince(errors, "Its pipeline could not be made: nothing with this material is drawn.");
+		NameErrorsSince(errors, consequence);
 		return false;
 	}
 

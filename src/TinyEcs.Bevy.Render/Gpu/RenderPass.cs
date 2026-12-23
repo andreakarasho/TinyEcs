@@ -23,13 +23,16 @@ public readonly ref struct RenderPass
 	internal bool IsDepthOnly => Format == TextureFormat.None;
 	/// <summary>For <see cref="PipelineKey.ClampsDepth"/>.</summary>
 	internal bool ClampsDepth { get; }
+	/// <summary>Whether it is the prepass of a camera, which has a second colour target. Only an <see cref="IPrepassDrawer"/> gets it.</summary>
+	internal bool IsPrepass { get; }
 
-	internal RenderPass(PassState state, TextureFormat format, int samples, bool clampsDepth = false)
+	internal RenderPass(PassState state, TextureFormat format, int samples, bool clampsDepth = false, bool isPrepass = false)
 	{
 		State = state;
 		Format = format;
 		Samples = samples;
 		ClampsDepth = clampsDepth;
+		IsPrepass = isPrepass;
 	}
 }
 

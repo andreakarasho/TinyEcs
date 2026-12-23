@@ -36,8 +36,10 @@ public static class RenderSteps
 /// <summary>The sets of <see cref="RenderSteps.PrepareViews"/>, in this order.</summary>
 internal static class ViewSets
 {
-	/// <summary>Drops the cameras whose target is not there.</summary>
+	/// <summary>Settles the cameras, and what they draw into.</summary>
 	public static readonly SystemSet Cameras = new("views:cameras");
+	/// <summary>The first of <see cref="Cameras"/>: drops those whose target is not there.</summary>
+	public static readonly SystemSet Kept = new("views:kept");
 	/// <summary>For what fills <see cref="ExtraViews"/>, which is empty before.</summary>
 	public static readonly SystemSet Extra = new("views:extra");
 	/// <summary>Copies all views to the GPU, and gives each its phases.</summary>
@@ -163,7 +165,7 @@ public struct RenderPlugin : IPlugin
 		render.ConfigureSets(ViewSets.Cameras).Before(ViewSets.Upload);
 		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs, Res<ToneTable> table)
 				=> PrepareCameras(window.Value, views.Value.Views, extra.Value.Views, outputs.Value, table.Value))
-			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).Build();
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).InSet(ViewSets.Kept).Build();
 		render.AddSystem((Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
 				=> UploadViews(views.Value.Views, extra.Value.Views, uniforms.Value, phases.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Upload).Build();

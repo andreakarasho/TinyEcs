@@ -36,6 +36,8 @@ public struct ExtractedView
 	internal Bloom Bloom;
 	/// <summary>The component; <c>default</c>, which is not enabled, without one.</summary>
 	internal Fxaa Fxaa;
+	/// <summary>Whether there is a prepass for it. Settled in <see cref="ViewSets.Cameras"/>.</summary>
+	internal bool HasPrepass;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>

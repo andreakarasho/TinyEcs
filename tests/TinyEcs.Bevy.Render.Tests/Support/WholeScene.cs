@@ -16,7 +16,7 @@ internal static class WholeScene
 	public const int Size = 128;
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
-	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, and FXAA for the first: what takes passes of its own.</param>
+	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, and FXAA and a prepass for the first: what takes passes of its own.</param>
 	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
@@ -72,7 +72,7 @@ internal static class WholeScene
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
-			main.Set(new Bloom()).Set(new Fxaa());
+			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur());
 			sprites.Set(new Bloom());
 		}
 

@@ -18,6 +18,55 @@ internal static class ShaderPreprocessor
 		return output.ToString();
 	}
 
+	/// <summary>Whether a function returns something. False when there is no such function.</summary>
+	/// <param name="source">Without directives.</param>
+	/// <param name="function">Its name.</param>
+	public static bool ReturnsSomething(string source, string function)
+	{
+		ReadOnlySpan<char> code = WithoutComments(source);
+		for (var at = 0; code[at..].IndexOf(function) is >= 0 and var next; at += function.Length)
+		{
+			at += next;
+			var before = code[..at].TrimEnd();
+			var rest = code[(at + function.Length)..].TrimStart();
+			if (before.Length == at || !before.EndsWith("fn") || before.Length > 2 && (char.IsLetterOrDigit(before[^3]) || before[^3] == '_') || !rest.StartsWith('('))
+				continue;
+			var (open, end) = (0, 0);
+			do
+				open += rest[end++] switch { '(' => 1, ')' => -1, _ => 0 };
+			while (open > 0 && end < rest.Length);
+			return rest[end..].TrimStart().StartsWith("->");
+		}
+		return false;
+	}
+
+	// Those of WGSL: from // to the end of the line, and between /* and */, which may have others in it.
+	private static string WithoutComments(string source)
+	{
+		var code = new StringBuilder();
+		var depth = 0;
+		for (var i = 0; i < source.Length; i++)
+		{
+			var rest = source.AsSpan(i);
+			if (depth == 0 && rest.StartsWith("//"))
+			{
+				var end = rest.IndexOf('\n');
+				i += (end < 0 ? rest.Length : end) - 1;
+			}
+			else if (rest.StartsWith("/*") || depth > 0 && rest.StartsWith("*/"))
+			{
+				depth += rest[0] == '/' ? 1 : -1;
+				i++;
+				code.Append(' ');
+			}
+			else if (depth == 0)
+			{
+				code.Append(source[i]);
+			}
+		}
+		return code.ToString();
+	}
+
 	private static void Append(StringBuilder output, string source, string? name,
 		IReadOnlyDictionary<string, string> imports, ReadOnlySpan<string> defines,
 		List<string> importing, HashSet<string> included)

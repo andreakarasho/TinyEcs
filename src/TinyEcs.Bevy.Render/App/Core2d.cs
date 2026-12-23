@@ -54,7 +54,8 @@ internal static class Core2d
 			return;
 
 		var pass = device.BeginPass("camera pass", new(texture.Samples > 1 ? texture.Multisampled : texture.View, LoadOp.Clear, views.ClearOf(view),
-			texture.Samples > 1 ? texture.View : default, texture.Depth));
+			texture.Samples > 1 ? texture.View : default, texture.Depth, KeepDepth: view.HasPrepass, LoadDepth: texture.HasDepth));
+		texture.HasDepth = false;
 		state.Begin(pass);
 		uniforms.Bind(state, index);
 		var renderPass = new RenderPass(state, texture.Format, texture.Samples);

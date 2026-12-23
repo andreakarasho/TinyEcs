@@ -11,17 +11,20 @@ public class Sample3dTests
 	public void EffectsOfTheArguments()
 	{
 		static Effects? Of(params string[] args) => Options.Parse(args, out _)?.Effects;
-		Assert.Equal((Effects.All, Effects.None), (Of(), Of("--stress", "10")));
+		const Effects Scene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
+		Assert.Equal((Scene, Effects.None), (Of(), Of("--stress", "10")));
+		Assert.Equal((Effects)511, Effects.All);
+		Assert.Equal(Effects.Ssao | Effects.Taa | Effects.MotionBlur | Effects.Dof, Of("--effects", "ssao,taa,motion-blur,dof"));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
 		Assert.Equal((Effects.All, Effects.None), (Of("--stress", "10", "--effects", "all"), Of("--effects", "none")));
-		Assert.Equal((Effects.All, Effects.Sky | Effects.Light), (Of("--sky", "a.hdr"), Of("--stress", "10", "--sky", "a.hdr")));
+		Assert.Equal((Scene, Effects.Sky | Effects.Light), (Of("--sky", "a.hdr"), Of("--stress", "10", "--sky", "a.hdr")));
 		Assert.Equal(Effects.Light | Effects.Bloom, Of("--sky", "a.hdr", "--effects", "light,bloom"));
 		foreach (var hidden in new[] { "none", "fog,bloom,fxaa" })
 		{
 			Assert.Null(Options.Parse(["--effects", hidden, "--sky", "a.hdr"], out var message));
 			Assert.Equal("--sky needs sky or light in --effects", message);
 		}
-		foreach (var wrong in new[] { "", "sun", "sky,sun", "3", "sky,4", "-1" })
+		foreach (var wrong in new[] { "", "sun", "sky,sun", "3", "sky,4", "-1", "-", "motion blur" })
 		{
 			Assert.Null(Options.Parse(["--effects", wrong], out var message));
 			Assert.Contains("bloom", message);
@@ -53,6 +56,26 @@ public class Sample3dTests
 		var options = Options.Parse(["--size", size, "--screenshot", "a.png", .. scale is null ? (string[])[] : ["--scale", scale]], out var message);
 		Assert.Equal(wrong is null, options is not null);
 		Assert.Equal(wrong is null ? "" : $"--size times --scale is {wrong}: each side needs 1 to 16384 pixels", message);
+	}
+
+	[Theory]
+	[InlineData(Effects.Ssao, Msaa.Off)]
+	[InlineData(Effects.Taa, Msaa.Off)]
+	[InlineData(Effects.Fxaa, Msaa.Off)]
+	[InlineData(Effects.MotionBlur, Msaa.Sample4)]
+	[InlineData(Effects.Dof, Msaa.Sample4)]
+	[InlineData(Effects.All, Msaa.Off)]
+	public void EffectsWithAPrepass(object on, Msaa msaa)
+	{
+		var effects = (Effects)on;
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		h.App.AddPlugin(new EffectsPlugin { On = effects, Visibility = 80 });
+		var camera = h.App.GetWorld().Entity().Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+		h.Frame();
+		Assert.Equal((effects.HasFlag(Effects.Ssao), effects.HasFlag(Effects.Taa), effects.HasFlag(Effects.MotionBlur), effects.HasFlag(Effects.Dof), msaa),
+			(camera.Has<ScreenSpaceAmbientOcclusion>(), camera.Has<TemporalAntiAliasing>(), camera.Has<MotionBlur>(), camera.Has<DepthOfField>(), camera.Get<Msaa>()));
+		Assert.Equal(effects != Effects.Fxaa, h.Render.App.GetResource<Prepasses>().IsWanted);
+		Assert.Empty(h.Errors);
 	}
 
 	[Fact]

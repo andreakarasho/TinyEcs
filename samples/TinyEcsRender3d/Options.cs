@@ -7,6 +7,9 @@ namespace TinyEcsRender3d;
 /// <summary>The arguments of the program.</summary>
 readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size)
 {
+	// What the scene has on without --effects.
+	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
+
 	public const string Usage = """
 		Usage: TinyEcsRender3d [--frames N] [--stress N [--tonemapping NAME]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
@@ -16,7 +19,8 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
-		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa, or all, as the scene has, or none, as --stress has. With fxaa there is no MSAA. A --sky needs sky or light
+		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
+		                     there is no MSAA. A --sky needs sky or light
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 5 to turn each effect on and off
 		""";
@@ -68,10 +72,10 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					break;
 				case "--effects":
 					// As numbers they would be taken too.
-					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value, ignoreCase: true, out Effects some))
+					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value.Replace("-", ""), ignoreCase: true, out Effects some))
 						effects = some;
 					else
-						needs = "some of sky,light,fog,bloom,fxaa, or all or none";
+						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all or none";
 					break;
 				case "--size":
 					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0
@@ -103,7 +107,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			}
 		}
 
-		var on = effects ?? (stress is null ? Effects.All : sky is null ? Effects.None : Effects.Sky | Effects.Light);
+		var on = effects ?? (stress is null ? OfTheScene : sky is null ? Effects.None : Effects.Sky | Effects.Light);
 		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"

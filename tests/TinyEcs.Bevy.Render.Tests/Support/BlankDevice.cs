@@ -62,6 +62,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of the passes of the last frame.</summary>
 	public readonly List<string> Passes = [];
 
+	/// <summary>Those of them that went on with the depth of an earlier one.</summary>
+	public readonly List<string> DepthLoads = [];
+
 	/// <summary>The labels of the pipelines that clamp depth.</summary>
 	public readonly List<string> Clamping = [];
 
@@ -289,6 +292,7 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		Passes.Clear();
+		DepthLoads.Clear();
 		Draws = 0;
 	}
 
@@ -296,6 +300,8 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		Passes.Add(label);
+		if (pass.LoadDepth)
+			DepthLoads.Add(label);
 		_pass.Start(label, pass);
 		return _pass;
 	}

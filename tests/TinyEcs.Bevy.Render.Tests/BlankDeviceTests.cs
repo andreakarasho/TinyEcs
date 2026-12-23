@@ -604,6 +604,7 @@ public sealed class BlankDeviceTests
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
 			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
+			app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
 			var photo = _h.Images.Add(new Image { Width = 8, Height = 8, Data = new byte[256], Mipmaps = true });
 			var small = _h.Images.Add(Image.FromPixels(4, 4, new byte[64]));
@@ -617,7 +618,7 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
-				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky);
+				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur());
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
@@ -671,6 +672,8 @@ public sealed class BlankDeviceTests
 			Add(new() { AlphaMode = AlphaMode.Premultiplied });
 			Add(new() { AlphaMode = AlphaMode.Add });
 			Add(new() { BaseColorTexture = photo, MetallicRoughnessTexture = photo, EmissiveTexture = photo, OcclusionTexture = photo });
+			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(Mesh.Cuboid()) })
+				.Set(new MeshMaterial3d<DocExamples.Stripes3d> { Material = Assets<DocExamples.Stripes3d>().Add(new()) }).ID);
 
 			var withTangents = Mesh.Cuboid();
 			withTangents.GenerateTangents();
@@ -815,9 +818,9 @@ public sealed class BlankDeviceTests
 		scene.Run();
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
-		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "environment filter", "mipmap", "shadow pass", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
+		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "environment filter", "mipmap", "prepass", "shadow pass", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::skybox", "tinyecs::environment_filter", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::skybox", "tinyecs::environment_filter", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
 		// Only where there is a near plane that is in the way.

@@ -20,6 +20,7 @@ public struct PbrPlugin : IPlugin
 		Mesh3dBounds.AddTo(app);
 		EnvironmentMaps.AddTo(app);
 		LightPlugin.AddTo(app);
+		Prepasses.AddTo(app);
 		SkyboxDrawer.AddTo(app);
 
 		var shaders = app.GetResource<Assets<Shader>>();
@@ -27,7 +28,11 @@ public struct PbrPlugin : IPlugin
 		shaders.Add(new() { ImportName = "tinyecs::shadows", Source = ShadowShader.Import });
 		shaders.Add(new() { ImportName = "tinyecs::point_shadows", Source = render.Device.CanReadCubeArrays ? ShadowShader.PointShadows : ShadowShader.NoPointShadows });
 		shaders.Add(new() { ImportName = "tinyecs::pbr", Source = PbrShader.Import });
-		render.App.AddResource(new Mesh3dShaders { Vertex = shaders.Add(new() { ImportName = "tinyecs::mesh3d_vertex", Source = Mesh3dShader.Vertex }) });
+		render.App.AddResource(new Mesh3dShaders
+		{
+			Vertex = shaders.Add(new() { ImportName = "tinyecs::mesh3d_vertex", Source = Mesh3dShader.Vertex }),
+			Prepass = shaders.Add(new() { ImportName = "tinyecs::prepass", Source = Mesh3dShader.Prepass }),
+		});
 
 		app.AddPlugin(new MaterialPlugin<StandardMaterial>
 		{

@@ -108,12 +108,7 @@ internal static class PbrShader
 		}
 
 		fn calculate_view(world_position: vec4f) -> vec3f {
-			let m = view.clip_from_world;
-			if (all(vec3f(m[0].w, m[1].w, m[2].w) == vec3f(0))) {
-				// Orthographic: the same everywhere, to where depth grows.
-				return normalize(vec3f(m[0].z, m[1].z, m[2].z));
-			}
-			return normalize(view.world_position - world_position.xyz);
+			return tinyecs_to_camera(world_position.xyz);
 		}
 
 		struct LightingInput {
@@ -433,30 +428,9 @@ internal static class PbrShader
 		}
 		""";
 
-	/// <summary>Of the shadow of a <see cref="StandardMaterial"/> that is not opaque.</summary>
-	public const string StandardPrepass = """
-		#import tinyecs::mesh3d
-		// The first of what the other shader of the material has here.
-		struct StandardMaterialUniform {
-			base_color: vec4f,
-			emissive: vec4f,
-			reflectance: vec3f,
-			perceptual_roughness: f32,
-			uv_transform: mat3x2f,
-		}
-		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
-		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
-		@group(2) @binding(2) var base_color_sampler: sampler;
+	// What both shaders of a StandardMaterial have: the holes and the normals are the same in the prepass.
+	private const string StandardSurface = """
 
-		@fragment fn fragment(in: VertexOutput) {
-			let uv = material.uv_transform * vec3f(in.uv, 1);
-			prepass_alpha_discard(material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv));
-		}
-		""";
-
-	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
-	public const string Standard = """
-		#import tinyecs::pbr
 		struct StandardMaterialUniform {
 			base_color: vec4f,
 			emissive: vec4f,
@@ -475,18 +449,52 @@ internal static class PbrShader
 		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
 		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
 		@group(2) @binding(2) var base_color_sampler: sampler;
-		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
-		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
-		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
-		@group(2) @binding(6) var emissive_sampler: sampler;
-		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
-		@group(2) @binding(8) var occlusion_sampler: sampler;
 		@group(2) @binding(9) var normal_map_texture: texture_2d<f32>;
 		@group(2) @binding(10) var normal_map_sampler: sampler;
 
 		fn is_set(flag: u32) -> bool {
 			return (material.flags & flag) != 0;
 		}
+
+		// Not normalised: normal maps are made for the normals and tangents as they are between the vertices.
+		fn surface_normal(in: VertexOutput, uv: vec2f) -> vec3f {
+			let normal = in.world_normal;
+			if (is_set(NORMAL_MAP)) {
+				var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
+				if (is_set(FLIP_NORMAL_MAP_Y)) {
+					tilt.y = -tilt.y;
+				}
+				// The tangents of a mesh without any are zero.
+				if (any(in.world_tangent.xyz != vec3f(0))) {
+					return tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
+				}
+			}
+			return normal;
+		}
+
+		""";
+
+	/// <summary>Of a <see cref="StandardMaterial"/>: its shadow when it is not opaque, and its prepass.</summary>
+	public const string StandardPrepass = "#import tinyecs::mesh3d" + StandardSurface + """
+		@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
+			let uv = material.uv_transform * vec3f(in.uv, 1);
+			prepass_alpha_discard(material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv));
+		#ifdef PREPASS
+			return tinyecs_prepass_output(in, surface_normal(in, uv));
+		#else
+			return tinyecs_prepass_output(in, in.world_normal);
+		#endif
+		}
+		""";
+
+	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
+	public const string Standard = "#import tinyecs::pbr" + StandardSurface + """
+		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
+		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
+		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
+		@group(2) @binding(6) var emissive_sampler: sampler;
+		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
+		@group(2) @binding(8) var occlusion_sampler: sampler;
 
 		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
 			let uv = material.uv_transform * vec3f(in.uv, 1);
@@ -507,18 +515,7 @@ internal static class PbrShader
 				pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
 				pbr_input.V = calculate_view(in.world_position);
 
-				// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.
-				var normal = in.world_normal;
-				if (is_set(NORMAL_MAP)) {
-					var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
-					if (is_set(FLIP_NORMAL_MAP_Y)) {
-						tilt.y = -tilt.y;
-					}
-					// The tangents of a mesh without any are zero.
-					if (any(in.world_tangent.xyz != vec3f(0))) {
-						normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
-					}
-				}
+				let normal = surface_normal(in, uv);
 				// At the tip of a cone there is none: as if it faced the camera.
 				pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
 				pbr_input.material.base_color = alpha_discard(base_color);

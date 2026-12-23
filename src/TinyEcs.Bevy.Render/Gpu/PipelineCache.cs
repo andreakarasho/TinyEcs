@@ -45,6 +45,7 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 	private readonly Dictionary<Handle<Shader>, (string Source, string? ImportName)> _shaders = [];
 	private readonly Dictionary<string, string> _imports = [];
 	private readonly List<string[]> _defines = [[]];
+	private readonly Dictionary<(Handle<Shader> Shader, int Defines), bool> _returning = [];
 	private readonly List<(BindGroupLayoutId[] Groups, VertexBuffer[] Buffers)> _layouts = [];
 
 	/// <summary>Number of pipelines, those that failed included.</summary>
@@ -80,10 +81,32 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 		return pipeline.IsNotNull;
 	}
 
+	/// <summary>
+	/// Whether the <c>fragment</c> of a shader returns something. A GPU may take one that does not for a pass with colours, and write anything. True for a shader that is
+	/// missing or cannot be put together: <see cref="TryGet"/> says so.
+	/// </summary>
+	public bool ReturnsSomething(Handle<Shader> shader, int defines)
+	{
+		if (_returning.TryGetValue((shader, defines), out var returns))
+			return returns;
+		returns = true;
+		if (_shaders.TryGetValue(shader, out var found))
+		{
+			try
+			{
+				returns = ShaderPreprocessor.ReturnsSomething(ShaderPreprocessor.Process(found.Source, _imports, _defines[defines]), "fragment");
+			}
+			catch (InvalidDataException) { }
+		}
+		_returning.Add((shader, defines), returns);
+		return returns;
+	}
+
 	public void Prepare(ExtractedAssets<Shader> extracted)
 	{
 		if (extracted.Changed.Count == 0 && extracted.Removed.Count == 0)
 			return;
+		_returning.Clear();
 
 		foreach (var handle in extracted.Removed)
 		{
@@ -164,7 +187,8 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, key.Second));
 	}
 
-	private string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index} (generation {shader.Generation})"}";
+	/// <summary>What a shader is called in errors. It is there.</summary>
+	public string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index} (generation {shader.Generation})"}";
 
 	// Null when it cannot be put together, which was reported.
 	private ShaderStage? Stage(Handle<Shader> shader, int defines, HashSet<string> imports)
