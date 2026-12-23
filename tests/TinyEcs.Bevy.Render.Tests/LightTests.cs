@@ -556,7 +556,7 @@ public class LightTests : LitScene
 		var material = Standard.Add(new() { NormalMapTexture = Picture(1, 1, 128, 128, 255, 255) }); // has no tangents to go with it
 		for (var i = 0; i < 20; i++)
 			Spawn(ball, material, At(i % 5 - 2, i / 5 - 2, 0));
-		// More than there is room for, so that all of the choice runs.
+		// Many, whose order changes.
 		var points = Enumerable.Range(0, 80).Select(i => Light(new PointLight { Intensity = 1000 }, At(i % 9 - 4, i / 9 - 4, 1))).ToArray();
 		World.Entity(points[70]).Set(new RenderLayers());
 		World.Entity(Light(new SpotLight { Intensity = 1000 }, At(0, 0, 2))).Set(new RenderLayers());
@@ -605,7 +605,7 @@ public class LightTests : LitScene
 		}
 		Assert.Equal(0, least);
 		Assert.True(_h.Render.App.GetResource<ShadowMaps>().Views.Count > 50);
-		Assert.Equal(6, _h.Errors.Count); // too many of both for each camera, the mesh without tangents, and too many cubes
+		Assert.Equal(4, _h.Errors.Count); // too many suns for each camera, the mesh without tangents, and too many cubes
 	}
 
 	[GpuFact]

@@ -780,8 +780,9 @@ public sealed class BlankDeviceTests
 		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true)
 		{
 			_device = device;
-			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(4));
 			var app = _h.App;
+			app.FewThings = 1;
 			_window = World.Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
@@ -805,7 +806,7 @@ public sealed class BlankDeviceTests
 				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur())
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
-					camera.Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
 			}
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
@@ -941,6 +942,8 @@ public sealed class BlankDeviceTests
 			}
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
+			for (var i = 0; i < 100; i++)
+				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
 			(edit.State.SelectStart, edit.State.SelectEnd, edit.State.Cursor) = (1, 4, 4);
 		}

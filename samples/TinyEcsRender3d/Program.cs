@@ -17,7 +17,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -58,8 +58,9 @@ if (screenshot is not null)
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Target = target, Tonemapping = tonemapping });
+	app.AddPlugin(new CubeStress { Count = count.Value, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
 	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
+	times.AddSteps(app);
 }
 else
 {
@@ -87,6 +88,9 @@ for (; done < maxFrames && !events.CloseRequested; done++)
 	var start = Stopwatch.GetTimestamp();
 	app.Update();
 	times?.FrameDone(start);
+	// Into an image nothing else waits for the GPU, so how far it is behind is seen only here.
+	if (screenshot is not null)
+		times?.WaitForGpu();
 }
 times?.Print();
 

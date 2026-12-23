@@ -130,6 +130,9 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 			app.AddResource(new Assets<T>());
 		ExtractedAssets<T>.AddTo(app);
 		render.App.AddResource(new ExtractedMeshes3d<T>());
+		// Threads look for these, and may not be the first to ask for them.
+		app.GetWorld().IsTag<NotShadowCaster>();
+		app.GetWorld().IsTag<NotShadowReceiver>();
 		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader, PrepassFragmentShader));
 		// Both read here, not as parameters: that would count as a write, and keep the materials from being copied at the same time.
 		var lights = render.App.GetResource<ExtractedLights>();
@@ -140,8 +143,7 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> culled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
 				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> unculled,
-			Query<Empty, With<NotShadowCaster>> notCasters, Query<Empty, With<NotShadowReceiver>> notReceivers,
-			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(culled, unculled, notCasters, notReceivers, lights.HasShadows, prepasses))
+			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses))
 			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).Before(PrepassSets.Remembered).Build();
 
 		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<ExtractedMeshes3d<T>> meshes, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases)

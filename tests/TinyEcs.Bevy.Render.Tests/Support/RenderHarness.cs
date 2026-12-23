@@ -1,24 +1,26 @@
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary>An app that renders to an image, on the device all tests share unless it is given another.</summary>
+/// <summary>An app that renders to an image, on the device all tests share unless it is given another. It ends the threads of the executor that it is given.</summary>
 public sealed class RenderHarness : IDisposable
 {
 	private static readonly Lazy<WgpuDevice> s_device = new(() => WgpuDevice.Create());
 
 	private readonly int _width;
+	private readonly SystemExecutor? _executor;
 	private byte[] _pixels = [];
 
 	public static WgpuDevice Device => s_device.Value;
 
-	public readonly App App = new(ThreadingMode.Single);
+	public readonly App App;
 	public readonly List<(string Source, Exception Error)> Errors = [];
 	public readonly Handle<Image> Target;
 	/// <summary>The camera on black over the whole target; 0 without one.</summary>
 	public readonly ulong Camera;
 
-	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null, RenderDevice? device = null)
+	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null, RenderDevice? device = null, SystemExecutor? executor = null)
 	{
-		_width = w;
+		(_width, _executor) = (w, executor);
+		App = new(new World(), executor ?? new SequentialSystemExecutor());
 		App.SetErrorHandler((source, error) => Errors.Add((source, error)));
 		App.AddPlugin(new RenderPlugin { Device = device ?? Device });
 		App.AddPlugin(new QuadPlugin());
@@ -58,5 +60,9 @@ public sealed class RenderHarness : IDisposable
 		return (_pixels[i], _pixels[i + 1], _pixels[i + 2], _pixels[i + 3]);
 	}
 
-	public void Dispose() => Render.Dispose();
+	public void Dispose()
+	{
+		Render.Dispose();
+		(_executor as IDisposable)?.Dispose();
+	}
 }

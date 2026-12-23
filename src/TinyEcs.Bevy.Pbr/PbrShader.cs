@@ -10,8 +10,8 @@ internal static class PbrShader
 		#import tinyecs::point_shadows
 		#import tinyecs::occlusion
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
-		// pbr_functions.wesl, fog.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
-		// What differs: nothing is divided by zero where Bevy may.
+		// pbr_functions.wesl, clustered_forward.wesl, fog.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew.
+		// What differs: nothing is divided by zero where Bevy may, and a cluster is found from the place in the world, not from that in the picture.
 		struct DirectionalLight {
 			direction_to_light: vec3f,
 			shadow_depth_bias: f32,
@@ -47,15 +47,19 @@ internal static class PbrShader
 		struct Lights {
 			ambient_color: vec3f,
 			directional_count: u32,
-			point_count: u32,
 			// 0 Gaussian, 1 as the hardware does.
 			shadow_filter: u32,
-			// How many of the points cast shadows: the first ones.
-			caster_count: u32,
+			// Of this camera in tinyecs_clusters.
+			first_cluster: u32,
+			// For the logarithm of the distance along the axis of the camera, or in an orthographic view the distance: the factor, and what is added, to get the slice.
+			cluster_slices: vec2f,
+			cluster_dimensions: vec3u,
+			cluster_is_orthographic: u32,
+			// To clip x, clip y, that distance, and clip w.
+			cluster_from_world: mat4x4f,
 			// By the layer of the spot light.
 			spot_clip_from_world: array<mat4x4f, 8>,
 			directional: array<DirectionalLight, 4>,
-			points: array<PointLight, 64>,
 			// ShadowMapNearZ by the cube of the point light, four in each.
 			point_near_z: array<vec4f, 2>,
 			// To where the map of the surroundings is looked up: a unit quaternion.
@@ -82,6 +86,39 @@ internal static class PbrShader
 		@group(3) @binding(6) var tinyecs_diffuse_map: texture_cube<f32>;
 		@group(3) @binding(7) var tinyecs_specular_map: texture_cube<f32>;
 		@group(3) @binding(8) var tinyecs_map_sampler: sampler;
+
+		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
+		struct tinyecs_Cluster {
+			first: u32,
+			casters: u32,
+			others: u32,
+		}
+		// Of all cameras.
+		@group(3) @binding(10) var<storage, read> tinyecs_points: array<PointLight>;
+		@group(3) @binding(11) var<storage, read> tinyecs_clusters: array<tinyecs_Cluster>;
+		@group(3) @binding(12) var<storage, read> tinyecs_light_indices: array<u32>;
+
+		// Where the cluster of a point is in tinyecs_clusters. As ClusterGrid.ClusterOf in C#: both have to find the same one.
+		fn tinyecs_cluster_of(world_position: vec4f) -> u32 {
+			let size = lights.cluster_dimensions;
+			// The last one, with all lights of the camera: for what is outside of the view.
+			let all_lights = lights.first_cluster + size.x * size.y * size.z;
+			let at = lights.cluster_from_world * vec4f(world_position.xyz, 1);
+			// A material may leave its place out.
+			if (world_position.w == 0 || !(abs(at.x) <= 1.001 * at.w && abs(at.y) <= 1.001 * at.w && at.w > 0 && abs(at.z) <= 1e15)) {
+				return all_lights;
+			}
+			let is_orthographic = lights.cluster_is_orthographic != 0;
+			// In a perspective the distance is w, above 0.
+			let slice = select(log(at.z), at.z, is_orthographic) * lights.cluster_slices.x + lights.cluster_slices.y;
+			if (is_orthographic && !(slice >= 0)) {
+				return all_lights;
+			}
+			let last = vec3f(size) - 1;
+			let column = u32(clamp((0.5 + 0.5 * at.x / at.w) * f32(size.x), 0, last.x));
+			let row = u32(clamp((0.5 - 0.5 * at.y / at.w) * f32(size.y), 0, last.y));
+			return lights.first_cluster + (u32(clamp(slice, 0, last.z)) * size.y + row) * size.x + column;
+		}
 
 		struct StandardMaterial {
 			base_color: vec4f,
@@ -366,13 +403,16 @@ internal static class PbrShader
 				specular_occlusion = saturate(pow(NdotV + visibility, exp2(-16 * input.roughness - 1)) - 1 + visibility);
 			}
 			var light = ambient_light(input, diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, diffuse_occlusion, specular_occlusion);
-			var point = 0u;
+			let cluster = tinyecs_clusters[tinyecs_cluster_of(in.world_position)];
+			let first_other = cluster.first + cluster.casters;
+			var index = cluster.first;
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
 			// A loop of their own: with the lookups in the loop of all lights Direct3D is much slower.
-			for (; point < lights.caster_count; point++) {
-				var shone = point_light(lights.points[point], input);
-				if (lights.points[point].cone_scale == 0) {
+			for (; index < first_other; index++) {
+				let point = tinyecs_points[tinyecs_light_indices[index]];
+				var shone = point_light(point, input);
+				if (point.cone_scale == 0) {
 					shone *= fetch_point_shadow(point, input.P, world_normal);
 				} else {
 					shone *= fetch_spot_shadow(point, input.P, world_normal);
@@ -380,8 +420,8 @@ internal static class PbrShader
 				light += shone;
 			}
 		#endif
-			for (; point < lights.point_count; point++) {
-				light += point_light(lights.points[point], input);
+			for (; index < first_other + cluster.others; index++) {
+				light += point_light(tinyecs_points[tinyecs_light_indices[index]], input);
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
 				var shone = directional_light(i, input);

@@ -17,10 +17,12 @@ internal static class WholeScene
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
 	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
-	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true)
+	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4)
 	{
-		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
 		var (app, world) = (h.App, h.App.GetWorld());
+		app.FewThings = 1;
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
 		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
@@ -60,6 +62,9 @@ internal static class WholeScene
 		world.Entity().Set(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true });
 		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true });
 		world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true });
+		// More than the 64 that there was room for once.
+		for (var i = 0; i < 100; i++)
+			world.Entity().Set(Transform.FromXYZ(i % 10 - 4.5f, 0.3f, i / 10 - 4.5f)).Set(new PointLight { Intensity = 1000, Range = 1.5f, Color = Color.Srgb(i % 3 / 2f, i % 4 / 3f, 1) });
 
 		EntityView Camera<T>(T marker, int order, Transform at, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null) where T : struct
 			=> world.Entity().Set(at).Set(marker).Set(new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? h.Target } });
@@ -68,7 +73,7 @@ internal static class WholeScene
 		var main = Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
 			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky, Intensity = 300 })
 			.Set(new DistanceFog { Color = Color.Srgb(0.6f, 0.7f, 0.8f), DirectionalLightColor = Color.White with { A = 0.5f }, Falloff = FogFalloff.FromVisibility(40) });
-		var above = Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
+		var above = Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 }).Set(ClusterConfig.XYZ(12, 12, 2));
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{

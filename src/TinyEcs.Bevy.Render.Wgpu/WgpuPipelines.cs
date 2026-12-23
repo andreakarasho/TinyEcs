@@ -62,7 +62,8 @@ internal static unsafe class WgpuPipelines
 	private static WGPUShaderModule Module(WgpuDevice device, in ShaderStage stage)
 	{
 		var source = Encoding.UTF8.GetBytes(stage.Source);
-		var label = Encoding.UTF8.GetBytes(stage.Label);
+		// DXC takes it for the name of a file, and refuses one with "::".
+		var label = Encoding.UTF8.GetBytes(stage.Label.Replace("::", " "));
 		fixed (byte* code = source)
 		fixed (byte* text = label)
 		{

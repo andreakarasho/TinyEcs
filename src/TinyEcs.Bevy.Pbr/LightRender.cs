@@ -109,6 +109,8 @@ internal sealed class ExtractedLights
 	public Vector3 GlobalAmbient;
 	/// <summary>Of the cameras that have one.</summary>
 	public readonly List<(ulong Camera, DistanceFog Fog)> Fogs = [];
+	/// <summary>Of the cameras that have one.</summary>
+	public readonly List<(ulong Camera, ClusterConfig Config)> Clusters = [];
 	/// <summary>The cameras with <see cref="ShadowFilteringMethod.Hardware2x2"/>.</summary>
 	public readonly List<ulong> Hardware2x2 = [];
 	/// <summary>As the game has it in <see cref="DirectionalLightShadowMap"/>.</summary>
@@ -125,7 +127,7 @@ internal sealed class ExtractedLights
 		Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 		Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
 		Query<View<AmbientLight>> ambient, GlobalAmbientLight global, Query<View<DistanceFog>> fogs,
-		Query<View<ShadowFilteringMethod>> filters, DirectionalLightShadowMap shadowMap, PointLightShadowMap pointShadowMap)
+		Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, DirectionalLightShadowMap shadowMap, PointLightShadowMap pointShadowMap)
 	{
 		HasFlatShadows = HasPointShadows = false;
 		(ShadowMapSize, PointShadowMapSize) = (shadowMap.Size, pointShadowMap.Size);
@@ -179,6 +181,10 @@ internal sealed class ExtractedLights
 		Fogs.Clear();
 		foreach (var (camera, fog) in fogs)
 			Fogs.Add((camera.Ref, fog.Ref));
+
+		Clusters.Clear();
+		foreach (var (camera, config) in clusters)
+			Clusters.Add((camera.Ref, config.Ref));
 	}
 
 	public Vector3 AmbientOf(ulong camera)
@@ -201,6 +207,16 @@ internal sealed class ExtractedLights
 		return default;
 	}
 
+	public ClusterConfig ConfigOf(ulong camera)
+	{
+		foreach (ref readonly var entry in CollectionsMarshal.AsSpan(Clusters))
+		{
+			if (entry.Camera == camera)
+				return entry.Config;
+		}
+		return new();
+	}
+
 	private static Vector3 AmbientColor(Color color, float brightness)
 	{
 		var light = color.ToLinear().AsVector3() * brightness;
@@ -220,50 +236,40 @@ internal sealed class ExtractedLights
 
 internal static class LightChoice
 {
-	/// <summary>Point and spot lights for one view, as many as the shader has room for.</summary>
-	public const int Max = 64;
+	// Of each light that is chosen: its distance, and its index after that, so that equal ones keep their order.
+	[ThreadStatic]
+	private static List<ulong>? s_keys;
 
-	/// <summary>Fills <paramref name="chosen"/> with the indices of the lights that reach into a view: at most <see cref="Max"/>, those nearest to it, the nearest first.</summary>
-	/// <returns>Whether that is all of them.</returns>
-	public static bool Choose(ReadOnlySpan<ExtractedLight> lights, in ExtractedView view, List<int> chosen)
+	/// <summary>Fills <paramref name="chosen"/> with the indices of the point and spot lights that reach into a view, the nearest first.</summary>
+	public static void Choose(ReadOnlySpan<ExtractedLight> lights, in ExtractedView view, List<int> chosen)
 	{
-		chosen.Clear();
-		var all = true;
-		Span<float> distances = stackalloc float[Max];
+		var keys = s_keys ??= [];
+		keys.Clear();
 		for (var i = 0; i < lights.Length; i++)
 		{
 			ref readonly var light = ref lights[i];
 			if (!(light.Range > 0) || !light.Layers.Intersects(view.Layers) || !view.Frustum.Intersects(light.ReachCenter, light.Reach))
 				continue;
-
-			var distance = Vector3.DistanceSquared(light.Position, view.WorldPosition);
-			var place = chosen.Count;
-			while (place > 0 && distances[place - 1] > distance)
-				place--;
-			if (chosen.Count == Max)
-			{
-				all = false;
-				if (place == Max)
-					continue;
-				chosen.RemoveAt(Max - 1);
-			}
-			distances[place..chosen.Count].CopyTo(distances[(place + 1)..]);
-			distances[place] = distance;
-			chosen.Insert(place, i);
+			// The bits of numbers that are not negative are in the order of the numbers.
+			keys.Add((ulong)BitConverter.SingleToUInt32Bits(Vector3.DistanceSquared(light.Position, view.WorldPosition)) << 32 | (uint)i);
 		}
-		return all;
+		keys.Sort();
+		chosen.Clear();
+		foreach (var key in keys)
+			chosen.Add((int)(uint)key);
 	}
 }
 
-/// <summary>Resource of the render app: the lights that shine for each view, as many as the shader has room for.</summary>
+/// <summary>Resource of the render app: the lights that shine for each view.</summary>
 internal sealed class LightChoices(RenderDevice device)
 {
 	public const int MaxDirectional = 4;
 
 	// By view, longer than there are views. Of a view that is not 3D they are empty.
 	private readonly List<(List<int> Points, List<int> Directional)> _views = [];
+	private readonly List<ClusterConfig> _configs = [];
 	// The cameras that were reported.
-	private readonly HashSet<ulong> _tooManyPoints = [], _tooManyDirectional = [];
+	private readonly HashSet<ulong> _tooManyDirectional = [];
 
 	/// <summary>The point and spot lights of a view, by their index in <see cref="ExtractedLights.Lights"/>, the nearest first.</summary>
 	public List<int> PointsOf(int view) => _views[view].Points;
@@ -271,16 +277,21 @@ internal sealed class LightChoices(RenderDevice device)
 	/// <summary>The same in <see cref="ExtractedLights.Directional"/>.</summary>
 	public List<int> DirectionalOf(int view) => _views[view].Directional;
 
+	/// <summary>How a view is cut into clusters, as its camera has it.</summary>
+	public ClusterConfig ConfigOf(int view) => _configs[view];
+
 	public void Choose(ExtractedLights lights, List<ExtractedView> views)
 	{
 		while (_views.Count < views.Count)
 			_views.Add(([], []));
+		_configs.Clear();
 		for (var i = 0; i < views.Count; i++)
 		{
 			ref readonly var view = ref CollectionsMarshal.AsSpan(views)[i];
 			var (points, directional) = _views[i];
 			points.Clear();
 			directional.Clear();
+			_configs.Add(lights.ConfigOf(view.Camera));
 			if (!view.Is3d)
 				continue;
 
@@ -296,8 +307,9 @@ internal sealed class LightChoices(RenderDevice device)
 				}
 				directional.Add(light);
 			}
-			if (!LightChoice.Choose(CollectionsMarshal.AsSpan(lights.Lights), view, points) && _tooManyPoints.Add(view.Camera))
-				device.Errors.Add("lights", $"Camera entity {view.Camera} has more than 64 point and spot lights that reach into its view: only the 64 nearest to it shine.");
+			// Not one of them shines without clusters, so they need no shadow maps either.
+			if (_configs[i].Kind != ClusterConfig.Mode.None)
+				LightChoice.Choose(CollectionsMarshal.AsSpan(lights.Lights), view, points);
 		}
 	}
 }
@@ -345,12 +357,6 @@ internal sealed unsafe class LightUniforms : IDisposable
 		private Matrix4x4 _first;
 	}
 
-	[InlineArray(LightChoice.Max)]
-	private struct Points
-	{
-		private PointUniform _first;
-	}
-
 	[InlineArray(LightChoices.MaxDirectional)]
 	private struct Directionals
 	{
@@ -364,17 +370,21 @@ internal sealed unsafe class LightUniforms : IDisposable
 	}
 
 	// Lights in the shader. As far apart as every GPU takes the offsets.
-	[StructLayout(LayoutKind.Explicit, Size = 24 * 256)]
+	[StructLayout(LayoutKind.Explicit, Size = 9 * 256)]
 	private struct Uniform
 	{
 		[FieldOffset(0)] public Vector3 Ambient;
 		[FieldOffset(12)] public int DirectionalCount;
-		[FieldOffset(16)] public int PointCount;
-		[FieldOffset(20)] public ShadowFilteringMethod ShadowFilter;
-		[FieldOffset(24)] public int CasterCount;
-		[FieldOffset(32)] public Matrices8 SpotClipFromWorld;
-		[FieldOffset(544)] public Directionals Directional;
-		[FieldOffset(1888)] public Points Points;
+		[FieldOffset(16)] public ShadowFilteringMethod ShadowFilter;
+		[FieldOffset(20)] public int FirstCluster;
+		[FieldOffset(24)] public Vector2 ClusterSlices;
+		[FieldOffset(32)] public int ClusterColumns;
+		[FieldOffset(36)] public int ClusterRows;
+		[FieldOffset(40)] public int ClusterDepth;
+		[FieldOffset(44)] public int ClusterIsOrthographic;
+		[FieldOffset(48)] public Matrix4x4 ClusterFromWorld;
+		[FieldOffset(112)] public Matrices8 SpotClipFromWorld;
+		[FieldOffset(624)] public Directionals Directional;
 		[FieldOffset(NearZ)] public Floats8 PointNearZ;
 		[FieldOffset(NearZ + 32)] public Vector4 EnvironmentRotation;
 		[FieldOffset(NearZ + 48)] public float EnvironmentIntensity;
@@ -384,18 +394,28 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(NearZ + 64)] public FogUniform Fog;
 	}
 
-	private const int NearZ = 1888 + LightChoice.Max * 64, LightsSize = NearZ + 128;
+	private const int NearZ = 1968, LightsSize = NearZ + 128;
 
 	private readonly RenderDevice _device;
 	private readonly ShadowMaps _maps;
 	private readonly ToneTable _table;
 	private readonly GpuBuffer<Uniform> _uniforms = new("lights", BufferUsage.Uniform);
+	// The point and spot lights, their clusters, and which lights those have: the views one after another. What says where something is counts from the beginning of its buffer.
+	private readonly GpuBuffer<PointUniform> _points = new("point lights", BufferUsage.Storage);
+	private readonly GpuBuffer<Cluster> _clusters = new("light clusters", BufferUsage.Storage);
+	private readonly GpuBuffer<int> _indices = new("light indices", BufferUsage.Storage);
+	internal readonly ClusterLists _lists = new();
+	private readonly List<bool> _casts = [];
+	// The cameras that were reported.
+	private readonly HashSet<ulong> _wrongConfigs = [], _fullLists = [];
 	private readonly EnvironmentMaps _environment;
 	private readonly AmbientOcclusion _occlusion;
-	private (BufferId Buffer, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
+	private (BufferId Uniforms, BufferId Points, BufferId Clusters, BufferId Indices, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
 	// One for each map of the surroundings that is in use, by its version, and each ambient occlusion, and that of each view: none when it is not 3D.
 	private readonly List<(uint Map, TextureViewId Occlusion, BindGroupId Group)> _groups = [];
 	private readonly List<BindGroupId> _ofView = [];
+	/// <summary>How many indices each camera has at most. Less for tests.</summary>
+	internal int MaxIndices = ClusterLists.MaxIndices;
 
 	public LightUniforms(RenderApp render)
 	{
@@ -415,7 +435,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 			new(5, BindingKind.Sampler, ShaderStages.Fragment),
 			new(6, BindingKind.CubeTexture, ShaderStages.Fragment),
 			new(7, BindingKind.CubeTexture, ShaderStages.Fragment),
-			new(8, BindingKind.Sampler, ShaderStages.Fragment)];
+			new(8, BindingKind.Sampler, ShaderStages.Fragment),
+			new(10, BindingKind.Storage, ShaderStages.Fragment, sizeof(PointUniform)),
+			new(11, BindingKind.Storage, ShaderStages.Fragment, sizeof(Cluster)),
+			new(12, BindingKind.Storage, ShaderStages.Fragment, sizeof(int))];
 		// Not every GPU has these two.
 		if (_maps.Cubes is not null)
 			bindings.Add(new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment));
@@ -430,12 +453,25 @@ internal sealed unsafe class LightUniforms : IDisposable
 	public void Upload(ExtractedLights lights, LightChoices choices, List<ExtractedView> views, Prepasses prepasses)
 	{
 		_uniforms.Clear();
+		_points.Clear();
+		_clusters.Clear();
+		_indices.Clear();
 		for (var i = 0; i < views.Count; i++)
-			_uniforms.Add(views[i].Is3d ? Of(i, views[i].Camera, lights, choices, prepasses[i].MipBias) : default);
+			_uniforms.Add(views[i].Is3d ? Of(i, CollectionsMarshal.AsSpan(views)[i], lights, choices, prepasses[i].MipBias) : default);
+		// Nothing empty can be bound.
+		if (_points.Count == 0)
+			_points.Add(default);
+		if (_clusters.Count == 0)
+			_clusters.Add(default);
+		if (_indices.Count == 0)
+			_indices.Add(default);
 		_uniforms.Upload(_device);
+		_points.Upload(_device);
+		_clusters.Upload(_device);
+		_indices.Upload(_device);
 
 		_ofView.Clear();
-		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
+		var current = (_uniforms.Buffer, _points.Buffer, _clusters.Buffer, _indices.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
 		if (current != _bound)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -445,7 +481,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_device.Release(_groups[i].Group);
 			_groups.RemoveAt(i);
 		}
-		if (views.Count == 0 || _uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
+		if (views.Count == 0 || _uniforms.Buffer.IsNull || _points.Buffer.IsNull || _clusters.Buffer.IsNull || _indices.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
 			return;
 		_bound = current;
 		for (var i = 0; i < views.Count; i++)
@@ -465,7 +501,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, occlusion) : there;
 		}
 		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
-			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), default, default];
+			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(10, _points.Buffer), new(11, _clusters.Buffer), new(12, _indices.Buffer), default, default];
 		var count = bindings.Length - 2;
 		if (_maps.Cubes is { } cubes)
 			bindings[count++] = new(3, cubes.All);
@@ -492,15 +528,19 @@ internal sealed unsafe class LightUniforms : IDisposable
 	{
 		ReleaseGroups();
 		_uniforms.Dispose();
+		_points.Dispose();
+		_clusters.Dispose();
+		_indices.Dispose();
 		_device.Release(Layout);
 		Layout = default;
 	}
 
-	private Uniform Of(int view, ulong camera, ExtractedLights lights, LightChoices choices, float mipBias)
-	{
-		// From the middle of a pixel to its corner.
-		const float Diagonal = 1.41421356f;
+	// From the middle of a pixel to its corner.
+	private const float Diagonal = 1.41421356f;
 
+	private Uniform Of(int view, in ExtractedView seen, ExtractedLights lights, LightChoices choices, float mipBias)
+	{
+		var camera = seen.Camera;
 		var environment = _environment.MapOf(camera, out var surroundings);
 		Uniform uniform = new()
 		{
@@ -533,12 +573,45 @@ internal sealed unsafe class LightUniforms : IDisposable
 			}
 		}
 
-		foreach (var index in choices.PointsOf(view))
-			uniform.CasterCount += _maps.PlaceOf(index) >= 0 ? 1 : 0;
-		var (caster, other) = (0, uniform.CasterCount);
-		foreach (var index in choices.PointsOf(view))
+		AddPoints(ref uniform, seen, lights, CollectionsMarshal.AsSpan(choices.PointsOf(view)), choices.ConfigOf(view));
+		return uniform;
+	}
+
+	private void AddPoints(ref Uniform uniform, in ExtractedView view, ExtractedLights lights, ReadOnlySpan<int> chosen, in ClusterConfig config)
+	{
+		var all = CollectionsMarshal.AsSpan(lights.Lights);
+		var grid = ClusterGrid.Of(config, view, ClusterLists.FarthestOf(view, all, chosen), out var isDefault);
+		if (isDefault && _wrongConfigs.Add(view.Camera))
+			_device.Errors.Add("lights", $"Camera entity {view.Camera} has a ClusterConfig that makes no sense, or more than {ClusterConfig.MaxClusters} clusters: the default is used.");
+
+		// Nothing to look for: the one empty list will do.
+		if (chosen.Length == 0)
+			grid = default;
+
+		// shortcut: lamps that a full list leaves out may still hold shadow maps, which only costs time; choose the maps after the lists if it shows.
+		_casts.Clear();
+		foreach (var index in chosen)
+			_casts.Add(_maps.PlaceOf(index) >= 0);
+		var count = _lists.Assign(grid, view, all, chosen, CollectionsMarshal.AsSpan(_casts), MaxIndices);
+		if (count < chosen.Length && _fullLists.Add(view.Camera))
+			_device.Errors.Add("lights", $"Camera entity {view.Camera} has lamps in more places than there is room for: those farther away do not shine.");
+
+		(uniform.ClusterFromWorld, uniform.ClusterSlices, uniform.ClusterIsOrthographic) = (grid.FromWorld, grid.Slices, grid.IsOrthographic ? 1 : 0);
+		(uniform.ClusterColumns, uniform.ClusterRows, uniform.ClusterDepth, uniform.FirstCluster) = (grid.X, grid.Y, grid.Z, _clusters.Count);
+		var (firstPoint, firstIndex) = (_points.Count, _indices.Count);
+		var clusters = CollectionsMarshal.AsSpan(_lists.Clusters);
+		var to = _clusters.AddRange(clusters.Length);
+		for (var i = 0; i < to.Length; i++)
+			to[i] = clusters[i] with { First = firstIndex + clusters[i].First };
+		var places = CollectionsMarshal.AsSpan(_lists.Indices);
+		var indices = _indices.AddRange(places.Length);
+		for (var i = 0; i < indices.Length; i++)
+			indices[i] = firstPoint + places[i];
+
+		var maps = CollectionsMarshal.AsSpan(_maps.Views);
+		foreach (var index in chosen[..count])
 		{
-			ref readonly var light = ref CollectionsMarshal.AsSpan(lights.Lights)[index];
+			ref readonly var light = ref all[index];
 			var place = _maps.PlaceOf(index);
 			// Of a pixel of its map, per metre of distance.
 			var texel = 0f;
@@ -552,7 +625,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 				uniform.SpotClipFromWorld[place] = maps[place].ClipFromWorld;
 				texel = maps[place].TexelSize;
 			}
-			uniform.Points[place >= 0 ? caster++ : other++] = new()
+			_points.Add(new()
 			{
 				Position = light.Position,
 				Radius = light.Radius,
@@ -564,10 +637,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 				ShadowLayer = place,
 				ShadowDepthBias = light.ShadowDepthBias,
 				ShadowNormalBias = light.ShadowNormalBias * Diagonal * texel,
-			};
+			});
 		}
-		uniform.PointCount = other;
-		return uniform;
 	}
 
 	private void ReleaseGroups()
@@ -595,6 +666,7 @@ internal static class LightPlugin
 		app.RequireComponent<DirectionalLight, Visibility>();
 		app.RequireComponent<DirectionalLight, CascadeShadowConfig>(() => new CascadeShadowConfig());
 		app.RequireComponent<Camera3d, ShadowFilteringMethod>();
+		app.RequireComponent<Camera3d, ClusterConfig>(() => new ClusterConfig());
 		if (!app.HasResource<GlobalAmbientLight>())
 			app.AddResource(new GlobalAmbientLight());
 		if (!app.HasResource<DirectionalLightShadowMap>())
@@ -612,8 +684,8 @@ internal static class LightPlugin
 			Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 			Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
 			Query<View<AmbientLight>> ambient, Res<GlobalAmbientLight> global, Query<View<DistanceFog>> fogs,
-			Query<View<ShadowFilteringMethod>> filters, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
-			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, fogs, filters, shadowMap.Value, pointShadowMap.Value))
+			Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
+			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, fogs, filters, clusters, shadowMap.Value, pointShadowMap.Value))
 			.InStage(RenderStages.Extract).InSet(Extracted).Build();
 		render.App.AddSystem((Res<ExtractedLights> lights, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<LightChoices> choices, Res<ShadowMaps> maps) =>
 			{

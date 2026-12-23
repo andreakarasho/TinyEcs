@@ -25,6 +25,18 @@ internal sealed class GpuBuffer<T>(string label, BufferUsage usage) : IDisposabl
 		return Count++;
 	}
 
+	/// <summary>Adds room for some values, all of which are to be written: they may be those of an earlier frame. Good until something else is added.</summary>
+	public Span<T> AddRange(int count)
+	{
+		if (Count + count > _items.Length)
+			Array.Resize(ref _items, Math.Max(Count + count, _items.Length * 2));
+		Count += count;
+		return _items.AsSpan(Count - count, count);
+	}
+
+	/// <summary>All of them, to write where <see cref="AddRange"/> made room, on any thread. Good until something else is added.</summary>
+	public Span<T> Items => _items.AsSpan(0, Count);
+
 	public unsafe void Upload(RenderDevice device)
 	{
 		if (Count == 0)

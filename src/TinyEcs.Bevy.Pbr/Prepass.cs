@@ -351,7 +351,7 @@ internal sealed unsafe class Prepasses : IDisposable
 	}
 
 	/// <summary>Where a mesh was in the last frame; where it is when that is not known, or is nowhere.</summary>
-	public Matrix4x4 Before(PtrRO<PreviousTransform> previous, in Matrix4x4 world)
+	public Matrix4x4 Before(Ptr<PreviousTransform> previous, in Matrix4x4 world)
 		=> previous.IsValid() && previous.Ref.Frame == _frame - 1 && previous.Ref.World * 0 == default(Matrix4x4) ? previous.Ref.World : world;
 
 	private void Remember(

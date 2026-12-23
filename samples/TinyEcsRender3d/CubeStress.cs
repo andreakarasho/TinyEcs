@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>Many turning cubes of ten materials, all in view, in the light of a sun with four cascades and of 16 lamps without shadows.</summary>
+/// <summary>Many turning cubes of ten materials, all in view, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
 sealed class CubeStress : IPlugin
 {
 	/// <summary>Metres. However many cubes there are, they fill this field.</summary>
@@ -15,10 +15,16 @@ sealed class CubeStress : IPlugin
 	public RenderTarget Target;
 	/// <summary>Null for that of every 3D camera.</summary>
 	public Tonemapping? Tonemapping;
+	public int Lights;
+	/// <summary>Of each lamp, in metres.</summary>
+	public float Range;
+	/// <summary>The cubes do not turn.</summary>
+	public bool Still;
 
 	public void Build(App app)
 	{
-		app.AddPlugin(new SpinPlugin());
+		if (!Still)
+			app.AddPlugin(new SpinPlugin());
 		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
 		{
 			var camera = commands.Spawn()
@@ -51,11 +57,14 @@ sealed class CubeStress : IPlugin
 					.Insert(Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2))
 					.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });
 			}
-			for (var i = 0; i < 16; i++)
+			// A square grid over the field. More than 16 give as much light together as 16 do.
+			var across = (int)MathF.Ceiling(MathF.Sqrt(Lights));
+			var intensity = 2_000_000 * MathF.Min(1, 16f / Lights);
+			for (var i = 0; i < Lights; i++)
 			{
 				commands.Spawn()
-					.Insert(new PointLight { Color = Rainbow(i * 5 % 16 / 16f), Intensity = 2_000_000 })
-					.Insert(Transform.FromXYZ((i % 4 - 1.5f) * Side / 4, 5, (i / 4 - 1.5f) * Side / 4));
+					.Insert(new PointLight { Color = Rainbow(i * 5 % 16 / 16f), Intensity = intensity, Range = Range })
+					.Insert(Transform.FromXYZ((i % across + 0.5f) * Side / across - Side / 2, MathF.Min(5, Range / 2), (i / across + 0.5f) * Side / across - Side / 2));
 			}
 		}).InStage(Stage.Startup).Build();
 	}

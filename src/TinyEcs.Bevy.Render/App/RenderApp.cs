@@ -36,6 +36,9 @@ public sealed class RenderApp : IDisposable
 	/// <summary>The app that draws. Its systems run on the thread that updates the game.</summary>
 	public App App { get; }
 
+	/// <summary>The app of the game. Its threads do the work in parts of both: <see cref="App"/> has none.</summary>
+	internal App Game => _game;
+
 	/// <summary>The GPU it draws with, also a resource of <see cref="App"/>. After <see cref="Dispose"/>, make nothing with it.</summary>
 	public RenderDevice Device { get; }
 
