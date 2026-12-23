@@ -95,6 +95,7 @@ internal struct CullView
 		var position = CullBounds.IsFinite(map.Position) ? Vector3.Clamp(map.Position, new(-Farthest), new(Farthest)) : default;
 		var size = Vector3.Abs(position);
 		var range = float.IsFinite(map.Range) ? MathF.Min(MathF.Abs(map.Range), Farthest) : 0;
+		// The slack for the numbers of the lamp. That for the numbers of a thing is taken from its distance, in Sees.
 		(view._position, view._range, view._hasRange) = (position, range + Rounding * (range + size.X + size.Y + size.Z), 1);
 		return view;
 	}
@@ -145,7 +146,7 @@ internal struct CullView
 		}
 		if (_hasRange != 0)
 		{
-			// Of the box around it that is not turned.
+			// Of the box around it that is not turned. The slack is for the numbers of the thing; that for those of the lamp is in _range already.
 			var beyondX = Vector256.Max(Vector256.Abs(box.CenterX - Vector256.Create(_position.X)) - box.HalfX - box.Slack, Vector256<float>.Zero);
 			var beyondY = Vector256.Max(Vector256.Abs(box.CenterY - Vector256.Create(_position.Y)) - box.HalfY - box.Slack, Vector256<float>.Zero);
 			var beyondZ = Vector256.Max(Vector256.Abs(box.CenterZ - Vector256.Create(_position.Z)) - box.HalfZ - box.Slack, Vector256<float>.Zero);

@@ -77,6 +77,12 @@ public class MeshCullingTests
 		var size = _random.Next(6) switch { 0 => 1e-3f, 1 => 100, _ => 5 };
 		Aabb box = new() { Center = Vector(5), HalfExtents = Vector3.Abs(Vector(size)) };
 		world.Translation = eye.Position + Vector(40);
+		// Of a mesh that was made far away from its origin, and is put where the others are.
+		if (_random.Next(8) == 0)
+		{
+			box.Center += Vector(1e4f);
+			world.Translation -= Vector3.TransformNormal(box.Center, world);
+		}
 		if (_random.Next(3) == 0)
 		{
 			// Moved until it touches a plane from outside.
