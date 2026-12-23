@@ -94,7 +94,9 @@ public class Sample3dTests
 			Assert.Equal((on.HasFlag(Effects.Sky), on.HasFlag(Effects.Light), on.HasFlag(Effects.Fog)),
 				(camera.Has<Skybox>(), camera.Has<GeneratedEnvironmentMapLight>(), camera.Has<DistanceFog>()));
 			Assert.Equal((on.HasFlag(Effects.Bloom), on.HasFlag(Effects.Bloom), on.HasFlag(Effects.Fxaa)), (camera.Has<Bloom>(), camera.Has<Hdr>(), camera.Has<Fxaa>()));
-			Assert.Equal(on.HasFlag(Effects.Fxaa) ? Msaa.Off : Msaa.Sample4, camera.Get<Msaa>());
+			Assert.Equal((on.HasFlag(Effects.Ssao), on.HasFlag(Effects.Taa), on.HasFlag(Effects.MotionBlur), on.HasFlag(Effects.Dof)),
+				(camera.Has<ScreenSpaceAmbientOcclusion>(), camera.Has<TemporalAntiAliasing>(), camera.Has<MotionBlur>(), camera.Has<DepthOfField>()));
+			Assert.Equal((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa)) != 0 ? Msaa.Off : Msaa.Sample4, camera.Get<Msaa>());
 			Assert.Equal(on.HasFlag(Effects.Light) ? 0 : 80, h.App.GetResource<GlobalAmbientLight>().Brightness);
 			Assert.Empty(h.Errors);
 		}
@@ -113,5 +115,15 @@ public class Sample3dTests
 		Has(Effects.Light | Effects.Fog | Effects.Fxaa);
 		Press(KeyCode.D4);
 		Has(Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa);
+		Press(KeyCode.D5, KeyCode.D8, KeyCode.D9);
+		Has(Effects.Light | Effects.Fog | Effects.Bloom | Effects.MotionBlur | Effects.Dof);
+		foreach (var (key, effect) in new[] { (KeyCode.D6, Effects.Ssao), (KeyCode.D7, Effects.Taa), (KeyCode.D8, Effects.MotionBlur), (KeyCode.D9, Effects.Dof) })
+		{
+			h.App.GetResource<ActiveEffects>().Value = Effects.None;
+			Press(key);
+			Has(effect);
+			Press(key);
+			Has(Effects.None);
+		}
 	}
 }

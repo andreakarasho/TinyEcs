@@ -16,7 +16,7 @@ struct EffectLabel
 sealed class OverlayPlugin : IPlugin
 {
 	private const float SecondsBetween = 0.5f;
-	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA, not MSAA,"];
+	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA", "Ambient occlusion", "TAA", "Motion blur", "Depth of field"];
 
 	private struct Average
 	{
@@ -47,6 +47,7 @@ sealed class OverlayPlugin : IPlugin
 				commands.AddChild(panel, Text(line, 15));
 			for (var i = 0; i < s_effects.Length; i++)
 				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Index = i }));
+			commands.AddChild(panel, Text("5, 6 or 7 on: no MSAA", 15));
 
 			EntityCommands Text(string value, ushort size) => commands.Spawn()
 				.Insert(new Node())

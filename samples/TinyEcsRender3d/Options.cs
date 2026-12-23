@@ -22,7 +22,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
 		                     there is no MSAA. A --sky needs sky or light
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
-		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 5 to turn each effect on and off
+		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 9 to turn each effect on and off
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>

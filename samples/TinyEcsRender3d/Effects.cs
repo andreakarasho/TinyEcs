@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and the first five by the keys 1 to 5 in this order.</summary>
+/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys 1 to 9 in this order.</summary>
 [Flags]
 enum Effects
 {
@@ -79,12 +79,12 @@ sealed class EffectsPlugin : IPlugin
 	}
 }
 
-/// <summary>The keys 1 to 5 turn each effect on and off.</summary>
+/// <summary>The keys 1 to 9 turn each effect on and off.</summary>
 struct EffectKeysPlugin : IPlugin
 {
 	public readonly void Build(App app) => app.AddSystem((Res<KeyboardInput> keyboard, ResMut<ActiveEffects> active) =>
 	{
-		for (var i = 0; i < 5; i++)
+		for (var i = 0; i < 9; i++)
 			if (keyboard.Value.IsPressedOnce(KeyCode.D1 + i))
 				active.Value.Value ^= (Effects)(1 << i);
 	}).InStage(Stage.PreUpdate).Build();
