@@ -79,9 +79,14 @@ public sealed class AllocationTests : UiScene
 	}
 
 	[GpuFact]
-	public void WarmFrameWith3dAllocatesNothing()
+	public void WarmFrameWith3dAllocatesNothing() => WarmWholeSceneAllocatesNothing(hasEffects: false);
+
+	[GpuFact]
+	public void WarmFrameWithEffectsAllocatesNothing() => WarmWholeSceneAllocatesNothing(hasEffects: true);
+
+	private void WarmWholeSceneAllocatesNothing(bool hasEffects)
 	{
-		_h = WholeScene.Create();
+		_h = WholeScene.Create(hasEffects: hasEffects);
 		var frame = 0;
 		_h.App.AddSystem((Query<Data<Transform>> moving) =>
 		{

@@ -17,10 +17,22 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping) = options;
-var size = new Vector2(1280, 720);
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
+Image? sky = null;
+if (skyPath is not null)
+{
+	try
+	{
+		sky = Image.FromFile(skyPath).PanoramaToCube();
+	}
+	catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
+	{
+		Console.Error.WriteLine($"Cannot load the sky '{skyPath}': {e.Message}");
+		return 1;
+	}
+}
 
 var app = new App();
 app.AddPlugin(new SdlWindowPlugin
@@ -31,6 +43,7 @@ app.AddPlugin(new SdlWindowPlugin
 });
 app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
+app.AddPlugin(new EffectsPlugin { On = effects, Sky = sky, Visibility = count is null ? 250 : 400 });
 
 RenderTarget target = default;
 if (screenshot is not null)
@@ -56,7 +69,10 @@ else
 	app.AddPlugin(new ScenePlugin { Target = target });
 	// Whoever is at the keyboard does not change the picture.
 	if (screenshot is null)
+	{
 		app.AddPlugin(new FlyCameraPlugin());
+		app.AddPlugin(new EffectKeysPlugin());
+	}
 }
 if (model is not null && !Model.TryAdd(app, model))
 {

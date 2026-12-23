@@ -416,8 +416,9 @@ public sealed class FxaaTests : LitScene
 	{
 		Quad(new() { BaseColor = Color.Black, Emissive = new(5) });
 		// In a picture of one pixel all four samples miss the square, and show the sky.
+		var sky = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black));
 		World.Entity(_camera).Set(Msaa.Sample4).Set(Tonemapping.TonyMcMapface).Set(new Bloom()).Set(new Fxaa())
-			.Set(new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) });
+			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky }).Set(new DistanceFog());
 		var first = Picture();
 		foreach (var (width, height) in new[] { (1, 1), (1920, 30), (300, 2000), (64, 64) })
 		{

@@ -519,7 +519,9 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
-			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(new Camera { Order = 6, ClearColor = ClearColorConfig.None, Viewport = new() { Width = 50, Height = 40 } });
+			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(new Fxaa()).Set(sky)
+				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog { DirectionalLightColor = Color.White })
+				.Set(new Camera { Order = 6, ClearColor = ClearColorConfig.None, Viewport = new() { Width = 50, Height = 40 } });
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
@@ -725,7 +727,7 @@ public sealed class BlankDeviceTests
 	public void CameraWithoutHdrRecordsWhatItDid()
 	{
 		var device = new BlankDevice();
-		using var h = WholeScene.Create(device);
+		using var h = WholeScene.Create(device, hasEffects: false);
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Empty(h.Errors);

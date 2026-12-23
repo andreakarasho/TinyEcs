@@ -22,7 +22,7 @@ struct SpinPlugin : IPlugin
 	}).InStage(Stage.Update).Build();
 }
 
-/// <summary>The shapes in a row on a tiled floor, each of another material, balls from smooth to rough behind them, a light of each kind, and a camera to fly around them.</summary>
+/// <summary>The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, a light of each kind, and a camera to fly around them.</summary>
 sealed class ScenePlugin : IPlugin
 {
 	public RenderTarget Target;
@@ -47,7 +47,7 @@ sealed class ScenePlugin : IPlugin
 	private static void SpawnShapes(Commands commands, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
 	{
 		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
-		Show(Mesh.Plane3d(24, 24), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(12) }, new());
+		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()); // to where the fog hides it
 
 		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
 
@@ -76,11 +76,12 @@ sealed class ScenePlugin : IPlugin
 			.Insert(at);
 	}
 
-	// Rougher to the right, more of a metal upwards.
+	// Rougher to the right: copper, gold and silver, which show little but what is around them.
 	private static void SpawnBalls(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
 	{
 		var ball = meshes.Add(Mesh.Sphere(0.3f));
-		for (var metallic = 0; metallic < 3; metallic++)
+		Color[] metals = [Color.FromHex(0xF4A48AFF), Color.FromHex(0xFFDC9DFF), Color.FromHex(0xFAF9F5FF)];
+		for (var metal = 0; metal < metals.Length; metal++)
 		{
 			for (var roughness = 0; roughness < 6; roughness++)
 			{
@@ -88,9 +89,9 @@ sealed class ScenePlugin : IPlugin
 					.Insert(new Mesh3d { Mesh = ball })
 					.Insert(new MeshMaterial3d<StandardMaterial>
 					{
-						Material = materials.Add(new() { BaseColor = Color.FromHex(0xE0A050FF), Metallic = metallic / 2f, PerceptualRoughness = 0.1f + roughness * 0.18f }),
+						Material = materials.Add(new() { BaseColor = metals[metal], Metallic = 1, PerceptualRoughness = roughness / 5f }),
 					})
-					.Insert(Transform.FromXYZ(-2 + roughness * 0.8f, 0.3f + metallic * 0.8f, -2.5f));
+					.Insert(Transform.FromXYZ(-2 + roughness * 0.8f, 0.3f + metal * 0.8f, -2.5f));
 			}
 		}
 	}
@@ -108,10 +109,10 @@ sealed class ScenePlugin : IPlugin
 		Bulb(cold, Transform.FromXYZ(5.5f, 3.5f, 3.5f).LookingAt(new(4, 0, 0.3f), Vector3.UnitY))
 			.Insert(new SpotLight { Color = cold, Intensity = 700_000, InnerAngle = 0.3f, OuterAngle = 0.4f, ShadowMapsEnabled = true });
 
-		// So that one sees where the light comes from.
+		// So that one sees where the light comes from: much brighter than white, for the bloom.
 		EntityCommands Bulb(Color color, Transform at) => commands.Spawn()
 			.Insert(new Mesh3d { Mesh = bulb })
-			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { Emissive = color.ToLinear().AsVector3() * 10 }) })
+			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { Emissive = color.ToLinear().AsVector3() * 200 }) })
 			.Insert(new NotShadowCaster())
 			.Insert(at);
 	}

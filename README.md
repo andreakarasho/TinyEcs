@@ -12,7 +12,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
--   **Rendering**: Sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -728,6 +728,11 @@ Inspired by:
 -   [entity-component-system](https://github.com/jasonliang-dev/entity-component-system)
 -   [flecs](https://github.com/SanderMertens/flecs)
 -   [bevy](https://github.com/bevyengine/bevy)
+
+Contains:
+
+-   The tone curve [TonyMcMapface](https://github.com/h3r2tic/tony-mc-mapface) by Tomasz Stachowiak, a table in `TinyEcs.Bevy.Render`, under the
+    [MIT licence](src/TinyEcs.Bevy.Render/Assets/Luts/tony_mc_mapface.LICENSE-MIT.txt)
 
 ## Cool Design Reference
 

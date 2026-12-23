@@ -1,0 +1,71 @@
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Pbr;
+using TinyEcsRender3d;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>The arguments of the 3D sample, and the effects that it turns on and off.</summary>
+public class Sample3dTests
+{
+	[Fact]
+	public void EffectsOfTheArguments()
+	{
+		static Effects? Of(params string[] args) => Options.Parse(args, out _)?.Effects;
+		Assert.Equal((Effects.All, Effects.None), (Of(), Of("--stress", "10")));
+		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
+		Assert.Equal((Effects.All, Effects.None), (Of("--stress", "10", "--effects", "all"), Of("--effects", "none")));
+		foreach (var wrong in new[] { "", "sun", "sky,sun", "3", "sky,4", "-1" })
+		{
+			Assert.Null(Options.Parse(["--effects", wrong], out var message));
+			Assert.Contains("bloom", message);
+		}
+	}
+
+	[Fact]
+	public void SizeAndSkyOfTheArguments()
+	{
+		var options = Options.Parse(["--size", "1920x1080", "--sky", "a.hdr"], out _)!.Value;
+		Assert.Equal((new(1920, 1080), "a.hdr"), (options.Size, options.Sky));
+		Assert.Equal(new(1280, 720), Options.Parse([], out _)!.Value.Size);
+		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
+			Assert.Null(Options.Parse(["--size", wrong], out _));
+		Assert.Null(Options.Parse(["--sky"], out _));
+	}
+
+	[Fact]
+	public void KeysTurnEffectsOnAndOff()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var world = h.App.GetWorld();
+		var keyboard = new KeyboardInput();
+		h.App.AddResource(keyboard);
+		var sky = Image.HemisphericalGradient(Color.Red, Color.Green, Color.Blue);
+		h.App.AddPlugin(new EffectsPlugin { On = Effects.Sky | Effects.Bloom, Sky = sky, Visibility = 80 }).AddPlugin(new EffectKeysPlugin());
+		var camera = world.Entity().Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+
+		void Has(Effects on)
+		{
+			Assert.Equal((on.HasFlag(Effects.Sky), on.HasFlag(Effects.Light), on.HasFlag(Effects.Fog)),
+				(camera.Has<Skybox>(), camera.Has<GeneratedEnvironmentMapLight>(), camera.Has<DistanceFog>()));
+			Assert.Equal((on.HasFlag(Effects.Bloom), on.HasFlag(Effects.Bloom), on.HasFlag(Effects.Fxaa)), (camera.Has<Bloom>(), camera.Has<Hdr>(), camera.Has<Fxaa>()));
+			Assert.Equal(on.HasFlag(Effects.Fxaa) ? Msaa.Off : Msaa.Sample4, camera.Get<Msaa>());
+			Assert.Equal(on.HasFlag(Effects.Light) ? 0 : 80, h.App.GetResource<GlobalAmbientLight>().Brightness);
+			Assert.Empty(h.Errors);
+		}
+		void Press(params KeyCode[] keys)
+		{
+			keyboard.SetSnapshot(keys);
+			keyboard.Update(0);
+			h.Frame();
+			keyboard.SetSnapshot([]);
+			keyboard.Update(0);
+		}
+		h.Frame();
+		Has(Effects.Sky | Effects.Bloom);
+		Assert.True(h.Images.TryGet(camera.Get<Skybox>().Image, out var shown) && shown == sky);
+		Press(KeyCode.D1, KeyCode.D2, KeyCode.D3, KeyCode.D4, KeyCode.D5);
+		Has(Effects.Light | Effects.Fog | Effects.Fxaa);
+		Press(KeyCode.D4);
+		Has(Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa);
+	}
+}

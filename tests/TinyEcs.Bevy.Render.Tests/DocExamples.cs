@@ -357,6 +357,22 @@ public class DocExamples
 			""";
 	}
 
+	private static RenderHarness New3d() => new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+
+	/// <summary>The cameras of an example draw into the window: here into the image.</summary>
+	private static void TwoFrames(RenderHarness h)
+	{
+		h.App.AddSystem((Query<Data<Camera>> cameras) =>
+		{
+			foreach (var (_, camera) in cameras)
+				camera.Ref.Target = new() { Image = h.Target };
+		})
+		.InStage(Stage.First).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+	}
+
 	[GpuFact]
 	public void BallInTheSun()
 	{
@@ -377,14 +393,7 @@ public class DocExamples
 				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
 		})
 		.InStage(Stage.Startup).Build();
-		h.App.AddSystem((Query<Data<Camera>> cameras) =>
-		{
-			foreach (var (_, camera) in cameras)
-				camera.Ref.Target = new() { Image = h.Target };
-		})
-		.InStage(Stage.First).Build();
-		h.Frame();
-		h.Frame();
+		TwoFrames(h);
 
 		Assert.Empty(h.Errors);
 		var (lit, dark) = (h.Pixel(36, 24), h.Pixel(26, 41));
@@ -413,6 +422,132 @@ public class DocExamples
 		app.GetWorld().Delete(sun);
 		h.Frame();
 		Assert.True(h.Pixel(41, 32).G < stripe.G - 50);
+	}
+
+	private static void Add3d(RenderHarness h, Mesh mesh, StandardMaterial material, Transform at) => h.App.GetWorld().Entity().Set(at)
+		.Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(mesh) })
+		.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(material) });
+
+	/// <summary>A metal ball that mirrors what is around the camera, which is at the origin.</summary>
+	private static void AddMirror(RenderHarness h) => Add3d(h, Mesh.Sphere(1), new() { Metallic = 1, PerceptualRoughness = 0.1f }, Transform.FromXYZ(0, 0, -5));
+
+	[GpuFact]
+	public void SkyFromAFile()
+	{
+		// Blue above, green below.
+		File.WriteAllBytes("Content/meadow.hdr", ImageTests.Hdr(16, 8, true, (_, y) => y < 4 ? [0, 0, 128, 129] : [0, 128, 0, 128]));
+		using var h = New3d();
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var sky = images.Value.Add(Image.FromFile("Content/meadow.hdr").PanoramaToCube());
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new Skybox { Image = sky })
+				.Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });   // the sky does its work now
+		})
+		.InStage(Stage.Startup).Build();
+		AddMirror(h);
+		TwoFrames(h);
+		File.Delete("Content/meadow.hdr");
+
+		Assert.Equal(0, app.GetResource<GlobalAmbientLight>().Brightness);
+		// The sky, and below it what the ball shows of it.
+		foreach (var (x, y, isBlue) in new[] { (4, 4, true), (32, 22, true), (4, 60, false), (32, 42, false) })
+		{
+			var pixel = h.Pixel(x, y);
+			Assert.True((isBlue ? pixel.B - pixel.G : pixel.G - pixel.B) > 40, $"{pixel} at {x}, {y}");
+		}
+	}
+
+	[GpuFact]
+	public void SkyOfThreeColours()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var sky = images.Value.Add(Image.HemisphericalGradient(Color.Srgb(0.1f, 0.3f, 0.8f), Color.Srgb(0.7f, 0.8f, 0.9f), Color.Srgb(0.2f, 0.15f, 0.1f)));
+			commands.Spawn().Insert(new Camera3d()).Insert(new Skybox { Image = sky }).Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+		})
+		.InStage(Stage.Startup).Build();
+		AddMirror(h);
+		TwoFrames(h);
+		// The horizon, and the top of the ball, which mirrors what is high up.
+		Assert.True(h.Pixel(4, 32).R > h.Pixel(4, 2).R && h.Pixel(4, 32).R > h.Pixel(4, 62).R, $"{h.Pixel(4, 2)}, {h.Pixel(4, 32)}, {h.Pixel(4, 62)}");
+		Assert.True(h.Pixel(32, 21).B > h.Pixel(32, 21).R + 40, $"{h.Pixel(32, 21)}");
+	}
+
+	[GpuFact]
+	public void Fog()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			var haze = Color.Srgb(0.6f, 0.7f, 0.8f);
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert<Hdr>()                                                        // the clear colour goes through the tone curve too
+				.Insert(new Camera { ClearColor = ClearColorConfig.Custom(haze) })    // where nothing is
+				.Insert(new DistanceFog { Color = haze, Falloff = FogFalloff.FromVisibility(80) });
+		})
+		.InStage(Stage.Startup).Build();
+		foreach (var (x, distance) in new[] { (-0.25f, 4), (0.25f, 80) })
+			Add3d(h, Mesh.Cuboid(), new() { BaseColor = Color.Black, Unlit = true }, new() { Translation = new Vector3(x, 0, -1) * distance, Scale = new(distance / 4f) });
+		TwoFrames(h);
+		var (near, far, nothing) = (h.Pixel(12, 32).G, h.Pixel(52, 32).G, h.Pixel(32, 2).G);
+		Assert.True(near < nothing - 60 && far < nothing && far > nothing - 15, $"{near}, {far}, {nothing}");
+	}
+
+	[GpuFact]
+	public void GlowOfALamp()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new Bloom())                       // brings Hdr
+				.Insert(Transform.FromXYZ(0, 0, 5));
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(0.2f)) })
+				.Insert(new MeshMaterial3d<StandardMaterial>
+				{
+					Material = materials.Value.Add(new() { BaseColor = Color.Black, Emissive = new(20, 14, 8) }),   // 20 times as bright as white
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 240 && h.Pixel(38, 32).R > h.Pixel(2, 2).R + 10, $"{h.Pixel(32, 32)}, {h.Pixel(38, 32)}, {h.Pixel(2, 2)}");
+	}
+
+	[GpuFact]
+	public void GlowIn2d()
+	{
+		using var h = new RenderHarness(camera: false);
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera2d()).Insert(Bloom.OldSchool).Insert(Tonemapping.TonyMcMapface);
+			commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8)));   // above 1: brighter than white
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 220 && h.Pixel(39, 32).R > h.Pixel(2, 2).R + 20, $"{h.Pixel(32, 32)}, {h.Pixel(39, 32)}, {h.Pixel(2, 2)}");
+	}
+
+	[GpuFact]
+	public void SmoothEdges()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(new Fxaa()).Insert(Msaa.Off);
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 2), new() { Unlit = true }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
+		TwoFrames(h);
+		var (dark, bright) = (h.Pixel(2, 2).R, h.Pixel(32, 32).R);
+		Assert.InRange(Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).R is var r && r > dark + 10 && r < bright - 10), 30, 200);
 	}
 
 	// Stripes3d with a mask.

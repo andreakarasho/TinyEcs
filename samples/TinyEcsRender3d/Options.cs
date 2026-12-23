@@ -1,29 +1,35 @@
 using System.Globalization;
+using System.Numerics;
 using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size)
 {
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--tonemapping NAME]] [--screenshot PATH [--scale S]] [--model PATH]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--tonemapping NAME]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames took
 		  --tonemapping NAME the tone curve of the cubes, such as ReinhardLuminance, to compare what they cost
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
-		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around
+		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file
+		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa, or all, as the scene has, or none, as --stress has. With fxaa there is no MSAA
+		  --size WxH         of the window, 1280x720 unless given
+		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 5 to turn each effect on and off
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
 		int? frames = null, stress = null;
-		string? screenshot = null, model = null;
+		string? screenshot = null, model = null, sky = null;
 		float? scale = null;
 		Tonemapping? tonemapping = null;
+		Effects? effects = null;
+		Vector2? size = null;
 		for (var i = 0; i < args.Length; i += 2)
 		{
 			var value = args.ElementAtOrDefault(i + 1) ?? "";
@@ -54,6 +60,26 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					else
 						needs = "a path";
 					break;
+				case "--sky":
+					if (value is not "" && !value.StartsWith("--"))
+						sky = value;
+					else
+						needs = "a path";
+					break;
+				case "--effects":
+					// As numbers they would be taken too.
+					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value, ignoreCase: true, out Effects on))
+						effects = on;
+					else
+						needs = "some of sky,light,fog,bloom,fxaa, or all or none";
+					break;
+				case "--size":
+					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0
+						&& int.TryParse(h, NumberStyles.None, CultureInfo.InvariantCulture, out var height) && height > 0)
+						size = new(width, height);
+					else
+						needs = "a size such as 1920x1080";
+					break;
 				case "--tonemapping":
 					if (Enum.TryParse(value, out Tonemapping curve) && Enum.IsDefined(curve))
 						tonemapping = curve;
@@ -79,6 +105,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress" : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky,
+			effects ?? (stress is null ? Effects.All : Effects.None), size ?? new(1280, 720)) : null;
 	}
 }

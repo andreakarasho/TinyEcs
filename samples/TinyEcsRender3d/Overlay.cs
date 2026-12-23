@@ -6,10 +6,17 @@ namespace TinyEcsRender3d;
 
 struct FrameTimeLabel;
 
-/// <summary>A panel over the scene: how long a frame takes, and the keys.</summary>
+struct EffectLabel
+{
+	/// <summary>0 for the first of <see cref="Effects"/>.</summary>
+	public int Index;
+}
+
+/// <summary>A panel over the scene: how long a frame takes, the keys, and which effects are on.</summary>
 sealed class OverlayPlugin : IPlugin
 {
 	private const float SecondsBetween = 0.5f;
+	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA, not MSAA,"];
 
 	private struct Average
 	{
@@ -38,6 +45,8 @@ sealed class OverlayPlugin : IPlugin
 			commands.AddChild(panel, Text(" ", 20).Insert(new FrameTimeLabel()));
 			foreach (var line in (string[])["W A S D: fly", "Q E: down and up", "Shift: faster", "Right mouse button: look around"])
 				commands.AddChild(panel, Text(line, 15));
+			for (var i = 0; i < s_effects.Length; i++)
+				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Index = i }));
 
 			EntityCommands Text(string value, ushort size) => commands.Spawn()
 				.Insert(new Node())
@@ -45,6 +54,20 @@ sealed class OverlayPlugin : IPlugin
 				.Insert(new TextFont { Size = size })
 				.Insert(new TextColor(Color.White));
 		}).InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<Text, EffectLabel>> labels, Res<ActiveEffects> active, Local<Effects?> shown) =>
+		{
+			var on = active.Value.Value;
+			if (shown.Value == on)
+				return;
+			shown.Value = on;
+			foreach (var (label, text, effect) in labels)
+			{
+				var i = effect.Ref.Index;
+				text.Ref.Value = $"{i + 1}: {s_effects[i]} {(on.HasFlag((Effects)(1 << i)) ? "on" : "off")}";
+				labels.SetChanged<Text>(label.Ref);
+			}
+		}).InStage(Stage.Update).Build();
 
 		app.AddSystem((Query<Data<Text>, With<FrameTimeLabel>> labels, Res<Time> time, Local<Average> since) =>
 		{

@@ -57,7 +57,7 @@ public class ImageTests
 	}
 
 	/// <summary>A Radiance file. A pixel is red, green, blue and the exponent: 128 is 1 with the exponent 129.</summary>
-	private static byte[] Hdr(int width, int height, bool isCompressed, Func<int, int, byte[]> pixel, string size = "", string kind = "#?RADIANCE")
+	internal static byte[] Hdr(int width, int height, bool isCompressed, Func<int, int, byte[]> pixel, string size = "", string kind = "#?RADIANCE")
 	{
 		var file = new MemoryStream();
 		file.Write(Encoding.ASCII.GetBytes($"{kind}\nEXPOSURE=1.0\nFORMAT=32-bit_rle_rgbe\n\n{(size.Length > 0 ? size : $"-Y {height} +X {width}")}\n"));

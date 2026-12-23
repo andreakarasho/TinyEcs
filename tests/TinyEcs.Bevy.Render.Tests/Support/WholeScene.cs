@@ -8,7 +8,7 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>
-/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, its light and fog, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
+/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
 /// mesh shows, two cameras beside each other and one for the sprites over them.
 /// </summary>
 internal static class WholeScene
@@ -16,7 +16,8 @@ internal static class WholeScene
 	public const int Size = 128;
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
-	public static RenderHarness Create(RenderDevice? device = null)
+	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, and FXAA for the first: what takes passes of its own.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
 		var (app, world) = (h.App, h.App.GetWorld());
@@ -64,11 +65,16 @@ internal static class WholeScene
 			=> world.Entity().Set(at).Set(marker).Set(new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? h.Target } });
 		Camera(new Camera3d(), -1, Transform.FromXYZ(3, 2, 3).LookingAt(Vector3.Zero, Vector3.UnitY), ClearColorConfig.Custom(Color.Blue), target: screen);
 		var sky = images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Srgb(0.3f, 0.2f, 0.1f)));
-		Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
+		var main = Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
 			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky, Intensity = 300 })
 			.Set(new DistanceFog { Color = Color.Srgb(0.6f, 0.7f, 0.8f), DirectionalLightColor = Color.White with { A = 0.5f }, Falloff = FogFalloff.FromVisibility(40) });
 		Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
-		Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
+		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
+		if (hasEffects)
+		{
+			main.Set(new Bloom()).Set(new Fxaa());
+			sprites.Set(new Bloom());
+		}
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));

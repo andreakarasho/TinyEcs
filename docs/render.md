@@ -1,6 +1,6 @@
 # Rendering
 
-A window with sprites, 2D meshes, 3D with light and shadows, glTF models, your own materials and the UI, drawn through wgpu.
+A window with sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, your own materials and the UI, drawn through wgpu.
 Names and defaults follow Bevy 0.20: if you know Bevy, start at the quick start and look up the
 rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/TinyEcsRender3d` in 3D.
 
@@ -373,7 +373,8 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around. `--model tree.glb` shows a model of yours in it, `--screenshot out.png` writes a
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. The keys 1 to 5 turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa` with those you name. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
 picture, and `--stress 10000` measures.
 
 ### Lights
@@ -393,8 +394,7 @@ picture, and `--stress 10000` measures.
   its view do; of more suns, those that cast shadows first, then those with the lowest entity id. Both are reported once for each camera.
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
-- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture. `None` cuts it off. The default is `TonyMcMapface`,
-  as in Bevy. It was `ReinhardLuminance` before: set that if your colours are to stay as they were.
+- `Tonemapping`, on the camera too, bends what is brighter than white back into the picture: see [tone curves](#tone-curves).
 
 ### Shadows
 
@@ -442,6 +442,65 @@ commands.Spawn()
 - Every map is drawn anew in each frame, with all that is in it: up to four times the meshes for one sun. For a point
   light those in its `Range`, mostly once each: a short one costs less. Without a light that casts shadows nothing is drawn or kept.
 
+### A sky, and the light from it
+
+A picture of all directions is the background of a 3D camera, and lights the scene from everywhere: metals mirror it, and what is in the shade is lit by the sky above
+and the ground below. Both take the same image, a cube:
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+{
+    var sky = images.Value.Add(Image.FromFile("Content/meadow.hdr").PanoramaToCube());
+    commands.Spawn()
+        .Insert(new Camera3d())
+        .Insert(new Skybox { Image = sky })
+        .Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+    commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });   // the sky does its work now
+})
+.InStage(Stage.Startup).Build();
+```
+
+Without a file, a sky of three colours, those of straight up, all around, and straight down:
+
+```csharp
+var sky = images.Value.Add(Image.HemisphericalGradient(Color.Srgb(0.1f, 0.3f, 0.8f), Color.Srgb(0.7f, 0.8f, 0.9f), Color.Srgb(0.2f, 0.15f, 0.1f)));
+```
+
+- **Set the ambient light to 0.** The light of the sky is added to it, and ambient light is the same from every side: it gives metals nothing to mirror, and smooth things
+  a light rim where they are in the shade.
+- `PanoramaToCube` wants a picture that is twice as wide as high, with -Z in its middle. A `.hdr` file (Radiance) is best, as it keeps how bright the sun is; a PNG or JPEG
+  works too. It runs on the CPU, for about 0.2 seconds with a picture 4096 wide: call it while the game loads.
+- `Skybox.Brightness` and `GeneratedEnvironmentMapLight.Intensity` are 1000: with the default `Exposure` that is the picture as it is. With another exposure change them
+  too. `Rotation` turns each: give both the same.
+- Either works without the other. With the light alone the clear colour is the background.
+- It casts no shadows. For a sun that does, add a `DirectionalLight` that comes from where the sun is in the picture. The `OcclusionTexture` of a material dims the light of
+  the sky, but not what is mirrored.
+- The GPU filters the image when it is first used, and again when it changes: that takes a few milliseconds of one frame, and up to a tenth of a second the first time on DirectX 12.
+  Cameras with the same image share the result.
+- One picture lights the whole scene, a room in it too: what is inside mirrors the sky.
+- An orthographic camera looks the same way everywhere, so its sky is one colour.
+- **A small, bright sun in the picture.** Near a corner of the cube it gives what is dull up to about 17% too much light. A very small, very bright lamp
+  straight below can leave a small star in smooth metals: a larger, softer one does not.
+
+### Fog
+
+```csharp
+var haze = Color.Srgb(0.6f, 0.7f, 0.8f);
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert<Hdr>()                                                        // the clear colour goes through the tone curve too
+    .Insert(new Camera { ClearColor = ClearColorConfig.Custom(haze) })    // where nothing is
+    .Insert(new DistanceFog { Color = haze, Falloff = FogFalloff.FromVisibility(80) });
+```
+
+- The sky and the clear colour have no fog: give them its colour, at least at the horizon. Without [`Hdr`](#light-above-white) the tone curve changes the fog but not the
+  clear colour, so the two differ a little.
+- `FogFalloff` says how it grows: `FromVisibility(80)` is fog in which one sees 80 metres far, and `FromVisibilitySquared` has less of it near the camera. `Linear(20, 100)` begins at 20 metres
+  and hides all from 100 on. `Exponential`, `ExponentialSquared` and `Atmospheric` take densities, as Bevy's.
+- `DirectionalLightColor` makes it glow towards each `DirectionalLight`, but not where that light is in shadow. A higher `DirectionalLightExponent` makes the glow narrower.
+- `FogEnabled = false` on a `StandardMaterial` takes the fog off it. An `Unlit` one has fog too.
+- An `Add` material fades to nothing in the fog, and a `Premultiplied` one takes as much fog as its alpha says. In Bevy both glow.
+
 ### StandardMaterial
 
 `BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
@@ -450,15 +509,15 @@ commands.Spawn()
   Without one the material is opaque. Only a colour that stands for a material gets `Blend` by itself, when its alpha is below 1. There are `Opaque`,
   `Mask(threshold)`, `Blend`, `Premultiplied` and `Add`; Bevy's `Multiply` and `AlphaToCoverage` are missing.
 - Each texture multiplies its value: `BaseColorTexture`, `EmissiveTexture`, `MetallicRoughnessTexture` (green is the roughness,
-  blue the metal), `OcclusionTexture` (red, for ambient light only). While one is missing, nothing is drawn.
+  blue the metal), `OcclusionTexture` (red, for ambient light and that of the sky only). While one is missing, nothing is drawn.
 - `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
   Bevy's own (MikkTSpace) may split vertices, this does not: where a texture meets its mirror image the two differ a little. For a map that was made for
   MikkTSpace, export the tangents with the model.
 - Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion and normal maps.
-- `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else.
+- `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else. Far above 1 it glows, with [`Bloom`](#bloom).
 - `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
 - `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
-- A metal looks dull and dark but for its highlights: it lives from the reflections of its surroundings. Give the camera a `GeneratedEnvironmentMapLight`.
+- A metal shows little but what it mirrors: give the camera [a sky and the light from it](#a-sky-and-the-light-from-it).
 
 ### A 3D material of your own
 
@@ -481,7 +540,7 @@ It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports
 ```
 
 `pbr_input_new()` is a white surface. Fill in what you know, and let the last two functions do the light, the fog, the tone curve and the alpha. Without a `world_position` it
-has no fog.
+has no fog. Make a `PbrInput` with `pbr_input_new()`, not with its constructor: it gets new fields, `fog` is one.
 `MaterialPlugin<T>` lists the names that both have. Take `VertexOutput` for what the fragment shader gets, as inputs that it declares itself are
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 
@@ -568,13 +627,15 @@ var mask = images.Add(Image.FromPixels(4, 4, pixels, ImageFormat.R8Unorm));   //
 var screen = images.Add(Image.NewRenderTarget(320, 180));                     // for a camera to draw into
 ```
 
-Rows go from the top. A decoded file is `Rgba8UnormSrgb`. `Filter` is `Linear` (smooth)
+Rows go from the top. A decoded file is `Rgba8UnormSrgb`, but a `.hdr` file (Radiance) is `Rgba16Float`: linear, with light above 1, up to 65504. `Filter` is `Linear` (smooth)
 unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`,
 `Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
 cannot be decoded throws `InvalidDataException`.
 
 - A file is read and decoded in the call: load large ones before the game starts. Load only files you
   trust; the decoder is not made for malicious ones.
+- A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
+- `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
   copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
   A smooth image with mipmaps stays sharp on floors and walls seen at a flat angle too (anisotropic filtering, 16 samples).
@@ -685,6 +746,80 @@ the centre. `Near` and `Far` are -1000 and 1000: what is nearer or farther is cu
 
 `Msaa.Sample4` smooths the edges of meshes and turned sprites. `Msaa.Off` is faster, and
 right for pixel art. No other number of samples is offered.
+
+### Light above white
+
+A camera, 2D or 3D, draws into a picture in which nothing is brighter than white. With `Hdr` it keeps all light until the end: what is translucent is
+mixed as light, what is very bright can glow, and the tone curve comes once, over the finished picture.
+
+```csharp
+commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
+```
+
+- So the curve changes the clear colour, sprites and unlit materials too. With `Tonemapping.None` they keep their colours, and light above white is cut off.
+- It takes twice the memory for colours: about 80 MB at 1920x1080 with 4 samples.
+- With `Msaa` the edge of something much brighter than white stays jagged, as in Bevy: use [`Fxaa`](#fxaa) there.
+- Light above 65504 is cut off, so a coloured highlight that strong turns white.
+- **A shader of your own** returns light as before, and `tone_mapping` leaves it as it is: `view.tonemapping` is 0 there, whatever the camera has. Its alpha must not be above 1, or it makes a dark hole:
+  `apply_alpha_mode` sees to that. A colour below 0 takes light away from what is behind.
+
+### Tone curves
+
+`Tonemapping`, on a camera, brings light of any strength into the range of the screen:
+
+| | |
+|---|---|
+| `None` | Cuts off what is above white. What a `Camera2d` has. |
+| `Reinhard` | Red, green and blue each by itself: bright colours fade. |
+| `ReinhardLuminance` | By the brightness: colours stay. |
+| `AcesFitted` | That of film: more contrast. |
+| `TonyMcMapface` | Neutral; the brighter a colour is, the nearer it comes to white. What a `Camera3d` has, as in Bevy. |
+
+- A `Camera2d` has a curve only with `Hdr`, unlike in Bevy.
+- `TonyMcMapface` does not leave black quite black. Over another camera, what is black and partly transparent, as a painted shadow, gets up to one step of 255 lighter, and so
+  does what is dark below a transparent camera with `Bloom`.
+
+### Bloom
+
+What is very bright glows, as in a lens or an eye. `Bloom`, on a camera, brings `Hdr`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new Bloom())                       // brings Hdr
+    .Insert(Transform.FromXYZ(0, 0, 5));
+commands.Spawn()
+    .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(0.2f)) })
+    .Insert(new MeshMaterial3d<StandardMaterial>
+    {
+        Material = materials.Value.Add(new() { BaseColor = Color.Black, Emissive = new(20, 14, 8) }),   // 20 times as bright as white
+    });
+```
+
+In 2D, with a tone curve, which a `Camera2d` does not have by itself:
+
+```csharp
+commands.Spawn().Insert(new Camera2d()).Insert(Bloom.OldSchool).Insert(Tonemapping.TonyMcMapface);
+commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8)));   // above 1: brighter than white
+```
+
+- To make one thing glow more, make it brighter, not the bloom stronger. `Intensity` is for the whole picture.
+- However bright it is, a thing glows only about twice as much as one of 20: that is Bevy's filter against flicker. A larger lamp glows more.
+- `Bloom.Natural`, the default, moves light and makes none: also what is not bright gets a little softer. `OldSchool` adds a glow to what is bright and leaves the rest alone, `Anamorphic` stretches it to
+  the sides, and `ScreenBlur` blurs everything.
+- `Hdr` stays when you remove the `Bloom`: remove both.
+
+### FXAA
+
+`Fxaa`, on a camera, smooths edges by a filter over the finished picture. It needs less memory than `Msaa`, and also finds edges within textures, of shadows and of bright
+light with `Hdr`, but blurs fine detail a little.
+
+```csharp
+commands.Spawn().Insert(new Camera3d()).Insert(new Fxaa()).Insert(Msaa.Off);
+```
+
+Use one or the other: `Fxaa` does not turn `Msaa` off, and together you pay for both and see little more. `EdgeThreshold` and `EdgeThresholdMin` say how small a difference is an edge: `Low` is the
+sharpest picture, `Extreme` the smoothest. The UI is painted later and stays sharp.
 
 ### Several cameras
 
@@ -1120,6 +1255,8 @@ sealed class CountPlugin : IPlugin
   `struct View { clip_from_world: mat4x4f, view_from_world: mat4x4f, world_position: vec3f, exposure: f32, tonemapping: u32 }`.
   Your pipeline needs the same layout there: visible to the vertex and the fragment stage, with a dynamic
   offset and a `minBindingSize` of 160. The other groups are yours, but for the fragment shaders of a 3D material: group 3 is the lights.
+- In a camera with `Hdr`, `RenderPass.Format` is `Rgba16Float`: make a pipeline for each format that you meet. Return light there, not multiplied down to white, with an alpha of at most 1: the tone
+  curve comes later, and `tonemapping` in the view is 0.
 - The views of `ExtractedViews` are those of 2D and 3D cameras. Queue into the ones you draw in: `Is3d` tells.
 - **Not stable yet.** `IDrawer`, `IUiPainter`, `RenderPhases`, `RenderPass`, `Core2dSets`, `Core3dSets`, `FinishSets`,
   `RenderDevice` with `PassEncoder`, and `WgpuDevice` can change with the next version. Cameras, sprites, meshes, materials and assets are what to build on.
@@ -1131,6 +1268,21 @@ On an RTX 4080, in 1600x900:
 |---|---|---|
 | `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
 | `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
+
+What the effects add to that: the average frame of `TinyEcsRender3d --stress 10000 --frames 600 --size 1920x1080 --effects ...` on the same machine.
+
+<!-- TO BE MEASURED: the numbers of this table, by the controller of the plan. -->
+
+| `--effects` | Vulkan | DirectX 12 |
+|---|---|---|
+| `none` | TO BE MEASURED | TO BE MEASURED |
+| `sky` | TO BE MEASURED | TO BE MEASURED |
+| `light` | TO BE MEASURED | TO BE MEASURED |
+| `fog` | TO BE MEASURED | TO BE MEASURED |
+| `bloom`, and with it `Hdr` | TO BE MEASURED | TO BE MEASURED |
+| `fxaa`, in place of `Msaa` | TO BE MEASURED | TO BE MEASURED |
+| `sky,light,fog,bloom`, with `Msaa` | TO BE MEASURED | TO BE MEASURED |
+| `all` | TO BE MEASURED | TO BE MEASURED |
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
@@ -1357,6 +1509,11 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   `LessEqual` compares with `GreaterEqual`.
 - **The view's uniform** at `@group(0)` is larger: the `minBindingSize` of your layout goes from 64 to 160.
 
+Two things look or work differently in 3D than before there was `Hdr`:
+
+- **The default tone curve** of a `Camera3d` is `TonyMcMapface`, as in Bevy. It was `ReinhardLuminance`: insert that if your colours are to stay as they were.
+- **`PbrInput`** in shaders has a new last field, `fog`: a shader that calls its constructor does not compile any more. Use `pbr_input_new()`.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -1377,6 +1534,7 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   begins or stops drawing to it. `ColorMaterial` does not allow for it: use an opaque `ClearColor`. A shader of your own
   has to encode the sample back to sRGB, divide it by its alpha, and then convert it to linear.
 - **DirectX 12** freezes for about a second when a kind of lit material is first drawn: see [How fast](#the-render-app), at its end.
+- **DirectX 12 on NVIDIA cards.** With `Msaa`, edges below something see-through are less smooth than on Vulkan. It is a fault of the driver, seen on an RTX 4080. Use Vulkan, or `Fxaa` with `Msaa.Off`.
 - **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
   overwritten. `NoFrustumCulling` is the way out.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
@@ -1393,7 +1551,7 @@ Two things changed that the compiler does not find, in a drawer that calls wgpu 
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no HDR.
-- **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, metals and
-  models are named where [these are](#3d-and-light).
+- One window. No gamepads, no text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
+- **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
+  models are named where [these are](#3d-and-light), those of `Hdr` and `Bloom` at the [cameras](#light-above-white).
 - Linux and macOS: written for, never run.
