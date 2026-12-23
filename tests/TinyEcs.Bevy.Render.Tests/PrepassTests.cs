@@ -337,9 +337,9 @@ public sealed class PrepassTests : LitScene
 	}
 
 	[Theory]
-	[InlineData("lights", true, 2)] // the sky, and the picture over the output
-	[InlineData("material", true, 2)]
-	[InlineData("3D meshes before", true, 4)] // the two cubes as well, but not in the prepass
+	[InlineData("lights", true, 3)] // the sky, the blur, and the picture over the output
+	[InlineData("material", true, 3)]
+	[InlineData("3D meshes before", true, 5)] // the two cubes as well, but not in the prepass
 	[InlineData("prepass uniforms", false, 3)]
 	[InlineData("prepass", false, 3)]
 	public void WhatIsRefusedHidesNothing(string label, bool hasPrepass, int draws)
@@ -474,7 +474,7 @@ public sealed class PrepassTests : LitScene
 		return (h, camera);
 	}
 
-	private static readonly string[] s_without = ["camera pass", "clear pass", "blit pass"], s_with = ["prepass", .. s_without];
+	private static readonly string[] s_without = ["camera pass", "clear pass", "blit pass"], s_with = ["prepass", "camera pass", "motion blur", "clear pass", "blit pass"];
 
 	[Fact]
 	public void HiddenIsNotLit()
@@ -488,8 +488,8 @@ public sealed class PrepassTests : LitScene
 		Assert.Equal(["camera pass"], device.DepthLoads);
 		// Good for one pass.
 		Assert.False(h.Render.App.GetResource<CameraTextures>().Get(h.Render.App.GetResource<ExtractedViews>().Views[0]).HasDepth);
-		// Each cube twice, the sky, and the picture over the output.
-		Assert.Equal(6, device.Draws);
+		// Each cube twice, the sky, the blur, and the picture over the output.
+		Assert.Equal(7, device.Draws);
 		camera.Unset<MotionBlur>();
 		h.Frame();
 		Assert.Equal(s_without, device.Passes);
@@ -513,7 +513,7 @@ public sealed class PrepassTests : LitScene
 		{
 			camera.Set(msaa);
 			h.Frame();
-			Assert.Equal(["prepass", "bit probe", "camera pass", "bit probe", "clear pass", "blit pass"], device.Passes);
+			Assert.Equal(["prepass", "bit probe", "camera pass", "motion blur", "bit probe", "clear pass", "blit pass"], device.Passes);
 		}
 		Assert.Empty(device.Mistakes);
 		Assert.Empty(h.Errors);
@@ -761,7 +761,7 @@ public sealed class PrepassTests : LitScene
 		h.Frame();
 		Assert.Equal((nameof(Thrower), "no luck"), (Assert.Single(h.Errors).Source, h.Errors[0].Error.Message));
 		Assert.Equal(s_with, device.Passes);
-		Assert.Equal((6, 2), (device.Draws, thrower.Others));
+		Assert.Equal((7, 2), (device.Draws, thrower.Others));
 		Assert.Empty(device.Mistakes);
 	}
 }

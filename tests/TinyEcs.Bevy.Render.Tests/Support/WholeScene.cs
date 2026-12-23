@@ -72,7 +72,7 @@ internal static class WholeScene
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
-			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur());
+			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion());
 			sprites.Set(new Bloom());
 		}

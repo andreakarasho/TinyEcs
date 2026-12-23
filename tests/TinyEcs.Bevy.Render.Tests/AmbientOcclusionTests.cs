@@ -456,7 +456,7 @@ public sealed class AmbientOcclusionTests : LitScene
 	}
 
 	private static readonly string[] s_without = ["camera pass", "clear pass", "blit pass"],
-		s_prepass = ["prepass", .. s_without], s_with = ["prepass", "ssao depth", "ssao", "ssao denoise", .. s_without];
+		s_prepass = ["prepass", .. s_without], s_motionBlur = ["prepass", "camera pass", "motion blur", "clear pass", "blit pass"], s_with = ["prepass", "ssao depth", "ssao", "ssao denoise", .. s_without];
 
 	/// <summary>A cube that is lit, with a device that draws nothing.</summary>
 	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device)
@@ -481,7 +481,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Contains("Msaa.Off", Assert.Single(h.Errors).Error.Message);
-		Assert.Equal(s_prepass, device.Passes);
+		Assert.Equal(s_motionBlur, device.Passes);
 		Assert.Empty(device.Mistakes);
 	}
 
@@ -500,7 +500,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		// Other effects stay.
 		camera.Set(new MotionBlur());
 		h.Frame();
-		Assert.Equal(s_prepass, device.Passes);
+		Assert.Equal(s_motionBlur, device.Passes);
 		Assert.Single(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}
