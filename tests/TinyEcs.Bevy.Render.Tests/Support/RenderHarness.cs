@@ -10,15 +10,16 @@ public sealed class RenderHarness : IDisposable
 
 	public static WgpuDevice Device => s_device.Value;
 
-	public readonly App App = new(ThreadingMode.Single);
+	public readonly App App;
 	public readonly List<(string Source, Exception Error)> Errors = [];
 	public readonly Handle<Image> Target;
 	/// <summary>The camera on black over the whole target; 0 without one.</summary>
 	public readonly ulong Camera;
 
-	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null, RenderDevice? device = null)
+	public RenderHarness(int w = 64, int h = 64, bool camera = true, Action<App>? plugins = null, RenderDevice? device = null, SystemExecutor? executor = null)
 	{
 		_width = w;
+		App = new(new World(), executor ?? new SequentialSystemExecutor());
 		App.SetErrorHandler((source, error) => Errors.Add((source, error)));
 		App.AddPlugin(new RenderPlugin { Device = device ?? Device });
 		App.AddPlugin(new QuadPlugin());

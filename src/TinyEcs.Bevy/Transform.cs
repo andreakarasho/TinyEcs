@@ -128,41 +128,14 @@ public struct TransformPlugin : IPlugin
 		app.RequireComponent<Transform, GlobalTransform>(() => new GlobalTransform());
 		app.AddSystem((
 			QueryWriting<GlobalTransform, Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
-			Query<View<Transform, GlobalTransform>> placed,
-			Local<Stack<(Children, Matrix4x4)>> pending) => Propagate(transforms.Query, placed, pending.Value))
+			Local<TransformWalk> walk) => walk.Value.Run(app, transforms.Query.Inner))
 			.InStage(Stage.PostUpdate).InSet(TransformSystems.Propagate).Build();
 	}
 
 	// Every transform every frame: a write through .Ref leaves no tick to skip the others by.
-	private static void Propagate(
-		Query<Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
-		Query<View<Transform, GlobalTransform>> placed,
-		Stack<(Children Children, Matrix4x4 World)> pending)
+	private sealed class TransformWalk : HierarchyWalk<Transform, GlobalTransform>
 	{
-		foreach (var (transform, global, parent, children) in transforms)
-		{
-			if (parent.IsValid() && placed.Contains(parent.Ref.Id))
-				continue; // reached from its root
-
-			var world = global.Ref.Value = transform.Ref.ToMatrix();
-			if (children.IsValid())
-				pending.Push((children.Ref, world));
-
-			while (pending.TryPop(out var node))
-			{
-				foreach (var child in node.Children)
-				{
-					// Not TryGet: its row and filter took four fifths of the time. Columns are numbered as in Data.
-					var row = transforms.Inner.Iter(child);
-					if (!row.Next())
-						continue;
-					var local = row.GetColumn<Transform>(0).Value.Ref.ToMatrix();
-					var childWorld = row.GetColumn<GlobalTransform>(1).Value.Ref.Value = local * node.World;
-					var grandchildren = row.GetColumn<Children>(3).Value;
-					if (grandchildren.IsValid())
-						pending.Push((grandchildren.Ref, childWorld));
-				}
-			}
-		}
+		protected override GlobalTransform Of(in Transform own) => new() { Value = own.ToMatrix() };
+		protected override GlobalTransform Of(in Transform own, in GlobalTransform parent) => new() { Value = own.ToMatrix() * parent.Value };
 	}
 }

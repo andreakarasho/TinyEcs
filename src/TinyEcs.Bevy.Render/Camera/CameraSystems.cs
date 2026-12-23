@@ -49,8 +49,7 @@ public struct CameraPlugin : IPlugin
 
 		app.AddSystem((
 			QueryWriting<InheritedVisibility, Data<Visibility, InheritedVisibility, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
-			Query<View<Visibility, InheritedVisibility>> placed,
-			Local<Stack<(Children, bool)>> pending) => PropagateVisibility(visibilities.Query, placed, pending.Value))
+			Local<VisibilityWalk> walk) => walk.Value.Run(app, visibilities.Query.Inner))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Propagate).Build();
 
 		app.AddSystem((
@@ -59,7 +58,7 @@ public struct CameraPlugin : IPlugin
 				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
 			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, Bounds2d, Aabb>,
 				Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
-			Local<List<(Camera, RenderLayers)>> views) => CheckVisibility(cameras, culled.Query, unculled.Query, views.Value))
+			Local<ViewCheck> check) => check.Value.Run(app, cameras, culled.Query.Inner, unculled.Query.Inner))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Check).Build();
 	}
 
@@ -169,61 +168,52 @@ public struct CameraPlugin : IPlugin
 	}
 
 	// Every entity every frame: a write through .Ref leaves no tick to skip the others by.
-	private static void PropagateVisibility(
-		Query<Data<Visibility, InheritedVisibility, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
-		Query<View<Visibility, InheritedVisibility>> placed,
-		Stack<(Children Children, bool Shown)> pending)
+	private sealed class VisibilityWalk : HierarchyWalk<Visibility, InheritedVisibility>
 	{
-		foreach (var (own, inherited, parent, children) in visibilities)
-		{
-			if (parent.IsValid() && placed.Contains(parent.Ref.Id))
-				continue; // reached from its root
-
-			var shown = inherited.Ref.Value = own.Ref != Visibility.Hidden;
-			if (children.IsValid())
-				pending.Push((children.Ref, shown));
-
-			while (pending.TryPop(out var node))
-			{
-				foreach (var child in node.Children)
-				{
-					// Not TryGet, as in TransformPlugin: its row and filter took most of the time. Columns are numbered as in Data.
-					var row = visibilities.Inner.Iter(child);
-					if (!row.Next())
-						continue;
-					var visibility = row.GetColumn<Visibility>(0).Value.Ref;
-					var childShown = row.GetColumn<InheritedVisibility>(1).Value.Ref.Value = visibility == Visibility.Visible
-						|| (visibility == Visibility.Inherited && node.Shown);
-					var grandchildren = row.GetColumn<Children>(3).Value;
-					if (grandchildren.IsValid())
-						pending.Push((grandchildren.Ref, childShown));
-				}
-			}
-		}
+		protected override InheritedVisibility Of(in Visibility own) => new() { Value = own != Visibility.Hidden };
+		protected override InheritedVisibility Of(in Visibility own, in InheritedVisibility parent)
+			=> new() { Value = own == Visibility.Visible || (own == Visibility.Inherited && parent.Value) };
 	}
 
 	// Two queries, as a query has no column for a tag; an entity is in one of them.
-	private static void CheckVisibility(
-		Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d, Aabb>,
-			Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
-		Query<Data<ViewVisibility, InheritedVisibility, RenderLayers, Bounds2d, Aabb>,
-			Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
-		List<(Camera Camera, RenderLayers Layers)> views)
+	private sealed class ViewCheck
 	{
-		views.Clear();
-		foreach (var (camera, layers) in cameras)
+		private readonly QueryRows _culled = new(), _unculled = new();
+		private readonly List<(Camera Camera, RenderLayers Layers)> _views = [];
+		private readonly Action<int, int> _check;
+
+		public ViewCheck() => _check = (part, parts) =>
 		{
-			if (camera.Ref.Draws)
-				views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
+			Check(_culled.Of(part, parts), true);
+			Check(_unculled.Of(part, parts), false);
+		};
+
+		public void Run(App app, Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras, TinyEcs.Query culled, TinyEcs.Query unculled)
+		{
+			_views.Clear();
+			foreach (var (camera, layers) in cameras)
+			{
+				if (camera.Ref.Draws)
+					_views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
+			}
+			app.RunParts(_check, app.PartsFor(_culled.Match(culled) + _unculled.Match(unculled)));
 		}
 
-		var all = CollectionsMarshal.AsSpan(views);
-		foreach (var (seen, inherited, layers, global, bounds, box) in culled)
-			seen.Ref.Value = inherited.Ref.Value && AnySees(all, LayersOf(layers), global, bounds, box);
-
-		foreach (var (seen, inherited, layers, bounds, box) in unculled)
-			seen.Ref.Value = inherited.Ref.Value && AnySees(all, LayersOf(layers), default, bounds, box);
+		private void Check(QueryRows.Enumerator rows, bool cull)
+		{
+			var views = CollectionsMarshal.AsSpan(_views);
+			foreach (var (archetype, first, count) in rows)
+			{
+				var seen = QueryRows.Column<ViewVisibility>(archetype).Slice(first, count);
+				var inherited = QueryRows.Column<InheritedVisibility>(archetype).Slice(first, count);
+				OptionalColumn<RenderLayers> layers = new(archetype, first);
+				var global = cull ? new OptionalColumn<GlobalTransform>(archetype, first) : default;
+				OptionalColumn<Bounds2d> bounds = new(archetype, first);
+				OptionalColumn<Aabb> box = new(archetype, first);
+				for (var i = 0; i < seen.Length; i++)
+					seen[i].Value = inherited[i].Value && AnySees(views, LayersOf(layers[i]), global[i], bounds[i], box[i]);
+			}
+		}
 	}
 
 	private static RenderLayers LayersOf(Ptr<RenderLayers> layers) => layers.IsValid() ? layers.Ref : new RenderLayers();
