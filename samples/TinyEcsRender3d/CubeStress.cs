@@ -5,13 +5,16 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>Many turning cubes of ten materials, all in view, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
+/// <summary>Many turning cubes, all in view, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
 sealed class CubeStress : IPlugin
 {
 	/// <summary>Metres. However many cubes there are, they fill this field.</summary>
 	private const float Side = 100;
 
 	public int Count;
+	/// <summary>Cube i has mesh i % this: each a little higher than the one before, so that they are different ones.</summary>
+	public int Meshes = 1;
+	public int Materials = 10;
 	public RenderTarget Target;
 	/// <summary>Null for that of every 3D camera.</summary>
 	public Tonemapping? Tonemapping;
@@ -42,17 +45,19 @@ sealed class CubeStress : IPlugin
 				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(Side, Side)) })
 				.Insert(new MeshMaterial3d<StandardMaterial> { Material = floor });
 
-			var paints = new Handle<StandardMaterial>[10];
+			var paints = new Handle<StandardMaterial>[Materials];
 			for (var i = 0; i < paints.Length; i++)
-				paints[i] = materials.Value.Add(new() { BaseColor = Rainbow(i / (float)paints.Length), Metallic = i % 2, PerceptualRoughness = 0.2f + i * 0.08f });
+				paints[i] = materials.Value.Add(new() { BaseColor = Rainbow(i / (float)paints.Length), Metallic = i % 2, PerceptualRoughness = 0.2f + i % 10 * 0.08f });
 			var columns = (int)MathF.Ceiling(MathF.Sqrt(Count));
 			var step = Side / columns;
-			var cube = meshes.Value.Add(Mesh.Cuboid(step * 0.5f, step * 0.5f, step * 0.5f));
+			var cubes = new Handle<Mesh>[Meshes];
+			for (var i = 0; i < cubes.Length; i++)
+				cubes[i] = meshes.Value.Add(Mesh.Cuboid(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f));
 			for (var i = 0; i < Count; i++)
 			{
 				var (x, z) = (i % columns, i / columns);
 				commands.Spawn()
-					.Insert(new Mesh3d { Mesh = cube })
+					.Insert(new Mesh3d { Mesh = cubes[i % cubes.Length] })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = paints[(x + z * 3) % paints.Length] })
 					.Insert(Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2))
 					.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });

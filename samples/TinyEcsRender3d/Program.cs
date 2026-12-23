@@ -17,7 +17,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -58,7 +58,7 @@ if (screenshot is not null)
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
+	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
 	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
 }

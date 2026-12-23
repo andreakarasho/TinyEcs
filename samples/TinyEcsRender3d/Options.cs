@@ -5,16 +5,18 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
+		  --meshes N         of the cubes of --stress, each a mesh of its own; 1 unless given
+		  --materials N      how many materials they are painted with; 10 unless given
 		  --lights N         of the lamps of --stress; 16 unless given. More than 16 are each dimmer, to give as much light together
 		  --range R          how far each of them reaches, in metres; 20 unless given
 		  --still            the cubes do not turn
@@ -32,7 +34,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
-		int? frames = null, stress = null, lights = null;
+		int? frames = null, stress = null, lights = null, meshes = null, materials = null;
 		float? range = null;
 		var still = false;
 		string? screenshot = null, model = null, sky = null;
@@ -55,6 +57,18 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 				case "--stress":
 					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var cubes) && cubes > 0)
 						stress = cubes;
+					else
+						needs = "a whole number above 0";
+					break;
+				case "--meshes":
+					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var shapes) && shapes > 0)
+						meshes = shapes;
+					else
+						needs = "a whole number above 0";
+					break;
+				case "--materials":
+					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var paints) && paints > 0)
+						materials = paints;
 					else
 						needs = "a whole number above 0";
 					break;
@@ -133,10 +147,11 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"
+			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress"
 			: lights is not null && stress is null ? "--lights needs --stress" : range is not null && stress is null ? "--range needs --stress" : still && stress is null ? "--still needs --stress"
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10) : null;
 	}
 }
