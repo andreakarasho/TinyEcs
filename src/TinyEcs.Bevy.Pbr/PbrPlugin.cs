@@ -21,6 +21,7 @@ public struct PbrPlugin : IPlugin
 		EnvironmentMaps.AddTo(app);
 		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
+		GpuCulling.AddTo(app);
 		Prepasses.AddTo(app);
 		TemporalRender.AddTo(app);
 		MotionBlurRender.AddTo(app);

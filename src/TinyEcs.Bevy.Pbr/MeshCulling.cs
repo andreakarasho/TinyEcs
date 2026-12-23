@@ -156,6 +156,69 @@ internal struct CullView
 		return (isAsked & (isInside.AsUInt32() | ~isCulled)).ExtractMostSignificantBits();
 	}
 
+	/// <summary>
+	/// <see cref="Sees(in CullBoxes)"/> and <see cref="CullBoxes.Of"/> again, for one thing. The numbers are taken in the same order, and the slack is in the same places: change both.
+	/// Only the last question comes first here, as nothing may be computed of a thing that is not culled: its numbers may be none.
+	/// </summary>
+	public const string SeesShader = """
+		// CullBounds.
+		struct Bounds {
+			center: vec3f,
+			group: u32,
+			half_extents: vec3f,
+			layers: u32,
+		}
+
+		// MeshInstance: four times three numbers without gaps, which vec3f would have.
+		@group(0) @binding(1) var<storage, read> worlds: array<array<vec4f, 3>>;
+		@group(0) @binding(2) var<storage, read> bounds: array<Bounds>;
+
+		const culled = 1u << 31u;
+		const rounding = 4e-6;
+
+		fn sees(view: u32, place: u32) -> bool {
+			let group = bounds[place].group;
+			if ((bounds[place].layers & tinyecs_culling.views[view].layers) == 0 || (group & tinyecs_culling.views[view].asked) != tinyecs_culling.views[view].wanted) {
+				return false;
+			}
+			if ((group & culled) == 0) {
+				return true;
+			}
+
+			let world = worlds[place];
+			let x = world[0].xyz;
+			let y = vec3f(world[0].w, world[1].xy);
+			let z = vec3f(world[1].zw, world[2].x);
+			let origin = world[2].yzw;
+			let c = bounds[place].center;
+			let h = bounds[place].half_extents;
+			let center = x * c.x + y * c.y + z * c.z + origin;
+			let x_axis = x * h.x;
+			let y_axis = y * h.y;
+			let z_axis = z * h.z;
+			let half = abs(x_axis) + abs(y_axis) + abs(z_axis);
+			// Of the numbers before they were added: together they may be small.
+			let size = abs(x * c.x) + abs(y * c.y) + abs(z * c.z) + abs(origin) + half;
+			let slack = (size.x + size.y + size.z) * rounding;
+
+			for (var i = 0u; i < 6; i++) {
+				let plane = tinyecs_culling.views[view].planes[i];
+				let distance = dot(center, plane.xyz) + plane.w;
+				let reach = abs(dot(x_axis, plane.xyz)) + abs(dot(y_axis, plane.xyz)) + abs(dot(z_axis, plane.xyz));
+				if (distance + reach + slack < 0) {
+					return false;
+				}
+			}
+			if (tinyecs_culling.views[view].has_range != 0) {
+				// Of the box around it that is not turned.
+				let beyond = max(abs(center - tinyecs_culling.views[view].position) - half - slack, vec3f(0));
+				let range = tinyecs_culling.views[view].range;
+				return dot(beyond, beyond) <= range * range;
+			}
+			return true;
+		}
+		""";
+
 	/// <summary>What <see cref="Sees(in CullBoxes)"/> needs of up to eight things: the first part of the formula, which is the same for each view.</summary>
 	internal struct CullBoxes
 	{
@@ -205,12 +268,50 @@ internal struct CullView
 
 /// <summary>
 /// Finds what each view sees of a <see cref="MeshTable"/>, in the order of the table, on the threads of the app. Five steps, each a method, that a
-/// compute shader can do too: they only read what the step before has written, and nothing depends on which thread is first.
+/// compute shader can do too: they only read what the step before has written, and nothing depends on which thread is first. The shader of each is behind it, and does
+/// the same line by line, for <see cref="GpuCulling"/>: change both.
 /// </summary>
 internal sealed class CpuCulling
 {
 	// Things in a word of _bits, and words in a block.
-	private const int WordSize = 32, BlockSize = 256;
+	public const int WordSize = 32, BlockSize = 256;
+
+	/// <summary><c>tinyecs::mesh_culling</c>: what all steps read. In them <c>id.x</c> is the word, block or group, and <c>id.y</c> the view.</summary>
+	public const string Import = """
+		const tinyecs_culling_word_size = 32u;
+		const tinyecs_culling_block_size = 256u;
+
+		// CullView.
+		struct TinyecsCullView {
+			planes: array<vec4f, 6>,
+			position: vec3f,
+			range: f32,
+			layers: u32,
+			asked: u32,
+			wanted: u32,
+			has_range: u32,
+		}
+
+		struct TinyecsCulling {
+			things: u32,
+			words: u32,
+			blocks: u32,
+			groups: u32,
+			cameras: u32,
+			views: array<TinyecsCullView>,
+		}
+
+		@group(0) @binding(0) var<storage, read> tinyecs_culling: TinyecsCulling;
+
+		// Of a word in bits and ranks, and of a block in sums.
+		fn tinyecs_culling_at(view: u32, word: u32) -> u32 {
+			return view * tinyecs_culling.words + word;
+		}
+
+		fn tinyecs_culling_sum_at(view: u32, block: u32) -> u32 {
+			return view * (tinyecs_culling.blocks + 1) + block;
+		}
+		""";
 
 	private readonly Action<int, int> _mark, _rank, _write, _drawParts;
 	private MeshTable _table = new();
@@ -283,6 +384,27 @@ internal sealed class CpuCulling
 		}
 	}
 
+	public const string MarkShader = "#import tinyecs::mesh_culling\n" + CullView.SeesShader + """
+
+		@group(0) @binding(3) var<storage, read_write> bits: array<u32>;
+
+		@compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			let word = id.x;
+			if (word >= tinyecs_culling.words) {
+				return;
+			}
+			let first = word * tinyecs_culling_word_size;
+			let count = min(tinyecs_culling_word_size, tinyecs_culling.things - first);
+			var marked = 0u;
+			for (var i = 0u; i < count; i++) {
+				if (sees(id.y, first + i)) {
+					marked |= 1u << i;
+				}
+			}
+			bits[tinyecs_culling_at(id.y, word)] = marked;
+		}
+		""";
+
 	// Step 2: how many are set before each word of a block, and in all of it.
 	private void Rank(int part, int parts)
 	{
@@ -301,6 +423,24 @@ internal sealed class CpuCulling
 		}
 	}
 
+	public const string RankShader = """
+		#import tinyecs::mesh_culling
+		@group(0) @binding(1) var<storage, read> bits: array<u32>;
+		@group(0) @binding(2) var<storage, read_write> ranks: array<u32>;
+		@group(0) @binding(3) var<storage, read_write> sums: array<u32>;
+
+		@compute @workgroup_size(1) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			let block = id.x;
+			var sum = 0u;
+			for (var word = block * tinyecs_culling_block_size; word < min((block + 1) * tinyecs_culling_block_size, tinyecs_culling.words); word++) {
+				let at = tinyecs_culling_at(id.y, word);
+				ranks[at] = sum;
+				sum += countOneBits(bits[at]);
+			}
+			sums[tinyecs_culling_sum_at(id.y, block)] = sum;
+		}
+		""";
+
 	// Step 3: where each block begins in the results. Here a view begins where the one before ends; where nobody knows how many there will be,
 	// it has to begin at view * Count, and that is the only difference.
 	private void Sum()
@@ -317,6 +457,21 @@ internal sealed class CpuCulling
 			}
 		}
 	}
+
+	public const string SumShader = """
+		#import tinyecs::mesh_culling
+		@group(0) @binding(1) var<storage, read_write> sums: array<u32>;
+
+		@compute @workgroup_size(1) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			var sum = id.y * tinyecs_culling.things;
+			for (var block = 0u; block <= tinyecs_culling.blocks; block++) {
+				let at = tinyecs_culling_sum_at(id.y, block);
+				let count = select(0u, sums[at], block < tinyecs_culling.blocks);
+				sums[at] = sum;
+				sum += count;
+			}
+		}
+		""";
 
 	private int EndOf(int views) => views == 0 ? 0 : _sums[views * (_blocks + 1) - 1];
 
@@ -345,6 +500,36 @@ internal sealed class CpuCulling
 		}
 	}
 
+	// As whole numbers: a matrix may hold what is no number, which a GPU may change on the way. By fours: one by one they take twice as long on Vulkan.
+	public const string WriteShader = """
+		#import tinyecs::mesh_culling
+		@group(0) @binding(1) var<storage, read> worlds: array<array<vec4u, 3>>;
+		@group(0) @binding(2) var<storage, read> worlds_before: array<array<vec4u, 3>>;
+		@group(0) @binding(3) var<storage, read> bits: array<u32>;
+		@group(0) @binding(4) var<storage, read> ranks: array<u32>;
+		@group(0) @binding(5) var<storage, read> sums: array<u32>;
+		@group(0) @binding(6) var<storage, read_write> instances: array<array<vec4u, 3>>;
+		@group(0) @binding(7) var<storage, read_write> before: array<array<vec4u, 3>>;
+
+		@compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			let word = id.x;
+			if (word >= tinyecs_culling.words) {
+				return;
+			}
+			var marked = bits[tinyecs_culling_at(id.y, word)];
+			var at = sums[tinyecs_culling_sum_at(id.y, word / tinyecs_culling_block_size)] + ranks[tinyecs_culling_at(id.y, word)];
+			while (marked != 0) {
+				let place = word * tinyecs_culling_word_size + firstTrailingBit(marked);
+				instances[at] = worlds[place];
+				if (id.y < tinyecs_culling.cameras) {
+					before[at] = worlds_before[place];
+				}
+				at++;
+				marked &= marked - 1;
+			}
+		}
+		""";
+
 	// Step 5: where each group begins in the results of each view, and how many it has there.
 	private void Draws(int part, int parts)
 	{
@@ -367,6 +552,51 @@ internal sealed class CpuCulling
 		var at = view * _words + word;
 		return _sums[view * (_blocks + 1) + word / BlockSize] + _ranks[at] + BitOperations.PopCount(_bits[at] & ((1u << place % WordSize) - 1));
 	}
+
+	public const string DrawsShader = """
+		#import tinyecs::mesh_culling
+		// CullGroup.
+		struct Group {
+			first: u32,
+			count: u32,
+			indices: u32,
+			first_index: u32,
+			base_vertex: i32,
+		}
+
+		// As the GPU reads it for an indirect draw.
+		struct Draw {
+			indices: u32,
+			instances: u32,
+			first_index: u32,
+			base_vertex: i32,
+			first_instance: u32,
+		}
+
+		@group(0) @binding(1) var<storage, read> groups: array<Group>;
+		@group(0) @binding(2) var<storage, read> bits: array<u32>;
+		@group(0) @binding(3) var<storage, read> ranks: array<u32>;
+		@group(0) @binding(4) var<storage, read> sums: array<u32>;
+		@group(0) @binding(5) var<storage, read_write> draws: array<Draw>;
+
+		@compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) id: vec3u) {
+			if (id.x >= tinyecs_culling.groups) {
+				return;
+			}
+			let group = groups[id.x];
+			let first = rank_of(id.y, group.first);
+			draws[id.y * tinyecs_culling.groups + id.x] = Draw(group.indices, rank_of(id.y, group.first + group.count) - first, group.first_index, group.base_vertex, first);
+		}
+
+		fn rank_of(view: u32, place: u32) -> u32 {
+			let word = place / tinyecs_culling_word_size;
+			if (word >= tinyecs_culling.words) {
+				return sums[tinyecs_culling_sum_at(view, tinyecs_culling.blocks)];
+			}
+			let at = tinyecs_culling_at(view, word);
+			return sums[tinyecs_culling_sum_at(view, word / tinyecs_culling_block_size)] + ranks[at] + countOneBits(bits[at] & ((1u << (place % tinyecs_culling_word_size)) - 1u));
+		}
+		""";
 
 	private static (int From, int To) PartOf(int count, int part, int parts) => ((int)((long)count * part / parts), (int)((long)count * (part + 1) / parts));
 

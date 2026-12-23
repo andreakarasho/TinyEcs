@@ -700,7 +700,7 @@ internal static class LightPlugin
 		render.App.AddStage(PbrSteps.Shadows).After(RenderSteps.Prepare);
 		render.App.AddSystem((Res<ShadowMaps> maps, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases, Res<PassState> state)
 				=> maps.Value.Draw(-1, views.Value, extra.Value, uniforms.Value, phases.Value, state.Value))
-			.InStage(PbrSteps.Shadows).Build();
+			.InStage(PbrSteps.Shadows).After(CullingSets.Cull).Build();
 		render.App.AddSystem((Res<CurrentView> current, Res<ShadowMaps> maps, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases, Res<PassState> state)
 				=> maps.Value.Draw(current.Value.Index, views.Value, extra.Value, uniforms.Value, phases.Value, state.Value))
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Shadows).Build();
