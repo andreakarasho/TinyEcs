@@ -31,20 +31,14 @@ internal struct CullBounds
 	public static CullBounds Of(in MeshInstance world, in Aabb box, bool isCulled, bool casts, bool blends, RenderLayers layers, int group)
 	{
 		var (center, half) = (box.Center, box.HalfExtents);
-		if (isCulled)
+		if (isCulled && IsTooFar(world, box))
 		{
-			// More than any number here, and than what CullView.Sees makes of them.
-			Vector3 x = Vector3.Abs(world.XAxis), y = Vector3.Abs(world.YAxis), z = Vector3.Abs(world.ZAxis), c = Vector3.Abs(center), h = Vector3.Abs(half);
-			var sum = x + y + z + Vector3.Abs(world.Origin) + c + h + x * (c.X + h.X) + y * (c.Y + h.Y) + z * (c.Z + h.Z);
-			// Not `>`: it may be no number.
-			if (!(sum.X + sum.Y + sum.Z <= CullView.Farthest))
-			{
-				isCulled = false;
-				// What is not a number is outside of everything.
-				if (!(IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin))
-					|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
-					layers.Mask = 0;
-			}
+			isCulled = false;
+			Vector3 c = Vector3.Abs(center), h = Vector3.Abs(half);
+			// What is not a number is outside of everything.
+			if (!(IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin))
+				|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
+				layers.Mask = 0;
 		}
 		if (!isCulled)
 			(center, half) = (IsFinite(center) ? center : default, IsFinite(half) ? half : default);
@@ -55,6 +49,15 @@ internal struct CullBounds
 			HalfExtents = half,
 			Layers = layers.Mask,
 		};
+	}
+
+	/// <summary>Whether a number of a thing, or what <see cref="CullView.Sees(in CullBoxes)"/> makes of them, may be more than <see cref="CullView.Farthest"/>, or none. Of the matrix, <see cref="Of"/> asks nothing else.</summary>
+	public static bool IsTooFar(in MeshInstance world, in Aabb box)
+	{
+		Vector3 x = Vector3.Abs(world.XAxis), y = Vector3.Abs(world.YAxis), z = Vector3.Abs(world.ZAxis), c = Vector3.Abs(box.Center), h = Vector3.Abs(box.HalfExtents);
+		var sum = x + y + z + Vector3.Abs(world.Origin) + c + h + x * (c.X + h.X) + y * (c.Y + h.Y) + z * (c.Z + h.Z);
+		// Not `>`: it may be no number.
+		return !(sum.X + sum.Y + sum.Z <= CullView.Farthest);
 	}
 
 	// Not by their sum, as ExtractedLight.IsFinite: two that are finite may be infinite together.

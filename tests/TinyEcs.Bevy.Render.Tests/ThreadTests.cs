@@ -137,7 +137,7 @@ public class ThreadTests
 			var expected = ExtractedAlone(world, hasShadows);
 			Assert.Equal((workers == 0 ? 1 : 2 * (workers + 1), entities.Count, entities.Count), (h.App.PartsFor(expected.Count), expected.Count, list.Table.Count));
 			var rows = Enumerable.Range(0, expected.Count).Select(row => list[row]).ToArray();
-			Assert.Equal(expected, rows.Select(row => (row.Entity, row.Mesh, row.Material, row.World, row.Box, row.IsCulled, row.Layers.Mask, row.Casts, row.Receives)));
+			Assert.Equal(expected, rows.Select(row => (row.Entity, row.Mesh, row.Material, list.Table.Worlds[row.Place], row.Box, row.IsCulled, row.Layers.Mask, row.Casts, row.Receives)));
 			Assert.Equal(expected.Select(mesh => (mesh.World, before.GetValueOrDefault(mesh.Entity, mesh.World))), rows.Select(row => (list.Table.Worlds[row.Place], list.Table.Before[row.Place])));
 			Assert.Equal(expected.Count, rows.Select(row => row.Place).Distinct().Count());
 			Assert.InRange(before.Count, 3500, 4500);

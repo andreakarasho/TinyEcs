@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -589,6 +590,42 @@ public class MeshListTests
 				Assert.Equal((batch.VertexBuffer, batch.IndexBuffer), (gpu[list.MeshOf(group)].Vertices.Buffer, gpu[list.MeshOf(group)].Indices.Buffer));
 		}
 		Assert.Equal(4, Drawn(h));
+	}
+
+	[Fact]
+	public void RowIsOneCacheLine() => Assert.Equal(64, Unsafe.SizeOf<MeshRow<StandardMaterial>>());
+
+	[Theory]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	[InlineData(1e20f)]
+	public void WhatIsTooFarAwayComesBack(float x)
+	{
+		var (h, cubes) = Row(3);
+		using var _ = h;
+		var list = ListOf(h);
+		Frame(h);
+		Changes(list);
+		cubes[1].Get<Transform>().Translation.X = x;
+		(int, int)[] none = [], all = [(0, 3)];
+		// What is no number is seen by nobody. What is only too large to compute with is not culled.
+		var isSeen = float.IsFinite(x);
+		for (var i = 0; i < 2; i++)
+		{
+			Frame(h);
+			Assert.Equal(i == 0 ? [all, none, all] : [none, none, none], Changes(list));
+			Assert.Equal(isSeen ? 3 : 2, Drawn(h));
+			Assert.Equal((0u, isSeen ? 1u : 0), (list.Table.Bounds[1].Group & CullBounds.Culled, list.Table.Bounds[1].Layers));
+		}
+		cubes[1].Get<Transform>().Translation.X = 1;
+		Frame(h);
+		Assert.Equal([all, none, all], Changes(list));
+		Assert.Equal(3, Drawn(h));
+		// Behind the camera it is culled again.
+		cubes[1].Get<Transform>().Translation.Z = 100;
+		Frame(h);
+		Assert.Equal([all, none, none], Changes(list));
+		Assert.Equal(2, Drawn(h));
 	}
 
 	private struct ByIndex : IMaterial<ByIndex>

@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.Pbr;
@@ -20,20 +22,21 @@ internal struct MeshBatch
 /// <summary>A buffer that is made from a <see cref="MeshTable"/>.</summary>
 internal enum TableBuffer { Worlds, Before, Bounds }
 
-/// <summary>What is kept of a mesh in the order in which the queries give them.</summary>
+/// <summary>What is kept of a mesh in the order in which the queries give them. 64 bytes, as all of them are read in each frame.</summary>
 internal struct MeshRow<T> where T : struct, IMaterial<T>
 {
 	public ulong Entity;
 	public Handle<Mesh> Mesh;
 	public Handle<T> Material;
-	public MeshInstance World;
 	/// <summary>default without one.</summary>
 	public Aabb Box;
 	/// <summary>None while it is hidden.</summary>
 	public RenderLayers Layers;
-	/// <summary>In the <see cref="MeshTable"/>; -1 without one, as its mesh or its material is not there.</summary>
+	/// <summary>In the <see cref="MeshTable"/>, which has the matrices; -1 without one, as it is new, or its mesh or its material is not there.</summary>
 	public int Place;
 	public bool Receives, IsMirrored, IsCulled, Casts, Blends;
+	/// <summary><see cref="CullBounds.IsTooFar"/>, of one that is culled.</summary>
+	public bool IsTooFar;
 }
 
 /// <summary>
@@ -54,8 +57,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private readonly MeshGroups _groups = new();
 	private readonly Action<int, int> _compare, _countGroups, _write;
 	private MeshRow<T>[] _rows = [];
-	// By row, while a camera has a prepass: where each was in the last frame.
-	private MeshInstance[] _before = [];
+	// By row, for those without a place: where they are, and while a camera has a prepass where they were in the last frame.
+	private MeshInstance[] _worlds = [], _before = [];
 	private int _count;
 	private bool _hasBefore, _hasShadows;
 	private Prepasses _prepasses = null!;
@@ -63,8 +66,6 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private uint _materialVersion, _meshVersion;
 	// Whether the table is to be made anew. It stays so until that is done, as a frame may end before.
 	private bool _isStale;
-	// Whether the rows have the places of the table that is there.
-	private bool _hasPlaces;
 	private int[] _blended = [], _blendedOf = [];
 	private int _blendedCount;
 	// By TableBuffer, one for each block of places: not 0 when something in it changed. Threads set it, also two at once, and never clear it.
@@ -109,19 +110,31 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			_isStale |= _hasBefore;
 		}
 		var count = _walk.Match(culled, unculled);
-		_isStale |= count != _count;
-		_count = count;
 		if (_rows.Length < count)
+		{
 			Array.Resize(ref _rows, Math.Max(count, _rows.Length * 2));
+			Array.Resize(ref _worlds, _rows.Length);
+		}
 		if (_hasBefore && _before.Length < count)
 			Array.Resize(ref _before, _rows.Length);
-		_hasPlaces = !_isStale;
+		if (count != _count)
+		{
+			_isStale = true;
+			// They may have been in use once, and their places are of an older table.
+			if (count > _count)
+				Array.Clear(_rows, _count, count - _count);
+			_count = count;
+		}
 		app.RunParts(_compare, app.PartsFor(count));
 	}
 
+	// Compiled once, fully: by what .NET saw in the first frames it took what moves for rare, and that then took three times as long.
+	[MethodImpl(MethodImplOptions.AggressiveOptimization)]
 	private void Compare(int part, int parts)
 	{
 		var isStale = false;
+		// Not in the first frame with a prepass.
+		var hasBefore = Table.Before.Length > 0;
 		var at = _walk.FirstOf(part, parts);
 		foreach (var (archetype, first, count) in _walk.Of(part, parts))
 		{
@@ -136,22 +149,11 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			var casts = Without<NotShadowCaster>.Matches(archetype);
 			// While nothing casts a shadow they are drawn together.
 			var receives = !_hasShadows || Without<NotShadowReceiver>.Matches(archetype);
-			var rows = _rows.AsSpan(at, count);
-			var befores = _hasBefore ? _before.AsSpan(at, count) : [];
-			at += count;
-			for (var i = 0; i < rows.Length; i++)
+			for (var i = 0; i < count; i++, at++)
 			{
-				ref var row = ref rows[i];
+				ref var row = ref _rows[at];
 				var entity = archetype.EntityIdAt(first + i);
-				var world = new MeshInstance(worlds[i].Value);
 				var isSame = row.Entity == entity && row.Mesh == meshes[i].Mesh && row.Material == materials[i].Material && row.Receives == receives;
-				var isMoved = !isSame || !AreSame(world, row.World);
-				if (isMoved)
-				{
-					var isMirrored = IsMirrored(world);
-					isSame &= row.IsMirrored == isMirrored;
-					(row.World, row.IsMirrored) = (world, isMirrored);
-				}
 				if (!isSame)
 				{
 					(row.Entity, row.Mesh, row.Material, row.Receives) = (entity, meshes[i].Mesh, materials[i].Material, receives);
@@ -159,49 +161,58 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 					row.Place = -1;
 					isStale = true;
 				}
-				var hasPlace = _hasPlaces && row.Place >= 0;
+				var hasPlace = row.Place >= 0;
+
+				ref var keptWorld = ref hasPlace ? ref Table.Worlds[row.Place] : ref _worlds[at];
+				var isMoved = !isSame || !AreSame(worlds[i].Value, keptWorld);
+				if (isMoved)
+				{
+					var world = keptWorld = new(worlds[i].Value);
+					if (hasPlace)
+						Mark(TableBuffer.Worlds, row.Place);
+					// Not written again when it is the same: the memory would have to take all rows back.
+					if (row.IsMirrored != IsMirrored(world))
+					{
+						row.IsMirrored = !row.IsMirrored;
+						isStale = true;
+					}
+				}
 
 				var box = boxes[i].IsValid() ? boxes[i].Ref : default;
 				RenderLayers layers = !shown[i].Value ? default : layersOf[i].IsValid() ? layersOf[i].Ref : new();
-				if (isMoved || row.Layers.Mask != layers.Mask || row.IsCulled != isCulled || row.Casts != casts || !AreSame(box, row.Box))
+				if (!isSame || row.Layers.Mask != layers.Mask || row.IsCulled != isCulled || row.Casts != casts || !AreSame(box, row.Box)
+					|| isMoved && isCulled && row.IsTooFar | CullBounds.IsTooFar(keptWorld, box))
 				{
-					(row.Box, row.Layers, row.IsCulled, row.Casts) = (box, layers, isCulled, casts);
+					(row.Box, row.Layers, row.IsCulled, row.Casts, row.IsTooFar) = (box, layers, isCulled, casts, isCulled && CullBounds.IsTooFar(keptWorld, box));
 					if (hasPlace)
-						Change(row, isMoved);
+						ChangeBounds(row, keptWorld);
 				}
-				if (befores.IsEmpty)
+				if (!_hasBefore)
 					continue;
 				var before = new MeshInstance(_prepasses.Before(previous[i], worlds[i].Value));
-				if (AreSame(before, befores[i]))
+				ref var keptBefore = ref hasPlace && hasBefore ? ref Table.Before[row.Place] : ref _before[at];
+				if (AreSame(before, keptBefore))
 					continue;
-				befores[i] = before;
-				if (hasPlace)
-				{
-					Table.Before[row.Place] = before;
+				keptBefore = before;
+				if (hasPlace && hasBefore)
 					Mark(TableBuffer.Before, row.Place);
-				}
 			}
 		}
 		if (isStale)
 			_isStale = true;
 	}
 
-	private void Change(in MeshRow<T> row, bool isMoved)
+	private void ChangeBounds(in MeshRow<T> row, in MeshInstance world)
 	{
-		if (isMoved)
-		{
-			Table.Worlds[row.Place] = row.World;
-			Mark(TableBuffer.Worlds, row.Place);
-		}
 		ref var bounds = ref Table.Bounds[row.Place];
-		var now = BoundsOf(row, (int)(bounds.Group & (CullBounds.Blends - 1)));
+		var now = BoundsOf(row, world, (int)(bounds.Group & (CullBounds.Blends - 1)));
 		if (AreSame(now, bounds))
 			return;
 		bounds = now;
 		Mark(TableBuffer.Bounds, row.Place);
 	}
 
-	private static CullBounds BoundsOf(in MeshRow<T> row, int group) => CullBounds.Of(row.World, row.Box, row.IsCulled, row.Casts, row.Blends, row.Layers, group);
+	private static CullBounds BoundsOf(in MeshRow<T> row, in MeshInstance world, int group) => CullBounds.Of(world, row.Box, row.IsCulled, row.Casts, row.Blends, row.Layers, group);
 
 	private void Mark(TableBuffer buffer, int place)
 	{
@@ -215,6 +226,16 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private static bool AreSame<TValue>(in TValue a, in TValue b) where TValue : unmanaged
 		=> MemoryMarshal.AsBytes(new ReadOnlySpan<TValue>(in a)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<TValue>(in b)));
 
+	// The same where the matrix lies: to make a MeshInstance of each first took a fifth longer.
+	private static bool AreSame(in Matrix4x4 world, in MeshInstance kept)
+	{
+		ref var rows = ref Unsafe.As<Matrix4x4, Vector128<int>>(ref Unsafe.AsRef(in world));
+		ref var numbers = ref Unsafe.As<MeshInstance, int>(ref Unsafe.AsRef(in kept));
+		// Not of the last column. The last three numbers of the kept one are read with the one before them, as nothing may be after them.
+		return ((rows ^ Vector128.LoadUnsafe(ref numbers) | Unsafe.Add(ref rows, 1) ^ Vector128.LoadUnsafe(ref numbers, 3) | Unsafe.Add(ref rows, 2) ^ Vector128.LoadUnsafe(ref numbers, 6)
+			| Unsafe.Add(ref rows, 3) ^ Vector128.Shuffle(Vector128.LoadUnsafe(ref numbers, 8), Vector128.Create(1, 2, 3, 0))) & Vector128.Create(-1, -1, -1, 0)) == Vector128<int>.Zero;
+	}
+
 	// As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.
 	private static bool IsMirrored(in MeshInstance world) => Vector3.Dot(Vector3.Cross(world.XAxis, world.YAxis), world.ZAxis) < 0;
 
@@ -226,8 +247,11 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 		Remakes++;
 		(Materials, _meshes) = (materials, meshes);
 		meshes.Number();
-		var parts = app.PartsFor(_count);
-		if (_blended.Length < _count)
+		var count = _count;
+		// If this ends early, the places are of no table: then all begins anew.
+		_count = 0;
+		var parts = app.PartsFor(count);
+		if (_blended.Length < count)
 			_blended = new int[_rows.Length];
 		if (_blendedOf.Length < parts)
 			_blendedOf = new int[parts];
@@ -253,18 +277,25 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			Array.Copy(_blended, _walk.FirstOf(part, parts), _blended, _blendedCount, _blendedOf[part]);
 			_blendedCount += _blendedOf[part];
 		}
-		(_isStale, _materialVersion, _meshVersion) = (false, materials.ListVersion, meshes.ListVersion);
+		(_count, _isStale, _materialVersion, _meshVersion) = (count, false, materials.ListVersion, meshes.ListVersion);
 	}
 
 	private int Blocks => (Table.Count + BlockSize - 1) / BlockSize;
 
-	// Until Write, the place of a row is what MeshGroups gives for it.
+	// Takes the matrices out of the old table. Until Write, the place of a row is what MeshGroups gives for it.
 	private void CountGroups(int part, int parts)
 	{
+		var hasBefore = Table.Before.Length > 0;
 		var (first, end, blended) = (_walk.FirstOf(part, parts), _walk.FirstOf(part + 1, parts), 0);
 		for (var i = first; i < end; i++)
 		{
 			ref var row = ref _rows[i];
+			if (row.Place >= 0)
+			{
+				_worlds[i] = Table.Worlds[row.Place];
+				if (hasBefore)
+					_before[i] = Table.Before[row.Place];
+			}
 			row.Place = -1;
 			var mesh = _meshes.NumberOf(row.Mesh);
 			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material))
@@ -286,8 +317,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			if (row.Place < 0)
 				continue;
 			(row.Place, var group) = _groups.Place(part, row.Place);
-			Table.Worlds[row.Place] = row.World;
-			Table.Bounds[row.Place] = BoundsOf(row, group);
+			Table.Worlds[row.Place] = _worlds[i];
+			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group);
 			if (_hasBefore)
 				Table.Before[row.Place] = _before[i];
 		}
