@@ -41,13 +41,13 @@ internal struct CullBounds
 			{
 				isCulled = false;
 				// What is not a number is outside of everything.
-				if (!(ExtractedLight.IsFinite(world.XAxis) && ExtractedLight.IsFinite(world.YAxis) && ExtractedLight.IsFinite(world.ZAxis) && ExtractedLight.IsFinite(world.Origin))
+				if (!(IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin))
 					|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
 					layers.Mask = 0;
 			}
 		}
 		if (!isCulled)
-			(center, half) = (ExtractedLight.IsFinite(center) ? center : default, ExtractedLight.IsFinite(half) ? half : default);
+			(center, half) = (IsFinite(center) ? center : default, IsFinite(half) ? half : default);
 		return new()
 		{
 			Center = center,
@@ -56,6 +56,9 @@ internal struct CullBounds
 			Layers = layers.Mask,
 		};
 	}
+
+	// Not by their sum, as ExtractedLight.IsFinite: two that are finite may be infinite together.
+	internal static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 }
 
 /// <summary>What a camera or a shadow map sees, as the shader takes it: 128 bytes. All numbers are finite.</summary>
@@ -89,7 +92,7 @@ internal struct CullView
 		// All that can be told apart is within a range that is larger.
 		if (!map.IsOfCube || map.Range >= Farthest)
 			return view;
-		var position = ExtractedLight.IsFinite(map.Position) ? Vector3.Clamp(map.Position, new(-Farthest), new(Farthest)) : default;
+		var position = CullBounds.IsFinite(map.Position) ? Vector3.Clamp(map.Position, new(-Farthest), new(Farthest)) : default;
 		var size = Vector3.Abs(position);
 		var range = float.IsFinite(map.Range) ? MathF.Min(MathF.Abs(map.Range), Farthest) : 0;
 		(view._position, view._range, view._hasRange) = (position, range + Rounding * (range + size.X + size.Y + size.Z), 1);
@@ -116,8 +119,10 @@ internal struct CullView
 		var length = normal.Length();
 		var w = plane.W / largest / length;
 		// What is not a number has nothing on its inner side.
-		if (!ExtractedLight.IsFinite(normal) || float.IsNaN(w))
+		if (!CullBounds.IsFinite(normal) || float.IsNaN(w))
 			return new(0, 0, 0, -Farthest);
+		// First without the slack: minus infinity and that would be no number.
+		w = Math.Clamp(w, -Farthest, Farthest);
 		return new(normal / length, Math.Clamp(w + Rounding * MathF.Abs(w), -Farthest, Farthest));
 	}
 

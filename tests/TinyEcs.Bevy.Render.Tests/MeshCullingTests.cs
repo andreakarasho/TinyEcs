@@ -88,6 +88,16 @@ public class MeshCullingTests
 				world.Translation -= normal / normal.Length() * (float)(distance + reach);
 			}
 		}
+		else if (eye.Range is { } range && float.IsFinite(range) && _random.Next(2) == 0)
+		{
+			// Moved until the nearest point of the box around it that is not turned is as far from the lamp as that shines, and in front of this side.
+			var ahead = Vector3.Normalize((eye.Frustum.Planes[0] + eye.Frustum.Planes[1]).AsVector3());
+			var nearest = Vector3.Normalize(ahead + Vector(0.3f)) * range;
+			world.Translation = Vector3.Zero;
+			var half = Vector3.Abs(new Vector3(world.M11, world.M12, world.M13) * box.HalfExtents.X) + Vector3.Abs(new Vector3(world.M21, world.M22, world.M23) * box.HalfExtents.Y)
+				+ Vector3.Abs(new Vector3(world.M31, world.M32, world.M33) * box.HalfExtents.Z);
+			world.Translation = eye.Position + nearest + Vector3.CopySign(half, nearest) - Vector3.Transform(box.Center, world);
+		}
 		return new(world, box, _random.Next(8) > 0, _random.Next(4) > 0, _random.Next(4) == 0, Layers());
 	}
 
@@ -195,6 +205,14 @@ public class MeshCullingTests
 				Check(world, box, isSeen: true);
 			}
 		}
+		// Two are more than a float holds when they are added, but each is a number.
+		foreach (var two in new[] { new Vector3(2e38f, 2e38f, 0), new Vector3(0, -2e38f, -2e38f) })
+		{
+			Check(Matrix4x4.CreateTranslation(two), box, isSeen: true);
+			Check(new Matrix4x4(two.X, two.Y, two.Z, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1), box, isSeen: true);
+			Check(ahead, box with { Center = two }, isSeen: true);
+			Check(ahead, box with { HalfExtents = two }, isSeen: true);
+		}
 		// Each is fine, but not what they give together.
 		Check(Matrix4x4.CreateScale(1e10f), new() { Center = new(1e10f), HalfExtents = new(1) }, isSeen: true);
 
@@ -241,6 +259,24 @@ public class MeshCullingTests
 			Assert.Equal((5u, CullBounds.Casts | 7u), (unculled.Layers, unculled.Group));
 			Assert.True(eye.View.Sees(new(world), unculled));
 		}
+	}
+
+	// Each has one number that is infinite, or becomes that on the way.
+	[Theory]
+	[InlineData("camera with a far plane at minus infinity")]
+	[InlineData("lamp with a range of minus infinity")]
+	[InlineData("camera at the end of the numbers")]
+	public void ViewsWithOneBadNumber(string kind)
+	{
+		var view = kind switch
+		{
+			"camera with a far plane at minus infinity" => Camera(Matrix4x4.Identity, Projection.Perspective(far: -Infinity), new()).View,
+			"lamp with a range of minus infinity" => Side(default, Quaternion.Identity, -Infinity, new()).View,
+			_ => Camera(Matrix4x4.CreateFromYawPitchRoll(0.5f, 0, 0) * Matrix4x4.CreateTranslation(3e38f, 0, 0), Projection.Perspective(), new()).View,
+		};
+		AssertFinite(view);
+		var world = Matrix4x4.CreateTranslation(0, 0, -10);
+		Assert.False(view.Sees(new(world), new Thing(world, new() { HalfExtents = new(1) }, true, true, false, new()).Bounds()));
 	}
 
 	// Things in groups that follow each other, some of them without anything.
