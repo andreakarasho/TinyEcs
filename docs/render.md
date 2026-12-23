@@ -1404,14 +1404,16 @@ sealed class CountPlugin : IPlugin
 
 **How fast.** `--stress N` of both samples draws without vertical sync, and prints the time of the frames and the part the CPU takes. That of 3D also prints what each step takes, and with
 `--screenshot` how long the GPU was still busy after the CPU.
-On an RTX 4080, in 1600x900:
+The average time of a frame on an RTX 4080, in a window of 1600x900:
 
 | | Vulkan | DirectX 12 |
 |---|---|---|
-| `TinyEcsRender --stress 100000`: moving sprites | TODO-NUMBERS ms | not measured |
-| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | TODO-NUMBERS ms | TODO-NUMBERS ms |
-| `TinyEcsRender3d --stress 100000`: the same with more cubes | TODO-NUMBERS ms | TODO-NUMBERS ms |
-| `TinyEcsRender3d --stress 1000 --lights 1000 --range 5`: many small lamps | TODO-NUMBERS ms | TODO-NUMBERS ms |
+| `TinyEcsRender --stress 100000`: moving sprites | 6.6 ms | not measured |
+| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 1.6 ms | 1.5 ms |
+| `TinyEcsRender3d --stress 100000`: the same with more cubes | 6.4 ms | 6.1 ms |
+| `TinyEcsRender3d --stress 1000 --lights 1000 --range 5`: many small lamps | 1.3 ms | 1.4 ms |
+
+The last one takes 0.84 ms on Vulkan as NativeAOT. The first seconds of a program that is not NativeAOT are slower, until .NET has compiled its code fully.
 
 **On several cores.** Transforms, visibility and the meshes of 3D are shared out among a few threads, each of them once there are 2,000 things to go through. The picture is the same with any number of threads.
 
@@ -1458,11 +1460,11 @@ freezes when its first translucent object appears, and `samples/TinyEcsRender3d`
 each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
 
 **DXC compiles faster.** It is Microsoft's newer compiler. When its file `dxcompiler.dll` lies beside your program, in `AppContext.BaseDirectory`, `WgpuPlugin` has DirectX 12 use it. TinyEcs does not
-come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU:
+come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU, the median of 7 starts:
 
 | DirectX 12 with FXC | DirectX 12 with DXC | Vulkan |
 |---|---|---|
-| TODO-NUMBERS ms | TODO-NUMBERS ms | TODO-NUMBERS ms |
+| 1290 ms | 650 ms | 440 ms |
 
 - Only DirectX 12 has a use for it. With Vulkan the file changes nothing, and later frames are as fast with one compiler as with the other.
 - Microsoft offers it in three places (looked up in December 2026): the [releases of DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler/releases), a zip of 31 MB; the NuGet package
@@ -1735,11 +1737,13 @@ One thing changed with ambient occlusion, TAA, motion blur and depth of field:
 - **A `PrepassFragmentShader`** that returns nothing keeps its shadows, and only those: a `Mask` with one is left out of the [prepass](#the-prepass), which is reported once a camera has one of these effects. Let it return a
   `tinyecs_PrepassOutput`, as [here](#a-3d-material-of-your-own).
 
-Three things changed when lamps went into [clusters](#many-lamps) and the work onto several cores. No code has to change for them:
+Four things changed when lamps went into [clusters](#many-lamps) and the work onto several cores. Only for the last one may a shader of yours have to change:
 
 - **All point and spot lights shine**, not only the 64 nearest: a scene with more of them is brighter.
 - **A `Parent` that was inserted by hand** no longer moves an entity with the parent that has it among its `Children`: link with `AddChild`, as [here](#transforms).
 - **`RenderPhases`** has one item in `Opaque` and `AlphaMask` for all 3D meshes that are one draw, not one for each mesh. That matters only to a system of yours that counts them.
+- **A lit shader of yours** that reads `lights.points`, `lights.point_count` or `lights.caster_count`, or that calls `fetch_spot_shadow` or `fetch_point_shadow` with an index, does not compile any more, as the two now take the
+  light: use `apply_pbr_lighting`, as [here](#a-3d-material-of-your-own). None of these names was ever documented.
 
 If you wrote a [device of your own](#another-implementation):
 
