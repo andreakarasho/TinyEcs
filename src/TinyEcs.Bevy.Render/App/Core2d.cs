@@ -54,7 +54,8 @@ internal static class Core2d
 			return;
 
 		var pass = device.BeginPass("camera pass", new(texture.Samples > 1 ? texture.Multisampled : texture.View, LoadOp.Clear, views.ClearOf(view),
-			texture.Samples > 1 ? texture.View : default, texture.Depth));
+			texture.Samples > 1 ? texture.View : default, texture.Depth, KeepDepth: view.HasPrepass, LoadDepth: texture.HasDepth));
+		texture.HasDepth = false;
 		state.Begin(pass);
 		uniforms.Bind(state, index);
 		var renderPass = new RenderPass(state, texture.Format, texture.Samples);
@@ -88,13 +89,15 @@ internal sealed class Blitter : IDisposable
 
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
-	private readonly Handle<Shader> _shader;
 	private readonly int _layout;
 	private BindGroupLayoutId _group;
 
+	/// <summary>Its vertex shader covers the target, for other passes over a whole picture.</summary>
+	public Handle<Shader> Shader { get; }
+
 	public Blitter(RenderDevice device, PipelineCache pipelines, Handle<Shader> shader)
 	{
-		(_device, _pipelines, _shader) = (device, pipelines, shader);
+		(_device, _pipelines, Shader) = (device, pipelines, shader);
 		_group = device.CreateLayout("blit", [new(0, BindingKind.Texture, ShaderStages.Fragment)]);
 		_layout = pipelines.AddLayout([_group]);
 	}
@@ -113,7 +116,7 @@ internal sealed class Blitter : IDisposable
 	public bool TryBind(TextureViewId source, TextureFormat format, BlendMode blend, out PipelineId pipeline, out BindGroupId group)
 	{
 		group = default;
-		if (!_pipelines.TryGet(new(_shader, _shader, 0, _layout, format, 1, blend), out pipeline))
+		if (!_pipelines.TryGet(new(Shader, Shader, 0, _layout, format, 1, blend), out pipeline))
 			return false;
 
 		// Made each time: it costs little, and nothing has to notice that a texture was replaced.

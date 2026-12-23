@@ -8,6 +8,7 @@ internal static class PbrShader
 		#import tinyecs::tonemapping
 		#import tinyecs::shadows
 		#import tinyecs::point_shadows
+		#import tinyecs::occlusion
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
 		// pbr_functions.wesl, fog.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
@@ -62,6 +63,9 @@ internal static class PbrShader
 			environment_intensity: f32,
 			// Of the mirrored light. 0: there is no map.
 			environment_levels: u32,
+			// For textureSampleBias: -1 with TAA, which smooths what a finer level has too much of, and 0 otherwise.
+			mip_bias: f32,
+			has_occlusion: u32,
 			fog_color: vec4f,
 			// What suns add to it: 0 for nothing.
 			fog_sun_color: vec3f,
@@ -108,12 +112,7 @@ internal static class PbrShader
 		}
 
 		fn calculate_view(world_position: vec4f) -> vec3f {
-			let m = view.clip_from_world;
-			if (all(vec3f(m[0].w, m[1].w, m[2].w) == vec3f(0))) {
-				// Orthographic: the same everywhere, to where depth grows.
-				return normalize(vec3f(m[0].z, m[1].z, m[2].z));
-			}
-			return normalize(view.world_position - world_position.xyz);
+			return tinyecs_to_camera(world_position.xyz);
 		}
 
 		struct LightingInput {
@@ -258,7 +257,7 @@ internal static class PbrShader
 		}
 
 		// https://www.jcgt.org/published/0008/01/03/paper.pdf
-		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f) -> vec3f {
+		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f, specular_occlusion: f32) -> vec3f {
 			if (lights.environment_levels == 0) {
 				return vec3f(0);
 			}
@@ -279,7 +278,7 @@ internal static class PbrShader
 			let FmsEms_dielectric = tinyecs_multiscatter(input.F0_dielectric, FssEss_dielectric, Ems);
 			let FmsEms = mix(FmsEms_dielectric, tinyecs_multiscatter(input.F0_metallic, FssEss_metallic, Ems), input.metallic);
 			let kD = input.diffuse_color * (1 - (FssEss_dielectric + FmsEms_dielectric));
-			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance) * lights.environment_intensity;
+			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance * specular_occlusion) * lights.environment_intensity;
 		}
 
 		// How much light of each sun gets to the surface: looked up once, for its light and for the fog.
@@ -318,6 +317,14 @@ internal static class PbrShader
 			return tinyecs_lighting(in);
 		}
 
+		// What is hidden from the sky is lit by what hides it, in its own colour: by Jimenez and others.
+		fn tinyecs_multibounce(visibility: f32, color: vec3f) -> vec3f {
+			let a = 2.0404 * color - 0.3324;
+			let b = -4.7951 * color + 0.6417;
+			let k = 2.7552 * color + 0.6903;
+			return max(vec3f(visibility), ((visibility * a + b) * visibility + k) * visibility);
+		}
+
 		// After tinyecs_look_up_suns.
 		fn tinyecs_lighting(in: PbrInput) -> vec4f {
 			let base_color = in.material.base_color;
@@ -338,7 +345,27 @@ internal static class PbrShader
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
 			let world_normal = normalize_or_zero(in.world_normal);
-			var light = ambient_light(input, in.diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, in.diffuse_occlusion);
+			var visibility = 1.0;
+			// A material may leave its place out.
+			if (in.world_position.w != 0) {
+		#ifdef NO_OCCLUSION
+		#else
+		#ifdef OPAQUE
+				visibility = tinyecs_occlusion(input.P);
+		#endif
+		#ifdef MASK
+				visibility = tinyecs_occlusion(input.P);
+		#endif
+		#endif
+			}
+			var diffuse_occlusion = in.diffuse_occlusion;
+			var specular_occlusion = 1.0;
+			if (visibility < 1) {
+				diffuse_occlusion = min(diffuse_occlusion, tinyecs_multibounce(visibility, base_color.rgb));
+				// By Lagarde and de Rousiers.
+				specular_occlusion = saturate(pow(NdotV + visibility, exp2(-16 * input.roughness - 1)) - 1 + visibility);
+			}
+			var light = ambient_light(input, diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, diffuse_occlusion, specular_occlusion);
 			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
@@ -433,30 +460,9 @@ internal static class PbrShader
 		}
 		""";
 
-	/// <summary>Of the shadow of a <see cref="StandardMaterial"/> that is not opaque.</summary>
-	public const string StandardPrepass = """
-		#import tinyecs::mesh3d
-		// The first of what the other shader of the material has here.
-		struct StandardMaterialUniform {
-			base_color: vec4f,
-			emissive: vec4f,
-			reflectance: vec3f,
-			perceptual_roughness: f32,
-			uv_transform: mat3x2f,
-		}
-		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
-		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
-		@group(2) @binding(2) var base_color_sampler: sampler;
+	// What both shaders of a StandardMaterial have: the holes and the normals are the same in the prepass. Each has a mip_bias().
+	private const string StandardSurface = """
 
-		@fragment fn fragment(in: VertexOutput) {
-			let uv = material.uv_transform * vec3f(in.uv, 1);
-			prepass_alpha_discard(material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv));
-		}
-		""";
-
-	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
-	public const string Standard = """
-		#import tinyecs::pbr
 		struct StandardMaterialUniform {
 			base_color: vec4f,
 			emissive: vec4f,
@@ -475,12 +481,6 @@ internal static class PbrShader
 		@group(2) @binding(0) var<uniform> material: StandardMaterialUniform;
 		@group(2) @binding(1) var base_color_texture: texture_2d<f32>;
 		@group(2) @binding(2) var base_color_sampler: sampler;
-		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
-		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
-		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
-		@group(2) @binding(6) var emissive_sampler: sampler;
-		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
-		@group(2) @binding(8) var occlusion_sampler: sampler;
 		@group(2) @binding(9) var normal_map_texture: texture_2d<f32>;
 		@group(2) @binding(10) var normal_map_sampler: sampler;
 
@@ -488,9 +488,61 @@ internal static class PbrShader
 			return (material.flags & flag) != 0;
 		}
 
+		// Not normalised: normal maps are made for the normals and tangents as they are between the vertices.
+		fn surface_normal(in: VertexOutput, uv: vec2f) -> vec3f {
+			let normal = in.world_normal;
+			if (is_set(NORMAL_MAP)) {
+				var tilt = textureSampleBias(normal_map_texture, normal_map_sampler, uv, mip_bias()).xyz * 2 - 1;
+				if (is_set(FLIP_NORMAL_MAP_Y)) {
+					tilt.y = -tilt.y;
+				}
+				// The tangents of a mesh without any are zero.
+				if (any(in.world_tangent.xyz != vec3f(0))) {
+					return tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
+				}
+			}
+			return normal;
+		}
+
+		""";
+
+	/// <summary>Of a <see cref="StandardMaterial"/>: its shadow when it is not opaque, and its prepass.</summary>
+	public const string StandardPrepass = "#import tinyecs::mesh3d" + StandardSurface + """
+		fn mip_bias() -> f32 {
+		#ifdef PREPASS
+			return tinyecs_prepass.mip_bias;
+		#else
+			return 0;
+		#endif
+		}
+
+		@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
+			let uv = material.uv_transform * vec3f(in.uv, 1);
+			prepass_alpha_discard(material.base_color * in.color * textureSampleBias(base_color_texture, base_color_sampler, uv, mip_bias()));
+		#ifdef PREPASS
+			return tinyecs_prepass_output(in, surface_normal(in, uv));
+		#else
+			return tinyecs_prepass_output(in, in.world_normal);
+		#endif
+		}
+		""";
+
+	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
+	public const string Standard = "#import tinyecs::pbr" + StandardSurface + """
+		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
+		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
+		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
+		@group(2) @binding(6) var emissive_sampler: sampler;
+		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
+		@group(2) @binding(8) var occlusion_sampler: sampler;
+
+		fn mip_bias() -> f32 {
+			return lights.mip_bias;
+		}
+
 		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
 			let uv = material.uv_transform * vec3f(in.uv, 1);
-			let base_color = material.base_color * in.color * textureSample(base_color_texture, base_color_sampler, uv);
+			let base_color = material.base_color * in.color * textureSampleBias(base_color_texture, base_color_sampler, uv, mip_bias());
 			var pbr_input = pbr_input_new();
 			pbr_input.world_position = in.world_position;
 			pbr_input.fog = is_set(FOG);
@@ -499,26 +551,15 @@ internal static class PbrShader
 			let is_lit = !is_set(UNLIT);
 			var color = base_color;
 			if (is_lit) {
-				let metallic_roughness = textureSample(metallic_roughness_texture, metallic_roughness_sampler, uv);
+				let metallic_roughness = textureSampleBias(metallic_roughness_texture, metallic_roughness_sampler, uv, mip_bias());
 				pbr_input.material.perceptual_roughness = material.perceptual_roughness * metallic_roughness.g;
 				pbr_input.material.metallic = material.metallic * metallic_roughness.b;
 				pbr_input.material.reflectance = material.reflectance;
-				pbr_input.material.emissive = material.emissive * vec4f(textureSample(emissive_texture, emissive_sampler, uv).rgb, 1);
-				pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
+				pbr_input.material.emissive = material.emissive * vec4f(textureSampleBias(emissive_texture, emissive_sampler, uv, mip_bias()).rgb, 1);
+				pbr_input.diffuse_occlusion = vec3f(textureSampleBias(occlusion_texture, occlusion_sampler, uv, mip_bias()).r);
 				pbr_input.V = calculate_view(in.world_position);
 
-				// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.
-				var normal = in.world_normal;
-				if (is_set(NORMAL_MAP)) {
-					var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
-					if (is_set(FLIP_NORMAL_MAP_Y)) {
-						tilt.y = -tilt.y;
-					}
-					// The tangents of a mesh without any are zero.
-					if (any(in.world_tangent.xyz != vec3f(0))) {
-						normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
-					}
-				}
+				let normal = surface_normal(in, uv);
 				// At the tip of a cone there is none: as if it faced the camera.
 				pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
 				pbr_input.material.base_color = alpha_discard(base_color);

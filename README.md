@@ -12,7 +12,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
--   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
 -   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
@@ -745,6 +745,8 @@ Contains:
 
 -   The tone curve [TonyMcMapface](https://github.com/h3r2tic/tony-mc-mapface) by Tomasz Stachowiak, a table in `TinyEcs.Bevy.Render`, under the
     [MIT licence](src/TinyEcs.Bevy.Render/Assets/Luts/tony_mc_mapface.LICENSE-MIT.txt)
+-   Formulas and shaders in `TinyEcs.Bevy.Pbr` after those of [Bevy](https://github.com/bevyengine/bevy), under the MIT or the Apache 2.0 licence. Its ambient occlusion is after
+    [XeGTAO](https://github.com/GameTechDev/XeGTAO) by Intel, under the MIT licence
 
 ## Cool Design Reference
 

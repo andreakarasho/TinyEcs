@@ -23,6 +23,42 @@ internal static unsafe class WgpuPipelines
 		return made;
 	}
 
+	/// <summary>The same, for a compute shader.</summary>
+	public static WGPUComputePipeline Make(WgpuDevice device, string label, in ComputePipelineDescriptor pipeline)
+	{
+		var module = Module(device, pipeline.Shader);
+		if (module.IsNull)
+			return default;
+		var name = stackalloc byte[WgpuDevice.LabelSize];
+		fixed (byte* entry = "compute"u8)
+		{
+			var began = device.Calls.Begin(label);
+			var layout = Layout(device, pipeline.Groups);
+			WGPUComputePipelineDescriptor descriptor = new()
+			{
+				label = WgpuDevice.Label(label, name),
+				layout = layout,
+				compute = new() { module = module, entryPoint = new(entry, "compute"u8.Length) },
+			};
+			var made = wgpuDeviceCreateComputePipeline(device.Device, &descriptor);
+			wgpuPipelineLayoutRelease(layout);
+			wgpuShaderModuleRelease(module);
+			if (device.Calls.End(began))
+				return made;
+			wgpuComputePipelineRelease(made);
+			return default;
+		}
+	}
+
+	private static WGPUPipelineLayout Layout(WgpuDevice device, BindGroupLayoutId[] layouts)
+	{
+		var groups = stackalloc WGPUBindGroupLayout[layouts.Length];
+		for (var i = 0; i < layouts.Length; i++)
+			groups[i] = WgpuDevice.Native(layouts[i]);
+		WGPUPipelineLayoutDescriptor descriptor = new() { bindGroupLayoutCount = (nuint)layouts.Length, bindGroupLayouts = groups };
+		return wgpuDeviceCreatePipelineLayout(device.Device, &descriptor);
+	}
+
 	private static WGPUShaderModule Module(WgpuDevice device, in ShaderStage stage)
 	{
 		var source = Encoding.UTF8.GetBytes(stage.Source);
@@ -46,9 +82,6 @@ internal static unsafe class WgpuPipelines
 	{
 		var name = Encoding.UTF8.GetBytes(label);
 		var buffers = pipeline.Buffers;
-		var groups = stackalloc WGPUBindGroupLayout[pipeline.Groups.Length];
-		for (var i = 0; i < pipeline.Groups.Length; i++)
-			groups[i] = WgpuDevice.Native(pipeline.Groups[i]);
 
 		var attributeCount = 0;
 		foreach (var buffer in buffers)
@@ -94,16 +127,18 @@ internal static unsafe class WgpuPipelines
 		fixed (byte* vertexEntry = "vertex"u8, fragmentEntry = "fragment"u8)
 		{
 			var began = device.Calls.Begin(label);
-			WGPUPipelineLayoutDescriptor layoutDescriptor = new() { bindGroupLayoutCount = (nuint)pipeline.Groups.Length, bindGroupLayouts = groups };
-			var layout = wgpuDeviceCreatePipelineLayout(device.Device, &layoutDescriptor);
+			var layout = Layout(device, pipeline.Groups);
 
-			WGPUColorTargetState target = new()
+			var targets = stackalloc WGPUColorTargetState[2];
+			targets[0] = new()
 			{
 				format = WgpuDevice.Native(pipeline.Format),
 				blend = pipeline.Custom is not null || pipeline.Blend is BlendMode.Blend or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &blend : null,
 				writeMask = WGPUColorWriteMask.All,
 			};
-			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : 1, targets = &target };
+			targets[1] = new() { format = WgpuDevice.Native(pipeline.SecondFormat), writeMask = WGPUColorWriteMask.All };
+			var targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : pipeline.SecondFormat == TextureFormat.None ? 1u : 2;
+			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = targetCount, targets = targets };
 			WGPURenderPipelineDescriptor descriptor = new()
 			{
 				label = new(text, name.Length),

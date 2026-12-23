@@ -42,6 +42,9 @@ public interface IDrawer
 	void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch);
 }
 
+/// <summary>One that takes part in the prepass of a camera too, with its opaque items and those with holes: <see cref="IDrawer.Draw"/> is called for them once more, with <see cref="RenderPass.IsPrepass"/>.</summary>
+internal interface IPrepassDrawer : IDrawer;
+
 /// <summary>Resource of the render app: the phases of each view of the frame, by its index in <see cref="ExtractedViews"/>. Views that are no cameras come after those.</summary>
 public sealed class RenderPhases
 {
@@ -107,6 +110,13 @@ public sealed class RenderPhases
 		Draw(ref pass, view, _views[view].Transparent, errors);
 	}
 
+	/// <summary>Draws what is opaque or has holes, of each <see cref="IPrepassDrawer"/>.</summary>
+	internal void DrawPrepass(ref RenderPass pass, int view, RenderErrors errors)
+	{
+		Draw(ref pass, view, _views[view].Opaque, errors);
+		Draw(ref pass, view, _views[view].AlphaMask, errors);
+	}
+
 	private void Prepare(int view, List<PhaseItem> items, RenderErrors errors)
 	{
 		var rest = CollectionsMarshal.AsSpan(items);
@@ -144,7 +154,7 @@ public sealed class RenderPhases
 
 			var batch = rest[..length];
 			rest = rest[length..];
-			if (drawer == Failed)
+			if (drawer == Failed || pass.IsPrepass && _drawers[drawer] is not IPrepassDrawer)
 				continue;
 			Batches++;
 			try

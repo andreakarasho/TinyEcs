@@ -2,7 +2,7 @@ namespace TinyEcs.Bevy.Render;
 
 /// <summary>
 /// A pass over a camera's texture, or for the renderer's own drawers over a shadow map. Its pipelines have <see cref="Format"/>, <see cref="Samples"/> and a
-/// Depth32Float buffer in which nearer is greater (1 at the near plane, cleared to 0), and write colours with
+/// Depth32Float buffer in which nearer is greater (1 at the near plane, cleared to 0, or with the depth of the prepass in it when the camera has one), and write colours with
 /// premultiplied alpha. <c>@group(0)</c>
 /// is bound to the camera's view (<c>#import tinyecs::view</c>) and must stay so.
 /// </summary>
@@ -23,13 +23,16 @@ public readonly ref struct RenderPass
 	internal bool IsDepthOnly => Format == TextureFormat.None;
 	/// <summary>For <see cref="PipelineKey.ClampsDepth"/>.</summary>
 	internal bool ClampsDepth { get; }
+	/// <summary>Whether it is the prepass of a camera, which has a second colour target. Only an <see cref="IPrepassDrawer"/> gets it.</summary>
+	internal bool IsPrepass { get; }
 
-	internal RenderPass(PassState state, TextureFormat format, int samples, bool clampsDepth = false)
+	internal RenderPass(PassState state, TextureFormat format, int samples, bool clampsDepth = false, bool isPrepass = false)
 	{
 		State = state;
 		Format = format;
 		Samples = samples;
 		ClampsDepth = clampsDepth;
+		IsPrepass = isPrepass;
 	}
 }
 

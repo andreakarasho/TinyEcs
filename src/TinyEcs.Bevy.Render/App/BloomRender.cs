@@ -55,9 +55,33 @@ internal readonly record struct Glow(TextureViewId View, BufferId Settings, ulon
 /// </summary>
 internal sealed unsafe class BloomRender : IDisposable
 {
+	/// <summary><c>tinyecs::color_at</c>: for all that filters the picture of a camera, or keeps it.</summary>
+	public const string ColorSource = """
+		#import tinyecs::tonemapping
+		// By their bits, as compilers take all to be numbers.
+		fn is_finite(color: vec4f) -> bool {
+			return all((bitcast<vec4u>(color) & vec4u(0x7fffffffu)) < vec4u(0x7f800000u));
+		}
+
+		// Infinity is the most that a picture holds, and what is no number is dark.
+		fn finite(color: vec4f) -> vec4f {
+			return select(clamp(color, vec4f(0), vec4f(tinyecs_most_light)), vec4f(0), (bitcast<vec4u>(color) & vec4u(0x7fffffffu)) > vec4u(0x7f800000u));
+		}
+
+		// A linear filter makes no number of infinity. There the nearest pixel counts.
+		fn color_at(picture: texture_2d<f32>, bilinear: sampler, uv: vec2f) -> vec4f {
+			let color = textureSampleLevel(picture, bilinear, uv, 0);
+			if (is_finite(color)) {
+				return max(color, vec4f(0));
+			}
+			let size = vec2f(textureDimensions(picture));
+			return finite(textureLoad(picture, vec2i(clamp(uv * size, vec2f(0), size - 1)), 0));
+		}
+		""";
+
 	/// <summary><c>tinyecs::bloom_light</c>: what the passes here and the last pass have in common.</summary>
 	public const string LightSource = """
-		#import tinyecs::tonemapping
+		#import tinyecs::color_at
 		struct Bloom {
 			// The limit, where its soft part begins, how wide that is, and a factor.
 			threshold: vec4f,
@@ -67,16 +91,9 @@ internal sealed unsafe class BloomRender : IDisposable
 			cover: f32,
 		}
 
-		// A linear filter makes no number of infinity. There the nearest pixel counts, and is dark if it is no number itself. By their bits, as compilers take all to be numbers.
+
 		fn light_at(picture: texture_2d<f32>, bilinear: sampler, uv: vec2f) -> vec3f {
-			const infinity = vec3u(0x7f800000u);
-			let light = textureSampleLevel(picture, bilinear, uv, 0).rgb;
-			if (all((bitcast<vec3u>(light) & vec3u(0x7fffffffu)) < infinity)) {
-				return max(light, vec3f(0));
-			}
-			let size = vec2f(textureDimensions(picture));
-			let nearest = textureLoad(picture, vec2i(clamp(uv * size, vec2f(0), size - 1)), 0).rgb;
-			return select(clamp(nearest, vec3f(0), vec3f(tinyecs_most_light)), vec3f(0), (bitcast<vec3u>(nearest) & vec3u(0x7fffffffu)) > infinity);
+			return color_at(picture, bilinear, uv).rgb;
 		}
 
 		// Nine samples, a pixel of the picture apart.

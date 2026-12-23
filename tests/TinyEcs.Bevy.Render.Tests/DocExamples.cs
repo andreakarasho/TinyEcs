@@ -568,6 +568,89 @@ public class DocExamples
 		Assert.InRange(Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).R is var r && r > dark + 10 && r < bright - 10), 30, 200);
 	}
 
+	[GpuFact]
+	public void DarkCorners()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)                                  // with several samples it is left out
+				.Insert(new ScreenSpaceAmbientOcclusion());
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 1000;
+		// In white, light goes to and fro between the two, and little is lost.
+		Add3d(h, Mesh.Rectangle(20, 20), Color.Srgb(0.5f, 0.5f, 0.5f), Transform.FromXYZ(0, 0, -6));
+		Add3d(h, Mesh.Plane3d(20, 20), Color.Srgb(0.5f, 0.5f, 0.5f), Transform.FromXYZ(0, -1, 0));
+		TwoFrames(h);
+		// High on the wall, and just above the floor.
+		Assert.True(h.Pixel(32, 10).R > h.Pixel(32, 43).R + 5, $"{h.Pixel(32, 10)}, {h.Pixel(32, 43)}");
+	}
+
+	[GpuFact]
+	public void SmoothOverTime()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(Msaa.Off).Insert(new TemporalAntiAliasing());
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 2), new() { Unlit = true }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
+		TwoFrames(h);
+		for (var i = 0; i < 20; i++)
+			h.Frame();
+		var (dark, bright) = (h.Pixel(2, 2).R, h.Pixel(32, 32).R);
+		Assert.InRange(Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).R is var r && r > dark + 10 && r < bright - 10), 30, 200);
+	}
+
+	/// <summary>How many pixels of the middle row are neither dark nor bright.</summary>
+	private static int BetweenDarkAndBright(RenderHarness h)
+	{
+		var row = Enumerable.Range(0, 64).Select(x => h.Pixel(x, 32).R).ToArray();
+		return row.Count(r => r > row.Min() + 10 && r < row.Max() - 10);
+	}
+
+	[GpuFact]
+	public void SmearedByMotion()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(new MotionBlur { ShutterAngle = 0.5f, Samples = 4 });
+		})
+		.InStage(Stage.Startup).Build();
+		var thing = h.App.GetWorld().Entity().Set(Transform.FromXYZ(-0.5f, 0, -5)).Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(1.5f, 2)) })
+			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true }) });
+		TwoFrames(h);
+		Assert.InRange(BetweenDarkAndBright(h), 0, 2);
+		thing.Get<Transform>().Translation.X += 0.8f;
+		h.Frame();
+		Assert.InRange(BetweenDarkAndBright(h), 3, 20);
+	}
+
+	[GpuFact]
+	public void SharpWhereTheLensLooks()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new DepthOfField { FocalDistance = 2, ApertureFStops = 1 / 8f });   // sharp 2 metres away
+		})
+		.InStage(Stage.Startup).Build();
+		// The one on the left is 2 metres away, the other 20.
+		Add3d(h, Mesh.Rectangle(0.4f, 0.4f), new() { Unlit = true }, Transform.FromXYZ(-0.4f, 0, -2));
+		Add3d(h, Mesh.Rectangle(4, 4), new() { Unlit = true }, Transform.FromXYZ(4, 0, -20));
+		TwoFrames(h);
+		// Just within the left edge of each, and in its middle.
+		Assert.InRange(h.Pixel(10, 32).R, h.Pixel(16, 32).R - 2, 255);
+		Assert.InRange(h.Pixel(40, 32).R, 0, h.Pixel(47, 32).R - 20);
+	}
+
 	// Stripes3d with a mask.
 	private struct Slats : IMaterial<Slats>
 	{
@@ -578,8 +661,9 @@ public class DocExamples
 		public const string Prepass = """
 			#import tinyecs::mesh3d
 
-			@fragment fn fragment(in: VertexOutput) {
+			@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
 			    prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+			    return tinyecs_prepass_output(in, in.world_normal);
 			}
 			""";
 	}
@@ -603,7 +687,8 @@ public class DocExamples
 				.Insert(new CascadeShadowConfigBuilder { MaximumDistance = 60 }.Build())
 				.Insert(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
 
-			commands.Spawn().Insert(new Camera3d()).Insert(new Camera { Target = new() { Image = h.Target } })
+			// The blur brings a prepass, so the slats are drawn in one too.
+			commands.Spawn().Insert(new Camera3d()).Insert(new MotionBlur()).Insert(new Camera { Target = new() { Image = h.Target } })
 				.Insert(Transform.FromXYZ(0, 6, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
 			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
 			// 2 m above the floor: its shadow is 1 m to the left and 1.5 m up the picture.

@@ -22,9 +22,17 @@ struct SpinPlugin : IPlugin
 	}).InStage(Stage.Update).Build();
 }
 
-/// <summary>The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, a light of each kind, and a camera to fly around them.</summary>
+/// <summary>Component: flies around the shapes, once in 2 seconds.</summary>
+struct Racer;
+
+/// <summary>
+/// The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, one that races around all, a light of each kind, and a camera to fly
+/// around them.
+/// </summary>
 sealed class ScenePlugin : IPlugin
 {
+	private static readonly Vector3 s_middle = new(0, 0.8f, 0.6f);
+
 	public RenderTarget Target;
 
 	public void Build(App app)
@@ -41,7 +49,26 @@ sealed class ScenePlugin : IPlugin
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
 			SpawnBalls(commands, meshes.Value, materials.Value);
 			SpawnLights(commands, meshes.Value, materials.Value);
+			commands.Spawn()
+				.Insert(new Racer())
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(0.25f)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(Color.FromHex(0xFF7020FF)) })
+				.Insert(new Transform());
 		}).InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<Transform>, With<Racer>> racers, Res<Time> time) =>
+		{
+			var (sin, cos) = MathF.SinCos(time.Value.Total / 1000 % 2 * MathF.PI);
+			foreach (var (_, transform) in racers)
+				transform.Ref.Translation = new(6.5f * sin, 2.2f, -1 - 3 * cos);
+		}).InStage(Stage.Update).Build();
+
+		// A lens that is wide open, and follows what is in the middle wherever the camera flies.
+		app.AddSystem((Query<Data<Transform, DepthOfField>> cameras) =>
+		{
+			foreach (var (_, transform, lens) in cameras)
+				(lens.Ref.FocalDistance, lens.Ref.ApertureFStops) = (Vector3.Distance(transform.Ref.Translation, s_middle), 1 / 8f);
+		}).InStage(Stage.PostUpdate).Build();
 	}
 
 	private static void SpawnShapes(Commands commands, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials)

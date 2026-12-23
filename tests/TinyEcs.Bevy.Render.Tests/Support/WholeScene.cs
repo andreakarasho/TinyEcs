@@ -16,7 +16,7 @@ internal static class WholeScene
 	public const int Size = 128;
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
-	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, and FXAA for the first: what takes passes of its own.</param>
+	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
@@ -49,7 +49,7 @@ internal static class WholeScene
 		Add(crate, all, new(-1.2f, 0.6f, 0));
 		Add(crate, all, new(-2.4f, 0.6f, -1), new(-1, 1, 1));
 		Add(Mesh.Sphere(0.5f), new DocExamples.Stripes3d(), new(0.2f, 0.5f, 0.3f));
-		Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));
+		var mask = Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));
 		Add<StandardMaterial>(Mesh.UvSphere(0.6f), Color.Srgb(0.2f, 0.4f, 1, 0.5f), new(0.9f, 1, 1.4f));
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
@@ -68,12 +68,16 @@ internal static class WholeScene
 		var main = Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
 			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky, Intensity = 300 })
 			.Set(new DistanceFog { Color = Color.Srgb(0.6f, 0.7f, 0.8f), DirectionalLightColor = Color.White with { A = 0.5f }, Falloff = FogFalloff.FromVisibility(40) });
-		Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
+		var above = Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
-			main.Set(new Bloom()).Set(new Fxaa());
+			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
 			sprites.Set(new Bloom());
+			// Where all else moves, the cameras move along, and nothing moves across the picture.
+			var frame = 0;
+			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();
 		}
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });

@@ -1,6 +1,6 @@
 # Rendering
 
-A window with sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, your own materials and the UI, drawn through wgpu.
+A window with sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, effects such as bloom, motion blur and depth of field, your own materials and the UI, drawn through wgpu.
 Names and defaults follow Bevy 0.20: if you know Bevy, start at the quick start and look up the
 rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/TinyEcsRender3d` in 3D.
 
@@ -373,8 +373,8 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. The keys 1 to 5 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa` with those you name. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all. The keys 1 to 9 turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
 picture, and `--stress 10000` measures.
 
 ### Lights
@@ -546,15 +546,28 @@ has no fog. Make a `PbrInput` with `pbr_input_new()`, not with its constructor: 
 refused, and give no function of your own a name that is taken, such as `alpha_discard`.
 
 It casts a shadow too, moved by its `VertexShader` when it has one. When its `AlphaMode` is not `Opaque`, the `PrepassFragmentShader` of the plugin cuts holes into
-that shadow. Without one, all of the mesh casts. This one casts the shadow of stripes:
+that shadow. Without one, all of the mesh casts. It also cuts the holes in the [prepass](#the-prepass), which four of the effects of a camera need. This one is for stripes:
 
 ```wgsl
 #import tinyecs::mesh3d
 
-@fragment fn fragment(in: VertexOutput) {
+@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
     prepass_alpha_discard(vec4f(1, 1, 1, step(0.5, fract(in.uv.x * 8.0))));
+    return tinyecs_prepass_output(in, in.world_normal);
 }
 ```
+
+- An opaque material needs none. With one, it can hand over another normal than that of the mesh, for ambient occlusion.
+- A `Mask` without one, or with one that returns nothing, is drawn and casts its shadow, but is not in the prepass: there is no ambient occlusion on it, and TAA and motion blur take it to move
+  as what is behind it. One that returns nothing is reported.
+- **Does your fragment shader discard?** Then give the material `AlphaMode.Mask`, and discard the same in both shaders. An opaque one is whole in the prepass, so in a camera with one its holes hide what is behind them.
+- **Does it write `@builtin(frag_depth)`, farther than the mesh?** Then give the material `AlphaMode.Mask` and no `PrepassFragmentShader`: it is left out of the prepass. An opaque one has the depth of the mesh there, so in a
+  camera with one of the four effects it leaves a hole where it writes a farther one, without a report. Left out, it has no ambient occlusion, and TAA and motion blur take it to move as what is behind it does.
+- **A vertex shader of your own** changes its `VertexInput`, and returns what `mesh3d_vertex(in)` gives, as [in 2D](#a-material-of-your-own). Do not call the constructor `VertexOutput(...)`: the struct has more fields in the
+  prepass, so the shader does not compile there.
+- One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
+  input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
+- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
 
 ### Models
 
@@ -825,6 +838,89 @@ commands.Spawn().Insert(new Camera3d()).Insert(new Fxaa()).Insert(Msaa.Off);
 
 Use one or the other: `Fxaa` does not turn `Msaa` off, and together you pay for both and see little more. `EdgeThreshold` and `EdgeThresholdMin` say how small a difference is an edge: `Low` is the
 sharpest picture, `Extreme` the smoothest. The UI is painted later and stays sharp.
+
+### TAA
+
+`TemporalAntiAliasing`, on a `Camera3d`, moves the picture by a part of a pixel in each frame, and mixes it with those before it. It smooths edges, and also what is fine and would flicker, such as small
+highlights and far away tiles.
+
+```csharp
+commands.Spawn().Insert(new Camera3d()).Insert(Msaa.Off).Insert(new TemporalAntiAliasing());
+```
+
+- **It needs `Msaa.Off`.** With several samples it is left out, and that is reported once. The same holds for [ambient occlusion](#ambient-occlusion).
+- When the camera jumps, as at a cut, set `Reset`: the pictures before that are forgotten. It is false again afterwards. After a resize, a change of `Hdr`, a dropped frame, or a frame in which the camera was off,
+  it starts anew by itself.
+- The textures of a `StandardMaterial` are read a little sharper, as mixing makes them softer.
+- What blends, as glass and fire, may leave a trail.
+- Each new picture counts for at least 1/16. In Bevy that goes down to 0.015, and in fewer frames. What a shadow or a light leaves behind fades within about a second, at 60 frames a second, sooner than in Bevy;
+  for that, what rests may flicker a little. A few pixels of a busy picture can keep an old colour.
+- A camera over another one, as for a weapon in the hand, flickers a little at its edges against what is below. Use `Msaa` or `Fxaa` for that camera.
+
+### Ambient occlusion
+
+`ScreenSpaceAmbientOcclusion`, on a `Camera3d`, dims ambient light and that of a sky where things are close to each other: in corners, and under what stands on the ground. Lamps and suns are not dimmed.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)                                  // with several samples it is left out
+    .Insert(new ScreenSpaceAmbientOcclusion());
+```
+
+- `QualityLevel` says how many places are looked at: `Low`, `Medium`, `High` (the default), `Ultra` or `Custom(slices, samples)`. With [TAA](#taa) beside it the noise is evened out over time.
+- `Radius` is how far away something may be to dim a place, 0.73 metres. `ConstantObjectThickness` is how thick things are taken to be, 0.25 metres: only their fronts are known.
+- It knows only what is on the screen, so it changes near the edges of the picture.
+- There is none on what blends.
+- A thing far in front of a wall has a faint dark rim, as in Bevy: a direction that is covered in part counts as covered. At its darkest it takes about 11% of the ambient light of a light grey wall with
+  `High`, and 16% with `Low`; more of a dark one. More samples make it fainter, as `Custom(9, 16)`, and take longer.
+- It needs a GPU with compute shaders. Without them it is left out, and that is reported once.
+
+### Motion blur
+
+`MotionBlur`, on a `Camera3d`, smears what moves across the picture, as a film does: things that move, and all of it when the camera turns.
+
+```csharp
+commands.Spawn().Insert(new Camera3d()).Insert(new MotionBlur { ShutterAngle = 0.5f, Samples = 4 });
+```
+
+- `ShutterAngle` is for how much of the time between two pictures the shutter is open: 0.5, as in a film. With 1 a thing is smeared over all of its way.
+- `Samples` is 1, as in Bevy. More make a long smear smoother, and more than 64 count as 64.
+- A fast thing in front of a background at rest keeps sharp edges, as in Bevy.
+- A mesh that its own vertex shader moves, as grass in the wind, has only the motion of its `Transform`, unless the shader [says more](#a-3d-material-of-your-own).
+- A camera that jumps gives one blurred frame.
+
+### Depth of field
+
+`DepthOfField`, on a `Camera3d` with a perspective, blurs what is nearer or farther away than `FocalDistance`, as a lens does.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new DepthOfField { FocalDistance = 2, ApertureFStops = 1 / 8f });   // sharp 2 metres away
+```
+
+- **Do you see no blur?** The defaults are those of Bevy, and of a real lens: `ApertureFStops` is 1, and at 10 metres nearly all is sharp. A smaller number blurs more, and so does a narrower field of view.
+- To keep something sharp, set `FocalDistance` in each frame to how far in front of the camera it is: along the view, not in a straight line to it, which is farther for what is at the side.
+- `Mode` is `Gaussian`, a soft blur, or `Bokeh`, which makes a hexagon of each bright dot, as the blades of a lens do. The hexagon has the weights of Bevy, in which one of its three parts is twice as bright as the other two: a
+  bright dot looks like a little cube.
+- `MaxCircleOfConfusionDiameter` is the widest blur, 64 pixels. A wider one takes longer, and more than 256 counts as 256.
+- `MaxDepth` keeps a sky from being blurred as much as it would be: what is farther away is blurred as if it were there.
+- What is sharp in front of something blurred bleeds a little into it, as in Bevy.
+- Something blurred in front of what is sharp does not spread over it: the border between them stays sharp, as in Bevy, since each pixel is blurred by its own distance.
+- The blur comes before the [bloom](#bloom), after it in Bevy: a lens blurs light before it glares.
+
+### The prepass
+
+The last four effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
+
+- The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
+  [How fast](#the-render-app).
+- **What blends is not in it**, as in Bevy: both blurs treat glass and fire as what is behind them. What an `IDrawer` of yours draws is not in it either, but the blurs and TAA know its depth.
+- In 1920x1080 the prepass takes 17 MB, and four times that with 4 samples. Ambient occlusion takes 28 MB, TAA 33 MB for each camera, and a second picture for TAA and the blurs 8 MB, or 17 MB with `Hdr`. `Bokeh` takes as much again
+  for a third. All but the 33 MB are shared by cameras of one size.
+- Materials of your own need [a line more](#a-3d-material-of-your-own) when they have holes.
+- A value of 0 or less, or one that is not finite, turns ambient occlusion, motion blur or depth of field off, and is not reported; only `MaxDepth` may be infinite. Nor is it reported that `DepthOfField` does nothing with an orthographic camera.
 
 ### Several cameras
 
@@ -1158,6 +1254,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    a glTF file have `IsActive = false`. *Silent.*
 4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
    `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
+   One of your own that is gone only while the camera has ambient occlusion, TAA, motion blur or depth of field may write a [depth farther than its mesh](#a-3d-material-of-your-own). *Silent.*
 5. **The assets.** A handle that is `default`, or whose mesh, material or image was removed, draws nothing: also when it is only one image of a
    material. *Silent.*
 6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
@@ -1215,7 +1312,7 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
 | `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. After them the shadow maps of spot and point lights are drawn. |
 | `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
-| `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `MainPass`, `PostProcess`. |
+| `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `Prepass`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
 
 Unlike Bevy, the systems of `Extract` belong to the game's app: `Changed<T>` then sees what it
@@ -1279,7 +1376,7 @@ On an RTX 4080, in 1600x900:
 | `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
 | `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
 
-What the effects cost: in a window of 2400x1350 with 10,000 cubes all of them add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
+What the effects cost: in a window of 2400x1350 with 10,000 cubes `sky,light,fog,bloom,fxaa` together add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
 the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot out.png --scale 4 --effects ...`, 5120x2880 pixels, on the same machine.
 
 | `--effects` | Vulkan | DirectX 12 |
@@ -1291,7 +1388,24 @@ the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot ou
 | `bloom`, and with it `Hdr` | 3.4 ms | 3.1 ms |
 | `fxaa`, in place of `Msaa` | 2.9 ms | 2.7 ms |
 | `sky,light,fog,bloom`, with `Msaa` | 3.9 ms | 3.5 ms |
-| `all` | 3.5 ms | 3.3 ms |
+| `sky,light,fog,bloom,fxaa` | 3.5 ms | 3.3 ms |
+
+The four effects with a [prepass](#the-prepass), on the same machine with .NET 10, in 6400x3600 pixels: `TinyEcsRender3d --stress 1000 --frames 600 --size 6400x3600 --effects ...`, the average of two runs, taken in turns. None has `Msaa`.
+
+| `--effects` | Vulkan | DirectX 12 |
+|---|---|---|
+| `fxaa`, without a prepass | 4.15 ms | 4.31 ms |
+| `taa` | 3.95 ms | 4.10 ms |
+| `ssao` | 5.12 ms | 5.31 ms |
+| `ssao,taa` | 6.01 ms | 6.19 ms |
+| `ssao,dof` | 5.70 ms | 5.93 ms |
+| `ssao,taa,motion-blur,dof` | 6.75 ms | 7.02 ms |
+| `all`, the nine | 8.05 ms | 8.54 ms |
+
+In earlier runs `fxaa` took 4.43 and 4.53 ms, and `fxaa,motion-blur` 3.69 and 3.87 ms. `taa` and `fxaa,motion-blur` are faster than `fxaa` alone because the prepass spares the light on what is hidden, about 1.1 ms here. With 10,000 cubes in 2400x1350,
+where the CPU sets the pace, a prepass made no difference that could be told from chance.
+
+Depth of field costs more, the wider the blur. With every pixel at the widest, beside `ssao`, in one run each: `Bokeh` of 64 pixels 11.8 and 12.0 ms, `Bokeh` of 256 pixels 29.2 and 30.5 ms, `Gaussian` of 256 pixels 13.7 and 14.3 ms.
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
@@ -1306,7 +1420,7 @@ something else, write another in a project of your own that references `TinyEcs.
 public or protected. The renderer, the 3D part and the UI stay as they are.
 
 **Start from** `tests/TinyEcs.Bevy.Render.Tests/Support/BlankDevice.cs`. It draws nothing, but it is whole, and it shows what
-each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder` and
+each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder`, `ComputeEncoder` and
 `GpuTypes.cs` are the exact contract.
 
 ### What the library must have
@@ -1322,6 +1436,10 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   layers with a sampler that compares.
 - For skies and the light from them: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader
   that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
+- Good to have, for what `CanPrepass` promises: passes and pipelines with a second colour target of another format; depth that is kept in a pass with colours, and that a later pass
+  goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
+- Good to have, for what `CanCompute` promises: compute shaders with workgroups of 8 x 8, that write up to four textures at once in `R32Float` or `R32Uint`, or four levels of one,
+  which later dispatches and passes of the frame read. The GPU has to take four such textures in one shader.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1329,7 +1447,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; only Vulkan and Direct3D 12 were tried. |
 | Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
@@ -1339,6 +1457,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 1. **The device**, a class that derives from `RenderDevice`. You override the protected methods. The public ones are done: they
    turn away what is none, keep frames and passes in order, and call yours only when it makes sense.
 2. **The pass**, a class that derives from `PassEncoder`. One pass is open at a time, so one object does for all of them.
+   With `CanCompute` one more, which derives from `ComputeEncoder`.
 3. **The plugin**, which opens the device and adds `RenderPlugin` with it:
 
 ```csharp
@@ -1357,13 +1476,14 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays` | Say what the GPU is. The last two are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. |
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute` | Say what the GPU is. The last four are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
+| `MakeComputePipeline`, its `Free`, `StartComputePass` | The same for compute shaders: only with `CanCompute`, and not abstract, so you can leave them out. |
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
 | `Close` | Closes the device: the last call it gets, once. |
-| `Record...` of `PassEncoder` | Set what a draw needs, draw, and end the pass. |
+| `Record...` of `PassEncoder` and `ComputeEncoder` | Set what a draw or a dispatch needs, draw or dispatch, and end the pass. |
 
 ### What you promise
 
@@ -1385,8 +1505,12 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture and sky, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
-  own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
-  A pass with `LoadDepth` begins with the depth that the last one kept, in place of 0.
+  own shadow maps into the same layers. A pass for a shadow map has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
+- **With `CanPrepass`** a pass with colours keeps its depth too, and a later one begins with it instead of 0 (`PassDescriptor.LoadDepth`), also after shaders have read it. What is drawn again at the
+  same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
+  fragment shader, and is written without blending.
+- **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
+  barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
 - **A pipeline with a `CustomBlend`** blends by its factors and uses depth as its `DepthUse` says: its `BlendMode` then says nothing.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
@@ -1406,6 +1530,10 @@ Three things decide how you build it:
 
 - No id that is none, no pass or copy outside of a frame, one pass at a time, each one ended.
 - Nothing that was set in a pass is released before it ends.
+- No pass gets a texture to read that it draws into, but for another level or layer of it.
+- No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings. None has 0 workgroups.
+- A `StorageTexture` is only written, by compute shaders alone. Its view has one level, in the format that the layout names: `R32Float` or `R32Uint`.
+- Depth is loaded, or read as a `DepthTexture` or `MultisampledDepthTexture`, only after a pass of the same frame kept it.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
 - All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
 - A bind group is set with an offset when its layout has a buffer that asks for one, and without one otherwise.
@@ -1415,7 +1543,7 @@ Three things decide how you build it:
 ### Shaders
 
 This is the largest piece of work. Shaders are WGSL. `MakePipeline` gets a `ShaderStage` for the vertex and one for the fragment shader, with the
-finished text in `Source`, without `#import` and `#ifdef`. There are two ways:
+finished text in `Source`, without `#import` and `#ifdef`, and `MakeComputePipeline` one for the compute shader. There are two ways:
 
 - **Translate the text.** Naga and Tint do that, for SPIR-V, HLSL, MSL and GLSL. Neither is a .NET library. The shaders of a game work then too.
 - **Bring your own version** of each built-in shader, and find it by `Name` and `Defines`. The name is the `Shader.ImportName`. A game
@@ -1428,20 +1556,33 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
-| `tinyecs::mesh3d_vertex` | those of the material | vertex |
-| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER` | fragment |
+| `tinyecs::mesh3d_vertex` | those of the fragment shader | vertex |
+| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER`, `NO_OCCLUSION` or both | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
+| the same | `PREPASS`, and `OPAQUE` or `MASK` | fragment, of the prepass |
+| `tinyecs::prepass` | `PREPASS` and `OPAQUE` | fragment, of the prepass, for opaque materials without a shader for it |
+| `tinyecs::prepass_sky` | none | both |
+| `tinyecs::ssao_depth`, `tinyecs::ssao`, `tinyecs::ssao_denoise` | none | compute |
+| `tinyecs::taa` | none, `RESET`, `HDR` or both | fragment |
+| `tinyecs::motion_blur` | none or `MULTISAMPLED` | fragment |
+| `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
 | `tinyecs::skybox` | none | both |
 | `tinyecs::environment_filter` | none or `DIFFUSE` | both |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `tinyecs::fxaa` or `tinyecs::bloom` when it is the vertex shader of that | both |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur` or `depth_of_field` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
 
-The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
+**With `CanPrepass`, `tinyecs::mesh3d_vertex` must give the same position with `PREPASS` and without, to the last bit**, or lit meshes have holes or flicker. Compute it in the same way in both, and keep the `@invariant` that it
+has in WGSL: `precise` in HLSL, `invariant` in GLSL.
+
+Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
+`CanCompute`.
+
+The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.
 
 ### The window
@@ -1455,8 +1596,8 @@ window plugin: see [Another window library](#another-window-library). A device t
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp` or `HasCubeArrays` false it is a GPU without that. It does not look at sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for,
-except textures that are copied.
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays`, `HasPrepass` or `HasCompute` false it is a GPU without that. A compute pipeline that writes more than four textures is a mistake too. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
+what buffers and textures were made for, except textures that are copied, read or written by a shader.
 
 ## Required components
 
@@ -1525,13 +1666,19 @@ Two things look or work differently in 3D than before there was `Hdr`:
 - **The default tone curve** of a `Camera3d` is `TonyMcMapface`, as in Bevy. It was `ReinhardLuminance`: insert that if your colours are to stay as they were.
 - **`PbrInput`** in shaders has a new last field, `fog`: a shader that calls its constructor does not compile any more. Use `pbr_input_new()`.
 
+One thing changed with ambient occlusion, TAA, motion blur and depth of field:
+
+- **A `PrepassFragmentShader`** that returns nothing keeps its shadows, and only those: a `Mask` with one is left out of the [prepass](#the-prepass), which is reported once a camera has one of these effects. Let it return a
+  `tinyecs_PrepassOutput`, as [here](#a-3d-material-of-your-own).
+
 If you wrote a [device of your own](#another-implementation):
 
 - **`RenderDevice.Write` for textures** has a new last parameter, `int layer`: the layer to write to. Without it your override does not compile.
 - **Three new values** compile without you, but your device has to know them: `TextureFormat.Rgba16Float`, with 8 bytes for each pixel in `Write`, `ViewKind.Cube` and `BindingKind.CubeTexture`.
   They are used without `Hdr` and without a sky too: the first in every game, the others in every one with `PbrPlugin`.
+- **`CanPrepass` and `CanCompute`** are new, and false until you override them. Until then the renderer asks nothing new of your device, and TAA, ambient occlusion and the two blurs are left out, which is reported.
 - **Shaders**, if you bring your own version of them: `tinyecs::final_pass`, `fxaa`, `bloom`, `skybox` and `environment_filter` are new, `tinyecs::blit` is the vertex shader of the first three, and those of
-  sprites, `ColorMaterial` and `StandardMaterial` have changed.
+  sprites, `ColorMaterial` and `StandardMaterial` have changed. The effects with a prepass have [their own](#shaders-1).
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
@@ -1572,5 +1719,5 @@ If you wrote a [device of your own](#another-implementation):
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
 - One window. No gamepads, no text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
-  models are named where [these are](#3d-and-light), those of `Hdr` and `Bloom` at the [cameras](#light-above-white).
+  models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux and macOS: written for, never run.

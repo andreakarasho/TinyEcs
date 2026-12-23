@@ -83,7 +83,8 @@ public struct AlphaMode
 /// <item><c>apply_alpha_mode(color: vec4f) -> vec4f</c>: for the colour the fragment shader returns. It does what the
 /// <see cref="AlphaMode"/> says, and the result is multiplied by its alpha. <c>alpha_discard(color: vec4f) -> vec4f</c> is the part of it that
 /// comes before the multiplying. <c>prepass_alpha_discard(color: vec4f)</c> is for a <see cref="PrepassFragmentShader"/>: it discards what is below the threshold of a
-/// mask, and otherwise what has less than 0.05 of alpha.</item>
+/// mask, nothing of what is opaque, and otherwise what has less than 0.05 of alpha. <c>tinyecs_prepass_output(in: VertexOutput, world_normal: vec3f) -> tinyecs_PrepassOutput</c>
+/// is what such a shader returns.</item>
 /// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
 /// what the vertex shader gets, and what it returns when none is given.</item>
 /// </list>
@@ -109,9 +110,12 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 	/// <summary>Its <c>@vertex fn vertex</c> places each vertex; when not given, where the <see cref="Transform"/> says.</summary>
 	public Handle<Shader> VertexShader;
 	/// <summary>
-	/// For the shadow of a material that is not <see cref="AlphaMode.Opaque"/>: what its <c>@fragment fn fragment</c> discards casts none. It gets the same
-	/// <c>VertexOutput</c> and returns nothing; <c>prepass_alpha_discard(color)</c> does what the <see cref="AlphaMode"/> says. When not given, all of the mesh
-	/// casts, as it does when the material is opaque.
+	/// For what is drawn before the picture: the shadow of a material that is not <see cref="AlphaMode.Opaque"/>, where what its <c>@fragment fn fragment</c> discards casts none,
+	/// and the depth and normals that <see cref="ScreenSpaceAmbientOcclusion"/>, <see cref="TemporalAntiAliasing"/>, <see cref="MotionBlur"/> and <see cref="DepthOfField"/> need.
+	/// It gets the same <c>VertexOutput</c>; <c>prepass_alpha_discard(color)</c> does what the <see cref="AlphaMode"/> says. Its last line is
+	/// <c>return tinyecs_prepass_output(in, in.world_normal);</c>, or with a normal of your own, and it returns a <c>tinyecs_PrepassOutput</c>. One that returns nothing is for shadows
+	/// alone. When not given, all of the mesh casts, as it does when the material is opaque, and what has an <see cref="AlphaMode.Mask"/> is drawn, but has
+	/// no ambient occlusion, and TAA and motion blur take it to move as what is behind it.
 	/// </summary>
 	public Handle<Shader> PrepassFragmentShader;
 
@@ -127,20 +131,21 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		ExtractedAssets<T>.AddTo(app);
 		render.App.AddResource(new ExtractedMeshes3d<T>());
 		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader, PrepassFragmentShader));
-		// Read here, not as a parameter: that would count as a write, and keep the materials from being copied at the same time.
+		// Both read here, not as parameters: that would count as a write, and keep the materials from being copied at the same time.
 		var lights = render.App.GetResource<ExtractedLights>();
+		var prepasses = render.App.GetResource<Prepasses>();
 
 		app.AddSystem((
-			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
-				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
-			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
-				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
+				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> culled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
+				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> unculled,
 			Query<Empty, With<NotShadowCaster>> notCasters, Query<Empty, With<NotShadowReceiver>> notReceivers,
-			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(culled, unculled, notCasters, notReceivers, lights.HasShadows))
-			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).Build();
+			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(culled, unculled, notCasters, notReceivers, lights.HasShadows, prepasses))
+			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).Before(PrepassSets.Remembered).Build();
 
 		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<ExtractedMeshes3d<T>> meshes, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases)
-				=> drawer.Queue(materials.Value, meshes.Value.Meshes, views.Value.Views, extra.Value.Views, phases.Value))
+				=> drawer.Queue(materials.Value, meshes.Value, views.Value.Views, extra.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
 	}

@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys 1 to 5 in this order.</summary>
+/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys 1 to 9 in this order.</summary>
 [Flags]
 enum Effects
 {
@@ -15,7 +15,11 @@ enum Effects
 	Fog = 4,
 	Bloom = 8,
 	Fxaa = 16,
-	All = Sky | Light | Fog | Bloom | Fxaa,
+	Ssao = 32,
+	Taa = 64,
+	MotionBlur = 128,
+	Dof = 256,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof,
 }
 
 /// <summary>Resource: the effects that are on.</summary>
@@ -57,7 +61,11 @@ sealed class EffectsPlugin : IPlugin
 				if (!on.HasFlag(Effects.Bloom))
 					camera.Remove<Hdr>(); // which the bloom brought
 				Switch(camera, on.HasFlag(Effects.Fxaa), new Fxaa());
-				camera.Insert(on.HasFlag(Effects.Fxaa) ? Msaa.Off : Msaa.Sample4); // one or the other
+				Switch(camera, on.HasFlag(Effects.Ssao), new ScreenSpaceAmbientOcclusion());
+				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
+				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
+				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
+				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();
 	}
@@ -71,12 +79,12 @@ sealed class EffectsPlugin : IPlugin
 	}
 }
 
-/// <summary>The keys 1 to 5 turn each effect on and off.</summary>
+/// <summary>The keys 1 to 9 turn each effect on and off.</summary>
 struct EffectKeysPlugin : IPlugin
 {
 	public readonly void Build(App app) => app.AddSystem((Res<KeyboardInput> keyboard, ResMut<ActiveEffects> active) =>
 	{
-		for (var i = 0; i < 5; i++)
+		for (var i = 0; i < 9; i++)
 			if (keyboard.Value.IsPressedOnce(KeyCode.D1 + i))
 				active.Value.Value ^= (Effects)(1 << i);
 	}).InStage(Stage.PreUpdate).Build();
