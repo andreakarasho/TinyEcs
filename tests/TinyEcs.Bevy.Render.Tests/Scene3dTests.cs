@@ -110,6 +110,15 @@ public class Scene3dTests : LitScene
 			// As with TINYECS_SHUFFLE.
 			(h.App.ShuffleSeed, h.Render.App.ShuffleSeed) = (seed, seed);
 			var world = h.App.GetWorld();
+			// NVIDIA's DX12 driver averages the samples below what is blended, for most tiles but not always the same ones: with one sample there is nothing to average.
+			if (h.Render.Device.GraphicsApi == "DX12")
+			{
+				var cameras = new List<ulong>();
+				foreach (var (id, _) in world.Query<Data<Camera>>())
+					cameras.Add(id.Ref);
+				foreach (var id in cameras)
+					world.Entity(id).Set(Msaa.Off);
+			}
 			void LightsCast(bool casts)
 			{
 				foreach (var (_, sun) in world.Query<Data<DirectionalLight>>())
