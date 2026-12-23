@@ -277,7 +277,7 @@ internal sealed class ClusterLists
 			IsUniform = Vector3.LessThanAll(differs, new(1e-4f * squared));
 			Stretch = MathF.Sqrt(IsUniform ? squared : all);
 			// A place in the picture is exact to a part of its width, which is long in a view a thousand times as wide as high.
-			var across = 5e-7f / MathF.Min(view.ClipFromView.M11, view.ClipFromView.M22);
+			var across = 5e-7f / MathF.Min(MathF.Abs(view.ClipFromView.M11), MathF.Abs(view.ClipFromView.M22));
 			_perMetre = grid.IsOrthographic ? 1e-5f : MathF.Max(1e-5f, across);
 			_rounding = MathF.Abs(grid.StartOf(0)) * 1e-5f + (grid.IsOrthographic ? across : 0);
 		}

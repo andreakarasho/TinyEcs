@@ -276,7 +276,7 @@ public class ClusterTests
 	[InlineData(20)]
 	public void LightThatEndsWhereTwoClustersMeet(float range)
 	{
-		foreach (var view in new[] { Plain(), Plain(1920, 1), View(Matrix4x4.Identity, Orthographic(40, 0.1f, 200)) })
+		foreach (var view in new[] { Plain(), Plain(1920, 1), View(Matrix4x4.Identity, Orthographic(40, 0.1f, 200)), View(Matrix4x4.Identity, Orthographic(40, 0.1f, 200) with { Scale = -1 }, 1920, 1) })
 		{
 			var grid = Grid(ClusterConfig.XYZ(16, 9, 24), view, farthest: 200);
 			var lists = new ClusterLists();
@@ -285,7 +285,7 @@ public class ClusterTests
 				var clip = view.ClipFromView;
 				var edge = i * 2 / 16f - 1;
 				// The wider the view, the less exact is a place in it.
-				Ends(At(view, edge, 0, 90), Vector3.Normalize(new(clip.M11, 0, -edge * clip.M34)), MathF.Max(2e-6f * 90, 1.2e-7f * 90 / clip.M11), At(view, edge + 1e-3f, 0, 90), At(view, edge - 1e-3f, 0, 90));
+				Ends(At(view, edge, 0, 90), Vector3.Normalize(new(clip.M11, 0, -edge * clip.M34)), MathF.Max(2e-6f * 90, 1.2e-7f * (clip.M44 == 1 ? 1 : 90) / MathF.Abs(clip.M11)), At(view, edge + 1e-3f, 0, 90), At(view, edge - 1e-3f, 0, 90));
 				var start = grid.StartOf(i);
 				Vector3 before = new(0, 0, -0.999f * start), behind = new(0, 0, -1.001f * start);
 				Ends(new(0, 0, -start), Vector3.UnitZ, 2e-6f * start, before, behind);
