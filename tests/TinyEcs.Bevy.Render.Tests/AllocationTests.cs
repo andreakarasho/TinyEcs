@@ -112,6 +112,9 @@ public sealed class AllocationTests : UiScene
 			_h.App.Update();
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 		Assert.Empty(_h.Errors);
+		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
+		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
+		Assert.Equal((hasEffects, hasEffects), (render.GetResource<BloomRender>().GlowOf(3).View.IsNotNull, smoothed));
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));

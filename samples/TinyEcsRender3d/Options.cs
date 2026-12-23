@@ -15,9 +15,9 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
-		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file
-		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa, or all, as the scene has, or none, as --stress has. With fxaa there is no MSAA
-		  --size WxH         of the window, 1280x720 unless given
+		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
+		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa, or all, as the scene has, or none, as --stress has. With fxaa there is no MSAA. A --sky needs sky or light
+		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 5 to turn each effect on and off
 		""";
 
@@ -68,8 +68,8 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					break;
 				case "--effects":
 					// As numbers they would be taken too.
-					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value, ignoreCase: true, out Effects on))
-						effects = on;
+					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value, ignoreCase: true, out Effects some))
+						effects = some;
 					else
 						needs = "some of sky,light,fog,bloom,fxaa, or all or none";
 					break;
@@ -103,9 +103,13 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			}
 		}
 
+		var on = effects ?? (stress is null ? Effects.All : sky is null ? Effects.None : Effects.Sky | Effects.Light);
+		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
-			: tonemapping is not null && stress is null ? "--tonemapping needs --stress" : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky,
-			effects ?? (stress is null ? Effects.All : Effects.None), size ?? new(1280, 720)) : null;
+			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"
+			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
+			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
+				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value) : null;
 	}
 }

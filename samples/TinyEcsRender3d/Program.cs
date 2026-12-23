@@ -43,7 +43,7 @@ app.AddPlugin(new SdlWindowPlugin
 });
 app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
-app.AddPlugin(new EffectsPlugin { On = effects, Sky = sky, Visibility = count is null ? 250 : 400 });
+app.AddPlugin(new EffectsPlugin { On = effects, Sky = sky, Visibility = count is null ? 150 : 400 });
 
 RenderTarget target = default;
 if (screenshot is not null)

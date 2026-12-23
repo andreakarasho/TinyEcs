@@ -269,8 +269,7 @@ public sealed class WgpuDeviceTests : UiScene
 		while (Memory() - before > 500 && waited.Elapsed.TotalSeconds < 20)
 		{
 			Thread.Sleep(50);
-			device.BeginFrame();
-			device.DropFrame();
+			Drop(1); // with a write, as that is what must free it
 		}
 		Assert.InRange(Memory() - before, long.MinValue, 500);
 		device.Release(buffer);

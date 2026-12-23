@@ -500,6 +500,24 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void LightAboveWhite()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.GetResource<ClearColor>().Value = Color.White;
+		TwoFrames(h);
+		// The tone curve is over all of the picture, the clear colour too.
+		Assert.InRange(h.Pixel(32, 32).R, 100, 245);
+		h.App.GetWorld().Unset<Hdr>(Only<Camera3d>(h.App));
+		h.Frame();
+		Assert.Equal(255, h.Pixel(32, 32).R);
+	}
+
+	[GpuFact]
 	public void GlowOfALamp()
 	{
 		using var h = New3d();

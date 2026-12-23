@@ -118,7 +118,10 @@ internal sealed class CameraTexture : IDisposable
 	private readonly TextureId _multisampled, _depth;
 	private TextureId _finished;
 	private TextureViewId _finishedView;
-	private bool _hasFinished, _usedFinished;
+	private bool _usedFinished;
+
+	/// <summary>Whether <see cref="Finished"/> was asked for, in the last frame or in this one.</summary>
+	public bool HasFinished { get; private set; }
 
 	/// <summary>Format of <see cref="Finished"/>.</summary>
 	public const TextureFormat FinishedFormat = TextureFormat.Rgba8UnormSrgb;
@@ -145,9 +148,9 @@ internal sealed class CameraTexture : IDisposable
 	public TextureViewId Finished()
 	{
 		_usedFinished = true;
-		if (!_hasFinished)
+		if (!HasFinished)
 		{
-			_hasFinished = true;
+			HasFinished = true;
 			_finished = _device.CreateTexture("camera finished", new(Width, Height, FinishedFormat, TextureUsage.Target | TextureUsage.Sampled));
 			_finishedView = _device.CreateView("camera finished view", _finished, new(FinishedFormat));
 		}
@@ -167,7 +170,7 @@ internal sealed class CameraTexture : IDisposable
 	{
 		_device.Release(_finishedView);
 		_device.Release(_finished);
-		(_finishedView, _finished, _hasFinished) = (default, default, false);
+		(_finishedView, _finished, HasFinished) = (default, default, false);
 	}
 
 	public void Dispose()

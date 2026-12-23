@@ -14,6 +14,13 @@ public class Sample3dTests
 		Assert.Equal((Effects.All, Effects.None), (Of(), Of("--stress", "10")));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
 		Assert.Equal((Effects.All, Effects.None), (Of("--stress", "10", "--effects", "all"), Of("--effects", "none")));
+		Assert.Equal((Effects.All, Effects.Sky | Effects.Light), (Of("--sky", "a.hdr"), Of("--stress", "10", "--sky", "a.hdr")));
+		Assert.Equal(Effects.Light | Effects.Bloom, Of("--sky", "a.hdr", "--effects", "light,bloom"));
+		foreach (var hidden in new[] { "none", "fog,bloom,fxaa" })
+		{
+			Assert.Null(Options.Parse(["--effects", hidden, "--sky", "a.hdr"], out var message));
+			Assert.Equal("--sky needs sky or light in --effects", message);
+		}
 		foreach (var wrong in new[] { "", "sun", "sky,sun", "3", "sky,4", "-1" })
 		{
 			Assert.Null(Options.Parse(["--effects", wrong], out var message));
@@ -30,6 +37,22 @@ public class Sample3dTests
 		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
 			Assert.Null(Options.Parse(["--size", wrong], out _));
 		Assert.Null(Options.Parse(["--sky"], out _));
+	}
+
+	[Theory]
+	[InlineData("1x1", "0.25", "0.25x0.25")]
+	[InlineData("100x3", "0.25", "25x0.75")]
+	[InlineData("10000x100", "4", "40000x400")]
+	[InlineData("100x4097", "4", "400x16388")]
+	[InlineData("16385x100", null, "16385x100")]
+	[InlineData("4x4", "0.25", null)]
+	[InlineData("4096x4096", "4", null)]
+	[InlineData("16384x1", null, null)]
+	public void SizeTheGpuTakes(string size, string? scale, string? wrong)
+	{
+		var options = Options.Parse(["--size", size, "--screenshot", "a.png", .. scale is null ? (string[])[] : ["--scale", scale]], out var message);
+		Assert.Equal(wrong is null, options is not null);
+		Assert.Equal(wrong is null ? "" : $"--size times --scale is {wrong}: each side needs 1 to 16384 pixels", message);
 	}
 
 	[Fact]

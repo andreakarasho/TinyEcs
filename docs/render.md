@@ -477,6 +477,7 @@ var sky = images.Value.Add(Image.HemisphericalGradient(Color.Srgb(0.1f, 0.3f, 0.
   the sky, but not what is mirrored.
 - The GPU filters the image when it is first used, and again when it changes: that takes a few milliseconds of one frame, and up to a tenth of a second the first time on DirectX 12.
   Cameras with the same image share the result.
+- `.ktx2` and `.exr` files are not read, and there is no `EnvironmentMapLight` for maps that were filtered before, as Bevy has it: the GPU filters here.
 - One picture lights the whole scene, a room in it too: what is inside mirrors the sky.
 - An orthographic camera looks the same way everywhere, so its sky is one colour.
 - **A small, bright sun in the picture.** Near a corner of the cube it gives what is dull up to about 17% too much light. A very small, very bright lamp
@@ -756,7 +757,7 @@ mixed as light, what is very bright can glow, and the tone curve comes once, ove
 commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
 ```
 
-- So the curve changes the clear colour, sprites and unlit materials too. With `Tonemapping.None` they keep their colours, and light above white is cut off.
+- So the curve changes the clear colour too, and sprites and 2D materials. With `Tonemapping.None` they keep their colours, and light above white is cut off.
 - It takes twice the memory for colours: about 80 MB at 1920x1080 with 4 samples.
 - With `Msaa` the edge of something much brighter than white stays jagged, as in Bevy: use [`Fxaa`](#fxaa) there.
 - Light above 65504 is cut off, so a coloured highlight that strong turns white.
@@ -804,7 +805,7 @@ commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8))
 ```
 
 - To make one thing glow more, make it brighter, not the bloom stronger. `Intensity` is for the whole picture.
-- However bright it is, a thing glows only about twice as much as one of 20: that is Bevy's filter against flicker. A larger lamp glows more.
+- However bright it is, a thing glows at most about three times as much as one of 20: that is Bevy's filter against flicker. A larger lamp glows more.
 - `Bloom.Natural`, the default, moves light and makes none: also what is not bright gets a little softer. `OldSchool` adds a glow to what is bright and leaves the rest alone, `Anamorphic` stretches it to
   the sides, and `ScreenBlur` blurs everything.
 - `Hdr` stays when you remove the `Bloom`: remove both.

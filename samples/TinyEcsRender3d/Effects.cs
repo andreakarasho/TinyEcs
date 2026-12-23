@@ -52,7 +52,7 @@ sealed class EffectsPlugin : IPlugin
 				var camera = commands.Entity(id.Ref);
 				Switch(camera, on.HasFlag(Effects.Sky), new Skybox { Image = sky });
 				Switch(camera, on.HasFlag(Effects.Light), new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
-				Switch(camera, on.HasFlag(Effects.Fog), new DistanceFog { Color = horizon, Falloff = FogFalloff.FromVisibility(Visibility) });
+				Switch(camera, on.HasFlag(Effects.Fog), new DistanceFog { Color = horizon, Falloff = FogFalloff.FromVisibilitySquared(Visibility) });
 				Switch(camera, on.HasFlag(Effects.Bloom), new Bloom());
 				if (!on.HasFlag(Effects.Bloom))
 					camera.Remove<Hdr>(); // which the bloom brought
