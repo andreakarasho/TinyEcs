@@ -219,7 +219,7 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 		if (!hasFragment)
 			second = default;
 		return device.CreatePipeline(isOne ? $"pipeline of {first.Label}" : $"pipeline of {first.Label} and {second.Label}",
-			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, key.Second));
+			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, SecondFormat: key.Second));
 	}
 
 	private ComputePipelineId Build(in ComputeKey key, HashSet<string> imports)

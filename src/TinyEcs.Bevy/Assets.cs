@@ -1,7 +1,18 @@
+using System.Runtime.CompilerServices;
+
 namespace TinyEcs.Bevy;
 
 /// <summary>Names an asset in an <see cref="Assets{T}"/>. The default value is "no asset".</summary>
-public readonly record struct Handle<T>(uint Index, uint Generation);
+public readonly record struct Handle<T>(uint Index, uint Generation)
+{
+	// What the compiler writes asks EqualityComparer for each part, which is slow in code shared by all T; renderers compare one per sprite.
+	/// <summary>Whether both name the same asset.</summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	public bool Equals(Handle<T> other) => Index == other.Index && Generation == other.Generation;
+
+	/// <inheritdoc/>
+	public override int GetHashCode() => (int)(Index * 397 ^ Generation);
+}
 
 /// <summary>Assets of one type, addressed by <see cref="Handle{T}"/>. Handles are not reference-counted.</summary>
 public sealed class Assets<T> where T : notnull

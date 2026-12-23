@@ -66,6 +66,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>Those of them that went on with the depth of an earlier one.</summary>
 	public readonly List<string> DepthLoads = [];
 
+	/// <summary>The scissors set, in order.</summary>
+	public readonly List<(int X, int Y, int Width, int Height)> Scissors = [];
+
 	/// <summary>The labels of the pipelines that clamp depth.</summary>
 	public readonly List<string> Clamping = [];
 
@@ -531,7 +534,7 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordIndexBuffer(BufferId buffer, ulong offset, ulong? size) => _indices = Take(buffer.Value, "an index buffer");
 
 		protected override void RecordViewport(float x, float y, float width, float height) { }
-		protected override void RecordScissor(int x, int y, int width, int height) { }
+		protected override void RecordScissor(int x, int y, int width, int height) => device.Scissors.Add((x, y, width, height));
 
 		protected override void RecordDraw(int vertices, int instances, int firstInstance) => Draw();
 

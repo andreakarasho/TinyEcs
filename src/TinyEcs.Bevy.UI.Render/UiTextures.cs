@@ -63,14 +63,14 @@ internal sealed class UiTextures : IDisposable
 			{
 				Release(page);
 				page = Create(source);
-				changed = new(0, 0, source.Size, source.Size);
+				changed = RectInt.FromSize(0, 0, source.Size, source.Size);
 			}
 			if (page.Group.IsNull || changed.IsEmpty)
 				continue;
 
-			var (width, height) = (changed.Right - changed.Left, changed.Bottom - changed.Top);
-			_device.WriteTexture(page.Texture, changed.Left, changed.Top, width, height,
-				source.Coverage.AsSpan(changed.Top * source.Size + changed.Left, (height - 1) * source.Size + width), source.Size);
+			var (left, top) = (changed.Min.X, changed.Min.Y);
+			_device.WriteTexture(page.Texture, left, top, changed.Width, changed.Height,
+				source.Coverage.AsSpan(top * source.Size + left, (changed.Height - 1) * source.Size + changed.Width), source.Size);
 		}
 	}
 
@@ -86,7 +86,7 @@ internal sealed class UiTextures : IDisposable
 		if (bound.Group.IsNull || bound.Version != image.Version)
 		{
 			_device.Release(bound.Group);
-			bound.Group = Bind(image.View, image.Sampler);
+			bound.Group = Bind(image.IsUi ? image.Unorm : image.View, image.Sampler);
 			bound.Version = image.Version;
 		}
 		bound.Frame = _frame;

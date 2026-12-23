@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.UI.Render;
 
@@ -8,12 +9,6 @@ internal struct GlyphSlot
 {
 	public int Page, X, Y, Width, Height;
 	public float Left, Top, QuadWidth, QuadHeight;
-}
-
-/// <summary>Whole texels, right and bottom exclusive.</summary>
-internal readonly record struct TexelRect(int Left, int Top, int Right, int Bottom)
-{
-	public bool IsEmpty => Right <= Left || Bottom <= Top;
 }
 
 /// <summary>
@@ -128,7 +123,7 @@ internal sealed class GlyphPage
 {
 	private readonly List<(int Top, int Height, int End)> _rows = new();
 	private int _bottom;
-	private TexelRect _changed;
+	private RectInt _changed;
 
 	public GlyphPage(int size, int generation)
 	{
@@ -150,7 +145,7 @@ internal sealed class GlyphPage
 	internal int UsedIn;
 
 	/// <summary>What changed since the last call.</summary>
-	public TexelRect TakeChanged()
+	public RectInt TakeChanged()
 	{
 		var changed = _changed;
 		_changed = default;
@@ -162,7 +157,7 @@ internal sealed class GlyphPage
 		Array.Clear(Coverage);
 		_rows.Clear();
 		_bottom = 1;
-		(Generation, _changed) = (generation, new(0, 0, Size, Size));
+		(Generation, _changed) = (generation, RectInt.FromSize(0, 0, Size, Size));
 	}
 
 	internal void Grow(int size, int generation)
@@ -177,7 +172,7 @@ internal sealed class GlyphPage
 	private void Resize(int size, int generation)
 	{
 		(Size, Coverage, _bottom) = (size, new byte[size * size], 1);
-		(Generation, _changed) = (generation, new(0, 0, size, size));
+		(Generation, _changed) = (generation, RectInt.FromSize(0, 0, size, size));
 	}
 
 	/// <summary>Copies a glyph in; false when there is no room.</summary>
@@ -204,10 +199,7 @@ internal sealed class GlyphPage
 		_rows[best] = row with { End = row.End + width };
 		for (var line = 0; line < bitmap.Height; line++)
 			bitmap.Coverage.AsSpan(line * bitmap.Width, bitmap.Width).CopyTo(Coverage.AsSpan((y + line) * Size + x));
-		var (right, bottom) = (x + bitmap.Width, y + bitmap.Height);
-		_changed = _changed.IsEmpty
-			? new(x, y, right, bottom)
-			: new(Math.Min(_changed.Left, x), Math.Min(_changed.Top, y), Math.Max(_changed.Right, right), Math.Max(_changed.Bottom, bottom));
+		_changed = _changed.Union(RectInt.FromSize(x, y, bitmap.Width, bitmap.Height));
 		return true;
 	}
 }

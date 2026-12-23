@@ -285,6 +285,32 @@ public sealed class UiImagePaintTests : UiScene
 		Near(new(0, 128, 255, 255), At(20, 20));
 	}
 
+	// The bytes of a pass go to the window as they are, translucent and scaled too, also in the frame the image is new in.
+	[GpuFact]
+	public void UiShowsWhatAPassOfYourOwnDrewAsItIs()
+	{
+		Start();
+		var picture = _h.Images.Add(Image.NewRenderTarget(16, 16));
+		var color = new Vector4(0.2f, 0.1f, 0.05f, 0.5f);
+		_h.Render.App.AddSystem((Res<GpuImages> images, Res<RenderDevice> device) =>
+		{
+			if (images.Value.TryGetTarget(picture, out var view))
+				device.Value.BeginPass("own", new(view, LoadOp.Clear, color)).End();
+		}).InStage(RenderSteps.Queue).Build();
+		Shown(Node(10, 10, 30, 30), picture);
+		Box(50, 10, 20, 20, White);
+		Shown(Node(50, 10, 20, 20), picture);
+		Frames(1);
+		Near(new(51, 26, 13, 255), At(20, 20));
+		Near(new(179, 153, 140, 255), At(60, 20)); // half of the white is left
+
+		_h.Images.GetMut(picture) = Image.NewRenderTarget(8, 8);
+		color = new(0.8f, 0.4f, 0, 1);
+		Frames(1);
+		Near(new(204, 102, 0, 255), At(20, 20));
+		Assert.False(_h.Render.App.GetResource<GpuImages>().TryGetTarget(Plain(1, 1), out _));
+	}
+
 	// The panel of a machine in the world, say. After the last camera of the image, as that may be opaque.
 	[GpuTheory]
 	[InlineData(0)]

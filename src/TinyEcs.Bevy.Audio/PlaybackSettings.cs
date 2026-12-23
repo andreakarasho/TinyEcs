@@ -34,6 +34,8 @@ public struct PlaybackSettings
 	/// with the distance; there is no more to it.
 	/// </summary>
 	public bool Spatial;
+	/// <summary>What each ear gets of a sound without a place, as for one that you place yourself; none for its channels as they are. <see cref="Spatial"/> ones find their own.</summary>
+	public EarGains? Ears;
 	/// <summary>What places are multiplied by for this sound, in place of the <see cref="DefaultSpatialScale"/>.</summary>
 	public SpatialScale? SpatialScale;
 	/// <summary>Where in the recording it starts, and each round of a loop too.</summary>

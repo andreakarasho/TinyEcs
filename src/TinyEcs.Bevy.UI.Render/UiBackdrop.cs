@@ -43,8 +43,11 @@ internal sealed class UiBackdrop : IDisposable
 			for (var i = -count; i <= count; i++) {
 				let d = f32(i) * stride / sigma;
 				let weight = exp(-0.5 * d * d);
-				// Nothing from outside the region, which in the texture is an older blur.
-				let at = clamp(p + f32(i) * along, vec2f(0.5), region.zw - 0.5);
+				// Nothing from outside the region, which in the texture is an older blur. Mirrored at its edges, as browsers do: the
+				// last pixel over and over would make a glow of a line there.
+				let past = p + f32(i) * along;
+				let turn = past - 2.0 * region.zw * floor(past / (2.0 * region.zw));
+				let at = clamp(region.zw - abs(turn - region.zw), vec2f(0.5), region.zw - 0.5);
 				sum += weight * textureSampleLevel(source, bilinear, at / size, 0.0);
 				total += weight;
 			}
