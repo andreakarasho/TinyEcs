@@ -70,7 +70,7 @@ internal static class LightMath
 		(Vector3 Once, Vector3 More) Scattered(Vector3 f0)
 		{
 			var once = (f0 * ab.X + new Vector3(ab.Y)) * occluded;
-			var mean = f0 + (Vector3.One - f0) / 21;
+			var mean = Vector3.Min(f0 + (Vector3.One - f0) / 21, Vector3.One);
 			return (once, once * mean / (Vector3.One - again * mean) * again);
 		}
 	}

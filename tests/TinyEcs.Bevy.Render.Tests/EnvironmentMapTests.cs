@@ -80,6 +80,26 @@ public sealed class EnvironmentMapTests : LitScene
 	}
 
 	[GpuTheory]
+	[InlineData(1, 1, 1.2f)]
+	[InlineData(1, 1, 1.5f)]
+	[InlineData(1, 0.5f, 2)]
+	[InlineData(0.5f, 1, 1.5f)]
+	public void MetalBrighterThanWhite(float metallic, float roughness, float color)
+	{
+		SetMap(SkyboxTests.Even(0.1f, 0.1f, 0.1f));
+		var white = Metal(roughness) with { Metallic = metallic };
+		var handle = Standard.Add(white);
+		Spawn(Meshes.Add(Mesh.Rectangle(8, 8)), handle);
+		Frame();
+		var ofWhite = Pixel().R;
+		var bright = white with { BaseColor = Color.Srgb(color, color, color) };
+		Standard.GetMut(handle) = bright;
+		Frame();
+		Assert.InRange(Pixel().R, ofWhite, 254);
+		IsNear(LightMath.Environment(bright, Vector3.UnitZ, Vector3.UnitZ, new(0.1f), new(0.1f)), 0.01f, "bright");
+	}
+
+	[GpuTheory]
 	[InlineData(0)]
 	[InlineData(0.5f)]
 	[InlineData(1)]

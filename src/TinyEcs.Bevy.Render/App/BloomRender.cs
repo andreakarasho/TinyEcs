@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>The set of <see cref="Bloom"/>, within <see cref="Core2dSets.PostProcess"/> and <see cref="Core3dSets.PostProcess"/>.</summary>
-public static class BloomSets
+internal static class BloomSets
 {
 	/// <summary>Blurs the picture of the camera. What changes the picture, and is to glow, comes before it.</summary>
 	public static readonly SystemSet Bloom = new("post-process:bloom");

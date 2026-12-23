@@ -252,7 +252,8 @@ internal static class PbrShader
 		// The share of light that comes back only after it was reflected more than once in the rough of the surface.
 		// FssEss is what comes back at once, and Ems what a white surface would lose then.
 		fn tinyecs_multiscatter(F0: vec3f, FssEss: vec3f, Ems: f32) -> vec3f {
-			let Favg = F0 + (1 - F0) / 21;
+			// (own) At most 1: above it, as of a metal brighter than white, what is divided by below gets to 0 and less, and the metal black. Bevy has no limit.
+			let Favg = min(F0 + (1 - F0) / 21, vec3f(1));
 			return FssEss * Favg / (1 - Ems * Favg) * Ems;
 		}
 

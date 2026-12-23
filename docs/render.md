@@ -779,6 +779,7 @@ commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
 - A `Camera2d` has a curve only with `Hdr`, unlike in Bevy.
 - `TonyMcMapface` does not leave black quite black. Over another camera, what is black and partly transparent, as a painted shadow, gets up to one step of 255 lighter, and so
   does what is dark below a transparent camera with `Bloom`.
+- The table of `TonyMcMapface`, about 440 KB inside `TinyEcs.Bevy.Render.dll`, is under the MIT licence, whose notice your game ships along: it is `tony_mc_mapface.LICENSE-MIT.txt` in the package.
 
 ### Bloom
 
@@ -1513,6 +1514,14 @@ Two things look or work differently in 3D than before there was `Hdr`:
 
 - **The default tone curve** of a `Camera3d` is `TonyMcMapface`, as in Bevy. It was `ReinhardLuminance`: insert that if your colours are to stay as they were.
 - **`PbrInput`** in shaders has a new last field, `fog`: a shader that calls its constructor does not compile any more. Use `pbr_input_new()`.
+
+If you wrote a [device of your own](#another-implementation):
+
+- **`RenderDevice.Write` for textures** has a new last parameter, `int layer`: the layer to write to. Without it your override does not compile.
+- **Three new values** compile without you, but your device has to know them: `TextureFormat.Rgba16Float`, with 8 bytes for each pixel in `Write`, `ViewKind.Cube` and `BindingKind.CubeTexture`.
+  They are used without `Hdr` and without a sky too: the first in every game, the others in every one with `PbrPlugin`.
+- **Shaders**, if you bring your own version of them: `tinyecs::final_pass`, `fxaa`, `bloom`, `skybox` and `environment_filter` are new, `tinyecs::blit` is the vertex shader of the first three, and those of
+  sprites, `ColorMaterial` and `StandardMaterial` have changed.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
