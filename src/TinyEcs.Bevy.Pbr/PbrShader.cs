@@ -295,7 +295,7 @@ internal static class PbrShader
 		#ifdef NOT_SHADOW_RECEIVER
 			// Its light has no shadows, but the fog before it has them, as in Bevy. in.fog may be another by the time that comes.
 		#else
-			is_needed = is_lit || in.fog && is_needed;
+			is_needed = is_lit || (in.fog && is_needed);
 		#endif
 			tinyecs_sun_shadows = vec4f(1);
 			tinyecs_has_sun_shadows = true;
@@ -382,8 +382,6 @@ internal static class PbrShader
 				var facing = in;
 				facing.world_normal = -direction;
 				tinyecs_look_up_suns(facing, false);
-				// Only for here: the next call may be for another place.
-				tinyecs_has_sun_shadows = false;
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
 				let ahead = dot(direction, lights.directional[i].direction_to_light);
@@ -391,6 +389,8 @@ internal static class PbrShader
 					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color;
 				}
 			}
+			// Only for here: the next call may be for another place.
+			tinyecs_has_sun_shadows = false;
 			// Infinity times a colour without red would be no number.
 			return tinyecs_limited(light * view.exposure, view.tonemapping) * lights.fog_sun_color;
 		}

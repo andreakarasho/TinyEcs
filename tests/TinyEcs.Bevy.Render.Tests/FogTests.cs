@@ -235,6 +235,12 @@ public sealed class FogTests : LitScene
 			let other = main_pass_post_lighting_processing(elsewhere, color);
 			return main_pass_post_lighting_processing(pbr_input, color + other * 0.0)
 		""", false)]
+	[InlineData("main_pass_post_lighting_processing(pbr_input, color)", """
+		var elsewhere = pbr_input;
+			elsewhere.world_position = vec4f(ELSEWHERE, 1);
+			let other = main_pass_post_lighting_processing(elsewhere, apply_pbr_lighting(elsewhere));
+			return main_pass_post_lighting_processing(pbr_input, color + other * 0.0)
+		""", false)]
 	[InlineData("main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input))", """
 		var lit = pbr_input;
 			lit.fog = false;
