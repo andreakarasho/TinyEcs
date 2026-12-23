@@ -38,7 +38,11 @@ public sealed class BlankDevice : RenderDevice
 		public int Buffers;
 		/// <summary>The buffers and textures that the GPU reads or writes through it. None for a buffer or texture, which is that itself.</summary>
 		public Item[] Memory = [];
-		/// <summary>Of a buffer, while <see cref="KeepsData"/>: what was written last.</summary>
+		/// <summary>Of a buffer.</summary>
+		public BufferUsage BufferUsage;
+		/// <summary>Of a buffer, in bytes.</summary>
+		public ulong Size;
+		/// <summary>Of a buffer, while <see cref="KeepsData"/>: what was written, up to the last byte that ever was.</summary>
 		public byte[]? Data;
 	}
 
@@ -86,6 +90,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanCompute"/>.</summary>
 	public bool HasCompute = true;
 
+	/// <summary>What it says of <see cref="RenderDevice.MaxBufferSize"/>. It makes larger ones all the same.</summary>
+	public ulong LargestBuffer = 256 << 20;
+
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
 
@@ -98,7 +105,10 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The draws of the last frame, one by one.</summary>
 	public readonly List<DrawCall> Drawn = [];
 
-	/// <summary>What was last written into each buffer that lives, with its label.</summary>
+	/// <summary>Each buffer that lives.</summary>
+	public IEnumerable<(string Label, BufferUsage Usage, ulong Size)> Buffers => _items.Values.Where(item => item.Size > 0).Select(item => (item.Label, item.BufferUsage, item.Size));
+
+	/// <summary>What was written into each buffer that lives, with its label.</summary>
 	public IEnumerable<(string Label, byte[] Data)> Data => _items.Values.Where(item => item.Data is not null).Select(item => (item.Label, item.Data!));
 
 	/// <summary>The labels of what was made and not released.</summary>
@@ -117,6 +127,8 @@ public sealed class BlankDevice : RenderDevice
 			return 8192;
 		}
 	}
+
+	public override ulong MaxBufferSize => LargestBuffer;
 
 	public override bool CanClampDepth => HasDepthClamp;
 
@@ -202,7 +214,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override BufferId MakeBuffer(string label, BufferUsage usage, ulong size)
 	{
 		Called();
-		return new(Add(new(label)));
+		return new(Add(new(label) { BufferUsage = usage, Size = size }));
 	}
 
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture)
@@ -349,7 +361,13 @@ public sealed class BlankDevice : RenderDevice
 		if (data.Length % 4 != 0)
 			Mistakes.Add($"{item.Label}: a buffer was written with {data.Length} bytes, not a multiple of 4");
 		if (KeepsData)
-			item.Data = [.. (item.Data ?? []).Take((int)offset), .. data];
+		{
+			// A new one, as draws of the last frame may be looked at that had the old.
+			var all = new byte[Math.Max(item.Data?.Length ?? 0, (int)offset + data.Length)];
+			item.Data?.CopyTo(all, 0);
+			data.CopyTo(all.AsSpan((int)offset));
+			item.Data = all;
+		}
 	}
 
 	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer)
@@ -555,7 +573,7 @@ public sealed class BlankDevice : RenderDevice
 
 		protected override void RecordDraw(int vertices, int instances, int firstInstance) => Draw(instances, firstInstance);
 
-		protected override void RecordDrawIndexed(int indices, int instances, int firstInstance)
+		protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex)
 		{
 			if (_indices is null)
 				Mistake("a draw without an index buffer");

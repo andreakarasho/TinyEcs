@@ -95,14 +95,16 @@ public abstract class PassEncoder : FrameEncoder
 			Refuse("it was given a draw with a negative number");
 	}
 
-	/// <summary>Draws triangles from the vertices that the first <paramref name="indices"/> of the index buffer name.</summary>
+	/// <summary>Draws triangles from the vertices that <paramref name="indices"/> of the index buffer name.</summary>
 	/// <param name="indices">How many.</param>
 	/// <param name="instances">How often.</param>
 	/// <param name="firstInstance">From where <c>@builtin(instance_index)</c> and the buffers of instances count.</param>
-	public void DrawIndexed(int indices, int instances = 1, int firstInstance = 0)
+	/// <param name="firstIndex">The first of them, counted from where the part of the index buffer begins.</param>
+	/// <param name="baseVertex">Is added to each of them, so that meshes can share buffers. <c>@builtin(vertex_index)</c> has it in it.</param>
+	public void DrawIndexed(int indices, int instances = 1, int firstInstance = 0, int firstIndex = 0, int baseVertex = 0)
 	{
-		if (Records && (indices | instances | firstInstance) >= 0)
-			RecordDrawIndexed(indices, instances, firstInstance);
+		if (Records && (indices | instances | firstInstance | firstIndex | baseVertex) >= 0)
+			RecordDrawIndexed(indices, instances, firstInstance, firstIndex, baseVertex);
 		else
 			Refuse("it was given a draw with a negative number");
 	}
@@ -126,7 +128,7 @@ public abstract class PassEncoder : FrameEncoder
 	protected abstract void RecordDraw(int vertices, int instances, int firstInstance);
 
 	/// <summary>Does what <see cref="DrawIndexed"/> says. No number is negative.</summary>
-	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance);
+	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex);
 }
 
 /// <summary>Stands for a pass that could not begin, which was reported.</summary>
@@ -139,6 +141,6 @@ internal sealed class RefusedPass : PassEncoder
 	protected override void RecordViewport(float x, float y, float width, float height) { }
 	protected override void RecordScissor(int x, int y, int width, int height) { }
 	protected override void RecordDraw(int vertices, int instances, int firstInstance) { }
-	protected override void RecordDrawIndexed(int indices, int instances, int firstInstance) { }
+	protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex) { }
 	protected override void RecordEnd() { }
 }

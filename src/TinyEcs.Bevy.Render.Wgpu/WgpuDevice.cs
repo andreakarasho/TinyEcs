@@ -55,6 +55,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	public override int MaxTextureSize { get; }
 
 	/// <inheritdoc/>
+	public override ulong MaxBufferSize { get; }
+
+	/// <inheritdoc/>
 	public override bool CanClampDepth { get; }
 
 	/// <inheritdoc/>
@@ -155,6 +158,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		// Without them a device has WebGPU's minimum, textures of 8192 pixels among them.
 		wgpuAdapterGetLimits(Adapter, out WGPULimits limits);
 		MaxTextureSize = (int)limits.maxTextureDimension2D;
+		MaxBufferSize = Math.Min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
 		CanCompute = limits is { maxComputeWorkgroupsPerDimension: > 0, maxStorageTexturesPerShaderStage: >= 4 }; // all of compute is 0 for a GPU without
 
 		CanClampDepth = wgpuAdapterHasFeature(Adapter, WGPUFeatureName.DepthClipControl);

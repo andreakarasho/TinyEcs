@@ -64,6 +64,9 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>The largest width or height of a texture.</summary>
 	public abstract int MaxTextureSize { get; }
 
+	/// <summary>The largest buffer that it makes and that shaders read, in bytes. 128 MiB unless the implementation says otherwise, which is what WebGPU promises; it stays the same.</summary>
+	public virtual ulong MaxBufferSize => 128 << 20;
+
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
 	public virtual bool CanClampDepth => false;
 
