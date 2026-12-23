@@ -1269,20 +1269,19 @@ On an RTX 4080, in 1600x900:
 | `TinyEcsRender --stress 100000`: moving sprites | 7 to 12 ms | not measured |
 | `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 2 to 3 ms | 2 to 3 ms |
 
-What the effects add to that: the average frame of `TinyEcsRender3d --stress 10000 --frames 600 --size 1920x1080 --effects ...` on the same machine.
-
-<!-- TO BE MEASURED: the numbers of this table, by the controller of the plan. -->
+What the effects cost: in a window of 2400x1350 with 10,000 cubes all of them add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
+the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot out.png --scale 4 --effects ...`, 5120x2880 pixels, on the same machine.
 
 | `--effects` | Vulkan | DirectX 12 |
 |---|---|---|
-| `none` | TO BE MEASURED | TO BE MEASURED |
-| `sky` | TO BE MEASURED | TO BE MEASURED |
-| `light` | TO BE MEASURED | TO BE MEASURED |
-| `fog` | TO BE MEASURED | TO BE MEASURED |
-| `bloom`, and with it `Hdr` | TO BE MEASURED | TO BE MEASURED |
-| `fxaa`, in place of `Msaa` | TO BE MEASURED | TO BE MEASURED |
-| `sky,light,fog,bloom`, with `Msaa` | TO BE MEASURED | TO BE MEASURED |
-| `all` | TO BE MEASURED | TO BE MEASURED |
+| `none` | 3.0 ms | 2.7 ms |
+| `sky` | 3.1 ms | 2.9 ms |
+| `light` | 3.2 ms | 2.8 ms |
+| `fog` | 3.0 ms | 2.8 ms |
+| `bloom`, and with it `Hdr` | 3.4 ms | 3.1 ms |
+| `fxaa`, in place of `Msaa` | 2.9 ms | 2.7 ms |
+| `sky,light,fog,bloom`, with `Msaa` | 3.9 ms | 3.5 ms |
+| `all` | 3.5 ms | 3.3 ms |
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
