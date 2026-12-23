@@ -105,12 +105,10 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: > 3, AlphaMask.Count: 1, Transparent.Count: 3 });
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes and the screen.
+		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: 5, AlphaMask.Count: 1, Transparent.Count: 3 });
 
-		var before = GC.GetAllocatedBytesForCurrentThread();
-		for (var i = 0; i < 100; i++)
-			_h.App.Update();
-		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
@@ -121,7 +119,9 @@ public sealed class AllocationTests : UiScene
 	[GpuFact]
 	public void ThousandMovingMeshesAllocateNothing()
 	{
-		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		using var executor = new ThreadedSystemExecutor(4);
+		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), executor: executor);
+		_h.App.FewThings = 1000;
 		var world = _h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = _h.Target } });
 		var mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid());
@@ -135,12 +135,12 @@ public sealed class AllocationTests : UiScene
 		}).InStage(Stage.Update).Build();
 		for (var i = 0; i < 60; i++)
 			_h.App.Update();
-		Assert.Equal(1000, _h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>().Previous.Count);
+		var extracted = _h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>();
+		Assert.Equal((10, 1000, 1000), (extracted.Parts, extracted.Count, extracted.PreviousCount));
+		// One for the mesh and the material that all of them have.
+		Assert.Single(_h.Render.App.GetResource<RenderPhases>()[0].Opaque);
 
-		var before = GC.GetAllocatedBytesForCurrentThread();
-		for (var i = 0; i < 100; i++)
-			_h.App.Update();
-		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
 	}
 

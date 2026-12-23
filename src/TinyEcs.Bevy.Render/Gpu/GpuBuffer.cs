@@ -34,6 +34,9 @@ internal sealed class GpuBuffer<T>(string label, BufferUsage usage) : IDisposabl
 		return _items.AsSpan(Count - count, count);
 	}
 
+	/// <summary>All of them, to write where <see cref="AddRange"/> made room, on any thread. Good until something else is added.</summary>
+	public Span<T> Items => _items.AsSpan(0, Count);
+
 	public unsafe void Upload(RenderDevice device)
 	{
 		if (Count == 0)

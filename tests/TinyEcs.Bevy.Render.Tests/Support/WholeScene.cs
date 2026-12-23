@@ -17,10 +17,12 @@ internal static class WholeScene
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
 	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
-	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true)
+	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4)
 	{
-		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
 		var (app, world) = (h.App, h.App.GetWorld());
+		app.FewThings = 1;
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
 		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
