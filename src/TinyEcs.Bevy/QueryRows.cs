@@ -30,6 +30,9 @@ internal sealed class QueryRows
 		return _rows;
 	}
 
+	/// <summary>How many rows <see cref="Of"/> gives.</summary>
+	public int CountOf(int part, int parts) => (int)((long)_rows * (part + 1) / parts) - (int)((long)_rows * part / parts);
+
 	/// <summary>The rows of one part, in the order of the queries: those of all parts, one after another, are the whole. A part may have none.</summary>
 	public Enumerator Of(int part, int parts)
 		=> new(CollectionsMarshal.AsSpan(_archetypes), (int)((long)_rows * part / parts), (int)((long)_rows * (part + 1) / parts));

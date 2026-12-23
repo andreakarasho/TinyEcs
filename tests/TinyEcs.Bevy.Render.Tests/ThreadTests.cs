@@ -14,9 +14,8 @@ public class ThreadTests
 	[InlineData(4)]
 	public void VisibilityIsThatOfOneThread(int workers)
 	{
-		using var executor = new ThreadedSystemExecutor(workers);
 		var alone = VisibilityOf(null);
-		var together = VisibilityOf(executor);
+		var together = VisibilityOf(new ThreadedSystemExecutor(workers));
 		Assert.Equal(alone, together);
 		foreach (var frame in alone)
 		{
@@ -101,8 +100,7 @@ public class ThreadTests
 	[InlineData(4)]
 	public void ExtractionKeepsItsOrder(int workers)
 	{
-		using var executor = new ThreadedSystemExecutor(workers);
-		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice(), executor: executor);
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice(), executor: new ThreadedSystemExecutor(workers));
 		h.App.FewThings = 1;
 		var world = h.App.GetWorld();
 		var random = new Random(4);
@@ -184,8 +182,7 @@ public class ThreadTests
 	[InlineData(4)]
 	public void ReportsAreThoseOfOneThread(int workers)
 	{
-		using var executor = new ThreadedSystemExecutor(workers);
-		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice(), executor: executor);
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice(), executor: new ThreadedSystemExecutor(workers));
 		h.App.FewThings = 1;
 		h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 50)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		var bumps = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { NormalMapTexture = h.Images.Add(Image.FromPixels(1, 1, [128, 128, 255, 255])) });

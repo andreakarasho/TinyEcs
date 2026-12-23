@@ -119,8 +119,7 @@ public sealed class AllocationTests : UiScene
 	[GpuFact]
 	public void ThousandMovingMeshesAllocateNothing()
 	{
-		using var executor = new ThreadedSystemExecutor(4);
-		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), executor: executor);
+		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), executor: new ThreadedSystemExecutor(4));
 		_h.App.FewThings = 1000;
 		var world = _h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = _h.Target } });

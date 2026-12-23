@@ -52,16 +52,14 @@ internal sealed class MeshScene : IDisposable
 
 	public readonly BlankDevice Device = new() { KeepsData = true };
 	public readonly RenderHarness H;
-	private readonly SystemExecutor? _executor;
 	private readonly Dictionary<ulong, Vector3> _ways = [];
 	private Dictionary<ulong, Matrix4x4> _last = [];
 
 	/// <param name="workers">Threads beside the caller, which get all that can be done in parts; null for an app without any.</param>
 	public MeshScene(int? workers, int things)
 	{
-		_executor = workers is { } count ? new ThreadedSystemExecutor(count) : null;
-		H = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: Device, executor: _executor);
-		if (_executor is not null)
+		H = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: Device, executor: workers is { } count ? new ThreadedSystemExecutor(count) : null);
+		if (workers is not null)
 			H.App.FewThings = 1;
 		var world = H.App.GetWorld();
 		var stamps = new Stamps(Device);
@@ -223,9 +221,5 @@ internal sealed class MeshScene : IDisposable
 		}
 	}
 
-	public void Dispose()
-	{
-		H.Dispose();
-		(_executor as IDisposable)?.Dispose();
-	}
+	public void Dispose() => H.Dispose();
 }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Pbr;
@@ -26,6 +27,10 @@ internal sealed class MeshGroups
 		public int LastNumber;
 	}
 
+	// Left free at the end of Part.Counts, 128 bytes: the garbage collector puts small arrays beside each other, and threads that write to
+	// the same cache line wait for each other. With three groups that took a third longer.
+	private const int Apart = 32;
+
 	private readonly List<Part> _parts = [];
 	private int _views, _used;
 	// Of all parts: the numbers of the groups, the groups by these, and sorted; and by number where a group is among the sorted ones.
@@ -33,7 +38,7 @@ internal sealed class MeshGroups
 	private readonly List<ulong> _groups = [];
 	private ulong[] _sorted = [];
 	private int[] _ranks = [], _order = [];
-	// By rank and view: how many there are in all parts, and then where those of the next part go.
+	// By view and rank: how many there are in all parts, and then where those of the next part go.
 	private int[] _totals = [];
 	private bool _isStale;
 	private readonly List<(ulong Group, int First, int Count)> _filled = [];
@@ -63,7 +68,7 @@ internal sealed class MeshGroups
 				part.Groups.Clear();
 				part.Shared.Clear();
 			}
-			Reserve(ref part.Counts, part.Groups.Count * views);
+			Reserve(ref part.Counts, part.Groups.Count * views + Apart);
 			Array.Clear(part.Counts, 0, part.Groups.Count * views);
 			(part.Called, part.Placed) = (0, 0);
 			part.LastNumber = -1;
@@ -92,7 +97,7 @@ internal sealed class MeshGroups
 		number = part.Groups.Count;
 		part.Groups.Add(group);
 		var first = number * _views;
-		Reserve(ref part.Counts, first + _views);
+		Reserve(ref part.Counts, first + _views + Apart);
 		Array.Clear(part.Counts, first, _views);
 		return number;
 	}
@@ -126,18 +131,15 @@ internal sealed class MeshGroups
 		{
 			var part = _parts[i];
 			kept += part.Groups.Count;
-			var from = 0;
 			for (var number = 0; number < part.Shared.Count && i < _used; number++)
 			{
-				var to = _ranks[part.Shared[number]] * _views;
-				var any = 0;
-				for (var view = 0; view < _views; view++)
-				{
-					any |= part.Counts[from];
-					_totals[to + view] += part.Counts[from++];
-				}
-				if (any != 0)
+				var rank = _ranks[part.Shared[number]];
+				var counts = part.Counts.AsSpan(number * _views, _views);
+				var view = Filled(counts, 0);
+				if (view < _views)
 					needed++;
+				for (; view < _views; view = Filled(counts, view + 1))
+					_totals[view * count + rank] += counts[view];
 			}
 		}
 		// What is gone costs memory, and time for each view.
@@ -148,14 +150,11 @@ internal sealed class MeshGroups
 		Total = 0;
 		for (var view = 0; view < _views; view++)
 		{
-			for (var rank = 0; rank < count; rank++)
+			var totals = _totals.AsSpan(view * count, count);
+			for (var rank = Filled(totals, 0); rank < count; rank = Filled(totals, rank + 1))
 			{
-				ref var total = ref _totals[rank * _views + view];
-				var first = Total;
-				Total += total;
-				if (total > 0)
-					_filled.Add((_sorted[rank], first, total));
-				total = first;
+				_filled.Add((_sorted[rank], Total, totals[rank]));
+				(totals[rank], Total) = (Total, Total + totals[rank]);
 			}
 			_ends.Add(_filled.Count);
 		}
@@ -163,19 +162,29 @@ internal sealed class MeshGroups
 		for (var i = 0; i < _used; i++)
 		{
 			var part = _parts[i];
-			var from = 0;
-			foreach (var shared in part.Shared)
+			for (var number = 0; number < part.Shared.Count; number++)
 			{
-				var to = _ranks[shared] * _views;
-				for (var view = 0; view < _views; view++)
+				var rank = _ranks[part.Shared[number]];
+				var counts = part.Counts.AsSpan(number * _views, _views);
+				for (var view = Filled(counts, 0); view < _views; view = Filled(counts, view + 1))
 				{
-					ref var next = ref _totals[to + view];
-					var own = part.Counts[from];
-					part.Counts[from++] = next;
-					next += own;
+					ref var next = ref _totals[view * count + rank];
+					(counts[view], next) = (next, next + counts[view]);
 				}
 			}
 		}
+	}
+
+	// The first that is not 0, from one on. Most are 0 where there are many views, the maps of lights, as each sees little.
+	// shortcut: with 57 views and a group for each of 1,000 meshes, one thread takes 0.06 ms longer than sorting did. A list of the counts
+	// that are not 0, kept by Add, would spare the search.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private static int Filled(ReadOnlySpan<int> counts, int from)
+	{
+		if (from >= counts.Length || counts[from] != 0)
+			return from;
+		var more = counts[from..].IndexOfAnyExcept(0);
+		return more < 0 ? counts.Length : from + more;
 	}
 
 	private void Sort()

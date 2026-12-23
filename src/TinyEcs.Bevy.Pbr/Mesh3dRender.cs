@@ -64,9 +64,15 @@ internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 
 	private void ExtractPart(int part, int parts)
 	{
-		var (extracted, before) = _parts[part];
-		extracted.Clear();
-		before.Clear();
+		// Written through spans, with the count in a local: List.Add writes to the list itself, and those of two parts may share a
+		// cache line. That took up to three times as long, in some runs of an app and not in others.
+		var (meshList, beforeList) = _parts[part];
+		var room = _rows.CountOf(part, parts);
+		CollectionsMarshal.SetCount(meshList, room);
+		CollectionsMarshal.SetCount(beforeList, _prepasses.IsWanted ? room : 0);
+		var extracted = CollectionsMarshal.AsSpan(meshList);
+		var before = CollectionsMarshal.AsSpan(beforeList);
+		var found = 0;
 		foreach (var (archetype, first, count) in _rows.Of(part, parts))
 		{
 			var meshes = QueryRows.Column<Mesh3d>(archetype).Slice(first, count);
@@ -87,7 +93,7 @@ internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 					continue;
 				var box = boxes[i];
 				var layer = layers[i];
-				extracted.Add(new()
+				extracted[found] = new()
 				{
 					Mesh = meshes[i].Mesh,
 					Material = materials[i].Material,
@@ -98,11 +104,14 @@ internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 					Seen = seen[i].Value,
 					Casts = casts,
 					Receives = receives,
-				});
-				if (_prepasses.IsWanted)
-					before.Add(_prepasses.Before(previous[i], worlds[i].Value));
+				};
+				if (!before.IsEmpty)
+					before[found] = _prepasses.Before(previous[i], worlds[i].Value);
+				found++;
 			}
 		}
+		CollectionsMarshal.SetCount(meshList, found);
+		CollectionsMarshal.SetCount(beforeList, before.IsEmpty ? 0 : found);
 	}
 }
 
