@@ -379,7 +379,7 @@ public sealed class TemporalTests : LitScene
 			{
 				static float Seen(float light) => light / (1 + light);
 				var all = expected.Select(way => Seen(way[i].X));
-				Assert.True(Seen(got[i].Red) >= all.Min() - 0.001f && Seen(got[i].Red) <= all.Max() + 0.001f && Math.Abs(got[i].Alpha - Math.Min(expected[0][i].W, 1 / 0.015f)) < 0.1f,
+				Assert.True(Seen(got[i].Red) >= all.Min() - 0.001f && Seen(got[i].Red) <= all.Max() + 0.001f && Math.Abs(got[i].Alpha - Math.Min(expected[0][i].W, 1 / EffectMath.LeastShare)) < 0.1f,
 					$"{frame}: ({i % 64}, {i / 64}): expected {string.Join(", ", expected.Select(way => way[i]))}, got {got[i]}, new is {light[i]}");
 			}
 			if (isHdr)
@@ -388,8 +388,105 @@ public sealed class TemporalTests : LitScene
 		}
 	}
 
-	/// <summary>A picture after a red square of 12 pixels went across it in 8 frames, or not, and it rested for some more.</summary>
-	private byte[] AfterSquare(ulong square, bool isSeen, int rest = 16)
+	/// <summary>
+	/// No more is left of what was there than the shares of the frames since then allow, of the most that light can differ here: 1, and with <see cref="Hdr"/> 1/2, as it is mixed as c / (1 + c) there.
+	/// Bytes are a step beside it.
+	/// </summary>
+	/// <param name="but">How many pixels may have more. For where the clipping leaves a pixel two colours to rest at: which of them it has depends on what was there before, and stays so for ever.</param>
+	private static void HasFaded(byte[] without, byte[] with, bool isHdr, int frames, float sure, int but = 0)
+	{
+		var left = EffectMath.Left(frames, sure) * (isHdr ? 0.5f : 1);
+		Vector3 Mixed(byte[] picture, int i)
+		{
+			Vector3 light = new(Linear(picture[i]), Linear(picture[i + 1]), Linear(picture[i + 2]));
+			return isHdr ? light / (1 + Math.Max(light.X, Math.Max(light.Y, light.Z))) : light;
+		}
+		var differences = Enumerable.Range(0, with.Length / 4).Select(i => Vector3.Abs(Mixed(with, i * 4) - Mixed(without, i * 4))).Select(d => Math.Max(d.X, Math.Max(d.Y, d.Z))).ToArray();
+		var most = left + (Linear(255) - Linear(254)) * (isHdr ? 0.5f : 1);
+		Assert.True(differences.Count(d => d > most) <= but, $"after {frames} frames up to {differences.Max()} is left, and may be {most}; {differences.Count(d => d > most)} pixels have more; in bytes up to "
+			+ $"{Enumerable.Range(0, with.Length).Max(i => Math.Abs(with[i] - without[i]))}");
+	}
+
+	/// <summary>60 tiles of many colours, turned a little, over a grey wall.</summary>
+	private Handle<StandardMaterial>[] Tiles(bool isLit)
+	{
+		Wall(new() { BaseColor = Grey(0.5f), Unlit = !isLit, PerceptualRoughness = 1, Reflectance = 0 });
+		var random = new Random(1);
+		return [.. Enumerable.Range(0, 60).Select(i =>
+		{
+			var material = Standard.Add(new() { BaseColor = Color.Srgb(random.NextSingle(), random.NextSingle(), random.NextSingle()), Unlit = !isLit, PerceptualRoughness = 1, Reflectance = 0 });
+			Spawn(Meshes.Add(Mesh.Rectangle(7 * s_pixel, 7 * s_pixel)), material, new Transform
+			{
+				Translation = new((i % 8 * 8 - 28) * s_pixel, (28 - i / 8 * 8) * s_pixel, 0.05f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, random.NextSingle()),
+			});
+			return material;
+		})];
+	}
+
+	// Nothing moves there, so the history is trusted most. Of 4096 pixels 4 to 6 have two colours to rest at; without the clipping there is none, and all are within the limit.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ChangedMaterialFades(bool isHdr)
+	{
+		if (isHdr)
+			Seen.Set<Hdr>().Set(Tonemapping.None);
+		var tiles = Tiles(isLit: false);
+		byte[] Play(bool isDarkened)
+		{
+			void Scale(float by)
+			{
+				foreach (var tile in isDarkened ? tiles : [])
+				{
+					ref var color = ref Standard.GetMut(tile).BaseColor;
+					color = Color.Srgb(color.R * by, color.G * by, color.B * by);
+				}
+			}
+			Seen.Set(new TemporalAntiAliasing());
+			Frames(40);
+			Scale(0.3f);
+			Frames(40);
+			Scale(1 / 0.3f);
+			Frames(63);
+			return Picture();
+		}
+		HasFaded(Play(false), Play(true), isHdr, 64, 1 / EffectMath.LeastShare, but: 8);
+	}
+
+	// Of a thing beside the picture that goes by: it falls on what rests.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ShadowFades(bool isHdr)
+	{
+		if (isHdr)
+			Seen.Set<Hdr>().Set(Tonemapping.None);
+		Tiles(isLit: true);
+		// A white tile gives nearly 1.
+		Light(new DirectionalLight { Illuminance = 4500, ShadowMapsEnabled = true }, Towards(0, 1.25f, 1));
+		var caster = Spawn(Meshes.Add(Mesh.Cuboid(1.5f, 1, 1)), Unlit(Color.White), At(-50, 2.5f, 2));
+		byte[] Play(bool isSeen)
+		{
+			Seen.Set(new TemporalAntiAliasing());
+			Frames(40);
+			for (var i = 0; i < 40; i++)
+			{
+				World.Get<Transform>(caster).Translation.X = isSeen ? i * 0.05f - 1 : -50;
+				Frame();
+			}
+			var there = Picture();
+			World.Get<Transform>(caster).Translation.X = -50;
+			Frames(63);
+			var after = Picture();
+			if (isSeen)
+				Assert.True(there.Zip(after).Count(both => both.Second - both.First > 60) > 500, "there was no shadow");
+			return after;
+		}
+		HasFaded(Play(false), Play(true), isHdr, 64, 1 / EffectMath.LeastShare, but: 8);
+	}
+
+	/// <summary>A picture after a square of 12 pixels went across it in 8 frames, or not, and it rested for some more.</summary>
+	private byte[] AfterSquare(ulong square, bool isSeen, int rest = 16, bool isBlue = false)
 	{
 		ref var at = ref World.Get<Transform>(square);
 		at.Translation = new(0, isSeen ? 0 : 50, 0.5f);
@@ -401,7 +498,7 @@ public sealed class TemporalTests : LitScene
 			World.Get<Transform>(square).Translation.X = (i * 8 - 28) * s_pixel;
 			Frame();
 			if (isSeen)
-				Assert.True(Pixel(4 + i * 8) is { R: > 200, G: < 100 }, $"{i}: {Pixel(4 + i * 8)}");
+				Assert.True(Pixel(4 + i * 8) is var (r, g, b, _) && (isBlue ? b : r) > 200 && g < 100, $"{i}: {Pixel(4 + i * 8)}");
 		}
 		World.Get<Transform>(square).Translation.X = 50;
 		Frames(rest - 1);
@@ -415,12 +512,11 @@ public sealed class TemporalTests : LitScene
 	public void LittleIsLeftAtEdges(bool isHdr)
 	{
 		if (isHdr)
-			Seen.Set<Hdr>();
+			Seen.Set<Hdr>().Set(Tonemapping.None);
 		Wall(Unlit(Grey(0.5f)));
-		Square(30, Unlit(Grey(0.9f)), new Transform { Translation = new(0, 0, 0.1f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
-		var square = Square(12, Unlit(Color.Srgb(1, 0.1f, 0.05f)));
-		byte[] without = AfterSquare(square, isSeen: false, rest: 48), with = AfterSquare(square, isSeen: true, rest: 48);
-		AreAlike(without, with, 8);
+		Square(30, Unlit(Color.Srgb(1, 0.1f, 0.05f)), new Transform { Translation = new(0, 0, 0.1f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
+		var square = Square(12, Unlit(Color.Srgb(0.05f, 0.1f, 1)));
+		HasFaded(AfterSquare(square, isSeen: false, rest: 48, isBlue: true), AfterSquare(square, isSeen: true, rest: 48, isBlue: true), isHdr, 48, 1);
 	}
 
 	[GpuTheory]

@@ -39,7 +39,8 @@ internal sealed class TemporalRender : IDisposable
 		@group(0) @binding(3) var motions: texture_2d<f32>;
 		@group(0) @binding(4) var depths: texture_depth_2d;
 
-		const least_share = 0.015;
+		// (own) Two rounds of the jitter. Bevy has 0.015, with which what changes without moving, as a shadow that goes by, stays at edges for seconds.
+		const least_share = 1.0 / 16;
 		const most_share = 0.1;
 
 		fn largest(v: vec3f) -> f32 {
@@ -144,8 +145,8 @@ internal sealed class TemporalRender : IDisposable
 			let beyond = to_ycocg(history_at(place, size)) - mean;
 			let before = from_ycocg(mean + beyond / max(largest(abs(beyond) / (deviation + 1e-8)), 1));
 
-			// (own) In how many frames the pixel rested, so that the picture becomes the mean of them. Bevy counts ten for each, and with that soon hardly takes anything new: at an edge the
-			// colours of what went by stay for seconds.
+			// (own) In how many frames the pixel rested. The share is the most for ten of them, and then falls with each to the least. Bevy counts ten for each, and with that is at its least before
+			// what went by is gone from the edges.
 			let sureness = select(1, min(textureLoad(history, pixel, 0).a + 1, 1 / least_share), all(abs(way) < vec2f(0.01)));
 			let mixed = restored(mix(before, compressed(now), clamp(1 / sureness, least_share, most_share)));
 			return Output(vec4f(mixed, now.a), vec4f(mixed, sureness));

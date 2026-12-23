@@ -64,6 +64,22 @@ internal static class EffectMath
 	/// <summary>How many pixels to the right and down the picture is moved for <c>TemporalAntiAliasing</c>, in each of eight frames.</summary>
 	public static readonly Vector2[] Jitter = [new(0, 0), new(0, -0.1667f), new(-0.25f, 0.1667f), new(0.25f, -0.3889f), new(-0.375f, -0.0556f), new(0.125f, 0.2778f), new(-0.125f, -0.2778f), new(0.375f, 0.0556f)];
 
+	/// <summary>The least that <c>TemporalAntiAliasing</c> takes of a new picture. Bevy: 0.015.</summary>
+	public const float LeastShare = 1 / 16f;
+
+	/// <summary>How much of a picture <c>TemporalAntiAliasing</c> still has after so many frames at rest.</summary>
+	/// <param name="sure">How sure it was of that picture: 1 when something moved there, and 1 / <see cref="LeastShare"/> at most.</param>
+	public static float Left(int frames, float sure)
+	{
+		var left = 1f;
+		for (var i = 0; i < frames; i++)
+		{
+			sure = Math.Min(sure + 1, 1 / LeastShare);
+			left *= 1 - Math.Clamp(1 / sure, LeastShare, 0.1f);
+		}
+		return left;
+	}
+
 	/// <summary>The light of a picture after <c>TemporalAntiAliasing</c>, row by row; W is how sure it is of it.</summary>
 	/// <param name="history">What this gave for the last frame.</param>
 	/// <param name="slip">How many pixels beside the right places it reads the history.</param>
@@ -115,7 +131,7 @@ internal static class EffectMath
 				var beyond = Vector3.Abs((YCoCg(old / weights) - mean) / deviation);
 				old = Vector3.Clamp(Rgb(mean + (YCoCg(old / weights) - mean) / Math.Max(1, Math.Max(beyond.X, Math.Max(beyond.Y, beyond.Z)))), Vector3.Zero, Vector3.One);
 				sure = Math.Abs(way.X) < 0.01f && Math.Abs(way.Y) < 0.01f ? history[y * width + x].W + 1 : 1;
-				share = Math.Clamp(1 / sure, 0.015f, 0.1f);
+				share = Math.Clamp(1 / sure, LeastShare, 0.1f);
 			}
 			var color = Vector3.Lerp(old, current, share);
 			mixed[y * width + x] = new(isHdr ? color / (1 - Math.Max(color.X, Math.Max(color.Y, color.Z))) : color, sure);
