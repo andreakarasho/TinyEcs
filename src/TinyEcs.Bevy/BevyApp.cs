@@ -560,7 +560,7 @@ public partial class App
 
 	internal readonly TinyEcs.World _world;
 	private readonly AppState _appState = new();
-	private readonly SystemExecutor _executor;
+	internal readonly SystemExecutor _executor;
 	// Stage.Startup always runs sequentially regardless of the chosen executor,
 	// for deterministic initialization. Stateless, so one shared instance.
 	private static readonly SequentialSystemExecutor StartupExecutor = new();

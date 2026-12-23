@@ -82,7 +82,7 @@ public sealed class ThreadedSystemExecutor : SystemExecutor, IDisposable
 {
 	private readonly int _workers;
 	private readonly Action<int, int> _runSystem;
-	private ParallelSystemExecutor? _pool;
+	internal ParallelSystemExecutor? _pool;
 	internal ParallelSystemExecutor? _parts; // only who has set _partsBusy touches it
 	private bool _partsBusy;
 
