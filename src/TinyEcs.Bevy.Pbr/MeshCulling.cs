@@ -1,0 +1,374 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.Pbr;
+
+/// <summary>What is kept of a thing beside its matrix, as the shader takes it. All numbers are finite.</summary>
+internal struct CullBounds
+{
+	/// <summary>In <see cref="Group"/>: whether it is left out where its box is not seen, whether it casts shadows, and whether it blends, which no camera takes from the table.</summary>
+	public const uint Culled = 1u << 31, Casts = 1u << 30, Blends = 1u << 29;
+
+	/// <summary>The middle of its <see cref="Aabb"/>.</summary>
+	public Vector3 Center;
+	/// <summary>The number of its group in the low 29 bits, and the three flags.</summary>
+	public uint Group;
+	/// <summary>Of its <see cref="Aabb"/>.</summary>
+	public Vector3 HalfExtents;
+	/// <summary>Its <see cref="RenderLayers"/>; 0 is seen by nothing.</summary>
+	public uint Layers;
+
+	/// <param name="world">Where it is.</param>
+	/// <param name="box">default without one.</param>
+	/// <param name="isCulled">False too for a thing without an <see cref="Aabb"/>.</param>
+	/// <param name="casts">Whether it casts shadows.</param>
+	/// <param name="blends">Whether its material blends.</param>
+	/// <param name="layers">None when it is hidden.</param>
+	/// <param name="group">Its number in <see cref="MeshTable.Groups"/>.</param>
+	public static CullBounds Of(in MeshInstance world, in Aabb box, bool isCulled, bool casts, bool blends, RenderLayers layers, int group)
+	{
+		var (center, half) = (box.Center, box.HalfExtents);
+		if (isCulled)
+		{
+			// More than any number here, and than what CullView.Sees makes of them.
+			Vector3 x = Vector3.Abs(world.XAxis), y = Vector3.Abs(world.YAxis), z = Vector3.Abs(world.ZAxis), c = Vector3.Abs(center), h = Vector3.Abs(half);
+			var sum = x + y + z + Vector3.Abs(world.Origin) + c + h + x * (c.X + h.X) + y * (c.Y + h.Y) + z * (c.Z + h.Z);
+			// Not `>`: it may be no number.
+			if (!(sum.X + sum.Y + sum.Z <= CullView.Farthest))
+			{
+				isCulled = false;
+				// What is not a number is outside of everything.
+				if (!(ExtractedLight.IsFinite(world.XAxis) && ExtractedLight.IsFinite(world.YAxis) && ExtractedLight.IsFinite(world.ZAxis) && ExtractedLight.IsFinite(world.Origin))
+					|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
+					layers.Mask = 0;
+			}
+		}
+		if (!isCulled)
+			(center, half) = (ExtractedLight.IsFinite(center) ? center : default, ExtractedLight.IsFinite(half) ? half : default);
+		return new()
+		{
+			Center = center,
+			Group = (uint)group | (isCulled ? Culled : 0) | (casts ? Casts : 0) | (blends ? Blends : 0),
+			HalfExtents = half,
+			Layers = layers.Mask,
+		};
+	}
+}
+
+/// <summary>What a camera or a shadow map sees, as the shader takes it: 128 bytes. All numbers are finite.</summary>
+internal struct CullView
+{
+	/// <summary>No number of a thing that is culled is larger, nor what is computed of it: what is farther away than this is not told apart, and squares of it are still numbers.</summary>
+	public const float Farthest = 1e15f;
+
+	// What rounding may take from the numbers that a distance is made of, with some to spare: 24 times 2^-24, here and in Frustum together.
+	// Without it a thing that touches a plane could be missing, or be there on one GPU and not on another.
+	private const float Rounding = 4e-6f;
+
+	[InlineArray(6)]
+	private struct SixPlanes
+	{
+		private Vector4 _first;
+	}
+
+	// Of length 1, unlike those of Frustum.
+	private SixPlanes _planes;
+	private Vector3 _position;
+	private float _range;
+	// _wanted is what _asked has to be of the flags of CullBounds.
+	private uint _layers, _asked, _wanted, _hasRange;
+
+	public static CullView Of(in ExtractedView camera) => Of(camera.Frustum, camera.Layers, asked: CullBounds.Blends, wanted: 0);
+
+	public static CullView Of(in ShadowView map)
+	{
+		var view = Of(map.Frustum, map.Layers, asked: CullBounds.Casts, wanted: CullBounds.Casts);
+		// All that can be told apart is within a range that is larger.
+		if (!map.IsOfCube || map.Range >= Farthest)
+			return view;
+		var position = ExtractedLight.IsFinite(map.Position) ? Vector3.Clamp(map.Position, new(-Farthest), new(Farthest)) : default;
+		var size = Vector3.Abs(position);
+		var range = float.IsFinite(map.Range) ? MathF.Min(MathF.Abs(map.Range), Farthest) : 0;
+		(view._position, view._range, view._hasRange) = (position, range + Rounding * (range + size.X + size.Y + size.Z), 1);
+		return view;
+	}
+
+	private static CullView Of(in Frustum frustum, RenderLayers layers, uint asked, uint wanted)
+	{
+		CullView view = new() { _layers = layers.Mask, _asked = asked, _wanted = wanted };
+		for (var i = 0; i < 6; i++)
+			view._planes[i] = PlaneOf(frustum.Planes[i]);
+		return view;
+	}
+
+	private static Vector4 PlaneOf(Vector4 plane)
+	{
+		var normal = plane.AsVector3();
+		// First by the largest: the square of a number may be too large or too small.
+		var largest = MathF.Max(MathF.Max(MathF.Abs(normal.X), MathF.Abs(normal.Y)), MathF.Abs(normal.Z));
+		// It does not depend on the place.
+		if (largest == 0)
+			return new(0, 0, 0, plane.W >= 0 ? Farthest : -Farthest);
+		normal /= largest;
+		var length = normal.Length();
+		var w = plane.W / largest / length;
+		// What is not a number has nothing on its inner side.
+		if (!ExtractedLight.IsFinite(normal) || float.IsNaN(w))
+			return new(0, 0, 0, -Farthest);
+		return new(normal / length, Math.Clamp(w + Rounding * MathF.Abs(w), -Farthest, Farthest));
+	}
+
+	/// <summary>Whether it has a thing in it. Barely outside counts as inside, never the other way round.</summary>
+	public readonly bool Sees(in MeshInstance world, in CullBounds bounds) => (Sees(CullBoxes.Of(new(in world), new(in bounds))) & 1) != 0;
+
+	/// <summary>The same for up to eight things: a bit for each.</summary>
+	public readonly uint Sees(in CullBoxes box)
+	{
+		var isAsked = ~Vector256.Equals(box.Layers & Vector256.Create(_layers), Vector256<uint>.Zero) & Vector256.Equals(box.Group & Vector256.Create(_asked), Vector256.Create(_wanted));
+
+		var isInside = Vector256<float>.AllBitsSet;
+		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
+		{
+			var distance = box.CenterX * plane.X + box.CenterY * plane.Y + box.CenterZ * plane.Z + Vector256.Create(plane.W);
+			var reach = Vector256.Abs(box.XAxisX * plane.X + box.XAxisY * plane.Y + box.XAxisZ * plane.Z)
+				+ Vector256.Abs(box.YAxisX * plane.X + box.YAxisY * plane.Y + box.YAxisZ * plane.Z)
+				+ Vector256.Abs(box.ZAxisX * plane.X + box.ZAxisY * plane.Y + box.ZAxisZ * plane.Z);
+			isInside &= Vector256.GreaterThanOrEqual(distance + reach + box.Slack, Vector256<float>.Zero);
+		}
+		if (_hasRange != 0)
+		{
+			// Of the box around it that is not turned.
+			var beyondX = Vector256.Max(Vector256.Abs(box.CenterX - Vector256.Create(_position.X)) - box.HalfX - box.Slack, Vector256<float>.Zero);
+			var beyondY = Vector256.Max(Vector256.Abs(box.CenterY - Vector256.Create(_position.Y)) - box.HalfY - box.Slack, Vector256<float>.Zero);
+			var beyondZ = Vector256.Max(Vector256.Abs(box.CenterZ - Vector256.Create(_position.Z)) - box.HalfZ - box.Slack, Vector256<float>.Zero);
+			isInside &= Vector256.LessThanOrEqual(beyondX * beyondX + beyondY * beyondY + beyondZ * beyondZ, Vector256.Create(_range * _range));
+		}
+
+		var isCulled = ~Vector256.Equals(box.Group & Vector256.Create(CullBounds.Culled), Vector256<uint>.Zero);
+		return (isAsked & (isInside.AsUInt32() | ~isCulled)).ExtractMostSignificantBits();
+	}
+
+	/// <summary>What <see cref="Sees(in CullBoxes)"/> needs of up to eight things: the first part of the formula, which is the same for each view.</summary>
+	internal struct CullBoxes
+	{
+		/// <summary>In the world: the middle, the axes from there to the sides, and half of the box around it that is not turned.</summary>
+		public Vector256<float> CenterX, CenterY, CenterZ, XAxisX, XAxisY, XAxisZ, YAxisX, YAxisY, YAxisZ, ZAxisX, ZAxisY, ZAxisZ, HalfX, HalfY, HalfZ;
+		/// <summary>What rounding may have taken.</summary>
+		public Vector256<float> Slack;
+		public Vector256<uint> Group, Layers;
+
+		public static CullBoxes Of(ReadOnlySpan<MeshInstance> worlds, ReadOnlySpan<CullBounds> bounds)
+		{
+			// Turned round: a row for each number, with that of all things. What is not there is on no layer.
+			const int Lanes = 8, OfWorld = 12, OfBounds = 8;
+			Span<float> rows = stackalloc float[(OfWorld + OfBounds) * Lanes];
+			for (var i = 0; i < worlds.Length; i++)
+			{
+				var world = MemoryMarshal.Cast<MeshInstance, float>(worlds.Slice(i, 1));
+				for (var number = 0; number < world.Length; number++)
+					rows[number * Lanes + i] = world[number];
+				var bound = MemoryMarshal.Cast<CullBounds, float>(bounds.Slice(i, 1));
+				for (var number = 0; number < bound.Length; number++)
+					rows[(OfWorld + number) * Lanes + i] = bound[number];
+			}
+			var row = MemoryMarshal.Cast<float, Vector256<float>>(rows);
+			Vector256<float> centerX = row[12], centerY = row[13], centerZ = row[14], halfX = row[16], halfY = row[17], halfZ = row[18];
+
+			CullBoxes box;
+			box.CenterX = row[0] * centerX + row[3] * centerY + row[6] * centerZ + row[9];
+			box.CenterY = row[1] * centerX + row[4] * centerY + row[7] * centerZ + row[10];
+			box.CenterZ = row[2] * centerX + row[5] * centerY + row[8] * centerZ + row[11];
+			(box.XAxisX, box.XAxisY, box.XAxisZ) = (row[0] * halfX, row[1] * halfX, row[2] * halfX);
+			(box.YAxisX, box.YAxisY, box.YAxisZ) = (row[3] * halfY, row[4] * halfY, row[5] * halfY);
+			(box.ZAxisX, box.ZAxisY, box.ZAxisZ) = (row[6] * halfZ, row[7] * halfZ, row[8] * halfZ);
+			box.HalfX = Vector256.Abs(box.XAxisX) + Vector256.Abs(box.YAxisX) + Vector256.Abs(box.ZAxisX);
+			box.HalfY = Vector256.Abs(box.XAxisY) + Vector256.Abs(box.YAxisY) + Vector256.Abs(box.ZAxisY);
+			box.HalfZ = Vector256.Abs(box.XAxisZ) + Vector256.Abs(box.YAxisZ) + Vector256.Abs(box.ZAxisZ);
+			// Of the numbers before they were added: together they may be small.
+			var sizeX = Vector256.Abs(row[0] * centerX) + Vector256.Abs(row[3] * centerY) + Vector256.Abs(row[6] * centerZ) + Vector256.Abs(row[9]) + box.HalfX;
+			var sizeY = Vector256.Abs(row[1] * centerX) + Vector256.Abs(row[4] * centerY) + Vector256.Abs(row[7] * centerZ) + Vector256.Abs(row[10]) + box.HalfY;
+			var sizeZ = Vector256.Abs(row[2] * centerX) + Vector256.Abs(row[5] * centerY) + Vector256.Abs(row[8] * centerZ) + Vector256.Abs(row[11]) + box.HalfZ;
+			box.Slack = (sizeX + sizeY + sizeZ) * Rounding;
+			(box.Group, box.Layers) = (row[15].AsUInt32(), row[19].AsUInt32());
+			return box;
+		}
+	}
+}
+
+/// <summary>
+/// Finds what each view sees of a <see cref="MeshTable"/>, in the order of the table, on the threads of the app. Five steps, each a method, that a
+/// compute shader can do too: they only read what the step before has written, and nothing depends on which thread is first.
+/// </summary>
+internal sealed class CpuCulling
+{
+	// Things in a word of _bits, and words in a block.
+	private const int WordSize = 32, BlockSize = 256;
+
+	private readonly Action<int, int> _mark, _rank, _write, _drawParts;
+	private MeshTable _table = new();
+	private List<CullView> _views = [];
+	private GpuBuffer<MeshInstance> _instances = null!, _before = null!;
+	private int _cameras, _words, _blocks;
+	// By view and word: a bit for each thing that is seen; and how many are set before the word in its block.
+	private uint[] _bits = [];
+	private int[] _ranks = [];
+	// By view and block: how many there are, and from Sum on where they begin in the results. One more for each view: where these end.
+	private int[] _sums = [];
+	// By view and group.
+	private (int First, int Count)[] _draws = [];
+
+	public CpuCulling() => (_mark, _rank, _write, _drawParts) = (Mark, Rank, Write, Draws);
+
+	/// <summary>
+	/// Finds what each view sees, one view after another. The first <paramref name="cameras"/> views get their places in <paramref name="before"/>
+	/// too, the same as in <paramref name="instances"/>: the number of 3D cameras while one of them has a prepass, else 0. What was in the two is gone.
+	/// </summary>
+	public void Run(App game, MeshTable table, List<CullView> views, int cameras, GpuBuffer<MeshInstance> instances, GpuBuffer<MeshInstance> before)
+	{
+		(_table, _views, _cameras, _instances, _before) = (table, views, cameras, instances, before);
+		_words = (table.Count + WordSize - 1) / WordSize;
+		_blocks = (_words + BlockSize - 1) / BlockSize;
+		Reserve(ref _bits, views.Count * _words);
+		Reserve(ref _ranks, views.Count * _words);
+		Reserve(ref _sums, views.Count * (_blocks + 1));
+		Reserve(ref _draws, views.Count * table.Groups.Count);
+
+		var parts = game.PartsFor(table.Count);
+		game.RunParts(_mark, parts);
+		// Of a word this takes as long as the rest does of a thing, or less.
+		game.RunParts(_rank, game.PartsFor(views.Count * _words / WordSize));
+		Sum();
+		instances.Clear();
+		instances.AddRange(EndOf(views.Count));
+		before.Clear();
+		before.AddRange(EndOf(cameras));
+		game.RunParts(_write, parts);
+		game.RunParts(_drawParts, game.PartsFor(views.Count * table.Groups.Count));
+	}
+
+	/// <summary>Where a group is in the results of a view. Of one that is not seen the count is 0.</summary>
+	public (int First, int Count) Drawn(int view, int group) => _draws[view * _table.Groups.Count + group];
+
+	// Step 1: a bit for each thing and view.
+	private void Mark(int part, int parts)
+	{
+		var (from, to) = PartOf(_words, part, parts);
+		var views = CollectionsMarshal.AsSpan(_views);
+		Span<CullView.CullBoxes> boxes = stackalloc CullView.CullBoxes[WordSize / 8];
+		for (var word = from; word < to; word++)
+		{
+			var first = word * WordSize;
+			var count = Math.Min(WordSize, _table.Count - first);
+			var eights = (count + 7) / 8;
+			for (var i = 0; i < eights; i++)
+			{
+				var length = Math.Min(8, count - i * 8);
+				boxes[i] = CullView.CullBoxes.Of(_table.Worlds.AsSpan(first + i * 8, length), _table.Bounds.AsSpan(first + i * 8, length));
+			}
+			for (var view = 0; view < views.Length; view++)
+			{
+				var bits = 0u;
+				for (var i = 0; i < eights; i++)
+					bits |= views[view].Sees(boxes[i]) << i * 8;
+				_bits[view * _words + word] = bits;
+			}
+		}
+	}
+
+	// Step 2: how many are set before each word of a block, and in all of it.
+	private void Rank(int part, int parts)
+	{
+		var (from, to) = PartOf(_views.Count * _blocks, part, parts);
+		for (var i = from; i < to; i++)
+		{
+			var (view, block) = Math.DivRem(i, _blocks);
+			var sum = 0;
+			for (var word = block * BlockSize; word < Math.Min((block + 1) * BlockSize, _words); word++)
+			{
+				var at = view * _words + word;
+				_ranks[at] = sum;
+				sum += BitOperations.PopCount(_bits[at]);
+			}
+			_sums[view * (_blocks + 1) + block] = sum;
+		}
+	}
+
+	// Step 3: where each block begins in the results. Here a view begins where the one before ends; where nobody knows how many there will be,
+	// it has to begin at view * Count, and that is the only difference.
+	private void Sum()
+	{
+		var sum = 0;
+		for (var view = 0; view < _views.Count; view++)
+		{
+			for (var block = 0; block <= _blocks; block++)
+			{
+				ref var at = ref _sums[view * (_blocks + 1) + block];
+				var count = block < _blocks ? at : 0;
+				at = sum;
+				sum += count;
+			}
+		}
+	}
+
+	private int EndOf(int views) => views == 0 ? 0 : _sums[views * (_blocks + 1) - 1];
+
+	// Step 4: what is seen, one behind the other.
+	private void Write(int part, int parts)
+	{
+		var (from, to) = PartOf(_words, part, parts);
+		var instances = _instances.Items;
+		var before = _before.Items;
+		for (var view = 0; view < _views.Count; view++)
+		{
+			for (var word = from; word < to; word++)
+			{
+				var bits = _bits[view * _words + word];
+				var at = _sums[view * (_blocks + 1) + word / BlockSize] + _ranks[view * _words + word];
+				while (bits != 0)
+				{
+					var place = word * WordSize + BitOperations.TrailingZeroCount(bits);
+					instances[at] = _table.Worlds[place];
+					if (view < _cameras)
+						before[at] = _table.Before[place];
+					at++;
+					bits &= bits - 1;
+				}
+			}
+		}
+	}
+
+	// Step 5: where each group begins in the results of each view, and how many it has there.
+	private void Draws(int part, int parts)
+	{
+		var groups = CollectionsMarshal.AsSpan(_table.Groups);
+		var (from, to) = PartOf(_views.Count * groups.Length, part, parts);
+		for (var i = from; i < to; i++)
+		{
+			var (view, group) = Math.DivRem(i, groups.Length);
+			var first = RankOf(view, groups[group].First);
+			_draws[i] = (first, RankOf(view, groups[group].First + groups[group].Count) - first);
+		}
+	}
+
+	// Where a place of the table is in the results of a view, or would be; also for the one after the last.
+	private int RankOf(int view, int place)
+	{
+		var word = place / WordSize;
+		if (word >= _words)
+			return _sums[view * (_blocks + 1) + _blocks];
+		var at = view * _words + word;
+		return _sums[view * (_blocks + 1) + word / BlockSize] + _ranks[at] + BitOperations.PopCount(_bits[at] & ((1u << place % WordSize) - 1));
+	}
+
+	private static (int From, int To) PartOf(int count, int part, int parts) => ((int)((long)count * part / parts), (int)((long)count * (part + 1) / parts));
+
+	// What was in it is not kept.
+	private static void Reserve<T>(ref T[] array, int count)
+	{
+		if (array.Length < count)
+			array = new T[Math.Max(count, array.Length * 2)];
+	}
+}
