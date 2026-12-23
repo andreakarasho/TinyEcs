@@ -276,28 +276,29 @@ public class ClusterTests
 	[InlineData(20)]
 	public void LightThatEndsWhereTwoClustersMeet(float range)
 	{
-		foreach (var view in new[] { Plain(), View(Matrix4x4.Identity, Orthographic(40, 0.1f, 200)) })
+		foreach (var view in new[] { Plain(), Plain(1920, 1), View(Matrix4x4.Identity, Orthographic(40, 0.1f, 200)) })
 		{
-			var grid = Grid(ClusterConfig.XYZ(17, 9, 24), view, farthest: 200);
+			var grid = Grid(ClusterConfig.XYZ(16, 9, 24), view, farthest: 200);
 			var lists = new ClusterLists();
-			for (var i = 1; i < 17; i++)
+			for (var i = 1; i < 16; i++)
 			{
 				var clip = view.ClipFromView;
-				var edge = i * 2 / 17f - 1;
-				Ends(At(view, edge, 0, 90), Vector3.Normalize(new(clip.M11, 0, -edge * clip.M34)));
-				Ends(new(0, 0, -grid.StartOf(i)), Vector3.UnitZ);
-				Ends(new(0, 0, -grid.StartOf(i)), -Vector3.UnitZ);
+				var edge = i * 2 / 16f - 1;
+				// The wider the view, the less exact is a place in it.
+				Ends(At(view, edge, 0, 90), Vector3.Normalize(new(clip.M11, 0, -edge * clip.M34)), MathF.Max(2e-6f * 90, 1.2e-7f * 90 / clip.M11), At(view, edge + 1e-3f, 0, 90), At(view, edge - 1e-3f, 0, 90));
+				var start = grid.StartOf(i);
+				Vector3 before = new(0, 0, -0.999f * start), behind = new(0, 0, -1.001f * start);
+				Ends(new(0, 0, -start), Vector3.UnitZ, 2e-6f * start, before, behind);
+				Ends(new(0, 0, -start), -Vector3.UnitZ, 2e-6f * start, behind, before);
 			}
 
-			void Ends(Vector3 point, Vector3 towards)
+			void Ends(Vector3 point, Vector3 towards, float gap, Vector3 inside, Vector3 beyond)
 			{
-				var away = point.Length();
-				var center = point + towards * (range + 2e-6f * away);
+				var center = point + towards * (range + gap);
 				Assert.Equal(1, lists.Assign(grid, view, [Lamp(center.X, center.Y, center.Z, range)], [0], [false]));
-				var (inside, beyond) = (grid.ClusterOf(point + towards * 1e-3f * away), grid.ClusterOf(point - towards * 1e-3f * away));
-				Assert.NotEqual(inside, beyond);
-				Assert.Equal([0], ListOf(lists, inside));
-				Assert.Equal([0], ListOf(lists, beyond));
+				Assert.NotEqual(grid.ClusterOf(inside), grid.ClusterOf(beyond));
+				Assert.Equal([0], ListOf(lists, grid.ClusterOf(inside)));
+				Assert.Equal([0], ListOf(lists, grid.ClusterOf(beyond)));
 			}
 		}
 	}
@@ -459,6 +460,102 @@ public class ClusterTests
 		Assert.Equal(grid, endless);
 		Assert.Equal(lists.Clusters, same.Clusters);
 		Assert.Equal(lists.Indices, same.Indices);
+	}
+
+	// Slices so deep, or so thin, that a float overflows: where a number is none, a light has to stay.
+	[Theory]
+	[InlineData("24 slices to the end of floats", true)]
+	[InlineData("3 slices to 1e30", true)]
+	[InlineData("3 slices to the end of floats", true)]
+	[InlineData("3 slices to the end of floats", false)]
+	[InlineData("from 0.5 to the end of floats", true)]
+	[InlineData("from 0.5 to the end of floats", false)]
+	[InlineData("first slice 1e30", true)]
+	[InlineData("first slice 1e30", false)]
+	[InlineData("first slice 1e-38", true)]
+	[InlineData("first slice 1e-38", false)]
+	[InlineData("first slice and end at the end of floats", true)]
+	[InlineData("first slice and end at the end of floats", false)]
+	[InlineData("from 1e-38 to the end of floats", true)]
+	[InlineData("from 1e-38 to the end of floats", false)]
+	[InlineData("4 columns and first slice 1e30", true)]
+	[InlineData("4 columns and first slice 1e30", false)]
+	[InlineData("one slice to the end of floats", true)]
+	[InlineData("one slice to the end of floats", false)]
+	public void NoLightIsLostWhereFloatsEnd(string slices, bool orthographic)
+	{
+		const float End = float.MaxValue;
+		var config = slices switch
+		{
+			"24 slices to the end of floats" => Config(5, End, 24),
+			"3 slices to 1e30" => Config(5, 1e30f, 3),
+			"3 slices to the end of floats" => Config(5, End, 3),
+			"from 0.5 to the end of floats" => Config(0.5f, End, 24),
+			"first slice 1e30" => Config(1e30f, null, 24),
+			"first slice 1e-38" => Config(1e-38f, null, 24),
+			"first slice and end at the end of floats" => Config(End, End, 24),
+			"from 1e-38 to the end of floats" => Config(1e-38f, End, 24),
+			"4 columns and first slice 1e30" => ClusterConfig.XYZ(4, 4, 2, new() { FirstSliceDepth = 1e30f }),
+			_ => Config(5, End, 1),
+		};
+		// The orthographic ones begin at the camera, behind it, and where a float is far coarser than a lamp. The last perspective is so wide that squares of what it shows overflow.
+		foreach (var view in orthographic ? new[] { 0.1f, -1000, -1e10f, -2e38f }.Select(near => View(Matrix4x4.Identity, Orthographic(40, near, 1000))) : [Plain(), View(Matrix4x4.CreateRotationY(1), Projection.Perspective(MathF.PI - 1e-5f))])
+		{
+			foreach (var towards in new[] { -Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitX, Vector3.UnitY, Vector3.Normalize(new(1, 2, -3)) })
+			{
+				var at = At(view, 0, 0, 20);
+				var turned = Vector3.TransformNormal(towards, view.WorldFromView);
+				var world = new Transform { Translation = at }.LookingAt(at + turned, Vector3.Normalize(new(0.3f, 1, 0.2f))).ToMatrix();
+				ExtractedLight[] lamps =
+				[
+					ExtractedLight.From(new SpotLight { Range = 10, OuterAngle = 0.5f, InnerAngle = 0 }, world, new()), ExtractedLight.From(new SpotLight { Range = 10, OuterAngle = MathF.PI / 2, InnerAngle = 0 }, world, new()),
+					ExtractedLight.From(new SpotLight { Range = 10, OuterAngle = 0.0002f, InnerAngle = 0 }, world, new()), ExtractedLight.From(new PointLight { Range = 10 }, world, new()),
+				];
+				var (grid, lists) = Assign(config, view, lamps);
+				foreach (var distance in new[] { 0.01f, 1, 5, 9.9f })
+					Assert.Equal([0, 1, 2, 3], ListOf(lists, grid.ClusterOf(at + turned * distance)));
+				Assert.True(float.IsFinite(grid.Slices.X) && float.IsFinite(grid.Slices.Y), $"{grid.Slices}");
+				for (var slice = 0; slice < grid.Z; slice++)
+					Assert.True(float.IsFinite(grid.StartOf(slice)), $"slice {slice} begins at {grid.StartOf(slice)}");
+			}
+		}
+
+		static ClusterConfig Config(float first, float? far, int slices)
+			=> ClusterConfig.FixedZ(4096, slices, new() { FirstSliceDepth = first, FarZMode = far is { } depth ? ClusterFarZMode.Constant(depth) : ClusterFarZMode.MaxClusterableObjectRange });
+	}
+
+	// The middle of a deep cluster is rounded by more than a small lamp reaches.
+	[Fact]
+	public void NarrowSpotsInDeepSlices()
+	{
+		var view = View(Matrix4x4.Identity, Orthographic(1, 0.1f, 1000));
+		for (var i = 0; i < 1000; i++)
+		{
+			var config = ClusterConfig.XYZ(1, 1, 2, new() { FarZMode = ClusterFarZMode.Constant(1e6f + i * 9973.3f) });
+			var at = new Vector3(0, 0, -0.1001f - i * 1e-5f);
+			var (grid, lists) = Assign(config, view, [ExtractedLight.From(new SpotLight { Range = 0.5f, OuterAngle = 0.0002f, InnerAngle = 0 }, new Transform { Translation = at }.LookingAt(at + Vector3.UnitX, Vector3.UnitY).ToMatrix(), new())]);
+			Assert.Equal([0], ListOf(lists, grid.ClusterOf(at + new Vector3(0.2f, 0, 0))));
+		}
+	}
+
+	// A ball in the space of the camera that is no number, or nearly none, is everywhere, and says nothing of how far the slices go.
+	[Fact]
+	public void LampsWhereFloatsEnd()
+	{
+		const float End = float.MaxValue;
+		foreach (var (view, lamp) in from scale in new[] { 1, 0.1f }
+			from lamp in new[] { Lamp(End, End, End, 5), Lamp(-End, End, -End, 5), Lamp(End, -End, End, 5), Lamp(End, End, -End, 5), Lamp(End, -End, -End, 5), Lamp(0, 1e30f, 0, 5), Lamp(float.PositiveInfinity, float.NegativeInfinity, 0, 5) }
+			select (View(Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromYawPitchRoll(0.7f, -0.4f, 0.2f), Projection.Perspective()), lamp))
+		{
+			ExtractedLight[] lamps = [lamp, Lamp(0, 0, 0, 3)];
+			Assert.True(ClusterLists.FarthestOf(view, lamps, [0, 1]) >= 3);
+			var (grid, lists) = Assign(new(), view, lamps);
+			Assert.True(float.IsFinite(grid.Slices.X) && float.IsFinite(grid.Slices.Y));
+			Assert.Equal(grid.Count, ClustersWith(lists, 0).Length);
+			// What far away is no number is outside of the view.
+			foreach (var point in new[] { new Vector3(End, End, End), new(-End, End, -End), new(float.PositiveInfinity, 0, 0), new(0, 0, float.NegativeInfinity), At(view, 0, 0, 1e30f) })
+				Assert.Equal(grid.Count, grid.ClusterOf(point));
+		}
 	}
 
 	[Fact]

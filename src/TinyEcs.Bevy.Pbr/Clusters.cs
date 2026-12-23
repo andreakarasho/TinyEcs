@@ -18,6 +18,13 @@ internal struct ClusterGrid
 	// How far outside of the view, as a part of it, a point still belongs to the clusters at its edge.
 	private const float Edge = 1.001f;
 
+	/// <summary>
+	/// Nothing is told apart beyond this distance: the square of what is a hundred times as far is still a number. A point there is outside of the view, a light is in every cluster, and slices end before it.
+	/// </summary>
+	public const float Farthest = 1e15f;
+	// A first slice thinner than this only makes logarithms less exact.
+	private const float Thinnest = 1e-6f;
+
 	/// <summary>Columns, rows from the top, and slices. 0 for <see cref="ClusterConfig.None"/>.</summary>
 	public int X, Y, Z;
 	/// <summary>From the world to clip x, clip y, the distance along the axis of the camera, and clip w, for row vectors. Without the jitter of TAA.</summary>
@@ -58,19 +65,21 @@ internal struct ClusterGrid
 		(fromWorld.M13, fromWorld.M23, fromWorld.M33, fromWorld.M43) = (-toView.M13, -toView.M23, -toView.M33, -toView.M43);
 		var clip = view.ClipFromView;
 		var isOrthographic = clip.M44 == 1;
-		var (first, far) = (used.ZConfig.FirstSliceDepth, used.ZConfig.FarZMode.Depth ?? farthest);
+		var first = Math.Clamp(used.ZConfig.FirstSliceDepth, Thinnest, Farthest);
+		var far = MathF.Min(used.ZConfig.FarZMode.Depth ?? farthest, Farthest);
 		Vector2 slices;
 		if (isOrthographic)
 		{
 			// Where the depth is 1.
 			var near = (clip.M43 - 1) / clip.M33;
-			var scale = z / (MathF.Max(far, near + first) - near);
+			// Not less than what can be told apart there.
+			var scale = z / MathF.Max(MathF.Max(far - near, first), MathF.Abs(near) * 1e-6f);
 			slices = new(scale, -near * scale);
 		}
 		else
 		{
 			// Not 0 when nothing is farther away than the first slice: all others are thin then, and the last begins right behind it.
-			var scale = (z - 1) / MathF.Max(MathF.Log(far / first), 1e-3f);
+			var scale = (z - 1) / MathF.Max(MathF.Log(MathF.Max(far, first)) - MathF.Log(first), 1e-3f);
 			slices = new(scale, 1 - MathF.Log(first) * scale);
 		}
 		return new() { X = x, Y = y, Z = z, FromWorld = fromWorld, Slices = slices, IsOrthographic = isOrthographic };
@@ -81,8 +90,8 @@ internal struct ClusterGrid
 	{
 		var at = Vector4.Transform(world, FromWorld);
 		var slice = SliceOf(at.Z);
-		// Not `>`: what is not a number is outside. In a perspective all that is in front of the camera is at least in the first slice.
-		if (!(MathF.Abs(at.X) <= Edge * at.W && MathF.Abs(at.Y) <= Edge * at.W && at.W > 0) || IsOrthographic && !(slice >= 0))
+		// Not `>`: what is not a number is outside. What is left is finite, and so is all that follows. In a perspective all that is in front of the camera is at least in the first slice.
+		if (!(MathF.Abs(at.X) <= Edge * at.W && MathF.Abs(at.Y) <= Edge * at.W && at.W > 0 && MathF.Abs(at.Z) <= Farthest) || IsOrthographic && !(slice >= 0))
 			return Count;
 		var x = (int)Math.Clamp((0.5f + 0.5f * at.X / at.W) * X, 0, X - 1);
 		var y = (int)Math.Clamp((0.5f - 0.5f * at.Y / at.W) * Y, 0, Y - 1);
@@ -142,8 +151,10 @@ internal sealed class ClusterLists
 		foreach (var index in chosen)
 		{
 			ref readonly var light = ref lights[index];
-			if (light.Range <= EndlessRange)
-				farthest = MathF.Max(farthest, light.Reach * stretch - Vector3.Transform(light.ReachCenter, toView).Z);
+			var end = light.Reach * stretch - Vector3.Transform(light.ReachCenter, toView).Z;
+			// Not MathF.Max, which takes what is not a number.
+			if (light.Range <= EndlessRange && end > farthest)
+				farthest = end;
 		}
 		return farthest;
 	}
@@ -169,7 +180,7 @@ internal sealed class ClusterLists
 		Cut(grid, view.ClipFromView);
 		_hits.Clear();
 		_ends.Clear();
-		var space = new CameraSpace(view.ViewFromWorld, MathF.Abs(grid.StartOf(0)));
+		var space = new CameraSpace(grid, view);
 		foreach (var index in chosen)
 		{
 			var before = _hits.Count;
@@ -177,16 +188,7 @@ internal sealed class ClusterLists
 			// Room for all clusters, and for the last list.
 			CollectionsMarshal.SetCount(_hits, before + grid.Count + 1);
 			var hits = CollectionsMarshal.AsSpan(_hits)[before..];
-			var count = 0;
-			if (light.Range <= EndlessRange)
-			{
-				count = Collect(grid, view.ClipFromView, space, light, hits);
-			}
-			else
-			{
-				for (; count < grid.Count; count++)
-					hits[count] = count;
-			}
+			var count = Collect(grid, view.ClipFromView, space, light, hits);
 			hits[count++] = grid.Count;
 			CollectionsMarshal.SetCount(_hits, before + count);
 			if (_hits.Count > maxIndices)
@@ -263,21 +265,25 @@ internal sealed class ClusterLists
 		// No direction is stretched by more. And whether all are by as much, so that a cone stays one.
 		public readonly float Stretch;
 		public readonly bool IsUniform;
-		private readonly float _rounding;
+		// How exact a place is: for each metre from the camera, and anywhere.
+		private readonly float _perMetre, _rounding;
 
-		public CameraSpace(in Matrix4x4 fromWorld, float near)
+		public CameraSpace(in ClusterGrid grid, in ExtractedView view)
 		{
-			FromWorld = fromWorld;
+			var fromWorld = FromWorld = view.ViewFromWorld;
 			Vector3 x = new(fromWorld.M11, fromWorld.M21, fromWorld.M31), y = new(fromWorld.M12, fromWorld.M22, fromWorld.M32), z = new(fromWorld.M13, fromWorld.M23, fromWorld.M33);
 			var (squared, all) = (x.LengthSquared(), x.LengthSquared() + y.LengthSquared() + z.LengthSquared());
 			var differs = new Vector3(MathF.Abs(y.LengthSquared() - squared), MathF.Abs(z.LengthSquared() - squared), MathF.Abs(Vector3.Dot(x, y)) + MathF.Abs(Vector3.Dot(y, z)) + MathF.Abs(Vector3.Dot(z, x)));
 			IsUniform = Vector3.LessThanAll(differs, new(1e-4f * squared));
 			Stretch = MathF.Sqrt(IsUniform ? squared : all);
-			_rounding = near * 1e-5f;
+			// A place in the picture is exact to a part of its width, which is long in a view a thousand times as wide as high.
+			var across = 5e-7f / MathF.Min(view.ClipFromView.M11, view.ClipFromView.M22);
+			_perMetre = grid.IsOrthographic ? 1e-5f : MathF.Max(1e-5f, across);
+			_rounding = MathF.Abs(grid.StartOf(0)) * 1e-5f + (grid.IsOrthographic ? across : 0);
 		}
 
 		// How much farther a light may reach here than it does, so that it is in the cluster of each point that it reaches, however the shader rounds where that is.
-		public float MarginOf(Vector3 world, Vector3 center, float reach) => (0.001f * reach + 1e-6f * world.Length()) * Stretch + 1e-5f * center.Length() + _rounding;
+		public float MarginOf(Vector3 world, Vector3 center, float reach) => (0.001f * reach + 1e-6f * world.Length()) * Stretch + _perMetre * (center.Length() + reach * Stretch) + _rounding;
 	}
 
 	// Writes the clusters that a light may reach, and returns how many.
@@ -286,6 +292,13 @@ internal sealed class ClusterLists
 		var center = Vector3.Transform(light.ReachCenter, space.FromWorld);
 		var margin = space.MarginOf(light.ReachCenter, center, light.Reach);
 		var radius = light.Reach * space.Stretch + margin;
+		// Not `>=`: what is not a number is everywhere too.
+		if (!(light.Range <= EndlessRange && center.Length() + radius < ClusterGrid.Farthest))
+		{
+			for (var i = 0; i < grid.Count; i++)
+				hits[i] = i;
+			return grid.Count;
+		}
 		var (nearest, farthest) = (-center.Z - radius, -center.Z + radius);
 		var slices = CollectionsMarshal.AsSpan(_slices);
 		if (!(farthest >= slices[0]))
@@ -401,8 +414,10 @@ internal sealed class ClusterLists
 			var offset = ball.AsVector3() - _tip;
 			var along = Vector3.Dot(offset, _direction);
 			var beside = MathF.Sqrt(MathF.Max(offset.LengthSquared() - along * along, 0));
-			var radius = ball.W + _margin;
-			return _cos * beside - _sin * along <= radius && along <= radius + _range && along >= -radius;
+			// A deep cluster has a ball so large that the rounding of its middle is more than the margin.
+			var radius = ball.W * 1.00001f + _margin;
+			// Not `<=`: in a wide view the squares of a deep cluster may be no numbers, and a light too many is no harm.
+			return !(_cos * beside - _sin * along > radius || along > radius + _range || along < -radius);
 		}
 	}
 
