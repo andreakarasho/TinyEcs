@@ -121,7 +121,7 @@ public class Sample3dTests
 
 		const string Ms = @" \d+[.,]\d\d";
 		var steps = new[] { "update", "transforms", "visibility", "extract", "assets and views", "queue", "sort", "prepare", "record" };
-		Assert.Matches($"(?m)^steps, median ms: {string.Join(", ", steps.Select(s => s + Ms))}\r?$", output.ToString());
+		Assert.Matches($"(?m)^steps, median ms: {string.Join("; ", steps.Select(s => s + Ms))}\r?$", output.ToString());
 		Assert.Matches($"(?m)^GPU after the CPU: median{Ms} ms\r?$", output.ToString());
 		Assert.Contains("4 cubes, 3 frames", output.ToString());
 		Assert.Empty(h.Errors);

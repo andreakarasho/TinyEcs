@@ -350,15 +350,21 @@ public sealed class ManyLightsRuleTests : IDisposable
 	[Fact]
 	public void WrongConfigIsReportedOnce()
 	{
+		_h.App.GetWorld().Entity().Set(new Transform()).Set(new PointLight { Range = 2 });
 		_h.Frame();
 		Assert.True(_camera.Has<ClusterConfig>());
+		var lists = _h.Render.App.GetResource<LightUniforms>()._lists;
+		Cluster[] ofDefault = [.. lists.Clusters];
+		Assert.True(ofDefault.Distinct().Count() > 1);
 		_camera.Set(ClusterConfig.XYZ(100, 100, 100));
 		for (var i = 0; i < 3; i++)
 			_h.Frame();
+		Assert.Equal(ofDefault, lists.Clusters);
 		var (source, error) = Assert.Single(_h.Errors);
 		Assert.Equal(("lights", $"Camera entity {_camera.ID} has a ClusterConfig that makes no sense, or more than 4096 clusters: the default is used."), (source, error.Message));
 		_camera.Set(default(ClusterConfig));
 		_h.Frame();
+		Assert.Equal(ofDefault, lists.Clusters);
 		Assert.Single(_h.Errors);
 	}
 }

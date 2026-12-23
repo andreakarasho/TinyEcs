@@ -415,13 +415,16 @@ internal sealed class ClusterLists
 				while (from <= to && -Vector4.Dot(columns[to], row) > inRowRadius)
 					to--;
 				var first = (z * grid.Y + grid.Y - 1 - y) * grid.X;
-				for (var x = from; hasCone && z < grid.Z - 1 && x <= to; x++)
+				if (hasCone && z < grid.Z - 1)
 				{
-					if (cone.Meets(BallOf(grid, clipFromView, first + x, x, y, z)))
-						continue;
-					if (from < x)
-						Add(place, first + from, first + x);
-					from = x + 1;
+					for (var x = from; x <= to; x++)
+					{
+						if (cone.Meets(BallOf(grid, clipFromView, first + x, x, y, z)))
+							continue;
+						if (from < x)
+							Add(place, first + from, first + x);
+						from = x + 1;
+					}
 				}
 				if (from <= to)
 					Add(place, first + from, first + to + 1);

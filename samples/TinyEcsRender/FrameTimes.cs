@@ -18,7 +18,7 @@ sealed class FrameTimes
 	// Where each step of the running frame ended.
 	private readonly List<(string Name, long At)> _marks = new(16);
 	// In the order in which the steps first ended.
-	private readonly Dictionary<string, List<double>> _steps = [];
+	private readonly OrderedDictionary<string, List<double>> _steps = [];
 	private readonly List<double> _gpu = new(100_000);
 	private TextureId _probe;
 	private long _recorded;
@@ -44,7 +44,7 @@ sealed class FrameTimes
 	/// <summary>Ends a step of the frame: it took the time since the step before ended, or since the frame began.</summary>
 	public void Step(string name) => _marks.Add((name, Stopwatch.GetTimestamp()));
 
-	/// <summary>Makes <paramref name="app"/> end the steps of each frame, between its systems.</summary>
+	/// <summary>Makes <paramref name="app"/> end the steps of each frame, between its systems. With <c>TINYECS_SHUFFLE</c> their times are wrong: most ends are placed only by the order in which systems were added.</summary>
 	/// <param name="app">After all its plugins: what is added later may run after the end of a step.</param>
 	public void AddSteps(App app)
 	{
@@ -114,7 +114,7 @@ sealed class FrameTimes
 		Print(output, "frame", _frames);
 		Print(output, "CPU until the frame is recorded", _cpu);
 		if (_steps.Count > 0)
-			output.WriteLine($"steps, median ms: {string.Join(", ", _steps.Select(step => $"{step.Key} {Median(step.Value):F2}"))}");
+			output.WriteLine($"steps, median ms: {string.Join("; ", _steps.Select(step => $"{step.Key} {Median(step.Value):F2}"))}");
 		if (_gpu.Count > 0)
 			output.WriteLine($"GPU after the CPU: median {Median(_gpu):F2} ms");
 	}
