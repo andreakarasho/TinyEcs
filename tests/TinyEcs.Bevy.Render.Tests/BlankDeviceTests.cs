@@ -732,6 +732,7 @@ public sealed class BlankDeviceTests
 		private readonly Painter _painter = new();
 		private readonly List<ulong> _things = [];
 		private readonly ulong _window;
+		private ulong _mask;
 		private readonly Handle<Image> _page;
 		private int _z;
 
@@ -822,6 +823,7 @@ public sealed class BlankDeviceTests
 			Add(photo, mirror: -1);
 			Add(new() { BaseColorTexture = picture, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None });
 			Add(new() { AlphaMode = AlphaMode.Mask(0.5f), DepthBias = 1 });
+			_mask = _things[^1];
 			Add(new() { AlphaMode = AlphaMode.Premultiplied });
 			Add(new() { AlphaMode = AlphaMode.Add });
 			Add(new() { BaseColorTexture = photo, MetallicRoughnessTexture = photo, EmissiveTexture = photo, OcclusionTexture = photo });
@@ -928,6 +930,8 @@ public sealed class BlankDeviceTests
 		public void Frame()
 		{
 			_device.Calls.Clear();
+			if (World.Exists(_mask))
+				World.Get<Transform>(_mask).Translation.X += 0.1f;
 			_h.Frame();
 			Assert.Empty(_h.Errors);
 			Assert.Empty(_device.Mistakes);
