@@ -6,7 +6,8 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
 /// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
-/// sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures that are copied. It uses what every other project
+/// sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
+/// that are copied or read. It uses what every other project
 /// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
 public sealed class BlankDevice : RenderDevice
@@ -19,14 +20,20 @@ public sealed class BlankDevice : RenderDevice
 		public TextureFormat Format;
 		/// <summary>Of a texture.</summary>
 		public TextureUsage Usage;
+		/// <summary>The second one that a pipeline draws into.</summary>
+		public TextureFormat SecondFormat;
 		/// <summary>Of a texture.</summary>
-		public int Layers;
+		public int Layers, Samples;
+		/// <summary>What a view shows of its texture; all when null.</summary>
+		public int? Layer, Level;
 		/// <summary>What a view or a sampler can be bound as.</summary>
 		public BindingKind Kind;
 		/// <summary>Of a layout, by their slots.</summary>
 		public BindingLayout[] Bindings = [];
 		/// <summary>Of a pipeline by their number, and the one of a bind group.</summary>
 		public Item?[] Layouts = [];
+		/// <summary>Of a bind group.</summary>
+		public Item[] Views = [];
 		/// <summary>The vertex buffers of a pipeline.</summary>
 		public int Buffers;
 		/// <summary>The buffers and textures that the GPU reads or writes through it. None for a buffer or texture, which is that itself.</summary>
@@ -36,6 +43,8 @@ public sealed class BlankDevice : RenderDevice
 	private readonly Dictionary<nint, Item> _items = [];
 	// Buffers and textures that a command of this frame uses.
 	private readonly HashSet<Item> _used = [];
+	// The layers of depth textures that a pass of this frame drew, and whether the last one kept it.
+	private readonly Dictionary<(Item Texture, int Layer), bool> _depths = [];
 	private readonly Pass _pass;
 	private nint _last, _windowView;
 
@@ -62,6 +71,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
 	public bool HasCubeArrays = true;
 
+	/// <summary>What it says of <see cref="RenderDevice.CanPrepass"/>.</summary>
+	public bool HasPrepass = true;
+
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
 
@@ -85,6 +97,8 @@ public sealed class BlankDevice : RenderDevice
 	public override bool CanClampDepth => HasDepthClamp;
 
 	public override bool CanReadCubeArrays => HasCubeArrays;
+
+	public override bool CanPrepass => HasPrepass;
 
 	protected override void Close()
 	{
@@ -116,6 +130,17 @@ public sealed class BlankDevice : RenderDevice
 			_used.UnionWith(item.Memory);
 	}
 
+	// Of a view of all layers it is enough that none is lost: a shader need not read those that nothing drew.
+	private bool IsKept(Item view) => view.Layer is { } layer
+		? _depths.GetValueOrDefault((view.Memory[0], layer))
+		: !_depths.Any(depth => depth.Key.Texture == view.Memory[0] && !depth.Value);
+
+	private void EndFrame()
+	{
+		_used.Clear();
+		_depths.Clear();
+	}
+
 	protected override BufferId MakeBuffer(string label, BufferUsage usage, ulong size)
 	{
 		Called();
@@ -125,7 +150,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override TextureId MakeTexture(string label, in TextureDescriptor texture)
 	{
 		Called();
-		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers }));
+		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers, Samples = texture.Samples }));
 	}
 
 	protected override TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view)
@@ -144,9 +169,10 @@ public sealed class BlankDevice : RenderDevice
 			ViewKind.Array => BindingKind.DepthTextureArray,
 			ViewKind.CubeArray => BindingKind.DepthCubeArray,
 			ViewKind.Cube => BindingKind.CubeTexture,
-			_ => BindingKind.Texture,
+			_ when view.Format == TextureFormat.Depth32Float => of.Samples > 1 ? BindingKind.MultisampledDepthTexture : BindingKind.DepthTexture,
+			_ => of.Samples > 1 ? BindingKind.MultisampledTexture : BindingKind.Texture,
 		};
-		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = kind }));
+		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = kind, Layer = view.Kind == ViewKind.Single ? view.Layer : null, Level = view.Level }));
 	}
 
 	protected override SamplerId MakeSampler(string label, in SamplerDescriptor sampler)
@@ -166,7 +192,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		var isGood = true;
 		var of = Find(layout.Value, $"{label}: a bind group with a layout");
-		List<Item> memory = [];
+		List<Item> memory = [], views = [];
 		foreach (ref readonly var binding in bindings)
 		{
 			if (binding.Offset % 256 != 0)
@@ -180,12 +206,18 @@ public sealed class BlankDevice : RenderDevice
 			var slot = binding.Slot;
 			if (binding.Buffer.IsNull && of?.Bindings.First(wanted => wanted.Slot == slot) is { } wanted && wanted.Kind != item.Kind)
 				Mistakes.Add($"{label}: a bind group with a {item.Kind} at binding {slot}, which is a {wanted.Kind}");
+			if (binding.View.IsNotNull)
+			{
+				views.Add(item);
+				if (!item.Memory[0].Usage.HasFlag(TextureUsage.Sampled))
+					Mistakes.Add($"{label}: a bind group with a texture without Sampled at binding {slot}");
+			}
 			if (binding.Buffer.IsNotNull)
 				memory.Add(item);
 			else
 				memory.AddRange(item.Memory); // of a sampler there is none
 		}
-		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory] })) : default;
+		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory], Views = [.. views] })) : default;
 	}
 
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline)
@@ -194,7 +226,7 @@ public sealed class BlankDevice : RenderDevice
 		if (pipeline.ClampsDepth)
 			Clamping.Add(label);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));
-		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
+		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, SecondFormat = pipeline.SecondFormat, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}
 
 	protected override void Free(BufferId buffer) => Free(buffer.Value, "a buffer");
@@ -292,14 +324,14 @@ public sealed class BlankDevice : RenderDevice
 	protected override bool Submit()
 	{
 		Called();
-		_used.Clear();
+		EndFrame();
 		return Errors.Lost is null;
 	}
 
 	protected override void Drop()
 	{
 		Called();
-		_used.Clear();
+		EndFrame();
 	}
 
 	// Every window is there and good.
@@ -330,9 +362,11 @@ public sealed class BlankDevice : RenderDevice
 	{
 		// All that the pass was given.
 		private readonly HashSet<Item> _given = [];
+		// The views that it draws into.
+		private readonly List<Item> _targets = [];
 		private readonly Dictionary<int, Item> _groups = [], _buffers = [];
 		private Item? _pipeline, _indices;
-		private TextureFormat _format;
+		private TextureFormat _format, _secondFormat;
 		private string _label = "";
 
 		public bool Has(Item item) => _given.Contains(item);
@@ -341,11 +375,17 @@ public sealed class BlankDevice : RenderDevice
 		{
 			_label = label;
 			_format = pass.Target.IsNull ? TextureFormat.None : Take(pass.Target.Value, "a target")?.Format ?? TextureFormat.None;
+			_secondFormat = pass.Second.IsNull ? TextureFormat.None : Take(pass.Second.Value, "a second target")?.Format ?? TextureFormat.None;
 			if (pass.Resolve.IsNotNull)
 				Take(pass.Resolve.Value, "a target to resolve to");
-			if (pass.Depth.IsNotNull)
-				Take(pass.Depth.Value, "a depth buffer");
-			foreach (var target in _given)
+			if (pass.Depth.IsNotNull && Take(pass.Depth.Value, "a depth buffer") is { } depth)
+			{
+				if (pass.LoadDepth && !device.IsKept(depth))
+					Mistake("it goes on with a depth that no pass of the frame kept");
+				device._depths[(depth.Memory[0], depth.Layer ?? 0)] = pass.KeepDepth;
+			}
+			_targets.AddRange(_given);
+			foreach (var target in _targets)
 			{
 				device.Use(target);
 				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.DepthCubeArray or BindingKind.CubeTexture)
@@ -361,6 +401,10 @@ public sealed class BlankDevice : RenderDevice
 			return item;
 		}
 
+		// Another level or layer of the texture may be read.
+		private bool IsTarget(Item view) => _targets.Any(target => target.Memory[0] == view.Memory[0]
+			&& (target.Layer is null || view.Layer is null || target.Layer == view.Layer) && (target.Level is null || view.Level is null || target.Level == view.Level));
+
 		private void Mistake(string mistake) => device.Mistakes.Add($"{_label}: {mistake}");
 
 		protected override void RecordPipeline(PipelineId pipeline)
@@ -368,6 +412,8 @@ public sealed class BlankDevice : RenderDevice
 			_pipeline = Take(pipeline.Value, "a pipeline");
 			if (_pipeline is not null && _pipeline.Format != _format)
 				Mistake($"a pipeline for {_pipeline.Format} in a pass over {_format}");
+			if (_pipeline is not null && _pipeline.SecondFormat != _secondFormat)
+				Mistake($"a pipeline for {_pipeline.SecondFormat} as the second format in a pass with {_secondFormat}");
 		}
 
 		protected override void RecordBindGroup(int index, BindGroupId group, uint? offset)
@@ -382,6 +428,13 @@ public sealed class BlankDevice : RenderDevice
 				Mistake("a bind group without the offset that its layout has");
 			else if (!hasOffset && offset is not null)
 				Mistake("a bind group with an offset that its layout does not have");
+			foreach (var view in item.Views)
+			{
+				if (IsTarget(view))
+					Mistake("a bind group with a texture that the pass draws into");
+				else if (view.Format == TextureFormat.Depth32Float && !device.IsKept(view))
+					Mistake("a bind group with a depth that no pass of the frame kept");
+			}
 		}
 
 		protected override void RecordVertexBuffer(int slot, BufferId buffer, ulong offset, ulong? size)
@@ -434,6 +487,7 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordEnd()
 		{
 			_given.Clear();
+			_targets.Clear();
 			_groups.Clear();
 			_buffers.Clear();
 			(_pipeline, _indices) = (null, null);

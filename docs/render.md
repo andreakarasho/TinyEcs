@@ -1314,6 +1314,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   layers with a sampler that compares.
 - For skies and the light from them: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader
   that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
+- Good to have, for what `CanPrepass` promises: passes and pipelines with a second colour target of another format; depth that is kept in a pass with colours, and that a later pass
+  goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1349,7 +1351,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays` | Say what the GPU is. The last two are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. |
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass` | Say what the GPU is. The last three are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -1377,7 +1379,10 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **No garbage in a frame**, once it is warm. A bind group is made and released in each frame for every camera's picture and sky, for the
   window and for the UI, and so is what you make for the window's view: if yours are objects, use them again.
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
-  own shadow maps into the same layers. Such a pass has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
+  own shadow maps into the same layers. A pass for a shadow map has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
+- **With `CanPrepass`** a pass with colours keeps its depth too, and a later one begins with it instead of 0 (`PassDescriptor.LoadDepth`), also after shaders have read it. What is drawn again at the
+  same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
+  fragment shader, and is written without blending.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
 - **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
@@ -1396,6 +1401,8 @@ Three things decide how you build it:
 
 - No id that is none, no pass or copy outside of a frame, one pass at a time, each one ended.
 - Nothing that was set in a pass is released before it ends.
+- No pass gets a texture to read that it draws into, but for another level or layer of it.
+- Depth is loaded, or read as a `DepthTexture` or `MultisampledDepthTexture`, only after a pass of the same frame kept it.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
 - All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
 - A bind group is set with an offset when its layout has a buffer that asks for one, and without one otherwise.
@@ -1445,8 +1452,8 @@ window plugin: see [Another window library](#another-window-library). A device t
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp` or `HasCubeArrays` false it is a GPU without that. It does not look at sizes, samples, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for,
-except textures that are copied.
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays` or `HasPrepass` false it is a GPU without that. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
+what buffers and textures were made for, except textures that are copied or read.
 
 ## Required components
 

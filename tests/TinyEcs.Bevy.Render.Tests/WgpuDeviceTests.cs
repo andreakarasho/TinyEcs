@@ -502,6 +502,206 @@ public sealed class WgpuDeviceTests : UiScene
 		device.Release(target);
 	}
 
+	/// <summary>Textures of 4 x 1 pixels and what draws into them, on the shared device. All is released at the end.</summary>
+	private sealed class Bench : IDisposable
+	{
+		private readonly RenderDevice _device = RenderHarness.Device;
+		private readonly List<Action> _releases = [];
+
+		public (TextureId Texture, TextureViewId View) Make(TextureFormat format, int samples = 1)
+		{
+			var usage = TextureUsage.Target | TextureUsage.Sampled | (samples == 1 && format != TextureFormat.Depth32Float ? TextureUsage.CopySource : 0);
+			var texture = _device.CreateTexture("bench", new(4, 1, format, usage, Samples: samples));
+			var view = _device.CreateView("bench", texture, new(format));
+			_releases.Add(() => _device.Release(view));
+			_releases.Add(() => _device.Release(texture));
+			return (texture, view);
+		}
+
+		/// <summary>Covers the target. The instances 0, 1 and 2 are 0.4, 0.5 and 0.6 deep.</summary>
+		public PipelineId Pipeline(TextureFormat format, int samples, BlendMode blend, TextureFormat second = TextureFormat.None, string first = "1, 0.5, 0, 1")
+		{
+			ShaderStage shader = new("bench", null, $$"""
+				struct Output { @location(0) first: vec4f, @location(1) second: vec2f }
+				@vertex fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) step: u32) -> @builtin(position) vec4f {
+					var depths = array(0.4, 0.5, 0.6);
+					return vec4f(f32((i << 1u) & 2u) * 2 - 1, 1 - f32(i & 2u) * 2, depths[step], 1);
+				}
+				@fragment fn fragment() -> Output { return Output(vec4f({{first}}), vec2f(0.25, -0.5)); }
+				""", []);
+			var pipeline = _device.CreatePipeline("bench", new(shader, shader, [], [], format, samples, blend, CullMode.None, false, 0, SecondFormat: second));
+			_releases.Add(() => _device.Release(pipeline));
+			return pipeline;
+		}
+
+		/// <summary>Records a pass that covers the target, 0.5 deep.</summary>
+		public void Draw(in PassDescriptor described, PipelineId pipeline)
+		{
+			var pass = _device.BeginPass("draws", described);
+			pass.SetPipeline(pipeline);
+			pass.Draw(3, 1, 1);
+			pass.End();
+		}
+
+		/// <summary>Records a pass that draws the first pixel 0.4 deep, the second 0.5, the third 0.6, and the fourth not.</summary>
+		public void DrawSteps(in PassDescriptor described, PipelineId pipeline)
+		{
+			var pass = _device.BeginPass("steps", described);
+			pass.SetPipeline(pipeline);
+			for (var step = 0; step < 3; step++)
+			{
+				pass.SetScissor(step, 0, 1, 1);
+				pass.Draw(3, 1, step);
+			}
+			pass.End();
+		}
+
+		/// <summary>Records a pass in which a shader loads the first sample of the first pixel. <see cref="Read"/> gives that once the frame was sent.</summary>
+		public TextureId Load(TextureViewId view, BindingKind kind)
+		{
+			var type = kind switch
+			{
+				BindingKind.DepthTexture => "texture_depth_2d",
+				BindingKind.MultisampledDepthTexture => "texture_depth_multisampled_2d",
+				BindingKind.MultisampledTexture => "texture_multisampled_2d<f32>",
+				_ => "texture_2d<f32>",
+			};
+			// Two numbers in each pixel, as only pixels of four bytes are read back.
+			ShaderStage shader = new("loads", null, $$"""
+				@group(0) @binding(0) var loaded: {{type}};
+				@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+					return vec4f(f32((i << 1u) & 2u) * 2 - 1, 1 - f32(i & 2u) * 2, 0, 1);
+				}
+				@fragment fn fragment(@builtin(position) at: vec4f) -> @location(0) vec4f {
+					let value = vec4f(textureLoad(loaded, vec2i(0, 0), 0));
+					return select(value.zwzw, value.xyxy, at.x < 1);
+				}
+				""", []);
+			var layout = _device.CreateLayout("loads", [new(0, kind, ShaderStages.Fragment)]);
+			var group = _device.CreateBindGroup("loads", layout, [new(0, view)]);
+			var pipeline = _device.CreatePipeline("loads", s_pipeline with { Vertex = shader, Fragment = shader, Groups = [layout], Format = TextureFormat.Rg16Float });
+			_releases.Add(() => _device.Release(pipeline));
+			_releases.Add(() => _device.Release(group));
+			_releases.Add(() => _device.Release(layout));
+			var (texture, target) = Make(TextureFormat.Rg16Float);
+			var pass = _device.BeginPass("loads", new(target, LoadOp.Clear));
+			pass.SetPipeline(pipeline);
+			pass.SetBindGroup(0, group);
+			pass.Draw(3);
+			pass.End();
+			return texture;
+		}
+
+		/// <summary>What <see cref="Load"/> gave.</summary>
+		public Vector4 Read(TextureId loaded)
+		{
+			var halves = MemoryMarshal.Cast<byte, Half>(_device.ReadTexture(loaded, 4, 1)!);
+			return new((float)halves[0], (float)halves[1], (float)halves[2], (float)halves[3]);
+		}
+
+		/// <summary>The red of the four pixels.</summary>
+		public byte[] Reds(TextureId picture) => [.. _device.ReadTexture(picture, 4, 1)!.Where((_, i) => i % 4 == 0)];
+
+		public void Dispose() => _releases.ForEach(release => release());
+	}
+
+	private static void TwoTargets(int samples)
+	{
+		RenderDevice device = RenderHarness.Device;
+		Assert.True(device.CanPrepass);
+		using Bench b = new();
+		TextureViewId first = b.Make(TextureFormat.Rgba8Unorm, samples).View, second = b.Make(TextureFormat.Rg16Float, samples).View;
+		var pipeline = b.Pipeline(TextureFormat.Rgba8Unorm, samples, BlendMode.Replace, TextureFormat.Rg16Float);
+		var kind = samples == 1 ? BindingKind.Texture : BindingKind.MultisampledTexture;
+		TextureId ofFirst = default, ofSecond = default, ofCleared = default;
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			b.Draw(new(first, LoadOp.Clear, Second: second), pipeline);
+			(ofFirst, ofSecond) = (b.Load(first, kind), b.Load(second, kind));
+			device.BeginPass("clears", new(first, LoadOp.Load, Second: second)).End();
+			ofCleared = b.Load(second, kind);
+			Assert.True(device.SubmitFrame());
+		}));
+		var color = b.Read(ofFirst) * 255;
+		Assert.Equal((255, 0, 255), (MathF.Round(color.X), MathF.Round(color.Z), MathF.Round(color.W)));
+		Assert.InRange(MathF.Round(color.Y), 127, 128); // 127.5, which a GPU may round either way
+		var values = b.Read(ofSecond);
+		Assert.Equal(0.25f, values.X, 0.001f);
+		Assert.Equal(-0.5f, values.Y, 0.001f);
+		Assert.Equal((0f, 0f), (b.Read(ofCleared).X, b.Read(ofCleared).Y));
+	}
+
+	[GpuFact]
+	public void TwoTargetsOfDifferentFormats() => TwoTargets(1);
+
+	[GpuFact]
+	public void SecondTargetWithFourSamples() => TwoTargets(4);
+
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void Rgb10a2UnormHoldsANormal(int samples)
+	{
+		RenderDevice device = RenderHarness.Device;
+		using Bench b = new();
+		var normal = b.Make(TextureFormat.Rgb10a2Unorm, samples).View;
+		var pipeline = b.Pipeline(TextureFormat.Rgb10a2Unorm, samples, BlendMode.Replace, first: "0.5, 0.75, 1, 1");
+		TextureId loaded = default;
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			b.Draw(new(normal, LoadOp.Clear), pipeline);
+			loaded = b.Load(normal, samples == 1 ? BindingKind.Texture : BindingKind.MultisampledTexture);
+			Assert.True(device.SubmitFrame());
+		}));
+		var value = b.Read(loaded);
+		Assert.Equal(0.5f, value.X, 1 / 1023f);
+		Assert.Equal(0.75f, value.Y, 1 / 1023f);
+		Assert.Equal(1, value.Z, 1 / 1023f);
+	}
+
+	// In a pass with colours, and after a shader has read it too.
+	private static void KeptDepth(int samples, bool isRead, bool isLoaded)
+	{
+		RenderDevice device = RenderHarness.Device;
+		using Bench b = new();
+		var (picture, view) = b.Make(TextureFormat.Rgba8Unorm);
+		var target = samples == 1 ? view : b.Make(TextureFormat.Rgba8Unorm, samples).View;
+		var depth = b.Make(TextureFormat.Depth32Float, samples).View;
+		var pipeline = b.Pipeline(TextureFormat.Rgba8Unorm, samples, BlendMode.Opaque);
+		TextureId loaded = default;
+		Assert.Empty(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			b.Draw(new(target, LoadOp.Clear, Depth: depth, KeepDepth: true), pipeline);
+			if (isRead)
+				loaded = b.Load(depth, samples == 1 ? BindingKind.DepthTexture : BindingKind.MultisampledDepthTexture);
+			if (isLoaded)
+				b.DrawSteps(new(target, LoadOp.Clear, Resolve: samples == 1 ? default : view, Depth: depth, LoadDepth: true), pipeline);
+			Assert.True(device.SubmitFrame());
+		}));
+		if (isRead)
+			Assert.Equal(0.5f, b.Read(loaded).X);
+		if (isLoaded)
+			Assert.Equal((byte[])[0, 255, 255, 0], b.Reds(picture));
+	}
+
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void DepthIsKeptAndLoaded(int samples) => KeptDepth(samples, isRead: false, isLoaded: true);
+
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void DepthIsRead(int samples) => KeptDepth(samples, isRead: true, isLoaded: false);
+
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void DepthReadThenLoadedAgain(int samples) => KeptDepth(samples, isRead: true, isLoaded: true);
+
 	// Two cubes, a triangle over the upper right of each side alone: every direction that is on it hits, and the one beside it does not.
 	[GpuFact]
 	public void CubesHaveTheirSidesInOrder()

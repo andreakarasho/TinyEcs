@@ -59,6 +59,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanReadCubeArrays { get; }
 
+	/// <inheritdoc/>
+	public override bool CanPrepass => true;
+
 	/// <summary>Whether there is a GPU that <see cref="Create"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 
@@ -412,6 +415,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 				case BindingKind.DepthTextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2DArray }; break;
 				case BindingKind.DepthCubeArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension.CubeArray }; break;
 				case BindingKind.CubeTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension.Cube }; break;
+				case BindingKind.DepthTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2D }; break;
+				case BindingKind.MultisampledDepthTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2D, multisampled = true }; break;
+				case BindingKind.MultisampledTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.UnfilterableFloat, viewDimension = WGPUTextureViewDimension._2D, multisampled = true }; break;
 				case BindingKind.ComparisonSampler: entry.sampler = new() { type = WGPUSamplerBindingType.Comparison }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
@@ -574,6 +580,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		TextureFormat.Bgra8UnormSrgb => WGPUTextureFormat.BGRA8UnormSrgb,
 		TextureFormat.Depth32Float => WGPUTextureFormat.Depth32Float,
 		TextureFormat.Rgba16Float => WGPUTextureFormat.RGBA16Float,
+		TextureFormat.Rg16Float => WGPUTextureFormat.RG16Float,
+		TextureFormat.Rgb10a2Unorm => WGPUTextureFormat.RGB10A2Unorm,
 		_ => WGPUTextureFormat.Undefined,
 	};
 

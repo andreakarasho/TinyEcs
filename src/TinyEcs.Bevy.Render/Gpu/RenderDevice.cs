@@ -19,7 +19,8 @@ namespace TinyEcs.Bevy.Render;
 /// or draws over it, except in an image that nothing draws to any more.</item>
 /// <item>What was written stays written when the frame is dropped: assets are sent once. What never was is zero.</item>
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
-/// <item>Depth that a pass keeps (<see cref="PassDescriptor.KeepDepth"/>) can be read by the later passes of the frame, and the same layer be drawn and read again after that.</item>
+/// <item>Depth that a pass keeps (<see cref="PassDescriptor.KeepDepth"/>) can be read by the later passes of the frame, and the same layer be drawn and read again after that. With
+/// <see cref="CanPrepass"/> a later pass also goes on with it (<see cref="PassDescriptor.LoadDepth"/>), before or after it is read.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
 /// </list>
 /// <para>What callers promise:</para>
@@ -27,6 +28,8 @@ namespace TinyEcs.Bevy.Render;
 /// <item>No call with an object that is none, but for a release or a write, which do nothing then, <see cref="CreateView"/>, which gives none, and
 /// <see cref="ReadTexture"/>, which gives null. Others are reported.</item>
 /// <item>Nothing that was set in a pass is released before the pass ends.</item>
+/// <item>No pass is given a texture that it draws into, but for another level or layer of it.</item>
+/// <item>Depth is loaded, or read as a <see cref="BindingKind.DepthTexture"/> or <see cref="BindingKind.MultisampledDepthTexture"/>, only after a pass of the same frame kept it.</item>
 /// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
 /// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>
 /// </list>
@@ -41,6 +44,8 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>What is reported when <see cref="CanWrite"/> says no.</summary>
 	internal const string TooLarge = "its data is larger than 2 GB";
+
+	private const string TwoTargets = "it has a second target, which this GPU cannot draw into";
 
 	private readonly RefusedPass _refused = new();
 	private PassEncoder? _open;
@@ -60,6 +65,13 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows.</summary>
 	public virtual bool CanReadCubeArrays => false;
+
+	/// <summary>
+	/// Whether it can do what a prepass needs: a second colour target of another format; depth that is kept in a pass with colours, that a later pass loads and shaders
+	/// read; shaders that load single samples of a texture; and <see cref="TextureFormat.Rg16Float"/> and <see cref="TextureFormat.Rgb10a2Unorm"/> as targets, all of it with
+	/// 4 samples too. False unless the implementation says otherwise; it stays the same. Without it none of this is asked of it.
+	/// </summary>
+	public virtual bool CanPrepass => false;
 
 	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
 	/// <param name="label">Names it in errors.</param>
@@ -280,7 +292,7 @@ public abstract class RenderDevice : IDisposable
 		StartFrame();
 	}
 
-	/// <summary>Begins a pass over one colour target, or over a depth buffer alone. The caller ends it before the next one begins.</summary>
+	/// <summary>Begins a pass over one colour target or two, or over a depth buffer alone. The caller ends it before the next one begins.</summary>
 	/// <param name="label">Names it in errors.</param>
 	/// <param name="pass">What it draws into.</param>
 	/// <returns>Never null: one that records nothing when it could not begin, which was reported.</returns>
@@ -288,9 +300,11 @@ public abstract class RenderDevice : IDisposable
 	{
 		var mistake = !_isInFrame ? "it began outside of a frame"
 			: _open is not null ? "it began before the last one ended"
-			: pass.KeepDepth && pass.Depth.IsNull ? "its depth buffer is none"
+			: (pass.KeepDepth || pass.LoadDepth) && pass.Depth.IsNull ? "its depth buffer is none"
 			: pass.Target.IsNull && !pass.KeepDepth ? "its target is none"
 			: pass.Target.IsNull && pass.Resolve.IsNotNull ? "it resolves, but its target is none"
+			: pass.Target.IsNull && pass.Second.IsNotNull ? "it has a second target, but its first is none"
+			: pass.Second.IsNotNull && !CanPrepass ? TwoTargets
 			: null;
 		var encoder = mistake is null ? StartPass(label, pass) : _refused;
 		encoder.Open(this, label);
@@ -440,7 +454,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>
 	protected abstract BindGroupId MakeBindGroup(string label, BindGroupLayoutId layout, ReadOnlySpan<Binding> bindings);
 
-	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, but for a fragment shader that is none, and no layout is none.</summary>
+	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, but for a fragment shader that is none, and no layout is none. It has a second format only with <see cref="CanPrepass"/>.</summary>
 	protected abstract PipelineId MakePipeline(string label, in PipelineDescriptor pipeline);
 
 	/// <summary>Lets go of a buffer, never none; the same for all of these.</summary>
@@ -476,7 +490,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="BeginFrame"/> says. No frame has begun.</summary>
 	protected abstract void StartFrame();
 
-	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open, and with a target or a depth buffer that is kept. It may give the same object each time.</summary>
+	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open, and with a target or a depth buffer that is kept. A second target comes only beside a first, and with <see cref="CanPrepass"/>. It may give the same object each time.</summary>
 	protected abstract PassEncoder StartPass(string label, in PassDescriptor pass);
 
 	/// <summary>Does what <see cref="CopyTexture"/> says: in a frame, with no pass open. No texture is none, and the rectangle never empty.</summary>
@@ -542,6 +556,8 @@ public abstract class RenderDevice : IDisposable
 			return $"it is for {pipeline.Format} with {pipeline.Blend}";
 		if (pipeline.ClampsDepth && !CanClampDepth)
 			return "it clamps depth, which this GPU cannot";
+		if (pipeline.SecondFormat != TextureFormat.None && !CanPrepass)
+			return TwoTargets;
 		if (pipeline.Groups is null)
 			return "its Groups are null";
 		var none = Array.IndexOf(pipeline.Groups, default);

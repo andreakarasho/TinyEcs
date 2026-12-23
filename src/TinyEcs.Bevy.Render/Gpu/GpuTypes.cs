@@ -89,6 +89,10 @@ public enum TextureFormat : byte
 	Depth32Float,
 	/// <summary>Four half floats, linear: light of up to 65504. Sampled with a linear filter, drawn into and blended, also with 4 samples that are resolved.</summary>
 	Rgba16Float,
+	/// <summary>Two half floats, which may be negative. Drawn into, also with 4 samples. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
+	Rg16Float,
+	/// <summary>Four bytes: 10 bits each for red, green and blue, and 2 for alpha. Drawn into, also with 4 samples. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
+	Rgb10a2Unorm,
 }
 
 /// <summary>What a buffer is for. Each can be written with <see cref="RenderDevice.WriteBuffer"/>.</summary>
@@ -148,6 +152,12 @@ public enum BindingKind : byte
 	DepthCubeArray,
 	/// <summary>A <c>texture_cube&lt;f32&gt;</c>.</summary>
 	CubeTexture,
+	/// <summary>A <c>texture_depth_2d</c>. Only when <see cref="RenderDevice.CanPrepass"/>, as those below.</summary>
+	DepthTexture,
+	/// <summary>A <c>texture_depth_multisampled_2d</c>.</summary>
+	MultisampledDepthTexture,
+	/// <summary>A <c>texture_multisampled_2d&lt;f32&gt;</c>.</summary>
+	MultisampledTexture,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -276,7 +286,7 @@ public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexA
 /// <param name="Defines">What was defined for <c>#ifdef</c>.</param>
 public readonly record struct ShaderStage(string Label, string? Name, string Source, string[] Defines);
 
-/// <summary>A pipeline to make. It draws triangles into one colour target, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
+/// <summary>A pipeline to make. It draws triangles into one colour target or two, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
 /// <param name="Vertex">The vertex shader.</param>
 /// <param name="Fragment">The fragment shader. With <see cref="BlendMode.DepthOnly"/> it only discards, if anything, and <c>default</c> is none.</param>
 /// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
@@ -288,5 +298,7 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 /// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
 /// <param name="ClampsDepth">Whether what is in front of the near plane or beyond the far one is drawn with the depth of that plane, not cut off. Only when <see cref="RenderDevice.CanClampDepth"/>.</param>
+/// <param name="SecondFormat">Format of <see cref="PassDescriptor.Second"/>, which gets <c>@location(1)</c> and never blends; <see cref="TextureFormat.None"/> without one. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
-	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false);
+	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false,
+	TextureFormat SecondFormat = TextureFormat.None);

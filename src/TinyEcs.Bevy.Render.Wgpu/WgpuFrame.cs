@@ -113,7 +113,8 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 		if (label != _label)
 			Next(label);
 		var name = stackalloc byte[WgpuDevice.LabelSize];
-		WGPURenderPassColorAttachment color = new()
+		var colors = stackalloc WGPURenderPassColorAttachment[2];
+		colors[0] = new()
 		{
 			view = WgpuDevice.Native(pass.Target),
 			resolveTarget = WgpuDevice.Native(pass.Resolve),
@@ -122,12 +123,19 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(pass.Clear.X, pass.Clear.Y, pass.Clear.Z, pass.Clear.W),
 		};
-		WGPURenderPassDepthStencilAttachment depthStencil = new() { view = WgpuDevice.Native(pass.Depth), depthLoadOp = WGPULoadOp.Clear, depthStoreOp = pass.KeepDepth ? WGPUStoreOp.Store : WGPUStoreOp.Discard, depthClearValue = 0 };
+		colors[1] = new() { view = WgpuDevice.Native(pass.Second), loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store, depthSlice = WGPU_DEPTH_SLICE_UNDEFINED };
+		WGPURenderPassDepthStencilAttachment depthStencil = new()
+		{
+			view = WgpuDevice.Native(pass.Depth),
+			depthLoadOp = pass.LoadDepth ? WGPULoadOp.Load : WGPULoadOp.Clear,
+			depthStoreOp = pass.KeepDepth ? WGPUStoreOp.Store : WGPUStoreOp.Discard,
+			depthClearValue = 0,
+		};
 		WGPURenderPassDescriptor descriptor = new()
 		{
 			label = WgpuDevice.Label(label, name),
-			colorAttachmentCount = pass.Target.IsNull ? 0u : 1,
-			colorAttachments = pass.Target.IsNull ? null : &color,
+			colorAttachmentCount = pass.Target.IsNull ? 0u : pass.Second.IsNull ? 1u : 2,
+			colorAttachments = pass.Target.IsNull ? null : colors,
 			depthStencilAttachment = pass.Depth.IsNull ? null : &depthStencil,
 		};
 		_pass.Start(wgpuCommandEncoderBeginRenderPass(_encoder, &descriptor));

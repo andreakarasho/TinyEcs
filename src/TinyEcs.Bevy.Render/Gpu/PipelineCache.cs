@@ -23,8 +23,9 @@ public enum CullMode : byte
 /// <param name="Mirrored">Whether what is drawn is mirrored: its fronts go round clockwise then.</param>
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
 /// <param name="ClampsDepth">As <see cref="PipelineDescriptor.ClampsDepth"/>.</param>
+/// <param name="Second">As <see cref="PipelineDescriptor.SecondFormat"/>.</param>
 internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, TextureFormat Format, int Samples, BlendMode Blend,
-	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false);
+	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false, TextureFormat Second = TextureFormat.None);
 
 /// <summary>Resource of the render app: builds each pipeline when it is first asked for, and again when a shader of it changes.</summary>
 internal sealed class PipelineCache(RenderDevice device) : IDisposable
@@ -160,7 +161,7 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 		if (!hasFragment)
 			second = default;
 		return device.CreatePipeline(isOne ? $"pipeline of {first.Label}" : $"pipeline of {first.Label} and {second.Label}",
-			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth));
+			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, key.Second));
 	}
 
 	private string Name(Handle<Shader> shader) => $"shader {_shaders[shader].ImportName ?? $"{shader.Index} (generation {shader.Generation})"}";

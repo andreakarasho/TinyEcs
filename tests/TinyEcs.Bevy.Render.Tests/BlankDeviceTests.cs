@@ -104,6 +104,8 @@ public sealed class BlankDeviceTests
 
 	private static readonly PipelineDescriptor s_shadow = new(s_shader, default, [], [], TextureFormat.None, 1, BlendMode.DepthOnly, CullMode.None, false, 0);
 
+	private static readonly PipelineDescriptor s_two = new(s_shader, s_shader, [], [], TextureFormat.Rgba8Unorm, 1, BlendMode.Opaque, CullMode.None, false, 0, SecondFormat: TextureFormat.Rg16Float);
+
 	/// <summary>One of each kind of object, for one mistake with them.</summary>
 	public sealed class Bench
 	{
@@ -145,17 +147,27 @@ public sealed class BlankDeviceTests
 
 		public TextureViewId MakeCube() => Device.CreateView("cube", MakeLayers(6), new(TextureFormat.Rgba8Unorm, Kind: ViewKind.Cube));
 
+		/// <summary>A view of a texture that is drawn into, and read as well unless it says otherwise.</summary>
+		public TextureViewId MakeTarget(TextureFormat format, int samples = 1, TextureUsage usage = TextureUsage.Target | TextureUsage.Sampled)
+			=> Device.CreateView("other", Device.CreateTexture("other", new(4, 4, format, usage, Samples: samples)), new(format));
+
+		/// <summary>A bind group with one texture.</summary>
+		public BindGroupId MakeGroup(BindingKind kind, TextureViewId view) => Device.CreateBindGroup("late", Device.CreateLayout("one", [new(0, kind, ShaderStages.Fragment)]), [new(0, view)]);
+
 		public BindGroupLayoutId CubeLayout => Device.CreateLayout("cube layout", [new(0, BindingKind.CubeTexture, ShaderStages.Fragment)]);
 
 		/// <summary>A bind group whose buffer gets its offset when the group is set.</summary>
 		public BindGroupId MakeGroupWithOffset() => Device.CreateBindGroup("offset", Device.CreateLayout("offset", [new(0, BindingKind.Uniform, ShaderStages.Vertex, 16, HasOffset: true)]), [new(0, Uniform, 0, 16)]);
 
 		/// <summary>In a frame, begun when there is none.</summary>
-		public PassEncoder Begin()
+		public PassEncoder Begin() => Begin(new(TargetView, LoadOp.Clear));
+
+		/// <summary>The same, into something else.</summary>
+		public PassEncoder Begin(in PassDescriptor pass)
 		{
 			if (Device.Calls.LastIndexOf("StartFrame") <= Device.Calls.FindLastIndex(call => call is "Submit" or "Drop"))
 				Device.BeginFrame();
-			return Device.BeginPass("pass", new(TargetView, LoadOp.Clear));
+			return Device.BeginPass("pass", pass);
 		}
 
 		/// <summary>A pass that has all it needs for a draw.</summary>
@@ -197,6 +209,8 @@ public sealed class BlankDeviceTests
 
 		{ "pass: its target is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Depth: b.DepthView)); } },
 		{ "pass: its depth buffer is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, KeepDepth: true)); } },
+		{ "pass: its depth buffer is none", b => b.Begin(new(b.TargetView, LoadOp.Clear, LoadDepth: true)) },
+		{ "pass: it has a second target, but its first is none", b => b.Begin(new(default, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true, Second: b.TargetView)) },
 		{ "late: it is of the layer -1", b => b.Device.CreateView("late", b.Texture, new(TextureFormat.Rgba8Unorm, Layer: -1)) },
 		{ "late: it has no fragment shader", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.Rgba8Unorm, Blend = BlendMode.Opaque }) },
 		{ "late: it is for None with Opaque", b => b.Device.CreatePipeline("late", s_shadow with { Fragment = s_shader, Blend = BlendMode.Opaque }) },
@@ -275,12 +289,46 @@ public sealed class BlankDeviceTests
 		{ "pass: it draws into all layers of a texture at once", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(b.MakeCube(), LoadOp.Clear)); } },
 		{ "late: a view of cubes of a texture that has 2 layers, not six for each", b => b.Device.CreateView("late", b.Depth, new(TextureFormat.Depth32Float, Kind: ViewKind.CubeArray)) },
 		{ "late: a bind group with a DepthTextureArray at binding 0, which is a DepthCubeArray", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("cubes", [new(0, BindingKind.DepthCubeArray, ShaderStages.Fragment)]), [new(0, b.DepthLayers)]) },
-		{ "late: a bind group with a Texture at binding 0, which is a DepthTextureArray", b => b.Device.CreateBindGroup("late", b.ShadowLayout, [new(0, b.DepthView), new(1, b.Compares)]) },
+		{ "late: a bind group with a DepthTexture at binding 0, which is a DepthTextureArray", b => b.Device.CreateBindGroup("late", b.ShadowLayout, [new(0, b.DepthView), new(1, b.Compares)]) },
 		{ "late: a bind group with a Sampler at binding 1, which is a ComparisonSampler", b => b.Device.CreateBindGroup("late", b.ShadowLayout,
 			[new(0, b.DepthLayers), new(1, b.Device.CreateSampler("sampler", new(ImageFilter.Linear, ImageAddressMode.ClampToEdge, ImageAddressMode.ClampToEdge, false)))]) },
 		{ "pass: it draws into all layers of a texture at once", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Depth: b.DepthLayers, KeepDepth: true)); } },
 		{ "pass: a pipeline for None in a pass over Rgba8Unorm", b => b.Begin().SetPipeline(b.Device.CreatePipeline("shadow", s_shadow)) },
 		{ "pass: a pipeline for R8Unorm in a pass over Rgba8Unorm", b => b.Begin().SetPipeline(b.MakePipeline(TextureFormat.R8Unorm)) },
+
+		{ "pass: a pipeline for R8Unorm as the second format in a pass with Rg16Float", b => b.Begin(new(b.TargetView, LoadOp.Clear, Second: b.MakeTarget(TextureFormat.Rg16Float))).SetPipeline(b.Device.CreatePipeline("two", s_two with { SecondFormat = TextureFormat.R8Unorm })) },
+		{ "pass: a pipeline for None as the second format in a pass with Rg16Float", b => b.Begin(new(b.TargetView, LoadOp.Clear, Second: b.MakeTarget(TextureFormat.Rg16Float))).SetPipeline(b.Pipeline) },
+		{ "pass: a pipeline for Rg16Float as the second format in a pass with None", b => b.Begin().SetPipeline(b.Device.CreatePipeline("two", s_two)) },
+		{ "pass: it goes on with a depth that no pass of the frame kept", b => b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, LoadDepth: true)) },
+		{ "pass: it goes on with a depth that no pass of the frame kept", b => // but one of the frame before
+			{
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)).End();
+				b.Device.SubmitFrame();
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, LoadDepth: true));
+			} },
+		{ "pass: it goes on with a depth that no pass of the frame kept", b => // but one that went on with it
+			{
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)).End();
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, LoadDepth: true)).End();
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, LoadDepth: true));
+			} },
+		{ "pass: a bind group with a depth that no pass of the frame kept", b => b.Begin().SetBindGroup(0, b.MakeGroup(BindingKind.DepthTexture, b.DepthView)) },
+		{ "pass: a bind group with a depth that no pass of the frame kept", b =>
+			{
+				b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView)).End();
+				b.Begin().SetBindGroup(0, b.MakeGroup(BindingKind.DepthTextureArray, b.DepthLayers));
+			} },
+		{ "late: a bind group with a texture without Sampled at binding 0", b => b.MakeGroup(BindingKind.DepthTexture, b.MakeTarget(TextureFormat.Depth32Float, usage: TextureUsage.Target)) },
+		{ "late: a bind group with a MultisampledDepthTexture at binding 0, which is a DepthTexture", b => b.MakeGroup(BindingKind.DepthTexture, b.MakeTarget(TextureFormat.Depth32Float, 4)) },
+		{ "late: a bind group with a MultisampledTexture at binding 0, which is a Texture", b => b.MakeGroup(BindingKind.Texture, b.MakeTarget(TextureFormat.Rg16Float, 4)) },
+		{ "late: a bind group with a Texture at binding 0, which is a MultisampledTexture", b => b.MakeGroup(BindingKind.MultisampledTexture, b.View) },
+		{ "pass: a bind group with a texture that the pass draws into", b =>
+			{
+				var second = b.MakeTarget(TextureFormat.Rg16Float);
+				b.Begin(new(b.TargetView, LoadOp.Clear, Second: second)).SetBindGroup(0, b.MakeGroup(BindingKind.Texture, second));
+			} },
+		{ "pass: a bind group with a texture that the pass draws into", b => // one layer of all
+			b.Begin(new(b.TargetView, LoadOp.Clear, Depth: b.DepthView, KeepDepth: true)).SetBindGroup(0, b.MakeGroup(BindingKind.DepthTextureArray, b.DepthLayers)) },
 	};
 
 	[Theory]
@@ -290,6 +338,22 @@ public sealed class BlankDeviceTests
 		var bench = new Bench();
 		mistake(bench);
 		Assert.Equal([expected], [.. ErrorsOf(bench.Device), .. bench.Device.Mistakes]);
+	}
+
+	[Fact]
+	public void WithoutCanPrepass()
+	{
+		var b = new Bench();
+		var second = b.MakeTarget(TextureFormat.Rg16Float);
+		b.Device.HasPrepass = false;
+		b.Device.Calls.Clear();
+		Assert.True(b.Device.CreatePipeline("late", s_two).IsNull);
+		b.Begin(new(b.TargetView, LoadOp.Clear, Second: second)).End();
+		Assert.False(b.Device.SubmitFrame());
+		const string mistake = "it has a second target, which this GPU cannot draw into";
+		Assert.Equal([$"late: {mistake}", $"pass: {mistake}"], ErrorsOf(b.Device));
+		Assert.Equal(["StartFrame", "Drop"], b.Device.Calls);
+		Assert.Empty(b.Device.Mistakes);
 	}
 
 	[Fact]
@@ -407,6 +471,32 @@ public sealed class BlankDeviceTests
 		shows.End();
 		Assert.True(b.Device.SubmitFrame());
 		Assert.Empty(b.Device.Mistakes);
+
+		// Two targets and their depth, which the next pass reads, the one after it goes on with, and the last one reads again.
+		foreach (var samples in new[] { 1, 4 })
+		{
+			b = new Bench();
+			var (second, depth) = (b.MakeTarget(TextureFormat.Rg16Float, samples), b.MakeTarget(TextureFormat.Depth32Float, samples));
+			BindGroupId[] read =
+			[
+				b.MakeGroup(samples == 1 ? BindingKind.Texture : BindingKind.MultisampledTexture, second),
+				b.MakeGroup(samples == 1 ? BindingKind.DepthTexture : BindingKind.MultisampledDepthTexture, depth),
+			];
+			var first = b.Begin(new(b.MakeTarget(TextureFormat.Rgba8Unorm, samples), LoadOp.Clear, Depth: depth, KeepDepth: true, Second: second));
+			first.SetPipeline(b.Device.CreatePipeline("two", s_two with { Samples = samples }));
+			first.Draw(3);
+			first.End();
+			foreach (var loads in new[] { false, true, false })
+			{
+				var next = b.Begin(new(b.TargetView, LoadOp.Clear, Depth: loads ? depth : default, KeepDepth: loads, LoadDepth: loads));
+				next.SetBindGroup(0, read[0]);
+				if (!loads)
+					next.SetBindGroup(1, read[1]);
+				next.End();
+			}
+			Assert.True(b.Device.SubmitFrame());
+			Assert.Empty(b.Device.Mistakes);
+		}
 
 		// The faces of a cube, written one by one and read together.
 		b = new Bench();

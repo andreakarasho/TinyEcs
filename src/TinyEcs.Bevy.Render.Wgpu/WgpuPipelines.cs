@@ -89,13 +89,16 @@ internal static unsafe class WgpuPipelines
 			WGPUPipelineLayoutDescriptor layoutDescriptor = new() { bindGroupLayoutCount = (nuint)pipeline.Groups.Length, bindGroupLayouts = groups };
 			var layout = wgpuDeviceCreatePipelineLayout(device.Device, &layoutDescriptor);
 
-			WGPUColorTargetState target = new()
+			var targets = stackalloc WGPUColorTargetState[2];
+			targets[0] = new()
 			{
 				format = WgpuDevice.Native(pipeline.Format),
 				blend = pipeline.Blend is BlendMode.Blend or BlendMode.BlendWithDepth or BlendMode.BlendStraightWithDepth ? &blend : null,
 				writeMask = WGPUColorWriteMask.All,
 			};
-			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : 1, targets = &target };
+			targets[1] = new() { format = WgpuDevice.Native(pipeline.SecondFormat), writeMask = WGPUColorWriteMask.All };
+			var targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : pipeline.SecondFormat == TextureFormat.None ? 1u : 2;
+			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = targetCount, targets = targets };
 			WGPURenderPipelineDescriptor descriptor = new()
 			{
 				label = new(text, name.Length),
