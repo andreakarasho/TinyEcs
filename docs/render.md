@@ -561,6 +561,8 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
 - A `Mask` without one, or with one that returns nothing, is drawn and casts its shadow, but is not in the prepass: there is no ambient occlusion on it, and the other three effects take it for what
   is behind it. One that returns nothing is reported.
 - **Does your fragment shader discard?** Then give the material `AlphaMode.Mask`, and discard the same in both shaders. An opaque one is whole in the prepass, so in a camera with one its holes hide what is behind them.
+- **Does it write `@builtin(frag_depth)`, farther than the mesh?** Then give the material `AlphaMode.Mask` and no `PrepassFragmentShader`: it is left out of the prepass. An opaque one has the depth of the mesh there, so in a
+  camera with one of the four effects it leaves a hole where it writes a farther one, without a report. Left out, it has no ambient occlusion, and TAA and motion blur take it to move as what is behind it does.
 - **A vertex shader of your own** changes its `VertexInput`, and returns what `mesh3d_vertex(in)` gives, as [in 2D](#a-material-of-your-own). Do not call the constructor `VertexOutput(...)`: the struct has more fields in the
   prepass, so the shader does not compile there.
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
@@ -905,6 +907,7 @@ commands.Spawn()
 - `MaxCircleOfConfusionDiameter` is the widest blur, 64 pixels. A wider one takes longer, and more than 256 counts as 256.
 - `MaxDepth` keeps a sky from being blurred as much as it would be: what is farther away is blurred as if it were there.
 - What is sharp in front of something blurred bleeds a little into it, as in Bevy.
+- Something blurred in front of what is sharp does not spread over it: the border between them stays sharp, as in Bevy, since each pixel is blurred by its own distance.
 - The blur comes before the [bloom](#bloom), after it in Bevy: a lens blurs light before it glares.
 
 ### The prepass
@@ -1251,6 +1254,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    a glTF file have `IsActive = false`. *Silent.*
 4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
    `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
+   One of your own that is gone only while the camera has ambient occlusion, TAA, motion blur or depth of field may write a [depth farther than its mesh](#a-3d-material-of-your-own). *Silent.*
 5. **The assets.** A handle that is `default`, or whose mesh, material or image was removed, draws nothing: also when it is only one image of a
    material. *Silent.*
 6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
@@ -1472,7 +1476,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute` | Say what the GPU is. The last four are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. |
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute` | Say what the GPU is. The last four are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. `LoadDepth`, and `KeepDepth` with colours, are not refused, though: a pass of a game's own that uses them has to ask `CanPrepass` first, and from one that does not you get them all the same. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -1672,7 +1676,7 @@ If you wrote a [device of your own](#another-implementation):
 - **`RenderDevice.Write` for textures** has a new last parameter, `int layer`: the layer to write to. Without it your override does not compile.
 - **Three new values** compile without you, but your device has to know them: `TextureFormat.Rgba16Float`, with 8 bytes for each pixel in `Write`, `ViewKind.Cube` and `BindingKind.CubeTexture`.
   They are used without `Hdr` and without a sky too: the first in every game, the others in every one with `PbrPlugin`.
-- **`CanPrepass` and `CanCompute`** are new, and false until you override them. Until then nothing new is asked of your device, and TAA, ambient occlusion and the two blurs are left out, which is reported.
+- **`CanPrepass` and `CanCompute`** are new, and false until you override them. Until then the renderer asks nothing new of your device, and TAA, ambient occlusion and the two blurs are left out, which is reported.
 - **Shaders**, if you bring your own version of them: `tinyecs::final_pass`, `fxaa`, `bloom`, `skybox` and `environment_filter` are new, `tinyecs::blit` is the vertex shader of the first three, and those of
   sprites, `ColorMaterial` and `StandardMaterial` have changed. The effects with a prepass have [their own](#shaders-1).
 

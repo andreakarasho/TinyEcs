@@ -302,6 +302,40 @@ public sealed class PrepassTests : LitScene
 			Assert.Equal((White, true, 0.1f / 5), (Pixel(x), probe.IsDrawn(x), MathF.Round(probe.Depth(x), 6)));
 	}
 
+	/// <summary>Writes a depth a little farther than the mesh.</summary>
+	private struct Deep : IMaterial<Deep>
+	{
+		public AlphaMode AlphaMode { readonly get; set; }
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Vector4.One);
+
+		public const string Fragment = """
+			#import tinyecs::mesh3d
+			struct Output { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
+			@fragment fn fragment(in: VertexOutput) -> Output {
+				return Output(vec4f(1, 0, 0, 1), in.position.z * 0.99);
+			}
+			""";
+	}
+
+	// What the guide says of such a material: an opaque one is hidden by its own mesh, and so is the wall.
+	[GpuFact]
+	public void MaskThatWritesAFartherDepthIsDrawn()
+	{
+		_h.App.AddPlugin(new MaterialPlugin<Deep> { FragmentShader = _h.Shaders.Add(new() { ImportName = "test::deep", Source = Deep.Fragment }) });
+		var probe = new PrepassProbe(_h);
+		var late = new PrepassProbe(_h, set: Core3dSets.PostProcess);
+		Seen.Set(new MotionBlur());
+		Spawn(Large(), Unlit(Color.Blue), At(0, 0, -1));
+		Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), new Deep { AlphaMode = AlphaMode.Mask(0.5f) });
+		for (var i = 0; i < 3; i++)
+			Frame();
+		Assert.Equal((Red, Blue), (Pixel(), Pixel(5)));
+		// The prepass has the wall there, and the effects after the main pass know the depth that was written.
+		Assert.Equal(0.1f / 6, probe.Depth(), 1e-6);
+		Assert.Equal(0.1f / 5 * 0.99f, late.Depth(), 1e-6);
+	}
+
 	public enum Broken { NoShader, Removed, Error, VertexError, ErrorWithoutShadows }
 
 	public static IEnumerable<object[]> AllBroken => from broken in Enum.GetValues<Broken>() from isMask in new[] { false, true } from isHdr in new[] { false, true }

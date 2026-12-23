@@ -73,7 +73,8 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>
 	/// Whether it can do what a prepass needs: a second colour target of another format; depth that is kept in a pass with colours, that a later pass loads and shaders
 	/// read; shaders that load single samples of a texture; and <see cref="TextureFormat.Rg16Float"/> and <see cref="TextureFormat.Rgb10a2Unorm"/> as targets, all of it with
-	/// 4 samples too. False unless the implementation says otherwise; it stays the same. Without it none of this is asked of it.
+	/// 4 samples too. False unless the implementation says otherwise; it stays the same. Without it the renderer asks none of this of it.
+	/// <see cref="PassDescriptor.LoadDepth"/>, and <see cref="PassDescriptor.KeepDepth"/> with a target, are not refused then: a pass that uses them asks this first.
 	/// </summary>
 	public virtual bool CanPrepass => false;
 
