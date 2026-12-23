@@ -21,6 +21,7 @@ namespace TinyEcs.Bevy.Render;
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
 /// <item>Depth that a pass keeps (<see cref="PassDescriptor.KeepDepth"/>) can be read by the later passes of the frame, and the same layer be drawn and read again after that. With
 /// <see cref="CanPrepass"/> a later pass also goes on with it (<see cref="PassDescriptor.LoadDepth"/>), before or after it is read.</item>
+/// <item>What a dispatch wrote is read by the later ones of the frame, also in the same pass, and by its later passes.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
 /// </list>
 /// <para>What callers promise:</para>
@@ -29,6 +30,7 @@ namespace TinyEcs.Bevy.Render;
 /// <see cref="ReadTexture"/>, which gives null. Others are reported.</item>
 /// <item>Nothing that was set in a pass is released before the pass ends.</item>
 /// <item>No pass is given a texture that it draws into, but for another level or layer of it.</item>
+/// <item>No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings.</item>
 /// <item>Depth is loaded, or read as a <see cref="BindingKind.DepthTexture"/> or <see cref="BindingKind.MultisampledDepthTexture"/>, only after a pass of the same frame kept it.</item>
 /// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
 /// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>
@@ -46,9 +48,11 @@ public abstract class RenderDevice : IDisposable
 	internal const string TooLarge = "its data is larger than 2 GB";
 
 	private const string TwoTargets = "it has a second target, which this GPU cannot draw into";
+	private const string Computes = "it computes, which this GPU cannot";
 
 	private readonly RefusedPass _refused = new();
-	private PassEncoder? _open;
+	private readonly RefusedComputePass _refusedCompute = new();
+	private FrameEncoder? _open;
 	private bool _isInFrame, _isWrong, _isChecked, _hasWindow, _isDisposed;
 
 	/// <summary>What went wrong; the game is told after each frame.</summary>
@@ -72,6 +76,13 @@ public abstract class RenderDevice : IDisposable
 	/// 4 samples too. False unless the implementation says otherwise; it stays the same. Without it none of this is asked of it.
 	/// </summary>
 	public virtual bool CanPrepass => false;
+
+	/// <summary>
+	/// Whether it has compute shaders: with workgroups of 8 x 8, and up to four textures that one dispatch writes, in <see cref="TextureFormat.R32Float"/> or <see cref="TextureFormat.R32Uint"/>,
+	/// which may be levels of one texture. False unless the implementation says otherwise; it stays the same. Without it none of this is asked of it. One that says so overrides
+	/// <see cref="MakeComputePipeline"/>, <see cref="Free(ComputePipelineId)"/> and <see cref="StartComputePass"/>.
+	/// </summary>
+	public virtual bool CanCompute => false;
 
 	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
 	/// <param name="label">Names it in errors.</param>
@@ -147,6 +158,7 @@ public abstract class RenderDevice : IDisposable
 		{
 			var mistake = binding.Size < 0 ? $"has the size {binding.Size}"
 				: binding.Kind == BindingKind.DepthCubeArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
+				: binding.Kind == BindingKind.StorageTexture && binding.Format == TextureFormat.None ? "is a storage texture without a format"
 				: null;
 			if (mistake is null)
 				continue;
@@ -189,6 +201,21 @@ public abstract class RenderDevice : IDisposable
 		ThrowIfDisposed();
 		if (WhatIsWrongWith(pipeline) is not { } wrong)
 			return MakePipeline(label, pipeline);
+		Errors.Add(label, wrong);
+		return default;
+	}
+
+	/// <summary>Makes a pipeline with a compute shader. None as well, with an error, when a layout is none, and without <see cref="CanCompute"/>. A shader that does not compile is reported under its label.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <param name="pipeline">What to make.</param>
+	public ComputePipelineId CreateComputePipeline(string label, in ComputePipelineDescriptor pipeline)
+	{
+		ThrowIfDisposed();
+		var wrong = !CanCompute ? Computes
+			: pipeline.Shader.Source is null || pipeline.Shader.Label is null ? "it has no compute shader"
+			: WhatIsWrongWith(pipeline.Groups);
+		if (wrong is null)
+			return MakeComputePipeline(label, pipeline);
 		Errors.Add(label, wrong);
 		return default;
 	}
@@ -237,6 +264,13 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Lets go of a pipeline; of none it does nothing.</summary>
 	public void Release(PipelineId pipeline)
+	{
+		if (pipeline.IsNotNull && !_isDisposed)
+			Free(pipeline);
+	}
+
+	/// <summary>Lets go of a pipeline with a compute shader; of none it does nothing.</summary>
+	public void Release(ComputePipelineId pipeline)
 	{
 		if (pipeline.IsNotNull && !_isDisposed)
 			Free(pipeline);
@@ -298,21 +332,38 @@ public abstract class RenderDevice : IDisposable
 	/// <returns>Never null: one that records nothing when it could not begin, which was reported.</returns>
 	public PassEncoder BeginPass(string label, in PassDescriptor pass)
 	{
-		var mistake = !_isInFrame ? "it began outside of a frame"
-			: _open is not null ? "it began before the last one ended"
-			: (pass.KeepDepth || pass.LoadDepth) && pass.Depth.IsNull ? "its depth buffer is none"
+		var mistake = WhyNoPassBegins()
+			?? ((pass.KeepDepth || pass.LoadDepth) && pass.Depth.IsNull ? "its depth buffer is none"
 			: pass.Target.IsNull && !pass.KeepDepth ? "its target is none"
 			: pass.Target.IsNull && pass.Resolve.IsNotNull ? "it resolves, but its target is none"
 			: pass.Target.IsNull && pass.Second.IsNotNull ? "it has a second target, but its first is none"
 			: pass.Second.IsNotNull && !CanPrepass ? TwoTargets
-			: null;
+			: null);
 		var encoder = mistake is null ? StartPass(label, pass) : _refused;
+		Open(encoder, label, mistake);
+		return encoder;
+	}
+
+	/// <summary>Begins a pass that draws nothing and runs compute shaders. The caller ends it before the next one of either kind begins.</summary>
+	/// <param name="label">Names it in errors.</param>
+	/// <returns>Never null: one that records nothing when it could not begin, as without <see cref="CanCompute"/>, which was reported.</returns>
+	public ComputeEncoder BeginComputePass(string label)
+	{
+		var mistake = WhyNoPassBegins() ?? (CanCompute ? null : Computes);
+		var encoder = mistake is null ? StartComputePass(label) : _refusedCompute;
+		Open(encoder, label, mistake);
+		return encoder;
+	}
+
+	private string? WhyNoPassBegins() => !_isInFrame ? "it began outside of a frame" : _open is not null ? "it began before the last one ended" : null;
+
+	private void Open(FrameEncoder encoder, string label, string? mistake)
+	{
 		encoder.Open(this, label);
 		if (mistake is null)
 			_open = encoder;
 		else
 			encoder.Refuse(mistake);
-		return encoder;
 	}
 
 	/// <summary>Records a copy to the top left of another texture, between two passes. An empty one does nothing.</summary>
@@ -448,7 +499,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Makes what <see cref="CreateSampler"/> gives.</summary>
 	protected abstract SamplerId MakeSampler(string label, in SamplerDescriptor sampler);
 
-	/// <summary>Makes what <see cref="CreateLayout"/> gives. It has cubes only when the GPU can read them.</summary>
+	/// <summary>Makes what <see cref="CreateLayout"/> gives. It has cubes only when the GPU can read them, and each storage texture has a format.</summary>
 	protected abstract BindGroupLayoutId MakeLayout(string label, ReadOnlySpan<BindingLayout> bindings);
 
 	/// <summary>Makes what <see cref="CreateBindGroup"/> gives. There is a layout, and something at each binding.</summary>
@@ -456,6 +507,9 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Makes what <see cref="CreatePipeline"/> gives. Nothing of it is null, but for a fragment shader that is none, and no layout is none. It has a second format only with <see cref="CanPrepass"/>.</summary>
 	protected abstract PipelineId MakePipeline(string label, in PipelineDescriptor pipeline);
+
+	/// <summary>Makes what <see cref="CreateComputePipeline"/> gives. Only with <see cref="CanCompute"/>. Nothing of it is null, and no layout is none.</summary>
+	protected virtual ComputePipelineId MakeComputePipeline(string label, in ComputePipelineDescriptor pipeline) => default;
 
 	/// <summary>Lets go of a buffer, never none; the same for all of these.</summary>
 	protected abstract void Free(BufferId buffer);
@@ -478,6 +532,9 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Lets go of a pipeline.</summary>
 	protected abstract void Free(PipelineId pipeline);
 
+	/// <summary>Lets go of a pipeline with a compute shader.</summary>
+	protected virtual void Free(ComputePipelineId pipeline) { }
+
 	/// <summary>Does what <see cref="WriteBuffer"/> says. The buffer is never none.</summary>
 	protected abstract void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data);
 
@@ -492,6 +549,9 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Does what <see cref="BeginPass"/> says: in a frame, with no pass open, and with a target or a depth buffer that is kept. A second target comes only beside a first, and with <see cref="CanPrepass"/>. It may give the same object each time.</summary>
 	protected abstract PassEncoder StartPass(string label, in PassDescriptor pass);
+
+	/// <summary>Does what <see cref="BeginComputePass"/> says: in a frame, with no pass open, and with <see cref="CanCompute"/>. It may give the same object each time.</summary>
+	protected virtual ComputeEncoder StartComputePass(string label) => _refusedCompute;
 
 	/// <summary>Does what <see cref="CopyTexture"/> says: in a frame, with no pass open. No texture is none, and the rectangle never empty.</summary>
 	protected abstract void Copy(TextureId from, int x, int y, TextureId to, int width, int height);
@@ -531,7 +591,7 @@ public abstract class RenderDevice : IDisposable
 	}
 
 	/// <summary>A pass has ended.</summary>
-	internal void Closed(PassEncoder pass)
+	internal void Closed(FrameEncoder pass)
 	{
 		if (_open == pass)
 			_open = null;
@@ -558,11 +618,8 @@ public abstract class RenderDevice : IDisposable
 			return "it clamps depth, which this GPU cannot";
 		if (pipeline.SecondFormat != TextureFormat.None && !CanPrepass)
 			return TwoTargets;
-		if (pipeline.Groups is null)
-			return "its Groups are null";
-		var none = Array.IndexOf(pipeline.Groups, default);
-		if (none >= 0)
-			return $"its bind group {none} has no layout";
+		if (WhatIsWrongWith(pipeline.Groups) is { } wrong)
+			return wrong;
 		if (pipeline.Buffers is null)
 			return "its Buffers are null";
 		foreach (ref readonly var buffer in pipeline.Buffers.AsSpan())
@@ -571,6 +628,14 @@ public abstract class RenderDevice : IDisposable
 				return "a vertex buffer of it has no Attributes";
 		}
 		return null;
+	}
+
+	private static string? WhatIsWrongWith(BindGroupLayoutId[]? groups)
+	{
+		if (groups is null)
+			return "its Groups are null";
+		var none = Array.IndexOf(groups, default);
+		return none >= 0 ? $"its bind group {none} has no layout" : null;
 	}
 
 	private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_isDisposed, this);

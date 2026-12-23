@@ -70,6 +70,16 @@ public readonly record struct PipelineId(nint Value)
 	public bool IsNotNull => Value != 0;
 }
 
+/// <summary>A pipeline of a <see cref="RenderDevice"/> with a compute shader; <c>default</c> is none.</summary>
+/// <param name="Value">What the device knows it by; 0 for none.</param>
+public readonly record struct ComputePipelineId(nint Value)
+{
+	/// <summary>Whether it is none.</summary>
+	public bool IsNull => Value == 0;
+	/// <summary>Whether it is one.</summary>
+	public bool IsNotNull => Value != 0;
+}
+
 /// <summary>How the pixels of a texture are stored.</summary>
 public enum TextureFormat : byte
 {
@@ -93,6 +103,10 @@ public enum TextureFormat : byte
 	Rg16Float,
 	/// <summary>Four bytes: 10 bits each for red, green and blue, and 2 for alpha. Drawn into, also with 4 samples. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
 	Rgb10a2Unorm,
+	/// <summary>One float, written by compute shaders and read without a filter. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	R32Float,
+	/// <summary>One whole number of 32 bits, written by compute shaders. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	R32Uint,
 }
 
 /// <summary>What a buffer is for. Each can be written with <see cref="RenderDevice.WriteBuffer"/>.</summary>
@@ -121,6 +135,8 @@ public enum TextureUsage : byte
 	CopySource = 4,
 	/// <summary>It is copied to, also by <see cref="RenderDevice.WriteTexture"/>.</summary>
 	CopyTarget = 8,
+	/// <summary>Compute shaders write it. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	Storage = 16,
 }
 
 /// <summary>The stages of a shader that see a binding.</summary>
@@ -131,6 +147,8 @@ public enum ShaderStages : byte
 	Vertex = 1,
 	/// <summary>The fragment shader.</summary>
 	Fragment = 2,
+	/// <summary>The compute shader. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	Compute = 4,
 }
 
 /// <summary>What a binding is.</summary>
@@ -152,18 +170,24 @@ public enum BindingKind : byte
 	DepthCubeArray,
 	/// <summary>A <c>texture_cube&lt;f32&gt;</c>.</summary>
 	CubeTexture,
-	/// <summary>A <c>texture_depth_2d</c>. Only when <see cref="RenderDevice.CanPrepass"/>, as those below.</summary>
+	/// <summary>A <c>texture_depth_2d</c>. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
 	DepthTexture,
-	/// <summary>A <c>texture_depth_multisampled_2d</c>.</summary>
+	/// <summary>A <c>texture_depth_multisampled_2d</c>. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
 	MultisampledDepthTexture,
-	/// <summary>A <c>texture_multisampled_2d&lt;f32&gt;</c>.</summary>
+	/// <summary>A <c>texture_multisampled_2d&lt;f32&gt;</c>. Only when <see cref="RenderDevice.CanPrepass"/>.</summary>
 	MultisampledTexture,
+	/// <summary>A <c>texture_storage_2d</c> with <c>write</c>, of one level, seen by the compute shader alone. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	StorageTexture,
+	/// <summary>A <c>texture_2d&lt;f32&gt;</c> of <see cref="TextureFormat.R32Float"/>, read with <c>textureLoad</c> only. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	UnfilteredTexture,
+	/// <summary>A <c>texture_2d&lt;u32&gt;</c>, read with <c>textureLoad</c> only. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	UintTexture,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
 public enum ViewKind : byte
 {
-	/// <summary>One of them: a <c>texture_2d</c>, or what a pass draws into.</summary>
+	/// <summary>One of them: any texture of a shader that is no array and no cube, also one of depth or with several samples, or what a pass draws into.</summary>
 	Single,
 	/// <summary>All of them: a <c>texture_depth_2d_array</c>.</summary>
 	Array,
@@ -239,7 +263,8 @@ public readonly record struct SamplerDescriptor(ImageFilter Filter, ImageAddress
 /// <param name="Stages">Where it is seen.</param>
 /// <param name="Size">Of a buffer: the bytes that there are at least. A shader that wants more has no pipeline.</param>
 /// <param name="HasOffset">Of a buffer: whether the offset is given when the group is set. One binding of a layout has it at most.</param>
-public readonly record struct BindingLayout(uint Slot, BindingKind Kind, ShaderStages Stages, int Size = 0, bool HasOffset = false);
+/// <param name="Format">Of a <see cref="BindingKind.StorageTexture"/>, that of its view too: <see cref="TextureFormat.R32Float"/> or <see cref="TextureFormat.R32Uint"/>.</param>
+public readonly record struct BindingLayout(uint Slot, BindingKind Kind, ShaderStages Stages, int Size = 0, bool HasOffset = false, TextureFormat Format = TextureFormat.None);
 
 /// <summary>What a bind group has at one binding: a buffer, a view or a sampler.</summary>
 public readonly record struct Binding
@@ -279,7 +304,7 @@ public readonly record struct VertexAttribute(VertexFormat Format, int Offset, i
 /// <param name="Attributes">What is in it.</param>
 public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexAttribute[] Attributes);
 
-/// <summary>One stage of a pipeline. Its function is called <c>vertex</c> or <c>fragment</c>.</summary>
+/// <summary>One stage of a pipeline. Its function is called <c>vertex</c>, <c>fragment</c> or <c>compute</c>.</summary>
 /// <param name="Label">Names it in errors.</param>
 /// <param name="Name">The <see cref="Shader.ImportName"/> of the asset, for a device that has its own version of the shader.</param>
 /// <param name="Source">The finished WGSL: without <c>#import</c> and <c>#ifdef</c>.</param>
@@ -302,3 +327,8 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
 	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false,
 	TextureFormat SecondFormat = TextureFormat.None);
+
+/// <summary>A pipeline with a compute shader to make.</summary>
+/// <param name="Shader">The shader.</param>
+/// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
+public readonly record struct ComputePipelineDescriptor(ShaderStage Shader, BindGroupLayoutId[] Groups);

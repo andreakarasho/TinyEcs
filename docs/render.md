@@ -1298,7 +1298,7 @@ something else, write another in a project of your own that references `TinyEcs.
 public or protected. The renderer, the 3D part and the UI stay as they are.
 
 **Start from** `tests/TinyEcs.Bevy.Render.Tests/Support/BlankDevice.cs`. It draws nothing, but it is whole, and it shows what
-each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder` and
+each method gets. `WgpuDevice` shows what each has to do. The comments of `RenderDevice`, `PassEncoder`, `ComputeEncoder` and
 `GpuTypes.cs` are the exact contract.
 
 ### What the library must have
@@ -1316,6 +1316,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
 - Good to have, for what `CanPrepass` promises: passes and pipelines with a second colour target of another format; depth that is kept in a pass with colours, and that a later pass
   goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
+- Good to have, for what `CanCompute` promises: compute shaders with workgroups of 8 x 8, that write up to four textures at once in `R32Float` or `R32Uint`, or four levels of one,
+  which later dispatches and passes of the frame read.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1333,6 +1335,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 1. **The device**, a class that derives from `RenderDevice`. You override the protected methods. The public ones are done: they
    turn away what is none, keep frames and passes in order, and call yours only when it makes sense.
 2. **The pass**, a class that derives from `PassEncoder`. One pass is open at a time, so one object does for all of them.
+   With `CanCompute` one more, which derives from `ComputeEncoder`.
 3. **The plugin**, which opens the device and adds `RenderPlugin` with it:
 
 ```csharp
@@ -1351,13 +1354,14 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass` | Say what the GPU is. The last three are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`. |
+| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute` | Say what the GPU is. The last four are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
+| `MakeComputePipeline`, its `Free`, `StartComputePass` | The same for compute shaders: only with `CanCompute`, and not abstract, so you can leave them out. |
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
 | `Close` | Closes the device: the last call it gets, once. |
-| `Record...` of `PassEncoder` | Set what a draw needs, draw, and end the pass. |
+| `Record...` of `PassEncoder` and `ComputeEncoder` | Set what a draw or a dispatch needs, draw or dispatch, and end the pass. |
 
 ### What you promise
 
@@ -1383,6 +1387,8 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **With `CanPrepass`** a pass with colours keeps its depth too, and a later one begins with it instead of 0 (`PassDescriptor.LoadDepth`), also after shaders have read it. What is drawn again at the
   same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
   fragment shader, and is written without blending.
+- **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
+  barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
 - **Layouts with the same bindings are interchangeable.** A bind group made with one fits a pipeline made with another.
@@ -1402,6 +1408,8 @@ Three things decide how you build it:
 - No id that is none, no pass or copy outside of a frame, one pass at a time, each one ended.
 - Nothing that was set in a pass is released before it ends.
 - No pass gets a texture to read that it draws into, but for another level or layer of it.
+- No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings. None has 0 workgroups.
+- A `StorageTexture` is only written, by compute shaders alone. Its view has one level, in the format that the layout names: `R32Float` or `R32Uint`.
 - Depth is loaded, or read as a `DepthTexture` or `MultisampledDepthTexture`, only after a pass of the same frame kept it.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
 - All calls come from one thread, the one that updates the app. `Errors.Add` may be called from any, as in a callback of a driver.
@@ -1412,7 +1420,7 @@ Three things decide how you build it:
 ### Shaders
 
 This is the largest piece of work. Shaders are WGSL. `MakePipeline` gets a `ShaderStage` for the vertex and one for the fragment shader, with the
-finished text in `Source`, without `#import` and `#ifdef`. There are two ways:
+finished text in `Source`, without `#import` and `#ifdef`, and `MakeComputePipeline` one for the compute shader. There are two ways:
 
 - **Translate the text.** Naga and Tint do that, for SPIR-V, HLSL, MSL and GLSL. Neither is a .NET library. The shaders of a game work then too.
 - **Bring your own version** of each built-in shader, and find it by `Name` and `Defines`. The name is the `Shader.ImportName`. A game
@@ -1438,7 +1446,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
 
-The functions are called `vertex` and `fragment`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
+The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.
 
 ### The window
@@ -1452,8 +1460,8 @@ window plugin: see [Another window library](#another-window-library). A device t
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays` or `HasPrepass` false it is a GPU without that. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
-what buffers and textures were made for, except textures that are copied or read.
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays`, `HasPrepass` or `HasCompute` false it is a GPU without that. It does not look at sizes, how many textures a dispatch writes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
+what buffers and textures were made for, except textures that are copied, read or written by a shader.
 
 ## Required components
 

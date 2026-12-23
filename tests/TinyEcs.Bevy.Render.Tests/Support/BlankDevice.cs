@@ -6,8 +6,8 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
 /// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
-/// sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
-/// that are copied or read. It uses what every other project
+/// sizes, how many textures a dispatch writes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
+/// that are copied, or that a shader reads or writes. It uses what every other project
 /// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
 public sealed class BlankDevice : RenderDevice
@@ -23,7 +23,7 @@ public sealed class BlankDevice : RenderDevice
 		/// <summary>The second one that a pipeline draws into.</summary>
 		public TextureFormat SecondFormat;
 		/// <summary>Of a texture.</summary>
-		public int Layers, Samples;
+		public int Layers, Samples, Levels;
 		/// <summary>What a view shows of its texture; all when null.</summary>
 		public int? Layer, Level;
 		/// <summary>What a view or a sampler can be bound as.</summary>
@@ -32,8 +32,8 @@ public sealed class BlankDevice : RenderDevice
 		public BindingLayout[] Bindings = [];
 		/// <summary>Of a pipeline by their number, and the one of a bind group.</summary>
 		public Item?[] Layouts = [];
-		/// <summary>Of a bind group.</summary>
-		public Item[] Views = [];
+		/// <summary>Of a bind group: those that shaders read, and those that they write.</summary>
+		public Item[] Views = [], Written = [];
 		/// <summary>The vertex buffers of a pipeline.</summary>
 		public int Buffers;
 		/// <summary>The buffers and textures that the GPU reads or writes through it. None for a buffer or texture, which is that itself.</summary>
@@ -46,9 +46,10 @@ public sealed class BlankDevice : RenderDevice
 	// The layers of depth textures that a pass of this frame drew, and whether the last one kept it.
 	private readonly Dictionary<(Item Texture, int Layer), bool> _depths = [];
 	private readonly Pass _pass;
+	private readonly ComputePass _compute;
 	private nint _last, _windowView;
 
-	public BlankDevice() => _pass = new(this);
+	public BlankDevice() => (_pass, _compute) = (new(this), new(this));
 
 	/// <summary>What callers did wrong.</summary>
 	public readonly List<string> Mistakes = [];
@@ -77,6 +78,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanPrepass"/>.</summary>
 	public bool HasPrepass = true;
 
+	/// <summary>What it says of <see cref="RenderDevice.CanCompute"/>.</summary>
+	public bool HasCompute = true;
+
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
 
@@ -102,6 +106,8 @@ public sealed class BlankDevice : RenderDevice
 	public override bool CanReadCubeArrays => HasCubeArrays;
 
 	public override bool CanPrepass => HasPrepass;
+
+	public override bool CanCompute => HasCompute;
 
 	protected override void Close()
 	{
@@ -138,6 +144,38 @@ public sealed class BlankDevice : RenderDevice
 		? _depths.GetValueOrDefault((view.Memory[0], layer))
 		: !_depths.Any(depth => depth.Key.Texture == view.Memory[0] && !depth.Value);
 
+	// Whether a bind group is set with an offset when it needs one.
+	private void CheckGroup(string label, Item group, uint? offset)
+	{
+		if (offset % 256 is > 0)
+			Mistakes.Add($"{label}: a bind group with the offset {offset}, not a multiple of 256");
+		var hasOffset = group.Layouts[0]!.Bindings.Any(binding => binding.HasOffset);
+		if (hasOffset && offset is null)
+			Mistakes.Add($"{label}: a bind group without the offset that its layout has");
+		else if (!hasOffset && offset is not null)
+			Mistakes.Add($"{label}: a bind group with an offset that its layout does not have");
+	}
+
+	private bool IsLostDepth(Item view) => view.Format == TextureFormat.Depth32Float && !IsKept(view);
+
+	/// <summary>Uses those that the pipeline has, and gives them.</summary>
+	private List<Item> UseGroups(string label, string what, Item pipeline, Dictionary<int, Item> groups)
+	{
+		List<Item> used = [];
+		for (var i = 0; i < pipeline.Layouts.Length; i++)
+		{
+			// One whose layout has other bindings is not the pipeline's.
+			if (groups.TryGetValue(i, out var group) && group.Layouts[0]!.Bindings.AsSpan().SequenceEqual(pipeline.Layouts[i]!.Bindings))
+			{
+				Use(group);
+				used.Add(group);
+			}
+			else
+				Mistakes.Add($"{label}: a {what} without bind group {i} of its pipeline");
+		}
+		return used;
+	}
+
 	private void EndFrame()
 	{
 		_used.Clear();
@@ -155,7 +193,9 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		if (!HasPrepass && texture.Format is TextureFormat.Rg16Float or TextureFormat.Rgb10a2Unorm)
 			Mistakes.Add($"{label}: a texture in {texture.Format}, without CanPrepass");
-		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers, Samples = texture.Samples }));
+		if (!HasCompute && (texture.Format is TextureFormat.R32Float or TextureFormat.R32Uint || texture.Usage.HasFlag(TextureUsage.Storage)))
+			Mistakes.Add($"{label}: a texture in {texture.Format} for {texture.Usage}, without CanCompute");
+		return new(Add(new(label) { Format = texture.Format, Usage = texture.Usage, Layers = texture.Layers, Samples = texture.Samples, Levels = texture.MipLevels }));
 	}
 
 	protected override TextureViewId MakeView(string label, TextureId texture, in ViewDescriptor view)
@@ -175,7 +215,10 @@ public sealed class BlankDevice : RenderDevice
 			ViewKind.CubeArray => BindingKind.DepthCubeArray,
 			ViewKind.Cube => BindingKind.CubeTexture,
 			_ when view.Format == TextureFormat.Depth32Float => of.Samples > 1 ? BindingKind.MultisampledDepthTexture : BindingKind.DepthTexture,
-			_ => of.Samples > 1 ? BindingKind.MultisampledTexture : BindingKind.Texture,
+			_ when of.Samples > 1 => BindingKind.MultisampledTexture,
+			_ when view.Format == TextureFormat.R32Float => BindingKind.UnfilteredTexture,
+			_ when view.Format == TextureFormat.R32Uint => BindingKind.UintTexture,
+			_ => BindingKind.Texture,
 		};
 		return new(Add(new(label) { Format = view.Format, Memory = [of], Kind = kind, Layer = view.Kind == ViewKind.Single ? view.Layer : null, Level = view.Level }));
 	}
@@ -193,6 +236,11 @@ public sealed class BlankDevice : RenderDevice
 		{
 			if (!HasPrepass && binding.Kind is BindingKind.DepthTexture or BindingKind.MultisampledDepthTexture or BindingKind.MultisampledTexture)
 				Mistakes.Add($"{label}: a layout with a {binding.Kind}, without CanPrepass");
+			var isStorage = binding.Kind == BindingKind.StorageTexture;
+			if (!HasCompute && (isStorage || binding.Kind is BindingKind.UnfilteredTexture or BindingKind.UintTexture || binding.Stages.HasFlag(ShaderStages.Compute)))
+				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanCompute");
+			else if (isStorage && (binding.Stages != ShaderStages.Compute || binding.Format is not (TextureFormat.R32Float or TextureFormat.R32Uint)))
+				Mistakes.Add($"{label}: a layout with a {binding.Kind} in {binding.Format} for {binding.Stages}, which CanCompute does not promise");
 		}
 		return new(Add(new(label) { Bindings = [.. bindings.ToArray().OrderBy(binding => binding.Slot)] }));
 	}
@@ -202,7 +250,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		var isGood = true;
 		var of = Find(layout.Value, $"{label}: a bind group with a layout");
-		List<Item> memory = [], views = [];
+		List<Item> memory = [], views = [], written = [];
 		foreach (ref readonly var binding in bindings)
 		{
 			if (binding.Offset % 256 != 0)
@@ -214,20 +262,28 @@ public sealed class BlankDevice : RenderDevice
 				continue;
 			}
 			var slot = binding.Slot;
-			if (binding.Buffer.IsNull && of?.Bindings.First(wanted => wanted.Slot == slot) is { } wanted && wanted.Kind != item.Kind)
+			var wanted = of?.Bindings.First(wanted => wanted.Slot == slot) ?? default;
+			// Any view of one layer can be one, if its texture is for that.
+			var isWritten = wanted.Kind == BindingKind.StorageTexture && item.Layer is not null;
+			if (isWritten && wanted.Format != item.Format)
+				Mistakes.Add($"{label}: a bind group with a storage texture in {item.Format} at binding {slot}, which is in {wanted.Format}");
+			if (isWritten && item.Level is null && item.Memory[0].Levels > 1)
+				Mistakes.Add($"{label}: a bind group with a storage texture of several levels at binding {slot}");
+			if (binding.Buffer.IsNull && of is not null && !isWritten && wanted.Kind != item.Kind)
 				Mistakes.Add($"{label}: a bind group with a {item.Kind} at binding {slot}, which is a {wanted.Kind}");
 			if (binding.View.IsNotNull)
 			{
-				views.Add(item);
-				if (!item.Memory[0].Usage.HasFlag(TextureUsage.Sampled))
-					Mistakes.Add($"{label}: a bind group with a texture without Sampled at binding {slot}");
+				(isWritten ? written : views).Add(item);
+				var usage = isWritten ? TextureUsage.Storage : TextureUsage.Sampled;
+				if (!item.Memory[0].Usage.HasFlag(usage))
+					Mistakes.Add($"{label}: a bind group with a texture without {usage} at binding {slot}");
 			}
 			if (binding.Buffer.IsNotNull)
 				memory.Add(item);
 			else
 				memory.AddRange(item.Memory); // of a sampler there is none
 		}
-		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory], Views = [.. views] })) : default;
+		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory], Views = [.. views], Written = [.. written] })) : default;
 	}
 
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline)
@@ -239,6 +295,13 @@ public sealed class BlankDevice : RenderDevice
 		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, SecondFormat = pipeline.SecondFormat, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}
 
+	protected override ComputePipelineId MakeComputePipeline(string label, in ComputePipelineDescriptor pipeline)
+	{
+		Called();
+		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a compute pipeline with a layout"));
+		return layouts.Contains(null) ? default : new(Add(new(label) { Layouts = layouts }));
+	}
+
 	protected override void Free(BufferId buffer) => Free(buffer.Value, "a buffer");
 	protected override void Free(TextureId texture) => Free(texture.Value, "a texture");
 	protected override void Free(TextureViewId view) => Free(view.Value, "a view");
@@ -246,6 +309,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override void Free(BindGroupLayoutId layout) => Free(layout.Value, "a layout");
 	protected override void Free(BindGroupId group) => Free(group.Value, "a bind group");
 	protected override void Free(PipelineId pipeline) => Free(pipeline.Value, "a pipeline");
+	protected override void Free(ComputePipelineId pipeline) => Free(pipeline.Value, "a compute pipeline");
 
 	private void Free(nint id, string what)
 	{
@@ -253,7 +317,7 @@ public sealed class BlankDevice : RenderDevice
 		if (Find(id, $"release of {what}") is not { } item)
 			return;
 		_items.Remove(id);
-		if (_pass.Has(item))
+		if (_pass.Has(item) || _compute.Has(item))
 			Mistakes.Add($"{item.Label}: {what} was released in the pass that uses it");
 	}
 
@@ -304,6 +368,14 @@ public sealed class BlankDevice : RenderDevice
 			DepthLoads.Add(label);
 		_pass.Start(label, pass);
 		return _pass;
+	}
+
+	protected override ComputeEncoder StartComputePass(string label)
+	{
+		Called();
+		Passes.Add(label);
+		_compute.Start(label);
+		return _compute;
 	}
 
 	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height)
@@ -435,21 +507,15 @@ public sealed class BlankDevice : RenderDevice
 
 		protected override void RecordBindGroup(int index, BindGroupId group, uint? offset)
 		{
-			if (offset % 256 is > 0)
-				Mistake($"a bind group with the offset {offset}, not a multiple of 256");
 			if (Take(group.Value, "a bind group") is not { } item)
 				return;
 			_groups[index] = item;
-			var hasOffset = item.Layouts[0]!.Bindings.Any(binding => binding.HasOffset);
-			if (hasOffset && offset is null)
-				Mistake("a bind group without the offset that its layout has");
-			else if (!hasOffset && offset is not null)
-				Mistake("a bind group with an offset that its layout does not have");
+			device.CheckGroup(_label, item, offset);
 			foreach (var view in item.Views)
 			{
 				if (IsTarget(view))
 					Mistake("a bind group with a texture that the pass draws into");
-				else if (view.Format == TextureFormat.Depth32Float && !device.IsKept(view))
+				else if (device.IsLostDepth(view))
 					Mistake("a bind group with a depth that no pass of the frame kept");
 			}
 		}
@@ -484,14 +550,7 @@ public sealed class BlankDevice : RenderDevice
 				Mistake("a draw without a pipeline");
 				return;
 			}
-			for (var i = 0; i < _pipeline.Layouts.Length; i++)
-			{
-				// One whose layout has other bindings is not the pipeline's.
-				if (_groups.TryGetValue(i, out var group) && group.Layouts[0]!.Bindings.AsSpan().SequenceEqual(_pipeline.Layouts[i]!.Bindings))
-					device.Use(group);
-				else
-					Mistake($"a draw without bind group {i} of its pipeline");
-			}
+			device.UseGroups(_label, "draw", _pipeline, _groups);
 			for (var i = 0; i < _pipeline.Buffers; i++)
 			{
 				if (_buffers.TryGetValue(i, out var buffer))
@@ -508,6 +567,63 @@ public sealed class BlankDevice : RenderDevice
 			_groups.Clear();
 			_buffers.Clear();
 			(_pipeline, _indices) = (null, null);
+		}
+	}
+
+	/// <summary>The same for compute passes.</summary>
+	private sealed class ComputePass(BlankDevice device) : ComputeEncoder
+	{
+		private readonly HashSet<Item> _given = [];
+		private readonly Dictionary<int, Item> _groups = [];
+		private Item? _pipeline;
+		private string _label = "";
+
+		public bool Has(Item item) => _given.Contains(item);
+
+		public void Start(string label) => _label = label;
+
+		private Item? Take(nint id, string what)
+		{
+			var item = device.Find(id, $"{_label}: {what}");
+			if (item is not null)
+				_given.Add(item);
+			return item;
+		}
+
+		private void Mistake(string mistake) => device.Mistakes.Add($"{_label}: {mistake}");
+
+		protected override void RecordPipeline(ComputePipelineId pipeline) => _pipeline = Take(pipeline.Value, "a pipeline");
+
+		protected override void RecordBindGroup(int index, BindGroupId group, uint? offset)
+		{
+			if (Take(group.Value, "a bind group") is not { } item)
+				return;
+			_groups[index] = item;
+			device.CheckGroup(_label, item, offset);
+			if (item.Views.Any(device.IsLostDepth))
+				Mistake("a bind group with a depth that no pass of the frame kept");
+		}
+
+		protected override void RecordDispatch(int x, int y, int z)
+		{
+			if (_pipeline is null)
+			{
+				Mistake("a dispatch without a pipeline");
+				return;
+			}
+			var groups = device.UseGroups(_label, "dispatch", _pipeline, _groups);
+			Item[] written = [.. groups.SelectMany(group => group.Written)];
+			if (groups.SelectMany(group => group.Views).Any(read => written.Any(view => view.Memory[0] == read.Memory[0])))
+				Mistake("a dispatch that reads a texture that it writes");
+			if (written.DistinctBy(view => (view.Memory[0], view.Layer, view.Level ?? 0)).Count() < written.Length)
+				Mistake("a dispatch that writes the same level of a texture twice");
+		}
+
+		protected override void RecordEnd()
+		{
+			_given.Clear();
+			_groups.Clear();
+			_pipeline = null;
 		}
 	}
 }

@@ -987,7 +987,7 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.Equal((0, 0, 0, 255), h.Pixel(32, 32));
 	}
 
-	private static (string Source, string Message)[] ErrorsOf(Action action)
+	internal static (string Source, string Message)[] ErrorsOf(Action action)
 	{
 		var errors = RenderHarness.Device.Errors;
 		List<(string Source, Exception Error)> all = [];

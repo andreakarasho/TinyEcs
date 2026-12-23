@@ -12,6 +12,7 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 	private readonly List<(WGPUCommandEncoder Encoder, string Label)> _encoders = [];
 	private readonly List<WGPUCommandBuffer> _commands = [];
 	private readonly WgpuPass _pass = new();
+	private readonly WgpuCompute _compute = new();
 	private WGPUCommandEncoder _encoder;
 	private string _label = "";
 	// The last encoder that was wrong, by its place in the frame.
@@ -140,6 +141,16 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 		};
 		_pass.Start(wgpuCommandEncoderBeginRenderPass(_encoder, &descriptor));
 		return _pass;
+	}
+
+	public ComputeEncoder BeginComputePass(string label)
+	{
+		if (label != _label)
+			Next(label);
+		var name = stackalloc byte[WgpuDevice.LabelSize];
+		WGPUComputePassDescriptor descriptor = new() { label = WgpuDevice.Label(label, name) };
+		_compute.Start(wgpuCommandEncoderBeginComputePass(_encoder, &descriptor));
+		return _compute;
 	}
 
 	/// <summary>Records a copy. What is wrong with it is reported under the label of the pass before it.</summary>

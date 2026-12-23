@@ -62,6 +62,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanPrepass => true;
 
+	/// <inheritdoc/>
+	public override bool CanCompute { get; }
+
 	/// <summary>Whether there is a GPU that <see cref="Create"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 
@@ -99,6 +102,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		// Without them a device has WebGPU's minimum, textures of 8192 pixels among them.
 		wgpuAdapterGetLimits(Adapter, out WGPULimits limits);
 		MaxTextureSize = (int)limits.maxTextureDimension2D;
+		CanCompute = limits is { maxComputeWorkgroupsPerDimension: > 0, maxStorageTexturesPerShaderStage: >= 4 }; // all of compute is 0 for a GPU without
 
 		CanClampDepth = wgpuAdapterHasFeature(Adapter, WGPUFeatureName.DepthClipControl);
 		var clamp = WGPUFeatureName.DepthClipControl;
@@ -261,6 +265,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <summary>The pipeline as wgpu knows it. It stays the id's: release it there.</summary>
 	public static WGPURenderPipeline Native(PipelineId pipeline) => new(pipeline.Value);
 
+	/// <summary>The pipeline as wgpu knows it. It stays the id's: release it there.</summary>
+	public static WGPUComputePipeline Native(ComputePipelineId pipeline) => new(pipeline.Value);
+
 	/// <summary>The encoder of a pass as wgpu knows it, to record what <see cref="PassEncoder"/> does not have. Null when the pass has ended or could not begin. Do not end or release it.</summary>
 	public static WGPURenderPassEncoder Native(PassEncoder pass) => pass is WgpuPass own ? own.Encoder : default;
 
@@ -303,6 +310,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			usage |= WGPUTextureUsage.CopySrc;
 		if (texture.Usage.HasFlag(TextureUsage.CopyTarget))
 			usage |= WGPUTextureUsage.CopyDst;
+		if (texture.Usage.HasFlag(TextureUsage.Storage))
+			usage |= WGPUTextureUsage.StorageBinding;
 
 		var formats = stackalloc[] { WGPUTextureFormat.RGBA8Unorm, WGPUTextureFormat.RGBA8UnormSrgb };
 		var isColor = texture.Format is TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb;
@@ -400,6 +409,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 				entry.visibility |= WGPUShaderStage.Vertex;
 			if (binding.Stages.HasFlag(ShaderStages.Fragment))
 				entry.visibility |= WGPUShaderStage.Fragment;
+			if (binding.Stages.HasFlag(ShaderStages.Compute))
+				entry.visibility |= WGPUShaderStage.Compute;
 			switch (binding.Kind)
 			{
 				case BindingKind.Uniform:
@@ -418,6 +429,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 				case BindingKind.DepthTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2D }; break;
 				case BindingKind.MultisampledDepthTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2D, multisampled = true }; break;
 				case BindingKind.MultisampledTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.UnfilterableFloat, viewDimension = WGPUTextureViewDimension._2D, multisampled = true }; break;
+				case BindingKind.StorageTexture: entry.storageTexture = new() { access = WGPUStorageTextureAccess.WriteOnly, format = Native(binding.Format), viewDimension = WGPUTextureViewDimension._2D }; break;
+				case BindingKind.UnfilteredTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.UnfilterableFloat, viewDimension = WGPUTextureViewDimension._2D }; break;
+				case BindingKind.UintTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Uint, viewDimension = WGPUTextureViewDimension._2D }; break;
 				case BindingKind.ComparisonSampler: entry.sampler = new() { type = WGPUSamplerBindingType.Comparison }; break;
 				default: entry.sampler = new() { type = WGPUSamplerBindingType.Filtering }; break;
 			}
@@ -457,6 +471,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	/// <inheritdoc/>
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline) => new(WgpuPipelines.Make(this, label, pipeline).Handle);
+
+	/// <inheritdoc/>
+	protected override ComputePipelineId MakeComputePipeline(string label, in ComputePipelineDescriptor pipeline) => new(WgpuPipelines.Make(this, label, pipeline).Handle);
 
 	/// <inheritdoc/>
 	protected override void Write(BufferId buffer, ulong offset, ReadOnlySpan<byte> data)
@@ -525,6 +542,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	protected override PassEncoder StartPass(string label, in PassDescriptor pass) => _frame.BeginPass(label, pass);
 
 	/// <inheritdoc/>
+	protected override ComputeEncoder StartComputePass(string label) => _frame.BeginComputePass(label);
+
+	/// <inheritdoc/>
 	protected override void Copy(TextureId from, int x, int y, TextureId to, int width, int height) => _frame.Copy(from, x, y, to, width, height);
 
 	/// <inheritdoc/>
@@ -570,6 +590,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	protected override void Free(PipelineId pipeline) => wgpuRenderPipelineRelease(Native(pipeline));
 
+	/// <inheritdoc/>
+	protected override void Free(ComputePipelineId pipeline) => wgpuComputePipelineRelease(Native(pipeline));
+
 	/// <summary>The format as wgpu names it, as for a pipeline of your own that draws into a <see cref="RenderPass"/> of that format.</summary>
 	public static WGPUTextureFormat Native(TextureFormat format) => format switch
 	{
@@ -582,6 +605,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		TextureFormat.Rgba16Float => WGPUTextureFormat.RGBA16Float,
 		TextureFormat.Rg16Float => WGPUTextureFormat.RG16Float,
 		TextureFormat.Rgb10a2Unorm => WGPUTextureFormat.RGB10A2Unorm,
+		TextureFormat.R32Float => WGPUTextureFormat.R32Float,
+		TextureFormat.R32Uint => WGPUTextureFormat.R32Uint,
 		_ => WGPUTextureFormat.Undefined,
 	};
 

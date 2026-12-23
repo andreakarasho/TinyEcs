@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>The side of a triangle that is not drawn. Its front is where its corners go round counter-clockwise.</summary>
@@ -27,6 +29,12 @@ public enum CullMode : byte
 internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, TextureFormat Format, int Samples, BlendMode Blend,
 	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false, TextureFormat Second = TextureFormat.None);
 
+/// <summary>As <see cref="PipelineKey"/>, for a compute shader.</summary>
+/// <param name="Shader">Its <c>@compute fn compute</c>.</param>
+/// <param name="Defines">From <see cref="PipelineCache.AddDefines"/>; 0 for none.</param>
+/// <param name="Layout">From <see cref="PipelineCache.AddLayout"/>, without vertex buffers.</param>
+internal readonly record struct ComputeKey(Handle<Shader> Shader, int Defines, int Layout);
+
 /// <summary>Resource of the render app: builds each pipeline when it is first asked for, and again when a shader of it changes.</summary>
 internal sealed class PipelineCache(RenderDevice device) : IDisposable
 {
@@ -36,12 +44,15 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 	private sealed class Entry
 	{
 		public PipelineId Pipeline;
+		// Instead of the other, for a ComputeKey.
+		public ComputePipelineId Compute;
 		// Built or tried: a failed one waits for a change of a shader.
 		public bool Tried;
 		public readonly HashSet<string> Imports = [];
 	}
 
 	private readonly Dictionary<PipelineKey, Entry> _pipelines = [];
+	private readonly Dictionary<ComputeKey, Entry> _computes = [];
 	private readonly Dictionary<Handle<Shader>, (string Source, string? ImportName)> _shaders = [];
 	private readonly Dictionary<string, string> _imports = [];
 	private readonly List<string[]> _defines = [[]];
@@ -49,7 +60,7 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 	private readonly List<(BindGroupLayoutId[] Groups, VertexBuffer[] Buffers)> _layouts = [];
 
 	/// <summary>Number of pipelines, those that failed included.</summary>
-	public int Count => _pipelines.Count;
+	public int Count => _pipelines.Count + _computes.Count;
 
 	/// <summary>Adds a set of names for <c>#ifdef</c>; the result goes into <see cref="PipelineKey.Defines"/>.</summary>
 	public int AddDefines(params string[] defines)
@@ -78,6 +89,21 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 			entry.Pipeline = Build(key, entry.Imports);
 		}
 		pipeline = entry.Pipeline;
+		return pipeline.IsNotNull;
+	}
+
+	/// <summary>As the other, for a compute shader. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
+	[OverloadResolutionPriority(-1)] // TryGet(new(...), out var pipeline) means the other
+	public bool TryGet(in ComputeKey key, out ComputePipelineId pipeline)
+	{
+		if (!_computes.TryGetValue(key, out var entry))
+			_computes.Add(key, entry = new());
+		if (!entry.Tried)
+		{
+			entry.Tried = true;
+			entry.Compute = Build(key, entry.Imports);
+		}
+		pipeline = entry.Compute;
 		return pipeline.IsNotNull;
 	}
 
@@ -118,6 +144,11 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 				if (key.Vertex == handle || key.Fragment == handle)
 					_pipelines.Remove(key);
 			}
+			foreach (var key in _computes.Keys)
+			{
+				if (key.Shader == handle)
+					_computes.Remove(key);
+			}
 		}
 		for (var i = 0; i < extracted.Changed.Count; i++)
 		{
@@ -140,7 +171,10 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 	{
 		foreach (var entry in _pipelines.Values)
 			Release(entry);
+		foreach (var entry in _computes.Values)
+			Release(entry);
 		_pipelines.Clear();
+		_computes.Clear();
 	}
 
 	// Every pipeline made from the shader is made again when next asked for.
@@ -151,12 +185,18 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 			if (key.Vertex == shader || key.Fragment == shader || (import is not null && entry.Imports.Contains(import)))
 				Release(entry);
 		}
+		foreach (var (key, entry) in _computes)
+		{
+			if (key.Shader == shader || (import is not null && entry.Imports.Contains(import)))
+				Release(entry);
+		}
 	}
 
 	private void Release(Entry entry)
 	{
 		device.Release(entry.Pipeline);
-		entry.Pipeline = default;
+		device.Release(entry.Compute);
+		(entry.Pipeline, entry.Compute) = (default, default);
 		entry.Tried = false;
 	}
 
@@ -168,13 +208,8 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 		if (!_shaders.ContainsKey(key.Vertex) || hasFragment && !_shaders.ContainsKey(key.Fragment))
 			return default;
 		var (groups, buffers) = _layouts[key.VertexLayout];
-		foreach (var group in groups)
-		{
-			if (!group.IsNull)
-				continue;
-			device.Errors.Add($"pipeline of {Name(hasFragment ? key.Fragment : key.Vertex)}", "a bind group of it has no layout: it failed, or was not built before AddLayout");
+		if (!HasLayouts(groups, hasFragment ? key.Fragment : key.Vertex))
 			return default;
-		}
 
 		var isOne = !hasFragment || key.Fragment == key.Vertex;
 		var vertex = Stage(key.Vertex, key.Defines, imports);
@@ -185,6 +220,26 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 			second = default;
 		return device.CreatePipeline(isOne ? $"pipeline of {first.Label}" : $"pipeline of {first.Label} and {second.Label}",
 			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, key.Second));
+	}
+
+	private ComputePipelineId Build(in ComputeKey key, HashSet<string> imports)
+	{
+		imports.Clear();
+		if (!_shaders.ContainsKey(key.Shader))
+			return default;
+		var groups = _layouts[key.Layout].Groups;
+		return HasLayouts(groups, key.Shader) && Stage(key.Shader, key.Defines, imports) is { } shader
+			? device.CreateComputePipeline($"pipeline of {shader.Label}", new(shader, groups))
+			: default;
+	}
+
+	// Whether none of the groups lacks its layout, which is reported.
+	private bool HasLayouts(BindGroupLayoutId[] groups, Handle<Shader> shader)
+	{
+		if (!groups.Contains(default))
+			return true;
+		device.Errors.Add($"pipeline of {Name(shader)}", "a bind group of it has no layout: it failed, or was not built before AddLayout");
+		return false;
 	}
 
 	/// <summary>What a shader is called in errors. It is there.</summary>

@@ -27,33 +27,17 @@ public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, 
 /// Records the draws of one pass of a <see cref="RenderDevice"/>. It begins with nothing set, and with a viewport and a scissor of the whole target.
 /// Bind groups and buffers may be set before any pipeline, and stay set when the pipeline changes: only a draw needs all of them.
 /// <para>A mistake, such as an object that is none, is reported once under the label of the pass. Nothing more is recorded in that pass then, and the frame is dropped.</para>
-/// <para>The device may give the same object for each pass: do not keep it after <see cref="End"/>.</para>
+/// <para>The device may give the same object for each pass: do not keep it after <see cref="FrameEncoder.End"/>.</para>
 /// </summary>
-public abstract class PassEncoder
+public abstract class PassEncoder : FrameEncoder
 {
-	private RenderDevice? _device;
-	private string _label = "";
-	private bool _records, _isOpen, _isReported;
-
 	/// <summary>Sets the pipeline of the draws that follow.</summary>
 	public void SetPipeline(PipelineId pipeline)
 	{
-		if (_records && pipeline.IsNotNull)
+		if (Records && pipeline.IsNotNull)
 			RecordPipeline(pipeline);
 		else
 			Refuse("it was given a pipeline that is none");
-	}
-
-	/// <summary>Sets a bind group.</summary>
-	/// <param name="index">Its <c>@group</c>.</param>
-	/// <param name="group">The bind group.</param>
-	/// <param name="offset">Where its buffer with <see cref="BindingLayout.HasOffset"/> begins, in bytes, a multiple of 256: given when its layout has such a buffer, and null when it has none.</param>
-	public void SetBindGroup(int index, BindGroupId group, uint? offset = null)
-	{
-		if (_records && group.IsNotNull)
-			RecordBindGroup(index, group, offset);
-		else
-			Refuse("it was given a bind group that is none");
 	}
 
 	/// <summary>Sets a vertex buffer.</summary>
@@ -63,7 +47,7 @@ public abstract class PassEncoder
 	/// <param name="size">The bytes of that part, not 0; the rest of the buffer when null.</param>
 	public void SetVertexBuffer(int slot, BufferId buffer, ulong offset = 0, ulong? size = null)
 	{
-		if (_records && buffer.IsNotNull && size != 0)
+		if (Records && buffer.IsNotNull && size != 0)
 			RecordVertexBuffer(slot, buffer, offset, size);
 		else
 			Refuse("it was given a vertex buffer that is none or empty");
@@ -75,7 +59,7 @@ public abstract class PassEncoder
 	/// <param name="size">The bytes of that part, not 0; the rest of the buffer when null.</param>
 	public void SetIndexBuffer(BufferId buffer, ulong offset = 0, ulong? size = null)
 	{
-		if (_records && buffer.IsNotNull && size != 0)
+		if (Records && buffer.IsNotNull && size != 0)
 			RecordIndexBuffer(buffer, offset, size);
 		else
 			Refuse("it was given an index buffer that is none or empty");
@@ -84,7 +68,7 @@ public abstract class PassEncoder
 	/// <summary>Sets the part of the target that clip space is stretched over, in pixels from the top left. It may stick out.</summary>
 	public void SetViewport(float x, float y, float width, float height)
 	{
-		if (_records)
+		if (Records)
 			RecordViewport(x, y, width, height);
 		else
 			Refuse("");
@@ -93,7 +77,7 @@ public abstract class PassEncoder
 	/// <summary>Sets the only part of the target that is drawn to, in pixels from the top left. It lies inside the target.</summary>
 	public void SetScissor(int x, int y, int width, int height)
 	{
-		if (_records && (x | y | width | height) >= 0)
+		if (Records && (x | y | width | height) >= 0)
 			RecordScissor(x, y, width, height);
 		else
 			Refuse("it was given a scissor with a negative number");
@@ -105,7 +89,7 @@ public abstract class PassEncoder
 	/// <param name="firstInstance">From where <c>@builtin(instance_index)</c> and the buffers of instances count.</param>
 	public void Draw(int vertices, int instances = 1, int firstInstance = 0)
 	{
-		if (_records && (vertices | instances | firstInstance) >= 0)
+		if (Records && (vertices | instances | firstInstance) >= 0)
 			RecordDraw(vertices, instances, firstInstance);
 		else
 			Refuse("it was given a draw with a negative number");
@@ -117,26 +101,14 @@ public abstract class PassEncoder
 	/// <param name="firstInstance">From where <c>@builtin(instance_index)</c> and the buffers of instances count.</param>
 	public void DrawIndexed(int indices, int instances = 1, int firstInstance = 0)
 	{
-		if (_records && (indices | instances | firstInstance) >= 0)
+		if (Records && (indices | instances | firstInstance) >= 0)
 			RecordDrawIndexed(indices, instances, firstInstance);
 		else
 			Refuse("it was given a draw with a negative number");
 	}
 
-	/// <summary>Ends the pass. Whoever began it does.</summary>
-	public void End()
-	{
-		if (_isOpen)
-			Close();
-		else
-			Refuse("");
-	}
-
 	/// <summary>Does what <see cref="SetPipeline"/> says. The pass is open and the pipeline never none; the same for all of these.</summary>
 	protected abstract void RecordPipeline(PipelineId pipeline);
-
-	/// <summary>Does what <see cref="SetBindGroup"/> says.</summary>
-	protected abstract void RecordBindGroup(int index, BindGroupId group, uint? offset);
 
 	/// <summary>Does what <see cref="SetVertexBuffer"/> says. The size is never 0.</summary>
 	protected abstract void RecordVertexBuffer(int slot, BufferId buffer, ulong offset, ulong? size);
@@ -155,32 +127,6 @@ public abstract class PassEncoder
 
 	/// <summary>Does what <see cref="DrawIndexed"/> says. No number is negative.</summary>
 	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance);
-
-	/// <summary>Ends the pass: once for each that began, also when something was wrong in it or the frame is dropped.</summary>
-	protected abstract void RecordEnd();
-
-	internal void Open(RenderDevice device, string label)
-	{
-		(_device, _label) = (device, label);
-		(_records, _isOpen, _isReported) = (true, true, false);
-	}
-
-	internal void Close()
-	{
-		_records = _isOpen = false;
-		RecordEnd();
-		_device!.Closed(this);
-	}
-
-	/// <summary>Reports the first mistake of the pass, and records nothing more in it.</summary>
-	internal void Refuse(string mistake)
-	{
-		if (_isReported || _device is null)
-			return;
-		_isReported = true;
-		_records = false;
-		_device.AddMistake(_label, _isOpen ? mistake : "it was used after it ended");
-	}
 }
 
 /// <summary>Stands for a pass that could not begin, which was reported.</summary>
