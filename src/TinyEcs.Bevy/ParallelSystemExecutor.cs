@@ -92,8 +92,22 @@ internal sealed class ParallelSystemExecutor : IDisposable
 
 		Drain(); // caller participates instead of idling
 
-		if (helpers > 0)
-			_done.Wait();
+		// Who leaves earlier hands the next work to helpers of this one.
+		var interrupted = false;
+		while (helpers > 0)
+		{
+			try
+			{
+				_done.Wait();
+				break;
+			}
+			catch (ThreadInterruptedException)
+			{
+				interrupted = true;
+			}
+		}
+		if (interrupted)
+			Thread.CurrentThread.Interrupt();
 
 		// The worker threads root this pool until the app is collected; holding the last
 		// work here would keep it from ever being, with its whole World — a test

@@ -146,6 +146,26 @@ public class WorkerPartsTests
 	});
 
 	[Fact]
+	public void InterruptedCallerStillWaits() => Within(() =>
+	{
+		using var executor = new ThreadedSystemExecutor(1);
+		var caller = Thread.CurrentThread;
+		int arrived = 0, ended = 0;
+		executor.RunParts((_, parts) =>
+		{
+			Meet(ref arrived, parts); // so each thread has one
+			if (Thread.CurrentThread == caller)
+				caller.Interrupt();
+			else
+				Thread.Sleep(100);
+			Interlocked.Increment(ref ended);
+		}, 2);
+		Assert.Equal(2, ended);
+		// It is told once it may leave.
+		Assert.Throws<ThreadInterruptedException>(() => Thread.Sleep(1));
+	});
+
+	[Fact]
 	public void CallWithinACall() => Within(() =>
 	{
 		using var executor = new ThreadedSystemExecutor(4);
