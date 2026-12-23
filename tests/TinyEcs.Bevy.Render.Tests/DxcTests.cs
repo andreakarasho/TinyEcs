@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -28,7 +29,7 @@ public sealed class DxcTests : IDisposable
 
 	public void Dispose() => File.Delete(_noLibrary);
 
-	private sealed record Drawn(string Api, bool HasDxc, string[] Errors, byte[] Pixels);
+	private sealed record Drawn(string Api, bool HasDxc, bool IsLoaded, string[] Errors, byte[] Pixels);
 
 	/// <summary>Draws the scene in a process of its own.</summary>
 	/// <param name="backend">The graphics API; empty when none is named.</param>
@@ -36,10 +37,10 @@ public sealed class DxcTests : IDisposable
 	private static Drawn Draw(string backend, string dxc)
 	{
 		var lines = ChildProcess.Run(nameof(DrawChild), backend, dxc).Split('\n');
-		return new(lines[0], bool.Parse(lines[1]), lines[3..], Convert.FromBase64String(lines[2]));
+		return new(lines[0], bool.Parse(lines[1]), bool.Parse(lines[2]), lines[4..], Convert.FromBase64String(lines[3]));
 	}
 
-	/// <summary>Writes the graphics API, whether DXC is used, a picture with lamps, a sun and shadows, and the errors that the game is told.</summary>
+	/// <summary>Writes the graphics API, whether DXC is used, whether its file is loaded, a picture with lamps, a sun and shadows, and the errors that the game is told.</summary>
 	[ChildFact]
 	public void DrawChild()
 	{
@@ -47,8 +48,10 @@ public sealed class DxcTests : IDisposable
 		using var h = WholeScene.Create(device, hasEffects: false);
 		h.Frame();
 		h.Frame();
+		using var process = Process.GetCurrentProcess();
+		var isLoaded = process.Modules.Cast<ProcessModule>().Any(module => string.Equals(module.FileName, ChildProcess.Case, StringComparison.OrdinalIgnoreCase));
 		File.WriteAllText(ChildProcess.Result!, string.Join('\n',
-			[device.GraphicsApi, device.HasDxc.ToString(), Convert.ToBase64String(h.Render.ReadImage(h.Target)), .. h.Errors.Select(e => $"{e.Source}: {e.Error.Message.ReplaceLineEndings(" ")}")]));
+			[device.GraphicsApi, device.HasDxc.ToString(), isLoaded.ToString(), Convert.ToBase64String(h.Render.ReadImage(h.Target)), .. h.Errors.Select(e => $"{e.Source}: {e.Error.Message.ReplaceLineEndings(" ")}")]));
 	}
 
 	private static void IsThePictureOf(Drawn expected, Drawn drawn)
@@ -73,6 +76,7 @@ public sealed class DxcTests : IDisposable
 		var drawn = Draw("dx12", Dxc);
 		Assert.Equal("DX12", drawn.Api);
 		Assert.True(drawn.HasDxc);
+		Assert.True(drawn.IsLoaded);
 		Assert.Empty(drawn.Errors);
 		IsThePictureOf(s_withoutFile.Value, drawn);
 	}
@@ -86,6 +90,7 @@ public sealed class DxcTests : IDisposable
 		var error = Assert.Single(drawn.Errors);
 		Assert.Contains(_noLibrary, error);
 		Assert.Contains("FXC", error);
+		Assert.Contains("With it: No GPU adapter was found", error);
 		IsThePictureOf(s_withoutFile.Value, drawn);
 	}
 

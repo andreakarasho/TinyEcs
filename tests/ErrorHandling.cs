@@ -110,6 +110,26 @@ namespace TinyEcs.Tests
 			Assert.Throws<InvalidOperationException>(() => app.Update());
 		}
 
+		// Without workers the thread that got the exception has to go on with the others itself.
+		[Theory]
+		[InlineData(0)]
+		[InlineData(4)]
+		public void WithoutAHandlerTheOthersOfAParallelBatchStillRun(int workers)
+		{
+			using var executor = new ThreadedSystemExecutor(workers);
+			var app = new App(new World(), executor);
+			int second = 0, third = 0;
+			app.AddSystem((Local<int> _) => throw new InvalidOperationException("bug")).InStage(Stage.Update).Build();
+			app.AddSystem((Local<int> _) => { second++; }).InStage(Stage.Update).Build();
+			app.AddSystem((Local<int> _) => { third++; }).InStage(Stage.Update).Build();
+
+			for (var frame = 1; frame <= 3; frame++)
+			{
+				Assert.Equal("bug", Assert.Throws<InvalidOperationException>(() => app.Update()).Message);
+				Assert.Equal((frame, frame), (second, third));
+			}
+		}
+
 		[Fact]
 		public void AThrowingConditionSkipsItsSystem()
 		{

@@ -404,7 +404,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly GpuBuffer<PointUniform> _points = new("point lights", BufferUsage.Storage);
 	private readonly GpuBuffer<Cluster> _clusters = new("light clusters", BufferUsage.Storage);
 	private readonly GpuBuffer<int> _indices = new("light indices", BufferUsage.Storage);
-	private readonly ClusterLists _lists = new();
+	internal readonly ClusterLists _lists = new();
 	private readonly List<bool> _casts = [];
 	// The cameras that were reported.
 	private readonly HashSet<ulong> _wrongConfigs = [], _fullLists = [];
@@ -588,6 +588,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		if (chosen.Length == 0)
 			grid = default;
 
+		// shortcut: lamps that a full list leaves out may still hold shadow maps, which only costs time; choose the maps after the lists if it shows.
 		_casts.Clear();
 		foreach (var index in chosen)
 			_casts.Add(_maps.PlaceOf(index) >= 0);

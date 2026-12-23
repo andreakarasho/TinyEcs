@@ -21,6 +21,9 @@ internal sealed unsafe class WgpuErrors(RenderErrors errors)
 	private string _label = Wgpu;
 	private int _count;
 
+	/// <summary>What wgpu found wrong first; null when nothing was.</summary>
+	public string? First { get; private set; }
+
 	/// <summary>Names the object about to be made in the errors of wgpu, until <see cref="End"/> gets the result.</summary>
 	public int Begin(string label)
 	{
@@ -50,7 +53,9 @@ internal sealed unsafe class WgpuErrors(RenderErrors errors)
 		if (!s_live.TryGetValue((nint)id, out var live))
 			return;
 		live._count++;
-		live._errors.Add(live._label, message.ToString().Trim());
+		var text = message.ToString().Trim();
+		live.First ??= text;
+		live._errors.Add(live._label, text);
 	}
 
 	[UnmanagedCallersOnly]

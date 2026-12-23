@@ -92,21 +92,24 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 		// A device of its own, so that nothing of a failed try is left: not its errors, nor what wgpu calls back later.
 		WgpuDevice? tried = null;
+		string? reason;
 		try
 		{
 			tried = new(fallback, window, dxc);
 			if (tried.IsGoodWithDxc())
 				return tried;
+			reason = tried.Calls.First ?? tried.Errors.Lost;
 		}
-		catch (InvalidOperationException)
+		catch (InvalidOperationException e)
 		{
 			// With a file that it cannot use wgpu has no DirectX 12.
+			reason = e.Message;
 		}
 		tried?.Dispose();
 
 		WgpuDevice device = new(fallback, window, null);
 		if (device.Backend == WGPUBackendType.D3D12)
-			device.Errors.Add("shader compiler", $"'{dxc}' cannot be used: FXC compiles the shaders");
+			device.Errors.Add("shader compiler", $"'{dxc}' cannot be used: FXC compiles the shaders{(reason is null ? "" : $". With it: {reason}")}");
 		return device;
 	}
 
