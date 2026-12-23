@@ -24,10 +24,10 @@ public class LightChoiceTests
 	private static ExtractedLight Point(float x, float y, float z, float range = 1, uint layers = 1)
 		=> ExtractedLight.From(new PointLight { Range = range }, Matrix4x4.CreateTranslation(x, y, z), new() { Mask = layers });
 
-	private static List<int> Choose(out bool all, params ExtractedLight[] lights)
+	private static List<int> Choose(params ExtractedLight[] lights)
 	{
 		List<int> chosen = [7];
-		all = LightChoice.Choose(lights, View(), chosen);
+		LightChoice.Choose(lights, View(), chosen);
 		return chosen;
 	}
 
@@ -35,7 +35,7 @@ public class LightChoiceTests
 	public void OutOfReachDoesNotCount()
 	{
 		var side = MathF.Sqrt(0.5f);
-		Assert.Equal([0, 2, 4], Choose(out var all,
+		Assert.Equal([0, 2, 4], Choose(
 			Point(0, 0, 0),
 			Point(0, 0, 6.5f), // behind the camera
 			Point(0, 0, 5.5f), // behind it, but it reaches past it
@@ -45,7 +45,6 @@ public class LightChoiceTests
 			Point(0, 0, 0, range: 0),
 			Point(0, 0, 0, layers: 2),
 			Point(float.NaN, 0, 0)).Order());
-		Assert.True(all);
 	}
 
 	[Fact]
@@ -54,35 +53,32 @@ public class LightChoiceTests
 		var spot = new SpotLight { Range = 10, OuterAngle = 0.3f, InnerAngle = 0.1f };
 		ExtractedLight Turned(Vector3 target, float outer = 0.3f)
 			=> ExtractedLight.From(spot with { OuterAngle = outer }, Transform.FromXYZ(0, 0, 6).LookingAt(target, Vector3.UnitY).ToMatrix(), new());
-		Assert.Equal([0, 2], Choose(out _, Turned(Vector3.Zero), Turned(new(0, 0, 20)), Turned(new(20, 0, 6), 1.5f)));
+		Assert.Equal([0, 2], Choose(Turned(Vector3.Zero), Turned(new(0, 0, 20)), Turned(new(20, 0, 6), 1.5f)));
 	}
 
 	[Fact]
 	public void LightWithoutAnEndReachesAll()
 	{
 		var at = Transform.FromXYZ(0, 0, 6).LookingAt(Vector3.Zero, Vector3.UnitY).ToMatrix();
-		Assert.Equal([0, 1], Choose(out _, ExtractedLight.From(new PointLight { Range = float.PositiveInfinity }, at, new()),
+		Assert.Equal([0, 1], Choose(ExtractedLight.From(new PointLight { Range = float.PositiveInfinity }, at, new()),
 			ExtractedLight.From(new SpotLight { Range = float.PositiveInfinity }, at, new())));
 	}
 
 	[Fact]
-	public void NearestWinAbove64()
+	public void TheNearestComeFirst()
 	{
 		// Farthest first.
-		var lights = Enumerable.Range(0, 70).Select(i => Point(0, 0, -(70 - i))).ToArray();
-		Assert.Equal(Enumerable.Range(6, 64).Reverse(), Choose(out var all, lights));
-		Assert.False(all);
-		Assert.Equal(64, Choose(out all, lights[..64]).Count);
-		Assert.True(all);
+		var lights = Enumerable.Range(0, 700).Select(i => Point(0, 0, -(700 - i))).ToArray();
+		Assert.Equal(Enumerable.Range(0, 700).Reverse(), Choose(lights));
 	}
 
 	[Fact]
 	public void EqualDistancesKeepTheirOrder()
 	{
 		var lights = Enumerable.Range(0, 70).Select(i => Point(i % 2 == 0 ? 1 : -1, 0, 0)).ToArray();
-		Assert.Equal(Enumerable.Range(0, 64), Choose(out _, lights));
+		Assert.Equal(Enumerable.Range(0, 70), Choose(lights));
 		lights[69] = Point(0, 0, 0);
-		Assert.Equal([69, .. Enumerable.Range(0, 63)], Choose(out _, lights));
+		Assert.Equal([69, .. Enumerable.Range(0, 69)], Choose(lights));
 	}
 }
 
@@ -129,7 +125,7 @@ public class LightLimitTests : LitScene
 	}
 
 	[GpuFact]
-	public void MoreThan64IsReportedOnce()
+	public void MoreThan64Shine()
 	{
 		Wall(Color.White);
 		for (var i = 0; i < 64; i++)
@@ -137,21 +133,10 @@ public class LightLimitTests : LitScene
 		Frame();
 		Frame();
 		var lit = Pixel();
-		// The nearest to the camera, in place of one of the others.
+		// The nearest to the camera, beside the others.
 		Light(new PointLight { Color = Color.Red, Intensity = 100_000 }, At(0, 0, 2));
-		for (var i = 0; i < 3; i++)
-			_h.Frame();
-		var (source, error) = Assert.Single(_h.Errors);
-		Assert.Equal("lights", source);
-		Assert.Contains("64", error.Message);
-		Assert.Contains($"entity {_camera} ", error.Message);
-		Assert.True(Pixel().R > lit.R + 20 && Pixel().G < lit.G, $"{lit}, then {Pixel()}");
-
-		var other = SpawnCamera(LookingFrom(0, 0, 4), 1);
-		for (var i = 0; i < 3; i++)
-			_h.Frame();
-		Assert.Equal(2, _h.Errors.Count);
-		Assert.Contains($"entity {other} ", _h.Errors[1].Error.Message);
+		Frame();
+		Assert.True(Pixel().R > lit.R + 20 && Pixel().G == lit.G, $"{lit}, then {Pixel()}");
 	}
 
 	[GpuFact]

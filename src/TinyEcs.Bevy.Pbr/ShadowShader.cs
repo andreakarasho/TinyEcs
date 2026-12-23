@@ -34,13 +34,12 @@ internal static class ShadowShader
 			return light / 144;
 		}
 
-		fn fetch_spot_shadow(light_id: u32, P: vec3f, world_normal: vec3f) -> f32 {
-			let light = &lights.points[light_id];
-			let to_light = (*light).position - P;
+		fn fetch_spot_shadow(light: PointLight, P: vec3f, world_normal: vec3f) -> f32 {
+			let to_light = light.position - P;
 			// Off the surface, and towards the light: else it would shadow itself. A pixel of the map is as much wider as it is farther away.
-			let distance = dot(-(*light).direction, to_light);
-			let offset = P + (*light).shadow_depth_bias * normalize_or_zero(to_light) + (*light).shadow_normal_bias * distance * world_normal;
-			let layer = (*light).shadow_layer;
+			let distance = dot(-light.direction, to_light);
+			let offset = P + light.shadow_depth_bias * normalize_or_zero(to_light) + light.shadow_normal_bias * distance * world_normal;
+			let layer = light.shadow_layer;
 			let clip = lights.spot_clip_from_world[layer] * vec4f(offset, 1);
 			if (clip.w <= 0) {
 				return 1;
@@ -97,15 +96,14 @@ internal static class ShadowShader
 			return mat2x3f(1 + sign * z_basis.x * z_basis.x * a, sign * b, -sign * z_basis.x, b, sign + z_basis.y * z_basis.y * a, -z_basis.y);
 		}
 
-		fn fetch_point_shadow(light_id: u32, P: vec3f, world_normal: vec3f) -> f32 {
-			let light = &lights.points[light_id];
-			let cube = (*light).shadow_layer;
+		fn fetch_point_shadow(light: PointLight, P: vec3f, world_normal: vec3f) -> f32 {
+			let cube = light.shadow_layer;
 			// Each side of the cube looks along an axis: how far away it is along the longest one is its depth there.
-			let to_light = (*light).position - P;
+			let to_light = light.position - P;
 			let along = abs(to_light);
 			let distance = max(along.x, max(along.y, along.z));
 			// As for a spot light.
-			let offset = P + (*light).shadow_depth_bias * normalize_or_zero(to_light) + (*light).shadow_normal_bias * distance * world_normal - (*light).position;
+			let offset = P + light.shadow_depth_bias * normalize_or_zero(to_light) + light.shadow_normal_bias * distance * world_normal - light.position;
 			let far = abs(offset);
 			let depth = lights.point_near_z[cube / 4][cube % 4] / max(far.x, max(far.y, far.z));
 			// Cubes are left-handed: their z goes the other way.
@@ -128,7 +126,7 @@ internal static class ShadowShader
 
 	/// <summary>The same for any other GPU.</summary>
 	public const string NoPointShadows = """
-		fn fetch_point_shadow(light_id: u32, P: vec3f, world_normal: vec3f) -> f32 {
+		fn fetch_point_shadow(light: PointLight, P: vec3f, world_normal: vec3f) -> f32 {
 			return 1;
 		}
 		""";

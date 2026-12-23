@@ -124,7 +124,7 @@ public class Scene3dTests : LitScene
 				foreach (var (_, sun) in world.Query<Data<DirectionalLight>>())
 					sun.Ref.ShadowMapsEnabled = casts;
 				foreach (var (_, point) in world.Query<Data<PointLight>>())
-					point.Ref.ShadowMapsEnabled = casts;
+					point.Ref.ShadowMapsEnabled = casts && point.Ref.Range > 2; // not the hundred small ones
 				foreach (var (_, spot) in world.Query<Data<SpotLight>>())
 					spot.Ref.ShadowMapsEnabled = casts;
 			}
