@@ -81,7 +81,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 	/// <param name="part">Of the vertex.</param>
 	public BufferId this[int buffer, int part] => _buffers[buffer]!.Parts[part];
 
-	/// <summary>Finds room for <paramref name="count"/> vertices or indices. A place that has it stays; else it is given back, and what was in it is lost.</summary>
+	/// <summary>Finds room for <paramref name="count"/> vertices or indices. A place that has it stays; else it is given back, what was in it is lost, and the new one has twice its room if that can be had.</summary>
 	/// <param name="count">How many, more than 0.</param>
 	/// <param name="name">Names the mesh in errors.</param>
 	/// <param name="place">Its place, or default.</param>
@@ -95,9 +95,11 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		}
 		if (count <= place.Count)
 			return true;
+		// One that grew once may do so in each frame, and should not move each time.
+		var wanted = Math.Max(count, place.Count * 2);
 		// First, as it may grow into the gap beside it.
 		Give(place);
-		var isPlaced = TryTake(count, out place) || TryMake(count, name, out place);
+		var isPlaced = TryTake(wanted, out place) || TryTake(count, out place) || TryMake(count, wanted, name, out place);
 		ReleaseEmpty();
 		return isPlaced;
 	}
@@ -143,8 +145,8 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		return false;
 	}
 
-	// Makes another buffer. One mesh that is larger than that would be gets one of its own size, and so does one for which the GPU refused more.
-	private bool TryMake(int count, string name, out MeshPlace place)
+	// Makes another buffer. One mesh that is larger than that would be gets one of its own size, or of twice what it had when it grew, and so does one for which the GPU refused more.
+	private bool TryMake(int count, int wanted, string name, out MeshPlace place)
 	{
 		place = default;
 		var most = (int)(Math.Min(Most, device.MaxBufferSize) / (ulong)_stride);
@@ -155,7 +157,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 				usual = Math.Max(usual, Math.Min(buffer.Room * 2, most));
 		}
 
-		var room = Math.Max(usual, count);
+		var room = Math.Max(usual, (ulong)wanted * (ulong)_stride <= device.MaxBufferSize ? wanted : count);
 		var made = new BufferId[parts.Length];
 		for (var i = 0; i < made.Length; i++)
 		{
@@ -177,20 +179,21 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 			_buffers.Add(null);
 		}
 		_buffers[at] = shared;
-		shared.Free.TryTake(count, out var first);
-		place = new(at, first, count);
+		var taken = Math.Min(wanted, room);
+		shared.Free.TryTake(taken, out var first);
+		place = new(at, first, taken);
 		return true;
 	}
 
-	// All but the last one there is, so that a mesh that comes and goes does not make one each time.
+	// All but the last one there is, so that a mesh that comes and goes does not make one each time. One that was made for a single mesh may be very large, and goes too.
 	private void ReleaseEmpty()
 	{
 		var live = 0;
 		foreach (var buffer in _buffers)
 			live += buffer is null ? 0 : 1;
-		for (var i = 0; i < _buffers.Count && live > 1; i++)
+		for (var i = 0; i < _buffers.Count; i++)
 		{
-			if (_buffers[i] is not { Free.IsEmpty: true } empty)
+			if (_buffers[i] is not { Free.IsEmpty: true } empty || live == 1 && empty.IsUsual)
 				continue;
 			Release(empty.Parts);
 			_buffers[i] = null;

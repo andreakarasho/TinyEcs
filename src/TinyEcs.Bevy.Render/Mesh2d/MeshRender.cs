@@ -42,7 +42,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	/// <summary>Of 32 bits, counted from the first vertex of their mesh.</summary>
 	public MeshBuffers Indices { get; } = new(device, BufferUsage.Index, ("mesh indices", sizeof(uint)));
 
-	/// <summary>Goes on when a mesh appeared, was removed, or lies in other buffers than before.</summary>
+	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, or gained or lost its tangents.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>Goes on when the place of a mesh or the number of its indices changed, also when it appeared or was removed.</summary>
@@ -124,7 +124,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		(mesh.Generation, mesh.IndexCount, mesh.HasTangents) = (handle.Generation, indices.Length, source.Tangents is not null);
 
 		// One that is new was in no place, which has room for nothing.
-		if ((before.Generation, before.Vertices.Buffer, before.Indices.Buffer) != (mesh.Generation, mesh.Vertices.Buffer, mesh.Indices.Buffer))
+		if ((before.Generation, before.Vertices.Buffer, before.Indices.Buffer, before.HasTangents) != (mesh.Generation, mesh.Vertices.Buffer, mesh.Indices.Buffer, mesh.HasTangents))
 			ListVersion++;
 		if ((before.Vertices, before.Indices, before.IndexCount) != (mesh.Vertices, mesh.Indices, mesh.IndexCount))
 			DrawVersion++;

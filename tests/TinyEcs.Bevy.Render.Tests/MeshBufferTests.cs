@@ -205,6 +205,223 @@ public sealed class MeshBufferTests
 		Assert.Empty(device.Live);
 	}
 
+	[Fact]
+	public void EmptyBufferOfOneMeshIsReleased()
+	{
+		var device = new BlankDevice();
+		using var h = Blank3d(device);
+		var large = MeshesOf(h).Add(OfSize(300_000));
+		Frame(h, device);
+		Assert.Equal((1, 1, 1), Live());
+		MeshesOf(h).Remove(large);
+		Frame(h, device);
+		Assert.Equal((0, 0, 0), Live());
+		// The usual one is kept.
+		var small = MeshesOf(h).Add(OfSize(3));
+		Frame(h, device);
+		MeshesOf(h).Remove(small);
+		Frame(h, device);
+		Assert.Equal((1, 1, 1), Live());
+
+		(int, int, int) Live() => (Sizes(device, "mesh vertices").Length, Sizes(device, "mesh surfaces").Length, Sizes(device, "mesh indices").Length);
+	}
+
+	/// <summary>No two vertices are the same, nor the same as in one with another <paramref name="seed"/>.</summary>
+	private static Mesh Numbered(int vertices, int seed) => new()
+	{
+		Positions = [.. Enumerable.Range(0, vertices).Select(i => new Vector3(i, seed, 1))],
+		Normals = [.. Enumerable.Range(0, vertices).Select(i => new Vector3(seed, 2, i))],
+	};
+
+	/// <summary>An app that draws one mesh in 3D, on a device that keeps what is written.</summary>
+	private static (RenderHarness App, BlankDevice Device, Handle<Mesh> Mesh) Drawing(Mesh mesh, params int[] before)
+	{
+		var device = new BlankDevice { KeepsData = true };
+		var h = Blank3d(device);
+		foreach (var vertices in before)
+			MeshesOf(h).Add(OfSize(vertices));
+		h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+		var handle = MeshesOf(h).Add(mesh);
+		Spawn(h, true, handle, new()).Set<NoFrustumCulling>(); // its vertices are anywhere
+		return (h, device, handle);
+	}
+
+	/// <summary>The one draw of a mesh reads these positions and normals.</summary>
+	private static void Draws(RenderHarness h, BlankDevice device, Handle<Mesh> handle, Mesh mesh)
+	{
+		var place = OnTheGpu(h)[handle.Index].Vertices;
+		var drawn = Assert.Single(device.Drawn, draw => draw.Buffers.ContainsKey(2)).Buffers;
+		var count = mesh.Positions.Length;
+		Assert.Equal(mesh.Positions, MemoryMarshal.Cast<byte, MeshVertex>(drawn[0].AsSpan(place.First * Vertex, count * Vertex)).ToArray().Select(vertex => vertex.Position));
+		Assert.Equal(mesh.Normals!, MemoryMarshal.Cast<byte, MeshSurface>(drawn[2].AsSpan(place.First * Surface, count * Surface)).ToArray().Select(surface => surface.Normal));
+	}
+
+	[Theory]
+	[InlineData(999)]
+	[InlineData(60_000)]
+	public void MeshThatGrowsALittleSeldomMoves(int start)
+	{
+		var (h, device, handle) = Drawing(Numbered(start, 0));
+		using var _ = h;
+		Frame(h, device);
+		var meshes = OnTheGpu(h);
+		var (place, list, moves, made) = (meshes[handle.Index].Vertices, meshes.ListVersion, 0, 0);
+		device.Refuses = label =>
+		{
+			made += label.StartsWith("mesh ") ? 1 : 0;
+			return false;
+		};
+		Mesh mesh = null!;
+		for (var frame = 1; frame <= 200; frame++)
+		{
+			MeshesOf(h).GetMut(handle) = mesh = Numbered(start + frame * 6, frame);
+			Frame(h, device);
+			moves += meshes[handle.Index].Vertices == place ? 0 : 1;
+			place = meshes[handle.Index].Vertices;
+		}
+		var doublings = 0;
+		for (var room = start; room < start + 200 * 6; room *= 2)
+			doublings++;
+		Assert.Equal(doublings, moves);
+		// Only the large one leaves its buffer: for one with vertices and one with surfaces.
+		var leaves = start > FirstRoom ? doublings : 0;
+		Assert.Equal(((uint)leaves, leaves * 2), (meshes.ListVersion - list, made));
+		Draws(h, device, handle, mesh);
+	}
+
+	public enum Lack { Gap, Memory, Size }
+
+	[Theory]
+	[InlineData(Lack.Gap)]
+	[InlineData(Lack.Memory)]
+	[InlineData(Lack.Size)]
+	public void MeshThatGrowsGetsWhatThereIs(Lack lack)
+	{
+		// Beside the first one there is room for it, but not for twice as much.
+		var start = lack == Lack.Gap ? 6000 : 60_000;
+		var (h, device, handle) = Drawing(Numbered(start, 0), lack == Lack.Gap ? [21_000] : []);
+		using var _ = h;
+		if (lack == Lack.Size)
+			device.LargestBuffer = 3 << 20;
+		Frame(h, device);
+		var buffers = Sizes(device, "mesh vertices").Length;
+		var asked = 0;
+		device.Refuses = label => lack == Lack.Memory && label == "mesh vertices" && asked++ == 0;
+		var mesh = Numbered(start + 3, 1);
+		MeshesOf(h).GetMut(handle) = mesh;
+		Frame(h, device);
+		Assert.Equal(lack == Lack.Memory ? 2 : 0, asked);
+		Assert.Equal((start + 3, buffers), (OnTheGpu(h)[handle.Index].Vertices.Count, Sizes(device, "mesh vertices").Length));
+		Draws(h, device, handle, mesh);
+	}
+
+	[Fact]
+	public void DeviceWithSmallBuffers()
+	{
+		var device = new BlankDevice { LargestBuffer = 512 << 10 };
+		using var h = Blank3d(device);
+		var all = Enumerable.Range(0, 10).Select(_ => MeshesOf(h).Add(OfSize(3000))).ToArray();
+		Frame(h, device);
+		// 14,563 vertices: four of them.
+		var room = (512 << 10) / Vertex;
+		Assert.Equal(Enumerable.Repeat((ulong)room * Vertex, 3), Sizes(device, "mesh vertices"));
+		Assert.Equal(Enumerable.Repeat((ulong)room * Surface, 3), Sizes(device, "mesh surfaces"));
+		Assert.Equal([512 << 10], Sizes(device, "mesh indices"));
+		// Twice what it had is more than any has.
+		MeshesOf(h).GetMut(all[0]) = OfSize(9000);
+		Frame(h, device);
+		MeshesOf(h).GetMut(all[0]) = OfSize(9003);
+		Frame(h, device);
+		Assert.All(device.Buffers.Where(buffer => buffer.Label.StartsWith("mesh ")), buffer => Assert.True(buffer.Size <= device.MaxBufferSize));
+	}
+
+	[Fact]
+	public void SurfacesStayAtThePlacesOfTheirVertices()
+	{
+		// Little room is left beside it, so it is in both buffers in turn.
+		var (h, device, handle) = Drawing(Numbered(3, 0), 27_000);
+		using var _ = h;
+		var random = new Random(4);
+		var buffers = new HashSet<int>();
+		for (var frame = 1; frame <= 60; frame++)
+		{
+			var mesh = Numbered(random.Next(1, 20 * frame) * 3, frame);
+			MeshesOf(h).GetMut(handle) = mesh;
+			Frame(h, device);
+			Draws(h, device, handle, mesh);
+			buffers.Add(OnTheGpu(h)[handle.Index].Vertices.Buffer);
+		}
+		Assert.Equal(2, buffers.Count);
+	}
+
+	[Fact]
+	public void MeshInThePlaceOfOneThatWentInTheSameFrame()
+	{
+		var (h, device, old) = Drawing(Numbered(300, 1));
+		using var _ = h;
+		var behind = MeshesOf(h).Add(OfSize(3));
+		Frame(h, device);
+		var meshes = OnTheGpu(h);
+		var (place, other, list, draws) = (meshes[old.Index], meshes[behind.Index], meshes.ListVersion, meshes.DrawVersion);
+
+		var mesh = Numbered(300, 2);
+		MeshesOf(h).Remove(old);
+		var handle = MeshesOf(h).Add(mesh);
+		foreach (var (entity, drawn) in h.App.GetWorld().Query<Data<Mesh3d>>())
+			drawn.Ref.Mesh = handle;
+		Frame(h, device);
+		Assert.Equal((false, true), (meshes.Contains(old), meshes.Contains(handle)));
+		Assert.Equal((place.Vertices, place.Indices, other), (meshes[handle.Index].Vertices, meshes[handle.Index].Indices, meshes[behind.Index]));
+		Assert.True(meshes.ListVersion > list && meshes.DrawVersion > draws);
+		Draws(h, device, handle, mesh);
+	}
+
+	[Fact]
+	public void TangentsThatComeAndGoAreAChangeOfTheList()
+	{
+		var device = new BlankDevice();
+		using var h = Blank3d(device);
+		var cube = MeshesOf(h).Add(Mesh.Cuboid());
+		Frame(h, device);
+		var meshes = OnTheGpu(h);
+		foreach (var (hasTangents, more) in new[] { (true, 1u), (true, 0u), (false, 1u), (false, 0u) })
+		{
+			var (list, draws) = (meshes.ListVersion, meshes.DrawVersion);
+			var mesh = Mesh.Cuboid();
+			if (hasTangents)
+				mesh.GenerateTangents();
+			MeshesOf(h).GetMut(cube) = mesh;
+			Frame(h, device);
+			Assert.Equal((hasTangents, more, 0u), (meshes[cube.Index].HasTangents, meshes.ListVersion - list, meshes.DrawVersion - draws));
+		}
+	}
+
+	[GpuFact]
+	public void MeshChangedEachFrameAllocatesNothing()
+	{
+		using var h = Both(64, 64);
+		// The largest is the third; every second one has no indices.
+		Mesh[] shapes = [.. new[] { 30, 300, 3000, 6, 900 }.Select((sides, i) =>
+		{
+			var mesh = Mesh.RegularPolygon(16, sides);
+			mesh.Colors = [.. Enumerable.Repeat(Vector4.One, sides)];
+			return i % 2 == 0 ? mesh : Expanded(mesh);
+		})];
+		var handle = MeshesOf(h).Add(shapes[0]);
+		Spawn(h, false, handle, Transform.FromXY(-10, 0));
+		Spawn(h, true, handle, Transform.FromXY(10, 0));
+		var before = 0L;
+		for (var i = 0; i < 200; i++)
+		{
+			if (i == 100)
+				before = GC.GetAllocatedBytesForCurrentThread();
+			MeshesOf(h).GetMut(handle) = shapes[i % shapes.Length];
+			h.App.Update();
+		}
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Empty(h.Errors);
+	}
+
 	[Theory]
 	[InlineData("mesh vertices")]
 	[InlineData("mesh surfaces")]
@@ -258,13 +475,14 @@ public sealed class MeshBufferTests
 		return h;
 	}
 
-	private static void Spawn(RenderHarness h, bool is3d, Handle<Mesh> mesh, Transform at)
+	private static EntityView Spawn(RenderHarness h, bool is3d, Handle<Mesh> mesh, Transform at)
 	{
 		var entity = h.App.GetWorld().Entity().Set(at);
 		if (is3d)
 			entity.Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true }) });
 		else
 			entity.Set(new Mesh2d { Mesh = mesh }).Set(new MeshMaterial2d<ColorMaterial> { Material = h.App.GetResource<Assets<ColorMaterial>>().Add(new()) });
+		return entity;
 	}
 
 	[GpuTheory]
