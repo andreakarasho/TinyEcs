@@ -501,12 +501,12 @@ public sealed class MotionTests : LitScene
 		{
 			h.Frame();
 			h.Frame();
-			Assert.Equal((0, 1, 0), (Remembered(h), extracted.Meshes.Count, extracted.Previous.Count));
+			Assert.Equal((0, 1, 0), (Remembered(h), extracted.Count, extracted.PreviousCount));
 			Assert.DoesNotContain(Before, device.Live);
 			camera.Set(new MotionBlur());
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, 1, 1), (Remembered(h), extracted.Meshes.Count, extracted.Previous.Count));
+			Assert.Equal((1, 1, 1), (Remembered(h), extracted.Count, extracted.PreviousCount));
 			Assert.Single(device.Live, Before);
 			camera.Unset<MotionBlur>();
 		}

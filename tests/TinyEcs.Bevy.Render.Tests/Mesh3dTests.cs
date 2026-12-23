@@ -314,12 +314,13 @@ public class Mesh3dTests : Scene3d
 	[GpuFact]
 	public void OutOfViewIsNotQueued()
 	{
-		var red = Standard.Add(Unlit(Color.Red));
+		// A material for each: those that share one are one item.
+		Handle<StandardMaterial> Paint() => Standard.Add(Unlit(Color.Red));
 		var cube = Meshes.Add(Mesh.Cuboid());
-		Spawn(cube, red);
-		var beside = Spawn(cube, red, Transform.FromXYZ(10, 0, 0));
-		Spawn(cube, red, Transform.FromXYZ(0, 0, 8));
-		World.Entity(Spawn(cube, red)).Set(RenderLayers.Layer(1));
+		Spawn(cube, Paint());
+		var beside = Spawn(cube, Paint(), Transform.FromXYZ(10, 0, 0));
+		Spawn(cube, Paint(), Transform.FromXYZ(0, 0, 8));
+		World.Entity(Spawn(cube, Paint())).Set(RenderLayers.Layer(1));
 		Frame();
 		Assert.Single(Phases[0].Opaque);
 		// One that another camera sees is not drawn by this one.

@@ -38,6 +38,8 @@ public sealed class BlankDevice : RenderDevice
 		public int Buffers;
 		/// <summary>The buffers and textures that the GPU reads or writes through it. None for a buffer or texture, which is that itself.</summary>
 		public Item[] Memory = [];
+		/// <summary>Of a buffer, while <see cref="KeepsData"/>: what was written last.</summary>
+		public byte[]? Data;
 	}
 
 	private readonly Dictionary<nint, Item> _items = [];
@@ -86,6 +88,18 @@ public sealed class BlankDevice : RenderDevice
 
 	/// <summary>The draws of the last frame.</summary>
 	public int Draws { get; private set; }
+
+	/// <summary>Whether it fills <see cref="Drawn"/> and <see cref="Data"/>.</summary>
+	public bool KeepsData;
+
+	/// <summary>A draw: its pass by the index in <see cref="Passes"/>, the instances, and what the vertex buffers of its pipeline hold, by their slots.</summary>
+	public readonly record struct DrawCall(int Pass, int First, int Instances, IReadOnlyDictionary<int, byte[]> Buffers);
+
+	/// <summary>The draws of the last frame, one by one.</summary>
+	public readonly List<DrawCall> Drawn = [];
+
+	/// <summary>What was last written into each buffer that lives, with its label.</summary>
+	public IEnumerable<(string Label, byte[] Data)> Data => _items.Values.Where(item => item.Data is not null).Select(item => (item.Label, item.Data!));
 
 	/// <summary>The labels of what was made and not released.</summary>
 	public IEnumerable<string> Live => _items.Values.Select(item => item.Label);
@@ -334,6 +348,8 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{item.Label}: a buffer was written at {offset}, not at a multiple of 4");
 		if (data.Length % 4 != 0)
 			Mistakes.Add($"{item.Label}: a buffer was written with {data.Length} bytes, not a multiple of 4");
+		if (KeepsData)
+			item.Data = [.. (item.Data ?? []).Take((int)offset), .. data];
 	}
 
 	protected override void Write(TextureId texture, int x, int y, int width, int height, ReadOnlySpan<byte> data, int bytesPerRow, int layer)
@@ -362,6 +378,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		Passes.Clear();
 		DepthLoads.Clear();
+		Drawn.Clear();
 		Draws = 0;
 	}
 
@@ -536,7 +553,7 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordViewport(float x, float y, float width, float height) { }
 		protected override void RecordScissor(int x, int y, int width, int height) => device.Scissors.Add((x, y, width, height));
 
-		protected override void RecordDraw(int vertices, int instances, int firstInstance) => Draw();
+		protected override void RecordDraw(int vertices, int instances, int firstInstance) => Draw(instances, firstInstance);
 
 		protected override void RecordDrawIndexed(int indices, int instances, int firstInstance)
 		{
@@ -544,10 +561,10 @@ public sealed class BlankDevice : RenderDevice
 				Mistake("a draw without an index buffer");
 			else
 				device.Use(_indices);
-			Draw();
+			Draw(instances, firstInstance);
 		}
 
-		private void Draw()
+		private void Draw(int instances, int firstInstance)
 		{
 			device.Draws++;
 			if (_pipeline is null)
@@ -555,6 +572,8 @@ public sealed class BlankDevice : RenderDevice
 				Mistake("a draw without a pipeline");
 				return;
 			}
+			if (device.KeepsData)
+				device.Drawn.Add(new(device.Passes.Count - 1, firstInstance, instances, _buffers.Where(buffer => buffer.Key < _pipeline.Buffers).ToDictionary(buffer => buffer.Key, buffer => buffer.Value.Data ?? [])));
 			device.UseGroups(_label, "draw", _pipeline, _groups);
 			for (var i = 0; i < _pipeline.Buffers; i++)
 			{

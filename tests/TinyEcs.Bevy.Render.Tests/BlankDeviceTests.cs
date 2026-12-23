@@ -780,8 +780,9 @@ public sealed class BlankDeviceTests
 		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true)
 		{
 			_device = device;
-			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(4));
 			var app = _h.App;
+			app.FewThings = 1;
 			_window = World.Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });

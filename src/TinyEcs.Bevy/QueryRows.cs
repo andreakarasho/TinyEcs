@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace TinyEcs.Bevy;
 
 /// <summary>
-/// Shares out the rows of a query among the parts of <see cref="App.RunParts"/>, which may not use the query itself: going
+/// Shares out the rows of one or more queries among the parts of <see cref="App.RunParts"/>, which may not use the query itself: going
 /// through one writes into it. Each system keeps one, and matches anew each frame.
 /// </summary>
 internal sealed class QueryRows
@@ -13,21 +13,27 @@ internal sealed class QueryRows
 	private readonly List<(Archetype Archetype, int Before)> _archetypes = [];
 	private int _rows;
 
-	/// <summary>Finds the archetypes of the query, on the caller, and returns how many rows they have. Good until something is added or removed.</summary>
-	public int Match(TinyEcs.Query query)
+	/// <summary>Finds the archetypes of the queries, on the caller, and returns how many rows they have. Those of one query follow those of the one before. Good until something is added or removed.</summary>
+	public int Match(params ReadOnlySpan<TinyEcs.Query> queries)
 	{
 		_archetypes.Clear();
 		_rows = 0;
-		var iterator = query.Iter();
-		while (iterator.Next())
+		foreach (var query in queries)
 		{
-			_archetypes.Add((iterator.Archetype, _rows));
-			_rows += iterator.Archetype.Count;
+			var iterator = query.Iter();
+			while (iterator.Next())
+			{
+				_archetypes.Add((iterator.Archetype, _rows));
+				_rows += iterator.Archetype.Count;
+			}
 		}
 		return _rows;
 	}
 
-	/// <summary>The rows of one part, in the order of the query: those of all parts, one after another, are the whole. A part may have none.</summary>
+	/// <summary>How many rows <see cref="Of"/> gives.</summary>
+	public int CountOf(int part, int parts) => (int)((long)_rows * (part + 1) / parts) - (int)((long)_rows * part / parts);
+
+	/// <summary>The rows of one part, in the order of the queries: those of all parts, one after another, are the whole. A part may have none.</summary>
 	public Enumerator Of(int part, int parts)
 		=> new(CollectionsMarshal.AsSpan(_archetypes), (int)((long)_rows * part / parts), (int)((long)_rows * (part + 1) / parts));
 
