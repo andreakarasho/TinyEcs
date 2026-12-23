@@ -314,6 +314,35 @@ public sealed class MotionTests : LitScene
 		Shows(expected, 0);
 	}
 
+	private const string Filled = "var out: VertexOutput; out.position = view.clip_from_world * world; out.world_position = world; out.world_normal = in.z_axis;";
+	private const string Before = "mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin";
+	private const string Shifted = "var out = mesh3d_vertex(in); out.world_position.x += 0.5; out.position = view.clip_from_world * out.world_position;";
+
+	/// <param name="vertex">Its beginning.</param>
+	/// <param name="previous">What it does in the prepass alone.</param>
+	/// <param name="way">How far it says that it came by itself, in metres.</param>
+	/// <param name="isKnown">Whether it says where it was.</param>
+	[GpuTheory]
+	[InlineData(Filled, $"out.previous_world_position = vec4f({Before}, 1);", 0)]
+	[InlineData(Filled, $"out.previous_world_position = vec4f({Before} - vec3f(0.2, 0, 0), 1);", 0.2f)]
+	[InlineData(Shifted, "out.previous_world_position.x += 0.5;", 0)]
+	[InlineData(Shifted, "out.previous_world_position.x += 0.3;", 0.2f)]
+	[InlineData(Shifted, "out.previous_world_position = vec4f(0);", 0, false)]
+	public void OwnVertexShaderThatSaysWhereItWas(string vertex, string previous, float way, bool isKnown = true)
+	{
+		UsePlain($"{vertex}\n#ifdef PREPASS\n{previous}\n#endif\nreturn out;");
+		var square = Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), new Plain());
+		var own = way / s_step * Step;
+		Frame();
+		Frame();
+		foreach (var (x, y) in new[] { (32, 32), (28, 25), (40, 39) })
+			Shows(own, 0, x, y);
+		Move(square, s_step);
+		Frame();
+		foreach (var (x, y) in new[] { (36, 32), (38, 25), (42, 39) })
+			Shows(isKnown ? own + Step : 0, 0, x, y);
+	}
+
 	[GpuFact]
 	public void OwnVertexShaderWithTheConstructor()
 	{

@@ -49,10 +49,11 @@ internal static class Mesh3dShader
 			@location(3) @interpolate(perspective, centroid) world_tangent: vec4f,
 			@location(4) color: vec4f,
 		#ifdef PREPASS
-			// All 0, as the next one, when a vertex shader fills in the fields by itself: then only the camera moved.
+			// Where world_position was in the last frame. Its w is 0 when a vertex shader does not say: then only the camera moved.
 			@location(5) previous_world_position: vec4f,
-			// world_position as mesh3d_vertex gave it, for a vertex shader that moves that afterwards.
+			// Both as mesh3d_vertex gave them, to tell what a vertex shader changed afterwards. It leaves these alone.
 			@location(6) tinyecs_given_position: vec3f,
+			@location(7) tinyecs_given_previous: vec4f,
 		#endif
 		}
 
@@ -67,10 +68,13 @@ internal static class Mesh3dShader
 			// What the inverse, transposed, would give, times the determinant: also for a flat one, which has no inverse.
 			let normals = mat3x3f(cross(in.y_axis, in.z_axis), cross(in.z_axis, in.x_axis), cross(in.x_axis, in.y_axis));
 			let side = select(1.0, -1.0, dot(normals[2], in.z_axis) < 0);
+		#ifdef PREPASS
+			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
+		#endif
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
 				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,
 		#ifdef PREPASS
-				vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1), world.xyz,
+				previous, world.xyz, previous,
 		#endif
 			);
 		}
@@ -132,7 +136,13 @@ internal static class Mesh3dShader
 			let side = select(1.0, -1.0, dot(in.world_normal, to_camera) < 0);
 			// At the tip of a cone there is none: as if it faced the camera.
 			let normal = select(to_camera, normalize(world_normal) * side, dot(world_normal, world_normal) > 0);
-			let before = in.previous_world_position.xyz + (in.world_position.xyz - in.tinyecs_given_position);
+			var before = in.previous_world_position.xyz;
+			if (in.previous_world_position.w == 0) {
+				before = in.world_position.xyz;
+			} else if (all(in.previous_world_position == in.tinyecs_given_previous)) {
+				// A vertex shader that moved only world_position moved it as far in the last frame, for all that is known.
+				before += in.world_position.xyz - in.tinyecs_given_position;
+			}
 			return tinyecs_PrepassOutput(vec4f(normal * 0.5 + 0.5, 1),
 				tinyecs_motion(tinyecs_prepass.clip_from_world * in.world_position, tinyecs_prepass.previous_clip_from_world * vec4f(before, in.world_position.w)));
 		}
