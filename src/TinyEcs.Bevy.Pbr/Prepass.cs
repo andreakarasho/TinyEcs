@@ -56,6 +56,12 @@ internal static class PrepassSets
 	public static readonly SystemSet Remembered = new("extract:previous transforms");
 }
 
+/// <summary>The effects that read the prepass and change the picture of a camera, within <see cref="Core3dSets.PostProcess"/> and in this order, before the bloom.</summary>
+internal static class EffectSets
+{
+	public static readonly SystemSet Temporal = new("effects:temporal"), MotionBlur = new("effects:motion blur"), DepthOfField = new("effects:depth of field");
+}
+
 /// <summary>
 /// Resource of the render app: draws what is opaque a first time for the cameras with an effect. The main pass goes on with the depth of that, so what is hidden is not lit.
 /// </summary>
@@ -221,6 +227,7 @@ internal sealed unsafe class Prepasses : IDisposable
 				Res<RenderPhases> phases, Res<PassState> state)
 				=> prepasses.Value.Draw(current.Value.Index, views.Value.Views, textures.Value, uniforms.Value, phases.Value, state.Value))
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).Build();
+		render.App.ConfigureSets(EffectSets.Temporal, EffectSets.MotionBlur, EffectSets.DepthOfField).Chain().InSet(Core3dSets.PostProcess).Before(BloomSets.Bloom);
 	}
 
 	private void Extract(
