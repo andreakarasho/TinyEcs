@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Unicode;
 using TinyEcs.Bevy.Windowing;
 using WebGPU;
@@ -16,7 +17,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	private static readonly Lazy<bool> s_available = new(() =>
 	{
-		var instance = CreateInstance(out _);
+		var instance = CreateInstance(null, out _);
 		var adapter = RequestAdapter(instance, false, default);
 		if (adapter.IsNotNull)
 			wgpuAdapterRelease(adapter);
@@ -65,21 +66,69 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanCompute { get; }
 
-	/// <summary>Whether there is a GPU that <see cref="Create"/> can use.</summary>
+	/// <summary>Whether DXC compiles the shaders. Only on DirectX 12; there FXC, which is part of Windows, does it otherwise.</summary>
+	internal bool HasDxc { get; }
+
+	/// <summary>Whether there is a GPU that <see cref="Create(bool, WindowHandle)"/> can use.</summary>
 	public static bool IsAvailable => s_available.Value;
 
-	/// <summary>Opens the fastest GPU, or with <paramref name="fallback"/> the software one.</summary>
+	/// <summary>
+	/// Opens the fastest GPU, or with <paramref name="fallback"/> the software one. When <c>dxcompiler.dll</c> lies beside the program, DirectX 12 compiles
+	/// shaders with it, which is faster. One that does not work is not used, and is reported.
+	/// </summary>
 	/// <param name="fallback">Whether to take the software one.</param>
 	/// <param name="window">A window that it has to be able to present to, when there is one.</param>
 	/// <exception cref="InvalidOperationException">There is none.</exception>
-	public static WgpuDevice Create(bool fallback = false, WindowHandle window = default) => new(fallback, window);
+	public static WgpuDevice Create(bool fallback = false, WindowHandle window = default) => Create(fallback, window, Path.Combine(AppContext.BaseDirectory, "dxcompiler.dll"));
 
-	private WgpuDevice(bool fallback, WindowHandle window)
+	/// <summary>As the public one, with a compiler that may lie elsewhere.</summary>
+	/// <param name="fallback">Whether to take the software one.</param>
+	/// <param name="window">A window that it has to be able to present to, when there is one.</param>
+	/// <param name="dxc">The full path of the shader compiler DXC, which DirectX 12 uses when the file is there and works.</param>
+	internal static WgpuDevice Create(bool fallback, WindowHandle window, string? dxc)
+	{
+		if (!File.Exists(dxc))
+			return new(fallback, window, null);
+
+		// A device of its own, so that nothing of a failed try is left: not its errors, nor what wgpu calls back later.
+		WgpuDevice? tried = null;
+		try
+		{
+			tried = new(fallback, window, dxc);
+			if (tried.IsGoodWithDxc())
+				return tried;
+		}
+		catch (InvalidOperationException)
+		{
+			// With a file that it cannot use wgpu has no DirectX 12.
+		}
+		tried?.Dispose();
+
+		WgpuDevice device = new(fallback, window, null);
+		if (device.Backend == WGPUBackendType.D3D12)
+			device.Errors.Add("shader compiler", $"'{dxc}' cannot be used: FXC compiles the shaders");
+		return device;
+	}
+
+	private bool IsGoodWithDxc()
+	{
+		// What is left when there is no DirectX 12.
+		if (Backend is WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
+			return string.Equals(Environment.GetEnvironmentVariable(BackendVariable), "gl", StringComparison.OrdinalIgnoreCase);
+		if (!HasDxc)
+			return true;
+		// A module alone is not compiled yet.
+		var pipeline = MakeComputePipeline("shader compiler", new(new("shader compiler", null, "@compute @workgroup_size(1) fn compute() {}", []), []));
+		Release(pipeline);
+		return pipeline.IsNotNull && Errors.Lost is null;
+	}
+
+	private WgpuDevice(bool fallback, WindowHandle window, string? dxc)
 	{
 		Calls = new(Errors);
 		_frame = new(this);
 		Window = new(this);
-		Instance = CreateInstance(out var unknown);
+		Instance = CreateInstance(dxc, out var unknown);
 		if (unknown is not null)
 			Errors.Add(BackendVariable, $"ignored: '{unknown}' is not vulkan, dx12, metal or gl");
 
@@ -97,6 +146,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 		wgpuAdapterGetInfo(Adapter, out WGPUAdapterInfo info);
 		Backend = info.backendType;
+		HasDxc = dxc is not null && Backend == WGPUBackendType.D3D12;
 		wgpuAdapterInfoFreeMembers(info);
 
 		// Without them a device has WebGPU's minimum, textures of 8192 pixels among them.
@@ -150,7 +200,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		wgpuInstanceRelease(Instance);
 	}
 
-	private static WGPUInstance CreateInstance(out string? unknown)
+	private static WGPUInstance CreateInstance(string? dxc, out string? unknown)
 	{
 		unknown = null;
 		var backends = WGPUInstanceBackend.All;
@@ -170,8 +220,18 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			backends = backends,
 			flags = WGPUInstanceFlag.Default,
 		};
-		WGPUInstanceDescriptor descriptor = new() { nextInChain = &extras.chain };
-		return wgpuCreateInstance(&descriptor);
+		var path = Encoding.UTF8.GetBytes(dxc ?? "");
+		fixed (byte* first = path)
+		{
+			if (dxc is not null)
+			{
+				extras.dx12ShaderCompiler = WGPUDx12Compiler.Dxc;
+				extras.dxcPath = new(first, path.Length);
+				extras.dxcMaxShaderModel = WGPUDxcMaxShaderModel.V65;
+			}
+			WGPUInstanceDescriptor descriptor = new() { nextInChain = &extras.chain };
+			return wgpuCreateInstance(&descriptor);
+		}
 	}
 
 	private static WGPUAdapter RequestAdapter(WGPUInstance instance, bool fallback, WGPUSurface surface)
