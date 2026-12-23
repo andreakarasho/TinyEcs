@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// <summary>
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
 /// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
-/// sizes, how many textures a dispatch writes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
+/// sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
 /// that are copied, or that a shader reads or writes. It uses what every other project
 /// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
@@ -299,6 +299,8 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a compute pipeline with a layout"));
+		if (layouts.Sum(layout => layout?.Bindings.Count(binding => binding.Kind == BindingKind.StorageTexture) ?? 0) is > 4 and var count)
+			Mistakes.Add($"{label}: a compute pipeline that writes {count} textures at once, which CanCompute does not promise");
 		return layouts.Contains(null) ? default : new(Add(new(label) { Layouts = layouts }));
 	}
 

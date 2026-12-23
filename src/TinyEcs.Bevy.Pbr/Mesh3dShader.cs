@@ -133,7 +133,9 @@ internal static class Mesh3dShader
 		fn tinyecs_prepass_output(in: VertexOutput, world_normal: vec3f) -> tinyecs_PrepassOutput {
 			let to_camera = tinyecs_to_camera(in.world_position.xyz);
 			// A surface with two sides may be seen from behind. The mesh tells, as a normal map may well tilt the normal of its front away from the camera.
-			let side = select(1.0, -1.0, dot(in.world_normal, to_camera) < 0);
+			// Its flat triangle too: just before the edge of a ball the normal between those of its corners is turned away already.
+			let flat_normal = cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz));
+			let side = select(1.0, -1.0, dot(in.world_normal, to_camera) < 0 && dot(in.world_normal, flat_normal) * dot(to_camera, flat_normal) < 0);
 			// At the tip of a cone there is none: as if it faced the camera.
 			let normal = select(to_camera, normalize(world_normal) * side, dot(world_normal, world_normal) > 0);
 			var before = in.previous_world_position.xyz;

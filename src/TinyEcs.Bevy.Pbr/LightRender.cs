@@ -379,6 +379,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 		[FieldOffset(NearZ + 32)] public Vector4 EnvironmentRotation;
 		[FieldOffset(NearZ + 48)] public float EnvironmentIntensity;
 		[FieldOffset(NearZ + 52)] public int EnvironmentLevels;
+		// 4 bytes for the mip bias of TAA.
+		[FieldOffset(NearZ + 60)] public int HasOcclusion;
 		[FieldOffset(NearZ + 64)] public FogUniform Fog;
 	}
 
@@ -389,9 +391,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly ToneTable _table;
 	private readonly GpuBuffer<Uniform> _uniforms = new("lights", BufferUsage.Uniform);
 	private readonly EnvironmentMaps _environment;
-	private (BufferId Buffer, int Flat, int Cubes, uint Table) _bound;
-	// One for each map of the surroundings that is in use, by its version, and that of each view: none when it is not 3D.
-	private readonly List<(uint Map, BindGroupId Group)> _groups = [];
+	private readonly AmbientOcclusion _occlusion;
+	private (BufferId Buffer, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
+	// One for each map of the surroundings that is in use, by its version, and each ambient occlusion, and that of each view: none when it is not 3D.
+	private readonly List<(uint Map, TextureViewId Occlusion, BindGroupId Group)> _groups = [];
 	private readonly List<BindGroupId> _ofView = [];
 
 	public LightUniforms(RenderApp render)
@@ -400,10 +403,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_maps = render.App.GetResource<ShadowMaps>();
 		_table = render.App.GetResource<ToneTable>();
 		_environment = render.App.GetResource<EnvironmentMaps>();
+		_occlusion = render.App.GetResource<AmbientOcclusion>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
-		ReadOnlySpan<BindingLayout> bindings = [
+		List<BindingLayout> bindings = [
 			new(0, BindingKind.Uniform, ShaderStages.Fragment, LightsSize, HasOffset: true),
 			new(1, BindingKind.DepthTextureArray, ShaderStages.Fragment),
 			new(2, BindingKind.ComparisonSampler, ShaderStages.Fragment),
@@ -411,9 +415,13 @@ internal sealed unsafe class LightUniforms : IDisposable
 			new(5, BindingKind.Sampler, ShaderStages.Fragment),
 			new(6, BindingKind.CubeTexture, ShaderStages.Fragment),
 			new(7, BindingKind.CubeTexture, ShaderStages.Fragment),
-			new(8, BindingKind.Sampler, ShaderStages.Fragment),
-			new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment)]; // the last one, as not every GPU has it
-		Layout = _device.CreateLayout("lights", _maps.Cubes is null ? bindings[..^1] : bindings);
+			new(8, BindingKind.Sampler, ShaderStages.Fragment)];
+		// Not every GPU has these two.
+		if (_maps.Cubes is not null)
+			bindings.Add(new(3, BindingKind.DepthCubeArray, ShaderStages.Fragment));
+		if (_device.CanCompute)
+			bindings.Add(new(9, BindingKind.UnfilteredTexture, ShaderStages.Fragment));
+		Layout = _device.CreateLayout("lights", CollectionsMarshal.AsSpan(bindings));
 	}
 
 	public BindGroupLayoutId Layout { get; private set; }
@@ -427,7 +435,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_uniforms.Upload(_device);
 
 		_ofView.Clear();
-		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version);
+		var current = (_uniforms.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
 		if (current != _bound)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -437,27 +445,32 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_device.Release(_groups[i].Group);
 			_groups.RemoveAt(i);
 		}
-		if (_uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true })
+		if (views.Count == 0 || _uniforms.Buffer.IsNull || _maps.Flat.All.IsNull || _maps.Cubes is { All.IsNull: true } || _device.CanCompute && _occlusion.Of(0).IsNull)
 			return;
 		_bound = current;
-		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
-			_ofView.Add(view.Is3d ? GroupOf(_environment.MapOf(view.Camera, out var light), light.EnvironmentMap) : default);
+		for (var i = 0; i < views.Count; i++)
+			_ofView.Add(views[i].Is3d ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.EnvironmentMap, _occlusion.Of(i)) : default);
 	}
 
 	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.
-	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source)
+	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, TextureViewId occlusion)
 	{
 		var isBlack = map.Version == _environment.Black.Version;
-		foreach (var (version, there) in _groups)
+		foreach (var (version, occluded, there) in _groups)
 		{
-			if (version == map.Version)
-				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default) : there;
+			if (version == map.Version && occluded == occlusion)
+				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, occlusion) : there;
 		}
-		ReadOnlySpan<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
-			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(3, _maps.Cubes?.All ?? default)];
-		var group = _device.CreateBindGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", Layout, _maps.Cubes is null ? bindings[..^1] : bindings);
-		_groups.Add((map.Version, group));
-		return GroupOf(map, source);
+		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: LightsSize), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
+			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), default, default];
+		var count = bindings.Length - 2;
+		if (_maps.Cubes is { } cubes)
+			bindings[count++] = new(3, cubes.All);
+		if (_device.CanCompute)
+			bindings[count++] = new(9, occlusion);
+		var group = _device.CreateBindGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", Layout, bindings[..count]);
+		_groups.Add((map.Version, occlusion, group));
+		return GroupOf(map, source, occlusion);
 	}
 
 	/// <summary>Whether <see cref="TryBind"/> will be true.</summary>
@@ -491,6 +504,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 			EnvironmentRotation = Skybox.RotationOf(surroundings.Rotation),
 			EnvironmentIntensity = surroundings.Intensity,
 			EnvironmentLevels = environment.Levels,
+			HasOcclusion = _occlusion.Has(view) ? 1 : 0,
 			Fog = lights.FogOf(camera),
 			Ambient = lights.AmbientOf(camera),
 			ShadowFilter = lights.Hardware2x2.Contains(camera) ? ShadowFilteringMethod.Hardware2x2 : ShadowFilteringMethod.Gaussian,
@@ -554,7 +568,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 
 	private void ReleaseGroups()
 	{
-		foreach (var (_, group) in _groups)
+		foreach (var (_, _, group) in _groups)
 			_device.Release(group);
 		_groups.Clear();
 		_bound = default;

@@ -54,6 +54,8 @@ internal static class PrepassSets
 	public static readonly SystemSet Wanted = new("extract:prepass");
 	/// <summary>Writes each <see cref="PreviousTransform"/>, for the next frame.</summary>
 	public static readonly SystemSet Remembered = new("extract:previous transforms");
+	/// <summary>Not there, but within <see cref="Core3dSets.Prepass"/>: draws the prepass. What is made from it comes after.</summary>
+	public static readonly SystemSet Drawn = new("prepass:drawn");
 }
 
 /// <summary>
@@ -173,7 +175,7 @@ internal sealed unsafe class Prepasses : IDisposable
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
 	private readonly List<PrepassView> _views = [];
 	private readonly List<Targets> _targets = [];
-	private bool _reportedDevice, _reportedOcclusion, _reportedTaa;
+	private bool _reportedDevice, _reportedOcclusion, _reportedTaa, _reportedCompute;
 
 	private Prepasses(RenderApp render, Handle<Shader> skyShader)
 	{
@@ -220,7 +222,7 @@ internal sealed unsafe class Prepasses : IDisposable
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<ViewUniforms> uniforms,
 				Res<RenderPhases> phases, Res<PassState> state)
 				=> prepasses.Value.Draw(current.Value.Index, views.Value.Views, textures.Value, uniforms.Value, phases.Value, state.Value))
-			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).Build();
+			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).InSet(PrepassSets.Drawn).Build();
 	}
 
 	private void Extract(
@@ -250,6 +252,12 @@ internal sealed unsafe class Prepasses : IDisposable
 				if (effects.HasTaa)
 					ReportSamples(nameof(TemporalAntiAliasing), ref _reportedTaa);
 				(effects.Occlusion, effects.HasTaa) = (null, false);
+			}
+			if (_device.CanPrepass && !_device.CanCompute && effects.Occlusion is not null)
+			{
+				if (!_reportedCompute)
+					_device.Errors.Add("cameras", $"This GPU has no compute shaders, which {nameof(ScreenSpaceAmbientOcclusion)} needs: it is left out.");
+				(_reportedCompute, effects.Occlusion) = (true, null);
 			}
 			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null)
 				continue;

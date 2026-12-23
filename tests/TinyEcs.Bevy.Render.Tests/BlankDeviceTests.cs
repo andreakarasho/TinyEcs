@@ -394,6 +394,8 @@ public sealed class BlankDeviceTests
 		{ "computes: it was given a dispatch with a negative number", b => b.BeginCompute().Dispatch(1, 1, -1) },
 
 		{ "release of a compute pipeline that is unknown or released", b => b.Device.Release(new ComputePipelineId(99)) },
+		{ "late: a compute pipeline that writes 5 textures at once, which CanCompute does not promise", b => b.Device.CreateComputePipeline("late", s_compute with { Groups =
+			[b.Device.CreateLayout("four", [.. Enumerable.Range(0, 4).Select(slot => Bench.Written((uint)slot))]), b.Device.CreateLayout("one", [Bench.Written()])] }) },
 		{ "late: a compute pipeline with a layout that is unknown or released", b => b.Device.CreateComputePipeline("late", s_compute with { Groups = [Released(b.Layout, b.Device.Release)] }) },
 		{ "computes: a pipeline that is unknown or released", b => b.BeginCompute().SetPipeline(Released(b.Device.CreateComputePipeline("late", s_compute), b.Device.Release)) },
 		{ "computes: a bind group that is unknown or released", b => b.BeginCompute().SetBindGroup(0, Released(b.Group, b.Device.Release)) },
@@ -763,8 +765,8 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(new Camera2d());
 			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
-			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
-				World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur());
+			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(new Camera { Order = 2, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur());
+			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(Msaa.Off).Set(new Camera3d()).Set(new Camera { Order = 3, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur()).Set(new ScreenSpaceAmbientOcclusion());
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
@@ -964,9 +966,9 @@ public sealed class BlankDeviceTests
 		scene.Run();
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
-		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "environment filter", "mipmap", "prepass", "shadow pass", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
+		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "environment filter", "mipmap", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
 		// Only where there is a near plane that is in the way.

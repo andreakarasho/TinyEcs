@@ -19,6 +19,7 @@ public struct PbrPlugin : IPlugin
 		render.App.GetResource<GpuMeshes>().HasSurfaces = true;
 		Mesh3dBounds.AddTo(app);
 		EnvironmentMaps.AddTo(app);
+		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
 		Prepasses.AddTo(app);
 		SkyboxDrawer.AddTo(app);

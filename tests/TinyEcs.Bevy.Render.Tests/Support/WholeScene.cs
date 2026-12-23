@@ -68,11 +68,12 @@ internal static class WholeScene
 		var main = Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
 			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky, Intensity = 300 })
 			.Set(new DistanceFog { Color = Color.Srgb(0.6f, 0.7f, 0.8f), DirectionalLightColor = Color.White with { A = 0.5f }, Falloff = FogFalloff.FromVisibility(40) });
-		Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
+		var above = Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 });
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur());
+			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion());
 			sprites.Set(new Bloom());
 		}
 

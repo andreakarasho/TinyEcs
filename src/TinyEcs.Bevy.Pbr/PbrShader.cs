@@ -8,6 +8,7 @@ internal static class PbrShader
 		#import tinyecs::tonemapping
 		#import tinyecs::shadows
 		#import tinyecs::point_shadows
+		#import tinyecs::occlusion
 		// The formulas and the names of the functions are those of Bevy 0.20 (MIT or Apache-2.0, bevy.org): pbr_lighting.wesl, pbr_ambient.wesl,
 		// pbr_functions.wesl, fog.wesl and pbr_types.wesl of bevy_pbr/src/render, and environment_map.wesl of bevy_pbr/src/light_probe. Written anew, for few lights without cells.
 		// What differs: nothing is divided by zero where Bevy may.
@@ -62,6 +63,9 @@ internal static class PbrShader
 			environment_intensity: f32,
 			// Of the mirrored light. 0: there is no map.
 			environment_levels: u32,
+			// For TAA: 0 until it is there.
+			mip_bias: f32,
+			has_occlusion: u32,
 			fog_color: vec4f,
 			// What suns add to it: 0 for nothing.
 			fog_sun_color: vec3f,
@@ -253,7 +257,7 @@ internal static class PbrShader
 		}
 
 		// https://www.jcgt.org/published/0008/01/03/paper.pdf
-		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f) -> vec3f {
+		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f, specular_occlusion: f32) -> vec3f {
 			if (lights.environment_levels == 0) {
 				return vec3f(0);
 			}
@@ -274,7 +278,7 @@ internal static class PbrShader
 			let FmsEms_dielectric = tinyecs_multiscatter(input.F0_dielectric, FssEss_dielectric, Ems);
 			let FmsEms = mix(FmsEms_dielectric, tinyecs_multiscatter(input.F0_metallic, FssEss_metallic, Ems), input.metallic);
 			let kD = input.diffuse_color * (1 - (FssEss_dielectric + FmsEms_dielectric));
-			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance) * lights.environment_intensity;
+			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance * specular_occlusion) * lights.environment_intensity;
 		}
 
 		// How much light of each sun gets to the surface: looked up once, for its light and for the fog.
@@ -313,6 +317,14 @@ internal static class PbrShader
 			return tinyecs_lighting(in);
 		}
 
+		// What is hidden from the sky is lit by what hides it, in its own colour: by Jimenez and others.
+		fn tinyecs_multibounce(visibility: f32, color: vec3f) -> vec3f {
+			let a = 2.0404 * color - 0.3324;
+			let b = -4.7951 * color + 0.6417;
+			let k = 2.7552 * color + 0.6903;
+			return max(vec3f(visibility), ((visibility * a + b) * visibility + k) * visibility);
+		}
+
 		// After tinyecs_look_up_suns.
 		fn tinyecs_lighting(in: PbrInput) -> vec4f {
 			let base_color = in.material.base_color;
@@ -333,7 +345,27 @@ internal static class PbrShader
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
 			let world_normal = normalize_or_zero(in.world_normal);
-			var light = ambient_light(input, in.diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, in.diffuse_occlusion);
+			var visibility = 1.0;
+			// A material may leave its place out.
+			if (in.world_position.w != 0) {
+		#ifdef NO_OCCLUSION
+		#else
+		#ifdef OPAQUE
+				visibility = tinyecs_occlusion(input.P);
+		#endif
+		#ifdef MASK
+				visibility = tinyecs_occlusion(input.P);
+		#endif
+		#endif
+			}
+			var diffuse_occlusion = in.diffuse_occlusion;
+			var specular_occlusion = 1.0;
+			if (visibility < 1) {
+				diffuse_occlusion = min(diffuse_occlusion, tinyecs_multibounce(visibility, base_color.rgb));
+				// By Lagarde and de Rousiers.
+				specular_occlusion = saturate(pow(NdotV + visibility, exp2(-16 * input.roughness - 1)) - 1 + visibility);
+			}
+			var light = ambient_light(input, diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, diffuse_occlusion, specular_occlusion);
 			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
