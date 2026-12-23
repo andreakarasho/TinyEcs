@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/samples/">
     <Project Path="samples/MyBattleground/MyBattleground.csproj" />
+    <Project Path="samples/TinyEcsAudio/TinyEcsAudio.csproj" />
     <Project Path="samples/TinyEcsGame/TinyEcsGame.csproj" />
     <Project Path="samples/TinyEcsRender/TinyEcsRender.csproj" />
     <Project Path="samples/TinyEcsRender3d/TinyEcsRender3d.csproj" />
@@ -8,6 +9,8 @@
   <Folder Name="/src/">
     <Project Path="src/TinyEcs/TinyEcs.csproj" />
     <Project Path="src/TinyEcs.Bevy/TinyEcs.Bevy.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Audio/TinyEcs.Bevy.Audio.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Audio.Sdl/TinyEcs.Bevy.Audio.Sdl.csproj" />
     <Project Path="src/TinyEcs.Bevy.UI/TinyEcs.Bevy.UI.csproj" />
     <Project Path="src/TinyEcs.Bevy.Input/TinyEcs.Bevy.Input.csproj" />
     <Project Path="src/TinyEcs.Bevy.Windowing/TinyEcs.Bevy.Windowing.csproj" />
@@ -21,6 +24,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TinyEcs.Tests.csproj" />
+    <Project Path="tests/TinyEcs.Bevy.Audio.Tests/TinyEcs.Bevy.Audio.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Render.Tests/TinyEcs.Bevy.Render.Tests.csproj" />
   </Folder>
   <Folder Name="/external/">

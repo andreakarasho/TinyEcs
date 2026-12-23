@@ -14,7 +14,8 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
-- `samples/` — Example programs (TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
+- `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
+- `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios
 
@@ -360,7 +361,7 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
 
-- `TinyEcs.Bevy.Render` — `Assets<T>` / `Handle<T>`, cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
+- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
 - `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are one uniform at `@group(3)`, written before the passes (`LightRender.cs`): those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
@@ -405,6 +406,23 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d              
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with.
+
+## Audio (`docs/audio.md`)
+
+Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only. `Assets<T>` / `Handle<T>` are in `TinyEcs.Bevy` (`Assets.cs`).
+
+- `TinyEcs.Bevy.Audio` — `AudioPlayer`, `PlaybackSettings`, `AudioSink`, `SpatialAudioSink`, `Volume`, `SpatialListener`, and the abstract `AudioDevice`. Knows no sound library: `AgnosticTests` holds this.
+- `TinyEcs.Bevy.Audio.Sdl` — `SdlAudioPlugin` opens an `SdlAudioDevice` and adds `AudioPlugin` with it. It sees no internals of `Audio`.
+- `AudioOutput`, a resource, has a table of voices; a sink names a slot of it. One system, `AudioPlaybackSystems.Set` in `Stage.PostUpdate` after `TransformSystems.Propagate`, ends, places and starts sounds.
+  Each frame it releases the voices whose entity is gone or has another sink: that is the only way a voice is given back.
+- What a device promises and is promised is in the comment of `AudioDevice`. A loop over nothing must end: SDL_mixer hangs in one, see `SdlAudioDevice.ShortestLoop`.
+- Tests make no noise: `FakeAudioDevice` has a clock that the test moves, and finds broken promises; `SdlAudioDevice.InMemory` mixes into an array. Never open the real output in a test.
+- Every example of `docs/audio.md` is a test in `tests/TinyEcs.Bevy.Audio.Tests/DocExamples.cs`: change both.
+
+```bash
+dotnet test tests/TinyEcs.Bevy.Audio.Tests
+dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    # without it, it is heard
+```
 
 ## Important Implementation Details
 

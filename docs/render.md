@@ -8,9 +8,9 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 
 | Project | Holds | Targets |
 |---|---|---|
-| `TinyEcs.Bevy` | `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
+| `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Assets, cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
