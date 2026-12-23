@@ -281,11 +281,39 @@ internal static class PbrShader
 			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance) * lights.environment_intensity;
 		}
 
-		// How much light of each sun gets to the surface, once it is lit: the fog need not look that up again.
+		// How much light of each sun gets to the surface: looked up once, for its light and for the fog.
 		var<private> tinyecs_sun_shadows: vec4f;
 		var<private> tinyecs_has_sun_shadows: bool = false;
 
+		fn tinyecs_look_up_suns(in: PbrInput, is_lit: bool) {
+			var is_needed = in.fog && any(lights.fog_sun_color != vec3f(0));
+		#ifdef NOT_SHADOW_RECEIVER
+			// Its light has no shadows, but the fog before it has them, as in Bevy.
+		#else
+			is_needed = is_needed || is_lit;
+		#endif
+			tinyecs_sun_shadows = vec4f(1);
+			tinyecs_has_sun_shadows = true;
+			if (is_needed) {
+				let P = in.world_position.xyz;
+				let world_normal = normalize_or_zero(in.world_normal);
+				let depth = -(view.view_from_world * vec4f(P, 1)).z;
+				for (var i = 0u; i < lights.directional_count; i++) {
+					if (lights.directional[i].cascade_count > 0) {
+						// Not written by an index: the compiler of Direct3D may unroll the loop for that.
+						tinyecs_sun_shadows = select(tinyecs_sun_shadows, vec4f(fetch_directional_shadow(i, P, world_normal, depth)), vec4u(i) == vec4u(0, 1, 2, 3));
+					}
+				}
+			}
+		}
+
 		fn apply_pbr_lighting(in: PbrInput) -> vec4f {
+			tinyecs_look_up_suns(in, true);
+			return tinyecs_lighting(in);
+		}
+
+		// After tinyecs_look_up_suns.
+		fn tinyecs_lighting(in: PbrInput) -> vec4f {
 			let base_color = in.material.base_color;
 			let metallic = in.material.metallic;
 			let NdotV = clamp(dot(in.N, in.V), 0.0001, 1.0);
@@ -304,7 +332,6 @@ internal static class PbrShader
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
 
 			let world_normal = normalize_or_zero(in.world_normal);
-			let depth = -(view.view_from_world * vec4f(input.P, 1)).z;
 			var light = ambient_light(input, in.diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, in.diffuse_occlusion);
 			var point = 0u;
 		#ifdef NOT_SHADOW_RECEIVER
@@ -323,21 +350,11 @@ internal static class PbrShader
 			for (; point < lights.point_count; point++) {
 				light += point_light(lights.points[point], input);
 			}
-		#ifdef NOT_SHADOW_RECEIVER
-		#else
-			tinyecs_sun_shadows = vec4f(0);
-			tinyecs_has_sun_shadows = true;
-		#endif
 			for (var i = 0u; i < lights.directional_count; i++) {
 				var shone = directional_light(i, input);
 		#ifdef NOT_SHADOW_RECEIVER
 		#else
-				if (lights.directional[i].cascade_count > 0) {
-					let shadow = fetch_directional_shadow(i, input.P, world_normal, depth);
-					shone *= shadow;
-					// Not by an index: to write with one, the compiler of Direct3D may unroll the loop.
-					tinyecs_sun_shadows += select(vec4f(0), vec4f(shadow), vec4u(i) == vec4u(0, 1, 2, 3));
-				}
+				shone *= tinyecs_sun_shadows[i];
 		#endif
 				light += shone;
 			}
@@ -350,28 +367,21 @@ internal static class PbrShader
 		}
 
 		// The light of the suns that fog sends to the camera, where that looks along a direction. Of a surface in the shadow of a sun there is none of that sun.
-		fn tinyecs_fog_scattering(world_position: vec3f, direction: vec3f) -> vec3f {
+		fn tinyecs_fog_scattering(in: PbrInput, direction: vec3f) -> vec3f {
 			var light = vec3f(0);
 			if (all(lights.fog_sun_color == vec3f(0))) {
 				return light;
 			}
-			let depth = -(view.view_from_world * vec4f(world_position, 1)).z;
+			if (!tinyecs_has_sun_shadows) {
+				// Of a material that does its own lighting. It may not say what its normal is: towards the camera, as Bevy has it for all.
+				var facing = in;
+				facing.world_normal = -direction;
+				tinyecs_look_up_suns(facing, false);
+			}
 			for (var i = 0u; i < lights.directional_count; i++) {
 				let ahead = dot(direction, lights.directional[i].direction_to_light);
 				if (ahead > 0) {
-					var shadow = 1.0;
-					if (lights.directional[i].cascade_count > 0) {
-						if (tinyecs_has_sun_shadows) {
-							shadow = tinyecs_sun_shadows[i];
-						} else {
-							// Not fetch_directional_shadow, which goes over into the next cascade: Direct3D takes much longer to compile every lit shader with a second one of it.
-							let cascade = tinyecs_cascade_at(i, depth);
-							if (cascade < lights.directional[i].cascade_count) {
-								shadow = sample_directional_cascade(i, cascade, world_position, -direction);
-							}
-						}
-					}
-					light += pow(ahead, lights.fog_sun_exponent) * shadow * lights.directional[i].color;
+					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color;
 				}
 			}
 			// Infinity times a colour without red would be no number.
@@ -379,8 +389,8 @@ internal static class PbrShader
 		}
 
 		// Light on its way through the fog. The alpha is that of the surface.
-		fn tinyecs_fog(light: vec3f, alpha: f32, world_position: vec3f) -> vec3f {
-			let way = world_position - view.world_position;
+		fn tinyecs_fog(in: PbrInput, light: vec3f, alpha: f32) -> vec3f {
+			let way = in.world_position.xyz - view.world_position;
 			let distance = length(way);
 			var lost = vec3f(saturate((distance - lights.fog_extinction.x) * lights.fog_extinction.y));
 			var added = lost;
@@ -397,7 +407,7 @@ internal static class PbrShader
 		#ifdef ADD
 			return left;
 		#else
-			let fog = (lights.fog_color.rgb + tinyecs_fog_scattering(world_position, normalize_or_zero(way))) * added * lights.fog_color.a;
+			let fog = (lights.fog_color.rgb + tinyecs_fog_scattering(in, normalize_or_zero(way))) * added * lights.fog_color.a;
 		#ifdef PREMULTIPLIED
 			return left + fog * saturate(alpha);
 		#else
@@ -409,7 +419,7 @@ internal static class PbrShader
 		fn main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f {
 			var light = tinyecs_limited(color.rgb, view.tonemapping);
 			if (lights.fog_mode != 0 && in.fog && in.world_position.w != 0) {
-				light = tinyecs_limited(tinyecs_fog(light, color.a, in.world_position.xyz), view.tonemapping);
+				light = tinyecs_limited(tinyecs_fog(in, light, color.a), view.tonemapping);
 			}
 			return apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
 		}
@@ -476,36 +486,42 @@ internal static class PbrShader
 			var pbr_input = pbr_input_new();
 			pbr_input.world_position = in.world_position;
 			pbr_input.fog = is_set(FOG);
-			if (is_set(UNLIT)) {
-				return main_pass_post_lighting_processing(pbr_input, base_color);
-			}
-
-			let metallic_roughness = textureSample(metallic_roughness_texture, metallic_roughness_sampler, uv);
-			pbr_input.material.perceptual_roughness = material.perceptual_roughness * metallic_roughness.g;
-			pbr_input.material.metallic = material.metallic * metallic_roughness.b;
-			pbr_input.material.reflectance = material.reflectance;
-			pbr_input.material.emissive = material.emissive * vec4f(textureSample(emissive_texture, emissive_sampler, uv).rgb, 1);
-			pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
-			pbr_input.V = calculate_view(in.world_position);
-
-			// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.
-			var normal = in.world_normal;
-			if (is_set(NORMAL_MAP)) {
-				var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
-				if (is_set(FLIP_NORMAL_MAP_Y)) {
-					tilt.y = -tilt.y;
-				}
-				// The tangents of a mesh without any are zero.
-				if (any(in.world_tangent.xyz != vec3f(0))) {
-					normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
-				}
-			}
 			let side = select(1.0, -1.0, is_set(DOUBLE_SIDED) && !is_front);
 			pbr_input.world_normal = in.world_normal * side;
-			// At the tip of a cone there is none: as if it faced the camera.
-			pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
-			pbr_input.material.base_color = alpha_discard(base_color);
-			return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+			let is_lit = !is_set(UNLIT);
+			var color = base_color;
+			if (is_lit) {
+				let metallic_roughness = textureSample(metallic_roughness_texture, metallic_roughness_sampler, uv);
+				pbr_input.material.perceptual_roughness = material.perceptual_roughness * metallic_roughness.g;
+				pbr_input.material.metallic = material.metallic * metallic_roughness.b;
+				pbr_input.material.reflectance = material.reflectance;
+				pbr_input.material.emissive = material.emissive * vec4f(textureSample(emissive_texture, emissive_sampler, uv).rgb, 1);
+				pbr_input.diffuse_occlusion = vec3f(textureSample(occlusion_texture, occlusion_sampler, uv).r);
+				pbr_input.V = calculate_view(in.world_position);
+
+				// Not normalised yet: normal maps are made for the normals and tangents as they are between the vertices.
+				var normal = in.world_normal;
+				if (is_set(NORMAL_MAP)) {
+					var tilt = textureSample(normal_map_texture, normal_map_sampler, uv).xyz * 2 - 1;
+					if (is_set(FLIP_NORMAL_MAP_Y)) {
+						tilt.y = -tilt.y;
+					}
+					// The tangents of a mesh without any are zero.
+					if (any(in.world_tangent.xyz != vec3f(0))) {
+						normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(normal, in.world_tangent.xyz) + tilt.z * normal;
+					}
+				}
+				// At the tip of a cone there is none: as if it faced the camera.
+				pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
+				pbr_input.material.base_color = alpha_discard(base_color);
+			}
+			// Once for lit and unlit, and one way out: Direct3D compiles every place where a function is called anew.
+			// (own) The normal is that of the mesh for the fog too. Bevy takes the direction to the camera there, with which open ground shadows itself.
+			tinyecs_look_up_suns(pbr_input, is_lit);
+			if (is_lit) {
+				color = tinyecs_lighting(pbr_input);
+			}
+			return main_pass_post_lighting_processing(pbr_input, color);
 		}
 		""";
 }

@@ -171,16 +171,21 @@ public sealed class FogTests : LitScene
 		}
 	}
 
-	public enum Surface { Unlit, Lit, NotShadowReceiver }
+	public enum Surface { Unlit, Lit, NotShadowReceiver, OwnLighting }
 
 	// Black ground with two suns ahead, and something between one point of it and one of the suns. A sun that casts no shadow shines in the fog everywhere.
 	[GpuTheory]
 	[InlineData(Surface.Unlit)]
 	[InlineData(Surface.Lit)]
 	[InlineData(Surface.NotShadowReceiver)]
+	[InlineData(Surface.OwnLighting)]
 	public void InTheShadowThatSunAddsNothing(Surface surface)
 	{
-		var ground = Spawn(Meshes.Add(Mesh.Plane3d(60, 60)), new StandardMaterial { BaseColor = Color.Black, Reflectance = 0, Unlit = surface == Surface.Unlit }, At(0, -1, 0));
+		UseLitMaterial(LightTests.LitMaterial.Shader.Replace("apply_pbr_lighting(pbr_input)", "color"));
+		var plane = Meshes.Add(Mesh.Plane3d(60, 60));
+		var ground = surface == Surface.OwnLighting
+			? Spawn(plane, new LightTests.LitMaterial { Color = Vector4.UnitW }, At(0, -1, 0))
+			: Spawn(plane, new StandardMaterial { BaseColor = Color.Black, Reflectance = 0, Unlit = surface == Surface.Unlit }, At(0, -1, 0));
 		if (surface == Surface.NotShadowReceiver)
 			World.Entity(ground).Set<NotShadowReceiver>();
 		var fog = Sunny(FogFalloff.Exponential(0.2f), 2);
@@ -217,9 +222,85 @@ public sealed class FogTests : LitScene
 		World.Get<CascadeShadowConfig>(lights[1]) = new CascadeShadowConfigBuilder { NumCascades = 2, FirstCascadeFarBound = 0.5f, MaximumDistance = 50 }.Build();
 		Frame();
 		Shows(shadow, 0);
-		World.Get<CascadeShadowConfig>(lights[1]) = new CascadeShadowConfigBuilder { NumCascades = 1, MaximumDistance = 2.5f }.Build();
+		World.Get<CascadeShadowConfig>(lights[1]) = new CascadeShadowConfigBuilder { FirstCascadeFarBound = 0.5f, MaximumDistance = 2.5f }.Build();
 		Frame();
 		Shows(shadow, 0, 1);
+	}
+
+	// The shadow is on the fog before it, and not on itself.
+	[GpuFact]
+	public void NotShadowReceiverKeepsItsLight()
+	{
+		var rough = new StandardMaterial { BaseColor = Color.Srgb(0.5f, 0.6f, 0.4f), PerceptualRoughness = 1 };
+		World.Entity(Spawn(Meshes.Add(Mesh.Plane3d(60, 60)), rough, At(0, -1, 0))).Set<NotShadowReceiver>();
+		var fog = Sunny(FogFalloff.Exponential(0.2f), 2);
+		Fog = fog;
+		var sun = s_sun with { ShadowMapsEnabled = true };
+		Light(sun, s_sunAt);
+		var way = RayOf(16, 56) * (-1 / RayOf(16, 56).Y);
+		Cube(s_black, new Transform { Translation = Eye + way - s_sunAt.Forward * 2, Scale = new(0.5f) });
+		Frame();
+		var light = LightMath.Radiance(rough, Vector3.UnitY, -RayOf(16, 56), Eye + way, sun, s_sunAt);
+		Assert.True(light.X > 0.1f);
+		ShowsLight(LightMath.Fog(fog, light, way), 16, 56);
+	}
+
+	/// <summary>A picture of flat black ground from 1.7 m above it, through all cascades, with a sun ahead at so many degrees.</summary>
+	private static int[] SunnyGround(float degrees, Surface surface, bool castsShadows, bool hasPillars = false)
+	{
+		const int Size = 640;
+		using var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var (world, meshes) = (h.App.GetWorld(), h.App.GetResource<Assets<Mesh>>());
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 0;
+		world.Entity().Set(At(0, 1.7f, 0).LookingAt(new(0, 0.7f, -10), Vector3.UnitY)).Set(Tonemapping.None).Set(new Camera3d())
+			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } })
+			.Set(Sunny(FogFalloff.FromVisibility(80), 4) with { DirectionalLightColor = Color.White with { A = 0.5f } });
+		var (sin, cos) = MathF.SinCos(degrees * MathF.PI / 180);
+		world.Entity().Set(Towards(0.3f * cos, sin, -cos)).Set(new DirectionalLight { Illuminance = 4000, ShadowMapsEnabled = castsShadows });
+		var material = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColor = Color.Black, Reflectance = 0, Unlit = surface == Surface.Unlit });
+		void Add(Mesh mesh, Transform at)
+		{
+			var entity = world.Entity().Set(at).Set(new Mesh3d { Mesh = meshes.Add(mesh) }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
+			if (surface == Surface.NotShadowReceiver)
+				entity.Set<NotShadowReceiver>();
+		}
+		Add(Mesh.Plane3d(400, 400), new Transform());
+		for (var i = 0; i < 14 && hasPillars; i++)
+			Add(Mesh.Cuboid(0.4f, 2, 0.4f), At(i % 2 * 5 - 2.5f, 1, -4 - i * 3));
+		h.Frame();
+		Assert.Empty(h.Errors);
+		var pixels = h.Render.ReadImage(h.Target);
+		return [.. Enumerable.Range(0, Size * Size).Select(i => (int)pixels[i * 4])];
+	}
+
+	// Nothing shadows it, itself neither. Where one cascade ends and the next begins, 10 m away and more, no line is to be seen.
+	[GpuTheory]
+	[InlineData(8, Surface.Unlit)]
+	[InlineData(20, Surface.Unlit)]
+	[InlineData(20, Surface.NotShadowReceiver)]
+	[InlineData(45, Surface.Unlit)]
+	public void GlowOnOpenGroundIsEven(float degrees, Surface surface)
+	{
+		var (shadowed, open) = (SunnyGround(degrees, surface, true), SunnyGround(degrees, surface, false));
+		var (step, loss) = (0, 0);
+		for (var y = 330; y < 640; y++)
+		for (var x = 0; x < 640; x++)
+		{
+			step = Math.Max(step, y > 330 ? Math.Abs(shadowed[y * 640 + x] - shadowed[(y - 1) * 640 + x]) : 0);
+			loss = Math.Max(loss, open[y * 640 + x] - shadowed[y * 640 + x]);
+		}
+		Assert.True(step <= 3 && loss <= 3 && open[400 * 640 + 320] > 60, $"up to {step} from one row to the next, up to {loss} less than without shadows; {open[400 * 640 + 320]} in the middle");
+	}
+
+	// Through the edges of shadows that lie across the bounds of cascades too.
+	[GpuTheory]
+	[InlineData(Surface.Unlit)]
+	[InlineData(Surface.NotShadowReceiver)]
+	public void GlowIsThatOfALitSurface(Surface surface)
+	{
+		var (expected, actual) = (SunnyGround(20, Surface.Lit, true, hasPillars: true), SunnyGround(20, surface, true, hasPillars: true));
+		var most = expected.Zip(actual, (e, a) => Math.Abs(e - a)).Max();
+		Assert.True(most <= 1, $"up to {most} apart");
 	}
 
 	[GpuTheory]
@@ -485,6 +566,10 @@ public sealed class FogTests : LitScene
 			Shows(new() { Color = Color.Srgb(1, bad, 1) }, 0);
 			Shows(new() { DirectionalLightColor = Color.Srgb(1, 1, bad) }, 0.25f);
 		}
+		// Alpha is 0 to 1. More of the glow is more of it, but it takes no light away.
+		Shows(new() { Color = Color.White with { A = 2 } }, 0.25f);
+		Shows(new() { Color = Color.White with { A = -1 } }, 0);
+		Shows(new() { DirectionalLightColor = Color.White with { A = -0.05f }, DirectionalLightExponent = 0 }, 0.25f);
 		Shows(Of(FogFalloff.FromVisibility(0)), 0);
 		Shows(Of(FogFalloff.FromVisibility(-5)), 0);
 		Shows(new(), 0.25f);

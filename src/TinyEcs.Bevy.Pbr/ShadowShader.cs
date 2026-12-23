@@ -59,21 +59,13 @@ internal static class ShadowShader
 			return sample_shadow_map(clip.xy * vec2f(0.5, -0.5) + 0.5, clip.z, (*light).shadow_layer + i32(cascade));
 		}
 
-		// `depth` is the distance from the camera, along its direction. Past the last cascade it gives their number.
-		fn tinyecs_cascade_at(light_id: u32, depth: f32) -> u32 {
-			let light = &lights.directional[light_id];
-			var cascade = 0u;
-			while (cascade < (*light).cascade_count && depth >= (*light).far_bounds[cascade]) {
-				cascade++;
-			}
-			return cascade;
-		}
-
-		// Of a light with a cascade.
+		// Of a light with a cascade. `depth` is the distance from the camera, along its direction.
 		fn fetch_directional_shadow(light_id: u32, P: vec3f, world_normal: vec3f, depth: f32) -> f32 {
 			let light = &lights.directional[light_id];
 			let count = (*light).cascade_count;
-			let cascade = tinyecs_cascade_at(light_id, depth);
+			// How many end before it. Without a loop, as Direct3D compiles that much faster.
+			let ends = select(vec4u(0), vec4u(1), (vec4f(depth) >= (*light).far_bounds) & (vec4u(0, 1, 2, 3) < vec4u(count)));
+			let cascade = ends.x + ends.y + ends.z + ends.w;
 			if (cascade == count) {
 				return 1;
 			}

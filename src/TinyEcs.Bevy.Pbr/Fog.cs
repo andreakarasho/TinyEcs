@@ -100,10 +100,11 @@ internal struct FogUniform
 	{
 		var (kind, a, b) = (fog.Falloff.Kind, fog.Falloff.A, fog.Falloff.B);
 		var (color, sun) = (fog.Color.ToLinear(), fog.DirectionalLightColor.ToLinear());
-		var sunColor = sun.AsVector3() * sun.W;
+		var sunColor = sun.AsVector3() * MathF.Max(sun.W, 0);
 		var isLinear = kind == FogFalloffKind.Linear;
 		if (!ExtractedLight.IsFinite(a + b) || !float.IsFinite(Vector4.Dot(color, Vector4.One)) || !isLinear && !Vector3.GreaterThanOrEqualAll(Vector3.Min(a, b), Vector3.Zero))
 			return default;
+		color.W = Math.Clamp(color.W, 0, 1);
 		// The start, and one over the length. Where that is 0 the fog is a wall: none before it, all behind.
 		if (isLinear)
 			a = new(a.X, Math.Clamp(1 / (a.Y - a.X), -1e30f, 1e30f), 0);
