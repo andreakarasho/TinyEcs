@@ -145,7 +145,8 @@ internal sealed class ParallelSystemExecutor : IDisposable
 	internal void Stop()
 	{
 		_shutdown = true;
-		_wake.Release(_workers.Length);
+		if (_workers.Length > 0) // 0 is no number to release
+			_wake.Release(_workers.Length);
 	}
 
 	public void Dispose()
