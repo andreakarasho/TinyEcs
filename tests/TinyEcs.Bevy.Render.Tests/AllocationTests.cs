@@ -117,5 +117,31 @@ public sealed class AllocationTests : UiScene
 		Assert.Equal((hasEffects, hasEffects, hasEffects), (render.GetResource<BloomRender>().GlowOf(3).View.IsNotNull, smoothed, render.GetResource<Prepasses>()[1].Exists));
 	}
 
+	[GpuFact]
+	public void ThousandMovingMeshesAllocateNothing()
+	{
+		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var world = _h.App.GetWorld();
+		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = _h.Target } });
+		var mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid());
+		var material = _h.App.GetResource<Assets<StandardMaterial>>().Add(new());
+		for (var i = 0; i < 1000; i++)
+			world.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 % 10 - 5, i / 100)).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
+		_h.App.AddSystem((Query<Data<Transform>, With<Mesh3d>> moving) =>
+		{
+			foreach (var (_, transform) in moving)
+				transform.Ref.Translation.X += 0.001f;
+		}).InStage(Stage.Update).Build();
+		for (var i = 0; i < 60; i++)
+			_h.App.Update();
+		Assert.Equal(1000, _h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>().Previous.Count);
+
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			_h.App.Update();
+		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		Assert.Empty(_h.Errors);
+	}
+
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));
 }

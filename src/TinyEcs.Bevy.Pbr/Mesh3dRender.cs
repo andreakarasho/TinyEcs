@@ -22,24 +22,27 @@ internal struct ExtractedMesh3d<T> where T : struct, IMaterial<T>
 internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 {
 	public readonly List<ExtractedMesh3d<T>> Meshes = [];
+	/// <summary>Where each of them was in the last frame; empty unless <see cref="Prepasses.IsWanted"/>.</summary>
+	public readonly List<Matrix4x4> Previous = [];
 
 	// Two queries, as a query has no column for a tag; an entity is in one of them.
 	public void Extract(
-		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
-			Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
-		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers>,
-			Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
-		Query<Empty, With<NotShadowCaster>> notCasters, Query<Empty, With<NotShadowReceiver>> notReceivers, bool hasShadows)
+		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
+			Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> culled,
+		Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
+			Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> unculled,
+		Query<Empty, With<NotShadowCaster>> notCasters, Query<Empty, With<NotShadowReceiver>> notReceivers, bool hasShadows, Prepasses prepasses)
 	{
 		Meshes.Clear();
+		Previous.Clear();
 		// Few have them, most often none: then no entity is looked up.
 		var (hasNotCasters, hasNotReceivers) = (hasShadows && notCasters.Count() > 0, hasShadows && notReceivers.Count() > 0);
-		foreach (var (entity, mesh, material, global, shown, seen, box, layers) in culled)
-			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, box.IsValid(), layers);
-		foreach (var (entity, mesh, material, global, shown, seen, box, layers) in unculled)
-			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, false, layers);
+		foreach (var (entity, mesh, material, global, shown, seen, box, layers, previous) in culled)
+			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, box.IsValid(), layers, previous);
+		foreach (var (entity, mesh, material, global, shown, seen, box, layers, previous) in unculled)
+			Add(entity.Ref, mesh.Ref, material.Ref, global.Ref, shown.Ref.Value, seen.Ref.Value, box, false, layers, previous);
 
-		void Add(ulong entity, in Mesh3d mesh, in MeshMaterial3d<T> material, in GlobalTransform global, bool shown, bool seen, PtrRO<Aabb> box, bool culled, PtrRO<RenderLayers> layers)
+		void Add(ulong entity, in Mesh3d mesh, in MeshMaterial3d<T> material, in GlobalTransform global, bool shown, bool seen, PtrRO<Aabb> box, bool culled, PtrRO<RenderLayers> layers, PtrRO<PreviousTransform> previous)
 		{
 			var casts = hasShadows && shown && !(hasNotCasters && notCasters.Contains(entity));
 			if (!seen && !casts)
@@ -56,6 +59,8 @@ internal sealed class ExtractedMeshes3d<T> where T : struct, IMaterial<T>
 				Casts = casts,
 				Receives = !(hasNotReceivers && notReceivers.Contains(entity)),
 			});
+			if (prepasses.IsWanted)
+				Previous.Add(prepasses.Before(previous, global.Value));
 		}
 	}
 }
@@ -84,6 +89,9 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	// In PhaseItem.Group, between the material and the mesh: no mesh has an index as high.
 	private const uint Mirrored = 1u << 31, Unshadowed = 1u << 30;
 
+	// MeshInstance.Buffer again, for the previous_ ones of VertexInput.
+	private static readonly VertexBuffer s_before = MeshInstance.Buffer with { Attributes = [.. MeshInstance.Buffer.Attributes.Select((attribute, i) => attribute with { Location = 9 + i })] };
+
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly GpuMeshes _meshes;
@@ -96,7 +104,10 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	private readonly int[] _prepass, _unshadowed, _unoccluded, _unshadowedUnoccluded;
 	private readonly int _drawer;
 	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", BufferUsage.Vertex);
-	private List<ExtractedMesh3d<T>> _extracted = [];
+	// Where they were in the last frame, at the same places: the views of cameras come first, so it ends with those.
+	private readonly GpuBuffer<MeshInstance> _before = new("3D meshes before", BufferUsage.Vertex);
+	private ExtractedMeshes3d<T> _extracted = new();
+	private int _cameras, _prepassLayout = -1;
 	// Meshes without tangents that were reported.
 	private readonly HashSet<Handle<Mesh>> _bare = [];
 	private bool _reportedPrepassShader;
@@ -122,13 +133,14 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
 	}
 
-	public void Queue(ExtractedAssets<T> materials, List<ExtractedMesh3d<T>> meshes, List<ExtractedView> views, List<ExtraView> extra, RenderPhases phases)
+	public void Queue(ExtractedAssets<T> materials, ExtractedMeshes3d<T> meshes, List<ExtractedView> views, List<ExtraView> extra, RenderPhases phases)
 	{
 		_materials.Prepare(materials);
 
-		_extracted = meshes;
+		(_extracted, _cameras) = (meshes, views.Count);
 		_instances.Clear();
-		var all = CollectionsMarshal.AsSpan(meshes);
+		_before.Clear();
+		var all = CollectionsMarshal.AsSpan(meshes.Meshes);
 		var cameras = CollectionsMarshal.AsSpan(views);
 		// There are none when the GPU refused the uniforms.
 		var shadows = extra.Count == 0 ? [] : CollectionsMarshal.AsSpan(_shadows.Views);
@@ -178,12 +190,24 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 
 	public void Prepare(int view, Span<PhaseItem> run)
 	{
-		var meshes = CollectionsMarshal.AsSpan(_extracted);
+		var meshes = CollectionsMarshal.AsSpan(_extracted.Meshes);
+		var previous = view < _cameras ? CollectionsMarshal.AsSpan(_extracted.Previous) : [];
 		foreach (ref var item in run)
+		{
+			if (previous.Length > 0)
+				_before.Add(new(previous[item.Instance]));
 			item.Instance = _instances.Add(new(meshes[item.Instance].World));
+		}
 	}
 
-	public void Upload() => _instances.Upload(_device);
+	public void Upload()
+	{
+		_instances.Upload(_device);
+		if (_prepasses.IsWanted)
+			_before.Upload(_device);
+		else
+			_before.Dispose();
+	}
 
 	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)
 	{
@@ -206,6 +230,11 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		pass.State.SetPipeline(pipeline);
 		_materials.Set(pass.State, material);
 		pass.State.SetVertexBuffer(2, mesh.Surfaces);
+		if (pass.IsPrepass)
+		{
+			pass.State.SetVertexBuffer(3, _before.Buffer);
+			_prepasses.Bind(pass.State, 3, view);
+		}
 		mesh.Draw(pass.State, _instances.Buffer, batch.Length, batch[0].Instance);
 	}
 
@@ -238,6 +267,10 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	// False for what the prepass leaves out. It is drawn as ever after it.
 	private bool TryGetPrepass(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, int samples, out PipelineId pipeline)
 	{
+		pipeline = default;
+		// Refused by the GPU.
+		if (_before.Buffer.IsNull)
+			return false;
 		var traits = material.Traits;
 		var (shader, defines) = (_prepassFragmentShader, _prepass[(int)traits.Alpha]);
 		if (shader == default || !_pipelines.ReturnsSomething(shader, defines))
@@ -251,19 +284,21 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 					_device.Errors.Add(_pipelines.Name(shader), $"It returns nothing, so what has a {typeof(T).Name} with holes is left out of the prepass, and ambient occlusion and motion are of what is behind it. "
 						+ "Let its fragment function return a tinyecs_PrepassOutput, with this as its last line: return tinyecs_prepass_output(in, in.world_normal);");
 				}
-				pipeline = default;
 				return false;
 			}
 			shader = _wholePrepassShader;
 		}
+		if (_prepassLayout < 0)
+			_prepassLayout = _materials.AddLayout([_prepasses.Layout], [MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer, s_before]);
 		// In all that settles the depth as the pipeline of the main pass.
-		return _materials.TryGetPipeline(new(_vertexShader, shader, defines, _materials.DepthLayout, Prepasses.NormalFormat, samples, BlendMode.Opaque, traits.Cull, mirrored, (int)traits.DepthBias,
+		return _materials.TryGetPipeline(new(_vertexShader, shader, defines, _prepassLayout, Prepasses.NormalFormat, samples, BlendMode.Opaque, traits.Cull, mirrored, (int)traits.DepthBias,
 			Second: Prepasses.MotionFormat), out pipeline, "Its pipeline for the prepass could not be made: what has this material is left out of that, and drawn all the same.");
 	}
 
 	public void Dispose()
 	{
 		_instances.Dispose();
+		_before.Dispose();
 		_materials.Dispose();
 	}
 

@@ -820,7 +820,7 @@ public sealed class BlankDeviceTests
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "environment filter", "mipmap", "prepass", "shadow pass", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::skybox", "tinyecs::environment_filter", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
 		// Only where there is a near plane that is in the way.

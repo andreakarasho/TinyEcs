@@ -15,6 +15,10 @@ internal static class Mesh3dShader
 	/// <summary><c>tinyecs::mesh3d</c>: what the shaders of every material import. Of the bind groups it uses 0 and 1 alone.</summary>
 	public const string Import = """
 		#import tinyecs::view
+		#ifdef PREPASS
+		#import tinyecs::motion
+		@group(3) @binding(0) var<uniform> tinyecs_prepass: tinyecs_Prepass;
+		#endif
 		struct VertexInput {
 			@location(0) position: vec3f,
 			@location(1) uv: vec2f,
@@ -26,6 +30,13 @@ internal static class Mesh3dShader
 			@location(6) origin: vec3f,
 			@location(7) normal: vec3f,
 			@location(8) tangent: vec4f,
+		#ifdef PREPASS
+			// Where it was in the last frame.
+			@location(9) previous_x_axis: vec3f,
+			@location(10) previous_y_axis: vec3f,
+			@location(11) previous_z_axis: vec3f,
+			@location(12) previous_origin: vec3f,
+		#endif
 		}
 
 		struct VertexOutput {
@@ -37,6 +48,12 @@ internal static class Mesh3dShader
 			@location(2) uv: vec2f,
 			@location(3) @interpolate(perspective, centroid) world_tangent: vec4f,
 			@location(4) color: vec4f,
+		#ifdef PREPASS
+			// All 0, as the next one, when a vertex shader fills in the fields by itself: then only the camera moved.
+			@location(5) previous_world_position: vec4f,
+			// world_position as mesh3d_vertex gave it, for a vertex shader that moves that afterwards.
+			@location(6) tinyecs_given_position: vec3f,
+		#endif
 		}
 
 		// Zero stays zero: not a number would spoil every triangle at the vertex.
@@ -51,7 +68,11 @@ internal static class Mesh3dShader
 			let normals = mat3x3f(cross(in.y_axis, in.z_axis), cross(in.z_axis, in.x_axis), cross(in.x_axis, in.y_axis));
 			let side = select(1.0, -1.0, dot(normals[2], in.z_axis) < 0);
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
-				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color);
+				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,
+		#ifdef PREPASS
+				vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1), world.xyz,
+		#endif
+			);
 		}
 
 		@group(1) @binding(0) var<uniform> alpha_threshold: f32;
@@ -111,7 +132,9 @@ internal static class Mesh3dShader
 			let side = select(1.0, -1.0, dot(in.world_normal, to_camera) < 0);
 			// At the tip of a cone there is none: as if it faced the camera.
 			let normal = select(to_camera, normalize(world_normal) * side, dot(world_normal, world_normal) > 0);
-			return tinyecs_PrepassOutput(vec4f(normal * 0.5 + 0.5, 1), vec2f(0));
+			let before = in.previous_world_position.xyz + (in.world_position.xyz - in.tinyecs_given_position);
+			return tinyecs_PrepassOutput(vec4f(normal * 0.5 + 0.5, 1),
+				tinyecs_motion(tinyecs_prepass.clip_from_world * in.world_position, tinyecs_prepass.previous_clip_from_world * vec4f(before, in.world_position.w)));
 		}
 		#else
 		struct tinyecs_PrepassOutput {

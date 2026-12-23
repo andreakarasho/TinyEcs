@@ -337,9 +337,12 @@ public sealed class PrepassTests : LitScene
 	}
 
 	[Theory]
-	[InlineData("lights")]
-	[InlineData("material")]
-	public void WhatIsRefusedHidesNothing(string label)
+	[InlineData("lights", true, 2)] // the sky, and the picture over the output
+	[InlineData("material", true, 2)]
+	[InlineData("3D meshes before", true, 4)] // the two cubes as well, but not in the prepass
+	[InlineData("prepass uniforms", false, 3)]
+	[InlineData("prepass", false, 3)]
+	public void WhatIsRefusedHidesNothing(string label, bool hasPrepass, int draws)
 	{
 		var device = new BlankDevice();
 		var (h, _) = Blank(device);
@@ -347,9 +350,9 @@ public sealed class PrepassTests : LitScene
 		device.Refuses = made => made == label;
 		h.Frame();
 		h.Frame();
-		// Neither pass has a mesh; the last draw puts the picture over the output.
-		Assert.Equal(s_with, device.Passes);
-		Assert.Equal(1, device.Draws);
+		Assert.Equal(hasPrepass ? s_with : s_without, device.Passes);
+		Assert.Equal(draws, device.Draws);
+		Assert.Equal(hasPrepass, h.Render.App.GetResource<Prepasses>()[0].Exists);
 		Assert.Contains(h.Errors, e => e.Source == label);
 		Assert.Empty(device.Mistakes);
 	}
@@ -485,7 +488,8 @@ public sealed class PrepassTests : LitScene
 		Assert.Equal(["camera pass"], device.DepthLoads);
 		// Good for one pass.
 		Assert.False(h.Render.App.GetResource<CameraTextures>().Get(h.Render.App.GetResource<ExtractedViews>().Views[0]).HasDepth);
-		Assert.Equal(5, device.Draws);
+		// Each cube twice, the sky, and the picture over the output.
+		Assert.Equal(6, device.Draws);
 		camera.Unset<MotionBlur>();
 		h.Frame();
 		Assert.Equal(s_without, device.Passes);
@@ -757,7 +761,7 @@ public sealed class PrepassTests : LitScene
 		h.Frame();
 		Assert.Equal((nameof(Thrower), "no luck"), (Assert.Single(h.Errors).Source, h.Errors[0].Error.Message));
 		Assert.Equal(s_with, device.Passes);
-		Assert.Equal((5, 2), (device.Draws, thrower.Others));
+		Assert.Equal((6, 2), (device.Draws, thrower.Others));
 		Assert.Empty(device.Mistakes);
 	}
 }
