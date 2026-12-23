@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -34,13 +35,17 @@ public struct Aabb
 internal struct Frustum
 {
 	[InlineArray(6)]
-	private struct Planes
+	private struct SixPlanes
 	{
 		private Vector4 _first;
 	}
 
 	// A point p is on the inner side when dot(p, XYZ) + W >= 0. Not of length 1: only the sign counts.
-	private Planes _planes;
+	private SixPlanes _planes;
+
+	/// <summary>Left, right, bottom, top, near and far.</summary>
+	[UnscopedRef]
+	internal readonly ReadOnlySpan<Vector4> Planes => _planes;
 
 	/// <param name="clipFromWorld">For row vectors, depth 1 at the near plane.</param>
 	/// <param name="worldFromView">Where the camera is.</param>
@@ -81,7 +86,7 @@ internal struct Frustum
 		var x = new Vector4(world.M11, world.M12, world.M13, 0) * half.X;
 		var y = new Vector4(world.M21, world.M22, world.M23, 0) * half.Y;
 		var z = new Vector4(world.M31, world.M32, world.M33, 0) * half.Z;
-		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
+		foreach (ref readonly var plane in Planes)
 		{
 			var reach = MathF.Abs(Vector4.Dot(plane, x)) + MathF.Abs(Vector4.Dot(plane, y)) + MathF.Abs(Vector4.Dot(plane, z));
 			// Not `<`: what is not a number is outside.
@@ -95,7 +100,7 @@ internal struct Frustum
 	public readonly bool Intersects(Vector3 center, float radius)
 	{
 		radius = MathF.Min(radius, 1e30f);
-		foreach (ref readonly var plane in (ReadOnlySpan<Vector4>)_planes)
+		foreach (ref readonly var plane in Planes)
 		{
 			if (!(Vector4.Dot(plane, new(center, 1)) >= -radius * plane.AsVector3().Length()))
 				return false;
