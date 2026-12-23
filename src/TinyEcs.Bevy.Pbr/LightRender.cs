@@ -460,10 +460,13 @@ internal sealed unsafe class LightUniforms : IDisposable
 		return GroupOf(map, source);
 	}
 
+	/// <summary>Whether <see cref="TryBind"/> will be true.</summary>
+	public bool CanBind(int view) => view < _ofView.Count && _ofView[view].IsNotNull;
+
 	/// <summary>Sets <c>@group(3)</c> to the lights of a view. False when the GPU refused them, which was reported: nothing lit can be drawn.</summary>
 	public bool TryBind(PassState pass, int view)
 	{
-		if (view >= _ofView.Count || _ofView[view].IsNull)
+		if (!CanBind(view))
 			return false;
 		pass.SetBindGroup(3, _ofView[view], (uint)(view * sizeof(Uniform)));
 		return true;

@@ -11,6 +11,8 @@ internal struct PrepassView
 	/// <summary>What it draws, with <see cref="Samples"/>: the normals of the world, from 0 to 1 with an alpha of 1 where something is; the motion; and the depth of the camera's texture.</summary>
 	public TextureViewId Normal, Motion, Depth;
 	public int Samples;
+	/// <summary>Of the camera's texture, which the main pass draws into.</summary>
+	public TextureFormat Format;
 	public ScreenSpaceAmbientOcclusion? Occlusion;
 	public bool HasTaa;
 	public MotionBlur? MotionBlur;
@@ -160,7 +162,7 @@ internal sealed class Prepasses(RenderDevice device) : IDisposable
 				view.HasPrepass = false;
 				break;
 			}
-			return wanted.Effects with { Exists = true, Normal = targets.Normal, Motion = targets.Motion, Depth = picture.Depth, Samples = view.Samples };
+			return wanted.Effects with { Exists = true, Normal = targets.Normal, Motion = targets.Motion, Depth = picture.Depth, Samples = view.Samples, Format = picture.Format };
 		}
 		return default;
 	}

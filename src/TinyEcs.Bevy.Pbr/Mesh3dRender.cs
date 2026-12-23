@@ -192,10 +192,13 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var mirrored = (group & Mirrored) != 0;
 		if (_instances.Buffer.IsNull)
 			return;
+		var isUnshadowed = (group & Unshadowed) != 0;
 		PipelineId pipeline;
-		var isReady = pass.IsPrepass ? TryGetPrepass(material, mirrored, pass.Samples, out pipeline)
+		// With the depth of what the main pass then does not draw, there would be a hole in all that is behind it.
+		var isReady = pass.IsPrepass ? TryGetPrepass(material, mirrored, pass.Samples, out pipeline) && _lights.CanBind(view)
+				&& _materials.TryGetPipeline(LitKey(material, mirrored, isUnshadowed, view, _prepasses[view].Format, pass.Samples), out _)
 			: pass.IsDepthOnly ? TryGetShadow(material, mirrored, pass, out pipeline)
-			: TryGetLit(material, mirrored, (group & Unshadowed) != 0, view, pass, out pipeline) && _lights.TryBind(pass.State, view);
+			: _materials.TryGetPipeline(LitKey(material, mirrored, isUnshadowed, view, pass.Format, pass.Samples), out pipeline) && _lights.TryBind(pass.State, view);
 		if (!isReady)
 			return;
 
@@ -206,12 +209,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		mesh.Draw(pass.State, _instances.Buffer, batch.Length, batch[0].Instance);
 	}
 
-	private bool TryGetLit(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, bool isUnshadowed, int view, in RenderPass pass, out PipelineId pipeline)
+	private PipelineKey LitKey(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, bool isUnshadowed, int view, TextureFormat format, int samples)
 	{
 		var traits = material.Traits;
 		var hasDepth = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask;
 		// Where the prepass has something else, the occlusion is of that.
-		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && !TryGetPrepass(material, mirrored, pass.Samples, out _);
+		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && !TryGetPrepass(material, mirrored, samples, out _);
 		var defines = (isUnshadowed, isLeftOut) switch
 		{
 			(false, false) => _materials.DefinesOf(material),
@@ -220,8 +223,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			_ => _unshadowedUnoccluded[(int)traits.Alpha],
 		};
 		// apply_alpha_mode multiplies by alpha, whatever the mode.
-		return _materials.TryGetPipeline(new(_vertexShader, _fragmentShader, defines, _materials.Layout,
-			pass.Format, pass.Samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias), out pipeline);
+		return new(_vertexShader, _fragmentShader, defines, _materials.Layout,
+			format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias);
 	}
 
 	private bool TryGetShadow(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, in RenderPass pass, out PipelineId pipeline)

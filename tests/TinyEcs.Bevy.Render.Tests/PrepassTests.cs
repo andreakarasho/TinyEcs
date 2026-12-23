@@ -89,7 +89,8 @@ public sealed class PrepassTests : LitScene
 		Array.ForEach(cameras, camera => camera.Set(new MotionBlur()));
 		h.Frame();
 		Assert.Empty(h.Errors);
-		Assert.True(h.Render.App.GetResource<Prepasses>()[1].Exists);
+		var prepasses = h.Render.App.GetResource<Prepasses>();
+		Assert.Equal((true, true), (prepasses[0].Exists, prepasses[1].Exists));
 		var got = h.Render.ReadImage(h.Target);
 		var wrong = Enumerable.Range(0, 256 * 256).Where(i => !expected.AsSpan(i * 4, 4).SequenceEqual(got.AsSpan(i * 4, 4))).ToArray();
 		Assert.True(wrong.Length == 0, $"{wrong.Length} pixels differ: " + string.Join(", ", wrong.Take(9).Select(i =>
@@ -290,6 +291,67 @@ public sealed class PrepassTests : LitScene
 		Frame();
 		foreach (var x in new[] { 25, 40 })
 			Assert.Equal((White, true, 0.1f / 5), (Pixel(x), probe.IsDrawn(x), MathF.Round(probe.Depth(x), 6)));
+	}
+
+	public enum Broken { NoShader, Removed, Error, VertexError, ErrorWithoutShadows }
+
+	public static IEnumerable<object[]> AllBroken => from broken in Enum.GetValues<Broken>() from isMask in new[] { false, true } from isHdr in new[] { false, true }
+		select (object[])[broken, isMask, isHdr];
+
+	[GpuTheory]
+	[MemberData(nameof(AllBroken))]
+	public void WhatTheMainPassCannotDrawHidesNothing(Broken broken, bool isMask, bool isHdr)
+	{
+		Handle<Shader> Add(string name, string source) => _h.Shaders.Add(new() { ImportName = name, Source = source });
+		var fragment = broken == Broken.NoShader ? default : Add("test::broken", broken switch
+		{
+			Broken.Error => Half.Fragment + "oops",
+			Broken.ErrorWithoutShadows => Half.Fragment + "\n#ifdef NOT_SHADOW_RECEIVER\noops\n#endif",
+			_ => Half.Fragment,
+		});
+		_h.App.AddPlugin(new MaterialPlugin<Half>
+		{
+			FragmentShader = fragment,
+			VertexShader = broken == Broken.VertexError ? Add("test::broken_vertex", "oops") : default,
+			PrepassFragmentShader = isMask ? Add("test::half_prepass", Half.New) : default,
+		});
+		if (broken == Broken.Removed)
+			_h.Shaders.Remove(fragment);
+		if (isHdr)
+			Seen.Set<Hdr>();
+		Seen.Set(new MotionBlur());
+		var probe = new PrepassProbe(_h);
+		// Without a light that casts there is no NOT_SHADOW_RECEIVER.
+		Light(new SpotLight { ShadowMapsEnabled = true }, Towards(0, 0, 3));
+		Spawn(Large(), Unlit(Color.Red), At(0, 0, -2));
+		World.Entity(Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), new Half { AlphaMode = isMask ? AlphaMode.Mask(0.5f) : AlphaMode.Opaque })).Set<NotShadowReceiver>();
+		_h.Frame();
+		_h.Frame();
+		Assert.Equal((true, Red), (probe.Exists, Pixel(40)));
+		Assert.Equal(0.1f / 7, probe.Depth(40), 1e-6);
+		var errors = _h.Errors.Count;
+		Assert.Equal(broken != Broken.Removed, errors > 0);
+		Seen.Unset<MotionBlur>();
+		_h.Frame();
+		Assert.Equal((Red, errors), (Pixel(40), _h.Errors.Count));
+	}
+
+	[Theory]
+	[InlineData("lights")]
+	[InlineData("material")]
+	public void WhatIsRefusedHidesNothing(string label)
+	{
+		var device = new BlankDevice();
+		var (h, _) = Blank(device);
+		using var used = h;
+		device.Refuses = made => made == label;
+		h.Frame();
+		h.Frame();
+		// Neither pass has a mesh; the last draw puts the picture over the output.
+		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(1, device.Draws);
+		Assert.Contains(h.Errors, e => e.Source == label);
+		Assert.Empty(device.Mistakes);
 	}
 
 	// Ambient occlusion is of what the prepass has.
