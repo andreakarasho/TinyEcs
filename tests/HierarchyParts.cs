@@ -353,6 +353,55 @@ public class HierarchyPartsTests
 		}
 	}
 
+	// Commands.Spawn makes its entity at once, while parts of the walk look up others in the same table.
+	[Fact]
+	public void ASystemSpawnsMeanwhile()
+	{
+		var app = NewApp(4);
+		var world = app.GetWorld();
+		// Used ids, whose generation is not 0: an entry of the table that is still empty has that one.
+		foreach (var used in Enumerable.Range(0, 2050).Select(_ => world.Entity().ID).ToArray())
+			world.Delete(used);
+		var entities = Enumerable.Range(0, 2000).Select(i => Spawn(world, i % 6)).ToList();
+		Assert.All(entities, e => Assert.NotEqual(e, (uint)e));
+		for (var i = 1; i < entities.Count; i++)
+			world.AddChild(entities[_random.Next(i)], entities[i]);
+		// Deeper than all others: so the root is written first, and the end of this chain last.
+		for (var i = 0; i < 50; i++)
+		{
+			var child = Spawn(world, i % 6);
+			world.AddChild(i == 0 ? entities[0] : entities[^1], child);
+			entities.Add(child);
+		}
+		float X(ulong entity) => Volatile.Read(ref world.Get<GlobalTransform>(entity).Value.M41);
+
+		app.Update(); // only now they have a GlobalTransform
+		float first = 0, last = 0;
+		var meanwhile = 0;
+		app.AddSystem((Commands commands) =>
+		{
+			for (var i = 0; i < 3000; i++)
+			{
+				var began = X(entities[0]) != first;
+				commands.Spawn();
+				if (began && X(entities[^1]) == last)
+					meanwhile++;
+			}
+		}).InStage(Stage.PostUpdate).Build();
+
+		var overlaps = 0;
+		var before = world.EntityCount;
+		for (var frame = 0; frame < 300; frame++)
+		{
+			(first, last, meanwhile) = (X(entities[0]), X(entities[^1]), 0);
+			UpdateAndCheck(app, entities, frames: 1);
+			if (meanwhile > 0)
+				overlaps++;
+		}
+		Assert.Equal(900_000, world.EntityCount - before);
+		Assert.True(overlaps > 0, "The two never ran at the same time: this has tested nothing.");
+	}
+
 	[Fact]
 	public void NoAllocationWhenWarm()
 	{

@@ -562,7 +562,9 @@ public sealed partial class World
 
 	/// <summary>
 	/// Where the components of an entity are, until it gets or loses one or is deleted, or another entity of its archetype does or is.
-	/// Any thread may ask, and several at once, while nothing is added or removed: no entity, no component.
+	/// Any thread may ask, and several at once, while no component is added or removed and no entity is deleted. New empty entities may be made
+	/// meanwhile, by <see cref="Entity(ulong)"/> without an id, as <c>Commands.Spawn</c> does: that moves no other entity, and what is looked up here
+	/// stays as it is. Ask for a new one only after its maker has handed it over.
 	/// </summary>
 	/// <param name="entity">Any number.</param>
 	/// <param name="archetype">Whose columns have them.</param>
