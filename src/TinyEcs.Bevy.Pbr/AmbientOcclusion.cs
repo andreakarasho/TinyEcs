@@ -180,7 +180,7 @@ internal static class OcclusionShader
 			return position_at(middle, textureLoad(levels, pixel, level - 1).r);
 		}
 
-		// The sectors of the half circle that something covers, up to its back. Rounded outwards, as in Bevy: that leaves no gaps between samples along a wall, but gives even a leaf
+		// The sectors of the half circle that something covers, up to its back. Rounded outwards, as in Bevy: that leaves fewer gaps between samples along a wall, but gives even a leaf
 		// far in front of one a whole sector, and so a faint rim.
 		fn sectors_of(at: vec2f, level: u32, P: vec3f, N: vec3f, V: vec3f, side: f32, middle: f32, count: f32) -> u32 {
 			// Nobody knows what is beyond the picture.
