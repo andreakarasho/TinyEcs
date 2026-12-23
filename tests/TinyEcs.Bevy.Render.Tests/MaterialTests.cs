@@ -944,8 +944,8 @@ public class MaterialTests : IDisposable
 			Assert.Equal(drawn, OnTheGpu());
 		}
 
-		// Two buffers of the mesh, the group of the bindings, and the image. The page of uniforms and the threshold that
-		// all but masks share stay.
+		// The group of the bindings, and the image. The page of uniforms, the threshold that all but masks share, and the
+		// last buffers for meshes stay.
 		_h.Images.Remove(image);
 		Frame();
 		Frame();
@@ -954,7 +954,7 @@ public class MaterialTests : IDisposable
 		Materials<ColorMaterial>().Remove(material);
 		Frame();
 		Frame();
-		Assert.Equal(drawn with { Textures = drawn.Textures - 1, Buffers = drawn.Buffers - 2, Groups = drawn.Groups - 1 }, OnTheGpu());
+		Assert.Equal(drawn with { Textures = drawn.Textures - 1, Groups = drawn.Groups - 1 }, OnTheGpu());
 	}
 
 	// The game may catch what a system of it threw, and go on.

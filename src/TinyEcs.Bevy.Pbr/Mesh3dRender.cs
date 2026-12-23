@@ -363,7 +363,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var mesh = _meshes[(uint)group & ~(Mirrored | Unshadowed)];
 		pass.State.SetPipeline(pipeline);
 		_materials.Set(pass.State, material);
-		pass.State.SetVertexBuffer(2, mesh.Surfaces);
+		pass.State.SetVertexBuffer(2, _meshes.Vertices[mesh.Vertices.Buffer, 1]);
 		if (pass.IsPrepass)
 		{
 			pass.State.SetVertexBuffer(3, _before.Buffer);
@@ -372,7 +372,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var (first, count) = (batch[0].Instance, batch.Length);
 		if (!Blends(view, material))
 			(_, first, count) = _groups.Of(view)[first];
-		mesh.Draw(pass.State, _instances.Buffer, count, first);
+		_meshes.Draw(pass.State, mesh, _instances.Buffer, count, first);
 	}
 
 	private PipelineKey LitKey(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, bool isUnshadowed, int view, TextureFormat format, int samples)

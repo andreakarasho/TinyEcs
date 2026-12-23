@@ -56,6 +56,19 @@ public sealed class RenderErrors
 		}
 	}
 
+	/// <summary>Puts those errors under <paramref name="name"/> instead: what is made for one thing may have a label that says nothing of it.</summary>
+	internal void Rename(int count, string source, string name)
+	{
+		lock (_lock)
+		{
+			for (var i = _pending.Count - (_count - count); i < _pending.Count; i++)
+			{
+				if (_pending[i].Source == source)
+					_pending[i] = (name, _pending[i].Error);
+			}
+		}
+	}
+
 	/// <summary>Moves what was added since the last call.</summary>
 	internal void Drain(List<(string Source, Exception Error)> errors)
 	{
