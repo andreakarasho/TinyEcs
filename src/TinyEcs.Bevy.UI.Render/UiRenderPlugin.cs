@@ -13,7 +13,7 @@ namespace TinyEcs.Bevy.UI.Render;
 /// app added needs that measurer too, and is reported when it has none.
 /// Add it after <see cref="RenderPlugin"/>, without which nothing is painted, and before
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
-/// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>; an image is a <see cref="Handle{T}"/> or
+/// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>, which takes a <see cref="Handle{T}"/> of one too; an image is a <see cref="Handle{T}"/> or
 /// a <see cref="UiImageDraw"/> in <see cref="UiImage.ImageData"/>. Pages of markup show their images from files, unless
 /// <see cref="MarkupHooks.Image"/> is set.
 /// Root nodes that touch can part or overlap by a pixel at fractional scales: put them in one root.
@@ -56,6 +56,8 @@ public sealed class UiRenderPlugin : IPlugin
 			app.GetResource<UiFontRegistry>().Register(0, DefaultFont);
 		// An app's own measurer may know no Font: it then measures, and this one only paints.
 		var measurer = app.GetResource<UiTextMeasure>().Measurer as FontTextMeasurer ?? new FontTextMeasurer(app.GetResource<UiFontRegistry>());
+		app.RegisterAssetLoader(path => Font.FromFile(path), "ttf", "otf");
+		measurer.Assets = app.GetResource<Assets<Font>>();
 		measurer.MissingFont ??= id => app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException($"No Font is registered in UiFontRegistry with the id {id}: its text is not drawn."));
 		UiText.RequireMultilineCommand(app);
 

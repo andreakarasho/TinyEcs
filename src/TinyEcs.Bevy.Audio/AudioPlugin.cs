@@ -30,8 +30,7 @@ public struct AudioPlugin : IPlugin
 			throw new InvalidOperationException("AudioPlugin has no Device. Add the plugin that opens one in its place, as SdlAudioPlugin of TinyEcs.Bevy.Audio.Sdl.");
 
 		app.AddPlugin(new TransformPlugin());
-		if (!app.HasResource<Assets<AudioSource>>())
-			app.AddResource(new Assets<AudioSource>());
+		app.RegisterAssetLoader(AudioSource.FromFile, "wav", "mp3", "ogg", "oga", "opus", "flac");
 		app.AddResource(new AudioOutput(app, Device));
 		app.AddResource(new GlobalVolume(GlobalVolume ?? Volume.Linear(1)));
 		app.AddResource(new DefaultSpatialScale(DefaultSpatialScale ?? SpatialScale.New(1)));

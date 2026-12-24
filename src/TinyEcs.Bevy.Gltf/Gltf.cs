@@ -152,6 +152,10 @@ public sealed class Gltf
 
 	internal static Gltf From(GltfFile file, string name, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials, long room = Room,
 		Assets<AnimationClip>? clips = null, Assets<AnimationGraph>? graphs = null, string toAnimate = "give FromFile the clips and the graphs")
+		=> Prepare(file, name, clips is not null && graphs is not null, toAnimate, room)(images, meshes, materials, clips, graphs);
+
+	/// <summary>Does all that can fail, and most of the work, on any thread. What it returns adds the model to the assets.</summary>
+	internal static Func<Assets<Image>, Assets<Mesh>, Assets<StandardMaterial>, Assets<AnimationClip>?, Assets<AnimationGraph>?, Gltf> Prepare(GltfFile file, string name, bool hasAnimations, string toAnimate, long room = Room)
 	{
 		var shapes = new GltfMeshes(file, name, ref room);
 		var paints = new GltfMaterials(file, ref room);
@@ -159,24 +163,27 @@ public sealed class Gltf
 			file.Warnings.Add($"lights without a range end at {new PointLight().Range} m here, which the file does not ask for");
 		var skins = GltfSkins.Read(file, name, shapes.JointsNeeded);
 		var ids = GltfAnimations.IdsOf(file, out _);
-		var moves = file.Animations.Count > 0 && clips is not null && graphs is not null ? new GltfAnimations(file, name, ids) : null;
+		var moves = file.Animations.Count > 0 && hasAnimations ? new GltfAnimations(file, name, ids) : null;
 		if (file.Animations.Count > 0 && moves is null)
 			file.Warnings.Add($"animations are left out: {toAnimate}");
 
 		// Nothing below can fail.
-		var gltf = new Gltf(file, ids)
+		return (images, meshes, materials, clips, graphs) =>
 		{
-			Images = paints.AddImages(images),
-			Materials = paints.AddMaterials(materials, shapes.NeedDefaultMaterial),
-			Skins = skins,
+			var gltf = new Gltf(file, ids)
+			{
+				Images = paints.AddImages(images),
+				Materials = paints.AddMaterials(materials, shapes.NeedDefaultMaterial),
+				Skins = skins,
+			};
+			gltf.Meshes = shapes.Add(meshes, gltf.Materials);
+			if (moves is not null)
+			{
+				var graph = new AnimationGraph();
+				(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graph), graphs!.Add(graph), moves.Targets);
+			}
+			return gltf;
 		};
-		gltf.Meshes = shapes.Add(meshes, gltf.Materials);
-		if (moves is not null)
-		{
-			var graph = new AnimationGraph();
-			(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graph), graphs!.Add(graph), moves.Targets);
-		}
-		return gltf;
 	}
 
 	/// <summary>

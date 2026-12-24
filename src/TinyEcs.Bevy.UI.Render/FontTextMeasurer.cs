@@ -13,14 +13,22 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	/// <summary>Called once for each font id that text uses and that has no <see cref="Font"/>.</summary>
 	public Action<ushort>? MissingFont;
 
-	/// <inheritdoc/>
-	public int Version => fonts.Version;
+	/// <summary>For the ids that have a <see cref="Handle{T}"/> of a <see cref="Font"/>.</summary>
+	internal Assets<Font>? Assets;
 
-	/// <summary>The font of an id; null, and reported, when there is none.</summary>
+	/// <inheritdoc/>
+	public int Version => fonts.Version + (Assets?.Changes ?? 0);
+
+	/// <summary>The font of an id; null when there is none, which is reported, or while its handle has none.</summary>
 	internal Font? Find(ushort fontId)
 	{
-		if (fonts.TryGet(fontId, out var found) && found is Font font)
-			return font;
+		if (fonts.TryGet(fontId, out var found))
+		{
+			if (found is Font font)
+				return font;
+			if (found is Handle<Font> handle && Assets is not null)
+				return Assets.TryGet(handle, out font!) ? font : null;
+		}
 		if (MissingFont is { } report && _missing.Add(fontId))
 			report(fontId);
 		return null;

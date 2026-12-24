@@ -677,6 +677,8 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`, and those of clips and graphs for a file with animations.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
+- **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Not read:** morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
   `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
@@ -732,8 +734,8 @@ unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`
 `Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
 cannot be decoded throws `InvalidDataException`.
 
-- A file is read and decoded in the call: load large ones before the game starts. Load only files you
-  trust; the decoder is not made for malicious ones.
+- A file is read and decoded in the call: load large ones before the game starts, or in the background with an [`AssetServer`](bevy.md#loading-files--assetserver),
+  `server.Value.Load<Image>("pepe.png")`. Load only files you trust; the decoder is not made for malicious ones.
 - A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
 - `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
@@ -804,6 +806,8 @@ var grain = new Shader
 - `#ifdef NAME` keeps its lines when `NAME` is defined, `#else` the others. They nest.
   There is no `#define`, `#ifndef` or `#if`.
 - An error names the line, and the shader when it is an imported one.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads `.wgsl` files. One that others import needs its name, `server.Value.Load<Shader>("noise.wgsl", shader => shader.ImportName = "noise")`,
+  and has to be there first: what is drawn before is reported as an unknown import, and is right once it has come.
 
 ### Texture atlases
 
@@ -1224,6 +1228,8 @@ painter with a buffer of its own.
 
 - A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
   so a malicious one can end the process.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads one in the background: `fonts.Register(1, server.Load<Font>("Roboto-Regular.ttf"))`, where `fonts` is the `UiFontRegistry`. Text with that
+  number takes no space until the font is there.
 - A size is the height from the font's ascender to its descender, not the em, so the same
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
