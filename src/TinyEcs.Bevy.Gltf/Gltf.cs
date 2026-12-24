@@ -27,6 +27,8 @@ public sealed record GltfNode(string? Name, Transform Transform, IReadOnlyList<i
 	/// <summary>What bends its mesh, by its place in <see cref="Gltf.Skins"/>; null without one.</summary>
 	public int? Skin { get; init; }
 
+	/// <summary>Those that it begins with; null when its mesh has no morph targets.</summary>
+	internal float[]? Weights { get; init; }
 	internal CameraData? Camera { get; init; }
 	internal LightData? Light { get; init; }
 }
@@ -34,7 +36,11 @@ public sealed record GltfNode(string? Name, Transform Transform, IReadOnlyList<i
 /// <summary>A mesh of a <see cref="Gltf"/>.</summary>
 /// <param name="Name">Null when the file gives none.</param>
 /// <param name="Primitives">Its parts. None when the file has only lines and points in it.</param>
-public sealed record GltfMesh(string? Name, IReadOnlyList<GltfPrimitive> Primitives);
+public sealed record GltfMesh(string? Name, IReadOnlyList<GltfPrimitive> Primitives)
+{
+	/// <summary>What the file calls the morph targets, in their order, which is that of <see cref="MorphWeights"/>. Empty when it gives no names.</summary>
+	public IReadOnlyList<string> MorphTargetNames { get; init; } = [];
+}
 
 /// <summary>The part of a mesh that has one material.</summary>
 /// <param name="Mesh">Its triangles. Primitives that are alike have the same, and the arrays of others may be shared: replace one, do not write into it.</param>
@@ -42,6 +48,7 @@ public sealed record GltfMesh(string? Name, IReadOnlyList<GltfPrimitive> Primiti
 public readonly record struct GltfPrimitive(Handle<Mesh> Mesh, Handle<StandardMaterial> Material)
 {
 	internal bool HasJoints { get; init; }
+	internal bool HasTargets { get; init; }
 }
 
 /// <summary>A material of a <see cref="Gltf"/>.</summary>
@@ -92,6 +99,7 @@ public sealed class Gltf
 		Nodes = [.. file.Nodes.Select(n => new GltfNode(n.Name, new() { Translation = n.Translation, Rotation = n.Rotation, Scale = n.Scale }, n.Children, n.Mesh)
 		{
 			Skin = n.Skin,
+			Weights = n.Mesh is { } mesh && file.Meshes[mesh].Weights is { Length: > 0 } weights ? n.Weights ?? weights : null,
 			Camera = n.Camera is { } camera ? file.Cameras[camera] : null,
 			Light = n.Light is { } light ? file.Lights[light] : null,
 		})];
@@ -265,6 +273,38 @@ public sealed class Gltf
 	}
 
 	/// <summary>
+	/// The number of a morph target, for the <see cref="MorphWeights"/> that <see cref="Spawn"/> gives the node: the first target of that name, of the first node of that name whose mesh has
+	/// targets.
+	/// </summary>
+	/// <param name="node">The <see cref="GltfNode.Name"/> of the node with the mesh.</param>
+	/// <param name="target">One of the <see cref="GltfMesh.MorphTargetNames"/> of that mesh.</param>
+	/// <exception cref="KeyNotFoundException">There is none; the message lists the names that are there.</exception>
+	public int MorphTarget(string node, string target)
+	{
+		var hasNode = false;
+		for (var i = 0; i < Nodes.Count; i++)
+		{
+			if (Nodes[i].Name != node)
+				continue;
+			hasNode = true;
+			if (Nodes[i].Weights is null)
+				continue;
+			var names = Meshes[Nodes[i].Mesh!.Value].MorphTargetNames;
+			// By index: a system may ask in each frame.
+			for (var j = 0; j < names.Count; j++)
+			{
+				if (names[j] == target)
+					return j;
+			}
+			throw new KeyNotFoundException($"The mesh of the node '{node}' has no morph target '{target}'. "
+				+ (names.Count == 0 ? "The file gives no names for those that it has." : $"It has: {string.Join(", ", names.Select(name => $"'{name}'"))}."));
+		}
+		var faces = Nodes.Where(other => other.Weights is not null).Select(other => other.Name is { } name ? $"'{name}'" : "one without a name").ToArray();
+		throw new KeyNotFoundException((hasNode ? $"The node '{node}' has no morph targets. " : $"The model has no node '{node}'. ")
+			+ (faces.Length == 0 ? "No node has any." : $"Nodes with morph targets: {string.Join(", ", faces)}."));
+	}
+
+	/// <summary>
 	/// The ids by which clips know the nodes, whether one moves them or not: of all, or of the first node with a name and of all below it. It makes a new
 	/// array: ask while loading, not in each frame.
 	/// </summary>
@@ -297,7 +337,8 @@ public sealed class Gltf
 	/// </summary>
 	/// <remarks>
 	/// When there are <see cref="Animations"/> the returned entity has an <see cref="AnimationPlayer"/> of its own, which plays nothing yet, and the <see cref="AnimationGraphHandle"/>:
-	/// insert another player to replace it. The primitives of a node with a skin have a <see cref="SkinnedMesh"/>, unless a joint is not in the scene.
+	/// insert another player to replace it. The primitives of a node with a skin have a <see cref="SkinnedMesh"/>, unless a joint is not in the scene. A node whose mesh has morph targets
+	/// has the <see cref="MorphWeights"/>, which begin as the file says, and those of its primitives that have targets a <see cref="MeshMorphWeights"/> that names it.
 	/// </remarks>
 	/// <param name="commands">Of the system.</param>
 	/// <param name="scene">The place in <see cref="Scenes"/>; null for the <see cref="DefaultScene"/>.</param>
@@ -347,6 +388,8 @@ public sealed class Gltf
 			entity.Insert(new Camera { IsActive = false }).Insert(ProjectionOf(camera)).Insert(new Camera3d());
 		if (node.Light is { } light)
 			InsertLight(entity, light);
+		if (node.Weights is { } weights)
+			entity.Insert(new MorphWeights(weights));
 		if (node.Mesh is { } mesh)
 		{
 			foreach (var primitive in Meshes[mesh].Primitives)
@@ -355,6 +398,8 @@ public sealed class Gltf
 					.Insert(new Mesh3d { Mesh = primitive.Mesh })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = primitive.Material });
 				entity.AddChild(shape);
+				if (primitive.HasTargets)
+					shape.Insert(new MeshMorphWeights { Reference = entity.Id });
 				if (primitive.HasJoints && node.Skin is { } skin)
 					skinned.Add((shape.Id, skin));
 			}

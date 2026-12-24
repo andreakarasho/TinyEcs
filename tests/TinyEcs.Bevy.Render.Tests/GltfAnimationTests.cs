@@ -368,8 +368,8 @@ public sealed class GltfAnimationTests : GltfModelTests
 	{
 		var (attributes, _) = Bar();
 		_gltf.Mesh(attributes, $",\"indices\":{_gltf.Indices(0, 1, 2)}");
-		// Three corners and their indices, as MeshesTogetherHaveALimit has them, and 16 bytes for the joints of each.
-		const int Needed = 3 * 4 + 3 * (64 + 16);
+		// Three corners and their indices, as MeshesTogetherHaveALimit has them, and 20 bytes for the joints and the number of each.
+		const int Needed = 3 * 4 + 3 * (64 + 20);
 		Gltf Load(long room) => Gltf.From(GltfFile.Read(_gltf.WriteGlb()), "model.glb", _h.Images, Meshes, Materials, room);
 		Assert.Contains("too much memory", Assert.Throws<InvalidDataException>(() => Load(Needed - 1)).Message);
 		Assert.Single(Load(Needed).Meshes);
@@ -537,25 +537,6 @@ public sealed class GltfAnimationTests : GltfModelTests
 		var gltf = Load();
 		Assert.Equal("JOINTS_1 is not read, only JOINTS_0", Assert.Single(gltf.Warnings));
 		Assert.True(World.Get<SkinPlace>(PartsOf(Spawn(gltf)).Shapes[0]).Fits);
-	}
-
-	[Fact]
-	public void MorphWeights()
-	{
-		AddBones();
-		_gltf.Nodes[2] = "{}";
-		var (times, weights) = (_gltf.Floats(0f, 1f), _gltf.Floats(0f, 1f, 0f, 1f));
-		var channel = """{"sampler":0,"target":{"node":2,"path":"weights"}}""";
-		_gltf.Animations.Add($$"""{"name":"Smile","samplers":[{"input":{{times}},"output":{{weights}}}],"channels":[{{channel}},{{channel}}]}""");
-		AddClips();
-		var gltf = Load();
-		Assert.Equal("morph targets are not read", Assert.Single(gltf.Warnings));
-		Assert.Equal(["Smile", "Wave", "Slide"], gltf.Animations.Select(a => a.Name));
-		Assert.Equal(0, ClipOf(gltf, 0).Duration);
-		var root = Spawn(gltf);
-		World.Get<AnimationPlayer>(root).Play(gltf.Animation("Smile")).Repeat();
-		Frame(.5f);
-		Assert.False(World.Has<AnimatedBy>(ChildrenOf(root)[1]));
 	}
 
 	[Fact]

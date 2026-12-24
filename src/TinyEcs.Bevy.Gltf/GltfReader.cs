@@ -14,6 +14,8 @@ internal sealed class GltfReader(GltfResources resources)
 	// Of one scene. Many nodes can name one mesh of many parts: 46 KB of file could ask for a million.
 	private const int MaxEntities = 200_000;
 
+	private static readonly string[] s_targetNames = ["POSITION", "NORMAL", "TANGENT"];
+
 	private readonly GltfFile _file = new();
 	private readonly HashSet<string> _warned = [];
 	/// <summary>Whether what is warned of is about the animations.</summary>
@@ -103,6 +105,7 @@ internal sealed class GltfReader(GltfResources resources)
 		ReadTextures(root);
 		foreach (var item in root.Items("materials"))
 			_file.Materials.Add(ReadMaterial(item));
+		AllowTargets(root, accessors);
 		foreach (var item in root.Items("meshes"))
 			_file.Meshes.Add(ReadMesh(item, accessors));
 		foreach (var item in root.Items("cameras"))
@@ -230,19 +233,34 @@ internal sealed class GltfReader(GltfResources resources)
 	private static bool Fill<T>(GltfJson owner, string name, ref T value) where T : unmanaged =>
 		owner.Floats(name, MemoryMarshal.Cast<T, float>(new Span<T>(ref value)));
 
+	/// <summary>For the targets that <see cref="ReadMesh"/> reads.</summary>
+	private static void AllowTargets(GltfJson root, GltfAccessors accessors)
+	{
+		foreach (var mesh in root.Items("meshes"))
+			foreach (var primitive in mesh.Items("primitives"))
+				if (primitive.Int("mode", 0, 6) is null or >= 4)
+					foreach (var target in primitive.Items("targets"))
+						foreach (var name in s_targetNames)
+							accessors.AllowTarget(target, name);
+	}
+
 	private MeshData ReadMesh(GltfJson item, GltfAccessors accessors)
 	{
 		var mesh = new MeshData { Name = item.Text("name") };
+		var targets = 0;
 		foreach (var primitive in item.Items("primitives"))
 		{
+			// One without any is not moved by the weights. Those that are left out below count, as the weights are for them too.
+			var own = primitive.Count("targets");
+			if (own > 0 && targets > 0 && own != targets)
+				throw primitive.Fail($"has {own} morph targets, and one before it has {targets}");
+			targets = Math.Max(targets, own);
 			var mode = primitive.Int("mode", 0, 6) ?? 4;
 			if (mode < 4)
 			{
 				Warn($"{primitive.Place}: is left out, as lines and points are not read");
 				continue;
 			}
-			if (primitive.Count("targets") > 0)
-				Warn("morph targets are not read");
 
 			var attributes = primitive.RequiredObject("attributes");
 			foreach (var name in attributes.Names())
@@ -269,11 +287,34 @@ internal sealed class GltfReader(GltfResources resources)
 				Uvs = Checked(accessors.Vectors2(attributes, "TEXCOORD_0"), "TEXCOORD_0"),
 				Joints = joints,
 				JointWeights = weights,
+				Targets = ReadTargets(primitive, positions.Length, accessors),
 				Indices = ToTriangles(primitive, mode, accessors.Indices(primitive, positions.Length), positions.Length, accessors),
 				Material = primitive.Index("material", _file.Materials.Count),
 			});
 		}
+		mesh.Weights = new float[targets];
+		item.Floats("weights", mesh.Weights);
+		if (targets > 0 && !item.TryExtraTexts("targetNames", targets, out mesh.TargetNames))
+			Warn($"{item.Place}.extras.targetNames: is left out, as it is no list of {targets} names");
 		return mesh;
+	}
+
+	private TargetData[] ReadTargets(GltfJson primitive, int vertices, GltfAccessors accessors)
+	{
+		List<TargetData> targets = [];
+		foreach (var target in primitive.Items("targets"))
+		{
+			Vector3[]? Differences(string name)
+			{
+				var values = accessors.Vectors3(target, name);
+				return values is null || values.Length == vertices ? values : throw target.Fail($"has {values.Length} {name}, and the mesh {vertices} POSITION");
+			}
+			targets.Add(new(Differences("POSITION"), Differences("NORMAL"), Differences("TANGENT")));
+			foreach (var name in target.Names())
+				if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal) || name.StartsWith("COLOR_", StringComparison.Ordinal))
+					Warn($"{name} of morph targets is not read");
+		}
+		return [.. targets];
 	}
 
 	/// <summary>The indices of a list of triangles, made from those of a list (4), strip (5) or fan (6).</summary>
@@ -322,7 +363,7 @@ internal sealed class GltfReader(GltfResources resources)
 	{
 		var animation = new AnimationData { Name = item.Text("name") };
 		// For each sampler the curves made of it, by property.
-		List<(GltfJson Json, AnimationCurve?[] Curves)> samplers = [.. item.Items("samplers").Select(sampler => (sampler, new AnimationCurve?[3]))];
+		List<(GltfJson Json, AnimationCurve?[] Curves)> samplers = [.. item.Items("samplers").Select(sampler => (sampler, new AnimationCurve?[4]))];
 		var moved = new HashSet<(int, AnimatedProperty)>();
 		foreach (var channel in item.Items("channels"))
 		{
@@ -331,6 +372,8 @@ internal sealed class GltfReader(GltfResources resources)
 			// The format: without a node the channel is ignored. An extension may say what it moves.
 			if (target.Index("node", nodes) is not { } node)
 				continue;
+			// Null without a mesh: files with animations alone have the nodes without them.
+			var targets = _file.Nodes[node].Mesh is { } mesh ? _file.Meshes[mesh].Weights.Length : (int?)null;
 			AnimatedProperty property;
 			switch (target.RequiredText("path"))
 			{
@@ -343,15 +386,26 @@ internal sealed class GltfReader(GltfResources resources)
 				case "scale":
 					property = AnimatedProperty.Scale;
 					break;
-				case "weights":
-					Warn("morph targets are not read");
+				case "weights" when targets == 0:
+					Warn($"{channel.Place}: is left out, as the mesh of nodes[{node}] has no morph targets");
 					continue;
+				case "weights":
+					property = AnimatedProperty.Weights;
+					break;
 				case var other:
 					throw target.Fail($"has the unknown path '{other}'");
 			}
 			if (!moved.Add((node, property)))
 				throw target.Fail("is moved by another channel already");
-			animation.Channels.Add((node, curves[(int)property] ??= ReadCurve(json, property, accessors)));
+			var curve = curves[(int)property] ??= ReadCurve(json, property, accessors);
+			if (property == AnimatedProperty.Weights)
+			{
+				if (targets is { } count && curve.Count != count)
+					throw channel.Fail($"moves {curve.Count} weights, and the mesh of nodes[{node}] has {count} morph targets");
+				// The clip keeps those of the first key, for each node that shares the curve.
+				accessors.Allow(channel, curve.Count * 4L);
+			}
+			animation.Channels.Add((node, curve));
 		}
 		return animation;
 	}
@@ -369,12 +423,22 @@ internal sealed class GltfReader(GltfResources resources)
 		// Not for memory, as curves share the arrays: many samplers may name the same keys, and each curve looks at all of its own.
 		accessors.Allow(sampler, times.Length * 4L);
 		Vector3[] Vectors() => accessors.Vectors3(sampler, "output") ?? throw sampler.Fail("has no output");
+		AnimationCurve Weights()
+		{
+			var values = accessors.Floats(sampler, "output") ?? throw sampler.Fail("has no output");
+			// As for the keys, of which there may be few here.
+			accessors.Allow(sampler, values.Length * 4L);
+			var each = times.Length * (interpolation == Interpolation.CubicSpline ? 3L : 1);
+			return values.Length % each == 0 ? AnimationCurve.Weights(times, values, (int)(values.Length / each), interpolation)
+				: throw sampler.Fail($"has {values.Length} weights, which is no multiple of {each}");
+		}
 		try
 		{
 			return property switch
 			{
 				AnimatedProperty.Rotation => AnimationCurve.Rotation(times, accessors.Rotations(sampler, "output") ?? throw sampler.Fail("has no output"), interpolation),
 				AnimatedProperty.Scale => AnimationCurve.Scale(times, Vectors(), interpolation),
+				AnimatedProperty.Weights => Weights(),
 				_ => AnimationCurve.Translation(times, Vectors(), interpolation),
 			};
 		}
@@ -451,6 +515,8 @@ internal sealed class GltfReader(GltfResources resources)
 			Camera = item.Index("camera", _file.Cameras.Count),
 			Light = item.Extension(Lights)?.Index("light", _file.Lights.Count),
 		};
+		if (node.Mesh is { } mesh && item.Has("weights"))
+			item.Floats("weights", node.Weights = new float[_file.Meshes[mesh].Weights.Length]);
 		// By columns for vectors that are columns: the same order as by rows for vectors that are rows.
 		var matrix = Matrix4x4.Identity;
 		if (Fill(item, "matrix", ref matrix))
