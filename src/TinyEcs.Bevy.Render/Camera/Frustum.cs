@@ -27,6 +27,8 @@ public struct Aabb
 	/// <param name="range">The distance.</param>
 	internal readonly bool IsWithin(in Matrix4x4 world, Vector3 point, float range)
 	{
+		if (IsEverywhere)
+			return true;
 		// Of the box around it that is not turned. An infinite side would be multiplied by 0.
 		var half = Vector3.Min(HalfExtents, new(1e30f));
 		half = Vector3.Abs(new Vector3(world.M11, world.M12, world.M13) * half.X) + Vector3.Abs(new Vector3(world.M21, world.M22, world.M23) * half.Y)
