@@ -434,15 +434,6 @@ public sealed class GltfFileTests : IDisposable
 	}
 
 	[Fact]
-	public void MorphTargetsWarnOnce()
-	{
-		var position = _gltf.Floats(Corners);
-		_gltf.Mesh($"\"POSITION\":{position}", ",\"targets\":[{}]");
-		_gltf.Mesh($"\"POSITION\":{position}", ",\"targets\":[{}]");
-		Assert.Contains("morph", Assert.Single(Read().Warnings));
-	}
-
-	[Fact]
 	public void SecondColorsWarnAndAreLeftOut()
 	{
 		var (position, first, second) = (_gltf.Floats(Corners), _gltf.Floats<Vector4>(new(.1f), new(.2f), new(.3f)), _gltf.Floats<Vector4>(new(.7f), new(.8f), new(.9f)));

@@ -104,6 +104,37 @@ internal readonly struct GltfJson(JsonElement element, string place)
 		}
 	}
 
+	/// <summary>The texts of an array in the <c>extras</c>, none when it is not there. The format allows anything in them, so nothing in there makes a file a damaged one.</summary>
+	/// <returns>False when it is something else than <paramref name="count"/> texts.</returns>
+	public bool TryExtraTexts(string name, int count, out string[] texts)
+	{
+		texts = [];
+		if (!TryGet("extras", out var extras) || extras._element.ValueKind != JsonValueKind.Object)
+			return true;
+		try
+		{
+			if (!extras._element.TryGetProperty(name, out var list))
+				return true;
+			if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() != count)
+				return false;
+			var found = new string[count];
+			var i = 0;
+			foreach (var item in list.EnumerateArray())
+			{
+				// Null for a null of the JSON; anything else that is no text throws.
+				if (item.GetString() is not { } text)
+					return false;
+				found[i++] = text;
+			}
+			texts = found;
+			return true;
+		}
+		catch (InvalidOperationException)
+		{
+			return false;
+		}
+	}
+
 	public bool Bool(string name)
 	{
 		if (!TryGet(name, out var value))

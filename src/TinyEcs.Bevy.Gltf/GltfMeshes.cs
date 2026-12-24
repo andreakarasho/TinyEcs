@@ -8,8 +8,30 @@ internal sealed class GltfMeshes
 {
 	// MeshVertex and MeshSurface.
 	private const int VertexBytes = 36 + 28;
-	/// <summary>Of a vertex, when the mesh has joints.</summary>
-	private const int JointBytes = 16;
+	/// <summary>Of a vertex, when the mesh has joints or morph targets.</summary>
+	private const int JointBytes = 20;
+	/// <summary>Of a vertex for each morph target.</summary>
+	private const int TargetBytes = 24;
+
+	/// <summary>The targets of a mesh, as a part of a key. The names are compared as one array.</summary>
+	private readonly struct TargetsKey(TargetData[] targets, string[] names) : IEquatable<TargetsKey>
+	{
+		private readonly TargetData[] _targets = targets;
+		private readonly string[] _names = names;
+
+		public bool Equals(TargetsKey other) => ReferenceEquals(_names, other._names) && _targets.AsSpan().SequenceEqual(other._targets);
+
+		public override bool Equals(object? other) => other is TargetsKey key && Equals(key);
+
+		public override int GetHashCode()
+		{
+			var hash = new HashCode();
+			hash.Add(_names);
+			foreach (var target in _targets)
+				hash.Add(target);
+			return hash.ToHashCode();
+		}
+	}
 
 	private readonly GltfFile _file;
 	private readonly List<Mesh> _made = [];
@@ -17,7 +39,7 @@ internal sealed class GltfMeshes
 	private readonly List<int> _needed = [];
 	/// <summary>For each mesh of the file, the place in <see cref="_made"/> of each primitive.</summary>
 	private readonly List<int[]> _primitives = [];
-	/// <summary>For <see cref="KeepUsed"/>: all 0 between two calls.</summary>
+	/// <summary>For <see cref="TryKeepUsed"/>: all 0 between two calls.</summary>
 	private uint[] _places = [];
 
 	/// <summary>Whether a primitive has no material.</summary>
@@ -28,16 +50,22 @@ internal sealed class GltfMeshes
 
 	/// <param name="file">The file.</param>
 	/// <param name="name">Its name, for errors.</param>
-	/// <param name="room">The bytes that the meshes may take, which are taken off.</param>
+	/// <param name="room">The bytes that the meshes, and the weights of their morph targets, may take, which are taken off.</param>
 	/// <exception cref="InvalidDataException">They would take more.</exception>
 	public GltfMeshes(GltfFile file, string name, ref long room)
 	{
 		_file = file;
-		// Joints and weights are a pair in it, as a tuple of more than eight leaves the first out of its hash code.
-		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, Vector2[]?, (VertexJoints[]?, Vector4[]?), uint[]?, bool), int> known = [];
+		// Joints, weights and targets are one in it, as a tuple of more than eight leaves the first out of its hash code.
+		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, Vector2[]?, (VertexJoints[]?, Vector4[]?, TargetsKey), uint[]?, bool), int> known = [];
+		Dictionary<string, string[]> knownNames = [];
 		for (var i = 0; i < file.Meshes.Count; i++)
 		{
 			var primitives = file.Meshes[i].Primitives;
+			// One array for the same names, found once for a mesh: a name may be long, and many primitives ask for it.
+			var names = file.Meshes[i].TargetNames;
+			var together = string.Concat(names.Select(called => $"{called.Length} {called}"));
+			if (!knownNames.TryAdd(together, names))
+				names = knownNames[together];
 			var made = new int[primitives.Count];
 			var needed = 0;
 			for (var j = 0; j < made.Length; j++)
@@ -47,10 +75,19 @@ internal sealed class GltfMeshes
 				// The format: without normals, tangents do not count.
 				var tangents = from.Normals is null ? null : from.Tangents;
 				var makeTangents = tangents is null && from.Material is { } material && file.Materials[material].NormalTexture is not null;
-				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights), from.Indices, makeTangents);
+				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights, new TargetsKey(from.Targets, names)), from.Indices, makeTangents);
 				if (!known.TryGetValue(key, out made[j]))
 				{
 					var mesh = new Mesh { Positions = from.Positions, Normals = from.Normals, Tangents = tangents, Colors = from.Colors, Uvs = from.Uvs, Joints = from.Joints, JointWeights = from.JointWeights, Indices = from.Indices };
+					if (from.Targets.Length > 0)
+						mesh.MorphTargets = [.. from.Targets.Select((target, number) => new MorphTarget
+						{
+							Name = names.Length > 0 ? names[number] : null,
+							Positions = target.Positions,
+							// The format: those of a mesh without normals are to be made, as its normals are.
+							Normals = from.Normals is null ? null : target.Normals,
+							Tangents = tangents is null ? null : target.Tangents,
+						})];
 					if (!TryFinish(mesh, makeTangents, ref room))
 						throw new InvalidDataException($"{name}: meshes[{i}]: the meshes of the file would take too much memory");
 					known[key] = made[j] = _made.Count;
@@ -62,6 +99,10 @@ internal sealed class GltfMeshes
 			JointsNeeded.Add(needed);
 			_primitives.Add(made);
 		}
+		// Each node that is spawned gets weights of its own, and many can name one mesh.
+		for (var i = 0; i < file.Nodes.Count; i++)
+			if (file.Nodes[i].Mesh is { } mesh && (room -= file.Meshes[mesh].Weights.Length * 4L) < 0)
+				throw new InvalidDataException($"{name}: nodes[{i}]: the weights of its morph targets would take too much memory");
 	}
 
 	/// <summary>Adds the assets.</summary>
@@ -75,7 +116,7 @@ internal sealed class GltfMeshes
 			var primitives = new GltfPrimitive[_primitives[i].Length];
 			for (var j = 0; j < primitives.Length; j++)
 				primitives[j] = new(handles[_primitives[i][j]], materials[from.Primitives[j].Material ?? ^1].Material) { HasJoints = _needed[_primitives[i][j]] > 0 };
-			result.Add(new(from.Name, primitives));
+			result.Add(new(from.Name, primitives) { MorphTargetNames = from.TargetNames });
 		}
 		return result;
 	}
@@ -96,14 +137,18 @@ internal sealed class GltfMeshes
 	/// <returns>False when there is no room for it.</returns>
 	private bool TryFinish(Mesh mesh, bool makeTangents, ref long room)
 	{
-		var vertexBytes = (long)VertexBytes + (mesh.Joints is null ? 0 : JointBytes);
+		var targets = mesh.MorphTargets?.Length ?? 0;
+		var vertexBytes = VertexBytes + (mesh.Joints is null && targets == 0 ? 0 : JointBytes) + (long)TargetBytes * targets;
 		// First, as many primitives may ask for the work below on the same data.
 		if ((room -= (mesh.Indices?.Length ?? 0) * 4L) < 0)
 			return false;
 		if (mesh.Indices is { } indices)
 		{
 			if (mesh.Normals is not null)
-				KeepUsed(mesh, indices);
+			{
+				if (!TryKeepUsed(mesh, indices, room / vertexBytes))
+					return false;
+			}
 			else if (indices.Length * vertexBytes <= room)
 			{
 				// Flat triangles share no corners.
@@ -117,7 +162,10 @@ internal sealed class GltfMeshes
 			return false;
 
 		if (mesh.Normals is null)
+		{
 			mesh.ComputeNormals();
+			mesh.ComputeMorphNormals();
+		}
 		if (makeTangents)
 		{
 			// As the renderer reads a mesh without UVs.
@@ -131,7 +179,8 @@ internal sealed class GltfMeshes
 	/// Leaves out the vertices that no triangle has, when they are half of them or more: exporters give the primitives of a mesh one large
 	/// accessor, which would go to the GPU once for each.
 	/// </summary>
-	private void KeepUsed(Mesh mesh, uint[] indices)
+	/// <returns>False when more than <paramref name="most"/> are used. Then nothing was copied, and the file is to be refused.</returns>
+	private bool TryKeepUsed(Mesh mesh, uint[] indices, long most)
 	{
 		if (_places.Length < mesh.Positions.Length)
 			_places = new uint[mesh.Positions.Length];
@@ -141,6 +190,8 @@ internal sealed class GltfMeshes
 			if (_places[index] == 0)
 				_places[index] = ++used;
 		}
+		if (used > most)
+			return false;
 		if (used * 2L <= mesh.Positions.Length)
 		{
 			var (vertices, renumbered) = (new uint[used], new uint[indices.Length]);
@@ -155,6 +206,7 @@ internal sealed class GltfMeshes
 		// Not the whole array: that would take its time for each primitive.
 		foreach (var index in indices)
 			_places[index] = 0;
+		return true;
 	}
 
 	/// <summary>Gives the mesh these of its vertices.</summary>
@@ -167,6 +219,8 @@ internal sealed class GltfMeshes
 		mesh.Uvs = Of(mesh.Uvs);
 		mesh.Joints = Of(mesh.Joints);
 		mesh.JointWeights = Of(mesh.JointWeights);
+		foreach (var target in mesh.MorphTargets ?? [])
+			(target.Positions, target.Normals, target.Tangents) = (Of(target.Positions), Of(target.Normals), Of(target.Tangents));
 
 		T[]? Of<T>(T[]? values) => values is null ? null : Array.ConvertAll(vertices, i => values[i]);
 	}

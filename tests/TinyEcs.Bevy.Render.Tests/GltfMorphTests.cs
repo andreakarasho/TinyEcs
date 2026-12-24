@@ -1,0 +1,353 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Animation;
+using TinyEcs.Bevy.Gltf;
+using TinyEcs.Bevy.Pbr;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+using Gltf = TinyEcs.Bevy.Gltf.Gltf;
+
+/// <summary>Morph targets of models, without a GPU.</summary>
+public sealed class GltfMorphTests : GltfModelTests
+{
+	private static readonly Vector3[] Corners = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+
+	private Mesh MeshOf(GltfPrimitive primitive) => Meshes.TryGet(primitive.Mesh, out var mesh) ? mesh : throw new KeyNotFoundException();
+
+	/// <summary>Three differences that no other seed has.</summary>
+	private static Vector3[] Some(int seed, int count = 3) => [.. Enumerable.Range(0, count).Select(i => new Vector3(seed, i, seed + i * .5f))];
+
+	/// <summary>A target that moves the positions of a triangle by <see cref="Some"/>.</summary>
+	private string Target(int seed) => $"{{\"POSITION\":{_gltf.Floats(Some(seed))}}}";
+
+	private static string Primitive(string attributes, string more, params string[] targets) => $$"""{"attributes":{{{attributes}}}{{more}},"targets":[{{string.Join(',', targets)}}]}""";
+
+	/// <summary>A triangle with normals.</summary>
+	private string Triangle(params string[] targets) => Primitive($"\"POSITION\":{_gltf.Floats(Corners)},\"NORMAL\":{_gltf.Floats(Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ)}", "", targets);
+
+	private void AddMesh(string more, params string[] primitives) => _gltf.Meshes.Add($"{{\"primitives\":[{string.Join(',', primitives)}]{more}}}");
+
+	private static string Names(params string[] names) => $",\"extras\":{{\"targetNames\":[{string.Join(',', names.Select(name => $"\"{name}\""))}]}}";
+
+	private float[] WeightsOf(ulong entity) => World.Get<MorphWeights>(entity).Weights.ToArray();
+
+	private static void Close(float[] expected, float[] actual)
+		=> Assert.True(expected.Length == actual.Length && expected.Zip(actual).All(pair => MathF.Abs(pair.First - pair.Second) < 1e-5f), $"expected {string.Join(", ", expected)}, got {string.Join(", ", actual)}");
+
+	[Fact]
+	public void ReadsTargets()
+	{
+		var (at, values) = (_gltf.View([1]), _gltf.View(MemoryMarshal.AsBytes<Vector3>([new(4, 5, 6)])));
+		var sparse = _gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""");
+		var normals = $"\"NORMAL\":{_gltf.Floats(Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ)}";
+		var tangents = $"\"TANGENT\":{_gltf.Floats(Vector4.One, Vector4.One, Vector4.One)}";
+		var smile = $"{{\"POSITION\":{_gltf.Floats(Some(1))},\"NORMAL\":{_gltf.Floats(Some(2))},\"TANGENT\":{_gltf.Floats(Some(3))}}}";
+		string[] targets = [smile, $"{{\"POSITION\":{sparse}}}", "{}"];
+		var position = $"\"POSITION\":{_gltf.Floats(Corners)}";
+		AddMesh(Names("smile", "blink", "rest"), Primitive($"{position},{normals},{tangents}", "", targets), Primitive($"{position},{normals}", "", targets));
+		_gltf.Mesh(position);
+		var gltf = Load();
+
+		Assert.Empty(gltf.Warnings);
+		Assert.Equal(["smile", "blink", "rest"], gltf.Meshes[0].MorphTargetNames);
+		var read = MeshOf(gltf.Meshes[0].Primitives[0]).MorphTargets!;
+		Assert.Equal(["smile", "blink", "rest"], read.Select(target => target.Name));
+		Assert.Equal([Some(1), Some(2), Some(3)], new[] { read[0].Positions, read[0].Normals, read[0].Tangents });
+		Assert.Equal([default, new(4, 5, 6), default], read[1].Positions!);
+		Assert.Equal((null, null), (read[1].Normals, read[1].Tangents));
+		Assert.Equal((null, null, null), (read[2].Positions, read[2].Normals, read[2].Tangents));
+		// Tangents are moved only where there are some.
+		Assert.Null(MeshOf(gltf.Meshes[0].Primitives[1]).MorphTargets![0].Tangents);
+		Assert.Empty(gltf.Meshes[1].MorphTargetNames);
+		Assert.Null(MeshOf(gltf.Meshes[1].Primitives[0]).MorphTargets);
+	}
+
+	[Fact]
+	public void WeightsOfTheFile()
+	{
+		var triangle = Triangle(Target(1), Target(2));
+		AddMesh(",\"weights\":[0.25,-1.5]", triangle);
+		AddMesh("", triangle);
+		_gltf.Nodes.AddRange(["""{"mesh":0}""", """{"mesh":0,"weights":[0.5,2]}""", """{"mesh":1}""", """{"mesh":1,"weights":[0,1]}"""]);
+		var nodes = ChildrenOf(Spawn(Load()));
+		Assert.Equal([[.25f, -1.5f], [.5f, 2], [0, 0], [0, 1]], nodes.Select(WeightsOf));
+	}
+
+	[Fact]
+	public void Spawns()
+	{
+		AddMesh("", Triangle(Target(1)), Triangle(Target(2)));
+		_gltf.Mesh($"\"POSITION\":{_gltf.Floats(Corners)}");
+		_gltf.Nodes.AddRange(["""{"mesh":0,"weights":[0.5]}""", """{"mesh":1}""", "{}"]);
+		var gltf = Load();
+		var (first, second) = (ChildrenOf(Spawn(gltf)), ChildrenOf(Spawn(gltf)));
+
+		foreach (var nodes in new[] { first, second })
+		{
+			var shapes = ChildrenOf(nodes[0]);
+			Assert.Equal(2, shapes.Length);
+			Assert.All(shapes, shape => Assert.Equal(nodes[0], World.Get<MeshMorphWeights>(shape).Reference));
+			Assert.All(shapes, shape => Assert.False(World.Has<MorphWeights>(shape)));
+			Assert.False(World.Has<MorphWeights>(nodes[1]) || World.Has<MeshMorphWeights>(Assert.Single(ChildrenOf(nodes[1]))) || World.Has<MorphWeights>(nodes[2]));
+		}
+		World.Get<MorphWeights>(first[0])[0] = 1;
+		Assert.Equal([[1], [.5f]], new[] { WeightsOf(first[0]), WeightsOf(second[0]) });
+		// Neither does the next one get what was written.
+		Assert.Equal([.5f], WeightsOf(ChildrenOf(Spawn(gltf))[0]));
+	}
+
+	/// <summary>A face with bones: both are spawned on the same primitive.</summary>
+	[Fact]
+	public void FaceOnASkeleton()
+	{
+		var (attributes, indices) = Bar();
+		var moves = Some(1, SkinScene.Bar().Positions.Length);
+		AddMesh("", Primitive($"{attributes},\"NORMAL\":{_gltf.Floats([.. moves.Select(_ => Vector3.UnitZ)])}", indices, $"{{\"POSITION\":{_gltf.Floats(moves)}}}"));
+		AddBones();
+		AddSkin(Bound(Bindposes));
+		var gltf = Load();
+		var (_, _, shapes) = PartsOf(Spawn(gltf));
+		var shape = Assert.Single(shapes);
+		Assert.True(World.Has<SkinnedMesh>(shape) && World.Has<MeshMorphWeights>(shape));
+		var mesh = MeshOf(gltf.Meshes[0].Primitives[0]);
+		Assert.Equal((moves.Length, moves.Length), (mesh.Joints!.Length, mesh.MorphTargets![0].Positions!.Length));
+	}
+
+	[Theory]
+	[InlineData("LINEAR")]
+	[InlineData("STEP")]
+	[InlineData("CUBICSPLINE")]
+	public void AnimationMovesTheFace(string interpolation)
+	{
+		// Two keys, 2 seconds apart, of 3 weights.
+		float[] from = [0, 1, .5f], leaves = [1, 0, -2], comes = [0, 3, 1], to = [1, 0, .25f], none = [0, 0, 0];
+		const float Duration = 2, T = .3f / Duration, T2 = T * T, T3 = T2 * T;
+		var expected = interpolation switch
+		{
+			"STEP" => from,
+			"LINEAR" => [.. Enumerable.Range(0, 3).Select(i => from[i] * (1 - T) + to[i] * T)],
+			// The formula of the format.
+			_ => Enumerable.Range(0, 3).Select(i => (2 * T3 - 3 * T2 + 1) * from[i] + Duration * (T3 - 2 * T2 + T) * leaves[i] + (-2 * T3 + 3 * T2) * to[i] + Duration * (T3 - T2) * comes[i]).ToArray(),
+		};
+		AddMesh("", Triangle(Target(1), Target(2), Target(3)));
+		_gltf.Nodes.Add("""{"mesh":0}""");
+		var times = _gltf.Floats(0f, Duration);
+		var output = _gltf.Floats<float>(interpolation == "CUBICSPLINE" ? [.. none, .. from, .. leaves, .. comes, .. to, .. none] : [.. from, .. to]);
+		_gltf.Animations.Add($$"""
+			{"samplers":[{"input":{{times}},"interpolation":"{{interpolation}}","output":{{output}}},{"input":{{times}},"output":{{_gltf.Floats<Vector3>(default, new(4, 0, 0))}}}],
+			"channels":[{"sampler":0,"target":{"node":0,"path":"weights"} },{"sampler":1,"target":{"node":0,"path":"translation"} }]}
+			""");
+		var gltf = Load();
+		Assert.Empty(gltf.Warnings);
+		var root = Spawn(gltf);
+		var node = ChildrenOf(root)[0];
+		Assert.Equal(none, WeightsOf(node));
+		World.Get<AnimationPlayer>(root).Play(gltf.Animation(0));
+		Frame(.3f);
+		Close(expected, WeightsOf(node));
+		Close(new(4 * T, 0, 0), World.Get<Transform>(node).Translation);
+	}
+
+	[Fact]
+	public void FromAnotherFile()
+	{
+		AddMesh("", Triangle(Target(1), Target(2)));
+		_gltf.Nodes.Add("""{"name":"Head","mesh":0}""");
+		var gltf = Load();
+		using var other = new GltfBuilder();
+		other.Nodes.AddRange(["{}", """{"name":"Head"}"""]);
+		other.Animations.Add($$$"""{"name":"Smile","samplers":[{"input":{{{other.Floats(0f, 1f)}}},"output":{{{other.Floats(0f, 1f, 1f, 3f)}}}}],"channels":[{"sampler":0,"target":{"node":1,"path":"weights"}}]}""");
+		gltf.AddAnimations(_gltf.Write("smile.glb", File.ReadAllBytes(other.WriteGlb())), Clips, Graphs);
+		Assert.Empty(gltf.Warnings);
+
+		var root = Spawn(gltf);
+		World.Get<AnimationPlayer>(root).Play(gltf.Animation("Smile"));
+		Frame(.5f);
+		Close([.5f, 2], WeightsOf(ChildrenOf(root)[0]));
+	}
+
+	[Fact]
+	public void NumberByName()
+	{
+		var triangle = Triangle(Target(1), Target(2), Target(3));
+		AddMesh(Names("nobody"), Triangle(Target(4)));
+		AddMesh(Names("smile", "blink", "blink"), triangle);
+		AddMesh(Names("blink", "smile", "other"), triangle);
+		AddMesh("", triangle);
+		_gltf.Mesh($"\"POSITION\":{_gltf.Floats(Corners)}");
+		_gltf.Nodes.AddRange(["""{"mesh":0}""", """{"name":"Head"}""", """{"name":"Head","mesh":4}""", """{"name":"Head","mesh":1}""", """{"name":"Head","mesh":2}""", """{"name":"Hat","mesh":4}""", """{"name":"Mute","mesh":3}"""]);
+		var gltf = Load();
+
+		// The first node with targets, and the first target.
+		Assert.Equal((0, 1), (gltf.MorphTarget("Head", "smile"), gltf.MorphTarget("Head", "blink")));
+		void Missing(string node, string target, params string[] parts)
+		{
+			var message = Assert.Throws<KeyNotFoundException>(() => gltf.MorphTarget(node, target)).Message;
+			Assert.All(parts, part => Assert.Contains(part, message));
+		}
+		Missing("Head", "other", "'Head'", "'other'", "'smile', 'blink'");
+		Missing("Hat", "smile", "'Hat'", "no morph targets");
+		Missing("Mute", "smile", "'Mute'", "no names");
+		Missing("Nose", "smile", "no node 'Nose'", "one without a name", "'Head'", "'Mute'");
+	}
+
+	[Theory]
+	[InlineData("""{"targetNames":["a"]}""", true)]
+	[InlineData("""{"targetNames":["a","b","c"]}""", true)]
+	[InlineData("""{"targetNames":["a",1]}""", true)]
+	[InlineData("""{"targetNames":["a",null]}""", true)]
+	[InlineData("""{"targetNames":["a","\ud800"]}""", true)]
+	[InlineData("""{"targetNames":{"a":0,"b":1}}""", true)]
+	[InlineData("""{"targetNames":"ab"}""", true)]
+	[InlineData("""{"other":1}""", false)]
+	[InlineData("[1]", false)]
+	[InlineData("7", false)]
+	public void NamesThatAreNoList(string extras, bool isWarnedOf)
+	{
+		AddMesh($",\"extras\":{extras}", Triangle(Target(1), Target(2)));
+		var gltf = Load();
+		if (isWarnedOf)
+			Assert.Equal("meshes[0].extras.targetNames: is left out, as it is no list of 2 names", Assert.Single(gltf.Warnings));
+		else
+			Assert.Empty(gltf.Warnings);
+		Assert.Empty(gltf.Meshes[0].MorphTargetNames);
+		var targets = MeshOf(gltf.Meshes[0].Primitives[0]).MorphTargets!;
+		Assert.Equal((null, null), (targets[0].Name, targets[1].Name));
+		Assert.Equal(Some(2), targets[1].Positions);
+	}
+
+	[Fact]
+	public void WithoutNormals()
+	{
+		// Two sides of a tent that share an edge, and a target that lifts one foot and pulls the other.
+		Vector3[] positions = [new(0, 1, 0), new(0, 1, 1), new(-1, 0, 0), new(1, 0, 0)], moves = [default, default, new(0, 1, 0), new(1, 0, 2)];
+		ushort[] indices = [0, 2, 1, 0, 1, 3];
+		var wrong = _gltf.Floats(Some(9, 4));
+		AddMesh("", Primitive($"\"POSITION\":{_gltf.Floats(positions)},\"TANGENT\":{_gltf.Floats(new Vector4[4])}", $",\"indices\":{_gltf.Indices(indices)}",
+			// The format: without normals of the mesh those of its targets do not count, nor do tangents.
+			$"{{\"POSITION\":{_gltf.Floats(moves)},\"NORMAL\":{wrong},\"TANGENT\":{wrong}}}", "{}"));
+		var mesh = MeshOf(Load().Meshes[0].Primitives[0]);
+		Assert.Null(mesh.MorphTargets![0].Tangents);
+		foreach (var weights in new float[][] { [0, 0], [1, 0], [0, 1] })
+		{
+			var moved = MorphMath.Moved(mesh, weights);
+			var flat = new Mesh { Positions = [.. indices.Select(i => positions[i] + moves[i] * weights[0])] };
+			flat.ComputeNormals();
+			for (var i = 0; i < indices.Length; i++)
+			{
+				Close(flat.Positions[i], moved.Positions[i]);
+				Close(flat.Normals![i], moved.Normals![i]);
+			}
+		}
+	}
+
+	[Fact]
+	public void UnusedVerticesAreDropped()
+	{
+		var six = _gltf.Floats(Some(0, 6));
+		string Six(int seed) => $"{_gltf.Floats(Some(seed, 6))}";
+		AddMesh("", Primitive($"\"POSITION\":{six},\"NORMAL\":{six},\"TANGENT\":{_gltf.Floats(new Vector4[6])}", $",\"indices\":{_gltf.Indices(5, 0, 3)}",
+			$"{{\"POSITION\":{Six(1)},\"NORMAL\":{Six(2)},\"TANGENT\":{Six(3)}}}", $"{{\"NORMAL\":{Six(4)}}}"));
+		var mesh = MeshOf(Load().Meshes[0].Primitives[0]);
+		static Vector3[] Kept(int seed) => [Some(seed, 6)[5], Some(seed, 6)[0], Some(seed, 6)[3]];
+		Assert.Equal(Kept(0), mesh.Positions);
+		Assert.Equal([0u, 1, 2], mesh.Indices!);
+		var targets = mesh.MorphTargets!;
+		Assert.Equal([Kept(1), Kept(2), Kept(3)], new[] { targets[0].Positions, targets[0].Normals, targets[0].Tangents });
+		Assert.Equal(Kept(4), targets[1].Normals!);
+		Assert.Null(targets[1].Positions);
+	}
+
+	[Fact]
+	public void SharedOnlyWhenTheSame()
+	{
+		var attributes = $"\"POSITION\":{_gltf.Floats(Corners)},\"NORMAL\":{_gltf.Floats(Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ)}";
+		var (one, two) = (Target(1), Target(2));
+		var (a, b) = (Primitive(attributes, "", one, two), Primitive(attributes, "", two, one));
+		AddMesh(Names("x", "y"), a, a, b);
+		AddMesh(Names("x", "y"), a);
+		AddMesh(Names("y", "x"), a);
+		AddMesh("", a);
+		AddMesh("", Primitive(attributes, ""));
+		var made = Load().Meshes.SelectMany(mesh => mesh.Primitives).Select(primitive => primitive.Mesh).ToArray();
+		// The names belong to the mesh too.
+		Assert.Equal([0, 0, 2, 0, 4, 5, 6], made.Select(mesh => Array.IndexOf(made, mesh)));
+		Assert.Equal(5, Meshes.Count);
+	}
+
+	[Fact]
+	public void PrimitivesThatDifferInTheirTargetsAloneTakeNoTimeForEachOther()
+	{
+		var (file, mesh, positions) = (new GltfFile(), new MeshData { Weights = [0] }, new Vector3[3]);
+		for (var i = 0; i < 80_000; i++)
+			mesh.Primitives.Add(new() { Positions = positions, Targets = [new(null, new Vector3[3], null)] });
+		file.Meshes.Add(mesh);
+		var room = Gltf.Room;
+		var time = Stopwatch.StartNew();
+		_ = new GltfMeshes(file, "model.glb", ref room);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(5), $"{time.Elapsed}");
+	}
+
+	[Fact]
+	public void ChannelWithoutTargets()
+	{
+		_gltf.Mesh($"\"POSITION\":{_gltf.Floats(Corners)}");
+		_gltf.Nodes.Add("""{"name":"box","mesh":0}""");
+		_gltf.AddMoves("go", (0, 0, 1));
+		_gltf.Animations[0] = _gltf.Animations[0].Replace("\"channels\":[", """  "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}},""");
+		var gltf = Load();
+		Assert.Equal("animations[0].channels[0]: is left out, as the mesh of nodes[0] has no morph targets", Assert.Single(gltf.Warnings));
+		Assert.True(ClipOf(gltf, 0).TryGetCurves(AnimationTargetId.FromNames("box"), out var curves));
+		Assert.Null(curves.Weights);
+		Assert.Equal(1, curves.Translation!.End);
+	}
+
+	/// <summary>The targets of what is left out count, so the weights of such a mesh are no mistake.</summary>
+	[Fact]
+	public void MeshOfPoints()
+	{
+		AddMesh(",\"weights\":[1,0]", Primitive($"\"POSITION\":{_gltf.Floats(Corners)}", ",\"mode\":0", Target(1), Target(2)));
+		_gltf.Nodes.Add("""{"mesh":0,"weights":[0,1]}""");
+		Assert.Contains("lines and points", Assert.Single(Load().Warnings));
+	}
+
+	[Fact]
+	public void TargetsMoveNoColoursAndUvs()
+	{
+		var target = $"{{\"POSITION\":{_gltf.Floats(Some(1))},\"TEXCOORD_0\":{_gltf.Floats(new Vector2[3])},\"COLOR_0\":{_gltf.Floats(Some(2))}}}";
+		AddMesh("", Triangle(target, target));
+		Assert.Equal(["TEXCOORD_0 of morph targets is not read", "COLOR_0 of morph targets is not read"], Load().Warnings);
+	}
+
+	[Fact]
+	public void TargetsTakeRoom()
+	{
+		AddMesh("", Primitive($"\"POSITION\":{_gltf.Floats(Corners)}", $",\"indices\":{_gltf.Indices(0, 1, 2)}", Target(1), "{}"));
+		_gltf.Nodes.AddRange(["""{"mesh":0}""", """{"mesh":0}"""]);
+		// Three corners and their indices, as MeshesTogetherHaveALimit has them, 20 bytes for the joints and the number of each, 24 for each target, and two weights for each node.
+		const int Needed = 3 * 4 + 3 * (64 + 20 + 2 * 24) + 2 * 2 * 4;
+		var before = Counts;
+		Gltf Load(long room) => Gltf.From(GltfFile.Read(_gltf.WriteGlb()), "model.glb", _h.Images, Meshes, Materials, room);
+		Assert.Contains("nodes[1]: ", Assert.Throws<InvalidDataException>(() => Load(Needed - 1)).Message);
+		Assert.Contains("meshes[0]: ", Assert.Throws<InvalidDataException>(() => Load(Needed - 17)).Message);
+		Assert.Equal(before, Counts);
+		Assert.Single(Load(Needed).Meshes);
+	}
+
+	[Fact]
+	public void Unload()
+	{
+		var before = Counts;
+		AddMesh("", Triangle(Target(1)), Triangle(Target(2)));
+		_gltf.Nodes.Add("""{"mesh":0}""");
+		_gltf.Animations.Add($$$"""{"samplers":[{"input":{{{_gltf.Floats(0f, 1f)}}},"output":{{{_gltf.Floats(0f, 1f)}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}""");
+		var gltf = Load();
+		// Nothing says that morph targets are not read.
+		Assert.Empty(gltf.Warnings);
+		Assert.Equal((before.Item2 + 2, 1), (Meshes.Count, Clips.Count));
+		gltf.Unload(_h.Images, Meshes, Materials, Clips, Graphs);
+		Assert.Equal(before, Counts);
+	}
+}

@@ -299,24 +299,23 @@ public sealed class GltfOtherAnimationsTests : GltfModelTests
 	{
 		AddBody();
 		var gltf = Load();
-		void Add(string file, bool hasFace, bool smiles) => this.Add(gltf, Write(file, other =>
+		void Add(string file, bool hasColors, bool smiles) => this.Add(gltf, Write(file, other =>
 		{
 			AddBonesTo(other);
 			other.AddMoves("Walk", (Hips, 0, 1));
 			other.Root.Add($$""" "extensionsUsed":["EXT_other"{{(smiles ? ",\"KHR_animation_pointer\"" : "")}}] """);
 			var corners = other.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
-			if (hasFace)
-				other.Mesh($"\"POSITION\":{corners}", $$$""","targets":[{"POSITION":{{{corners}}}}]""");
+			other.Mesh($"\"POSITION\":{corners}{(hasColors ? $",\"COLOR_1\":{corners}" : "")}");
+			other.Nodes.Add("""{"mesh":0}""");
 			if (smiles)
-				other.Animations.Add($$$"""{"samplers":[{"input":{{{other.Floats(0f, 1f)}}},"output":{{{other.Floats(0f, 1f)}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}""");
+				other.Animations.Add($$$"""{"samplers":[{"input":{{{other.Floats(0f, 1f)}}},"output":{{{other.Floats(0f, 1f)}}}}],"channels":[{"sampler":0,"target":{"node":2,"path":"weights"}}]}""");
 		}));
-		Add("face.glb", hasFace: true, smiles: false);
+		Add("colors.glb", hasColors: true, smiles: false);
 		Assert.Empty(gltf.Warnings);
-		string[] wanted = ["the extension KHR_animation_pointer is not read", "morph targets are not read"];
-		Add("smile.glb", hasFace: false, smiles: true);
+		string[] wanted = ["the extension KHR_animation_pointer is not read", "animations[1].channels[0]: is left out, as the mesh of nodes[2] has no morph targets"];
+		Add("smile.glb", hasColors: false, smiles: true);
 		Assert.Equal(wanted.Select(w => $"smile.glb: {w}"), gltf.Warnings);
-		// The mesh was warned of first.
-		Add("both.glb", hasFace: true, smiles: true);
+		Add("both.glb", hasColors: true, smiles: true);
 		Assert.Equal(wanted.Select(w => $"both.glb: {w}"), gltf.Warnings.Skip(2));
 	}
 
