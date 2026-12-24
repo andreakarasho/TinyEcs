@@ -38,7 +38,17 @@ public readonly record struct RepeatAnimation
 /// <summary>An animation that an <see cref="AnimationPlayer"/> plays, until it is stopped: one that ended keeps its last pose.</summary>
 public sealed class ActiveAnimation
 {
+	/// <summary>Where an animation went in a frame, for the events of its clip. The default is nowhere.</summary>
+	/// <param name="From">Included, unless it is a given end.</param>
+	/// <param name="To">Not included. After an end that it stays at it is the other one, from which it did not go on.</param>
+	/// <param name="Ends">How often it came to an end, which is included: 0, 1, or 2 when it passed the whole clip.</param>
+	/// <param name="IsBackwards">Whether it went from late to early.</param>
+	/// <param name="IsFromGivenEnd">Whether the events at <paramref name="From"/> were triggered when it came there.</param>
+	internal readonly record struct Way(float From, float To, int Ends, bool IsBackwards, bool IsFromGivenEnd);
+
 	private RepeatAnimation _repeat;
+	// It ended here, so what lies here was passed.
+	private bool _isAtGivenEnd;
 
 	internal ActiveAnimation() { }
 
@@ -84,10 +94,11 @@ public sealed class ActiveAnimation
 		return this;
 	}
 
-	/// <summary>Goes to a time of the clip. What is finished stays so: see <see cref="Replay"/>.</summary>
+	/// <summary>Goes to a time of the clip, without the events between. What is finished stays so: see <see cref="Replay"/>.</summary>
 	public ActiveAnimation SeekTo(float seconds)
 	{
 		SeekTime = seconds;
+		_isAtGivenEnd = false;
 		return this;
 	}
 
@@ -110,25 +121,29 @@ public sealed class ActiveAnimation
 	{
 		SeekTime = 0;
 		Completions = 0;
+		_isAtGivenEnd = false;
 		return this;
 	}
 
 	internal ActiveAnimation Copy() => (ActiveAnimation)MemberwiseClone();
 
 	/// <summary>Goes on by a frame, in a clip that is <paramref name="duration"/> long.</summary>
-	internal void Advance(float seconds, float duration)
+	internal Way Advance(float seconds, float duration)
 	{
 		if (IsPaused || IsFinished)
-			return;
+			return default;
 		// In double: no product of two floats is too large, and what is left after many rounds is exact.
-		var time = SeekTime + (double)seconds * Speed;
+		var moved = (double)seconds * Speed;
+		var time = SeekTime + moved;
 		if (!double.IsFinite(time))
-			return;
+			return default;
 		var isBackwards = Speed < 0;
+		var (from, isFromGivenEnd) = (SeekTime, _isAtGivenEnd);
 		if (duration > 0 && (isBackwards ? time >= 0 : time < duration || Speed == 0))
 		{
 			SeekTime = (float)time;
-			return;
+			_isAtGivenEnd &= SeekTime == from;
+			return new(from, SeekTime, 0, isBackwards, isFromGivenEnd);
 		}
 
 		double rest = 0, rounds = 1;
@@ -140,17 +155,23 @@ public sealed class ActiveAnimation
 			rounds = Math.Round(Math.Abs(time - rest) / duration);
 		}
 
+		// From beyond an end it is as from that end: the rounds between were not passed in this frame.
+		from = Math.Clamp(from, 0, duration);
+		var ends = Math.Abs(moved) < duration ? 1 : 2;
 		if (_repeat.Left(Completions) is { } left && rounds >= left)
 		{
 			Completions += left;
 			SeekTime = isBackwards ? 0 : duration;
-			return;
+			_isAtGivenEnd = true;
+			return new(from, isBackwards ? duration : 0, Math.Min(left, ends), isBackwards, isFromGivenEnd);
 		}
 		Completions = (int)Math.Min(Completions + rounds, int.MaxValue);
 		SeekTime = (float)rest;
 		// Rounded up to the end, it would count that once more.
 		if (!isBackwards && SeekTime >= duration)
 			SeekTime = 0;
+		_isAtGivenEnd = false;
+		return new(from, SeekTime, (int)Math.Min(rounds, ends), isBackwards, isFromGivenEnd);
 	}
 }
 
@@ -208,14 +229,15 @@ public struct AnimationPlayer : IHasEntityState
 			return copy;
 		}
 
-		/// <summary>Goes on by a frame, and finds what is to blend.</summary>
-		public void Advance(AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
+		/// <summary>Goes on by a frame, and finds what is to blend and to trigger.</summary>
+		public void Advance(AnimationGraph graph, Assets<AnimationClip> clips, float seconds, List<(ulong, ClipEvent)> events)
 		{
 			Groups = graph.Groups;
-			AddBelow(graph.Root, 0, graph, clips, seconds);
+			AddBelow(graph.Root, 0, true, graph, clips, seconds, events);
 		}
 
-		private void AddBelow(AnimationNodeIndex parent, ulong mask, AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
+		/// <param name="hasPart">Whether all blends from the root to <paramref name="parent"/> have one.</param>
+		private void AddBelow(AnimationNodeIndex parent, ulong mask, bool hasPart, AnimationGraph graph, Assets<AnimationClip> clips, float seconds, List<(ulong, ClipEvent)> events)
 		{
 			var above = graph.Nodes[parent.Value];
 			mask |= above.Mask;
@@ -228,15 +250,18 @@ public struct AnimationPlayer : IHasEntityState
 				{
 					if (!Active.TryGetValue(index, out var active) || !clips.TryGet(handle, out var clip))
 						continue;
-					active.Advance(seconds, clip.Duration);
-					if (HasPart(node.Weight) && HasPart(active.Weight))
-						Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1, mask | node.Mask, false, isAdded));
+					var way = active.Advance(seconds, clip.Duration);
+					if (!HasPart(node.Weight) || !HasPart(active.Weight))
+						continue;
+					Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1, mask | node.Mask, false, isAdded));
+					if (clip.HasEvents && hasPart)
+						clip.FindEvents(way, Entity, events);
 					continue;
 				}
 
 				// What is below goes on even when the blend has no part.
 				Steps.Add(default);
-				AddBelow(index, mask, graph, clips, seconds);
+				AddBelow(index, mask, hasPart && HasPart(node.Weight), graph, clips, seconds, events);
 				if (Steps.Count > at + 1 && HasPart(node.Weight))
 					Steps[at] = new(null, 0, node.Weight, Steps.Count, mask | node.Mask, node.IsAdditive, isAdded);
 				else

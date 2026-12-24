@@ -46,10 +46,12 @@ public struct AnimationPlugin : IPlugin
 				transition.Ref.Advance(player.Ref, time.Value.Frame);
 		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Build();
 
+		app.AddResource(new PassedEvents());
 		app.AddSystem((
 			Query<Data<AnimationPlayer, Read<AnimationGraphHandle>>, Optional<AnimationGraphHandle>> players,
 			Res<Assets<AnimationGraph>> graphs,
 			Res<Assets<AnimationClip>> clips,
+			ResMut<PassedEvents> events,
 			Res<Time> time) =>
 		{
 			foreach (var (player, handle) in players)
@@ -59,7 +61,7 @@ public struct AnimationPlugin : IPlugin
 				state.Steps.Clear();
 				state.Groups = null;
 				if (state.Active.Count > 0 && handle.IsValid() && graphs.Value.TryGet(handle.Ref.Value.Graph, out var graph))
-					state.Advance(graph, clips.Value, time.Value.Frame);
+					state.Advance(graph, clips.Value, time.Value.Frame, events.Value.Found);
 			}
 		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
 
@@ -71,6 +73,20 @@ public struct AnimationPlugin : IPlugin
 			Res<Assets<AnimationGraph>> _,
 			Local<TargetWork> work) => work.Value.Run(app, targets.Inner))
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
+
+		// A trigger runs its observers as soon as its system ends. Those of the players' system would see the pose of the last frame.
+		app.AddSystem((ResMut<PassedEvents> events, Commands commands) =>
+		{
+			foreach (var (player, passed) in events.Value.Found)
+				passed.Trigger(commands, player);
+			events.Value.Found.Clear();
+		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+	}
+
+	/// <summary>The events of the frame, from the system that finds them to the one that triggers them.</summary>
+	private sealed class PassedEvents
+	{
+		public readonly List<(ulong Player, ClipEvent Event)> Found = [];
 	}
 
 	// So that a system that sees the component for the first time changes that of one entity only.

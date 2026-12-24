@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Animation;
 
@@ -47,13 +48,28 @@ internal struct CurveSet
 	public Vector4 TranslationFrom, RotationFrom, ScaleFrom;
 }
 
-/// <summary>An asset: curves by the target that they move.</summary>
+/// <summary>What a clip triggers at a time of it. It does not change, so clips may share it.</summary>
+internal abstract class ClipEvent(float time)
+{
+	public readonly float Time = time;
+
+	public abstract void Trigger(Commands commands, ulong player);
+}
+
+internal sealed class ClipEvent<T>(float time, T value) : ClipEvent(time) where T : struct
+{
+	public override void Trigger(Commands commands, ulong player) => commands.Entity(player).EmitTrigger(value);
+}
+
+/// <summary>An asset: curves by the target that they move, and events.</summary>
 public sealed class AnimationClip
 {
 	private readonly Dictionary<AnimationTargetId, CurveSet> _curves = [];
+	// In the order in which they are passed. The second is not the first turned round: those of the same time keep their order.
+	private readonly List<ClipEvent> _events = [], _eventsBackwards = [];
 	private float _duration;
 
-	/// <summary>Length in seconds: the last key of all curves, unless it was set.</summary>
+	/// <summary>Length in seconds: the last key of all curves or the last event, unless it was set. Events after it are not triggered.</summary>
 	/// <exception cref="ArgumentOutOfRangeException">Set below 0, or to what is not finite.</exception>
 	public float Duration
 	{
@@ -94,7 +110,7 @@ public sealed class AnimationClip
 	}
 
 	/// <summary>
-	/// A new clip with the same curves and <see cref="Duration"/>, of which another difference is added below an
+	/// A new clip with the same curves, events and <see cref="Duration"/>, of which another difference is added below an
 	/// <see cref="AnimationGraph.AddAdditiveBlend"/>: that to the pose of <paramref name="reference"/>. Otherwise it is the difference to the first
 	/// key of each curve, which is none for a clip that holds one pose. Where nothing is added, the new clip plays like this one.
 	/// </summary>
@@ -114,7 +130,61 @@ public sealed class AnimationClip
 				ScaleFrom = others.Scale?.Sample(seconds) ?? curves.Scale?.Sample(0) ?? default,
 			});
 		}
+		clip._events.AddRange(_events);
+		clip._eventsBackwards.AddRange(_eventsBackwards);
 		return clip;
+	}
+
+	/// <summary>
+	/// Triggers a value whenever an animation of this clip passes a time of it, for the observers of <see cref="On{TEvent}"/>: those of the app, and
+	/// those of the entity with the <see cref="AnimationPlayer"/>. Lengthens <see cref="Duration"/> when it ends before.
+	/// </summary>
+	/// <remarks>
+	/// They run in <see cref="Stage.PostUpdate"/> after <see cref="TransformSystems.Propagate"/>, so they see the pose of the frame. In one frame each
+	/// event is triggered once at most, however often it is passed. An animation without a part, as its weight or that of a blend above it is 0,
+	/// triggers nothing; a mask does not count.
+	/// </remarks>
+	/// <param name="seconds">At the same time as another event, this one comes after it, also backwards.</param>
+	/// <param name="value">What the observers get.</param>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="seconds"/> is below 0 or not finite.</exception>
+	public void AddEvent<T>(float seconds, T value) where T : struct
+	{
+		if (!float.IsFinite(seconds) || seconds < 0)
+			throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "The time of an event is finite and not below 0.");
+		var added = new ClipEvent<T>(seconds, value);
+		var after = _events.FindIndex(other => other.Time > seconds);
+		_events.Insert(after < 0 ? _events.Count : after, added);
+		after = _eventsBackwards.FindIndex(other => other.Time < seconds);
+		_eventsBackwards.Insert(after < 0 ? _eventsBackwards.Count : after, added);
+		_duration = Math.Max(_duration, seconds);
+	}
+
+	internal bool HasEvents => _events.Count > 0;
+
+	/// <summary>Finds the events on the way of an animation, in the order in which it passes them, each once.</summary>
+	internal void FindEvents(in ActiveAnimation.Way way, ulong player, List<(ulong Player, ClipEvent Event)> found)
+	{
+		var events = CollectionsMarshal.AsSpan(way.IsBackwards ? _eventsBackwards : _events);
+		// With this sign times grow on the way.
+		var sign = way.IsBackwards ? -1 : 1;
+		var next = 0;
+		while (next < events.Length && (sign * events[next].Time < sign * way.From || way.IsFromGivenEnd && events[next].Time == way.From))
+			next++;
+		var ends = way.Ends;
+		// Once round at most.
+		for (var left = events.Length; left > 0; left--, next++)
+		{
+			if (next == events.Length)
+			{
+				if (ends-- == 0)
+					return;
+				next = 0;
+			}
+			if (ends == 0 && sign * events[next].Time >= sign * way.To)
+				return;
+			if (events[next].Time <= _duration)
+				found.Add((player, events[next]));
+		}
 	}
 
 	internal bool TryGetCurves(AnimationTargetId target, out CurveSet curves) => _curves.TryGetValue(target, out curves);
