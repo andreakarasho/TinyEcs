@@ -1787,6 +1787,11 @@ If you wrote a [device of your own](#another-implementation):
   `letter-spacing` of an `input` or a `textarea` do nothing. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
+- **A stalled desktop ends the game, on Vulkan.** When Windows takes over a second to give the window's next texture, as it can while other
+  programs keep the GPU busy, wgpu-native ends the process: "Error in wgpuSurfaceGetCurrentTexture", "Parent device is lost". The device is
+  not lost then, and the game cannot catch it. It is a mistake of wgpu, corrected in
+  [gfx-rs/wgpu#11000](https://github.com/gfx-rs/wgpu/pull/11000), which no wgpu-native has yet. DirectX 12 does not have it: set `WGPU_BACKEND` to
+  `dx12`, or call `Environment.SetEnvironmentVariable("WGPU_BACKEND", "dx12")` before `WgpuPlugin` is added.
 - **Two devices.** On Vulkan, an NVIDIA driver can crash when a device draws to a window while another
   device of the same process that did so is still open. Dispose the first one before that. One that was lost in the middle
   of a frame stays open whatever you do, as wgpu-native cannot free it: restart the game then.

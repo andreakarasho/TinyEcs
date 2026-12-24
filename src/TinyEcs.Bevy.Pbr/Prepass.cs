@@ -32,7 +32,7 @@ internal struct PrepassView
 internal struct PreviousTransform
 {
 	public Matrix4x4 World;
-	/// <summary>Of <see cref="Prepasses"/>: when it is not the last one, nothing is known. 0 for a new one, which no frame has as its last: the first is 2.</summary>
+	/// <summary>Of <see cref="Prepasses"/>: when it is not the last one, nothing is known. 0 for a new one, which no frame has as its last: the first is 2 or 3.</summary>
 	public uint Frame;
 }
 
@@ -233,8 +233,8 @@ internal sealed unsafe class Prepasses : IDisposable
 	private BufferId _bound;
 	private BindGroupId _group;
 	private readonly List<CameraRecord> _records = [];
-	// Goes on by one for each frame, and by two for the first and after one that did not reach the GPU.
-	private uint _frame, _sent;
+	// Goes on by one for each frame, and by two after one that did not reach the GPU. From 1 on, so that no frame has 0 as its last, also when others were drawn before this was there.
+	private uint _frame = 1, _sent;
 	private bool _isLost;
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
 	private readonly List<PrepassView> _views = [];

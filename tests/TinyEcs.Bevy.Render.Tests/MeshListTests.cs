@@ -468,6 +468,25 @@ public class MeshListTests
 		Assert.Equal(between switch { "drop" => 3, "hide" => 2, _ => 1 }, now);
 	}
 
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	[InlineData(3)]
+	public void NewMeshWasWhereItIs(int framesBefore3d)
+	{
+		using var h = new RenderHarness(camera: false, device: new BlankDevice());
+		for (var i = 0; i < framesBefore3d; i++)
+			h.Frame();
+		Assert.Equal((uint)framesBefore3d, h.GpuImages.FramesSent);
+		h.App.AddPlugin(new PbrPlugin());
+		h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 50)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = h.Target } });
+		Cube(h, h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()), h.App.GetResource<Assets<StandardMaterial>>().Add(new()), 7);
+		Frame(h);
+		var table = ListOf(h).Table;
+		Assert.Equal((1, 7), (table.Count, table.Worlds[0].Origin.X));
+		Assert.Equal(table.Worlds[0], table.Before[0]);
+	}
+
 	[Fact]
 	public void FirstFrameWithAnEffect()
 	{
