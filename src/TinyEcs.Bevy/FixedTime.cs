@@ -7,6 +7,9 @@ public partial class App
 	private static readonly Stage[] s_fixedStages =
 		[Stage.FixedFirst, Stage.FixedPreUpdate, Stage.FixedUpdate, Stage.FixedPostUpdate, Stage.FixedLast];
 
+	// Shows the time of the game until the frame ends.
+	private Time? _shown;
+
 	// A fixed step has run in this frame, or runs now.
 	private bool _stepped;
 
@@ -42,7 +45,10 @@ public partial class App
 	private void AdvanceClocks()
 	{
 		if (TryGetResource<Time>(out var time) && TryGetResource<Time.Real>(out var real) && TryGetResource<Time.Virtual>(out var game))
+		{
 			time.StartFrame(real, game);
+			_shown = time;
+		}
 	}
 
 	/// <summary>

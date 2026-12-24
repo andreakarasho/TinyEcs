@@ -275,7 +275,8 @@ public class Local<T> : ISystemParam where T : new()
 /// Reads the events of type T this reader has not read yet. An event is readable from the stage after
 /// the one it is sent in, as what a system queues on <see cref="Commands"/>, to the end of the next
 /// frame: a reader that does not run in between misses it. One in a fixed stage misses none: what it reads
-/// lasts until a fixed step has run, also while the game is paused.
+/// lasts until a fixed step has run, also while the game is paused. In the run condition of a fixed system that holds only
+/// once the condition has been asked for the first time.
 /// <para>
 /// A reader in a run condition reads too: in <c>RunIf</c>, put what else must hold in a <c>RunIf</c> of its
 /// own before it, or an event seen while that does not hold is gone for the condition.

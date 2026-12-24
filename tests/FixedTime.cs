@@ -122,6 +122,14 @@ public class FixedTimeTests
 		Frame(app, 0.2f);
 		Assert.Equal(6, steps);
 
+		// Shorter from Update on: more than a step is left, but nobody draws beyond the next one.
+		app.GetResource<Time.Fixed>().Accumulate(TimeSpan.FromMilliseconds(49));
+		var timestep = app.GetResource<Time.Fixed>().Timestep;
+		app.GetResource<Time.Fixed>().Timestep = TimeSpan.FromMilliseconds(1);
+		Assert.Equal(1, app.GetResource<Time.Fixed>().OverstepFraction);
+		app.GetResource<Time.Fixed>().DropWholeSteps();
+		app.GetResource<Time.Fixed>().Timestep = timestep;
+
 		// The first step of 50 ms leaves 150, which are three quarters of one of 200.
 		app.AddSystem((ResMut<Time.Fixed> time) => time.Value.Timestep = TimeSpan.FromMilliseconds(200)).InStage(Stage.FixedLast).Build();
 		Frame(app, 0.2f);
@@ -167,7 +175,6 @@ public class FixedTimeTests
 		app.AddSystem((Res<Time> time) => seen = (time.Value.Frame, time.Value.Total)).InStage(Stage.Update).Build();
 
 		app.GetResource<Time.Virtual>().RelativeSpeed = 2;
-		Frame(app, 0);
 		Frame(app, Step);
 		Assert.Equal([Step, Step], steps);
 		Assert.Equal((2 * Step, 2 * Step * 1000), seen);
@@ -209,8 +216,17 @@ public class FixedTimeTests
 		}).InStage(Stage.First).Build();
 		var steps = 0;
 		float total = 0;
-		app.AddSystem(() => steps++).InStage(Stage.FixedUpdate).Build();
-		app.AddSystem((Res<Time> time) => total = time.Value.Total).InStage(Stage.Update).Build();
+		var host = new List<float>();
+		app.AddSystem((Res<Time> time) =>
+		{
+			steps++;
+			host.Add(time.Value.HostTotal);
+		}).InStage(Stage.FixedUpdate).Build();
+		app.AddSystem((Res<Time> time) =>
+		{
+			total = time.Value.Total;
+			host.Add(time.Value.HostTotal);
+		}).InStage(Stage.Update).Build();
 		app.Update();
 		app.GetResource<Time.Virtual>().Pause();
 		app.Update();
@@ -220,6 +236,30 @@ public class FixedTimeTests
 		Assert.Equal(2, steps);
 		Assert.Equal(2 * Step * 1000, total);
 		Assert.Equal(4 * Step * 1000, app.GetResource<Time>().Total);
+		Assert.Equal([1, 1, 2, 3, 4, 4], host.Select(milliseconds => (int)(milliseconds / 1000 / Step)));
+	}
+
+	// As a server and a client in one process.
+	[Fact]
+	public void AppsThatShareTimeHaveTheirOwnPause()
+	{
+		var time = new Time();
+		App a = NewApp().AddResource(time), b = NewApp().AddResource(time), plain = new App(new World(), ThreadingMode.Single).AddResource(time);
+		(float, float) inA = default, inB = default;
+		a.AddSystem(plain.Update).InStage(Stage.PreUpdate).Build();
+		a.AddSystem((Res<Time> t) => inA = (t.Value.Frame, t.Value.Total)).InStage(Stage.Update).Build();
+		b.AddSystem((Res<Time> t) => inB = (t.Value.Frame, t.Value.Total)).InStage(Stage.Update).Build();
+		for (var i = 0; i < 4; i++)
+		{
+			if (i == 2)
+				a.GetResource<Time.Virtual>().Pause();
+			time.Frame = Step;
+			time.Total += Step * 1000;
+			a.Update();
+			b.Update();
+		}
+		Assert.Equal((0f, 2 * Step * 1000), inA);
+		Assert.Equal((Step, 4 * Step * 1000), inB);
 	}
 
 	// Nobody asked for a pause or another speed: the numbers are those of the host, to the last bit, and no frame is cut.
@@ -491,6 +531,7 @@ public class FixedTimeTests
 		var read = new List<string>();
 		app.AddSystem((EventReader<int> events, EventWriter<string> writer) => writer.Send("")).InStage(Stage.FixedUpdate).Build();
 		app.AddSystem((EventReader<string> events) => read.AddRange(events.Read())).InStage(Stage.Update).RunIf(_ => frame == 5).Build();
+		Frame(app, Step); // what comes after a step is not read in it
 		app.GetResource<Time.Virtual>().Pause();
 		for (; frame < 6; frame++)
 		{

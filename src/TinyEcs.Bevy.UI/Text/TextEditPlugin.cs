@@ -92,6 +92,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     public void Build(App app)
     {
+        app.AddPlugin(new TimePlugin());
         if (!app.HasResource<ActiveTextEdit>()) app.AddResource(new ActiveTextEdit());
         if (!app.HasResource<UiClipboard>()) app.AddResource(new UiClipboard());
         var edit = app.GetResource<ActiveTextEdit>();

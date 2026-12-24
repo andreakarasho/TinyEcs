@@ -155,7 +155,8 @@ public partial class App
 	/// A run condition that holds once every <paramref name="duration"/> of <see cref="Time"/> (Bevy's <c>on_timer</c>): of
 	/// the game's, or in a fixed stage of the steps'. When several have passed in one frame it holds once.
 	/// <code>app.AddSystem(SpawnWave).InStage(Stage.Update).RunIf(app.OnTimer(TimeSpan.FromSeconds(10))).Build();</code>
-	/// Each call makes a timer, for one system or one set. It goes on when it is asked: a <c>RunIf</c> before it that does
+	/// Each call makes a timer, for one system, or for one set with all its systems in one stage: it is ticked each time it is
+	/// asked, and a set is asked once per stage. It goes on when it is asked: a <c>RunIf</c> before it that does
 	/// not hold stops it.
 	/// </summary>
 	public Func<World, bool> OnTimer(TimeSpan duration)

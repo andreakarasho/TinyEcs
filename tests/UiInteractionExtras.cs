@@ -88,6 +88,26 @@ public class UiInteractionExtrasTests
 		Assert.Equal(1, ended);
 	}
 
+	// Carets, key repeat, held buttons and transitions too: nothing of the interface reads the time that a pause stops.
+	[Fact]
+	public void No_system_of_the_interface_reads_the_time_of_the_game()
+	{
+		var app = MakeApp();
+		app.AddPlugin(new UiTextEditPlugin()).AddPlugin(new UiWidgetsPlugin()).AddPlugin(new TinyEcs.Bevy.UI.Markup.MarkupPlugin());
+		var reads = app._stageRuntimes.Values.SelectMany(stage => stage.Systems).Select(system => system.System).OfType<ParameterizedSystem>()
+			.Select(system => (system.Name, system.GetAccess().ReadResources)).ToList();
+		Assert.Empty(reads.Where(system => system.ReadResources.Contains(typeof(Time))).Select(system => system.Name));
+		Assert.True(reads.Count(system => system.ReadResources.Contains(typeof(Time.Real))) >= 10);
+	}
+
+	[Fact]
+	public void The_text_editor_runs_without_the_other_plugins()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddResource(new Time());
+		app.AddPlugin(new UiTextEditPlugin());
+		app.Update();
+	}
+
 	[Fact]
 	public void HoverIntent_does_not_fire_for_untagged_entity()
 	{

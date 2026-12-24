@@ -21,9 +21,12 @@ public sealed partial class Time
 	private float _frame, _total;
 	private TimeSpan _delta;
 	private float _hostFrame, _hostTotal;
-	// How far the time of the game is behind the host's, in milliseconds.
-	private double _behind;
-	private float? _lastTotal;
+
+	/// <summary>
+	/// What the host wrote into <see cref="Total"/>, also in the stages where that is the game's time. For what runs in all
+	/// stages and must never see the clock go back; else read <see cref="Real"/>.
+	/// </summary>
+	public float HostTotal => _hostTotal;
 
 	/// <summary>Monotonic clock in milliseconds, accumulated from frame deltas.</summary>
 	public float Total
@@ -60,18 +63,13 @@ public sealed partial class Time
 		real.Set(FrameSeconds(_hostFrame), Seconds(_hostTotal / 1000.0));
 		game.Advance(real.Delta);
 
-		var passed = (double)_hostTotal - (_lastTotal ?? _hostTotal);
-		_lastTotal = _hostTotal;
 		var (frame, delta, speed) = (_hostFrame, real.Delta, game.EffectiveSpeed);
 		if (speed != 1)
 		{
-			var lost = passed * (1 - speed);
-			if (double.IsFinite(lost))
-				_behind += lost;
 			var seconds = real.Delta.TotalSeconds * speed;
 			(frame, delta) = ((float)seconds, FrameSeconds(seconds));
 		}
-		Shown = (frame, (float)(_hostTotal - _behind), delta);
+		Shown = (frame, game.TotalOf(_hostTotal), delta);
 	}
 
 	// TimeSpan.FromSeconds cuts what is less than a tick, and a sum of many frames would lag.
@@ -113,7 +111,8 @@ public sealed partial class Time
 
 	/// <summary>
 	/// The time of the game (Bevy's <c>Time&lt;Virtual&gt;</c>): it can be paused, and go slower or faster than
-	/// <see cref="Real"/>. What is set here counts from the next frame on.
+	/// <see cref="Real"/>. What is set here counts from the next frame on, and before the end of <c>Stage.First</c>
+	/// from this one.
 	/// </summary>
 	public sealed class Virtual : Clock
 	{
@@ -160,6 +159,19 @@ public sealed partial class Time
 
 		internal double EffectiveSpeed { get; private set; }
 
+		// How far the game is behind the host's Time.Total, in milliseconds. Here and not in Time, which apps may share.
+		private double _behind;
+		private float _lastTotal;
+
+		internal float TotalOf(float host)
+		{
+			var lost = ((double)host - _lastTotal) * (1 - EffectiveSpeed);
+			_lastTotal = host;
+			if (double.IsFinite(lost))
+				_behind += lost;
+			return (float)(host - _behind);
+		}
+
 		internal void Advance(TimeSpan real)
 		{
 			EffectiveSpeed = IsPaused ? 0 : _speed;
@@ -204,7 +216,7 @@ public sealed partial class Time
 		/// <summary>
 		/// <see cref="Overstep"/> as a part of the next step, from 0 to 1: how far to draw between the last two steps.
 		/// </summary>
-		public float OverstepFraction => (float)(Overstep / _timestep);
+		public float OverstepFraction => (float)Math.Min(1, Overstep / _timestep); // more when the timestep got shorter
 
 		internal void Accumulate(TimeSpan delta) => Overstep += delta;
 

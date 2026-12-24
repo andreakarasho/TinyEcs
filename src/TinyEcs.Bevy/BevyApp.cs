@@ -1589,8 +1589,8 @@ public partial class App
 		}
 		finally
 		{
-			if (TryGetResource<Time>(out var time))
-				time.ShowHost();
+			_shown?.ShowHost();
+			_shown = null;
 			EndRun(outerTick);
 		}
 	}

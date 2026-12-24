@@ -484,7 +484,7 @@ app.AddSystem((Res<KeyboardInput> keys, ResMut<Time.Virtual> game) =>
 .InStage(Stage.Update).Build();
 ```
 
-- It counts from the next frame on. While the game is paused `Time.Frame` is 0 and `Time.Total` stands: what moves by
+- It counts from the next frame on (set in `Stage.First`, from this one). While the game is paused `Time.Frame` is 0 and `Time.Total` stands: what moves by
   `Time` stops, animations too, but its systems run. To skip them, `.RunIf((Res<Time.Virtual> game) => !game.Value.IsPaused)`.
 - The UI reads `Time.Real`: its carets, double clicks and hover times go on in a pause menu. So should a menu of yours.
 - `game.Value.MaxDelta`, 250 ms, is the most that one frame adds to `Time.Virtual`, so that the game does not jump after
@@ -523,6 +523,7 @@ app.AddSystem((Query<Data<Transform, Read<Body>>> bodies, Res<Time.Fixed> steps)
 - `app.AddResource(Time.Fixed.FromHz(30))` sets the rate; `Timestep` of the resource changes it later.
 - **A pressed key is news for one frame**, which may have no step, or three. Send an event from `Stage.PreUpdate`, and
   read it in the step: what a fixed system reads waits until a step has run, also through a pause, and is read once.
+  Read it in the system: a reader in its `RunIf` is known only once it has been asked, and may miss events before that.
 
   ```csharp
   app.AddSystem((Res<KeyboardInput> keys, EventWriter<Jump> jumps) =>
@@ -572,7 +573,8 @@ app.AddSystem(Save).InStage(Stage.Last).RunIf(app.OnRealTimer(TimeSpan.FromMinut
 
 `OnTimer` goes by `Time`, so it stops while the game is paused, and in a fixed stage it goes by the steps. `OnRealTimer` goes by
 `Time.Real`. Each call makes one timer, for one system or one set: several systems on the same beat belong in a set, and
-several sets in a parent set. Conditions are asked in order until one does not hold, so put the timer first if it is to
+several sets in a parent set, all in one stage, as a set is asked once per stage and each time ticks the timer. For
+several stages, tick a `Time.Timer` in a resource in the first one. Conditions are asked in order until one does not hold, so put the timer first if it is to
 go on regardless of the others.
 
 ## Component bundles
