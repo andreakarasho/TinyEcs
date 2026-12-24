@@ -50,12 +50,14 @@ public sealed class GltfLoader : CompositeSystemParam
 	/// <param name="path">A .gltf or .glb file, as for <see cref="Load"/>.</param>
 	/// <param name="into">Gets them, as <see cref="Gltf.AddAnimations"/> says.</param>
 	/// <param name="name">What to call the animation, for a file with one; null for the names of the file.</param>
+	/// <exception cref="ArgumentNullException"><paramref name="into"/> is null.</exception>
 	/// <exception cref="ArgumentException"><paramref name="name"/> is given, and the file has several animations.</exception>
 	/// <exception cref="InvalidDataException">The file is damaged, needs an extension that is not read, or has no animations.</exception>
 	/// <exception cref="InvalidOperationException">There is no <see cref="AnimationPlugin"/>, or the model was unloaded, or its graph removed.</exception>
 	/// <exception cref="IOException">The file, or one it names, is missing or cannot be read.</exception>
 	public void LoadAnimations(string path, Gltf into, string? name = null)
 	{
+		ArgumentNullException.ThrowIfNull(into);
 		if (_clips is null || _graphs is null)
 			throw new InvalidOperationException($"There is no place for animations: add {nameof(AnimationPlugin)}.");
 		into.AddAnimations(path, _clips, _graphs, name);

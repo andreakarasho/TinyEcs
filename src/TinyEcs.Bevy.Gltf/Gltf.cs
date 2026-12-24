@@ -209,11 +209,12 @@ public sealed class Gltf
 		if (name is not null && file.Animations.Count > 1)
 			throw new ArgumentException($"{from} has {file.Animations.Count} animations, and a name is for a file with one.", nameof(name));
 		var moves = new GltfAnimations(file, from, GltfAnimations.IdsOf(file, out var ways));
+		List<string> warnings = [.. Warnings, .. file.AnimationWarnings.Select(warning => $"{from}: {warning}")];
+		if (moves.MissingFrom([.. _ids], ways) is { } missing)
+			warnings.Add(missing);
 
 		// Nothing below can fail.
-		Warnings = [.. Warnings, .. file.AnimationWarnings.Select(warning => $"{from}: {warning}")];
-		if (moves.MissingFrom([.. _ids], ways) is { } missing)
-			Warnings = [.. Warnings, missing];
+		Warnings = warnings;
 		AnimationGraph ??= graphs.Add(new());
 		Animations = [.. Animations, .. moves.Add(clips, graphs.GetMut(AnimationGraph.Value), name)];
 		// Not one node for each id: when the hashes of two are the same, a clip means both.

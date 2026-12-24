@@ -74,7 +74,10 @@ internal sealed class GltfAnimations
 		for (var node = first; node >= 0; node = ways[node].Parent)
 			way.Add(ways[node].Name);
 		way.Reverse();
-		var called = $"'{string.Join('/', way)}'";
+		// A chain of many nodes, or a long name, would fill the log.
+		const int End = 100;
+		var called = string.Join('/', way);
+		called = called.Length <= End * 2 ? $"'{called}'" : $"'{called[..End]} ... {called[^End..]}'";
 		return missing == moved
 			? $"{_name}: none of the {moved} nodes that its animations move is in the model, so they move nothing: the names have to be the same from the top of the file on, and the first is {called}"
 			: $"{_name}: {missing} of the {moved} nodes that its animations move are not in the model, the first is {called}";

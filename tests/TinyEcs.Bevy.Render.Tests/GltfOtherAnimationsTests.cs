@@ -294,6 +294,54 @@ public sealed class GltfOtherAnimationsTests : GltfModelTests
 		Assert.Equal(wanted.Select(w => $"both.glb: {w}"), gltf.Warnings.Skip(2));
 	}
 
+	// Its values are read once for both, and the mesh comes first.
+	[Fact]
+	public void DamagedNumbersThatAMeshHasTooAreWarnedOf()
+	{
+		AddBody();
+		var gltf = Load();
+		Add(gltf, Write("walk.glb", other =>
+		{
+			AddBonesTo(other);
+			var shared = other.Floats<Vector3>(new(float.NaN, 0, 0), new(1, 0, 0), new(0, 1, 0));
+			other.Mesh($"\"POSITION\":{shared}");
+			other.Animations.Add($$"""{"samplers":[{"input":{{other.Floats(0f, 1f, 2f)}},"output":{{shared}}}],"channels":[{"sampler":0,"target":{"node":{{Hips}},"path":"translation"} }]}""");
+		}));
+		Assert.Equal("walk.glb: accessors[0]: what is not a number is read as 0", Assert.Single(gltf.Warnings));
+	}
+
+	// 100 characters of each end stay, however long the way or a name on it is.
+	[Fact]
+	public void LongWayIsShortened()
+	{
+		AddBody();
+		var gltf = Load();
+		var (top, end) = (new string('t', 5_000), new string('e', 150));
+		Add(gltf, Write("walk.glb", other =>
+		{
+			AddBonesTo(other, top, end);
+			other.AddMoves("Walk", (Spine, 0, 1));
+		}));
+		Assert.EndsWith($" '{top[..100]} ... {end[..100]}'", Assert.Single(gltf.Warnings));
+	}
+
+	[Fact]
+	public void ModelLoadedWithoutTheAssetsForThem()
+	{
+		AddBody();
+		_gltf.AddMoves("Own", (1, 0, 8));
+		var gltf = Gltf.FromFile(_gltf.WriteGlb(), _h.Images, Meshes, Materials);
+		Add(gltf, WriteMoves("walk.glb", "Walk", (Hips, 0, 4)));
+		// Its own ones are still left out.
+		Assert.Contains("animations are left out", Assert.Single(gltf.Warnings));
+		Assert.Equal("Walk", Assert.Single(gltf.Animations).Name);
+		var root = Spawn(gltf);
+		World.Get<AnimationPlayer>(root).Play(gltf.Animation("Walk"));
+		Frame(.25f);
+		Assert.Equal(1, X(PartsOf(root).Hips));
+		Assert.False(World.Has<AnimatedBy>(PartsOf(root).Spine));
+	}
+
 	[Fact]
 	public void NameIsForOne()
 	{
@@ -375,6 +423,15 @@ public sealed class GltfOtherAnimationsTests : GltfModelTests
 		h.Frame();
 		Assert.Empty(h.Errors);
 		Assert.Contains(nameof(AnimationPlugin), Assert.IsType<InvalidOperationException>(error).Message);
+	}
+
+	[Fact]
+	public void LoaderNeedsAModel()
+	{
+		Exception? error = null;
+		_h.App.AddSystem((GltfLoader loader) => { error = Record.Exception(() => loader.LoadAnimations("walk.glb", null!)); }).InStage(Stage.Update).Build();
+		Frame(0);
+		Assert.Equal("into", Assert.IsType<ArgumentNullException>(error).ParamName);
 	}
 
 	[Theory]
