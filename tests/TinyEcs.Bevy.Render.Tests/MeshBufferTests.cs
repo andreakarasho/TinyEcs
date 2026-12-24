@@ -9,7 +9,7 @@ public sealed class MeshBufferTests
 {
 	private const int OneMegabyte = 1 << 20;
 	// Bytes of a MeshVertex, a MeshSurface, an index and a MeshJoints.
-	private const int Vertex = 36, Surface = 28, Index = 4, Joints = 16;
+	private const int Vertex = 36, Surface = 28, Index = 4, Joints = 20;
 	private const int FirstRoom = OneMegabyte / Vertex;
 
 	private static Assets<Mesh> MeshesOf(RenderHarness h) => h.App.GetResource<Assets<Mesh>>();
@@ -94,6 +94,60 @@ public sealed class MeshBufferTests
 		Assert.True(ranges.TryTake(5000, out var all));
 		Assert.Equal(0, all);
 		Assert.False(ranges.IsEmpty || ranges.TryTake(1, out _));
+	}
+
+	[Fact]
+	public void RangesGrow()
+	{
+		var ranges = new FreeRanges(0);
+		Assert.True(ranges.IsEmpty);
+		Assert.False(ranges.TryTake(1, out _));
+		ranges.Grow(10);
+		Assert.True(ranges.IsEmpty);
+		Assert.True(ranges.TryTake(6, out var first));
+		Assert.Equal(0, first);
+		// The gap of four at the end and the new five are one.
+		ranges.Grow(15);
+		Assert.False(ranges.TryTake(10, out _));
+		Assert.True(ranges.TryTake(9, out first));
+		Assert.Equal(6, first);
+		// With no gap at the end.
+		ranges.Grow(17);
+		Assert.True(ranges.TryTake(2, out first));
+		Assert.Equal((15, false), (first, ranges.TryTake(1, out _)));
+
+		var random = new Random(2);
+		ranges = new(100);
+		var taken = new bool[100];
+		var places = new List<(int First, int Count)>();
+		for (var i = 0; i < 2000; i++)
+		{
+			if (random.Next(20) == 0)
+			{
+				Array.Resize(ref taken, taken.Length + random.Next(1, 200));
+				ranges.Grow(taken.Length);
+			}
+			else if (places.Count > 0 && random.Next(5) < 2)
+			{
+				var at = random.Next(places.Count);
+				ranges.Give(places[at].First, places[at].Count);
+				taken.AsSpan(places[at].First, places[at].Count).Clear();
+				places.RemoveAt(at);
+			}
+			else
+			{
+				var count = random.Next(1, 100);
+				var expected = FirstGap(taken, count);
+				Assert.Equal(expected >= 0, ranges.TryTake(count, out first));
+				if (expected >= 0)
+				{
+					Assert.Equal(expected, first);
+					taken.AsSpan(first, count).Fill(true);
+					places.Add((first, count));
+				}
+			}
+			Assert.Equal((Array.LastIndexOf(taken, true) + 1, places.Count == 0), (ranges.End, ranges.IsEmpty));
+		}
 	}
 
 	[Fact]
@@ -484,8 +538,8 @@ public sealed class MeshBufferTests
 		RenderDevice device = RenderHarness.Device;
 		var stage = new ShaderStage("test", null, """
 			struct Out { @builtin(position) position: vec4f, @location(0) color: vec4f }
-			@vertex fn vertex(@builtin(vertex_index) index: u32, @location(11) joints: vec4u, @location(12) weights: vec4f) -> Out {
-				let is_right = all(joints == vec4u(1u, 300u, 65535u, 4u)) && all(abs(weights * 10.0 - vec4f(1.0, 2.0, 3.0, 4.0)) < vec4f(0.001));
+			@vertex fn vertex(@builtin(vertex_index) index: u32, @location(11) joints: vec4u, @location(12) weights: vec4f, @location(14) number: u32) -> Out {
+				let is_right = all(joints == vec4u(1u, 300u, 65535u, 4u)) && all(abs(weights * 10.0 - vec4f(1.0, 2.0, 3.0, 4.0)) < vec4f(0.001)) && number == index;
 				return Out(vec4f(f32(index % 2u) * 4.0 - 1.0, f32(index / 2u) * 4.0 - 1.0, 0.0, 1.0), select(vec4f(1.0, 0.0, 0.0, 1.0), vec4f(0.0, 1.0, 0.0, 1.0), is_right));
 			}
 			@fragment fn fragment(in: Out) -> @location(0) vec4f { return in.color; }
@@ -519,9 +573,11 @@ public sealed class MeshBufferTests
 	}
 
 	[GpuTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void MeshChangedEachFrameAllocatesNothing(bool withJoints)
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	public void MeshChangedEachFrameAllocatesNothing(bool withJoints, bool withTargets)
 	{
 		using var h = Both(64, 64);
 		// The largest is the third; every second one has no indices.
@@ -530,6 +586,8 @@ public sealed class MeshBufferTests
 			var mesh = Mesh.RegularPolygon(16, sides);
 			mesh.Colors = [.. Enumerable.Repeat(Vector4.One, sides)];
 			mesh = i % 2 == 0 ? mesh : Expanded(mesh);
+			if (withTargets)
+				mesh.MorphTargets = [.. Enumerable.Range(0, i % 3 + 1).Select(_ => new MorphTarget { Positions = new Vector3[mesh.Positions.Length] })];
 			return withJoints ? WithJoints(mesh) : mesh;
 		})];
 		var handle = MeshesOf(h).Add(shapes[0]);
