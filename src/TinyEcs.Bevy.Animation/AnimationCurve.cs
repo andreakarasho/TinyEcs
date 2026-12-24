@@ -24,8 +24,8 @@ internal enum AnimatedProperty : byte
 }
 
 /// <summary>
-/// The values of one property of a <c>Transform</c>, or of all <see cref="MorphWeights"/> of an entity, over time. Before the first key the first value holds, after the last the
-/// last. The arrays are kept, not copied, so curves can share them; do not change them afterwards.
+/// The values of one property of a <c>Transform</c>, or of all <see cref="MorphWeights"/> of an entity, over time. Before the first key the
+/// first value holds, after the last the last. The arrays are kept, not copied, so curves can share them; do not change them afterwards.
 /// </summary>
 public sealed class AnimationCurve
 {

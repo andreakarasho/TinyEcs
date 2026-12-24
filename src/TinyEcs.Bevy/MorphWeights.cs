@@ -3,8 +3,9 @@ namespace TinyEcs.Bevy;
 /// <summary>
 /// Component: how much of each morph target of a mesh is shown, by the number of the target. Animations write it, and the renderer reads it.
 /// One value may be given to many entities: each gets weights of its own when the observers of its insertion run, at the end of the stage, or
-/// in <see cref="Stage.PostUpdate"/> when it was written in place. The first of them keeps those behind the value, and others get a copy of
-/// them as they are then: for entities that are spawned later, make a new value.
+/// in <see cref="Stage.PostUpdate"/> when it was written in place: after that system has run they share it until the next frame. The first of them
+/// keeps those behind the value, and others get a copy of them as they are then: for entities that are spawned later, make a new value. Make one
+/// for each <see cref="App"/> too: entities of two of them that got the same value share it.
 /// </summary>
 /// <remarks>
 /// Use <see cref="Data{T0}"/> in a query to change weights, and <see cref="View{T0}"/> only to look: they are behind a reference, so the

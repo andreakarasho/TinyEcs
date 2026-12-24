@@ -39,14 +39,18 @@ public sealed class MorphDrawTests : BentScene
 		var mesh = Face(skin is not null);
 		var material = Standard.Add(new() { NormalMapTexture = Bumps() });
 		var face = Spawn(mesh, material, new float[3], skin, skin is null ? at : null);
+		// The GPU has them as half floats, which shows in the light on a normal map where a tangent is made of several.
+		var rounded = Face(skin is not null);
+		foreach (var target in rounded.MorphTargets!)
+			(target.Normals, target.Tangents) = (Rounded(target.Normals), Rounded(target.Tangents));
 		HashSet<string> pictures = [];
 		foreach (var weights in s_mixes)
 		{
 			weights.CopyTo(face.Get<MorphWeights>().Weights);
-			// The differences of normals are half floats, which shows where the light grazes it.
-			pictures.Add(Convert.ToHexString(IsDrawnAs(face, mesh, weights, material, skin, steps: 3)));
+			pictures.Add(Convert.ToHexString(IsDrawnAs(face, rounded, weights, material, skin, steps: 1)));
 		}
 		Assert.Equal(s_mixes.Length, pictures.Count);
+		static Vector3[]? Rounded(Vector3[]? all) => all?.Select(one => new Vector3((float)(Half)one.X, (float)(Half)one.Y, (float)(Half)one.Z)).ToArray();
 	}
 
 	public enum Kind { Opaque, Mask, Blend, Add, Lifted }
@@ -209,6 +213,33 @@ public sealed class MorphDrawTests : BentScene
 		Moved();
 		Go(0, 0);
 		Rests();
+	}
+
+	// The last frame is that of the old weights, on the differences of the new mesh.
+	[GpuTheory]
+	[BothWays]
+	public void MotionWithAnotherMesh(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var probe = new PrepassProbe(_h);
+		World.Entity(_camera).Set(new MotionBlur());
+		var face = Spawn(Square(), Standard.Add(new()), [0.1f, 0]);
+		Frame();
+		Frame();
+		var other = Square();
+		// Twice as wide as that of the first.
+		other.MorphTargets![0].Positions = [.. other.MorphTargets[0].Positions!.Select(at => at * 2)];
+		face.Get<Mesh3d>().Mesh = Meshes.Add(other);
+		face.Get<MorphWeights>()[0] = 0.3f;
+		Frame();
+		for (var x = 24; x < 40; x += 3)
+		{
+			var ray = RayOf(x, 32);
+			var now = Eye + ray * (Eye.Z / -ray.Z);
+			var before = now with { X = now.X / (1 + 2 * 0.3f) * (1 + 2 * 0.1f) };
+			Assert.True(probe.IsDrawn(x, 32));
+			Assert.InRange((OnScreen(now) - OnScreen(before) - probe.Motion(x, 32)).Length(), 0, 0.001f);
+		}
 	}
 
 	[GpuTheory]
@@ -751,7 +782,7 @@ public sealed class MorphDrawTests : BentScene
 	public void SystemsAreOrdered()
 	{
 		using var scene = new SkinScene();
-		Assert.DoesNotContain(scene.H.App.FindAmbiguities(), ambiguity => ambiguity.ToString()!.Contains("Morph"));
+		Assert.DoesNotContain(scene.H.App.FindAmbiguities(), ambiguity => ambiguity.ToString()!.Contains("Morph") || ambiguity.ToString()!.Contains("SkinPlace"));
 	}
 
 	[Fact]

@@ -9,14 +9,15 @@ public static class AnimationSystems
 {
 	/// <summary>
 	/// Goes on with all players by <see cref="Time.Frame"/> and writes the <see cref="Transform"/> and <see cref="MorphWeights"/> of what they move, in
-	/// <see cref="Stage.PostUpdate"/> before <see cref="TransformSystems.Propagate"/>. Order what changes an animated transform after it.
+	/// <see cref="Stage.PostUpdate"/> before <see cref="TransformSystems.Propagate"/>. Order what changes an animated transform, or animated weights, after it.
 	/// </summary>
 	public static readonly SystemSet Animate = new("animation:animate");
 }
 
 /// <summary>
 /// Moves entities by <see cref="AnimationClip"/>s: those with a <see cref="Transform"/>, an <see cref="AnimationTargetId"/> and an
-/// <see cref="AnimatedBy"/>, and the <see cref="MorphWeights"/> beside them. Adds <see cref="TransformPlugin"/>, and a <see cref="Time"/> when there is none, which the host moves on.
+/// <see cref="AnimatedBy"/>, and the <see cref="MorphWeights"/> beside them. Adds <see cref="TransformPlugin"/>, and a <see cref="Time"/>
+/// when there is none, which the host moves on.
 /// </summary>
 public struct AnimationPlugin : IPlugin
 {
