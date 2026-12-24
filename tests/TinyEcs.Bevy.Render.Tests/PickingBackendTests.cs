@@ -96,6 +96,32 @@ public class PickingBackendTests
 		Sprite(new(), new(20, 20));
 		var later = Sprite(new(), new(20, 20));
 		Assert.Equal(later.ID, Front(100, 50));
+		// A sprite before a mesh, wherever the pointer is on the two, and of two meshes the later one.
+		Sprite(new(), new(300, 300)).Set(Pickable.Ignore);
+		var circle = World.Entity().Set(new Transform()).Set(new Mesh2d { Mesh = Meshes.Add(Mesh.Circle(45)) });
+		var ring = World.Entity().Set(new Transform()).Set(new Mesh2d { Mesh = Meshes.Add(Mesh.RegularPolygon(40, 7)) });
+		for (var x = 70; x < 130; x++)
+			Assert.Equal(Math.Abs(x - 100) < 10 ? later.ID : ring.ID, Front(x, 50 + 0.3f));
+		Assert.Equal(circle.ID, Front(142, 50));
+	}
+
+	[Fact]
+	public void ATinyDifferenceOfZCounts()
+	{
+		Camera2();
+		var front = Sprite(Transform.FromXYZ(0, 0, 2e-5f), new(20, 20));
+		Sprite(Transform.FromXYZ(0, 0, 1e-5f), new(20, 20));
+		Assert.Equal(front.ID, Front(100, 50));
+	}
+
+	[Fact]
+	public void OfTwoCamerasOfOneOrderTheLaterDrawsOver()
+	{
+		Camera2();
+		Sprite(Transform.FromXYZ(0, 0, 5), new(20, 20));
+		Camera2(new Camera { ClearColor = ClearColorConfig.None }).Set(RenderLayers.Layer(1));
+		var over = Sprite(new(), new(20, 20)).Set(RenderLayers.Layer(1));
+		Assert.Equal(over.ID, Front(100, 50));
 	}
 
 	[Fact]

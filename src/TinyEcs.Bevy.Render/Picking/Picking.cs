@@ -49,6 +49,10 @@ public sealed class PointerHits
 		public ulong Entity;
 		public HitData Hit;
 		public float Order;
+		/// <summary>The <see cref="PointerRays.Entry.Turn"/> of the camera.</summary>
+		public int Turn;
+		/// <summary>The <see cref="HitData.Depth"/>, or what it was before it was rounded.</summary>
+		public double Depth;
 		public int Number;
 	}
 
@@ -58,11 +62,15 @@ public sealed class PointerHits
 	/// <param name="entity">One that is hit more than once counts where it is in front. 0 for something that is none, and only hides what is behind it.</param>
 	/// <param name="hit">Where. Of one order what has the least <see cref="HitData.Depth"/> is in front.</param>
 	/// <param name="order">What has a higher one is in front of all with a lower one. That of the world is the <see cref="Camera.Order"/>, that of the UI is above all.</param>
-	public void Add(ulong entity, in HitData hit, float order) => Entries.Add(new() { Entity = entity, Hit = hit, Order = order, Number = Entries.Count });
+	public void Add(ulong entity, in HitData hit, float order) => Add(entity, hit, order, 0, hit.Depth);
+
+	internal void Add(ulong entity, in HitData hit, float order, int turn, double depth)
+		=> Entries.Add(new() { Entity = entity, Hit = hit, Order = order, Turn = turn, Depth = depth, Number = Entries.Count });
 
 	// Of equal ones the first added is in front.
 	internal void Sort() => Entries.Sort(static (a, b) => a.Order != b.Order ? b.Order.CompareTo(a.Order)
-		: a.Hit.Depth != b.Hit.Depth ? a.Hit.Depth.CompareTo(b.Hit.Depth) : a.Number.CompareTo(b.Number));
+		: a.Turn != b.Turn ? b.Turn.CompareTo(a.Turn)
+		: a.Depth != b.Depth ? a.Depth.CompareTo(b.Depth) : a.Number.CompareTo(b.Number));
 }
 
 /// <summary>Resource: the entities that the pointer is over, settled in <see cref="PickingSystems.Hover"/>. Before that it is what was in the last frame.</summary>
@@ -94,7 +102,8 @@ public sealed class PickingSettings
 {
 	/// <summary>When false, the pointer is over nothing, and what it held down or dragged is cut off with a <see cref="PointerCancel"/>.</summary>
 	public bool IsEnabled { get; set; } = true;
-	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms.</summary>
+	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms. By <see cref="Time.Total"/>, which <c>SdlWindowPlugin</c> moves; a
+	/// host of your own has to.</summary>
 	public TimeSpan MultiClickInterval { get; set; } = TimeSpan.FromMilliseconds(500);
 }
 
@@ -157,6 +166,8 @@ internal sealed class PointerRays
 	{
 		public ulong Camera;
 		public int Order, Spawned;
+		/// <summary>How many cameras of the same order draw before it.</summary>
+		public int Turn;
 		public Ray3d Ray;
 		/// <summary>To where the camera sees; infinite for a perspective, which <see cref="Frustum"/> ends.</summary>
 		public float Length;
@@ -195,6 +206,11 @@ internal sealed class PointerRays
 		}
 		// As ExtractedViews.
 		Entries.Sort(static (a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Spawned.CompareTo(b.Spawned));
+		for (var i = 1; i < Entries.Count; i++)
+		{
+			if (Entries[i].Order == Entries[i - 1].Order)
+				Entries[i] = Entries[i] with { Turn = Entries[i - 1].Turn + 1 };
+		}
 		var last = Entries.FindLastIndex(static entry => entry.Covers);
 		if (last > 0)
 			Entries.RemoveRange(0, last);

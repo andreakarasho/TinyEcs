@@ -56,9 +56,10 @@ public struct SpritePickingPlugin : IPlugin
 			{
 				if (ray.Is3d || settings.Value.RequireMarkers && !cameras.Contains(ray.Camera))
 					continue;
-				picker.Value.Sprites(sprites, ray, settings.Value, images.Value, layouts.Value);
+				// At the same depth sprites are in front: they blend unless told otherwise, and what blends is drawn last.
 				picker.Value.Meshes(meshes2d, ray, settings.Value, meshes.Value);
-				picker.Value.AddTo(hits.Value, ray.Order);
+				picker.Value.Sprites(sprites, ray, settings.Value, images.Value, layouts.Value);
+				picker.Value.AddTo(hits.Value, ray);
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).Build();
 	}
@@ -70,17 +71,20 @@ internal sealed class SpritePicker
 	private readonly RayMeshes _rayMeshes = new();
 	private readonly List<SpriteQuad> _quads = [];
 	private readonly List<Vector3> _moved = [];
-	private readonly List<(ulong Entity, HitData Hit)> _hits = [];
+	private readonly List<(ulong Entity, HitData Hit, double Depth)> _hits = [];
 
 	public void Begin(Assets<Mesh> meshes) => _rayMeshes.Trim(meshes);
 
 	// Of two at the same depth the later one is drawn over the other, so it has to come first.
-	public void AddTo(PointerHits hits, float order)
+	public void AddTo(PointerHits hits, in PointerRays.Entry through)
 	{
 		for (var i = _hits.Count - 1; i >= 0; i--)
-			hits.Add(_hits[i].Entity, _hits[i].Hit, order);
+			hits.Add(_hits[i].Entity, _hits[i].Hit, through.Order, through.Turn, _hits[i].Depth);
 		_hits.Clear();
 	}
+
+	// Of what lies flat at a Z. In doubles, as the near plane is 1000 away: a float loses differences by which things are drawn in order.
+	private static double DepthOf(float z, in Ray3d ray) => ((double)z - ray.Origin.Z) / ray.Direction.Z;
 
 	// Whether to look at an entity at all: not at one that neither hears nor hides anything.
 	private static bool IsPicked(PtrRO<Pickable> pickable, bool isRequired) => pickable.IsValid() ? pickable.Ref.IsHoverable || pickable.Ref.ShouldBlockLower : !isRequired;
@@ -96,7 +100,8 @@ internal sealed class SpritePicker
 				continue;
 			ref readonly var world = ref global.Ref.Value;
 			// It lies flat at its Z, whatever turns it.
-			var distance = (world.M43 - ray.Origin.Z) / ray.Direction.Z;
+			var depth = DepthOf(world.M43, ray);
+			var distance = (float)depth;
 			if (!(distance >= 0 && distance <= through.Length))
 				continue;
 			var point = ray.At(distance);
@@ -115,7 +120,7 @@ internal sealed class SpritePicker
 			SpriteSlices.AppendQuads(sprite, anchor.Ref.Value, imageSize, layouts, _quads);
 			if (_quads.Count == 0 || cutoff >= 0 && !IsDrawnAt(sprite, at, images, cutoff))
 				continue;
-			_hits.Add((entity.Ref, new() { Camera = through.Camera, Depth = distance, Position = point, Normal = new(0, 0, ray.Direction.Z > 0 ? -1 : 1) }));
+			_hits.Add((entity.Ref, new() { Camera = through.Camera, Depth = distance, Position = point, Normal = new(0, 0, ray.Direction.Z > 0 ? -1 : 1) }, depth));
 		}
 	}
 
@@ -183,7 +188,11 @@ internal sealed class SpritePicker
 					continue;
 			}
 			if (_rayMeshes.Of(mesh.Ref.Mesh, meshes) is { } triangles && RayMath.TryHit(triangles, world, ray, CullMode.None, through.Length, _moved, out var hit))
-				_hits.Add((entity.Ref, new() { Camera = through.Camera, Depth = hit.Distance, Position = hit.Point, Normal = hit.Normal }));
+			{
+				// A flat one is as deep everywhere, whatever rounding makes of each point: else two at the same Z would take turns under a pointer that moves.
+				var depth = MathF.Abs(hit.Point.Z - world.M43) <= hit.Distance * 1e-6f ? DepthOf(world.M43, ray) : hit.Distance;
+				_hits.Add((entity.Ref, new() { Camera = through.Camera, Depth = (float)depth, Position = hit.Point, Normal = hit.Normal }, depth));
+			}
 		}
 	}
 }

@@ -1290,8 +1290,9 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
 - **Meshes** are hit by their triangles, from the sides that the `CullMode` of their material shows, and characters as their joints and faces bend them. What an alpha mask cuts out is hit too.
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
-- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node that paints is hit. A node with
-  `UiPointerEventsNone`, or that paints nothing, lets the pointer through. Its own events, such as `UiClick`, stay as they are.
+  At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
+- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
+  `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
   `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
 
@@ -1308,7 +1309,8 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
 `PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
 
-Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`.
+Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
+out by itself which cameras show its things at the pointer.
 
 ### Casting a ray
 
@@ -1332,7 +1334,7 @@ app.AddSystem((MeshRayCast rays, Query<View<GlobalTransform>, With<Turret>> turr
 - Entities are where they were last drawn: in `Stage.Update` that is the last frame.
 - For the ray of the cursor see [From the cursor to the world](#from-the-cursor-to-the-world).
 
-What it costs each frame on one core of the machine under [How fast](#the-render-app), with .NET 10, the shortest frames of three runs:
+What the stage costs each frame on one core of the machine under [How fast](#the-render-app), with .NET 10, the shortest frames of three runs:
 
 | Under the pointer | Time |
 |---|---|
@@ -1345,7 +1347,7 @@ What it costs each frame on one core of the machine under [How fast](#the-render
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer,
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `PointerOut` when the mouse leaves the window,
 an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window

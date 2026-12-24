@@ -15,7 +15,7 @@ namespace TinyEcs.Bevy.UI.Render;
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
 /// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>; an image is a <see cref="Handle{T}"/> or
 /// a <see cref="UiImageDraw"/> in <see cref="UiImage.ImageData"/>. Pages of markup show their images from files, unless
-/// <see cref="MarkupHooks.Image"/> is set. With a <see cref="PickingPlugin"/> its nodes get pointer events, and hide what is behind them in the window, unless a <see cref="Pickable"/> or
+/// <see cref="MarkupHooks.Image"/> is set. With a <see cref="PickingPlugin"/> its nodes with a <see cref="BackgroundColor"/>, a <see cref="Text"/>, a <see cref="UiCustom"/> or <see cref="UiContainsByBounds"/> get pointer events, and hide what is behind them in the window, unless a <see cref="Pickable"/> or
 /// <see cref="UiPointerEventsNone"/> lets the pointer through.
 /// Root nodes that touch can part or overlap by a pixel at fractional scales: put them in one root.
 /// </summary>
