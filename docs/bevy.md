@@ -155,6 +155,36 @@ that throws counts as false.
 - Systems without conflicting access run in parallel batches.
 - Batches preserve declaration order.
 
+## Systems on demand
+
+A system that is in no stage and runs when something asks for it: opening a chest, starting a wave, a button of the UI.
+
+```csharp
+SystemId startWave = app.RegisterSystem((Commands commands, Local<int> wave) => { /* ... */ });
+SystemId<int> heal = app.RegisterSystem((In<int> amount, Query<Data<Health>, With<Player>> players) =>
+{
+    foreach (var (_, health) in players)
+        health.Ref.Value += amount.Value;
+});
+
+app.AddObserver<On<Drunk>, Commands>((potion, commands) =>
+{
+    commands.RunSystemWith(heal, potion.Event.Strength);
+    commands.RunSystem(startWave);
+});
+```
+
+- `In<T>`, the first parameter, is what the run was given. For several values take a struct or a tuple.
+- `commands.RunSystem` runs it where commands apply: at the end of the stage, or at an `ApplyDeferred`. It sees what was queued
+  until there, runs alone, and the next one asked for sees its commands. One that always asks for itself never ends.
+- Outside of the app's own systems, `app.RunSystem(id)` and `app.RunSystemWith(id, input)` run it at once, with its commands and observers.
+- `app.RunSystemOnce((Query<Data<Health>> all) => ...)` needs no id: for tests and for setting up.
+- `app.UnregisterSystem(id)` takes it away; to run it is an error then.
+- An id is a small value for a component, a resource or a variable: `struct OnClick { public SystemId Run; }`.
+
+Not as in Bevy: systems return nothing (write to a variable or a resource), an id is no entity, commands do not register systems,
+and there are no cached ones (`run_system_cached`).
+
 ## System parameters
 
 A system can take 0–16 parameters, any order, any supported type.

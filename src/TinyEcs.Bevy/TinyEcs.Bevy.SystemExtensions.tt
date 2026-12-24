@@ -62,6 +62,54 @@ public static class SystemExtensions
 #>
 
 	// ============================================================================
+	// Systems on demand: RegisterSystem, with an input too, and RunSystemOnce
+	// ============================================================================
+<#
+    for (var i = 1; i <= MAX_PARAMS; ++i)
+    {
+        var generics = GenericParams(i);
+        var whereClause = WhereConstraints(i);
+#>
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<<#= generics #>>(this App app, Action<<#= generics #>> systemFn)
+		<#= whereClause #>
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<<#= generics #>>(this App app, Action<<#= generics #>> systemFn)
+		<#= whereClause #>
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+<#
+    }
+#>
+
+	/// <summary>Registers a system that is run with an input: <see cref="App.RunSystemWith"/>, <see cref="Commands.RunSystemWith"/>.</summary>
+	public static SystemId<TIn> RegisterSystem<TIn>(this App app, Action<In<TIn>> systemFn)
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, new ParameterizedSystem(_ => systemFn(input)), systemFn);
+	}
+<#
+    for (var i = 1; i < MAX_PARAMS; ++i)
+    {
+        var generics = GenericParams(i);
+        var whereClause = WhereConstraints(i);
+        var typed = string.Join(", ", Enumerable.Range(1, i).Select(n => $"T{n} p{n}"));
+#>
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, <#= generics #>>(this App app, Action<In<TIn>, <#= generics #>> systemFn)
+		<#= whereClause #>
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((<#= typed #>) => systemFn(input, <#= FuncParams(i) #>)), systemFn);
+	}
+<#
+    }
+#>
+
+	// ============================================================================
 	// RunIf Extensions - ISystemConfigurator
 	// ============================================================================
 <#

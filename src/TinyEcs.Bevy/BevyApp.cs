@@ -1172,7 +1172,7 @@ public partial class App
 	/// </summary>
 	public void RunSchedule(Stage schedule)
 	{
-		if (_runsInProgress > 0 || _world.IsDeferred || _world.IsMerging)
+		if (IsRunning)
 			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update, schedules or observers.");
 		if (_stageDescriptorByStage.ContainsKey(schedule) || !_stageRuntimes.ContainsKey(schedule))
 			throw new InvalidOperationException($"{schedule} is not a schedule. Did you call AddSchedule?");
@@ -1190,8 +1190,10 @@ public partial class App
 		}
 	}
 
-	// Frames and schedules of this app being run.
+	// Frames, schedules and systems on demand of this app being run.
 	private int _runsInProgress;
+
+	private bool IsRunning => _runsInProgress > 0 || _world.IsDeferred || _world.IsMerging;
 
 	private uint BeginRun()
 	{
@@ -1250,7 +1252,7 @@ public partial class App
 	/// </summary>
 	public ISystemStageSelector AddSystem(ISystem system)
 	{
-		var (descriptor, previous) = RegisterSystem(system);
+		var (descriptor, previous) = Describe(system);
 		return new SystemConfigurator(this, descriptor, previous);
 	}
 
@@ -1259,7 +1261,7 @@ public partial class App
 	/// </summary>
 	public App AddSystem(Stage stage, ISystem system)
 	{
-		var (descriptor, _) = RegisterSystem(system);
+		var (descriptor, _) = Describe(system);
 		AddSystemToStage(stage, descriptor);
 		return this;
 	}
@@ -1269,15 +1271,18 @@ public partial class App
 	/// create a fresh descriptor, advance the _previousSystem chain (used by .Chain()),
 	/// and return both the new descriptor and the prior one.
 	/// </summary>
-	private (SystemDescriptor Descriptor, SystemDescriptor? Previous) RegisterSystem(ISystem system)
+	private (SystemDescriptor Descriptor, SystemDescriptor? Previous) Describe(ISystem system)
 	{
 		// Wire ParameterizedSystem to this App so its params can fetch from AppState directly.
 		if (system is ParameterizedSystem ps)
 			ps.SetApp(this);
 
 		var descriptor = new SystemDescriptor(system) { App = this };
-		if (system is ApplyDeferred)
+		if (system is ApplyDeferred syncPoint)
+		{
 			descriptor.ThreadingMode = ThreadingMode.Single;
+			syncPoint.App = this;
+		}
 		var previous = _previousSystem;
 		_previousSystem = descriptor;
 		return (descriptor, previous);
@@ -1467,6 +1472,7 @@ public partial class App
 				SystemTicks.Advance(world);
 				world.EndDeferred();
 			}
+			app.RunAskedSystems();
 		}
 	}
 
@@ -1609,6 +1615,7 @@ public partial class App
 
 			// Auto-flush observers after startup stage
 			_world.FlushObservers();
+			RunAskedSystems();
 		}
 		else
 		{
@@ -1657,6 +1664,7 @@ public partial class App
 		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
 		_world.FlushObservers();
 		ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+		RunAskedSystems();
 	}
 
 	private long _profNextReportTs;
@@ -2261,10 +2269,22 @@ public static class AppExtensions
 		return app.AddSystem(new FunctionalSystem(systemFn));
 	}
 
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem(this App app, Action<TinyEcs.World> systemFn) => app.RegisterSystem(new FunctionalSystem(systemFn));
+
 	public static ISystemStageSelector AddSystem(this App app, Action systemFn)
 	{
 		return app.AddSystem(new FunctionalSystem(_ => systemFn()));
 	}
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem(this App app, Action systemFn) => app.RegisterSystem(new FunctionalSystem(_ => systemFn()));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce(this App app, Action<TinyEcs.World> systemFn) => app.RunSystemOnce(new FunctionalSystem(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce(this App app, Action systemFn) => app.RunSystemOnce(new FunctionalSystem(_ => systemFn()));
 
 	// Direct stage API - stage parameter first
 	public static App AddSystem(this App app, Stage stage, Action<TinyEcs.World> systemFn)

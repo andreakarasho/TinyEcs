@@ -208,6 +208,297 @@ public static class SystemExtensions
 	}
 
 	// ============================================================================
+	// Systems on demand: RegisterSystem, with an input too, and RunSystemOnce
+	// ============================================================================
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1>(this App app, Action<T1> systemFn)
+		where T1 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1>(this App app, Action<T1> systemFn)
+		where T1 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2>(this App app, Action<T1, T2> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2>(this App app, Action<T1, T2> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3>(this App app, Action<T1, T2, T3> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3>(this App app, Action<T1, T2, T3> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4>(this App app, Action<T1, T2, T3, T4> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4>(this App app, Action<T1, T2, T3, T4> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5>(this App app, Action<T1, T2, T3, T4, T5> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5>(this App app, Action<T1, T2, T3, T4, T5> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6>(this App app, Action<T1, T2, T3, T4, T5, T6> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6>(this App app, Action<T1, T2, T3, T4, T5, T6> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7>(this App app, Action<T1, T2, T3, T4, T5, T6, T7> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7>(this App app, Action<T1, T2, T3, T4, T5, T6, T7> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new() where T16 : ISystemParam, new()
+		=> app.RegisterSystem(SystemFunctionAdapters.Create(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16>(this App app, Action<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new() where T16 : ISystemParam, new()
+		=> app.RunSystemOnce(SystemFunctionAdapters.Create(systemFn));
+
+	/// <summary>Registers a system that is run with an input: <see cref="App.RunSystemWith"/>, <see cref="Commands.RunSystemWith"/>.</summary>
+	public static SystemId<TIn> RegisterSystem<TIn>(this App app, Action<In<TIn>> systemFn)
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, new ParameterizedSystem(_ => systemFn(input)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1>(this App app, Action<In<TIn>, T1> systemFn)
+		where T1 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1) => systemFn(input, p1)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2>(this App app, Action<In<TIn>, T1, T2> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2) => systemFn(input, p1, p2)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3>(this App app, Action<In<TIn>, T1, T2, T3> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3) => systemFn(input, p1, p2, p3)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4>(this App app, Action<In<TIn>, T1, T2, T3, T4> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4) => systemFn(input, p1, p2, p3, p4)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5) => systemFn(input, p1, p2, p3, p4, p5)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6) => systemFn(input, p1, p2, p3, p4, p5, p6)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7) => systemFn(input, p1, p2, p3, p4, p5, p6, p7)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10, T11 p11) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10, T11 p11, T12 p12) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10, T11 p11, T12 p12, T13 p13) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10, T11 p11, T12 p12, T13 p13, T14 p14) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14)), systemFn);
+	}
+
+	/// <inheritdoc cref="RegisterSystem{TIn}(App, Action{In{TIn}})"/>
+	public static SystemId<TIn> RegisterSystem<TIn, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Action<In<TIn>, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15> systemFn)
+		where T1 : ISystemParam, new() where T2 : ISystemParam, new() where T3 : ISystemParam, new() where T4 : ISystemParam, new() where T5 : ISystemParam, new() where T6 : ISystemParam, new() where T7 : ISystemParam, new() where T8 : ISystemParam, new() where T9 : ISystemParam, new() where T10 : ISystemParam, new() where T11 : ISystemParam, new() where T12 : ISystemParam, new() where T13 : ISystemParam, new() where T14 : ISystemParam, new() where T15 : ISystemParam, new()
+	{
+		var input = new In<TIn>();
+		return app.RegisterSystem(input, SystemFunctionAdapters.Create((T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8, T9 p9, T10 p10, T11 p11, T12 p12, T13 p13, T14 p14, T15 p15) => systemFn(input, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15)), systemFn);
+	}
+
+	// ============================================================================
 	// RunIf Extensions - ISystemConfigurator
 	// ============================================================================
 

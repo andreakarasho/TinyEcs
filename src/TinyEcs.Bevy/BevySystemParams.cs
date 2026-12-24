@@ -601,6 +601,18 @@ public class Commands : ISystemParam
 	}
 
 	/// <summary>
+	/// Runs a system of <see cref="App.RegisterSystem(ISystem)"/> at the next point where commands apply: the end of this
+	/// stage, or an <see cref="ApplyDeferred"/> in it. It sees everything that was queued until there, and the systems
+	/// asked for run in that order, each with the commands of the one before applied.
+	/// </summary>
+	public void RunSystem(SystemId id)
+		=> _localCommands.Add(RentBox(new RunSystemCommand(id.System ?? throw OnDemandSystem.NotRegistered())));
+
+	/// <summary><see cref="RunSystem"/> with an input for the system.</summary>
+	public void RunSystemWith<TIn>(SystemId<TIn> id, TIn input)
+		=> _localCommands.Add(RentBox(new RunSystemWithCommand<TIn>(id.System ?? throw OnDemandSystem.NotRegistered(), input)));
+
+	/// <summary>
 	/// Trigger a custom observer event.
 	/// </summary>
 	public void EmitTrigger<TEvent>(TEvent evt) where TEvent : struct
