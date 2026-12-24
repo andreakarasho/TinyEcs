@@ -18,12 +18,20 @@ The first one works without the other two, also on a server without a GPU. Check
 Reference `TinyEcs.Bevy.Gltf`, and what [a window](render.md#quick-start) needs.
 
 ```csharp
+using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
+using TinyEcs.Bevy.Input;   // for the key further below
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Render.Wgpu;
+using TinyEcs.Bevy.Sdl;
+using TinyEcs.Bevy.Windowing;
 
-struct Fox;
-
+var app = new App();
+app.AddPlugin(new SdlWindowPlugin { Title = "Fox", Size = new Vector2(1280, 720) });
+app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
 app.AddPlugin(new AnimationPlugin());
 
@@ -37,7 +45,17 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
     commands.InsertResource(fox);
 })
 .InStage(Stage.Startup).Build();
+
+while (!app.GetResource<WindowEvents>().CloseRequested)
+    app.Update();
+
+app.GetResource<RenderApp>().Dispose();
+app.GetResource<SdlWindow>().Dispose();
+
+struct Fox;
 ```
+
+`PbrPlugin` comes after the window and `WgpuPlugin`.
 
 `fox.Animation("Walk")` names an animation of the file, and `fox.Animation(0)` the first one; `fox.Animations` lists them. The camera and the light are up to you, as for [any model](render.md#models).
 
@@ -61,18 +79,19 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 - It only knows what it started itself. What was started with `player.Play` plays on beside it: start the first animation through the transitions too, as above.
 - What fades out is stopped at the end of the fade, or at once when it is paused.
 
-This goes back to walking when a jump, which is played once, has ended. The jump is still there while it fades out, hence the second condition:
+This goes back to walking when all that plays has ended, as a jump does, which is played once. What repeats never ends, so a run that you start in the middle of the jump goes on:
 
 ```csharp
 app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf> fox) =>
 {
-    var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
     foreach (var (player, transitions) in foxes)
-        if (player.Ref.Animation(jump) is { IsFinished: true } && !player.Ref.IsPlaying(walk))
-            transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+        if (player.Ref.AllFinished)
+            transitions.Ref.Play(ref player.Ref, fox.Value.Animation("Walk"), TimeSpan.FromSeconds(0.2)).Repeat();
 })
 .InStage(Stage.Update).Build();
 ```
+
+`AllFinished` is true too when nothing plays.
 
 ## The player
 
@@ -90,7 +109,7 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 - `Repeat()`, or `SetRepeat(RepeatAnimation.Count(3))`. Without it an animation is played once, and holds its last pose until you stop it.
 - `SetSpeed(2)` is twice as fast. Below 0 it runs backwards: go to its end first, with `SeekTo`.
 - `SetWeight(0.3f)`, for [several at once](#several-at-once). The transitions set it for what they play.
-- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek: only `Replay` and `Start` make it play again. Both keep speed, weight, repetition and pause.
+- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek: `Replay` and `Start` play it again from the beginning, and keep speed, weight, repetition and pause. `Repeat()`, or a `SetRepeat` with more times than it was played, makes it go on.
 - `SeekTime`, `Completions`, `IsFinished`, `IsPaused`, `Speed` and `Weight` tell how it stands. `Completions` stops at the number of times that it was to be played.
 
 **A player is a small value, and each entity has a state of its own.** Give the same value to a hundred foxes that you spawn together, and each goes its own way from the first frame on. The first of them keeps the state behind the value, though:
@@ -155,7 +174,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
 - `Duration` is the last key of all curves. Set it for a pause before it repeats.
-- Of several parts, as the turret and the barrel of a tank, each has an id and the `AnimatedBy` of the tank. `AnimationTargetId.FromNames("Turret", "Barrel")` is made of the names on the way from the player to the entity, and is the same in every program. So a clip fits every skeleton with the same names.
+- Of several parts, as the turret and the barrel of a tank, each has an id and the `AnimatedBy` of the tank. `AnimationTargetId.FromNames("Turret", "Barrel")` is made of the names on the way from the player to the entity, and is the same in every program. So a clip fits every skeleton that has the same names on the way, once its entities have their ids: those of a glTF model get them only [for animations of their own file](#animations-from-another-file).
 
 A system that adds something to an animation, such as a head that looks at something, comes after it:
 
@@ -238,21 +257,75 @@ What `Spawn` returns has an `AnimationPlayer` that plays nothing yet, and the `A
 - A mesh whose skin has joints outside of the spawned scene is drawn unbent, which is a warning.
 - Not read, with a warning: morph targets, and more than four joints for a vertex (`JOINTS_1`).
 
+### Animations from another file
+
+`Spawn` gives an `AnimationTargetId` and an `AnimatedBy` only to the nodes that an animation of that same file moves. A character without animations gets none, and one with a single animation of its spine gets them for its spine alone. When the character is in one file and its animations are in
+another, play them with the graph of the other file, and add what is missing yourself:
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf) =>
+{
+    var moves = gltf.Load("Content/moves.glb");
+    AnimationPlayer player = new();
+    player.Play(moves.Animation("Walk")).Repeat();
+    gltf.Load("Content/knight.glb").Spawn(commands)
+        .Insert(player)
+        .Insert(new AnimationGraphHandle { Graph = moves.AnimationGraph!.Value });
+})
+.InStage(Stage.Startup).Build();
+
+app.AddSystem((
+    Commands commands,
+    Query<View<GltfName>, Filter<Added<GltfName>, Without<AnimationTargetId>>> added,
+    Query<View<GltfName>> names,
+    Query<View<Parent>> parents,
+    Query<View<AnimationPlayer>> players) =>
+{
+    foreach (var (node, _) in added)
+    {
+        // The names from below the player down to the node.
+        List<string> path = [];
+        var above = node.Ref;
+        while (names.Contains(above) && parents.Contains(above))
+        {
+            var (_, name) = names.Get(above);
+            var (_, parent) = parents.Get(above);
+            path.Insert(0, name.Ref.Value);
+            above = parent.Ref.Id;
+        }
+        if (players.Contains(above))
+            commands.Entity(node.Ref).Insert(AnimationTargetId.FromNames([.. path])).Insert(new AnimatedBy { Player = above });
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+`Parent` needs `using TinyEcs;`. The second system sees each node once, right after it was spawned. The names have to be the same from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. Neither do nodes without a name, nor all but the first of sisters with the same one, nor what is
+below them: their ids are made [from their places](#gltf-files).
+
 ## It does not move
 
 1. *Is there an `AnimationPlugin`?* A `GltfLoader` without one leaves the animations out, which is in `Warnings`.
 2. *Does something play?* `Spawn` alone starts nothing.
 3. *Is the player beside the graph?* The nodes are those of the `AnimationGraphHandle` on the same entity. *Silent.*
 4. *Does time go on?* `Time.Frame` is 0 when nobody sets it. *Silent.*
-5. *Do the names fit?* In code the `AnimationTargetId` of the entity has to be that of the clip, and its `AnimatedBy` has to name the player. *Silent.*
+5. *Do the names fit?* The `AnimationTargetId` of the entity has to be that of the clip, and its `AnimatedBy` has to name the player. A glTF model has neither for the animations of [another file](#animations-from-another-file). *Silent.*
 6. *Does it start anew in each frame?* `Start`, and `Play` of the transitions, go to the beginning.
-7. *Does it jump back?* An animation is played once unless you say `Repeat()`; a system of yours that writes the same `Transform` in `Stage.Update` is overwritten.
+7. *Does it stop?* An animation is played once, and then holds its last pose, unless you say `Repeat()`.
+8. *Do you move it yourself?* What a system of yours writes into the same `Transform` before `AnimationSystems.Animate` is overwritten.
 
 ## What it costs
 
-1,000 characters of 24 joints that all walk take about 1.3 ms of the CPU in a frame with Vulkan, and 1 ms with DirectX 12: [the table](render.md#many-things) says how that was measured.
+1,000 characters of 24 joints that all walk take 1 to 1.7 ms of the CPU in a frame: [the table](render.md#many-things) says how that was measured. What saves some of it, measured on the same machine when they took 1.7 ms:
 
-- **A crowd that stands costs nearly as much as one that walks.** What is saved is the players; where the joints are is computed and sent in every frame, for each skin that is not hidden, also for one outside of the view. Hide what is far away.
+| | Saves of the 1.7 ms | |
+|---|---|---|
+| `PauseAll()`, or an animation that is over | nothing | It holds its pose, which is mixed and written in every frame all the same |
+| `StopAll()`, or no player | 0.4 to 0.5 ms | Nothing is mixed or written. The joints stay as they are, so it looks like a pause |
+| Hiding | 0.1 to 0.2 ms, and what the GPU does for it | Only the matrices of its joints are not computed. The player goes on, and the `Transform`s of the joints and the box around them are computed |
+| Despawning | all | |
+
+- A character outside of the view costs the CPU as much as one in it, but it is not drawn. For a crowd far away stop the players, and despawn whom nobody will miss.
 - The GPU bends each vertex anew in each pass: once for the picture, once for each shadow map that sees it, and once for the prepass.
 - Nothing is allocated in a frame.
 

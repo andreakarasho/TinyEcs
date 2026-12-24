@@ -74,18 +74,20 @@ sealed class OverlayPlugin : IPlugin
 			}
 		}).InStage(Stage.Update).Build();
 
-		app.AddSystem((Query<Data<Text>, With<AnimationLabel>> labels, Local<int> shown) =>
+		if (app.HasResource<ModelAnimation>())
 		{
-			foreach (var (label, text) in labels)
+			app.AddSystem((Query<Data<Text>, With<AnimationLabel>> labels, Res<ModelAnimation> animation, Local<int> shown) =>
 			{
-				var animation = app.GetResource<ModelAnimation>();
-				if (shown.Value == animation.Index + 1)
+				if (shown.Value == animation.Value.Index + 1)
 					return;
-				shown.Value = animation.Index + 1;
-				text.Ref.Value = $"N: next animation ({animation.Name})";
-				labels.SetChanged<Text>(label.Ref);
-			}
-		}).InStage(Stage.Update).Build();
+				shown.Value = animation.Value.Index + 1;
+				foreach (var (label, text) in labels)
+				{
+					text.Ref.Value = $"N: next animation ({animation.Value.Name})";
+					labels.SetChanged<Text>(label.Ref);
+				}
+			}).InStage(Stage.Update).Build();
+		}
 
 		app.AddSystem((Query<Data<Text>, With<FrameTimeLabel>> labels, Res<Time> time, Local<Average> since) =>
 		{

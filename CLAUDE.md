@@ -440,7 +440,7 @@ With `--screenshot` the 3D sample has a fixed clock: the same frame gives the sa
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 
 - `TinyEcs.Bevy.Animation` references `TinyEcs.Bevy` alone, and `TinyEcs.Bevy.Pbr` does not reference it: they meet in the `Transform`s of the joints. `Gltf` references both.
-- Set `AnimationSystems.Animate` in `Stage.PostUpdate`, before `TransformSystems.Propagate`: transitions, then players (`AnimationPlayer.Steps` is what to blend), then targets in parts. A target finds its player with `World.TryGetRow` and writes its own `Transform`.
+- Set `AnimationSystems.Animate` in `Stage.PostUpdate`, before `TransformSystems.Propagate`: transitions, then players (`AnimationPlayer.PlayerState.Steps` is what to blend), then targets in parts. A target finds its player with `World.TryGetRow` and writes its own `Transform`.
 - `AnimationPlayer` and `AnimationTransitions` are structs around a class. `EntityState.Entity` says whose it is; an entity with the state of another gets a copy, before the first frame that plays it.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.

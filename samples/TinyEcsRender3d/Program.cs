@@ -57,6 +57,13 @@ if (screenshot is not null)
 		.InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 }
 
+// Before the overlay, which has a line for its animations.
+if (model is not null && !Model.TryAdd(app, model, hasKeys: screenshot is null))
+{
+	Close();
+	return 1;
+}
+
 FrameTimes? times = null;
 if (count is not null)
 {
@@ -82,11 +89,6 @@ else
 		app.AddPlugin(new FlyCameraPlugin());
 		app.AddPlugin(new EffectKeysPlugin());
 	}
-}
-if (model is not null && !Model.TryAdd(app, model, hasKeys: screenshot is null))
-{
-	Close();
-	return 1;
 }
 
 var events = app.GetResource<WindowEvents>();

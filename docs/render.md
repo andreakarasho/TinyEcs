@@ -618,7 +618,7 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 | Things at rest | A comparison each, their transform and their visibility. With culling on the GPU nothing is sent; on the CPU what is seen is sent in every frame. |
 | Things that move | The same, and with culling on the GPU their matrices are sent. |
 | Things that come and go | The list of their material type is made anew in that frame, and all of it is sent. |
-| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, seen or not. They have a list of their own beside that of the other things of their material type. |
+| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, in view or not. They have a list of their own beside that of the other things of their material type. |
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
@@ -645,10 +645,10 @@ The times of a frame, the CPU part of it, measured without a window at 1920x1080
 | moving, a tenth in view | 3.3 to 4.1 ms | 3.9 to 4.0 ms |
 | 1,000 cubes (the CPU culls) | 0.23 to 0.24 ms | 0.28 to 0.29 ms |
 | 1,000 [characters](animation.md) of 24 joints that all walk, each at another time of its step | 1.3 to 2.8 ms | 1.1 to 3.7 ms |
-| the same characters, standing | 1.2 to 4.6 ms | 0.91 to 2.4 ms |
+| the same characters without a player, standing | 1.2 to 4.6 ms | 0.91 to 2.4 ms |
 | the same scene without them | 0.43 to 0.93 ms | 0.37 to 0.61 ms |
 
-Those with characters are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
+The last three are of a scene with one cube, `--stress 1 --characters 1000 --size 1920x1080 --frames 360 --screenshot out.png` of the [sample](#3d-and-light), with `--still` for those that stand. They are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
 and 0.7 and 0.5 ms without.
 
 ### Models
@@ -1879,7 +1879,7 @@ Three things changed when meshes with joints began to [move](animation.md):
 - **The culling shaders** are compiled when a list first goes to the GPU: one frame takes 56 to 170 ms longer.
 - **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
   0.25 ms more at full load than when the CPU culls.
-- **Characters.** The GPU bends their vertices anew in each pass, and one that stands costs the CPU nearly what one that walks does: see [what it costs](animation.md#what-it-costs). What is not there yet is [listed](animation.md#what-is-not-there-yet).
+- **Characters.** The GPU bends their vertices anew in each pass, and hiding or pausing one saves the CPU little or nothing: see [what does](animation.md#what-it-costs). What is not there yet is [listed](animation.md#what-is-not-there-yet).
 - **Memory for many things.** The buffers of 3D instances, of joints and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
   despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
   [prepass](#the-prepass) is freed, when no camera has an effect any more.

@@ -215,7 +215,8 @@ public class Sample3dTests
 		{
 			Frame(h, Step);
 			var now = BentOf(h, body);
-			// What stays on the floor goes backwards as fast as the figure walks forwards, 16 mm in a step, but for a little where the foot rolls onto it and off it.
+			// What stays on the floor goes backwards as fast as the figure walks forwards, 16 mm in a step, but for 3.1 mm at most: as the heel lands
+			// the foot turns about its ball, which is 0.03 above the sole and 0.18 in front of the heel, by up to 0.059 in a step while it is still tipped by 0.125. That is 0.059 * (0.03 + 0.18 * 0.125).
 			for (var vertex = 0; vertex < now.Length; vertex++)
 			{
 				if (before[vertex].Y > 0.001f || now[vertex].Y > 0.001f)

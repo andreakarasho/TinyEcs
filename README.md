@@ -721,6 +721,8 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d    # 3D
 `TinyEcs.Bevy.Animation` plays the animations of glTF models, and clips made in code for any entity with a `Transform`, with the names and defaults of Bevy. It knows no renderer.
 Start with [docs/animation.md](docs/animation.md). The 3D sample above has a figure that walks and waves; `-- --model fox.glb` plays the animations of a file.
 
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
 ## Audio
 
 `TinyEcs.Bevy.Audio` plays files, samples and tones, with the names and defaults of Bevy. The sound library, SDL_mixer, is only in `TinyEcs.Bevy.Audio.Sdl`.

@@ -861,10 +861,9 @@ public class DocExamples
 
 		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
 		{
-			var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
 			foreach (var (player, transitions) in foxes)
-				if (player.Ref.Animation(jump) is { IsFinished: true } && !player.Ref.IsPlaying(walk))
-					transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+				if (player.Ref.AllFinished)
+					transitions.Ref.Play(ref player.Ref, fox.Value.Animation("Walk"), TimeSpan.FromSeconds(0.2)).Repeat();
 		})
 		.InStage(Stage.Update).Build();
 
@@ -888,6 +887,91 @@ public class DocExamples
 		Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
 		Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
 		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Jump")));
+
+		// Run is pressed while it jumps, which ends while it fades out.
+		h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation("Jump"), TimeSpan.Zero);
+		Assert.Equal(5, XOfHips(app, 0.4f), 1e-4f);
+		keyboard.SetSnapshot([KeyCode.R]);
+		keyboard.Update(0);
+		Assert.Equal(5 * 0.2f + 3 * 0.8f, XOfHips(app, 0.2f), 1e-4f);
+		keyboard.SetSnapshot([]);
+		keyboard.Update(0);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Walk")));
+		Assert.Empty(h.Errors);
+	}
+
+	// The character has no animations, or one that moves its spine alone, so that only that has an id.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AnimationsFromAnotherFile(bool nods)
+	{
+		void Write(string path, bool isCharacter)
+		{
+			using var file = new GltfBuilder();
+			// In another order, as the names count and not the places.
+			file.Nodes.Add(isCharacter ? """{"name":"Spine"}""" : """{"name":"Hips","children":[1]}""");
+			file.Nodes.Add(isCharacter ? """{"name":"Hips","children":[0]}""" : """{"name":"Spine"}""");
+			var (times, turns) = (file.Floats(0f, 1f), file.Floats(Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1)));
+			if (!isCharacter)
+				file.Animations.Add($"{{\"name\":\"Walk\",\"samplers\":[{{\"input\":{times},\"output\":{file.Floats<Vector3>(new(0, 0, 0), new(4, 0, 0))}}},{{\"input\":{times},\"output\":{turns}}}],"
+					+ "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}]}");
+			else if (nods)
+				file.Animations.Add($"{{\"name\":\"Nod\",\"samplers\":[{{\"input\":{times},\"output\":{turns}}}],\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":0,\"path\":\"rotation\"}}}}]}}");
+			File.Move(file.WriteGlb(), path, true);
+		}
+		Write("Content/knight.glb", true);
+		Write("Content/moves.glb", false);
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var moves = gltf.Load("Content/moves.glb");
+			AnimationPlayer player = new();
+			player.Play(moves.Animation("Walk")).Repeat();
+			gltf.Load("Content/knight.glb").Spawn(commands)
+				.Insert(player)
+				.Insert(new AnimationGraphHandle { Graph = moves.AnimationGraph!.Value });
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((
+			Commands commands,
+			Query<View<GltfName>, Filter<Added<GltfName>, Without<AnimationTargetId>>> added,
+			Query<View<GltfName>> names,
+			Query<View<Parent>> parents,
+			Query<View<AnimationPlayer>> players) =>
+		{
+			foreach (var (node, _) in added)
+			{
+				// The names from below the player down to the node.
+				List<string> path = [];
+				var above = node.Ref;
+				while (names.Contains(above) && parents.Contains(above))
+				{
+					var (_, name) = names.Get(above);
+					var (_, parent) = parents.Get(above);
+					path.Insert(0, name.Ref.Value);
+					above = parent.Ref.Id;
+				}
+				if (players.Contains(above))
+					commands.Entity(node.Ref).Insert(AnimationTargetId.FromNames([.. path])).Insert(new AnimatedBy { Player = above });
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		foreach (var time in new[] { 0.25f, 0.5f, 0.75f })
+		{
+			Assert.Equal(4 * time, XOfHips(app, 0.25f), 1e-4f);
+			// The spine is where the hips are, and turned by its own curve.
+			var spine = h.Get<GlobalTransform>(Named(app, "Spine")).Value;
+			Assert.Equal((4 * time, time), (MathF.Round(spine.Translation.X, 3), MathF.Round(MathF.Atan2(spine.M12, spine.M11), 3)));
+		}
+		File.Delete("Content/knight.glb");
+		File.Delete("Content/moves.glb");
 		Assert.Empty(h.Errors);
 	}
 
