@@ -15,7 +15,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Animation` | Moves models with joints, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
@@ -1400,6 +1400,87 @@ app.AddSystem((EventReader<CharInput> chars) =>
 
 When the window loses the focus, all keys and buttons are let go.
 
+### Gamepads
+
+Ask the plugin for them. They are off otherwise, because starting them takes SDL about 0.1 seconds:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Gamepads = true });
+```
+
+Each pad is an entity with a `Gamepad` and a `GamepadSettings`. `GamepadConnectionEvent` tells when one is
+plugged in, those that were there at the start included, and when one goes away. A game with one player
+for each pad:
+
+```csharp
+struct Player { public ulong Pad; }
+
+var known = new HashSet<ulong>();
+app.AddSystem((EventReader<GamepadConnectionEvent> events, Commands commands) =>
+{
+    foreach (var e in events)
+        if (e.Connected && known.Add(e.Gamepad)) // a pad that comes back is the same entity
+            commands.Spawn().Insert(new Player { Pad = e.Gamepad }).Insert(Transform.FromXY(0, 0));
+})
+.InStage(Stage.Update).Build();
+
+app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads, EventWriter<GamepadRumbleRequest> rumble, Res<Time> time) =>
+{
+    foreach (var (_, player, transform) in players)
+    {
+        if (!pads.TryGet(player.Ref.Pad, out var row))
+            continue; // unplugged
+        row.Deconstruct(out var pad);
+        var speed = 200 + 300 * pad.Ref.Get(GamepadButton.RightTrigger2);
+        transform.Ref.Translation += new Vector3(pad.Ref.LeftStick, 0) * speed * time.Value.Frame;
+        if (pad.Ref.JustPressed(GamepadButton.South))
+            rumble.Send(GamepadRumbleRequest.Add(player.Ref.Pad, TimeSpan.FromSeconds(0.2), new(StrongMotor: 0.8f, WeakMotor: 0.3f)));
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+| `Gamepad` | |
+|---|---|
+| `Pressed`, `JustPressed`, `JustReleased` | Of a `GamepadButton`. `Pressed` is true from the first frame on, as in Bevy and unlike `KeyboardInput.IsPressed`. |
+| `LeftStick`, `RightStick`, `DPad` | A `Vector2`; right and up are positive. A corner can be longer than 1. |
+| `Get` | The value of a button, from 0 to 1, or of an axis, from -1 to 1. The triggers are `LeftTrigger2` and `RightTrigger2`. |
+| `Name`, `Kind`, `VendorId`, `ProductId` | `Kind` is `Xbox`, `PlayStation`, `Nintendo` or `Unknown`. Buttons are places: `South` says A on an Xbox pad and B on a Nintendo one. |
+
+- **Between two frames.** A button tapped in that time is `JustPressed` and `JustReleased` in one frame, and not `Pressed`. Of a stick only the last place counts.
+- **Unplugged.** In the frame of the event the pad is still there, with everything released; in the next one the entity has no `Gamepad`. It keeps its
+  `GamepadSettings` and whatever you gave it, and gets the `Gamepad` back when the same pad is plugged in again. Two pads of one model are told apart by their serial
+  number; those without one take the entities in the order they come back. If you despawn the entity, the pad is gone for the game until it is plugged in again: when you
+  clear a level, leave out what has a `GamepadSettings`.
+- **Without the focus** nothing is held and no motor turns, as for keys. When the focus comes back, a button that is still held counts once it was let go; sticks and
+  triggers are where they are.
+- **Rumble.** Rumbles at the same time add up, to 1 at most. `GamepadRumbleRequest.Stop(pad)` ends all of them. A pad without motors ignores them.
+- **A joystick that SDL does not know as a gamepad**, such as a flight stick, is not there. SDL reads the mapping of an unusual pad from the environment variable
+  `SDL_GAMECONTROLLERCONFIG`.
+- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights, the battery, and moving the focus of the UI with a pad.
+
+A stick at rest is never quite at 0. `GamepadSettings`, on the entity of the pad, says what counts, with the defaults of Bevy:
+
+```csharp
+app.AddSystem((Query<Data<GamepadSettings>> pads) =>
+{
+    foreach (var (_, settings) in pads)
+    {
+        settings.Ref.DefaultAxisSettings = new() { DeadzoneLowerbound = -0.15f, DeadzoneUpperbound = 0.15f };
+        settings.Ref.ButtonSettings = new() { [GamepadButton.RightTrigger2] = new() { PressThreshold = 0.3f, ReleaseThreshold = 0.2f } };
+    }
+})
+.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.F1)).Build();
+```
+
+| | Default | |
+|---|---|---|
+| `DefaultAxisSettings` | dead zone ±0.05, live zone ±1, threshold 0.01 | In the dead zone a stick is at 0, from the live zone on at 1; between, the value goes evenly from 0 to 1, so there is no jump at the edge. |
+| `DefaultButtonSettings` | pressed at 0.75, released at 0.65 | When a trigger counts as pressed. |
+| `DefaultButtonAxisSettings` | 0 up to 0.05, 1 from 0.95, threshold 0.01 | The value of a trigger. |
+
+`AxisSettings`, `ButtonSettings` and `ButtonAxisSettings` hold those of single axes and buttons. A change smaller than the threshold is ignored; one that ends at 0 or 1 never is.
+
 ### Clipboard
 
 `SdlClipboard.Get()` and `Set(text)` reach the clipboard of the system while the window
@@ -1440,6 +1521,9 @@ and does what `SdlWindowPlugin` does:
   `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
   pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
   (`TimePlugin`).
+- Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
+  happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
+  motors. The entities, dead zones and edges are made from that.
 - Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
 - Fill `Handle`, and keep it, `LogicalSize`, `ScaleFactor` and `Focused` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
@@ -2017,7 +2101,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no output for HDR screens: the window has 8 bits for each colour.
+- One window. No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

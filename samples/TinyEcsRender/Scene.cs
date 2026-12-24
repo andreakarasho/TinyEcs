@@ -51,7 +51,7 @@ struct WaveMaterial : IMaterial2d<WaveMaterial>
 }
 
 /// <summary>Sprites on the left, meshes on the right, a minimap, and a window to type in. The arrow keys move the camera
-/// once Escape has left the text field.</summary>
+/// once Escape has left the text field, and so does the left stick of a gamepad.</summary>
 sealed class ScenePlugin : IPlugin
 {
 	private const int ChompFrames = 6;
@@ -100,13 +100,16 @@ sealed class ScenePlugin : IPlugin
 				materials.Value.GetMut(material.Ref.Material).Seconds = time.Value.Total / 1000;
 		}).InStage(Stage.Update).Build();
 
-		app.AddSystem((Query<Data<Transform>, With<MainCamera>> cameras, Res<KeyboardInput> keyboard, Res<Time> time) =>
+		app.AddSystem((Query<Data<Transform>, With<MainCamera>> cameras, Query<View<Gamepad>> pads, Res<KeyboardInput> keyboard, Res<Time> time) =>
 		{
 			var step = 400 * time.Value.Frame;
+			var stick = Vector2.Zero;
+			foreach (var (_, pad) in pads)
+				stick += pad.Ref.LeftStick;
 			foreach (var (_, transform) in cameras)
 			{
-				transform.Ref.Translation.X += step * (Held(KeyCode.Right) - Held(KeyCode.Left));
-				transform.Ref.Translation.Y += step * (Held(KeyCode.Up) - Held(KeyCode.Down));
+				transform.Ref.Translation.X += step * (Held(KeyCode.Right) - Held(KeyCode.Left) + stick.X);
+				transform.Ref.Translation.Y += step * (Held(KeyCode.Up) - Held(KeyCode.Down) + stick.Y);
 			}
 
 			int Held(KeyCode key) => keyboard.Value.IsPressed(key) ? 1 : 0;

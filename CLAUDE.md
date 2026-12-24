@@ -457,6 +457,12 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - `Support/SkinMath.cs` in the tests is the formula on the CPU, `Support/SkinScene.cs` a bar of two joints. Every example of `docs/animation.md` is a test in `DocExamples.cs`: change both.
 - The figure of the 3D sample (`Character.cs`) is tested without a window in `Sample3dTests`.
 
+## Gamepads (`docs/render.md`, "Gamepads")
+
+- `TinyEcs.Bevy.Input` has all of it but the device: a backend feeds the resource `GamepadInput`, and one system (`InputPlugin.GamepadSet`, after `FeedSet`) makes `Gamepad`, `GamepadConnectionEvent` and the rumble of it. `SdlGamepads` is the backend; `SdlWindowPlugin.Gamepads` turns it on.
+- `GamepadInput.Apply` steps buttons through every change in order, then reads all raw values anew each frame: so a new `GamepadSettings` holds for a stick at rest. `Rescale` must give a number for any zones.
+- Tests need no pad: `tests/Gamepad.cs` feeds by hand, `SdlGamepadTests` uses SDL's virtual joystick. A real pad may be plugged in: look for yours by name.
+
 ## Audio (`docs/audio.md`)
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only. `Assets<T>` / `Handle<T>` are in `TinyEcs.Bevy` (`Assets.cs`).

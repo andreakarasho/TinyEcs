@@ -1922,6 +1922,89 @@ public class DocExamples
 		}
 	}
 
+	private struct Player { public ulong Pad; }
+
+	[Fact]
+	public void Gamepads()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		var known = new HashSet<ulong>();
+		app.AddSystem((EventReader<GamepadConnectionEvent> events, Commands commands) =>
+		{
+			foreach (var e in events)
+				if (e.Connected && known.Add(e.Gamepad)) // a pad that comes back is the same entity
+					commands.Spawn().Insert(new Player { Pad = e.Gamepad }).Insert(Transform.FromXY(0, 0));
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads, EventWriter<GamepadRumbleRequest> rumble, Res<Time> time) =>
+		{
+			foreach (var (_, player, transform) in players)
+			{
+				if (!pads.TryGet(player.Ref.Pad, out var row))
+					continue; // unplugged
+				row.Deconstruct(out var pad);
+				var speed = 200 + 300 * pad.Ref.Get(GamepadButton.RightTrigger2);
+				transform.Ref.Translation += new Vector3(pad.Ref.LeftStick, 0) * speed * time.Value.Frame;
+				if (pad.Ref.JustPressed(GamepadButton.South))
+					rumble.Send(GamepadRumbleRequest.Add(player.Ref.Pad, TimeSpan.FromSeconds(0.2), new(StrongMotor: 0.8f, WeakMotor: 0.3f)));
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<GamepadSettings>> pads) =>
+		{
+			foreach (var (_, settings) in pads)
+			{
+				settings.Ref.DefaultAxisSettings = new() { DeadzoneLowerbound = -0.15f, DeadzoneUpperbound = 0.15f };
+				settings.Ref.ButtonSettings = new() { [GamepadButton.RightTrigger2] = new() { PressThreshold = 0.3f, ReleaseThreshold = 0.2f } };
+			}
+		})
+		.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.F1)).Build();
+
+		var (input, keyboard) = (app.GetResource<GamepadInput>(), app.GetResource<KeyboardInput>());
+		app.GetResource<Time>().Frame = 0.1f;
+		var pad = input.Connect("Pad");
+		input.Set(pad, GamepadAxis.LeftStickX, 1);
+		input.Set(pad, GamepadButton.RightTrigger2, 1);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update(); // spawns the player
+		Assert.Equal(new Vector3(0, 0, 0), Player());
+
+		input.Set(pad, GamepadButton.South, 0);
+		app.Update();
+		Assert.Equal(50, Player().X, 1e-3f);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update();
+		app.Update();
+		Assert.Equal(new(0.8f, 0.3f), input.Rumble(pad));
+
+		keyboard.SetSnapshot([KeyCode.F1]);
+		keyboard.Update(0);
+		input.Set(pad, GamepadAxis.LeftStickX, 0.12f);
+		app.Update();
+		input.Set(pad, GamepadButton.RightTrigger2, 0.25f);
+		app.Update();
+		foreach (var (_, state) in app.GetWorld().Query<Data<Gamepad>>())
+			Assert.Equal((0f, true), (state.Ref.LeftStick.X, state.Ref.Pressed(GamepadButton.RightTrigger2)));
+
+		input.Disconnect(pad);
+		app.Update();
+		app.Update();
+		input.Connect("Pad");
+		app.Update();
+		app.Update();
+		Player(); // still one
+
+		Vector3 Player()
+		{
+			var places = new List<Vector3>();
+			foreach (var (_, _, transform) in app.GetWorld().Query<Data<Player, Transform>>())
+				places.Add(transform.Ref.Translation);
+			return Assert.Single(places);
+		}
+	}
+
 	private static unsafe void PushKey(SDL_Scancode scancode)
 	{
 		var e = new SDL_Event { key = new() { type = SDL_EventType.SDL_EVENT_KEY_DOWN, scancode = scancode, down = true } };

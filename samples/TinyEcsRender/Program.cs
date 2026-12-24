@@ -27,6 +27,7 @@ app.AddPlugin(new SdlWindowPlugin
 	Title = "TinyEcs",
 	Size = size,
 	PresentMode = count is null ? PresentMode.AutoVsync : PresentMode.AutoNoVsync,
+	Gamepads = count is null && screenshot is null,
 });
 app.AddPlugin(new WgpuPlugin());
 
