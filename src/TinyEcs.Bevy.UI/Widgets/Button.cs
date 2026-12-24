@@ -50,7 +50,7 @@ public sealed class ButtonPlugin : IPlugin
 				commands.Entity(t.EntityId).EmitTrigger(new UiClick { Position = at }, propagate: true);
 			});
 
-		app.AddSystem((Commands commands, Res<Time> time, Res<UiPointer> pointer,
+		app.AddSystem((Commands commands, Res<Time.Real> time, Res<UiPointer> pointer,
 				Query<Data<Interaction>, Filter<With<RepeatOnHold>, With<Button>, Without<InteractionDisabled>>> buttons,
 				Query<Data<Holding, Interaction>> holding) => RepeatHeld(commands, time, pointer, buttons, holding))
 			.InStage(Stage.Update).Build();
@@ -65,7 +65,7 @@ public sealed class ButtonPlugin : IPlugin
 
 	private static void RepeatHeld(
 		Commands commands,
-		Res<Time> time,
+		Res<Time.Real> time,
 		Res<UiPointer> pointer,
 		Query<Data<Interaction>, Filter<With<RepeatOnHold>, With<Button>, Without<InteractionDisabled>>> buttons,
 		Query<Data<Holding, Interaction>> holding)

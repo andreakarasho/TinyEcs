@@ -35,7 +35,7 @@ namespace TinyEcs.Bevy.UI;
 // edge is a press — one fire per physical press, however long it is held.
 //
 // The OS repeat flag never reaches us (the backend feeds a held-key SET once a
-// frame). Hence a timer, on Res<Time>'s engine clock (never a wall clock — a
+// frame). Hence a timer, on Res<Time.Real>'s engine clock (never a wall clock — a
 // paused clock pauses it), with the Windows defaults: one fire on the press, then
 // nothing for DelayMs, then every IntervalMs. One key at a time, like a real
 // keyboard's typematic.
@@ -92,6 +92,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     public void Build(App app)
     {
+        app.AddPlugin(new TimePlugin());
         if (!app.HasResource<ActiveTextEdit>()) app.AddResource(new ActiveTextEdit());
         if (!app.HasResource<UiClipboard>()) app.AddResource(new UiClipboard());
         var edit = app.GetResource<ActiveTextEdit>();
@@ -110,7 +111,7 @@ public sealed class UiTextEditPlugin : IPlugin
         app.AddSystem((Query<Data<Text, MaskedText>> q) => SyncMaskedText(q)).InStage(Stage.PreUpdate).Build();
         // Blink the flex caret glyph of bespoke fields that still use TextCaret.
         // EditableText fields get a measured caret + selection instead.
-        app.AddSystem((Res<Time> time, Res<InputFocus> focus, Query<Data<Text, TextCaret>> carets) => CaretBlink(time, focus, carets))
+        app.AddSystem((Res<Time.Real> time, Res<InputFocus> focus, Query<Data<Text, TextCaret>> carets) => CaretBlink(time, focus, carets))
             .InStage(Stage.PreUpdate).Build();
 
         Action<Res<InputFocus>, ResMut<ActiveTextEdit>,
@@ -119,10 +120,10 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<TextFont>, With<EditableText>>,
             Query<Data<MultilineText>, With<EditableText>>,
             Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
-            Res<SelfEditOverlay>, Res<Time>> syncFn = SyncActiveEditor;
-        Action<Res<MouseInput>, Res<Time>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
+            Res<SelfEditOverlay>, Res<Time.Real>> syncFn = SyncActiveEditor;
+        Action<Res<MouseInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
             Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn = RouteMouse;
-        Action<Commands, Res<KeyboardInput>, Res<Time>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
+        Action<Commands, Res<KeyboardInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
             Res<TextCompletion>> keysFn = RouteKeys;
         Action<EventReader<CharInput>, Res<KeyboardInput>,
             ResMut<ActiveTextEdit>> charsFn = RouteChars;
@@ -131,7 +132,7 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<MaskedText>, Filter<With<EditableText>>>,
             Query<Data<MultilineText>, With<EditableText>>,
             Query<Data<ReadOnlyText>>, Query<Data<TextLimit>>> writeBackFn = WriteBack;
-        Action<Res<ActiveTextEdit>, Res<Time>,
+        Action<Res<ActiveTextEdit>, Res<Time.Real>,
             Query<Data<Node, TextEditCaret>>,
             Query<Data<Node, TextEditSelection>>,
             Query<Data<MultilineText>>> overlayFn = PositionOverlays;
@@ -150,7 +151,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
         // Caret + selection geometry for SELF-EDITABLE nodes (no caret/selection
         // children). Reads the layout, so only where a UI is installed.
-        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time>, Res<UiLayoutContext>,
+        Action<Res<InputFocus>, Res<ActiveTextEdit>, Res<Time.Real>, Res<UiLayoutContext>,
             ResMut<SelfEditOverlay>,
             Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>>,
             Query<Data<TextFont>>,
@@ -278,7 +279,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     // Blink the caret glyph for any TextCaret entity: "_" while its linked input
     // is focused and in the on-phase, otherwise empty so it occupies no width.
-    private static void CaretBlink(Res<Time> time, Res<InputFocus> focused, Query<Data<Text, TextCaret>> carets)
+    private static void CaretBlink(Res<Time.Real> time, Res<InputFocus> focused, Query<Data<Text, TextCaret>> carets)
     {
         var on = (int)(time.Value.Total / CaretBlinkMs) % 2 == 0;
         var focusEnt = focused.Value.Entity;
@@ -316,7 +317,7 @@ public sealed class UiTextEditPlugin : IPlugin
     // layout + the content row's left offset.
     public static void RouteMouse(
         Res<MouseInput> mouse,
-        Res<Time> time,
+        Res<Time.Real> time,
         ResMut<ActiveTextEdit> edit,
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
@@ -459,7 +460,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Query<Data<MultilineText>, With<EditableText>> multiQ,
         Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>> flagQ,
         Res<SelfEditOverlay> selfEdit,
-        Res<Time> time)
+        Res<Time.Real> time)
     {
         var e = focused.Value.Entity;
         var a = edit.Value;
@@ -583,7 +584,7 @@ public sealed class UiTextEditPlugin : IPlugin
     public static void RouteKeys(
         Commands commands,
         Res<KeyboardInput> kb,
-        Res<Time> time,
+        Res<Time.Real> time,
         ResMut<ActiveTextEdit> edit,
         Local<KeyRepeat> repeat,
         Res<TextCompletion> completion)
@@ -1512,7 +1513,7 @@ public sealed class UiTextEditPlugin : IPlugin
 
     public static void PositionOverlays(
         Res<ActiveTextEdit> edit,
-        Res<Time> time,
+        Res<Time.Real> time,
         Query<Data<Node, TextEditCaret>> carets,
         Query<Data<Node, TextEditSelection>> selections,
         Query<Data<MultilineText>> multiGlyphs)

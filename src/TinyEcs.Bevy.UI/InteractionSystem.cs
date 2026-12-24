@@ -26,7 +26,7 @@ internal static class InteractionSystem
 		Commands commands,
 		ResMut<UiPointer> pointer,
 		ResMut<UiLayoutContext> ctx,
-		Res<Time> time,
+		Res<Time.Real> time,
 		Query<Data<Interaction>> interactives,
 		Query<Data<RelativeCursorPosition>> relCursor,
 		Query<Data<InteractionDisabled>> disabled,
@@ -391,7 +391,7 @@ internal static class InteractionSystem
 		Commands commands,
 		Res<UiPointer> pointer,
 		Res<UiLayoutContext> ctx,
-		Res<Time> time,
+		Res<Time.Real> time,
 		Local<HoverIntentState> state,
 		Query<Data<UiHoverIntent>> intents)
 	{

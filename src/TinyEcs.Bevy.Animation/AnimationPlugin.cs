@@ -23,8 +23,7 @@ public struct AnimationPlugin : IPlugin
 	public void Build(App app)
 	{
 		app.AddPlugin(new TransformPlugin());
-		if (!app.HasResource<Time>())
-			app.AddPlugin(new TimePlugin());
+		app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<Assets<AnimationClip>>())
 			app.AddResource(new Assets<AnimationClip>());
 		if (!app.HasResource<Assets<AnimationGraph>>())

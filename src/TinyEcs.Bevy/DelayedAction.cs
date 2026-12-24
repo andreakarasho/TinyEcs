@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy;
 /// <summary>
 /// Fire-and-forget deferred callbacks: <c>Add(fn, delayMs)</c> runs
 /// <paramref name="fn"/> once, roughly <c>delayMs</c> milliseconds later
-/// (first frame whose accumulated delta passes the deadline). Ticked from
+/// (first frame whose accumulated delta passes the deadline), of the game's time: not while it is paused. Ticked from
 /// <see cref="DelayedActionPlugin"/> against the shared <see cref="Time"/>
 /// resource.
 /// </summary>
