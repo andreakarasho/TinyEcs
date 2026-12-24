@@ -738,7 +738,7 @@ set it `.After` that label if it must not be lost.
 
 Features: click / drag / double (word) / triple (line) select, arrows, Home/End,
 Ctrl word moves, Ctrl+A/C/X/V, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+Backspace/
-Delete by word, typematic repeat on `Res<Time>` (`KeyRepeat`), multiline Enter /
+Delete by word, typematic repeat on `Res<Time.Real>` (`KeyRepeat`), multiline Enter /
 Tab-indent / Shift+Tab-outdent / column-preserving Up/Down, completion offers
 (`TextCompletion { Entity, Prefix, Items }`: Up/Down walk, Tab inserts), and
 horizontal caret-follow in a clipping frame. Backspace arrives as the `'\b'`

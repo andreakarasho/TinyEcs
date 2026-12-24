@@ -172,6 +172,22 @@ public class PickingTests
 	}
 
 	[Fact]
+	public void ClicksCountWhileTheGameIsPaused()
+	{
+		_app.GetResource<Time.Virtual>().Pause();
+		var a = Spawn("a");
+		Frame(a);
+		_down = MouseButtons.Left;
+		Frame(a);
+		_down = default;
+		Assert.Equal(["a: click Primary 1 100", "a: release Primary"], Frame(a));
+		for (var i = 0; i < 6; i++)
+			Frame(a);
+		_down = MouseButtons.Left;
+		Assert.Equal(["a: press Primary 1"], Frame(a));
+	}
+
+	[Fact]
 	public void DragsAndDrops()
 	{
 		var (box, zone) = (Spawn("box"), Spawn("zone"));

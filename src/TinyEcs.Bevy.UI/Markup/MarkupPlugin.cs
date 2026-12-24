@@ -18,9 +18,9 @@ public sealed class MarkupPlugin : IPlugin
 			app.AddResource(new MarkupDocuments());
 		UiPlugin.ChainWithSyncPoints(app, LoadSet, SyncSet, UiPlugin.PreLayoutSet);
 
-		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<Time> time) => docs.Value.Poll(commands, time.Value.Total))
+		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<Time.Real> time) => docs.Value.Poll(commands, time.Value.Total))
 			.InStage(UiPlugin.UiStage).InSet(LoadSet).SingleThreaded().Build();
-		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<UiSurface> surface, Res<UiTextMeasure> measure, Res<Time> time, FieldQueries fields) =>
+		app.AddSystem((Commands commands, ResMut<MarkupDocuments> docs, Res<UiSurface> surface, Res<UiTextMeasure> measure, Res<Time.Real> time, FieldQueries fields) =>
 				docs.Value.Sync(commands, fields, measure.Value.Measurer, surface.Value.LogicalSize, time.Value.Total))
 			.InStage(UiPlugin.UiStage).InSet(SyncSet).SingleThreaded().Build();
 		app.AddSystem((Res<MarkupDocuments> docs, Query<Data<MarkupPlaceholder, Node>> hints) =>
@@ -35,7 +35,7 @@ public sealed class MarkupPlugin : IPlugin
 				}
 			})
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
-		app.AddSystem((ResMut<MarkupDocuments> docs, ResMut<UiLayoutContext> layout, ResMut<UiRenderCommands> commands, Res<Time> time) =>
+		app.AddSystem((ResMut<MarkupDocuments> docs, ResMut<UiLayoutContext> layout, ResMut<UiRenderCommands> commands, Res<Time.Real> time) =>
 				docs.Value.Transitions.Tick(time.Value.Total, layout.Value, commands.Value))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet).SingleThreaded().Build();
 

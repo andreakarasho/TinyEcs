@@ -52,7 +52,7 @@ public sealed class UiPlugin : IPlugin
 			.InStage(UiStage).InSet(PreLayoutSet).SingleThreaded().Build();
 
 		app.AddSystem((Res<UiSurface> s, Res<UiScale> scale, ResMut<UiLayoutContext> c,
-			Res<Time> time,
+			Res<Time.Real> time,
 			Res<UiPointer> pointer,
 			Query<Data<Node>, Without<TinyEcs.Parent>> roots,
 			UiLayoutQueries q,
@@ -90,7 +90,7 @@ public sealed class UiPlugin : IPlugin
 		}).InStage(UiPickPreGestureStage).SingleThreaded().Build();
 
 		app.AddSystem((Commands cmd, ResMut<UiPointer> p, ResMut<UiLayoutContext> c,
-			Res<Time> time,
+			Res<Time.Real> time,
 			Query<Data<Interaction>> q,
 			Query<Data<RelativeCursorPosition>> relCursor,
 			Query<Data<InteractionDisabled>> disabled,
@@ -100,7 +100,7 @@ public sealed class UiPlugin : IPlugin
 			InteractionSystem.PostLayout(cmd, p, c, time, q, relCursor, disabled, hovered, pressed, pick))
 			.InStage(UiStage).InSet(PostLayoutSet).SingleThreaded().Build();
 
-		app.AddSystem((Commands cmd, Res<UiPointer> p, Res<UiLayoutContext> c, Res<Time> time,
+		app.AddSystem((Commands cmd, Res<UiPointer> p, Res<UiLayoutContext> c, Res<Time.Real> time,
 			Local<InteractionSystem.HoverIntentState> state,
 			Query<Data<UiHoverIntent>> intents) =>
 			InteractionSystem.HoverIntent(cmd, p, c, time, state, intents))

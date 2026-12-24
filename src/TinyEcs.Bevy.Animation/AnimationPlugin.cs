@@ -25,8 +25,7 @@ public struct AnimationPlugin : IPlugin
 	{
 		app.AddPlugin(new TransformPlugin());
 		app.AddPlugin(new MorphWeightsPlugin());
-		if (!app.HasResource<Time>())
-			app.AddPlugin(new TimePlugin());
+		app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<Assets<AnimationClip>>())
 			app.AddResource(new Assets<AnimationClip>());
 		if (!app.HasResource<Assets<AnimationGraph>>())

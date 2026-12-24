@@ -102,7 +102,7 @@ public sealed class PickingSettings
 {
 	/// <summary>When false, the pointer is over nothing, and what it held down or dragged is cut off with a <see cref="PointerCancel"/>.</summary>
 	public bool IsEnabled { get; set; } = true;
-	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms. By <see cref="Time.Total"/>, which <c>SdlWindowPlugin</c> moves; a
+	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms. By <see cref="Time.Real"/>, also while the game is paused. <c>SdlWindowPlugin</c> moves it; a
 	/// host of your own has to.</summary>
 	public TimeSpan MultiClickInterval { get; set; } = TimeSpan.FromMilliseconds(500);
 }
@@ -132,8 +132,7 @@ public struct PickingPlugin : IPlugin
 	{
 		app.AddPlugin(new CameraPlugin());
 		app.AddPlugin(new InputPlugin());
-		if (!app.HasResource<Time>())
-			app.AddPlugin(new TimePlugin());
+		app.AddPlugin(new TimePlugin());
 		app.AddResource(new PointerHits());
 		app.AddResource(new HoverMap());
 		app.AddResource(new PointerRays());
@@ -152,7 +151,7 @@ public struct PickingPlugin : IPlugin
 			.InStage(PickingStage).InSet(PickingSystems.Rays).Build();
 
 		var world = app.GetWorld();
-		app.AddSystem((Commands commands, ResMut<PointerHits> hits, ResMut<HoverMap> map, Res<PickingSettings> settings, Res<MouseInput> mouse, Res<Time> time,
+		app.AddSystem((Commands commands, ResMut<PointerHits> hits, ResMut<HoverMap> map, Res<PickingSettings> settings, Res<MouseInput> mouse, Res<Time.Real> time,
 			Query<View<Pickable>> pickables, Query<View<Parent>> parents, Local<PointerState> state) =>
 			state.Value.Update(world, commands, hits.Value, map.Value, settings.Value, mouse.Value, time.Value.Total, pickables, parents))
 			.InStage(PickingStage).InSet(PickingSystems.Hover).Build();

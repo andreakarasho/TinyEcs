@@ -267,6 +267,24 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Empty(_h.Errors);
 	}
 
+	// The renderer alone brings the loader of fonts: a game without a UI has text too.
+	[Fact]
+	public void TextInTheWorldWaitsForItsFontWithoutAUi()
+	{
+		File.Copy("Content/fonts/Roboto-Regular.ttf", Path.Combine(_folder, "roboto.ttf"));
+		Start(device: new BlankDevice());
+		var text = World.Entity().Set(Transform.FromXY(0, 0)).Set(new Text2d("Hello") { Font = Server.Load<Font>("roboto.ttf") }).ID;
+		Server.MaxPerFrame = 0;
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal(0, World.Get<TextLayoutInfo>(text).Size.X);
+		Server.MaxPerFrame = 1;
+		_h.Frame();
+		_h.Frame();
+		Assert.True(World.Get<TextLayoutInfo>(text).Size.X > 10);
+		Assert.Empty(_h.Errors);
+	}
+
 	// The decoders were written for one thread: what they share would show here.
 	[Fact]
 	public void PicturesThatAreReadAtOnceAreAsReadAlone()

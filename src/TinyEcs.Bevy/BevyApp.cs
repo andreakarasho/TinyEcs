@@ -75,6 +75,22 @@ public class Stage
 	public static readonly Stage PostUpdate = new("PostUpdate");
 	public static readonly Stage Last = new("Last");
 
+	// Schedules, run just before Update as many times as Time.Fixed asks for (App.RunFixedSteps).
+	/// <summary>The first stage of a fixed step.</summary>
+	public static readonly Stage FixedFirst = new("FixedFirst");
+	/// <summary>In a fixed step, before <see cref="FixedUpdate"/>.</summary>
+	public static readonly Stage FixedPreUpdate = new("FixedPreUpdate");
+	/// <summary>
+	/// The logic of the game that needs steps of the same length, as physics. It runs none, one or several times per
+	/// frame, 64 times a second of <see cref="Time.Virtual"/> unless <see cref="Time.Fixed"/> says otherwise, and in it
+	/// <see cref="Time"/> is that of the step. Needs <see cref="TimePlugin"/>.
+	/// </summary>
+	public static readonly Stage FixedUpdate = new("FixedUpdate");
+	/// <summary>In a fixed step, after <see cref="FixedUpdate"/>.</summary>
+	public static readonly Stage FixedPostUpdate = new("FixedPostUpdate");
+	/// <summary>The last stage of a fixed step.</summary>
+	public static readonly Stage FixedLast = new("FixedLast");
+
 	// Factory for custom stages
 	public static Stage Custom(string name) => new(name);
 
@@ -234,8 +250,12 @@ internal readonly struct QueuedStateTransition<TState> : IQueuedStateTransition 
 
 internal interface IEventChannel
 {
+	/// <summary>How a system parameter names the channel in <see cref="ISystemParam.GetAccess"/>.</summary>
+	Type Access { get; }
+	/// <summary>A system of a fixed stage reads it, which does not run in every frame.</summary>
+	bool ReadInSteps { get; set; }
 	void Publish();
-	void Flush();
+	void Flush(bool stepped);
 }
 
 internal sealed class EventChannel<T> : IEventChannel
@@ -243,11 +263,16 @@ internal sealed class EventChannel<T> : IEventChannel
 	private readonly object _lock = new();
 	private readonly List<Action<T>> _observers = new();
 	// An event lasts two flushes (bevy_ecs's double buffer), so a system that runs before its writer
-	// still reads it in the next frame. Only the first _published are readable.
+	// still reads it in the next frame. Only the first _published are readable. The first _old have seen a
+	// flush, the first _observed went to the observers.
 	private readonly List<T> _events = new();
 	private ulong _dropped;
 	private int _published;
-	private int _flushed;
+	private int _old;
+	private int _observed;
+
+	public Type Access => typeof(EventChannel<T>);
+	public bool ReadInSteps { get; set; }
 
 	internal void Enqueue(T evt)
 	{
@@ -288,8 +313,11 @@ internal sealed class EventChannel<T> : IEventChannel
 		}
 	}
 
-	/// <summary>The end of a frame.</summary>
-	public void Flush()
+	/// <summary>
+	/// The end of a frame. One without a fixed step drops nothing that a fixed system reads (bevy_ecs waits in the same
+	/// way), or with four frames per step it would miss half of it.
+	/// </summary>
+	public void Flush(bool stepped)
 	{
 		// Rented only once something is added: the runtime empties the pool when memory is scarce, and then a frame without events would allocate.
 		using var toNotify = default(PooledList<T>);
@@ -299,9 +327,9 @@ internal sealed class EventChannel<T> : IEventChannel
 		lock (_lock)
 		{
 			// Snapshot un-notified events for observers (each event delivered exactly once).
-			if (_observers.Count > 0 && _flushed < _events.Count)
+			if (_observers.Count > 0 && _observed < _events.Count)
 			{
-				for (var i = _flushed; i < _events.Count; i++)
+				for (var i = _observed; i < _events.Count; i++)
 				{
 					toNotify.Add(_events[i]);
 				}
@@ -312,9 +340,13 @@ internal sealed class EventChannel<T> : IEventChannel
 				haveWork = true;
 			}
 
-			_events.RemoveRange(0, _flushed);
-			_dropped += (ulong)_flushed;
-			_flushed = _published = _events.Count;
+			if (stepped || !ReadInSteps)
+			{
+				_events.RemoveRange(0, _old);
+				_dropped += (ulong)_old;
+				_old = _events.Count;
+			}
+			_observed = _published = _events.Count;
 		}
 
 		if (!haveWork)
@@ -426,9 +458,9 @@ public class SystemDescriptor
 	}
 
 	// --- profiling (opt-in via SystemProfiler.Enabled) ---
-	// A descriptor runs at most once per frame and never on two threads at once
-	// (it lives in exactly one parallel batch), so these counters are written by
-	// a single thread per frame — no locking needed.
+	// A descriptor never runs on two threads at once (it lives in exactly one
+	// parallel batch), so these counters need no locking. In a fixed stage it can
+	// run several times per frame, which add up.
 	public long ProfTicks;
 	public long ProfCalls;
 	public long ProfMaxTicks;
@@ -611,6 +643,8 @@ public partial class App
 		AddStage(Stage.Update).After(Stage.PreUpdate);
 		AddStage(Stage.PostUpdate).After(Stage.Update);
 		AddStage(Stage.Last).After(Stage.PostUpdate);
+		foreach (var stage in s_fixedStages)
+			AddSchedule(stage);
 
 		// Core profiling resource (opt-in via TINYECS_PROFILE / the Enabled field).
 		// Always registered so Res/ResMut<SystemProfiler> resolves in any consumer.
@@ -694,6 +728,8 @@ public partial class App
 				runtime.Batches = BuildParallelBatches(sortedSystems);
 			}
 		}
+
+		FindEventsReadInSteps();
 	}
 
 	private int? _shuffleSeed = int.TryParse(Environment.GetEnvironmentVariable("TINYECS_SHUFFLE"), out var seed) ? seed : null;
@@ -908,7 +944,8 @@ public partial class App
 		// ConcurrentDictionary.GetOrAdd is lock-free. Under heavy contention the factory
 		// may run more than once (one unused instance becomes garbage), but the returned
 		// reference is always the single canonical channel in the dictionary.
-		var channelObj = _appState.EventChannels.GetOrAdd(typeof(T), _ => new EventChannel<T>());
+		var channelObj = _appState.EventChannels.GetOrAdd(typeof(T),
+			static (_, app) => new EventChannel<T> { ReadInSteps = app._readInSteps.Contains(typeof(EventChannel<T>)) }, this);
 		return (EventChannel<T>)channelObj;
 	}
 
@@ -1042,7 +1079,7 @@ public partial class App
 	internal void ProcessEvents()
 	{
 		foreach (var channel in EventChannels())
-			channel.Flush();
+			channel.Flush(_stepped);
 	}
 
 	// Channels are only ever added (at plugin-build time / first EventReader fetch),
@@ -1552,12 +1589,16 @@ public partial class App
 		}
 		finally
 		{
+			_shown?.ShowHost();
+			_shown = null;
 			EndRun(outerTick);
 		}
 	}
 
 	private void RunFrameStages(bool startup)
 	{
+		_stepped = false;
+
 		// Increment world tick for change detection
 		// This marks all modifications in this frame with the new tick
 		_world.Update();
@@ -1577,7 +1618,13 @@ public partial class App
 				if (stageDesc.Stage == Stage.Startup)
 					continue;
 
+				if (stageDesc.Stage == Stage.Update)
+					RunFixedSteps();
+
 				RunStage(stageDesc.Stage);
+
+				if (stageDesc.Stage == Stage.First)
+					AdvanceClocks();
 			}
 		}
 

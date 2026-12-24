@@ -47,10 +47,15 @@ public class UiInteractionExtrasTests
 		return id;
 	}
 
-	[Fact]
-	public void HoverIntent_fires_after_delay_and_ends_on_leave()
+	// The interface goes on while the game is paused.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void HoverIntent_fires_after_delay_and_ends_on_leave(bool paused)
 	{
 		var app = MakeApp();
+		if (paused)
+			app.GetResource<Time.Virtual>().Pause();
 		var box = SpawnBox(app, 100, 100, e => e.Insert(new UiHoverIntent { DelayMs = 100 }));
 
 		var started = 0; var ended = 0;
@@ -81,6 +86,26 @@ public class UiInteractionExtrasTests
 		pointer.Position = new Vector2(500, 500);
 		app.Update();
 		Assert.Equal(1, ended);
+	}
+
+	// Carets, key repeat, held buttons and transitions too: nothing of the interface reads the time that a pause stops.
+	[Fact]
+	public void No_system_of_the_interface_reads_the_time_of_the_game()
+	{
+		var app = MakeApp();
+		app.AddPlugin(new UiTextEditPlugin()).AddPlugin(new UiWidgetsPlugin()).AddPlugin(new TinyEcs.Bevy.UI.Markup.MarkupPlugin());
+		var reads = app._stageRuntimes.Values.SelectMany(stage => stage.Systems).Select(system => system.System).OfType<ParameterizedSystem>()
+			.Select(system => (system.Name, system.GetAccess().ReadResources)).ToList();
+		Assert.Empty(reads.Where(system => system.ReadResources.Contains(typeof(Time))).Select(system => system.Name));
+		Assert.True(reads.Count(system => system.ReadResources.Contains(typeof(Time.Real))) >= 10);
+	}
+
+	[Fact]
+	public void The_text_editor_runs_without_the_other_plugins()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddResource(new Time());
+		app.AddPlugin(new UiTextEditPlugin());
+		app.Update();
 	}
 
 	[Fact]

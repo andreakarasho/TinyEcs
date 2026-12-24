@@ -252,7 +252,7 @@ internal static class LayoutSystem
 		Res<UiSurface> surface,
 		Res<UiScale> scale,
 		ResMut<UiLayoutContext> ctx,
-		Res<Time> time,
+		Res<Time.Real> time,
 		Res<UiPointer> pointer,
 		Query<Data<Node>, Without<TinyEcs.Parent>> roots,
 		UiLayoutQueries q,

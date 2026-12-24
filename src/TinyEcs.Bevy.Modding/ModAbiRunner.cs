@@ -238,7 +238,7 @@ internal sealed class ModAbiRunner : IModInstance
         long t0 = 0;
         if (prof)
         {
-            ModProfiler.Frame(_ctx.App != null && _ctx.App.HasResource<TinyEcs.Bevy.Time>() ? _ctx.App.GetResource<TinyEcs.Bevy.Time>().Total : 0);
+            ModProfiler.Frame(_ctx.App != null && _ctx.App.HasResource<TinyEcs.Bevy.Time>() ? _ctx.App.GetResource<TinyEcs.Bevy.Time>().HostTotal : 0);
             if (!_profLabels.TryGetValue(sys, out var label))
                 _profLabels[sys] = label = ModProfiler.Label(sys);
             stat = ModProfiler.Get(_ctx.Name, label);
@@ -762,7 +762,8 @@ internal sealed class ModAbiRunner : IModInstance
 
     public void Dispose() => _executor.DisposeInstance(_handle);
 
-    // The guest-facing `SystemInput.tick` is HOST MILLISECONDS (Time.Total), not a
+    // The guest-facing `SystemInput.tick` is HOST MILLISECONDS (what the host wrote into
+    // Time.Total, in every stage and through a pause of the game), not a
     // world change tick and not a frame counter: guests use it as a monotonic clock
     // (mod SDK `Wait.Ms(ms)` / `Wait.Until(.., timeoutMs)` / per-tick memo
     // invalidation). Deliberately unaffected by the change-tick redesign — exporting
@@ -771,7 +772,7 @@ internal sealed class ModAbiRunner : IModInstance
     // millisecond deadline as frames.
     private ulong CurrentTick()
         => _ctx.App != null && _ctx.App.HasResource<TinyEcs.Bevy.Time>()
-            ? (ulong)_ctx.App.GetResource<TinyEcs.Bevy.Time>().Total
+            ? (ulong)_ctx.App.GetResource<TinyEcs.Bevy.Time>().HostTotal
             : 0UL;
 
     // ── FlatSharp plumbing ────────────────────────────────────────────────────

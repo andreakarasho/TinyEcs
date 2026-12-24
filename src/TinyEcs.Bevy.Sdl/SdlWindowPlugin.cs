@@ -38,8 +38,7 @@ public struct SdlWindowPlugin : IPlugin
 		app.AddPlugin(new InputPlugin());
 		if (Gamepads)
 			sdl.Gamepads = SdlGamepads.Start(app);
-		if (!app.HasResource<Time>())
-			app.AddPlugin(new TimePlugin());
+		app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<WindowEvents>())
 			app.AddResource(new WindowEvents());
 		app.AddResource(sdl);

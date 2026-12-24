@@ -18,14 +18,14 @@ using TinyEcs.Bevy;
 var world = new World();
 var app   = new App(world, ThreadingMode.Auto); // Auto | Single | Multi
 
-app.AddResource(new Time { Delta = 1f / 60f });
+app.AddResource(new Time { Frame = 1f / 60f });   // a window plugin does this each frame
 
 app.AddSystem((Query<Data<Position, Velocity>> q, Res<Time> time) =>
 {
     foreach (var (pos, vel) in q)
     {
-        pos.Ref.X += vel.Ref.X * time.Value.Delta;
-        pos.Ref.Y += vel.Ref.Y * time.Value.Delta;
+        pos.Ref.X += vel.Ref.X * time.Value.Frame;
+        pos.Ref.Y += vel.Ref.Y * time.Value.Frame;
     }
 })
 .InStage(Stage.Update)
@@ -57,6 +57,7 @@ Default order:
 - `Stage.Startup` — runs once on the first frame; always single-threaded.
 - `Stage.First`
 - `Stage.PreUpdate`
+- the fixed stages, as many times as needed: see [Fixed steps](#fixed-steps)
 - `Stage.Update`
 - `Stage.PostUpdate`
 - `Stage.Last`
@@ -329,9 +330,9 @@ app.AddSystem((Query<Data<Position, Velocity>, Filter<Optional<Position>>> q) =>
 Resources are App-owned singletons.
 
 ```csharp
-app.AddResource(new Time { Delta = 0.016f });
+app.AddResource(new Time { Frame = 0.016f });
 
-app.AddSystem((Res<Time> t)    => Console.WriteLine(t.Value.Delta));   // ref readonly
+app.AddSystem((Res<Time> t)    => Console.WriteLine(t.Value.Frame));   // ref readonly
 app.AddSystem((ResMut<Score> s) => s.Value.Points += 10);              // ref T
 ```
 
@@ -347,7 +348,8 @@ app.AddSystem((Local<int> n) => Console.WriteLine(++n.Value))
 Queue lives on `App`. An event is readable from the stage after the one it is sent in,
 when the commands of that stage are applied too: it never comes before the entity it is
 about. The stages up to that one read it in the next frame, after which it is gone. Each
-reader reads each event once.
+reader reads each event once. Events that a system of a fixed stage reads wait for it: see
+[Fixed steps](#fixed-steps).
 
 ```csharp
 struct ScoreEvent { public int Points; }
@@ -446,6 +448,134 @@ Implement `ISystemParam` directly (`Initialize(App)`, `Fetch(App)`,
 
 See `samples/MyBattleground/CompositeParamExample.cs` and the widgets in
 `src/TinyEcs.Bevy.UI/Widgets/` for full examples.
+
+## Time
+
+| Resource       | What it is | In Bevy |
+|----------------|------------|---------|
+| `Time`         | The time of the game; in a fixed stage that of the step. What most systems read. | `Time` |
+| `Time.Real`    | The time of the host, which no pause and no speed changes. | `Time<Real>` |
+| `Time.Virtual` | Pauses the game and sets its speed. | `Time<Virtual>` |
+| `Time.Fixed`   | The length of a fixed step, and how far the frame is into the next one. | `Time<Fixed>` |
+
+`TimePlugin` adds them; `SdlWindowPlugin` and `UiPlugin` add it for you.
+
+`Frame` is the time since the last frame in seconds, `Total` the time since the start in milliseconds. `Delta` is
+`Frame` as a `TimeSpan`, for timers. The library reads no clock itself: the window writes `Time` each frame. Without
+`SdlWindowPlugin` your program does, before `app.Update()` or in a system up to `Stage.First`:
+
+```csharp
+time.Value.Frame = seconds;
+time.Value.Total += seconds * 1000;
+```
+
+Until the end of `Stage.First`, and between two frames, `Time` is what was written there, also while the game is paused.
+
+### Pause and speed
+
+```csharp
+app.AddSystem((Res<KeyboardInput> keys, ResMut<Time.Virtual> game) =>
+{
+    if (keys.Value.IsPressedOnce(KeyCode.P))
+        game.Value.Toggle();             // or Pause(), Unpause()
+    if (keys.Value.IsPressedOnce(KeyCode.Space))
+        game.Value.RelativeSpeed = 0.5f; // slow motion
+})
+.InStage(Stage.Update).Build();
+```
+
+- It counts from the next frame on (set in `Stage.First`, from this one). While the game is paused `Time.Frame` is 0 and `Time.Total` stands: what moves by
+  `Time` stops, but its systems run. To skip them, `.RunIf((Res<Time.Virtual> game) => !game.Value.IsPaused)`.
+- The UI reads `Time.Real`: its carets, double clicks and hover times go on in a pause menu. So should a menu of yours.
+- `game.Value.MaxDelta`, 250 ms, is the most that one frame adds to `Time.Virtual`, so that the game does not jump after
+  a hitch. It bounds the fixed steps. `Time` itself is not cut, other than in Bevy: a system that must not see a long
+  frame reads `Time.Virtual`, which has a `Frame` too.
+
+### Fixed steps
+
+Physics, and all that must not depend on the frame rate, goes into `Stage.FixedUpdate`. It runs 64 times for each second
+of the game: several times in a slow frame, and not at all in many fast ones.
+
+```csharp
+app.AddSystem((Query<Data<Body>> bodies, Res<Time> time) =>
+{
+    foreach (var (_, body) in bodies)
+    {
+        body.Ref.Last = body.Ref.Position;
+        body.Ref.Velocity.Y -= 9.81f * time.Value.Frame;            // 1/64 in every step
+        body.Ref.Position += body.Ref.Velocity * time.Value.Frame;
+    }
+})
+.InStage(Stage.FixedUpdate).Build();
+
+// Between two steps the picture would stand: draw between the last two positions.
+app.AddSystem((Query<Data<Transform, Read<Body>>> bodies, Res<Time.Fixed> steps) =>
+{
+    foreach (var (transform, body) in bodies)
+        transform.Ref.Translation = Vector3.Lerp(body.Ref.Value.Last, body.Ref.Value.Position, steps.Value.OverstepFraction);
+})
+.InStage(Stage.Update).Build();
+```
+
+- One step runs `FixedFirst`, `FixedPreUpdate`, `FixedUpdate`, `FixedPostUpdate` and `FixedLast`. All steps of a frame run
+  just before `Stage.Update`, after your own stages between `PreUpdate` and `Update`. Ordering, sets, conditions, threads
+  and commands are those of any stage: what a stage of a step spawns is there in the next one.
+- `app.AddResource(Time.Fixed.FromHz(30))` sets the rate; `Timestep` of the resource changes it later.
+- **A pressed key is news for one frame**, which may have no step, or three. Send an event from `Stage.PreUpdate`, and
+  read it in the step: what a fixed system reads waits until a step has run, also through a pause, and is read once.
+  Read it in the system: a reader in its `RunIf` is known only once it has been asked, and may miss events before that.
+
+  ```csharp
+  app.AddSystem((Res<KeyboardInput> keys, EventWriter<Jump> jumps) =>
+  {
+      if (keys.Value.IsPressedOnce(KeyCode.Space))
+          jumps.Send(new Jump());
+  })
+  .InStage(Stage.PreUpdate).Build();
+  ```
+- `Changed<T>` and `Added<T>` report each change once, to the first step after it, however many frames that takes.
+- `World.FrameCount` counts frames, not steps. States change at the end of the frame, not between two steps.
+- Steps that take longer than the time they cover make the game slower, not the frame endless: at most 16 steps
+  run in one, with the defaults and without a higher speed.
+
+### Timers
+
+```csharp
+struct Bomb { public Time.Timer Fuse; }
+
+commands.Spawn().Insert(new Bomb { Fuse = Time.Timer.FromSeconds(3, TimerMode.Once) });
+
+app.AddSystem((Commands commands, Query<Data<Bomb>> bombs, Res<Time> time) =>
+{
+    foreach (var (entity, bomb) in bombs)
+    {
+        if (bomb.Ref.Fuse.Tick(time.Value.Delta).JustFinished)
+            commands.Entity(entity.Ref).Despawn();
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- A timer goes on only when it is ticked, by the time it is given. `Elapsed`, `Remaining` and `Fraction` say how far it is.
+- A `TimerMode.Repeating` one begins anew each time. In a long frame it can finish several times: `TimesFinishedThisTick`.
+- `Pause`, `Unpause` and `Reset` do what they say; a paused one stays paused through a `Reset`.
+- It is a struct: tick it through a `ref`, as `bomb.Ref.Fuse` is, or the `Value` of a `ResMut` or a `Local`. A copy goes on
+  alone, and `Res` gives a copy.
+- `Time.Stopwatch` only adds up: `Tick`, `Elapsed`, `Pause`, `Unpause`, `Reset`.
+- Both are inside `Time`, as .NET has a `Timer` and a `Stopwatch` too. `using Timer = TinyEcs.Bevy.Time.Timer;` makes it short.
+
+To run a system once in a while, a condition is enough:
+
+```csharp
+app.AddSystem(SpawnWave).InStage(Stage.Update).RunIf(app.OnTimer(TimeSpan.FromSeconds(10))).Build();
+app.AddSystem(Save).InStage(Stage.Last).RunIf(app.OnRealTimer(TimeSpan.FromMinutes(5))).Build();
+```
+
+`OnTimer` goes by `Time`, so it stops while the game is paused, and in a fixed stage it goes by the steps. `OnRealTimer` goes by
+`Time.Real`. Each call makes one timer, for one system or one set: several systems on the same beat belong in a set, and
+several sets in a parent set, all in one stage, as a set is asked once per stage and each time ticks the timer. For
+several stages, tick a `Time.Timer` in a resource in the first one. Conditions are asked in order until one does not hold, so put the timer first if it is to
+go on regardless of the others.
 
 ## Component bundles
 
@@ -641,7 +771,7 @@ space, and a sound starts from its beginning once it is there.
 |---|---|---|
 | `Image` | `.png` `.jpg` `.jpeg` `.bmp` `.tga` `.hdr` | the renderer |
 | `Shader` | `.wgsl` | the renderer |
-| `Font` | `.ttf` `.otf` | `UiRenderPlugin` |
+| `Font` | `.ttf` `.otf` | the renderer |
 | `AudioSource` | `.wav` `.mp3` `.ogg` `.oga` `.opus` `.flac` | the audio plugin |
 | `Gltf` | `.gltf` `.glb` | `GltfPlugin`, which you add |
 
@@ -740,4 +870,6 @@ and Bevy's `AssetEvent`, which also tells of assets that you add or change yours
 | `Circular dependency detected`           | Check `.After/.Before` chains for cycles.            |
 | `No system with label X found`           | Add the labeled system before its dependents.        |
 | Components don't update                  | Use `pos.Ref.X = ...`, not `pos.Value`.              |
+| `The systems of FixedUpdate need a clock` | Add `TimePlugin`.                                    |
+| A fixed system never runs                | `Time.Frame` is 0 when nobody writes it, or the game is paused. |
 | Commands don't appear to apply           | They're deferred; effects land after the system (or batch). |

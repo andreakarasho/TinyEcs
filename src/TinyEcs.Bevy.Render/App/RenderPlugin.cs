@@ -96,6 +96,7 @@ public struct RenderPlugin : IPlugin
 		app.AddPlugin(new CameraPlugin());
 		app.RegisterAssetLoader(Image.FromFile, "png", "jpg", "jpeg", "bmp", "tga", "hdr");
 		app.RegisterAssetLoader(path => new Shader { Source = File.ReadAllText(path) }, "wgsl");
+		app.RegisterAssetLoader(path => Font.FromFile(path), "ttf", "otf");
 		AddAssets<Mesh>(app);
 		AddAssets<TextureAtlasLayout>(app);
 

@@ -167,14 +167,14 @@ using TinyEcs.Bevy;
 var world = new World();
 var app = new App(world, ThreadingMode.Auto); // Auto, Single, or Multi
 
-app.AddResource(new Time { Delta = 1f / 60f });
+app.AddResource(new Time { Frame = 1f / 60f });
 
 app.AddSystem((Query<Data<Position, Velocity>> query, Res<Time> time) =>
 {
     foreach (var (pos, vel) in query)
     {
-        pos.Ref.X += vel.Ref.X * time.Value.Delta;
-        pos.Ref.Y += vel.Ref.Y * time.Value.Delta;
+        pos.Ref.X += vel.Ref.X * time.Value.Frame;
+        pos.Ref.Y += vel.Ref.Y * time.Value.Frame;
     }
 })
 .InStage(Stage.Update)
@@ -380,12 +380,12 @@ Resources are app-owned singletons that systems can borrow read-only or mutably.
 
 ```csharp
 // Resources live on the App.
-app.AddResource(new Time { Delta = 0.016f });
+app.AddResource(new Time { Frame = 0.016f });
 app.AddResource(new Score());
 
 // Read-only access
 app.AddSystem((Res<Time> time) =>
-    Console.WriteLine($"Delta: {time.Value.Delta}"))
+    Console.WriteLine($"Delta: {time.Value.Frame}"))
 .InStage(Stage.Update).Build();
 
 // Mutable access

@@ -57,7 +57,8 @@ public sealed class UiRenderPlugin : IPlugin
 			app.GetResource<UiFontRegistry>().Register(0, DefaultFont);
 		// An app's own measurer may know no Font: it then measures, and this one only paints.
 		var measurer = app.GetResource<UiTextMeasure>().Measurer as FontTextMeasurer ?? new FontTextMeasurer(app.GetResource<UiFontRegistry>());
-		app.RegisterAssetLoader(path => Font.FromFile(path), "ttf", "otf");
+		if (!app.HasResource<Assets<Font>>())
+			app.AddResource(new Assets<Font>());
 		measurer.Assets = app.GetResource<Assets<Font>>();
 		measurer.MissingFont ??= id => app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException($"No Font is registered in UiFontRegistry with the id {id}: its text is not drawn."));
 		UiText.RequireMultilineCommand(app);
