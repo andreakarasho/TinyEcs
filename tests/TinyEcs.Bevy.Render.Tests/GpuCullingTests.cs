@@ -603,6 +603,12 @@ public sealed class GpuCullingTests : IDisposable
 				blurred = Camera(11, new(-4, 3, 2), new() { X = 0, Y = 80, Width = 50, Height = 48 });
 				Camera(12, new(0, 5, 5), new() { X = 50, Y = 80, Width = 78, Height = 48 }).Set(new Projection { ScalingMode = ScalingMode.FixedVertical(6) });
 			}
+			// See Pile.
+			List<ulong> cameras = [];
+			foreach (var (camera, _) in world.Query<Data<Camera3d>>())
+				cameras.Add(camera.Ref);
+			foreach (var camera in cameras)
+				world.Entity(camera).Set(Msaa.Off);
 			for (var i = 0; i < 10; i++)
 			{
 				foreach (var (_, transform) in world.Query<Data<Transform>>())
@@ -647,7 +653,7 @@ public sealed class GpuCullingTests : IDisposable
 				@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f { return apply_alpha_mode(in.color); }
 				""" }),
 		});
-		// With several samples for a pixel two runs that are alike differ on DX12 after some 30 frames, whoever culls: in a few pixels at an edge.
+		// With several samples for a pixel two runs that are alike may differ on DX12, whoever culls: in a few pixels at an edge.
 		h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(Msaa.Off).Set(new MotionBlur { ShutterAngle = 1 })
 			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
 		for (var i = 0; i < count; i++)
