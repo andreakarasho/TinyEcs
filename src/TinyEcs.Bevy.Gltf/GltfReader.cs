@@ -16,6 +16,8 @@ internal sealed class GltfReader(GltfResources resources)
 
 	private readonly GltfFile _file = new();
 	private readonly HashSet<string> _warned = [];
+	/// <summary>Whether what is warned of is about the animations.</summary>
+	private bool _isAtAnimations;
 
 	public GltfFile Read(byte[] bytes)
 	{
@@ -81,7 +83,12 @@ internal sealed class GltfReader(GltfResources resources)
 				throw extension.Fail($"the extension {extension.Text()} is not read");
 		foreach (var extension in root.Items("extensionsUsed"))
 			if (!IsRead(extension.Text()))
+			{
+				// This one says what the channels without a node move.
+				_isAtAnimations = extension.Text() == "KHR_animation_pointer";
 				Warn($"the extension {extension.Text()} is not read");
+				_isAtAnimations = false;
+			}
 
 		var buffers = ReadBuffers(root, binary);
 		var accessors = new GltfAccessors(root, buffers, size + resources.Size, Warn);
@@ -109,8 +116,10 @@ internal sealed class GltfReader(GltfResources resources)
 			_file.Skins.Add(ReadSkin(item, nodes, accessors));
 		foreach (var item in root.Items("nodes"))
 			_file.Nodes.Add(ReadNode(item, nodes));
+		_isAtAnimations = true;
 		foreach (var item in root.Items("animations"))
 			_file.Animations.Add(ReadAnimation(item, nodes, accessors));
+		_isAtAnimations = false;
 		ReadScenes(root, CheckTree());
 	}
 
@@ -120,6 +129,8 @@ internal sealed class GltfReader(GltfResources resources)
 	{
 		if (_warned.Add(message))
 			_file.Warnings.Add(message);
+		if (_isAtAnimations)
+			_file.AnimationWarnings.Add(message);
 	}
 
 	private List<ReadOnlyMemory<byte>> ReadBuffers(GltfJson root, ReadOnlyMemory<byte>? binary)

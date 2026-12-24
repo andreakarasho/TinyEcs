@@ -173,13 +173,21 @@ public sealed class AllocationTests : UiScene
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
-		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2), Clip(3)], out var nodes));
+		var tree = new AnimationGraph();
+		var both = tree.AddAdditiveBlend(1, tree.Root);
+		var moves = tree.AddBlend(1, both);
+		AnimationNodeIndex[] nodes = [tree.AddClip(Clip(1), 1, moves), tree.AddClip(Clip(2), 1, moves), tree.AddClip(Clip(3), 1, moves)];
+		var breath = tree.AddClip(Clip(4), 0.5f, both);
+		tree.AddTargetToMaskGroup(ids[0], 5);
+		tree.SetMask(breath, 5);
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(tree);
 
 		// One value for all, and a fade that outlasts the test.
 		AnimationPlayer player = new();
 		AnimationTransitions transitions = new();
 		transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
 		transitions.Play(ref player, nodes[1], TimeSpan.FromDays(1)).Repeat();
+		player.Play(breath).Repeat();
 		var last = default(EntityView);
 		for (var i = 0; i < characters; i++)
 		{
@@ -210,6 +218,54 @@ public sealed class AllocationTests : UiScene
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
 		var one = world.Get<AnimationPlayer>(last.Get<AnimatedBy>().Player);
 		Assert.All(nodes[..2], node => Assert.InRange(one.Animation(node)!.Weight, 0.3f, 0.7f));
+	}
+
+	private record struct Step(int Foot);
+
+	/// <summary>The bytes of warm frames of 100 characters, whose clip is as long as a frame when <paramref name="isShort"/>.</summary>
+	private static long BytesOfEvents(bool hasEvents, bool isShort, bool emitsItself)
+	{
+		const float seconds = 1f / 64;
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new AnimationPlugin());
+		var clip = new AnimationClip { Duration = isShort ? seconds : 1000 };
+		if (hasEvents)
+		{
+			clip.AddEvent(0, new Step(1));
+			if (!isShort)
+				clip.AddEvent(1000, new Step(2));
+		}
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node));
+		for (var i = 0; i < 100; i++)
+		{
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+			app.GetWorld().Entity().Set(player).Set(new AnimationGraphHandle { Graph = graph });
+		}
+		if (emitsItself)
+			app.AddSystem((Query<Data<AnimationPlayer>> players, Commands commands) =>
+			{
+				foreach (var (entity, _) in players)
+					commands.Entity(entity.Ref).EmitTrigger(new Step(1));
+			}).InStage(Stage.PostUpdate).Build();
+		var (seen, frames) = (0, 0);
+		app.AddObserver<On<Step>>(step => seen += step.Event.Foot);
+		app.AddSystem((Res<Time> _) => { frames++; }).InStage(Stage.Update).Build();
+		app.GetResource<Time>().Frame = seconds;
+		var bytes = WorkerBytes.OfWarmFrames(app);
+		// The long one passes that at its start only.
+		Assert.Equal(isShort ? 100 * frames : 100, seen);
+		return bytes;
+	}
+
+	[Fact]
+	public void EventsThatAreNotPassedAllocateNothing() => Assert.Equal(0, BytesOfEvents(hasEvents: true, isShort: false, emitsItself: false));
+
+	[Fact]
+	public void EventAllocatesWhatATriggerDoes()
+	{
+		var bytes = BytesOfEvents(hasEvents: false, isShort: true, emitsItself: true);
+		Assert.InRange(BytesOfEvents(hasEvents: true, isShort: true, emitsItself: false), 1, bytes);
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));

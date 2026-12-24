@@ -79,11 +79,14 @@ public sealed class Gltf
 	internal const long Room = 4L << 30;
 
 	private bool _unloaded;
-	/// <summary>For each node its name for the clips, when one of them moves it. Empty without animations.</summary>
+	/// <summary>For each node its name for the clips.</summary>
+	private readonly AnimationTargetId[] _ids;
+	/// <summary>The same, when one of the clips moves it. Empty without animations.</summary>
 	private AnimationTargetId?[] _targets = [];
 
-	private Gltf(GltfFile file)
+	private Gltf(GltfFile file, AnimationTargetId[] ids)
 	{
+		_ids = ids;
 		Scenes = [.. file.Scenes.Select(s => new GltfScene(s.Name, s.Nodes))];
 		DefaultScene = file.DefaultScene;
 		Nodes = [.. file.Nodes.Select(n => new GltfNode(n.Name, new() { Translation = n.Translation, Rotation = n.Rotation, Scale = n.Scale }, n.Children, n.Mesh)
@@ -119,14 +122,17 @@ public sealed class Gltf
 	/// <summary>In the order of the file.</summary>
 	public IReadOnlyList<GltfSkin> Skins { get; private set; } = [];
 
-	/// <summary>In the order of the file. None when it was loaded without the assets for them, which is a warning.</summary>
+	/// <summary>
+	/// In the order of the file, and then those of <see cref="AddAnimations"/>. None of its own when it was loaded without the assets for them, which is a
+	/// warning.
+	/// </summary>
 	public IReadOnlyList<GltfAnimation> Animations { get; private set; } = [];
 
 	/// <summary>Has a node for each of the <see cref="Animations"/>, below its root. Null when there are none.</summary>
 	public Handle<AnimationGraph>? AnimationGraph { get; private set; }
 
-	/// <summary>What the file asks for and is not shown, or not as asked.</summary>
-	public IReadOnlyList<string> Warnings { get; }
+	/// <summary>What the file asks for and is not shown, or not as asked. After it what is wrong with the files of <see cref="AddAnimations"/>, by their names.</summary>
+	public IReadOnlyList<string> Warnings { get; private set; }
 
 	/// <summary>
 	/// Loads a model, for code outside of systems: see <see cref="GltfLoader"/>. It reads and decodes everything before it returns. When it
@@ -152,12 +158,13 @@ public sealed class Gltf
 		if (file.Lights.Any(l => l is { Range: null, Type: not GltfLightType.Directional }))
 			file.Warnings.Add($"lights without a range end at {new PointLight().Range} m here, which the file does not ask for");
 		var skins = GltfSkins.Read(file, name, shapes.JointsNeeded);
-		var moves = file.Animations.Count > 0 && clips is not null && graphs is not null ? new GltfAnimations(file, name) : null;
+		var ids = GltfAnimations.IdsOf(file, out _);
+		var moves = file.Animations.Count > 0 && clips is not null && graphs is not null ? new GltfAnimations(file, name, ids) : null;
 		if (file.Animations.Count > 0 && moves is null)
 			file.Warnings.Add($"animations are left out: {toAnimate}");
 
 		// Nothing below can fail.
-		var gltf = new Gltf(file)
+		var gltf = new Gltf(file, ids)
 		{
 			Images = paints.AddImages(images),
 			Materials = paints.AddMaterials(materials, shapes.NeedDefaultMaterial),
@@ -165,31 +172,122 @@ public sealed class Gltf
 		};
 		gltf.Meshes = shapes.Add(meshes, gltf.Materials);
 		if (moves is not null)
-			(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graphs!, out var graph), graph, moves.Targets);
+		{
+			var graph = new AnimationGraph();
+			(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graph), graphs!.Add(graph), moves.Targets);
+		}
 		return gltf;
+	}
+
+	/// <summary>
+	/// Adds the animations of another file to <see cref="Animations"/> and to the <see cref="AnimationGraph"/>, for code outside of systems: see
+	/// <see cref="GltfLoader.LoadAnimations"/>. Nothing else of the file is added. When it throws, nothing has changed.
+	/// </summary>
+	/// <remarks>
+	/// They move the nodes that have the same names in both files, from the top of the file on; <see cref="Warnings"/> tells of those that the model does not
+	/// have. Do it before <see cref="Spawn"/>: what was spawned already is not moved by them where no animation did before. <see cref="Unload"/> removes them too.
+	/// This changes the model: a system that has it as a resource asks for <c>ResMut&lt;Gltf&gt;</c>, not for <c>Res</c>.
+	/// </remarks>
+	/// <param name="path">A .gltf or .glb file. The files it names have to lie in its folder or below.</param>
+	/// <param name="clips">Those the model was loaded into.</param>
+	/// <param name="graphs">Those the model was loaded into.</param>
+	/// <param name="name">What to call the animation, for a file with one; null for the names of the file.</param>
+	/// <exception cref="ArgumentException"><paramref name="name"/> is given, and the file has several animations.</exception>
+	/// <exception cref="InvalidDataException">The file is damaged, needs an extension that is not read, or has no animations.</exception>
+	/// <exception cref="InvalidOperationException">The model was unloaded, or its graph is not in <paramref name="graphs"/>.</exception>
+	/// <exception cref="IOException">The file, or one it names, is missing or cannot be read.</exception>
+	public void AddAnimations(string path, Assets<AnimationClip> clips, Assets<AnimationGraph> graphs, string? name = null)
+	{
+		ArgumentNullException.ThrowIfNull(clips);
+		ArgumentNullException.ThrowIfNull(graphs);
+		if (_unloaded)
+			throw new InvalidOperationException("The model was unloaded.");
+		if (AnimationGraph is { } own && !graphs.TryGet(own, out _))
+			throw new InvalidOperationException("The animation graph of the model was removed, or is in other assets.");
+		var (file, from) = (GltfFile.Read(path), Path.GetFileName(path));
+		if (file.Animations.Count == 0)
+			throw new InvalidDataException($"{from}: has no animations");
+		if (name is not null && file.Animations.Count > 1)
+			throw new ArgumentException($"{from} has {file.Animations.Count} animations, and a name is for a file with one.", nameof(name));
+		var moves = new GltfAnimations(file, from, GltfAnimations.IdsOf(file, out var ways));
+		List<string> warnings = [.. Warnings, .. file.AnimationWarnings.Select(warning => $"{from}: {warning}")];
+		if (moves.MissingFrom([.. _ids], ways) is { } missing)
+			warnings.Add(missing);
+
+		// Nothing below can fail.
+		Warnings = warnings;
+		AnimationGraph ??= graphs.Add(new());
+		Animations = [.. Animations, .. moves.Add(clips, graphs.GetMut(AnimationGraph.Value), name)];
+		// Not one node for each id: when the hashes of two are the same, a clip means both.
+		var moved = moves.Targets.ToHashSet();
+		if (_targets.Length == 0)
+			_targets = new AnimationTargetId?[_ids.Length];
+		for (var node = 0; node < _ids.Length; node++)
+		{
+			if (moved.Contains(_ids[node]))
+				_targets[node] = _ids[node];
+		}
 	}
 
 	/// <summary>The node of <see cref="AnimationGraph"/> that plays an animation, the first one of that name.</summary>
 	/// <exception cref="KeyNotFoundException">There is none; the message lists the names.</exception>
-	public AnimationNodeIndex Animation(string name)
+	public AnimationNodeIndex Animation(string name) => Find(name).Node;
+
+	/// <summary>The node of <see cref="AnimationGraph"/> that plays an animation, by its place in <see cref="Animations"/>.</summary>
+	/// <exception cref="ArgumentOutOfRangeException">There is no such animation.</exception>
+	public AnimationNodeIndex Animation(int index) => Find(index).Node;
+
+	/// <summary>The clip of an animation, the first one of that name.</summary>
+	/// <exception cref="KeyNotFoundException">There is none; the message lists the names.</exception>
+	public Handle<AnimationClip> Clip(string name) => Find(name).Clip;
+
+	/// <summary>The clip of an animation, by its place in <see cref="Animations"/>.</summary>
+	/// <exception cref="ArgumentOutOfRangeException">There is no such animation.</exception>
+	public Handle<AnimationClip> Clip(int index) => Find(index).Clip;
+
+	private GltfAnimation Find(string name)
 	{
 		// By index: a system may ask in each frame.
 		for (var i = 0; i < Animations.Count; i++)
 		{
 			if (Animations[i].Name == name)
-				return Animations[i].Node;
+				return Animations[i];
 		}
 		throw new KeyNotFoundException($"The model has no animation '{name}'. " + (Animations.Count == 0 ? $"It has none: see {nameof(Warnings)}."
 			: $"It has: {string.Join(", ", Animations.Select(a => a.Name is { } other ? $"'{other}'" : "one without a name"))}."));
 	}
 
-	/// <summary>The node of <see cref="AnimationGraph"/> that plays an animation, by its place in <see cref="Animations"/>.</summary>
-	/// <exception cref="ArgumentOutOfRangeException">There is no such animation.</exception>
-	public AnimationNodeIndex Animation(int index)
+	private GltfAnimation Find(int index)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(index);
 		ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Animations.Count);
-		return Animations[index].Node;
+		return Animations[index];
+	}
+
+	/// <summary>
+	/// The ids by which clips know the nodes, whether one moves them or not: of all, or of the first node with a name and of all below it. It makes a new
+	/// array: ask while loading, not in each frame.
+	/// </summary>
+	/// <param name="below">The <see cref="GltfNode.Name"/> of a node; null for all.</param>
+	/// <exception cref="KeyNotFoundException">No node has that name.</exception>
+	public AnimationTargetId[] Targets(string? below = null)
+	{
+		if (below is null)
+			return [.. _ids];
+		var top = 0;
+		while (top < Nodes.Count && Nodes[top].Name != below)
+			top++;
+		if (top == Nodes.Count)
+			throw new KeyNotFoundException($"The model has no node '{below}'.");
+		List<AnimationTargetId> ids = [];
+		var open = new Stack<int>([top]);
+		while (open.TryPop(out var node))
+		{
+			ids.Add(_ids[node]);
+			foreach (var child in Nodes[node].Children)
+				open.Push(child);
+		}
+		return [.. ids];
 	}
 
 	/// <summary>

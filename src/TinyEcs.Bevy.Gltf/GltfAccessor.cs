@@ -102,6 +102,8 @@ internal sealed class GltfAccessors
 		public VertexJoints[]? Joints;
 		/// <summary>Of indices.</summary>
 		public uint Largest;
+		/// <summary>Whether some of its values were no numbers.</summary>
+		public bool IsDamaged;
 	}
 
 	private readonly List<View> _views = [];
@@ -202,7 +204,10 @@ internal sealed class GltfAccessors
 		if (stated != type && stated != otherType)
 			throw accessor.Fail($"has the type '{stated}' instead of {type}");
 		if ((stated == otherType ? source.Colors : source.Values) is T[] done)
+		{
+			WarnOfDamage(source);
 			return done;
+		}
 
 		var whole = typeof(T) == typeof(uint) || typeof(T) == typeof(FourIndices);
 		// Joints are 16 bits at most, and whole numbers in a matrix would have gaps between its columns.
@@ -237,14 +242,22 @@ internal sealed class GltfAccessors
 				largest = Math.Max(largest, part);
 			source.Largest = largest;
 		}
-		else if (ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts)))
-			_warn($"{accessor.Place}: what is not a number is read as 0");
+		else
+			source.IsDamaged = ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts));
+		WarnOfDamage(source);
 
 		if (stated == otherType)
 			source.Colors = result as Vector4[];
 		else
 			source.Values = result;
 		return result;
+	}
+
+	/// <summary>For each use, as the reader tells warnings of animations from others.</summary>
+	private void WarnOfDamage(Accessor accessor)
+	{
+		if (accessor.IsDamaged)
+			_warn($"{accessor.Json.Place}: what is not a number is read as 0");
 	}
 
 	/// <summary>Puts the elements of a sparse accessor in their places.</summary>

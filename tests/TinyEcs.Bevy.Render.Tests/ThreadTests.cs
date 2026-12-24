@@ -209,7 +209,7 @@ public class ThreadTests
 		Assert.Equal(alone.Length, alone.Select(transform => transform.Translation).Distinct().Count());
 	}
 
-	/// <summary>Where the 20 targets of each of 300 characters are after some frames of two clips and a fade.</summary>
+	/// <summary>Where the 20 targets of each of 300 characters are after some frames of two clips and a fade, with a third added to all but some.</summary>
 	private static Transform[] Animated(SystemExecutor executor)
 	{
 		const int characters = 300, targets = 20;
@@ -218,7 +218,7 @@ public class ThreadTests
 		var world = app.GetWorld();
 		var random = new Random(5);
 		Vector3 Any() => new(random.NextSingle(), random.NextSingle(), random.NextSingle());
-		var clips = Enumerable.Range(0, 2).Select(_ =>
+		var clips = Enumerable.Range(0, 3).Select(_ =>
 		{
 			var clip = new AnimationClip();
 			for (var i = 0; i < targets; i++)
@@ -231,7 +231,15 @@ public class ThreadTests
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}).ToArray();
-		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips(clips, out var nodes));
+		var tree = new AnimationGraph();
+		var both = tree.AddAdditiveBlend(1, tree.Root);
+		var moves = tree.AddBlend(1, both);
+		AnimationNodeIndex[] nodes = [tree.AddClip(clips[0], 1, moves), tree.AddClip(clips[1], 1, moves), tree.AddClip(clips[2], 0.5f, both)];
+		for (var i = 0; i < targets; i += 3)
+			tree.AddTargetToMaskGroup(AnimationTargetId.FromNames($"bone {i}"), i % 2);
+		tree.SetMask(nodes[1], 0);
+		tree.SetMask(nodes[2], 1);
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(tree);
 
 		var players = new ulong[characters];
 		for (var i = 0; i < characters; i++)
@@ -240,6 +248,7 @@ public class ThreadTests
 			AnimationTransitions transitions = new();
 			transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat().SeekTo(random.NextSingle());
 			transitions.Play(ref player, nodes[1], TimeSpan.FromSeconds(1)).Repeat().SetSpeed(0.5f + random.NextSingle());
+			player.Play(nodes[2]).Repeat().SeekTo(random.NextSingle());
 			players[i] = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph }).ID;
 		}
 		// Those of one character are far from each other.
