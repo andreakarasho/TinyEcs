@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -35,7 +36,7 @@ public class MeshListTests
 		}
 
 		/// <summary>After a frame: the kept one is the same.</summary>
-		public void Check()
+		public void Check(BlankDevice device)
 		{
 			var render = RenderApp.Of(_app).App;
 			var kept = render.GetResource<MeshList<T>>();
@@ -53,6 +54,30 @@ public class MeshListTests
 			Assert.Equal(_new.Batches, kept.Batches);
 			Assert.Equal(_new.Blended.ToArray(), kept.Blended.ToArray());
 			Assert.Equal(table.Groups.Count, kept.Batches.Sum(batch => batch.Groups));
+			if (render.GetResource<Mesh3dDrawer<T>>().IsOnGpu)
+				CheckGpu(device, kept, render.GetResource<GpuMeshes>());
+		}
+
+		// What the shaders read is that too, whoever culled in the frames before.
+		private static void CheckGpu(BlankDevice device, MeshList<T> list, GpuMeshes meshes)
+		{
+			void Has<TItem>(string label, ReadOnlySpan<TItem> items) where TItem : unmanaged
+			{
+				var bytes = MemoryMarshal.AsBytes(items).ToArray();
+				// The other list has one with the same label.
+				Assert.True(device.Data.Any(buffer => buffer.Label == label && buffer.Data.AsSpan().StartsWith(bytes)), $"{label} of {typeof(T).Name}: something else is on the GPU");
+			}
+			var table = list.Table;
+			Has<MeshInstance>("culling worlds", table.Worlds.AsSpan(0, table.Count));
+			Has<CullBounds>("culling bounds", table.Bounds.AsSpan(0, table.Count));
+			// While no camera draws any of it, that is not sent.
+			if (table.Before.Length > 0 && list.Batches.Any(batch => !batch.Blends && list.Materials.IsReady(list.Materials[batch.Material])))
+				Has<MeshInstance>("culling worlds before", table.Before.AsSpan(0, table.Count));
+			Has<CullGroup>("culling groups", table.Groups.Select((group, i) =>
+			{
+				var mesh = meshes[list.MeshOf(i)];
+				return new CullGroup { First = group.First, Count = group.Count, Indices = mesh.IndexCount, FirstIndex = mesh.Indices.First, BaseVertex = mesh.Vertices.First };
+			}).ToArray());
 		}
 	}
 
@@ -66,7 +91,9 @@ public class MeshListTests
 	[InlineData(1)]
 	[InlineData(2)]
 	[InlineData(3)]
-	public void KeptListIsThatOfANewOne(int seed)
+	[InlineData(4, true)]
+	[InlineData(5, true)]
+	public void KeptListIsThatOfANewOne(int seed, bool changesHands = false)
 	{
 		var random = new Random(seed);
 		using var scene = new MeshScene(seed == 1 ? null : 2, 300, meshes: 12);
@@ -172,19 +199,22 @@ public class MeshListTests
 			return what.ToString();
 		}
 
-		var remakes = 0;
+		var (remakes, onGpu) = (0, 0);
 		for (var frame = 0; frame < 1000; frame++)
 		{
 			var changes = string.Join(' ', Enumerable.Range(0, frame == 0 ? 0 : random.Next(6)).Select(_ => Change()));
 			scene.Drops = random.Next(20) == 0;
+			if (changesHands && random.Next(5) == 0)
+				scene.Culling.Mode = random.Next(2) == 0 ? CullingMode.Never : CullingMode.Always;
 			var before = ListOf(scene.H).Remakes;
 			try
 			{
 				scene.Draw();
 				remakes += ListOf(scene.H).Remakes - before;
-				standard.Check();
-				stripes.Check();
-				if (!scene.Drops)
+				standard.Check(scene.Device);
+				stripes.Check(scene.Device);
+				onGpu += scene.H.Render.App.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu ? 1 : 0;
+				if (!scene.Drops && scene.Culling.Mode == CullingMode.Never)
 				{
 					var expected = scene.Expected();
 					Assert.Equal(expected, scene.Actual());
@@ -198,12 +228,15 @@ public class MeshListTests
 		}
 		// Otherwise it would show nothing of either.
 		Assert.InRange(remakes, 200, 800);
+		Assert.InRange(onGpu, changesHands ? 200 : 0, changesHands ? 700 : 0);
 	}
 
 	/// <summary>A camera and a row of cubes, all with one mesh and one material: the place of each is its number.</summary>
 	private static (RenderHarness H, EntityView[] Cubes) Row(int count, bool isBlurred = false)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice { KeepsData = true });
+		// Tests count the instances of its draws, and take the changes that the GPU would get.
+		h.CullsOnGpu(false);
 		var camera = h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 50)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		if (isBlurred)
 			camera.Set(new MotionBlur());
@@ -469,10 +502,13 @@ public class MeshListTests
 		Assert.Empty(ListOf(h).TakeChanges(TableBuffer.Before).ToArray());
 	}
 
-	[GpuFact]
-	public void MeshThatMovesInItsBuffer()
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void MeshThatMovesInItsBuffer(bool isOnGpu)
 	{
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		h.CullsOnGpu(isOnGpu);
 		var (world, meshes) = (h.App.GetWorld(), h.App.GetResource<Assets<Mesh>>());
 		world.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(Tonemapping.None).Set(new Camera3d()).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
 		var white = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true });
@@ -696,12 +732,16 @@ public class MeshListTests
 	}
 
 	[GpuTheory]
-	[InlineData("rest")]
-	[InlineData("move")]
-	[InlineData("churn")]
-	public void ThousandThingsAllocateNothing(string what)
+	[InlineData("rest", false)]
+	[InlineData("move", false)]
+	[InlineData("churn", false)]
+	[InlineData("rest", true)]
+	[InlineData("move", true)]
+	[InlineData("churn", true)]
+	public void ThousandThingsAllocateNothing(string what, bool isOnGpu)
 	{
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), executor: new ThreadedSystemExecutor(4));
+		h.CullsOnGpu(isOnGpu);
 		h.App.FewThings = 100;
 		var world = h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 50)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = h.Target } });
@@ -741,6 +781,7 @@ public class MeshListTests
 			Assert.Equal((1000, what == "churn" ? 100 : 0), (list.Table.Count, list.Remakes - remakes));
 		}
 		Assert.Empty(h.Errors);
+		Assert.Equal(isOnGpu, h.Render.App.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu);
 		Assert.Equal(0, least);
 	}
 }

@@ -942,10 +942,11 @@ public sealed class BlankDeviceTests
 		/// <summary>The labels of all passes there were.</summary>
 		public readonly HashSet<string> Passes = [];
 
-		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true)
+		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true, bool asksGpuToCull = false)
 		{
 			_device = device;
 			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(4));
+			_h.CullsOnGpu(asksGpuToCull);
 			var app = _h.App;
 			app.FewThings = 1;
 			_window = World.Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
@@ -1170,11 +1171,15 @@ public sealed class BlankDeviceTests
 	[InlineData(UiTarget.ImageOfACamera)]
 	[InlineData(UiTarget.Window, false)]
 	[InlineData(UiTarget.Window, true, false)]
-	public void SceneKeepsTheRules(UiTarget ui, bool hasDepthClamp = true, bool hasCubeArrays = true)
+	[InlineData(UiTarget.Window, true, true, true)]
+	[InlineData(UiTarget.Image, true, true, true)]
+	[InlineData(UiTarget.Window, true, true, true, false)]
+	public void SceneKeepsTheRules(UiTarget ui, bool hasDepthClamp = true, bool hasCubeArrays = true, bool asksGpuToCull = false, bool hasIndirect = true)
 	{
-		var device = new BlankDevice { HasDepthClamp = hasDepthClamp, HasCubeArrays = hasCubeArrays };
-		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays);
+		var device = new BlankDevice { HasDepthClamp = hasDepthClamp, HasCubeArrays = hasCubeArrays, HasIndirect = hasIndirect };
+		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays, asksGpuToCull);
 		scene.Run();
+		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
@@ -1192,6 +1197,7 @@ public sealed class BlankDeviceTests
 	{
 		var device = new BlankDevice();
 		using var h = WholeScene.Create(device, hasEffects: false);
+		h.CullsOnGpu(false);
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Empty(h.Errors);
@@ -1269,6 +1275,7 @@ public sealed class BlankDeviceTests
 	{
 		var device = new BlankDevice();
 		using var h = ShadowScene(device);
+		h.CullsOnGpu(false);
 		h.Frame();
 		string[] passes = ["clear pass", .. Enumerable.Repeat("shadow pass", 6), "camera pass", "blit pass"];
 		Assert.Equal(passes.Order(), device.Passes.Order());
@@ -1599,12 +1606,13 @@ public sealed class BlankDeviceTests
 	}
 
 	[Theory]
-	[InlineData(UiTarget.Window)]
-	[InlineData(UiTarget.Image)]
-	public void EverythingIsReleased(UiTarget ui)
+	[InlineData(UiTarget.Window, false)]
+	[InlineData(UiTarget.Image, false)]
+	[InlineData(UiTarget.Window, true)]
+	public void EverythingIsReleased(UiTarget ui, bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var scene = new Scene(device, ui);
+		var scene = new Scene(device, ui, asksGpuToCull: isOnGpu);
 		scene.Run();
 		Assert.NotEmpty(device.Live);
 		scene.Dispose();

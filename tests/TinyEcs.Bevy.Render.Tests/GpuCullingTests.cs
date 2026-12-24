@@ -395,6 +395,9 @@ public sealed class GpuCullingTests : IDisposable
 		Assert.Empty(device.Mistakes);
 	}
 
+	private static Handle<Shader> ShaderOf(RenderHarness h, string name)
+		=> Enumerable.Range(0, h.Shaders.Count).Select(i => new Handle<Shader>((uint)i, 1)).First(handle => h.Shaders.TryGet(handle, out var shader) && shader.ImportName == name);
+
 	[GpuTheory]
 	[InlineData("mark")]
 	[InlineData("rank")]
@@ -405,8 +408,7 @@ public sealed class GpuCullingTests : IDisposable
 	{
 		Start();
 		var name = "tinyecs::mesh_culling_" + step;
-		var handle = Enumerable.Range(0, _h!.Shaders.Count).Select(i => new Handle<Shader>((uint)i, 1)).First(handle => _h.Shaders.TryGet(handle, out var shader) && shader.ImportName == name);
-		_h.Shaders.GetMut(handle).Source += "this is no WGSL";
+		_h!.Shaders.GetMut(ShaderOf(_h, name)).Source += "this is no WGSL";
 		_h.Frame();
 		for (var i = 0; i < 3; i++)
 		{
@@ -523,5 +525,454 @@ public sealed class GpuCullingTests : IDisposable
 		_h!.Dispose();
 		Assert.Empty(device.Live);
 		Assert.Empty(device.Mistakes);
+	}
+
+	private static bool IsOnGpu(RenderHarness h) => h.Render.App.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu;
+
+	private static void Drop(RenderHarness h) => h.Render.Device.AddMistake("test", "dropped");
+
+	/// <summary>
+	/// Plays the same twice, once with the CPU culling and once in another way, and compares each picture byte by byte. A play calls what it is given for each frame, with whether that is dropped.
+	/// Gives who culled in each frame the second time.
+	/// </summary>
+	private static List<bool> SameBothWays(Func<RenderHarness> create, Action<RenderHarness, Action<bool>> play, CullingMode mode = CullingMode.Always)
+	{
+		List<byte[]> pictures = [];
+		List<bool> onGpu = [];
+		foreach (var way in new[] { CullingMode.Never, mode })
+		{
+			using var h = create();
+			h.Render.App.GetResource<CullingSettings>().Mode = way;
+			var isDropped = false;
+			h.Render.App.AddSystem(() =>
+			{
+				if (isDropped)
+					Drop(h);
+			}).InStage(RenderSteps.Queue).Build();
+			var frame = 0;
+			play(h, drops =>
+			{
+				isDropped = drops;
+				var sent = h.GpuImages.FramesSent;
+				h.Frame();
+				h.Errors.RemoveAll(error => drops && error.Source == "test");
+				Assert.Empty(h.Errors);
+				Assert.Equal(sent + (drops ? 0u : 1), h.GpuImages.FramesSent);
+				if (h.Render.Device is BlankDevice device)
+					Assert.Empty(device.Mistakes);
+				var picture = h.Render.ReadImage(h.Target);
+				if (way == CullingMode.Never)
+				{
+					Assert.False(IsOnGpu(h));
+					pictures.Add(picture);
+				}
+				else
+				{
+					onGpu.Add(IsOnGpu(h));
+					Assert.True(pictures[frame].AsSpan().SequenceEqual(picture), $"frame {frame}: {pictures[frame].Zip(picture).Count(pair => pair.First != pair.Second)} bytes are others");
+				}
+				frame++;
+			});
+			Assert.Equal(pictures.Count, frame);
+		}
+		return onGpu;
+	}
+
+	// Otherwise the comparison would say nothing.
+	private static void AssertAll(bool isOnGpu, List<bool> frames) => Assert.DoesNotContain(!isOnGpu, frames);
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SamePictureBothWays(bool hasMore)
+	{
+		AssertAll(true, SameBothWays(() => WholeScene.Create(), (h, frame) =>
+		{
+			var world = h.App.GetWorld();
+			EntityView Camera(int order, Vector3 at, Viewport viewport) => world.Entity().Set(new Transform { Translation = at }.LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new Camera3d())
+				.Set(new Camera { Order = order, Viewport = viewport, ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+			EntityView? blurred = null;
+			if (hasMore)
+			{
+				var mirrored = Camera(10, new(4, 2, 4), new() { X = 0, Y = 40, Width = 70, Height = 40 });
+				mirrored.Get<Transform>().Scale = new(-1, 1, 1);
+				blurred = Camera(11, new(-4, 3, 2), new() { X = 0, Y = 80, Width = 50, Height = 48 });
+				Camera(12, new(0, 5, 5), new() { X = 50, Y = 80, Width = 78, Height = 48 }).Set(new Projection { ScalingMode = ScalingMode.FixedVertical(6) });
+			}
+			for (var i = 0; i < 10; i++)
+			{
+				foreach (var (_, transform) in world.Query<Data<Transform>>())
+					transform.Ref.Translation.X += i < 5 ? 0.15f : -0.1f;
+				if (blurred is { } camera && i % 3 == 1)
+					camera.Set(new MotionBlur());
+				if (blurred is { } same && i % 3 == 0 && i > 0)
+					same.Unset<MotionBlur>();
+				frame(false);
+			}
+		}));
+	}
+
+	private struct AllFields : IMaterial<AllFields>
+	{
+		public float Unused;
+		public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Unused);
+	}
+
+	/// <summary>Some of each kind of mesh, and a camera with an effect in front of them.</summary>
+	private static RenderHarness Pile(int count, RenderDevice? device = null)
+	{
+		var h = new RenderHarness(96, 96, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(2));
+		h.App.FewThings = 1;
+		h.App.AddPlugin(new MaterialPlugin<AllFields>
+		{
+			VertexShader = h.Shaders.Add(new() { ImportName = "test::all_fields", Source = """
+				#import tinyecs::mesh3d
+				@vertex fn vertex(in: VertexInput, @builtin(vertex_index) i: u32) -> VertexOutput {
+					var out = mesh3d_vertex(in);
+					let place = in.x_axis * 0.1 + in.y_axis * 0.3 + in.z_axis * 0.7 + in.origin;
+					out.color = vec4f(fract(f32(i) * 0.37), fract(dot(place, vec3f(0.3, 0.7, 0.2)) + in.uv.x * 0.2 + in.uv.y * 0.1), fract(dot(in.normal, vec3f(0.1, 0.2, 0.3)) + dot(in.tangent, vec4f(0.3, 0.1, 0.2, 0.05)) + in.color.g * 0.3), 1);
+				#ifdef PREPASS
+					out.previous_world_position += vec4f((in.previous_origin - in.origin) * 2 + (in.previous_x_axis - in.x_axis) + (in.previous_y_axis - in.y_axis) + (in.previous_z_axis - in.z_axis) + vec3f(f32(i % 3) * 0.1), 0);
+				#endif
+					return out;
+				}
+				""" }),
+			FragmentShader = h.Shaders.Add(new() { ImportName = "test::its_colour", Source = """
+				#import tinyecs::mesh3d
+				@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f { return apply_alpha_mode(in.color); }
+				""" }),
+		});
+		// With several samples for a pixel two runs that are alike differ on DX12 after some 30 frames, whoever culls: in a few pixels at an edge.
+		h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(Msaa.Off).Set(new MotionBlur { ShutterAngle = 1 })
+			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		for (var i = 0; i < count; i++)
+			AddTo(h, i);
+		return h;
+	}
+
+	// Meshes 0 to 3, and standard materials 0 to 4 as they are after the first call.
+	private static EntityView AddTo(RenderHarness h, int i)
+	{
+		var (meshes, materials, all) = (h.App.GetResource<Assets<Mesh>>(), h.App.GetResource<Assets<StandardMaterial>>(), h.App.GetResource<Assets<AllFields>>());
+		if (all.Count == 0)
+		{
+			foreach (var mesh in new[] { Mesh.Cuboid(), Mesh.Sphere(0.6f, 2), Mesh.Torus(0.3f, 0.6f), Mesh.Cuboid(0.4f, 1.5f, 0.4f) })
+			{
+				mesh.GenerateTangents();
+				meshes.Add(mesh);
+			}
+			foreach (var material in new StandardMaterial[] { Color.Srgb(1, 0.3f, 0.2f), Color.Srgb(0.2f, 1, 0.3f), new() { AlphaMode = AlphaMode.Mask(0.5f), Unlit = true }, new() { BaseColor = Color.Srgb(0.2f, 0.3f, 1, 0.5f), AlphaMode = AlphaMode.Blend }, new() { CullMode = CullMode.None, Unlit = true } })
+				materials.Add(material);
+			all.Add(new());
+		}
+		var random = new Random(i);
+		float Any(float most) => (random.NextSingle() * 2 - 1) * most;
+		var at = Transform.FromXYZ(Any(8), Any(8), Any(8));
+		(at.Rotation, at.Scale) = (Quaternion.CreateFromYawPitchRoll(Any(3), Any(3), 0), i % 5 == 0 ? new(-0.5f, 0.5f, 0.5f) : new(0.5f + Any(0.3f)));
+		var thing = h.App.GetWorld().Entity().Set(at).Set(new Mesh3d { Mesh = new((uint)(i % 4), 1) });
+		if (i % 9 == 0)
+			thing.Set(new MeshMaterial3d<AllFields> { Material = new(0, 1) });
+		else
+			thing.Set(new MeshMaterial3d<StandardMaterial> { Material = new((uint)(i % 5), 1) });
+		if (i % 7 == 0)
+			thing.Set<NotShadowReceiver>();
+		if (i % 11 == 0)
+			thing.Set<NotShadowCaster>();
+		return thing;
+	}
+
+	[GpuFact]
+	public void EveryFieldOfVertexInput()
+	{
+		HashSet<string> pictures = [];
+		AssertAll(true, SameBothWays(() => Pile(2), (h, frame) =>
+		{
+			var world = h.App.GetWorld();
+			// Beside the two that make the assets, and are in a list of each type.
+			var things = Enumerable.Range(1, 40).Select(i =>
+			{
+				var thing = AddTo(h, i * 9);
+				thing.Get<Mesh3d>().Mesh = new((uint)i % 4, 1);
+				return thing;
+			}).ToArray();
+			for (var i = 0; i < 6; i++)
+			{
+				foreach (var thing in things)
+				{
+					ref var at = ref thing.Get<Transform>();
+					at.Translation += new Vector3(0.3f, i % 2 * 0.2f, 0);
+					at.Rotation *= Quaternion.CreateFromYawPitchRoll(0.1f, 0.05f, 0);
+				}
+				frame(false);
+				pictures.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(h.Render.ReadImage(h.Target))));
+			}
+		}));
+		Assert.Equal(6, pictures.Count);
+	}
+
+	[GpuTheory]
+	[InlineData(1)]
+	[InlineData(2)]
+	public void ViewsComeAndGo(int seed)
+	{
+		var (mostViews, leastViews) = (0, int.MaxValue);
+		AssertAll(true, SameBothWays(() => Pile(150), (h, frame) =>
+		{
+			var (random, world) = (new Random(seed), h.App.GetWorld());
+			List<EntityView> cameras = [], lights = [];
+			Vector3 Any(float most) => new((random.NextSingle() * 2 - 1) * most, (random.NextSingle() * 2 - 1) * most, (random.NextSingle() * 2 - 1) * most);
+			var order = 1;
+			for (var i = 0; i < 100; i++)
+			{
+				if (random.Next(3) == 0 && cameras.Count < 4)
+				{
+					var at = new Transform { Translation = Any(12) }.LookingAt(Vector3.Zero, Vector3.UnitY);
+					if (random.Next(3) == 0)
+						at.Scale.X = -1;
+					var camera = world.Entity().Set(at).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera
+					{
+						Order = order++, ClearColor = ClearColorConfig.Custom(Color.Blue), Target = new() { Image = h.Target },
+						Viewport = new() { X = random.Next(60), Y = random.Next(60), Width = 20 + random.Next(16), Height = 20 + random.Next(16) },
+					});
+					if (random.Next(2) == 0)
+						camera.Set(new MotionBlur());
+					cameras.Add(camera);
+				}
+				if (random.Next(3) == 0 && lights.Count < 4)
+				{
+					var light = world.Entity().Set(new Transform { Translation = Any(10) }.LookingAt(Vector3.Zero, Vector3.UnitY));
+					switch (random.Next(3))
+					{
+						case 0: light.Set(new DirectionalLight { Illuminance = 3000, ShadowMapsEnabled = true }); break;
+						case 1: light.Set(new PointLight { Intensity = 1_000_000, Range = 5 + random.Next(20), ShadowMapsEnabled = true }); break;
+						default: light.Set(new SpotLight { Intensity = 2_000_000, ShadowMapsEnabled = true }); break;
+					}
+					lights.Add(light);
+				}
+				foreach (var all in new[] { cameras, lights })
+				{
+					if (all.Count > 0 && random.Next(4) == 0)
+					{
+						var gone = all[random.Next(all.Count)];
+						all.Remove(gone);
+						gone.Delete();
+					}
+				}
+				foreach (var (_, transform, _) in world.Query<Data<Transform, Mesh3d>>())
+				{
+					if (random.Next(10) == 0)
+						transform.Ref.Translation += Any(1);
+				}
+				frame(i > 0 && random.Next(15) == 0);
+				var views = h.Render.App.GetResource<ExtractedViews>().Views.Count + h.Render.App.GetResource<ShadowMaps>().Views.Count;
+				(mostViews, leastViews) = (Math.Max(mostViews, views), Math.Min(leastViews, views));
+			}
+		}));
+		Assert.True(leastViews == 1 && mostViews > 20, $"{leastViews} to {mostViews} views");
+	}
+
+	/// <summary>The handle that the next asset gets which is added.</summary>
+	private static Handle<T> Next<T>(Assets<T> assets, T value) where T : notnull
+	{
+		var old = assets.Add(value);
+		assets.Remove(old);
+		return old with { Generation = old.Generation + 1 };
+	}
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void NothingIsReady(bool isBlank)
+	{
+		// There is nothing to cull before all three are there. Then in each frame.
+		var onGpu = SameBothWays(() => new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: isBlank ? new BlankDevice() : null), (h, frame) =>
+		{
+			var (world, meshes, materials) = (h.App.GetWorld(), h.App.GetResource<Assets<Mesh>>(), h.App.GetResource<Assets<StandardMaterial>>());
+			world.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(Tonemapping.None).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+			// Its maps are views as well, for which nothing is there.
+			world.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+			var (mesh, material, image) = (Next(meshes, Mesh.Rectangle(1, 1)), Next(materials, new()), Next(h.Images, Image.FromPixels(1, 1, [1, 2, 3, 255])));
+			void Expect(int left, int right)
+			{
+				for (var i = 0; i < 2; i++)
+				{
+					frame(false);
+					if (!isBlank)
+						Assert.Equal((left, right), (h.Pixel(16, 32).R, h.Pixel(48, 32).R));
+				}
+			}
+			Expect(0, 0);
+			foreach (var x in new[] { -1, 1 })
+				world.Entity().Set(Transform.FromXYZ(x, 0, 0)).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
+			Expect(0, 0);
+			Assert.Equal(mesh, meshes.Add(Mesh.Rectangle(1, 1)));
+			Expect(0, 0);
+			// The same with the material, whose image is missing.
+			Assert.Equal(material, materials.Add(new() { Unlit = true, BaseColorTexture = image }));
+			Expect(0, 0);
+			Assert.Equal(image, h.Images.Add(Image.FromPixels(1, 1, [255, 255, 255, 255])));
+			Expect(255, 255);
+			// One of two materials.
+			foreach (var (entity, transform, _) in world.Query<Data<Transform, Mesh3d>>())
+			{
+				if (transform.Ref.Translation.X > 0)
+					world.Get<MeshMaterial3d<StandardMaterial>>(entity.Ref).Material = new(7, 1);
+			}
+			frame(false);
+			h.Images.Remove(image);
+			frame(false);
+		});
+		Assert.Equal([.. Enumerable.Repeat(false, 8), true, true, true, false], onGpu);
+	}
+
+	[GpuFact]
+	public void ItChangesHands()
+	{
+		var frames = SameBothWays(() => Pile(1000), (h, frame) =>
+		{
+			// A ninth of them has the other material.
+			var (random, world, meshes) = (new Random(3), h.App.GetWorld(), h.App.GetResource<Assets<Mesh>>());
+			List<EntityView> things = [];
+			foreach (var (entity, _) in world.Query<Data<MeshMaterial3d<StandardMaterial>>>())
+				things.Add(world.Entity(entity.Ref));
+			while (things.Count < 1000)
+				things.Add(AddTo(h, things.Count * 9 + 1));
+			world.Entity().Set(Transform.FromXYZ(3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+			var added = 10_000;
+			for (var i = 0; i < 100; i++)
+			{
+				// Up and down by one to four, or as many as before.
+				var wanted = i % 3 == 0 ? things.Count : 1000 + random.Next(9) - 4;
+				while (things.Count > wanted)
+				{
+					var gone = things[random.Next(things.Count)];
+					things.Remove(gone);
+					gone.Delete();
+				}
+				while (things.Count < wanted)
+					things.Add(AddTo(h, added++ * 9 + 1));
+				for (var moved = 0; moved < 30; moved++)
+				{
+					var thing = things[random.Next(things.Count)];
+					thing.Get<Transform>().Translation += new Vector3(random.Next(3) - 1, random.Next(3) - 1, 0);
+					thing.Set(random.Next(4) == 0 ? Visibility.Hidden : Visibility.Inherited);
+				}
+				// Another size in the same buffers, larger and smaller; and one that goes and comes back as another.
+				if (i % 7 == 6)
+					meshes.GetMut(new(1, 1)) = Mesh.Sphere(0.6f, 1 + random.Next(4));
+				if (i == 90)
+					meshes.Remove(new(3, 1));
+				frame(i > 0 && random.Next(12) == 0);
+			}
+		}, CullingMode.Auto);
+		Assert.InRange(frames.Count(onGpu => onGpu), 30, 80);
+		Assert.InRange(Enumerable.Range(1, 99).Count(i => frames[i] != frames[i - 1]), 20, 99);
+	}
+
+	/// <summary>Who culls what is drawn, and that all of it is drawn in that way.</summary>
+	[Fact]
+	public void DrawerAsksWhoCulls()
+	{
+		var device = new BlankDevice { KeepsData = true };
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		h.Render.App.GetResource<CullingSettings>().Mode = CullingMode.Auto;
+		var world = h.App.GetWorld();
+		var camera = world.Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+		var sun = world.Entity().Set(Transform.FromXYZ(3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+		var (mesh, solid, glass) = (h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()), h.App.GetResource<Assets<StandardMaterial>>().Add(new()), h.App.GetResource<Assets<StandardMaterial>>().Add(new() { AlphaMode = AlphaMode.Blend }));
+		var things = new List<EntityView>();
+		void Have(int count)
+		{
+			for (; things.Count > count; things.RemoveAt(things.Count - 1))
+				things[^1].Delete();
+			while (things.Count < count)
+				things.Add(world.Entity().Set(Transform.FromXYZ(things.Count % 10 - 5, 0, 0)).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = solid }));
+		}
+		void Expect(bool gpu)
+		{
+			h.Frame();
+			Assert.Empty(h.Errors);
+			Assert.Empty(device.Mistakes);
+			Assert.Equal((gpu, gpu ? 1 : 0), (IsOnGpu(h), device.Passes.Count(pass => pass == "mesh culling")));
+			// Before all that draws from it.
+			if (gpu)
+				Assert.Equal("mesh culling", device.Passes[0]);
+			var draws = device.Drawn.Where(draw => device.Passes[draw.Pass] is "camera pass" or "shadow pass" or "prepass" && draw.Buffers.ContainsKey(1)).ToArray();
+			Assert.NotEmpty(draws);
+			Assert.All(draws, draw => Assert.Equal(gpu, draw.Indirect is not null));
+		}
+		Have(999);
+		Expect(false);
+		Have(1000);
+		Expect(true);
+		Expect(true);
+		Have(999);
+		Expect(false);
+		h.CullsOnGpu(true);
+		Expect(true);
+		h.CullsOnGpu(false);
+		Expect(false);
+		h.CullsOnGpu(true);
+		// One camera and four maps; and with a prepass once more for the camera. Two of them stand for none.
+		var settings = h.Render.App.GetResource<CullingSettings>();
+		settings.MostResults = (5 * 999 + 1) * 48;
+		Expect(true);
+		settings.MostResults--;
+		Expect(false);
+		settings.MostResults = 6 * 999 * 48;
+		camera.Set(new MotionBlur());
+		Expect(true);
+		settings.MostResults--;
+		Expect(false);
+		settings.MostResults = ulong.MaxValue;
+		device.LargestBuffer = 5 * 999 * 48;
+		Expect(true);
+		device.LargestBuffer--;
+		Expect(false);
+		device.LargestBuffer = 256 << 20;
+
+		// What blends is for maps alone, which is no work for the camera; and without maps for nobody.
+		foreach (var thing in things)
+			thing.Get<MeshMaterial3d<StandardMaterial>>().Material = glass;
+		camera.Unset<MotionBlur>();
+		settings.MostResults = (4 * 999 + 1) * 48;
+		h.Frame();
+		Assert.Contains("mesh culling", device.Passes);
+		Assert.Equal([0, 4], new[] { "camera pass", "shadow pass" }.Select(pass => device.Drawn.Count(draw => device.Passes[draw.Pass] == pass && draw.Indirect is not null)));
+		Assert.Equal(999, device.Drawn.Where(draw => device.Passes[draw.Pass] == "camera pass").Sum(draw => draw.Instances));
+		sun.Delete();
+		Expect(false);
+	}
+
+	[Theory]
+	[InlineData("shader tinyecs::mesh_culling_mark")]
+	[InlineData("shader tinyecs::mesh_culling_draws")]
+	[InlineData("culling worlds")]
+	[InlineData("culling worlds before")]
+	[InlineData("culled meshes")]
+	[InlineData("culled meshes before")]
+	[InlineData("culled draws")]
+	[InlineData("mesh culling group")]
+	public void RefusedPipelineOrBuffer(string label)
+	{
+		using var scene = new MeshScene(2, 300);
+		scene.Culling.Mode = CullingMode.Always;
+		scene.Refused = label;
+		if (label.StartsWith("shader "))
+			scene.H.Shaders.GetMut(ShaderOf(scene.H, label["shader ".Length..])).Source = "#import test::missing";
+		for (var i = 0; i < 4; i++)
+		{
+			var sent = scene.H.GpuImages.FramesSent;
+			scene.Frame();
+			Assert.Equal(sent + 1, scene.H.GpuImages.FramesSent);
+			Assert.Equal(scene.Expected(), scene.Actual());
+			Assert.DoesNotContain("mesh culling", scene.Device.Passes);
+			Assert.Equal(label, Assert.Single(scene.H.Errors).Source);
+			// It is not asked again, also when it could now.
+			if (i == 2)
+				scene.Device.Refuses = null;
+		}
+		Assert.DoesNotContain(scene.Device.Live, live => live.StartsWith("cull") || live == "mesh culling group");
 	}
 }

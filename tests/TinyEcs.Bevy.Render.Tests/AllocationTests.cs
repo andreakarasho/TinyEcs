@@ -78,15 +78,20 @@ public sealed class AllocationTests : UiScene
 		Assert.Empty(_h.Errors);
 	}
 
-	[GpuFact]
-	public void WarmFrameWith3dAllocatesNothing() => WarmWholeSceneAllocatesNothing(hasEffects: false);
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void WarmFrameWith3dAllocatesNothing(bool isOnGpu) => WarmWholeSceneAllocatesNothing(hasEffects: false, isOnGpu);
 
-	[GpuFact]
-	public void WarmFrameWithEffectsAllocatesNothing() => WarmWholeSceneAllocatesNothing(hasEffects: true);
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void WarmFrameWithEffectsAllocatesNothing(bool isOnGpu) => WarmWholeSceneAllocatesNothing(hasEffects: true, isOnGpu);
 
-	private void WarmWholeSceneAllocatesNothing(bool hasEffects)
+	private void WarmWholeSceneAllocatesNothing(bool hasEffects, bool isOnGpu)
 	{
 		_h = WholeScene.Create(hasEffects: hasEffects);
+		_h.CullsOnGpu(isOnGpu);
 		var frame = 0;
 		_h.App.AddSystem((Query<Data<Transform>> moving) =>
 		{
@@ -106,20 +111,25 @@ public sealed class AllocationTests : UiScene
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
 		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes and the screen.
-		Assert.True(render.GetResource<RenderPhases>()[1] is { Opaque.Count: 5, AlphaMask.Count: 1, Transparent.Count: 3 });
+		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
+		Assert.Equal((isOnGpu ? 6 : 5, 1, 3), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
+		Assert.Equal(isOnGpu, render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu);
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
 		var prepasses = render.GetResource<Prepasses>();
 		Assert.Equal((hasEffects, hasEffects, hasEffects, hasEffects), (render.GetResource<BloomRender>().GlowOf(3).View.IsNotNull, smoothed, prepasses[1].Exists, prepasses[2] is { HasTaa: true, Occlusion: not null, MotionBlur: not null, DepthOfField: not null }));
 	}
 
-	[GpuFact]
-	public void ThousandMovingMeshesAllocateNothing()
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ThousandMovingMeshesAllocateNothing(bool isOnGpu)
 	{
 		_h = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), executor: new ThreadedSystemExecutor(4));
+		_h.CullsOnGpu(isOnGpu);
 		_h.App.FewThings = 1000;
 		var world = _h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Target = new() { Image = _h.Target } });

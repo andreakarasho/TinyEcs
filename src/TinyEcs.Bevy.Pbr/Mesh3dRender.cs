@@ -23,7 +23,10 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
 }
 
-/// <summary>Draws the 3D meshes with a material of one type: each group of its <see cref="MeshList{T}"/> in one draw, and what blends sorted by depth.</summary>
+/// <summary>
+/// Draws the 3D meshes with a material of one type: each group of its <see cref="MeshList{T}"/> in one draw, and what blends sorted by depth. What each view sees of the groups the GPU finds, or
+/// the CPU when it cannot: the same in the same order.
+/// </summary>
 internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : struct, IMaterial<T>
 {
 	// MeshInstance.Buffer again, for the previous_ ones of VertexInput.
@@ -47,9 +50,18 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	// Of what blends, as it is sorted.
 	private readonly GpuBuffer<MeshInstance> _blended = new("3D meshes blended", BufferUsage.Vertex);
 	private readonly CpuCulling _culling = new();
-	// The 3D cameras and the shadow maps, and for each view of the frame its number there, or -1.
+	private readonly GpuCulling _gpuCulling;
+	private readonly CullBuffers _culledOnGpu;
+	// Those of the list as the GPU takes them, and what they were made from.
+	private readonly List<CullGroup> _groups = [];
+	private (int Remakes, uint DrawVersion) _groupsOf;
+	// The 3D cameras and the shadow maps that something of the list is for, and for each view of the frame its number there, or -1.
 	private readonly List<CullView> _culled = [];
 	private readonly List<int> _numbers = [];
+	// The first of them, whose things the GPU gives with where they were.
+	private int _withBefore;
+	// By view of a camera, for what blends.
+	private readonly List<CullView> _eyes = [];
 	// What one thread at a time finds of what blends.
 	private readonly List<List<(int View, PhaseItem Item)>> _parts = [];
 	private readonly Action<int, int> _cullBlended;
@@ -57,6 +69,9 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	private List<ExtractedView> _views = [];
 	private int _prepassLayout = -1;
 	private bool _reportedPrepassShader;
+
+	/// <summary>Whether the GPU found in the last frame what its views see; else the CPU did.</summary>
+	public bool IsOnGpu { get; private set; }
 
 	/// <param name="render">The render app.</param>
 	/// <param name="vertexShader">default for the built-in one.</param>
@@ -72,6 +87,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_shadows = render.App.GetResource<ShadowMaps>();
 		_prepasses = render.App.GetResource<Prepasses>();
 		_list = render.App.GetResource<MeshList<T>>();
+		(_gpuCulling, _culledOnGpu) = (render.App.GetResource<GpuCulling>(), new(_device));
 		_materials = new(render.App, fragmentShader, [_lights.Layout], MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer);
 		var shaders = render.App.GetResource<Mesh3dShaders>();
 		_vertexShader = vertexShader == default ? shaders.Vertex : vertexShader;
@@ -90,24 +106,38 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_instances.Clear();
 		_before.Clear();
 		_blended.Clear();
-		if (list.Table.Count == 0)
+		IsOnGpu = false;
+		// Whether something is ready, and whether some of it is for cameras: what blends is for shadow maps alone.
+		var (hasAny, hasSolid) = (false, false);
+		foreach (ref readonly var batch in CollectionsMarshal.AsSpan(list.Batches))
+		{
+			var isReady = _materials.IsReady(_materials[batch.Material]);
+			(hasAny, hasSolid) = (hasAny | isReady, hasSolid | isReady & !batch.Blends);
+		}
+		if (!hasAny)
 			return;
 		_culled.Clear();
 		_numbers.Clear();
+		_eyes.Clear();
+		var has3d = false;
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
 		{
-			_numbers.Add(view.Is3d ? _culled.Count : -1);
-			if (view.Is3d)
-				_culled.Add(CullView.Of(view));
+			has3d |= view.Is3d;
+			_eyes.Add(view.Is3d ? CullView.Of(view) : default);
+			_numbers.Add(view.Is3d && hasSolid ? _culled.Count : -1);
+			if (_numbers[^1] >= 0)
+				_culled.Add(_eyes[^1]);
 		}
-		var cameras = _culled.Count;
+		_withBefore = _prepasses.IsWanted ? _culled.Count : 0;
 		// There are none when the GPU refused the uniforms.
 		foreach (ref readonly var map in extra.Count > 0 ? CollectionsMarshal.AsSpan(_shadows.Views) : [])
 		{
 			_numbers.Add(_culled.Count);
 			_culled.Add(CullView.Of(map));
 		}
-		_culling.Run(_game, list.Table, _culled, _prepasses.IsWanted ? cameras : 0, _instances, _before);
+		IsOnGpu = _gpuCulling.TryBegin(_culledOnGpu, list.Table, _culled.Count, _withBefore);
+		if (!IsOnGpu)
+			_culling.Run(_game, list.Table, _culled, _withBefore, _instances, _before);
 
 		for (var i = 0; i < list.Batches.Count; i++)
 		{
@@ -118,12 +148,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			PhaseItem item = new() { Drawer = _drawer, Group = list.Table.Groups[batch.FirstGroup].Key, Instance = i };
 			for (var view = 0; view < _numbers.Count; view++)
 			{
-				if (IsSeen(_numbers[view], batch))
+				if (IsSeen(view, batch))
 					(material.Traits.Alpha == AlphaKind.Opaque ? phases[view].Opaque : phases[view].AlphaMask).Add(item);
 			}
 		}
 
-		if (list.Blended.IsEmpty || cameras == 0)
+		if (list.Blended.IsEmpty || !has3d)
 			return;
 		var parts = _game.PartsFor(list.Blended.Length);
 		while (_parts.Count < parts)
@@ -136,8 +166,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		}
 	}
 
-	private bool IsSeen(int number, in MeshBatch batch)
+	private bool IsSeen(int view, in MeshBatch batch)
 	{
+		var number = _numbers[view];
+		// What the GPU finds nobody knows here: a draw may be of nothing.
+		if (IsOnGpu)
+			return number >= 0 && !(batch.Blends && view < _views.Count);
 		for (var group = batch.FirstGroup; number >= 0 && group < batch.FirstGroup + batch.Groups; group++)
 		{
 			if (_culling.Drawn(number, group).Count > 0)
@@ -173,7 +207,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			{
 				if (!views[view].Is3d)
 					continue;
-				for (var bits = _culled[_numbers[view]].Sees(boxes); bits != 0; bits &= bits - 1)
+				for (var bits = _eyes[view].Sees(boxes); bits != 0; bits &= bits - 1)
 				{
 					var i = BitOperations.TrailingZeroCount(bits);
 					ref readonly var row = ref _list[rows[first + i]];
@@ -211,14 +245,39 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			_before.Upload(_device);
 		else
 			_before.Dispose();
+		if (IsOnGpu)
+			UploadList();
 	}
+
+	private void UploadList()
+	{
+		var table = _list.Table;
+		if (_groupsOf != (_list.Remakes, _meshes.DrawVersion))
+		{
+			_groupsOf = (_list.Remakes, _meshes.DrawVersion);
+			_groups.Clear();
+			for (var i = 0; i < table.Groups.Count; i++)
+			{
+				var mesh = _meshes[_list.MeshOf(i)];
+				_groups.Add(new() { First = table.Groups[i].First, Count = table.Groups[i].Count, Indices = mesh.IndexCount, FirstIndex = mesh.Indices.First, BaseVertex = mesh.Vertices.First });
+			}
+		}
+		// The changes are given once: each is asked for only when it is written.
+		_culledOnGpu.UploadWorlds(table, _list.TakeChanges(TableBuffer.Worlds));
+		_culledOnGpu.UploadBounds(table, _list.TakeChanges(TableBuffer.Bounds));
+		if (_withBefore > 0)
+			_culledOnGpu.UploadBefore(table, _list.TakeChanges(TableBuffer.Before));
+		_culledOnGpu.UploadViews(_culled, CollectionsMarshal.AsSpan(_groups));
+	}
+
+	private BufferId BufferOfBefore => IsOnGpu ? _culledOnGpu.Before : _before.Buffer;
 
 	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> items)
 	{
 		var item = items[0];
 		var material = _materials[(uint)(item.Group >> 32)];
 		var blends = Blends(view, material);
-		var instances = (blends ? _blended : _instances).Buffer;
+		var instances = blends ? _blended.Buffer : IsOnGpu ? _culledOnGpu.Results : _instances.Buffer;
 		if (instances.IsNull)
 			return;
 		// What blends has the number of its group in the low half.
@@ -240,7 +299,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_materials.Set(state, material);
 		if (pass.IsPrepass)
 		{
-			state.SetVertexBuffer(3, _before.Buffer);
+			state.SetVertexBuffer(3, BufferOfBefore);
 			_prepasses.Bind(state, 3, view);
 		}
 		if (blends)
@@ -255,6 +314,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		state.SetVertexBuffer(1, instances);
 		state.SetVertexBuffer(2, _meshes.Vertices[batch.VertexBuffer, 1]);
 		state.SetIndexBuffer(_meshes.Indices[batch.IndexBuffer, 0]);
+		if (IsOnGpu)
+		{
+			var draw = (ulong)_numbers[view] * (ulong)_list.Table.Groups.Count + (ulong)batch.FirstGroup;
+			state.DrawIndexedIndirect(_culledOnGpu.Draws, draw * CullBuffers.DrawSize, batch.Groups);
+			return;
+		}
 		for (var group = batch.FirstGroup; group < batch.FirstGroup + batch.Groups; group++)
 		{
 			var (first, count) = _culling.Drawn(_numbers[view], group);
@@ -296,7 +361,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	{
 		pipeline = default;
 		// Refused by the GPU.
-		if (_before.Buffer.IsNull)
+		if (BufferOfBefore.IsNull)
 			return false;
 		var traits = material.Traits;
 		var (shader, defines) = (_prepassFragmentShader, _prepass[(int)traits.Alpha]);
@@ -327,6 +392,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_instances.Dispose();
 		_before.Dispose();
 		_blended.Dispose();
+		_culledOnGpu.Dispose();
 		_materials.Dispose();
 	}
 }

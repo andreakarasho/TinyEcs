@@ -61,6 +61,8 @@ internal sealed class MeshScene : IDisposable
 	public readonly EntityView[] Lights;
 	/// <summary>Whether the frames that follow do not reach the GPU.</summary>
 	public bool Drops;
+	/// <summary>What the device refuses to make from now on, by its label. That it is reported is no error.</summary>
+	public string? Refused;
 	private readonly Random _random = new(5);
 	private readonly Dictionary<ulong, Vector3> _ways = [];
 	// Where those that are shown were in the last frame that reached the GPU and had a prepass, and in this one.
@@ -73,6 +75,9 @@ internal sealed class MeshScene : IDisposable
 		H = new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: Device, executor: workers is { } count ? new ThreadedSystemExecutor(count) : null);
 		if (workers is not null)
 			H.App.FewThings = 1;
+		// Actual reads what the CPU gives to each draw.
+		Culling.Mode = CullingMode.Never;
+		Device.Refuses = label => label == Refused;
 		var world = H.App.GetWorld();
 		var stamps = new Stamps(Device);
 		stamps.Number = H.Render.App.GetResource<RenderPhases>().AddDrawer(stamps);
@@ -133,6 +138,8 @@ internal sealed class MeshScene : IDisposable
 		return entity;
 	}
 
+	public CullingSettings Culling => H.Render.App.GetResource<CullingSettings>();
+
 	public RenderPhases Phases => H.Render.App.GetResource<RenderPhases>();
 
 	/// <summary>Moves each mesh a way of its own, and draws.</summary>
@@ -149,7 +156,7 @@ internal sealed class MeshScene : IDisposable
 		H.Frame();
 		if (Drops)
 			H.Errors.RemoveAll(error => error.Source == "test");
-		Assert.Empty(H.Errors);
+		Assert.DoesNotContain(H.Errors, error => error.Source != Refused);
 		Assert.Empty(Device.Mistakes);
 		(_last, _now) = (_now, []);
 		if (Drops || !H.Render.App.GetResource<Prepasses>().IsWanted)
