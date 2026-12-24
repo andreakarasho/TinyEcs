@@ -39,8 +39,10 @@ public sealed class RenderErrors
 	/// Drops the errors of <paramref name="source"/> added since <see cref="Count"/> was <paramref name="count"/>, before the next
 	/// <see cref="Drain"/>: what a call to the device reported under its label. A lost device stays in <see cref="Lost"/>.
 	/// </summary>
-	internal void Forget(int count, string source)
+	/// <returns>The message of the last of them; null when there was none.</returns>
+	internal string? Forget(int count, string source)
 	{
+		string? last = null;
 		lock (_lock)
 		{
 			for (var i = _pending.Count - (_count - count); i < _pending.Count;)
@@ -50,10 +52,12 @@ public sealed class RenderErrors
 					i++;
 					continue;
 				}
+				last = _pending[i].Error.Message;
 				_pending.RemoveAt(i);
 				_count--;
 			}
 		}
+		return last;
 	}
 
 	/// <summary>Puts those errors under <paramref name="name"/> instead: what is made for one thing may have a label that says nothing of it.</summary>

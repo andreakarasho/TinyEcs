@@ -177,21 +177,6 @@ public sealed class ActiveAnimation
 	}
 }
 
-/// <summary>What is behind a component that was perhaps given to several entities: each gets one of its own.</summary>
-internal abstract class EntityState
-{
-	/// <summary>Whose it is; 0 until an entity has it.</summary>
-	public ulong Entity;
-
-	public abstract EntityState Copy();
-}
-
-/// <summary>A component with an <see cref="EntityState"/>.</summary>
-internal interface IHasEntityState
-{
-	EntityState? State { get; set; }
-}
-
 /// <summary>
 /// Component: plays nodes of the <see cref="AnimationGraph"/> that an <see cref="AnimationGraphHandle"/> beside it names, for each entity with
 /// an <see cref="AnimatedBy"/> that names this one. One value may be given to many entities: each gets a state of its own when the observers of

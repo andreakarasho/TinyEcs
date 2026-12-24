@@ -30,6 +30,12 @@ internal interface IMaterialKind<T>
 	static abstract void Bind(in T material, ref BindGroupBuilder builder);
 }
 
+/// <summary>What bends a mesh, as shaders read it: the matrices of joints, a <see cref="MeshInstance"/> each; the <see cref="MorphDifference"/>s; and the lists of the morph targets that are on.</summary>
+internal readonly record struct JointBuffers(BufferId Matrices, BufferId Differences, BufferId Lists)
+{
+	public bool AreThere => Matrices.IsNotNull && Differences.IsNotNull && Lists.IsNotNull;
+}
+
 /// <summary>Holds, binds and reports the materials of one type, for what draws with them.</summary>
 internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct where TKind : IMaterialKind<T>
 {
@@ -52,7 +58,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		}
 	}
 
-	/// <summary>The bind group that has the matrices of joints beside a threshold.</summary>
+	/// <summary>The bind group that has the <see cref="JointBuffers"/> beside a threshold.</summary>
 	internal sealed class JointGroup
 	{
 		internal BindGroupId Group;
@@ -79,7 +85,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly BoundGroup _noThreshold = new();
 	private readonly JointGroup _jointsWithoutThreshold = new();
 	private BindGroupLayoutId _jointLayout;
-	private (BufferId Buffer, int Version) _joints;
+	private (JointBuffers Buffers, int Version) _joints;
 	private readonly Dictionary<uint, Material> _materials = [];
 
 	/// <param name="render">The render app.</param>
@@ -119,7 +125,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <summary>One more, with other bind groups after the material's and other vertex buffers, once a material is ready.</summary>
 	/// <param name="more">The bind groups.</param>
 	/// <param name="buffers">The vertex buffers.</param>
-	/// <param name="withJoints">Whether <c>@group(1)</c> has the matrices of joints: then once <see cref="TryBindJoints"/> said yes.</param>
+	/// <param name="withJoints">Whether <c>@group(1)</c> has the <see cref="JointBuffers"/>: then once <see cref="TryBindJoints"/> said yes.</param>
 	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers, bool withJoints = false)
 		=> _pipelines.AddLayout([_viewLayout, withJoints ? _jointLayout : _thresholdShape.Layout, _shape.Layout, .. more], buffers);
 
@@ -154,26 +160,26 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	}
 
 	/// <summary>In each frame before <see cref="TryBindJoints"/>: lets go of the bind groups with an older buffer.</summary>
-	/// <param name="buffer">The matrices, a <see cref="MeshInstance"/> each. None when there are none.</param>
-	/// <param name="version">Another one when the buffer is.</param>
-	public void UseJoints(BufferId buffer, int version)
+	/// <param name="buffers">None where there is nothing.</param>
+	/// <param name="version">Another one when a buffer is.</param>
+	public void UseJoints(JointBuffers buffers, int version)
 	{
 		if (_joints.Version == version)
 			return;
-		_joints = (buffer, version);
+		_joints = (buffers, version);
 		_jointsWithoutThreshold.Release();
 		foreach (var material in _materials.Values)
 			material.Joints.Release();
 	}
 
 	/// <summary>
-	/// Whether a material that is ready can be drawn with the matrices of <see cref="UseJoints"/>. Makes the bind group when it is asked first: not on a thread. What the GPU refuses is
-	/// reported, and asked for again with the next buffer.
+	/// Whether a material that is ready can be drawn with the buffers of <see cref="UseJoints"/>. Makes the bind group when it is asked first: not on a thread. What the GPU refuses is
+	/// reported, and asked for again with the next buffers.
 	/// </summary>
 	public bool TryBindJoints(Material material)
 	{
 		var joints = JointsOf(material);
-		if (joints.IsAsked || _joints.Buffer.IsNull)
+		if (joints.IsAsked || !_joints.Buffers.AreThere)
 			return joints.Group.IsNotNull;
 		const string Label = "alpha threshold and joints";
 		(joints.IsAsked, joints.Device) = (true, _device);
@@ -181,11 +187,20 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		if (_jointLayout.IsNull)
 		{
 			_jointLayout = _device.CreateLayout(Label,
-				[new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, threshold.UniformSize), new(1, BindingKind.Storage, ShaderStages.Vertex)]);
+			[
+				new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, threshold.UniformSize),
+				new(1, BindingKind.Storage, ShaderStages.Vertex), new(2, BindingKind.Storage, ShaderStages.Vertex), new(3, BindingKind.Storage, ShaderStages.Vertex),
+			]);
 		}
 		if (_jointLayout.IsNotNull)
-			joints.Group = _device.CreateBindGroup(Label, _jointLayout, [new(0, threshold.Page!.Buffer, (ulong)threshold.Offset, (ulong)threshold.UniformSize), new(1, _joints.Buffer)]);
-		NameErrorsSince(errors, "The GPU refused the matrices of joints for it: what has it and is bent is not drawn.");
+		{
+			joints.Group = _device.CreateBindGroup(Label, _jointLayout,
+			[
+				new(0, threshold.Page!.Buffer, (ulong)threshold.Offset, (ulong)threshold.UniformSize),
+				new(1, _joints.Buffers.Matrices), new(2, _joints.Buffers.Differences), new(3, _joints.Buffers.Lists),
+			]);
+		}
+		NameErrorsSince(errors, "The GPU refused the matrices of joints and the morph targets for it: what has it and is bent is not drawn.");
 		return joints.Group.IsNotNull;
 	}
 

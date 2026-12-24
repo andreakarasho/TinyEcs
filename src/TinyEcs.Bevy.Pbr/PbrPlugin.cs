@@ -25,6 +25,8 @@ public struct PbrPlugin : IPlugin
 		GpuCulling.AddTo(app);
 		Prepasses.AddTo(app);
 		SkinMatrices.AddTo(app, boxes);
+		app.AddPlugin(new MorphWeightsPlugin());
+		MorphLists.AddTo(app);
 		TemporalRender.AddTo(app);
 		MotionBlurRender.AddTo(app);
 		DepthOfFieldRender.AddTo(app);

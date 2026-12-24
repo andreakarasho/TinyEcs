@@ -427,7 +427,7 @@ public sealed class AnimationBlendTests : AnimationScene
 			var isRelative = random.Next(3) == 0;
 			for (var i = 0; i < targets; i++)
 			{
-				foreach (var property in Enum.GetValues<AnimatedProperty>())
+				foreach (var property in new[] { AnimatedProperty.Translation, AnimatedProperty.Rotation, AnimatedProperty.Scale })
 				{
 					if (random.Next(4) == 0)
 						continue;

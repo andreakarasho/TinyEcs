@@ -31,12 +31,15 @@ public sealed class GltfDamageTests : IDisposable
 
 	private int Triangle() => _gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
 
-	/// <summary>The message starts with the name of the file and holds <paramref name="place"/>, for what is found when the assets are made.</summary>
+	/// <summary>The message starts with the name of the file and holds <paramref name="place"/>, for what is found when the assets are made. Nothing is added.</summary>
 	private void RefusedAsModel(string place)
 	{
-		var e = Assert.Throws<InvalidDataException>(() => Gltf.Gltf.FromFile(_gltf.WriteGlb(), new(), new(), new(), new(), new()));
+		var (images, meshes, materials) = (new Assets<Image>(), new Assets<Mesh>(), new Assets<StandardMaterial>());
+		var (clips, graphs) = (new Assets<AnimationClip>(), new Assets<AnimationGraph>());
+		var e = Assert.Throws<InvalidDataException>(() => Gltf.Gltf.FromFile(_gltf.WriteGlb(), images, meshes, materials, clips, graphs));
 		Assert.StartsWith("model.glb: ", e.Message);
 		Assert.Contains(place, e.Message);
+		Assert.Equal((0, 0, 0, 0, 0), (images.Count, meshes.Count, materials.Count, clips.Count, graphs.Count));
 	}
 
 	/// <summary>A small file that uses most of what is read.</summary>
@@ -56,18 +59,21 @@ public sealed class GltfDamageTests : IDisposable
 		_gltf.Textures.Add("""{"source":0,"sampler":0}""");
 		_gltf.Textures.Add("""{"source":1}""");
 		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]},"normalTexture":{"index":0},"emissiveTexture":{"index":1}}""");
-		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv},\"JOINTS_0\":{joints},\"WEIGHTS_0\":{weights}", $",\"indices\":{index},\"material\":0");
+		_gltf.Meshes.Add($$$"""
+			{"weights":[0,0.5],"extras":{"targetNames":["smile","blink"]},"primitives":[{"attributes":{"POSITION":{{{position}}},"NORMAL":{{{sparse}}},"TEXCOORD_0":{{{uv}}},"JOINTS_0":{{{joints}}},"WEIGHTS_0":{{{weights}}}},
+			"indices":{{{index}}},"material":0,"targets":[{"POSITION":{{{position}}},"NORMAL":{{{sparse}}}},{"POSITION":{{{sparse}}},"TANGENT":{{{position}}}}]}]}
+			""");
 		_gltf.Mesh($"\"POSITION\":{position}", ",\"mode\":5");
 		_gltf.Skins.Add($$"""{"name":"bones","joints":[0,2],"inverseBindMatrices":{{_gltf.Floats(Matrix4x4.Identity, Matrix4x4.Identity)}}}""");
 		_gltf.Skins.Add("""{"joints":[1]}""");
 		var times = _gltf.Floats(0f, 1f, 2.5f);
 		_gltf.Animations.Add($$"""
-			{"name":"move","samplers":[{"input":{{times}},"output":{{_gltf.Floats(Vector3.Zero, Vector3.One, Vector3.UnitX)}}},{"input":{{times}},"interpolation":"CUBICSPLINE","output":{{_gltf.Floats([.. Enumerable.Repeat(Vector4.UnitW, 9)])}}}],
-			"channels":[{"sampler":0,"target":{"node":0,"path":"translation"} },{"sampler":0,"target":{"node":2,"path":"scale"} },{"sampler":1,"target":{"node":2,"path":"rotation"} }]}
+			{"name":"move","samplers":[{"input":{{times}},"output":{{_gltf.Floats(Vector3.Zero, Vector3.One, Vector3.UnitX)}}},{"input":{{times}},"interpolation":"CUBICSPLINE","output":{{_gltf.Floats([.. Enumerable.Repeat(Vector4.UnitW, 9)])}}},{"input":{{times}},"output":{{_gltf.Floats(0f, 1f, 1f, 0f, 0f, 0f)}}}],
+			"channels":[{"sampler":0,"target":{"node":0,"path":"translation"} },{"sampler":0,"target":{"node":2,"path":"scale"} },{"sampler":1,"target":{"node":2,"path":"rotation"} },{"sampler":2,"target":{"node":1,"path":"weights"} }]}
 			""");
 		_gltf.Cameras.Add("""{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}""");
 		_gltf.Nodes.Add("""{"name":"root","children":[1,2],"rotation":[0,0,0,1]}""");
-		_gltf.Nodes.Add("""{"mesh":0,"skin":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}""");
+		_gltf.Nodes.Add("""{"mesh":0,"skin":0,"weights":[1,0],"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}""");
 		_gltf.Nodes.Add("""{"mesh":1,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}""");
 		_gltf.Scenes.Add("""{"nodes":[0]}""");
 		_gltf.Root.Add("""  "scene":0,"extensions":{"KHR_lights_punctual":{"lights":[{"type":"spot","spot":{"outerConeAngle":0.5}}]}}""");
@@ -610,6 +616,155 @@ public sealed class GltfDamageTests : IDisposable
 		Try($"{good},{good}", $"{Channel()},{Channel(node: "1")},{Channel("scale")},{Channel(sampler: "1")}", "animations[0].channels[3].target: is moved by another channel already");
 		_gltf.Animations[0] = "7";
 		Refused("animations[0]");
+	}
+
+	[Fact]
+	public void DamagedTargets()
+	{
+		var (three, two) = (Triangle(), _gltf.Floats(Vector3.One, Vector3.One));
+		var four = _gltf.Floats(new Vector4[3]);
+		_gltf.Meshes.Add("");
+		_gltf.Nodes.Add("""{"mesh":0}""");
+		string Primitive(string targets) => $$"""{"attributes":{"POSITION":{{three}}},"targets":[{{targets}}]}""";
+		void Try(string targets, string place)
+		{
+			_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive(targets)}]}}";
+			RefusedAsModel(place);
+		}
+		foreach (var name in new[] { "POSITION", "NORMAL", "TANGENT" })
+		{
+			Try($$"""{},{"{{name}}":{{two}}}""", $"meshes[0].primitives[0].targets[1]: has 2 {name}, and the mesh 3 POSITION");
+			Try($$"""{"{{name}}":{{four}}}""", $"accessors[{four}]: has the type 'VEC4' instead of VEC3");
+			Try($$"""{"{{name}}":99}""", $"meshes[0].primitives[0].targets[0].{name}");
+		}
+		Try("7", "meshes[0].primitives[0].targets[0]");
+		_gltf.Meshes[0] = $$$"""{"primitives":[{"attributes":{"POSITION":{{{three}}}},"targets":{}}]}""";
+		RefusedAsModel("meshes[0].primitives[0].targets");
+
+		// One without any is allowed, and does not hide that two others differ.
+		_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive("{},{}")},{Primitive("")},{Primitive("{}")}]}}";
+		RefusedAsModel("meshes[0].primitives[2]: has 1 morph targets, and one before it has 2");
+
+		foreach (var (weights, count) in new[] { ("[1]", 2), ("[1,1,1]", 2), ("[]", 2) })
+		{
+			var targets = string.Join(',', Enumerable.Repeat("{}", count));
+			_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive(targets)}],\"weights\":{weights}}}";
+			RefusedAsModel($"meshes[0].weights: does not have {count} numbers");
+			_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive(targets)}]}}";
+			_gltf.Nodes[0] = $"{{\"mesh\":0,\"weights\":{weights}}}";
+			RefusedAsModel($"nodes[0].weights: does not have {count} numbers");
+			_gltf.Nodes[0] = """{"mesh":0}""";
+		}
+		_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive("{}")}],\"weights\":[\"a\"]}}";
+		RefusedAsModel("meshes[0].weights");
+	}
+
+	[Fact]
+	public void DamagedWeightCurves()
+	{
+		_gltf.Meshes.Add($$$"""{"primitives":[{"attributes":{"POSITION":{{{Triangle()}}}},"targets":[{},{}]}]}""");
+		_gltf.Nodes.AddRange(["""{"mesh":0}""", "{}"]);
+		var times = _gltf.Floats(0f, 1f);
+		_gltf.Animations.Add("");
+		void Try(int output, string place, int node = 0, string more = "")
+		{
+			_gltf.Animations[0] = $$$"""{"samplers":[{"input":{{{times}}},"output":{{{output}}}{{{more}}}}],"channels":[{"sampler":0,"target":{"node":{{{node}}},"path":"weights"}}]}""";
+			RefusedAsModel(place);
+		}
+		int Values(int count) => _gltf.Floats(new float[count]);
+		const string Spline = ",\"interpolation\":\"CUBICSPLINE\"";
+		foreach (var node in new[] { 0, 1 })
+		{
+			Try(Values(5), "animations[0].samplers[0]: has 5 weights, which is no multiple of 2", node);
+			Try(Values(1), "animations[0].samplers[0]: has 1 weights, which is no multiple of 2", node);
+			Try(Values(8), "animations[0].samplers[0]: has 8 weights, which is no multiple of 6", node, Spline);
+		}
+		foreach (var count in new[] { 1, 3 })
+		{
+			Try(Values(2 * count), $"animations[0].channels[0]: moves {count} weights, and the mesh of nodes[0] has 2 morph targets");
+			Try(Values(6 * count), $"animations[0].channels[0]: moves {count} weights, and the mesh of nodes[0] has 2 morph targets", more: Spline);
+		}
+		Try(_gltf.Floats(Vector3.One, Vector3.One), "has the type 'VEC3' instead of SCALAR");
+	}
+
+	/// <summary>What the file asks for must be refused before it is made.</summary>
+	private void RefusedInLittleMemory(string place, long most = 200_000_000)
+	{
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		RefusedAsModel(place);
+		var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+		Assert.True(bytes < most, $"{bytes}");
+	}
+
+	[Fact]
+	public void ThousandTargetsOfOneAccessor()
+	{
+		// 24 GB on the GPU.
+		const int Count = 999_999;
+		var zeros = _gltf.AccessorOf($"\"componentType\":5126,\"type\":\"VEC3\",\"count\":{Count}");
+		var targets = string.Join(',', Enumerable.Repeat($"{{\"POSITION\":{zeros}}}", 1000));
+		// A third of the vertices are in a triangle, which would drop the others from each target.
+		var third = _gltf.Accessor([.. Enumerable.Range(0, Count / 3).Select(i => (uint)i)], GltfBuilder.UInt, "SCALAR", Count / 3);
+		_gltf.Meshes.Add("");
+		foreach (var more in new[] { "", $",\"NORMAL\":{zeros}", $"}},\"indices\":{third},\"x\":{{", $",\"NORMAL\":{zeros}}},\"indices\":{third},\"x\":{{" })
+		{
+			_gltf.Meshes[0] = $$"""{"primitives":[{"attributes":{"POSITION":{{zeros}}{{more}}},"targets":[{{targets}}]}]}""";
+			RefusedInLittleMemory("meshes[0]: the meshes of the file would take too much memory");
+		}
+	}
+
+	[Fact]
+	public void SparseTargetsBeyondTheRoom()
+	{
+		// 200 MB each, from a few bytes, 12 in each of two meshes: 4.8 GB together, also with normals that would not be used.
+		var (at, values) = (_gltf.View([1]), _gltf.View(new byte[12]));
+		string Target(string name) => $"{{\"{name}\":{_gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":16777215,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""")}}}";
+		foreach (var name in new[] { "POSITION", "NORMAL" })
+		{
+			var position = _gltf.AccessorOf("\"componentType\":5126,\"type\":\"VEC3\",\"count\":16777215");
+			_gltf.Meshes.Add($$"""{"primitives":[{"attributes":{"POSITION":{{position}}},"targets":[{{string.Join(',', Enumerable.Range(0, 12).Select(_ => Target(name)))}}]}]}""");
+		}
+		var time = Stopwatch.StartNew();
+		RefusedInLittleMemory("meshes[1].primitives[0].targets[9]: the morph targets of the file would take too much memory", 1_000_000);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(2), $"{time.Elapsed}");
+	}
+
+	[Fact]
+	public void WeightsOfManyNodesTakeRoom()
+	{
+		// 5 GB of weights, from a file of 400 KB.
+		_gltf.Meshes.Add($$"""{"primitives":[{"attributes":{"POSITION":{{Triangle()}}},"targets":[{{string.Join(',', Enumerable.Repeat("{}", 60_000))}}]}]}""");
+		_gltf.Nodes.AddRange(Enumerable.Repeat("""{"mesh":0}""", 20_000));
+		RefusedAsModel("the weights of its morph targets would take too much memory");
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void WeightCurvesNeedAFileThatExplainsThem(bool hasOwnSamplers)
+	{
+		// One key with a million weights, for each of 1000 nodes. Each curve looks at all of its own, and a clip keeps the first key for each node.
+		const int Users = 1000;
+		_gltf.Nodes.AddRange(Enumerable.Repeat("{}", Users));
+		var sampler = $$"""{"input":{{_gltf.Floats(0f)}},"output":{{_gltf.AccessorOf("\"componentType\":5126,\"type\":\"SCALAR\",\"count\":1000000")}}}""";
+		var channels = Enumerable.Range(0, Users).Select(i => $$$"""{"sampler":{{{(hasOwnSamplers ? i : 0)}}},"target":{"node":{{{i}}},"path":"weights"}}""");
+		_gltf.Animations.Add($"{{\"samplers\":[{string.Join(',', Enumerable.Repeat(sampler, hasOwnSamplers ? Users : 1))}],\"channels\":[{string.Join(',', channels)}]}}");
+		RefusedInLittleMemory(hasOwnSamplers ? "animations[0].samplers[" : "animations[0].channels[");
+	}
+
+	[Fact]
+	public void LongNamesOfTargetsAreReadOnce()
+	{
+		// Two meshes with the same name of 10 MB, and many primitives that ask whether they are the same.
+		var primitives = string.Join(',', Enumerable.Repeat($$"""{"attributes":{"POSITION":{{Triangle()}}},"targets":[{}]}""", 20_000));
+		var mesh = $$$"""{"extras":{"targetNames":["{{{new string('a', 10_000_000)}}}"]},"primitives":[{{{primitives}}}]}""";
+		_gltf.Meshes.AddRange([mesh, mesh]);
+		var path = _gltf.WriteGlb();
+		var meshes = new Assets<Mesh>();
+		var time = Stopwatch.StartNew();
+		Gltf.Gltf.FromFile(path, new(), meshes, new());
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), $"{time.Elapsed}");
+		Assert.Equal(1, meshes.Count);
 	}
 
 	[Fact]

@@ -87,17 +87,22 @@ internal struct MeshSurface
 	}
 }
 
-/// <summary>What bends a vertex: 16 bytes, no padding.</summary>
+/// <summary>What bends a vertex: 20 bytes, no padding.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct MeshJoints
 {
 	/// <summary>How a shader reads them.</summary>
-	public static readonly VertexBuffer Buffer = new(16, PerInstance: false, [new(VertexFormat.Uint16x4, 0, 11), new(VertexFormat.Unorm16x4, 8, 12)]);
+	public static readonly VertexBuffer Buffer = new(20, PerInstance: false,
+		[new(VertexFormat.Uint16x4, 0, 11), new(VertexFormat.Unorm16x4, 8, 12), new(VertexFormat.Uint32, 16, 14)]);
 
 	/// <summary>0 for one without weight.</summary>
 	public VertexJoints Joints;
 	/// <summary>Of 65535, which they add up to.</summary>
 	public ushort WeightA, WeightB, WeightC, WeightD;
+	/// <summary>
+	/// Its number in the mesh, by which it finds its <see cref="MorphDifference"/>s. <c>@builtin(vertex_index)</c> counts from the beginning of the buffer, and a shader of a user may ask for that itself.
+	/// </summary>
+	public uint Vertex;
 
 	/// <summary>
 	/// What moves a vertex, on the CPU as on the GPU: a weight that is below 0 or not finite counts as 0, they are divided by their sum, and when all are 0 the first
@@ -130,13 +135,14 @@ internal struct MeshJoints
 		};
 	}
 
-	/// <summary>Replaces <paramref name="into"/> by those of a mesh that has them and that <see cref="MeshVertex.Pack"/> found nothing wrong with.</summary>
+	/// <summary>
+	/// Replaces <paramref name="into"/> by those of a mesh that <see cref="MeshVertex.Pack"/> found nothing wrong with. The first joint alone moves one without joints, which has morph targets.
+	/// </summary>
 	internal static void Pack(Mesh source, List<MeshJoints> into)
 	{
-		var (joints, weights) = (source.Joints!, source.JointWeights!);
-		CollectionsMarshal.SetCount(into, joints.Length);
+		CollectionsMarshal.SetCount(into, source.Positions.Length);
 		var packed = CollectionsMarshal.AsSpan(into);
 		for (var i = 0; i < packed.Length; i++)
-			packed[i] = Of(joints[i], weights[i]);
+			packed[i] = (source.Joints is { } joints ? Of(joints[i], source.JointWeights![i]) : Of(default, default)) with { Vertex = (uint)i };
 	}
 }

@@ -448,6 +448,9 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
 - A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.
+- Faces: `MorphWeights` (`TinyEcs.Bevy`, separated by `MorphWeightsPlugin` as the players are) are written by curves and shown by `MeshMorphWeights`. What has one is drawn as bent meshes are, with `SKINNED`, also without a skeleton: then its own matrix stands for each joint.
+- `MorphDifferences` (`Render`) has the differences of all meshes, `MorphLists` (`MorphRender.cs`) a list of what is on for each face, with room for all its targets, so that no row is sent anew. Its head is written in `PrepareViews`, when `GpuMeshes` has settled: read `GpuMesh` anew in each frame.
+- `Support/MorphMath.cs` is the formula of a face on the CPU, before that of the joints. `--stress 1000 --characters 1000 --faces` of the 3D sample measures them.
 - `Support/SkinMath.cs` in the tests is the formula on the CPU, `Support/SkinScene.cs` a bar of two joints. Every example of `docs/animation.md` is a test in `DocExamples.cs`: change both.
 - The figure of the 3D sample (`Character.cs`) is tested without a window in `Sample3dTests`.
 

@@ -1294,6 +1294,132 @@ public class DocExamples
 		Assert.All([17, 31, 40, 50], y => Assert.NotEqual(clear, h.Pixel(32, y)));
 	}
 
+	[Fact]
+	public void KnightThatTalksAndBlinks()
+	{
+		using (var file = new GltfBuilder())
+		{
+			var corners = file.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
+			file.Meshes.Add($$$"""{"primitives":[{"attributes":{"POSITION":{{{corners}}}},"targets":[{"POSITION":{{{corners}}}},{"POSITION":{{{corners}}}}]}],"extras":{"targetNames":["smile","blink"]}}""");
+			file.Nodes.Add("""{"name":"Head","mesh":0}""");
+			file.Animations.Add($$$"""{"name":"Talk","samplers":[{"input":{{{file.Floats(0f, 1f)}}},"output":{{{file.Floats(0f, 0.5f, 1f, 0.5f)}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}""");
+			Directory.CreateDirectory("Content");
+			File.Move(file.WriteGlb(), "Content/knight.glb", true);
+		}
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Talk")).Repeat();
+			knight.Spawn(commands).Insert(player);
+			commands.InsertResource(knight);
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<MorphWeights, Read<GltfName>>> faces, Res<Gltf.Gltf> knight, Res<Time> time) =>
+		{
+			var blink = knight.Value.MorphTarget("Head", "blink");   // the number of the expression, by the names of the node and of the target
+			foreach (var (_, weights, name) in faces)
+				if (name.Ref.Value.Value == "Head")
+					weights.Ref[blink] = time.Value.Total % 4000 < 150 ? 1 : 0;   // milliseconds
+		})
+		.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Before(VisibilitySystems.CalculateBounds).Build();
+
+		// The clip moves both, and the system has the last word on the second one.
+		foreach (var (total, expected) in new[] { (100f, new[] { 0.25f, 1 }), (350, [0.5f, 0]), (4100, [0.75f, 1]) })
+		{
+			(app.GetResource<Time>().Total, app.GetResource<Time>().Frame) = (total, 0.25f);
+			app.Update();
+			var weights = h.Get<MorphWeights>(Named(app, "Head")).Weights;
+			Assert.Equal((expected[0], expected[1]), (MathF.Round(weights[0], 4), weights[1]));
+		}
+		Assert.Empty(app.GetResource<Gltf.Gltf>().Warnings);
+		Assert.Empty(h.Errors);
+		File.Delete("Content/knight.glb");
+	}
+
+	[Fact]
+	public void BallThatIsSquashed()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var ball = Mesh.Sphere(1);
+			ball.MorphTargets =
+			[
+				new() { Name = "wide", Positions = [.. ball.Positions.Select(at => new Vector3(at.X, 0, 0))] },
+				new() { Name = "flat", Positions = [.. ball.Positions.Select(at => new Vector3(0, -at.Y / 2, 0))] },
+			];
+			ball.ComputeMorphNormals();   // or the light on it stays that of a round one
+
+			var id = AnimationTargetId.FromNames("Ball");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Weights([0, 0.5f, 1], [0, 0, 1, 1, 0, 0], 2));   // three keys of two weights
+			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+
+			var entity = commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(ball) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(Color.FromHex(0xD03030FF)) })
+				.Insert(new MorphWeights(0, 0))
+				.Insert(new MeshMorphWeights())   // shows the weights of its own entity
+				.Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+				.Insert(player)
+				.Insert(id);
+			entity.Insert(new AnimatedBy { Player = entity.Id });
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var weight in new[] { 0.5f, 1, 0.5f })
+		{
+			app.GetResource<Time>().Frame = 0.25f;
+			app.Update();
+			var box = h.Get<Aabb>(Only<MeshMorphWeights>(app));
+			var round = Mesh.Sphere(1).Positions;
+			Assert.Equal([weight, weight], h.Get<MorphWeights>(Only<MeshMorphWeights>(app)).Weights.ToArray());
+			// The second target moves the lower half up by as much as the upper one down, and the box has room for both.
+			var expected = new Vector3(round.Max(at => at.X) * (1 + weight), round.Max(at => at.Y) * (1 + weight / 2), round.Max(at => at.Z));
+			Assert.InRange(Vector3.Distance(expected, box.Center + box.HalfExtents), 0, 1e-4f);
+		}
+		Assert.True(app.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(Only<MeshMorphWeights>(app)).Mesh, out var mesh));
+		Assert.All(mesh.MorphTargets!, target => Assert.Contains(target.Normals!, by => by.Length() > 0.1f));
+		Assert.Empty(h.Errors);
+	}
+
+	// The weights of a face of several meshes, on an entity that is none of them: a clip moves what has a Transform.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void WeightsOnAnEntityWithoutAMesh(bool hasTransform)
+	{
+		using var h = NewAnimated();
+		var (app, world) = (h.App, h.App.GetWorld());
+		var id = AnimationTargetId.FromNames("Face");
+		var clip = new AnimationClip();
+		clip.AddCurve(id, AnimationCurve.Weights([0, 1], [0, 1], 1));
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		AnimationPlayer player = new();
+		player.Play(node);
+		var face = world.Entity().Set(new MorphWeights(0)).Set(id).Set(player).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) });
+		face.Set(new AnimatedBy { Player = face.ID });
+		if (hasTransform)
+			face.Set(new Transform());
+		var ball = Mesh.Sphere(1);
+		ball.MorphTargets = [new() { Positions = [.. ball.Positions.Select(at => new Vector3(at.X, 0, 0))] }];
+		var shown = world.Entity().Set(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(ball) }).Set(new MeshMaterial3d<StandardMaterial>()).Set(new MeshMorphWeights { Reference = face.ID });
+		app.Update();
+
+		app.GetResource<Time>().Frame = 0.5f;
+		app.Update();
+
+		Assert.Equal(hasTransform ? 0.5f : 0, face.Get<MorphWeights>()[0]);
+		var box = shown.Get<Aabb>();
+		Assert.Equal(ball.Positions.Max(at => at.X) * (hasTransform ? 1.5f : 1), box.Center.X + box.HalfExtents.X, 1e-4f);
+	}
+
 	[GpuFact]
 	public void VertexShaderOfABentMesh()
 	{

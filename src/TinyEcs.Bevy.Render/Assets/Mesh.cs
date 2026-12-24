@@ -32,6 +32,10 @@ public sealed partial class Mesh
 	/// the first joint alone moves the vertex.
 	/// </summary>
 	public Vector4[]? JointWeights;
+	/// <summary>
+	/// Expressions of a face and the like, each of which moves the vertices by as much as the weight of it says. In 2D, and for an entity without weights, the mesh is drawn as it is.
+	/// </summary>
+	public MorphTarget[]? MorphTargets;
 	/// <summary>Three per triangle; null when the positions are already in triangle order.</summary>
 	public uint[]? Indices;
 
@@ -104,7 +108,25 @@ public sealed partial class Mesh
 			return $"The mesh has {count} positions but {weights.Length} joint weights.";
 		if (Joints is null != JointWeights is null)
 			return Joints is null ? "The mesh has joint weights but no joints." : "The mesh has joints but no joint weights.";
-		return CheckTriangles();
+		return CheckTargets() ?? CheckTriangles();
+	}
+
+	/// <summary>The part of <see cref="Check"/> that concerns the morph targets.</summary>
+	private string? CheckTargets()
+	{
+		var count = Positions?.Length ?? 0;
+		for (var i = 0; i < MorphTargets?.Length; i++)
+		{
+			if (MorphTargets[i] is not { } target)
+				return $"The mesh has no morph target {i}, counted from 0.";
+			var (length, what) = target.Positions is { } positions && positions.Length != count ? (positions.Length, "positions")
+				: target.Normals is { } normals && normals.Length != count ? (normals.Length, "normals")
+				: target.Tangents is { } tangents && tangents.Length != count ? (tangents.Length, "tangents")
+				: default;
+			if (what is not null)
+				return $"The mesh has {count} positions but its morph target {i}, counted from 0, has {length} {what}.";
+		}
+		return null;
 	}
 
 	/// <summary>The part of <see cref="Check"/> that concerns the positions and the indices alone.</summary>

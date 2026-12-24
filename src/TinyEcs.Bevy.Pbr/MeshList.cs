@@ -44,8 +44,8 @@ internal struct MeshRow<T> where T : struct, IMaterial<T>
 /// <c>.Ref</c> leaves no mark. What moved or was hidden is changed in the <see cref="Table"/>; when anything else is different, the table is made anew.
 /// </summary>
 /// <remarks>
-/// One is of the meshes that a <see cref="SkinnedMesh"/> bends, and only of them. In it <see cref="MeshTable.Before"/> has the <see cref="SkinPlace"/> of each instead of where it was, whether or not a
-/// camera has a prepass, so that each view finds it beside what it sees.
+/// One is of the meshes with a <see cref="SkinnedMesh"/> or a <see cref="MeshMorphWeights"/>, and only of them. In it <see cref="MeshTable.Before"/> has the <see cref="SkinPlace"/> of each
+/// instead of where it was, whether or not a camera has a prepass, so that each view finds it beside what it sees.
 /// </remarks>
 internal sealed class MeshList<T> where T : struct, IMaterial<T>
 {
@@ -81,7 +81,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private readonly HashSet<Handle<Mesh>> _bare = [];
 
 	/// <param name="errors">Gets what is wrong with the meshes.</param>
-	/// <param name="isBent">Whether it is of those with a <see cref="SkinnedMesh"/>.</param>
+	/// <param name="isBent">Whether it is of those with a <see cref="SkinnedMesh"/> or a <see cref="MeshMorphWeights"/>.</param>
 	public MeshList(RenderErrors errors, bool isBent = false) => (_errors, _isBent, _compare, _countGroups, _write) = (errors, isBent, Compare, CountGroups, Write);
 
 	/// <summary>What is drawn, in order. Of this frame from <see cref="Settle"/> on.</summary>
@@ -107,16 +107,16 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	/// <summary>Where the matrices of the skin of a place begin, in a list of bent meshes.</summary>
 	public uint SkinOf(int place) => Unsafe.As<MeshInstance, uint>(ref Table.Before[place]);
 
-	// First and Before, as the shader takes them, and nothing else.
+	// First, Before and List, as the shader takes them, and nothing else.
 	private static MeshInstance NumbersOf(in SkinPlace skin)
 	{
 		MeshInstance numbers = default;
 		ref var first = ref Unsafe.As<MeshInstance, uint>(ref numbers);
-		(first, Unsafe.Add(ref first, 1)) = (skin.First, skin.Before);
+		(first, Unsafe.Add(ref first, 1), Unsafe.Add(ref first, 2)) = (skin.First, skin.Before, skin.List);
 		return numbers;
 	}
 
-	/// <summary>Compares what is kept with the world. Of bent meshes after <see cref="SkinMatrices.Extracted"/>.</summary>
+	/// <summary>Compares what is kept with the world. Of bent meshes after <see cref="MorphLists.Extracted"/>.</summary>
 	// Two queries, as a query has no column for a tag; an entity is in one of them.
 	public void Extract(App app, TinyEcs.Query culled, TinyEcs.Query unculled, bool hasShadows, Prepasses prepasses)
 	{
@@ -325,7 +325,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			}
 			row.Place = -1;
 			var mesh = _meshes.NumberOf(row.Mesh);
-			// Without joints it is in buffers that have none to read. That is reported where its skin is.
+			// Without joints or morph targets it is in buffers that have none to read. That is reported where its skin is.
 			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material) || _isBent && !_meshes[row.Mesh.Index].HasJoints)
 				continue;
 			row.Blends = material.Traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);

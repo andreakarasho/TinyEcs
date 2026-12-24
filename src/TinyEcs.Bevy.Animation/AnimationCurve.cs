@@ -20,32 +20,39 @@ internal enum AnimatedProperty : byte
 	Translation,
 	Rotation,
 	Scale,
+	Weights,
 }
 
 /// <summary>
-/// The values of one property of a <c>Transform</c> over time. Before the first key the first value holds, after the last the
-/// last. The arrays are kept, not copied, so curves can share them; do not change them afterwards.
+/// The values of one property of a <c>Transform</c>, or of all <see cref="MorphWeights"/> of an entity, over time. Before the first key the
+/// first value holds, after the last the last. The arrays are kept, not copied, so curves can share them; do not change them afterwards.
 /// </summary>
 public sealed class AnimationCurve
 {
 	private readonly float[] _times;
-	// One of the two is null.
+	// One of the three is not null.
 	private readonly Vector3[]? _vectors;
 	private readonly Quaternion[]? _rotations;
+	private readonly float[]? _weights;
 	private readonly Interpolation _interpolation;
 
 	internal AnimatedProperty Property { get; }
 
+	/// <summary>How many weights each key has; 1 for the other properties.</summary>
+	internal int Count { get; }
+
 	/// <summary>The time of the last key.</summary>
 	internal float End => _times[^1];
 
-	private AnimationCurve(AnimatedProperty property, float[] times, Vector3[]? vectors, Quaternion[]? rotations, Interpolation interpolation)
+	private AnimationCurve(AnimatedProperty property, float[] times, Vector3[]? vectors, Quaternion[]? rotations, Interpolation interpolation, float[]? weights = null, int count = 1)
 	{
 		Property = property;
 		_times = times;
 		_vectors = vectors;
 		_rotations = rotations;
 		_interpolation = interpolation;
+		_weights = weights;
+		Count = count;
 		Check();
 	}
 
@@ -76,24 +83,93 @@ public sealed class AnimationCurve
 		return new(AnimatedProperty.Scale, times, values, null, interpolation);
 	}
 
-	/// <summary>The value at <paramref name="time"/>; a rotation as XYZW, normalised.</summary>
-	internal Vector4 Sample(float time)
+	/// <summary>
+	/// A curve of all <see cref="MorphWeights"/> of an entity. When it has more than the entity, those are ignored; when it has fewer, it leaves the
+	/// others alone.
+	/// </summary>
+	/// <param name="times">Seconds, one for each key: finite, not below 0, each later than the one before.</param>
+	/// <param name="values">
+	/// <paramref name="count"/> for each key. With <see cref="Interpolation.CubicSpline"/> three times as many: all in-tangents of the key, then all
+	/// values, then all out-tangents.
+	/// </param>
+	/// <param name="count">How many weights it moves.</param>
+	/// <param name="interpolation">How to go from key to key.</param>
+	/// <exception cref="ArgumentException">The arrays are no curve, or <paramref name="count"/> is below 1; the message says where.</exception>
+	public static AnimationCurve Weights(float[] times, float[] values, int count, Interpolation interpolation = Interpolation.Linear)
 	{
+		ArgumentNullException.ThrowIfNull(values);
+		ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+		return new(AnimatedProperty.Weights, times, null, null, interpolation, values, count);
+	}
+
+	/// <summary>The key whose value holds at <paramref name="time"/>, with a duration of 0, or the one before it and the time until the next.</summary>
+	private int Find(float time, out float duration)
+	{
+		duration = 0;
 		var last = _times.Length - 1;
 		// Written so that NaN is before the first key.
 		if (!(time > _times[0]))
-			return Key(0);
+			return 0;
 		if (time >= _times[last])
-			return Key(last);
+			return last;
 
 		var key = Array.BinarySearch(_times, time);
 		if (key >= 0)
-			return Key(key);
+			return key;
 		key = ~key - 1;
-		if (_interpolation == Interpolation.Step)
+		if (_interpolation != Interpolation.Step)
+			duration = _times[key + 1] - _times[key];
+		return key;
+	}
+
+	/// <summary>The parts of the value and the out-tangent of a key, and of the value and the in-tangent of the next.</summary>
+	private static (float Value, float Out, float NextValue, float NextIn) Spline(float t, float duration)
+	{
+		float t2 = t * t, t3 = t2 * t;
+		return (2 * t3 - 3 * t2 + 1, duration * (t3 - 2 * t2 + t), -2 * t3 + 3 * t2, duration * (t3 - t2));
+	}
+
+	/// <summary>The weights at <paramref name="time"/>, as many as there are and as <paramref name="into"/> has room for.</summary>
+	internal void Sample(float time, Span<float> into)
+	{
+		var key = Find(time, out var duration);
+		var here = WeightsOf(key, 1);
+		into = into[..Math.Min(into.Length, here.Length)];
+		if (duration == 0)
+		{
+			here[..into.Length].CopyTo(into);
+			return;
+		}
+
+		var t = (time - _times[key]) / duration;
+		var next = WeightsOf(key + 1, 1);
+		if (_interpolation == Interpolation.Linear)
+		{
+			for (var i = 0; i < into.Length; i++)
+				into[i] = float.Lerp(here[i], next[i], t);
+			return;
+		}
+		var part = Spline(t, duration);
+		ReadOnlySpan<float> leaves = WeightsOf(key, 2), comes = WeightsOf(key + 1, 0);
+		for (var i = 0; i < into.Length; i++)
+		{
+			var value = part.Value * here[i] + part.Out * leaves[i] + part.NextValue * next[i] + part.NextIn * comes[i];
+			into[i] = float.IsFinite(value) ? value : here[i];
+		}
+	}
+
+	/// <param name="key">The number of the key.</param>
+	/// <param name="which">With a spline: 0 the in-tangents, 1 the values, 2 the out-tangents.</param>
+	private ReadOnlySpan<float> WeightsOf(int key, int which)
+		=> _weights.AsSpan((_interpolation == Interpolation.CubicSpline ? key * 3 + which : key) * Count, Count);
+
+	/// <summary>The value at <paramref name="time"/>, not of weights; a rotation as XYZW, normalised.</summary>
+	internal Vector4 Sample(float time)
+	{
+		var key = Find(time, out var duration);
+		if (duration == 0)
 			return Key(key);
 
-		var duration = _times[key + 1] - _times[key];
 		var t = (time - _times[key]) / duration;
 		Vector4 value;
 		if (_interpolation == Interpolation.Linear)
@@ -107,11 +183,11 @@ public sealed class AnimationCurve
 		}
 		else
 		{
-			float t2 = t * t, t3 = t2 * t;
-			value = (2 * t3 - 3 * t2 + 1) * Raw(key * 3 + 1)
-				+ duration * (t3 - 2 * t2 + t) * Raw(key * 3 + 2)
-				+ (-2 * t3 + 3 * t2) * Raw(key * 3 + 4)
-				+ duration * (t3 - t2) * Raw(key * 3 + 3);
+			var part = Spline(t, duration);
+			value = part.Value * Raw(key * 3 + 1)
+				+ part.Out * Raw(key * 3 + 2)
+				+ part.NextValue * Raw(key * 3 + 4)
+				+ part.NextIn * Raw(key * 3 + 3);
 		}
 
 		// Keys and tangents are finite, but what is computed of very large ones may not be.
@@ -144,9 +220,10 @@ public sealed class AnimationCurve
 		if (_times.Length == 0)
 			throw new ArgumentException($"A {Property} curve has no keys.");
 
-		var each = _interpolation == Interpolation.CubicSpline ? 3 : 1;
-		var count = _rotations?.Length ?? _vectors!.Length;
-		if (count != (long)_times.Length * each)
+		var parts = _interpolation == Interpolation.CubicSpline ? 3 : 1;
+		var each = (long)parts * Count;
+		var count = _weights?.Length ?? _rotations?.Length ?? _vectors!.Length;
+		if (count != _times.Length * each)
 			throw new ArgumentException($"A {Property} curve with {_times.Length} keys and {_interpolation} has {count} value(s), not {each} for each key.");
 
 		for (var key = 0; key < _times.Length; key++)
@@ -159,16 +236,17 @@ public sealed class AnimationCurve
 
 			for (var i = 0; i < each; i++)
 			{
-				var index = key * each + i;
-				if (IsFinite(Raw(index)))
+				// It fits: there are as many values.
+				var index = (int)(key * each) + i;
+				if (_weights is null ? IsFinite(Raw(index)) : float.IsFinite(_weights[index]))
 					continue;
-				var what = each == 1 || i == 1 ? "value" : i == 0 ? "in-tangent" : "out-tangent";
-				var value = _rotations is null ? _vectors![index].ToString() : _rotations[index].ToString();
+				var what = parts == 1 || i / Count == 1 ? "value" : i / Count == 0 ? "in-tangent" : "out-tangent";
+				var value = _weights?[index].ToString() ?? _rotations?[index].ToString() ?? _vectors![index].ToString();
 				throw new ArgumentException($"The {what} of key {key} of a {Property} curve is not finite: {value}.");
 			}
 
 			// Too long counts as well: its square is infinite, so it cannot be normalised.
-			if (_rotations is not null && !float.IsNormal(Raw(key * each + each / 2).LengthSquared()))
+			if (_rotations is not null && !float.IsNormal(Raw(key * parts + parts / 2).LengthSquared()))
 				throw new ArgumentException($"The rotation of key {key} has a length of 0 or one too large to normalise.");
 		}
 	}

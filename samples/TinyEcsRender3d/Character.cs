@@ -12,7 +12,7 @@ struct Footstep
 	public bool IsLeft;
 }
 
-/// <summary>Resource: a figure of 24 joints that is made in code, 1.8 metres high, with one mesh that they bend and three clips. It looks along Z.</summary>
+/// <summary>Resource: a figure of 24 joints that is made in code, 1.8 metres high, with one mesh that they bend, a face that blinks and smiles, and three clips. It looks along Z.</summary>
 sealed class Character
 {
 	// Of the left side, where X is above 0. The right side has the same from Shoulder on, Side later.
@@ -28,6 +28,12 @@ sealed class Character
 	/// <summary>Metres per second at which the feet of the walk do not slide.</summary>
 	public const float Speed = Stride / (Stance * WalkSeconds);
 
+	/// <summary>As many as a face has that follows that of an actor.</summary>
+	public const int ManyExpressions = 52;
+	/// <summary>The numbers of the morph targets. Those above only move the mouth a little, each another way.</summary>
+	public const int Blink = 0, Smile = 1;
+	private static readonly AnimationTargetId s_face = AnimationTargetId.FromNames("Face");
+
 	// Where they are at rest. None is turned then.
 	private static readonly (string Name, int Parent, Vector3 At)[] s_joints = Joints();
 
@@ -36,15 +42,21 @@ sealed class Character
 	private readonly Handle<AnimationGraph> _graph;
 	private readonly Handle<Mesh> _mesh;
 	private readonly Handle<StandardMaterial> _material;
+	private readonly int _expressions;
 	private readonly Matrix4x4[] _inverseBindposes = [.. s_joints.Select(joint => Matrix4x4.CreateTranslation(-joint.At))];
 	private readonly AnimationTargetId[] _targets = [.. s_joints.Select((_, i) => AnimationTargetId.FromNames(PathOf(i)))];
 
 	/// <param name="walksOnly">Whether its graph has nothing but the walk, without a <see cref="Footstep"/>.</param>
-	public Character(Assets<Mesh> meshes, Assets<StandardMaterial> materials, Assets<AnimationClip> clips, Assets<AnimationGraph> graphs, bool walksOnly = false)
+	/// <param name="expressions">How many morph targets its mesh has: 0, for a figure without a mouth, or 2 at least.</param>
+	public Character(Assets<Mesh> meshes, Assets<StandardMaterial> materials, Assets<AnimationClip> clips, Assets<AnimationGraph> graphs, bool walksOnly = false, int expressions = 2)
 	{
-		_mesh = meshes.Add(Body());
+		_expressions = expressions;
+		_mesh = meshes.Add(Body(expressions));
 		_material = materials.Add(new() { PerceptualRoughness = 0.8f });
 		var walk = ClipOf(WalkSeconds, WalkAt);
+		// With 0 too: what only one clip moves it moves whole, so without this curve a smile would not fade.
+		if (expressions > 0)
+			walk.AddCurve(s_face, expressions == ManyExpressions ? Speaks() : AnimationCurve.Weights([0], new float[expressions], expressions));
 		if (walksOnly)
 		{
 			_graph = graphs.Add(AnimationGraph.FromClip(clips.Add(walk), out Walk));
@@ -52,7 +64,10 @@ sealed class Character
 		}
 		walk.AddEvent(0.1f * WalkSeconds, new Footstep { IsLeft = true });
 		walk.AddEvent(0.6f * WalkSeconds, new Footstep());
-		var wave = clips.Add(ClipOf(WaveSeconds, WaveAt));
+		var waves = ClipOf(WaveSeconds, WaveAt);
+		if (expressions > 0)
+			waves.AddCurve(s_face, AnimationCurve.Weights([0], [.. Enumerable.Range(0, expressions).Select(i => i == Smile ? 1f : 0)], expressions));
+		var wave = clips.Add(waves);
 
 		var graph = new AnimationGraph();
 		var body = graph.AddAdditiveBlend(1, graph.Root);
@@ -85,10 +100,16 @@ sealed class Character
 				.Insert(new AnimatedBy { Player = root.Id }).Id;
 			commands.AddChild(parent < 0 ? root.Id : joints[parent], joints[i]);
 		}
-		root.AddChild(commands.Spawn()
+		var body = commands.Spawn()
 			.Insert(new Mesh3d { Mesh = _mesh })
 			.Insert(new MeshMaterial3d<StandardMaterial> { Material = _material })
-			.Insert(new SkinnedMesh { InverseBindposes = _inverseBindposes, Joints = joints }));
+			.Insert(new SkinnedMesh { InverseBindposes = _inverseBindposes, Joints = joints });
+		if (_expressions > 0)
+		{
+			body.Insert(new MorphWeights(new float[_expressions])).Insert(new MeshMorphWeights()) // its own weights
+				.Insert(s_face).Insert(new AnimatedBy { Player = root.Id }).Insert(new Blinks());
+		}
+		root.AddChild(body);
 		return root;
 	}
 
@@ -134,6 +155,15 @@ sealed class Character
 		if (poses[0].Turns[Hips] != default)
 			clip.AddCurve(AnimationTargetId.FromNames(PathOf(Hips)), AnimationCurve.Translation(times, [.. poses.Select(pose => s_joints[Hips].At + pose.Hips)]));
 		return clip;
+	}
+
+	/// <summary>About five expressions at a time, one after the other, once through all of them.</summary>
+	private static AnimationCurve Speaks()
+	{
+		const int Keys = ManyExpressions;
+		return AnimationCurve.Weights([.. Enumerable.Range(0, Keys + 1).Select(key => WalkSeconds * key / Keys)],
+			[.. from key in Enumerable.Range(0, Keys + 1) from i in Enumerable.Range(0, ManyExpressions)
+				let apart = Math.Abs(key % Keys - i) select MathF.Max(1 - Math.Min(apart, Keys - apart) / 2.5f, 0)], ManyExpressions);
 	}
 
 	// About X, above 0: what hangs goes backwards, what stands forwards. About Y: to its left. About Z: the left arm goes up.
@@ -210,7 +240,8 @@ sealed class Character
 	/// <param name="Other">What moves it as much, where two parts meet.</param>
 	private readonly record struct Cut(Vector3 Middle, Vector3 Half, int Joint, int? Other = null);
 
-	private static Mesh Body()
+	/// <param name="expressions">As in the constructor.</param>
+	private static Mesh Body(int expressions)
 	{
 		var (skin, shirt, trousers, shoes, hair) = (Color.FromHex(0xE0A884FF), Color.FromHex(0x2F9E8FFF), Color.FromHex(0x34406BFF), Color.FromHex(0x5A3A28FF), Color.FromHex(0x4A2A18FF));
 		var dark = Color.FromHex(0x202028FF);
@@ -218,6 +249,8 @@ sealed class Character
 		List<Vector4> colors = [], weights = [];
 		List<VertexJoints> joints = [];
 		List<uint> indices = [];
+		HashSet<int> eyes = [];
+		const float EyeHeight = 1.695f, MouthHalf = 0.038f;
 
 		Up(trousers, 0, (0.84f, 0.145f, 0.095f, Hips, null), (0.88f, 0.16f, 0.11f, Hips, null), (1.01f, 0.15f, 0.105f, Hips, null));
 		Up(shirt, 0, (0.98f, 0.145f, 0.1f, Hips, null), (1.02f, 0.14f, 0.098f, Hips, null), (1.08f, 0.135f, 0.095f, Hips, Belly), (1.14f, 0.14f, 0.095f, Belly, null), (1.19f, 0.15f, 0.1f, Belly, null),
@@ -231,7 +264,9 @@ sealed class Character
 		foreach (var side in (ReadOnlySpan<int>)[0, Side])
 		{
 			var x = side == 0 ? 1 : -1;
-			Box(dark, new(0.04f * x, 1.695f, 0.108f), new(0.013f, 0.018f, 0.008f), Head);
+			var eye = positions.Count;
+			Box(dark, new(0.04f * x, EyeHeight, 0.108f), new(0.013f, 0.018f, 0.008f), Head);
+			eyes.UnionWith(Enumerable.Range(eye, positions.Count - eye));
 			Box(shirt, new(0.15f * x, 1.42f, 0), new(0.08f, 0.045f, 0.06f), side + Shoulder);
 			Limb(shirt, 0.235f * x, 0, (0.92f, 0.036f, 0.036f, Forearm, null), (1.1f, 0.042f, 0.042f, Forearm, null), (1.15f, 0.045f, 0.045f, Forearm, Arm), (1.2f, 0.047f, 0.047f, Arm, null),
 				(1.42f, 0.058f, 0.062f, Arm, null), (1.48f, 0.045f, 0.05f, Arm, null));
@@ -255,9 +290,34 @@ sealed class Character
 				Part(color, Vector3.UnitZ, Vector3.UnitX, all);
 			}
 		}
+		var mouth = positions.Count;
+		if (expressions > 0)
+		{
+			// Along X, thinner to its corners.
+			Part(Color.FromHex(0x8E3B3BFF), Vector3.UnitY, Vector3.UnitZ,
+				[.. new[] { -1, -0.5f, 0, 0.5f, 1 }.Select(at => new Cut(new(at * MouthHalf, 1.618f, 0.11f), new(0, 0.006f - 0.003f * MathF.Abs(at), 0.006f), Head))]);
+		}
 		var mesh = new Mesh { Positions = [.. positions], Colors = [.. colors], Joints = [.. joints], JointWeights = [.. weights], Indices = [.. indices] };
 		mesh.ComputeNormals();
+		if (expressions > 0)
+		{
+			mesh.MorphTargets = [.. Enumerable.Range(0, expressions).Select(target => new MorphTarget
+			{
+				Name = target switch { Blink => "blink", Smile => "smile", _ => $"mouth {target}" },
+				Positions = [.. mesh.Positions.Select((at, i) => MoveOf(target, at, isEye: eyes.Contains(i), isMouth: i >= mouth))],
+			})];
+			mesh.ComputeMorphNormals();
+		}
 		return mesh;
+
+		static Vector3 MoveOf(int target, Vector3 at, bool isEye, bool isMouth) => target switch
+		{
+			// Flat.
+			Blink => isEye ? new(0, (EyeHeight - at.Y) * 0.85f, 0) : default,
+			// The corners up and apart, the middle down.
+			Smile => isMouth && at.X / MouthHalf is var side ? new(0.006f * side, 0.016f * side * side - 0.005f, 0) : default,
+			_ => isMouth ? 0.006f * new Vector3(MathF.Cos(target), MathF.Sin(target), 0) : default,
+		};
 
 		void Up(Color color, float z, params ReadOnlySpan<(float Y, float X, float Z, int Joint, int? Other)> cuts)
 		{
@@ -317,6 +377,18 @@ struct Walker
 	public float Turned;
 	/// <summary>How long it goes on standing and waving, in seconds.</summary>
 	public float Waves;
+}
+
+/// <summary>Component: closes the eyes of a <see cref="Character"/> now and then.</summary>
+struct Blinks
+{
+	public const float Seconds = 0.2f;
+	/// <summary>Until it blinks, in seconds; below 0 while it does.</summary>
+	public float Wait;
+	public int Count;
+
+	/// <summary>How far the eyes are closed: they go down in a quarter of the time, stay for a half, and go up.</summary>
+	public readonly float Closed => Wait < 0 ? Math.Clamp(2 - 4 * MathF.Abs(-Wait / Seconds - 0.5f), 0, 1) : 0;
 }
 
 /// <summary>Component: shrinks until it is gone.</summary>
@@ -380,6 +452,19 @@ sealed class CharacterPlugin : IPlugin
 				transform.Ref.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, walker.Ref.Turned);
 			}
 		}).InStage(Stage.Update).Build();
+
+		// After the walk, which writes 0 in each frame, and before the box around the face is computed.
+		app.AddSystem((Query<Data<MorphWeights, Blinks>> faces, Res<Time> time) =>
+		{
+			foreach (var (weights, blinks) in faces)
+			{
+				ref var blink = ref blinks.Ref;
+				if ((blink.Wait -= time.Value.Frame) <= -Blinks.Seconds)
+					// After 1.5 to 4.5 seconds, at no rhythm that one notices, but the same in each run.
+					blink.Wait = 1.5f + 3 * (++blink.Count * 0.618f % 1);
+				weights.Ref[Character.Blink] = blink.Closed;
+			}
+		}).InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Before(VisibilitySystems.CalculateBounds).Build();
 
 		// As large as a sole.
 		var print = app.GetResource<Assets<Mesh>>().Add(Mesh.Plane3d(0.1f, 0.265f));

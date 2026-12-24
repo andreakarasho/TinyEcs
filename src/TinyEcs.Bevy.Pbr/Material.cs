@@ -86,8 +86,9 @@ public struct AlphaMode
 /// mask, nothing of what is opaque, and otherwise what has less than 0.05 of alpha. <c>tinyecs_prepass_output(in: VertexOutput, world_normal: vec3f) -> tinyecs_PrepassOutput</c>
 /// is what such a shader returns.</item>
 /// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
-/// what the vertex shader gets, and what it returns when none is given. For a mesh with a <see cref="SkinnedMesh"/> both have the define <c>SKINNED</c>, and <c>mesh3d_vertex</c>
-/// bends it: a shader that calls it needs no change, and what it does to <c>x_axis</c> to <c>origin</c> before does not count there. One that places a vertex without it draws the mesh unbent.</item>
+/// what the vertex shader gets, and what it returns when none is given. For a mesh with a <see cref="SkinnedMesh"/> or a <see cref="MeshMorphWeights"/> both have the define <c>SKINNED</c>,
+/// and <c>mesh3d_vertex</c> moves its face and bends it: a shader that calls it needs no change, and what it does to <c>x_axis</c> to <c>origin</c> before does not count there. One that places a
+/// vertex without it draws the mesh unbent and at rest.</item>
 /// </list>
 /// Give no function of your own the name of one that is declared here.
 /// A fragment shader that is to be lit starts with <c>#import tinyecs::pbr</c> instead, which declares all of the above and:
@@ -145,22 +146,22 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 
 		app.AddSystem((
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<Without<SkinnedMesh>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<Without<SkinnedMesh>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
-				Filter<With<SkinnedMesh>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentCulled,
+				Filter<Or<With<SkinnedMesh>, With<MeshMorphWeights>>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentCulled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
-				Filter<With<SkinnedMesh>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentUnculled,
+				Filter<Or<With<SkinnedMesh>, With<MeshMorphWeights>>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentUnculled,
 			RenderRes<MeshList<T>> plain, RenderRes<BentMeshes<T>> skinned) =>
 			{
 				// One after the other: each takes all threads.
 				plain.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses);
 				skinned.Value.List.Extract(app, bentCulled.Inner, bentUnculled.Inner, lights.HasShadows, prepasses);
 			})
-			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).After(SkinMatrices.Extracted).Before(PrepassSets.Remembered).Build();
+			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).After(MorphLists.Extracted).Before(PrepassSets.Remembered).Build();
 
-		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<MeshList<T>> _, Res<SkinMatrices> _, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases) =>
+		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<MeshList<T>> _, Res<SkinMatrices> _, Res<MorphLists> _, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases) =>
 			{
 				gpuMaterials.Prepare(materials.Value);
 				drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
