@@ -286,7 +286,7 @@ app.AddSystem((Query<Data<Position, Velocity>> query) =>
 ```
 
 
-Use `View<T0...TN>` in place of `Data<T0...TN>` when the system only reads: such systems can run in parallel.
+Use `View<T0...TN>` in place of `Data<T0...TN>` when the system only reads: such systems can run in parallel. When it reads some and writes others, mark those that it reads: `Data<Read<Velocity>, Position>`, with the value at `vel.Ref.Value`.
 
 #### `Query<TData, TFilter>`
 Filters help you to express a more granular search.

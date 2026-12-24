@@ -60,20 +60,20 @@ internal struct Mesh2dPlugin : IPlugin
 		app.RequireComponent<Mesh2d, Bounds2d>();
 
 		app.AddSystem((
-			QueryWriting<Bounds2d, Data<Mesh2d, Bounds2d>, Empty> entities,
+			Query<Data<Read<Mesh2d>, Bounds2d>, Empty> entities,
 			Res<Assets<Mesh>> meshes,
-			Local<MeshBounds> computed) => CalculateBounds(entities.Query, meshes.Value, computed.Value))
+			Local<MeshBounds> computed) => CalculateBounds(entities, meshes.Value, computed.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			// After its own set too: the last in it, as sprites write their bounds there.
 			.After(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 
-	private static void CalculateBounds(Query<Data<Mesh2d, Bounds2d>, Empty> entities, Assets<Mesh> meshes, MeshBounds computed)
+	private static void CalculateBounds(Query<Data<Read<Mesh2d>, Bounds2d>, Empty> entities, Assets<Mesh> meshes, MeshBounds computed)
 	{
 		foreach (var (mesh, bounds) in entities)
 		{
-			var (min, max) = computed.Of(mesh.Ref.Mesh, meshes);
+			var (min, max) = computed.Of(mesh.Ref.Value.Mesh, meshes);
 			bounds.Ref = new() { Min = new(min.X, min.Y), Max = new(max.X, max.Y) };
 		}
 	}

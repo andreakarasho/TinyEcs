@@ -45,21 +45,21 @@ public struct SpritePlugin : IPlugin
 		app.RequireComponent<Sprite, Bounds2d>();
 
 		app.AddSystem((
-			QueryWriting<Bounds2d, Data<Sprite, Anchor, Bounds2d>, Empty> sprites,
+			Query<Data<Read<Sprite>, Read<Anchor>, Bounds2d>, Empty> sprites,
 			Res<Assets<Image>> images,
-			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites.Query, images.Value, layouts.Value))
+			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites, images.Value, layouts.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 
 	// Every sprite every frame: a write through .Ref, or to its image, leaves no tick to skip the others by.
-	private static void CalculateBounds(Query<Data<Sprite, Anchor, Bounds2d>, Empty> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
+	private static void CalculateBounds(Query<Data<Read<Sprite>, Read<Anchor>, Bounds2d>, Empty> sprites, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
 	{
 		foreach (var (sprite, anchor, bounds) in sprites)
 		{
-			var size = SpriteSlices.Size(sprite.Ref, SpriteSlices.ImageSize(sprite.Ref, images), layouts);
+			var size = SpriteSlices.Size(sprite.Ref.Value, SpriteSlices.ImageSize(sprite.Ref.Value, images), layouts);
 			// One without a size draws nothing, so it does not matter whether it is seen.
-			bounds.Ref = SpriteSlices.Bounds(size.GetValueOrDefault(), anchor.Ref.Value);
+			bounds.Ref = SpriteSlices.Bounds(size.GetValueOrDefault(), anchor.Ref.Value.Value);
 		}
 	}
 }

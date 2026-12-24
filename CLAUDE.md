@@ -131,7 +131,11 @@ app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system 
 ```csharp
 Query<Data<Position, Velocity>> query
 Query<Data<Sprite>, Filter<Changed<Position>>> filtered
+Query<View<Position, Velocity>> onlyReads              // PtrRO: the refs are read-only
+Query<Data<Read<Velocity>, Position>> readsAndWrites   // Bevy's (&Velocity, &mut Position)
 ```
+- `Data<...>` declares that the system writes every component it names, `View<...>` that it writes none, and `Read<T>` inside `Data` that it only reads `T`. This decides what may run in parallel and what `app.FindAmbiguities()` reports: declare no write that is none.
+- The value of a `Read<T>` is at `.Ref.Value`. It is a marker and no component (`src/TinyEcs/Read.cs`): `Set`, `Changed<T>`, `Optional<T>` and the other filters name `T` itself, and the world throws otherwise.
 
 **Resource Access**:
 ```csharp

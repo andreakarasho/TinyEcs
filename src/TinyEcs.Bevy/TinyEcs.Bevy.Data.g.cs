@@ -13,9 +13,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -82,9 +83,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -159,9 +161,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -244,9 +247,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -337,9 +341,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -438,9 +443,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -547,9 +553,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -664,9 +671,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -789,9 +797,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -922,9 +931,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1063,9 +1073,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1212,9 +1223,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written, .. ColumnAccess<T11>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1369,9 +1381,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written, .. ColumnAccess<T11>.Written, .. ColumnAccess<T12>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1534,9 +1547,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written, .. ColumnAccess<T11>.Written, .. ColumnAccess<T12>.Written, .. ColumnAccess<T13>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1707,9 +1721,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13), typeof(T14) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component, ColumnAccess<T14>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written, .. ColumnAccess<T11>.Written, .. ColumnAccess<T12>.Written, .. ColumnAccess<T13>.Written, .. ColumnAccess<T14>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -1888,9 +1903,10 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13), typeof(T14), typeof(T15) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component, ColumnAccess<T14>.Component, ColumnAccess<T15>.Component };
+		private static readonly System.Type[] s_writtenTypes = [.. ColumnAccess<T0>.Written, .. ColumnAccess<T1>.Written, .. ColumnAccess<T2>.Written, .. ColumnAccess<T3>.Written, .. ColumnAccess<T4>.Written, .. ColumnAccess<T5>.Written, .. ColumnAccess<T6>.Written, .. ColumnAccess<T7>.Written, .. ColumnAccess<T8>.Written, .. ColumnAccess<T9>.Written, .. ColumnAccess<T10>.Written, .. ColumnAccess<T11>.Written, .. ColumnAccess<T12>.Written, .. ColumnAccess<T13>.Written, .. ColumnAccess<T14>.Written, .. ColumnAccess<T15>.Written];
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => s_componentTypes;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => s_writtenTypes;
 
         internal int _index, _count;
         internal uint _presentMask;
@@ -2080,7 +2096,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2152,7 +2168,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2232,7 +2248,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7u;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2320,7 +2336,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2416,7 +2432,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2520,7 +2536,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2632,7 +2648,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7Fu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2752,7 +2768,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -2880,7 +2896,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3016,7 +3032,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3160,7 +3176,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7FFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3312,7 +3328,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3472,7 +3488,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x1FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3640,7 +3656,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x3FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -3816,7 +3832,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x7FFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13), typeof(T14) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component, ColumnAccess<T14>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 
@@ -4000,7 +4016,7 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0xFFFFu;
 
-		private static readonly System.Type[] s_componentTypes = new[] { typeof(T0), typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5), typeof(T6), typeof(T7), typeof(T8), typeof(T9), typeof(T10), typeof(T11), typeof(T12), typeof(T13), typeof(T14), typeof(T15) };
+		private static readonly System.Type[] s_componentTypes = new[] { ColumnAccess<T0>.Component, ColumnAccess<T1>.Component, ColumnAccess<T2>.Component, ColumnAccess<T3>.Component, ColumnAccess<T4>.Component, ColumnAccess<T5>.Component, ColumnAccess<T6>.Component, ColumnAccess<T7>.Component, ColumnAccess<T8>.Component, ColumnAccess<T9>.Component, ColumnAccess<T10>.Component, ColumnAccess<T11>.Component, ColumnAccess<T12>.Component, ColumnAccess<T13>.Component, ColumnAccess<T14>.Component, ColumnAccess<T15>.Component };
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
         public static System.ReadOnlySpan<System.Type> WriteComponents => default;
 

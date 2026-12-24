@@ -277,8 +277,8 @@ internal sealed unsafe class Prepasses : IDisposable
 				Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
-				QueryWriting<PreviousTransform, Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> meshes,
-				RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(meshes.Query))
+				Query<Data<Read<GlobalTransform>, Read<InheritedVisibility>, PreviousTransform>, With<Mesh3d>> meshes,
+				RenderRes<Prepasses> prepasses) => prepasses.Value.Remember(meshes))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<TemporalRender> temporal)
 				=> prepasses.Value.Prepare(views.Value.Views, textures.Value, temporal.Value))
@@ -353,15 +353,15 @@ internal sealed unsafe class Prepasses : IDisposable
 	public Matrix4x4 Before(in PreviousTransform previous, in Matrix4x4 world)
 		=> previous.Frame == _frame - 1 && previous.World * 0 == default(Matrix4x4) ? previous.World : world;
 
-	private void Remember(Query<Data<GlobalTransform, InheritedVisibility, PreviousTransform>, With<Mesh3d>> meshes)
+	private void Remember(Query<Data<Read<GlobalTransform>, Read<InheritedVisibility>, PreviousTransform>, With<Mesh3d>> meshes)
 	{
 		if (!IsWanted)
 			return;
 		foreach (var (_, world, shown, previous) in meshes)
 		{
 			// Not of a hidden one: it may be shown again elsewhere.
-			if (shown.Ref.Value)
-				previous.Ref = new() { World = world.Ref.Value, Frame = _frame };
+			if (shown.Ref.Value.Value)
+				previous.Ref = new() { World = world.Ref.Value.Value, Frame = _frame };
 		}
 	}
 
