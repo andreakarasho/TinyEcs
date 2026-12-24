@@ -272,5 +272,17 @@ public sealed class MorphBoundsTests : BentScene
 		face.Set(new MorphWeights(0, 1));
 		Frame(scene);
 		IsBox(new(-0.5f, -0.5f, -3.5f), new(0.5f), face);
+		// Nothing says any more that it shows them.
+		face.Unset<MeshMorphWeights>();
+		Frame(scene);
+		IsBox(new(-0.5f), new(0.5f), face);
+		face.Set(new MeshMorphWeights());
+		Frame(scene);
+		IsBox(new(-0.5f, -0.5f, -3.5f), new(0.5f), face);
+		// No face any more, and not drawn.
+		meshes.GetMut(handle).MorphTargets = null;
+		scene.Frame();
+		Assert.True(face.Get<Aabb>().IsEverywhere);
+		Assert.Single(scene.H.Errors);
 	}
 }
