@@ -771,7 +771,7 @@ space, and a sound starts from its beginning once it is there.
 |---|---|---|
 | `Image` | `.png` `.jpg` `.jpeg` `.bmp` `.tga` `.hdr` | the renderer |
 | `Shader` | `.wgsl` | the renderer |
-| `Font` | `.ttf` `.otf` | `UiRenderPlugin` |
+| `Font` | `.ttf` `.otf` | the renderer |
 | `AudioSource` | `.wav` `.mp3` `.ogg` `.oga` `.opus` `.flac` | the audio plugin |
 | `Gltf` | `.gltf` `.glb` | `GltfPlugin`, which you add |
 
