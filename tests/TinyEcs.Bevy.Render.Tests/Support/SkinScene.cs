@@ -68,11 +68,13 @@ internal sealed class SkinScene : IDisposable
 		return new() { Positions = [.. positions], Joints = [.. joints], JointWeights = [.. weights], Indices = [.. indices] };
 	}
 
+	public SkinnedMesh Skin(Transform at) => Skin(World, at);
+
 	/// <summary>Two joints for a <see cref="Bar"/>, the second one a child of the first, 1 above it.</summary>
-	public SkinnedMesh Skin(Transform at)
+	public static SkinnedMesh Skin(World world, Transform at)
 	{
-		var first = World.Entity().Set(at);
-		var second = World.Entity().Set(Transform.FromXYZ(0, 1, 0));
+		var first = world.Entity().Set(at);
+		var second = world.Entity().Set(Transform.FromXYZ(0, 1, 0));
 		first.AddChild(second.ID);
 		return new() { InverseBindposes = [Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, -1, 0)], Joints = [first.ID, second.ID] };
 	}

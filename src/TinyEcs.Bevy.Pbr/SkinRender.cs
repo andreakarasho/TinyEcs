@@ -66,6 +66,9 @@ internal sealed class SkinMatrices : IDisposable
 	/// <summary>Goes on when <see cref="Buffer"/> is another one.</summary>
 	public int Version { get; private set; }
 
+	/// <summary>Where the origin of a mesh is by one of the matrices of this frame.</summary>
+	public Vector3 OriginOf(uint matrix) => _matrices.Items[(int)matrix].Origin;
+
 	/// <param name="app">The game.</param>
 	/// <param name="boxes">Say which joints a mesh needs.</param>
 	public static void AddTo(App app, JointBoxes boxes)
