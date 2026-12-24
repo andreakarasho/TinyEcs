@@ -458,7 +458,7 @@ See `samples/MyBattleground/CompositeParamExample.cs` and the widgets in
 | `Time.Virtual` | Pauses the game and sets its speed. | `Time<Virtual>` |
 | `Time.Fixed`   | The length of a fixed step, and how far the frame is into the next one. | `Time<Fixed>` |
 
-`TimePlugin` adds them; `SdlWindowPlugin`, `UiPlugin` and `AnimationPlugin` add it for you.
+`TimePlugin` adds them; `SdlWindowPlugin` and `UiPlugin` add it for you.
 
 `Frame` is the time since the last frame in seconds, `Total` the time since the start in milliseconds. `Delta` is
 `Frame` as a `TimeSpan`, for timers. The library reads no clock itself: the window writes `Time` each frame. Without
@@ -485,7 +485,7 @@ app.AddSystem((Res<KeyboardInput> keys, ResMut<Time.Virtual> game) =>
 ```
 
 - It counts from the next frame on (set in `Stage.First`, from this one). While the game is paused `Time.Frame` is 0 and `Time.Total` stands: what moves by
-  `Time` stops, animations too, but its systems run. To skip them, `.RunIf((Res<Time.Virtual> game) => !game.Value.IsPaused)`.
+  `Time` stops, but its systems run. To skip them, `.RunIf((Res<Time.Virtual> game) => !game.Value.IsPaused)`.
 - The UI reads `Time.Real`: its carets, double clicks and hover times go on in a pause menu. So should a menu of yours.
 - `game.Value.MaxDelta`, 250 ms, is the most that one frame adds to `Time.Virtual`, so that the game does not jump after
   a hitch. It bounds the fixed steps. `Time` itself is not cut, other than in Bevy: a system that must not see a long
