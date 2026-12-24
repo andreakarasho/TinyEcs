@@ -1509,9 +1509,10 @@ Depth of field costs more, the wider the blur. With every pixel at the widest, b
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
-object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. So a game
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints) compiles a whole one, also when something else is drawn with its material already: 0.94 seconds on
+DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. So a game
 freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
-each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
+each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that.
 
 **DXC compiles faster.** It is Microsoft's newer compiler. When its file `dxcompiler.dll` lies beside your program, in `AppContext.BaseDirectory`, `WgpuPlugin` has DirectX 12 use it. TinyEcs does not
 come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU, the median of 7 starts:
@@ -1833,10 +1834,11 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **A device of yours** has to take the first index and the base vertex in `RecordDrawIndexed`: it does not compile without. `MaxBufferSize`, `CanDrawIndirect` and what comes with it are up to you.
 - **A mesh without the tangents** that its material needs is reported as soon as it is in the scene, not when it is first seen.
 
-Three things changed when meshes with joints began to [move](animation.md):
+Four things changed when meshes with joints began to [move](animation.md):
 
 - **A model with a skin** stands where its joints are, no longer where the node of its mesh is, as the format asks.
 - **`Gltf.Warnings`** no longer says that skins and animations are not read. It says that animations are left out, when there is no `AnimationPlugin`, or `FromFile` did not get the clips and the graphs.
+- **A file with a damaged animation or skin** was loaded without it. Now it throws an `InvalidDataException`, as with anything else that is damaged, also when animations are left out: with two keys at the same time, for example, or `JOINTS_0` without `WEIGHTS_0`.
 - **A device of yours** has to know two new values of `VertexFormat`, `Uint16x4` and `Unorm16x4`, and let a vertex shader of 3D read a storage buffer. They are used only for meshes with `Joints`. If you bring your own shaders, `tinyecs::mesh3d_vertex` has a [new define](#shaders-1), `SKINNED`.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
