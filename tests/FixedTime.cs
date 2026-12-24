@@ -677,10 +677,15 @@ public class FixedTimeTests
 		Assert.Equal((body.Last.Y + body.Position.Y) / 2, world.Get<Transform>(falling).Translation.Y, 1e-6f);
 		Assert.True(body.Position.Y < body.Last.Y);
 
+		void Press(ReadOnlySpan<KeyCode> keys)
+		{
+			app.GetResource<KeyboardInput>().SetSnapshot(keys);
+			app.GetResource<KeyboardInput>().Update(0);
+		}
 		// A key of a frame without a step.
-		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.Space]);
+		Press([KeyCode.Space]);
 		Frame(app, Step / 8);
-		app.GetResource<KeyboardInput>().SetSnapshot([]);
+		Press([]);
 		Frame(app, Step / 8);
 		Assert.Equal(0, jumps);
 		Frame(app, 3 * Step);
@@ -693,8 +698,9 @@ public class FixedTimeTests
 		Assert.False(world.Exists(bomb));
 		Frame(app, 20);
 		Assert.Equal((1, 0), (waves, saves));
-		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.P]);
+		Press([KeyCode.P]);
 		Frame(app, 300);
+		Press([]);
 		Frame(app, 300);
 		Assert.True(app.GetResource<Time.Virtual>().IsPaused);
 		Assert.Equal(2, saves);
