@@ -379,7 +379,7 @@ public sealed class MorphMeshTests
 		h.Frame();
 		h.Frame();
 		var (source, error) = Assert.Single(h.Errors);
-		Assert.Equal((GpuMeshes.NameOf(refused), NoRoomMessage), (source, error.Message));
+		Assert.Equal((GpuMeshes.NameOf(refused), NoRoomMessage + (isRefused ? " The GPU says: refused by a test" : "")), (source, error.Message));
 		// For twice the room, and for no more than is needed.
 		Assert.Equal(isRefused ? 2 : 0, asked);
 		// It is there to be drawn at rest.
@@ -416,6 +416,44 @@ public sealed class MorphMeshTests
 		HasDifferencesOf(h, device, refused, large);
 		HasDifferencesOf(h, device, firstHandle, first);
 		Assert.Single(h.Errors);
+	}
+
+	[Fact]
+	public void JustWhatIsNeededWhenTwiceTheRoomIsRefused()
+	{
+		var device = new BlankDevice { KeepsData = true };
+		using var h = Blank3d(device);
+		// Of the usual 43,690.
+		var (first, second) = (Of(30, 10, 1), Of(30, 1450, 2));
+		var firstHandle = MeshesOf(h).Add(first);
+		Frame(h, device);
+		var asked = 0;
+		device.Refuses = label => label == Label && asked++ == 0;
+		var secondHandle = MeshesOf(h).Add(second);
+		Frame(h, device);
+		Assert.Equal((2, 1), (asked, Buffers(device)));
+		Assert.Equal((300 + 43_500) * Difference, (int)device.Buffers.Single(of => of.Label == Label).Size);
+		HasDifferencesOf(h, device, firstHandle, first);
+		HasDifferencesOf(h, device, secondHandle, second);
+	}
+
+	[Fact]
+	public void GrowsTwiceInOneFrame()
+	{
+		var device = new BlankDevice { KeepsData = true };
+		using var h = Blank3d(device);
+		var meshes = new[] { Of(30, 10, 1), Of(450, 100, 2), Of(999, 100, 3) };
+		List<Handle<Mesh>> handles = [MeshesOf(h).Add(meshes[0])];
+		Frame(h, device);
+		var version = OnTheGpu(h).Differences.Version;
+		handles.AddRange(meshes[1..].Select(MeshesOf(h).Add));
+		device.Writes.Clear();
+		Frame(h, device);
+		Assert.Equal((version + 2, 1), (OnTheGpu(h).Differences.Version, Buffers(device)));
+		// Only the second buffer is filled.
+		Assert.Equal((Label, 0ul, 145_200 * Difference), Assert.Single(device.Writes, write => write.Label == Label));
+		for (var i = 0; i < meshes.Length; i++)
+			HasDifferencesOf(h, device, handles[i], meshes[i]);
 	}
 
 	/// <summary>Nor for 2D, where nothing reads them.</summary>

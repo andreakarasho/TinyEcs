@@ -59,7 +59,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	/// <summary>Of the morph targets of all meshes, for 3D.</summary>
 	public MorphDifferences Differences { get; } = new(device);
 
-	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, as when it gained or lost its joints or morph targets, or gained or lost its tangents.</summary>
+	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, as when <see cref="GpuMesh.HasJoints"/> changed, or gained or lost its tangents. Not when only its morph targets are others.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>Goes on when the place of a mesh or the number of its indices changed, also when it appeared or was removed.</summary>

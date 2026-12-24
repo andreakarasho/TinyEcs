@@ -80,9 +80,9 @@ internal sealed unsafe class MorphDifferences(RenderDevice device) : IDisposable
 		{
 			// First, as it may grow into the gap beside it.
 			Free(ref mesh);
-			if (count > 0 && !TryTake(count, out first))
+			if (count > 0 && !TryTake(count, out first, out var refusal))
 			{
-				device.Errors.Add(GpuMeshes.NameOf(handle), "There is no room on the GPU for its morph targets, so it is drawn at rest.");
+				device.Errors.Add(GpuMeshes.NameOf(handle), "There is no room on the GPU for its morph targets, so it is drawn at rest." + (refusal is null ? "" : $" The GPU says: {refusal}"));
 				return;
 			}
 		}
@@ -119,9 +119,10 @@ internal sealed unsafe class MorphDifferences(RenderDevice device) : IDisposable
 
 	private void Write(int first, int count) => device.WriteBuffer(Buffer, (ulong)first * (ulong)sizeof(MorphDifference), MemoryMarshal.AsBytes(_all.AsSpan(first, count)));
 
-	private bool TryTake(long count, out int first)
+	/// <param name="refusal">What the GPU said when it refused the buffer; null when it was not asked.</param>
+	private bool TryTake(long count, out int first, out string? refusal)
 	{
-		first = 0;
+		(first, refusal) = (0, null);
 		// A new one is written at once.
 		var most = (long)(Math.Min(device.MaxBufferSize, (ulong)device.MaxWrite) / (ulong)sizeof(MorphDifference));
 		if (count > most)
@@ -138,7 +139,7 @@ internal sealed unsafe class MorphDifferences(RenderDevice device) : IDisposable
 		if (buffer.IsNull)
 		{
 			// The caller says what comes of it.
-			device.Errors.Forget(began, Label);
+			refusal = device.Errors.Forget(began, Label);
 			return false;
 		}
 		device.Release(Buffer);
