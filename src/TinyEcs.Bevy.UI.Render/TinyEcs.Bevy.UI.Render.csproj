@@ -14,10 +14,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="StbTrueTypeSharp" Version="1.26.13" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\TinyEcs.Bevy.Render\TinyEcs.Bevy.Render.csproj" />
     <ProjectReference Include="..\TinyEcs.Bevy.UI\TinyEcs.Bevy.UI.csproj" />
     <ProjectReference Include="..\TinyEcs.Bevy.Input\TinyEcs.Bevy.Input.csproj" />

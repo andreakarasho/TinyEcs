@@ -704,8 +704,8 @@ native host, which runs the component mods.
 
 ## Rendering
 
-`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, 2D
-meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
+`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, text, 2D
+meshes with your own WGSL materials, debug lines, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
 shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, is only in
 `TinyEcs.Bevy.Render.Wgpu`. Start with
 [docs/render.md](docs/render.md), or run the samples:

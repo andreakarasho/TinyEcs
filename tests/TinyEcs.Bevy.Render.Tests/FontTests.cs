@@ -187,7 +187,7 @@ public class FontTests
 			var text = string.Join(' ', Enumerable.Range(0, random.Next(1, 30)).Select(_ =>
 				new string(Enumerable.Range(0, random.Next(1, 14)).Select(_ => (char)random.Next('A', 'z')).ToArray())));
 			float maxWidth = random.Next(20, 300), spacing = random.Next(0, 3);
-			LineBreaker.Break(Roboto, text, 17, spacing, maxWidth, TextWrapMode.Words, lines);
+			LineBreaker.Break(Roboto, text, 17, spacing, maxWidth, lines);
 
 			var size = measurer.MeasureText(text, 0, 17, spacing, maxWidth);
 
@@ -197,7 +197,7 @@ public class FontTests
 
 			// Painted in the box it was measured to, it breaks at the same places.
 			var starts = lines.Select(l => l.Start).ToArray();
-			LineBreaker.Break(Roboto, text, 17, spacing, MathF.Min(size.Width, maxWidth), TextWrapMode.Words, lines);
+			LineBreaker.Break(Roboto, text, 17, spacing, MathF.Min(size.Width, maxWidth), lines);
 			Assert.Equal(starts, lines.Select(l => l.Start));
 		}
 	}
@@ -261,7 +261,7 @@ public class FontTests
 		const string text = "hello world  again\r\n\nabcdefghijklmnopqrstuvwxyz\n";
 		var lines = new List<TextLine>();
 		var rows = new List<TextRow>();
-		LineBreaker.Break(Roboto, text, 20, 0, 60, TextWrapMode.Words, lines);
+		LineBreaker.Break(Roboto, text, 20, 0, 60, lines);
 
 		measurer.WrapRows(text, 0, 20, 60, null, rows);
 

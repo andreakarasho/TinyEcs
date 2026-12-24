@@ -1,10 +1,10 @@
 using System.Buffers.Binary;
 using static StbTrueTypeSharp.StbTrueType;
 
-namespace TinyEcs.Bevy.UI.Render;
+namespace TinyEcs.Bevy.Render;
 
 /// <summary>
-/// A TrueType or OpenType face. Register it in <see cref="UiFontRegistry"/>. A size is always the height in pixels
+/// A TrueType or OpenType face, for <see cref="Text2d"/> and the UI. A size is always the height in pixels
 /// from the face's ascender to its descender (what Raylib and stb_truetype call the pixel height, not the em).
 /// </summary>
 public sealed unsafe class Font

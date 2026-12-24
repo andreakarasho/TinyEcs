@@ -45,6 +45,10 @@ public sealed class AllocationTests : UiScene
 			world.Entity().Set(new Mesh2d { Mesh = mesh }).Set(new MeshMaterial2d<ColorMaterial> { Material = colors[i % 2] })
 				.Set(Transform.FromXYZ(i * 2 - 50, 0, i % 5)).Set(new Velocity { Value = new(1, 0) });
 
+		var font = _h.App.GetResource<Assets<Font>>().Add(FontTests.Roboto);
+		for (var i = 0; i < 20; i++)
+			world.Entity().Set(new Text2d("a name") { Font = font, FontSize = 10 + i % 3 }).Set(Transform.FromXYZ(i * 5 - 50, i, i % 7)).Set(new Velocity { Value = new(0.3f, 0) });
+
 		world.Entity(_h.Spawn(new Camera3d(), new Camera { Order = 1, ClearColor = ClearColorConfig.None, Target = new() { Image = _h.Target } })).Set(new Bloom()).Set(new Fxaa());
 		world.Entity(_h.Camera).Set(new Fxaa());
 		world.Entity().Set(Transform.FromXYZ(0, 0, -5)).Set(Visibility.Inherited).Set(new Aabb { HalfExtents = Vector3.One });
@@ -111,9 +115,9 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends, and so do two groups of gizmos.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 7 : 6, 1, 4), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 7 : 6, 1, 6), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
