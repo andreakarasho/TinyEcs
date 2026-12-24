@@ -367,6 +367,8 @@ public sealed class BlankDevice : RenderDevice
 		if (pipeline.ClampsDepth)
 			Clamping.Add(label);
 		Defines.UnionWith(pipeline.Vertex.Defines);
+		// One that draws depth alone may have no fragment shader.
+		Defines.UnionWith(pipeline.Fragment.Defines ?? []);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));
 		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, SecondFormat = pipeline.SecondFormat, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}

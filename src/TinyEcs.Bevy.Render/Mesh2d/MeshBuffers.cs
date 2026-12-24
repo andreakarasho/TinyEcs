@@ -55,7 +55,7 @@ internal sealed class FreeRanges(int capacity)
 internal readonly record struct MeshPlace(int Buffer, int First, int Count);
 
 /// <summary>
-/// A few buffers for the vertices of all meshes, or for their indices. None of them ever grows: when all are full there is another one, twice as large as the largest,
+/// A few buffers for the vertices of all meshes, or for their indices. None of them ever grows: when all of a kind, with joints or without, are full there is another one, twice as large as the largest of these,
 /// so that nothing has to be copied or bound anew.
 /// </summary>
 /// <param name="device">Makes them.</param>
