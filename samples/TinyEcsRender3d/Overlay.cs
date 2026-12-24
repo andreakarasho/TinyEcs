@@ -6,6 +6,8 @@ namespace TinyEcsRender3d;
 
 struct FrameTimeLabel;
 
+struct AnimationLabel;
+
 struct EffectLabel
 {
 	/// <summary>0 for the first of <see cref="Effects"/>.</summary>
@@ -48,6 +50,8 @@ sealed class OverlayPlugin : IPlugin
 			for (var i = 0; i < s_effects.Length; i++)
 				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Index = i }));
 			commands.AddChild(panel, Text("5, 6 or 7 on: no MSAA", 15));
+			if (app.HasResource<ModelAnimation>())
+				commands.AddChild(panel, Text(" ", 15).Insert(new AnimationLabel()));
 
 			EntityCommands Text(string value, ushort size) => commands.Spawn()
 				.Insert(new Node())
@@ -66,6 +70,19 @@ sealed class OverlayPlugin : IPlugin
 			{
 				var i = effect.Ref.Index;
 				text.Ref.Value = $"{i + 1}: {s_effects[i]} {(on.HasFlag((Effects)(1 << i)) ? "on" : "off")}";
+				labels.SetChanged<Text>(label.Ref);
+			}
+		}).InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<Text>, With<AnimationLabel>> labels, Local<int> shown) =>
+		{
+			foreach (var (label, text) in labels)
+			{
+				var animation = app.GetResource<ModelAnimation>();
+				if (shown.Value == animation.Index + 1)
+					return;
+				shown.Value = animation.Index + 1;
+				text.Ref.Value = $"N: next animation ({animation.Name})";
 				labels.SetChanged<Text>(label.Ref);
 			}
 		}).InStage(Stage.Update).Build();

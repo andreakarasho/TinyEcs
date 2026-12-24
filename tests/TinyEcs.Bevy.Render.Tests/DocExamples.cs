@@ -1,5 +1,6 @@
 using System.Numerics;
 using SDL;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
@@ -13,12 +14,13 @@ using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary>The examples of docs/render.md, run. Change them there too.</summary>
+/// <summary>The examples of docs/render.md and docs/animation.md, run. Change them there too.</summary>
 public class DocExamples
 {
 	private struct Tank;
 	private struct Turret;
 	private struct Enemy;
+	private struct Fox;
 	private struct Health { public int Value; }
 	private struct Walking;
 	private sealed class Sound;
@@ -794,6 +796,296 @@ public class DocExamples
 		Assert.Equal([-2, 2], places.Order());
 		Assert.Equal(0, app.GetResource<Assets<Mesh>>().Count);
 		Assert.Empty(h.Errors);
+	}
+
+	/// <summary>A fox whose hips are at an X of their own in each animation: 1 in "Walk", 3 in "Run", 7 in "Limp" and 5 in "Jump", which takes half a second. "Walk" holds its head too.</summary>
+	private static void WriteFox()
+	{
+		using var file = new GltfBuilder();
+		file.Nodes.Add("""{"name":"Hips","children":[1]}""");
+		file.Nodes.Add("""{"name":"Head"}""");
+		foreach (var (name, x, seconds) in new[] { ("Walk", 1f, 1f), ("Run", 3, 1), ("Limp", 7, 1), ("Jump", 5, 0.5f) })
+		{
+			var times = file.Floats(0, seconds);
+			var head = name != "Walk" ? ("", "") : ($",{{\"input\":{times},\"output\":{file.Floats(Quaternion.Identity, Quaternion.Identity)}}}", ",{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}");
+			file.Animations.Add($"{{\"name\":\"{name}\",\"samplers\":[{{\"input\":{times},\"output\":{file.Floats<Vector3>(new(x, 0, 0), new(x, 0, 0))}}}{head.Item1}],"
+				+ $"\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":0,\"path\":\"translation\"}}}}{head.Item2}]}}");
+		}
+		File.Move(file.WriteGlb(), "Content/fox.glb", true);
+	}
+
+	private static RenderHarness NewAnimated() => new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()).AddPlugin(new AnimationPlugin()), device: new BlankDevice());
+
+	private static ulong Named(App app, string name)
+	{
+		foreach (var (entity, given) in app.GetWorld().Query<Data<GltfName>>())
+			if (given.Ref.Value == name)
+				return entity.Ref;
+		throw new InvalidOperationException(name);
+	}
+
+	/// <summary>Where its hips are after a frame of so many seconds.</summary>
+	private static float XOfHips(App app, float seconds)
+	{
+		app.GetResource<Time>().Frame = seconds;
+		app.Update();
+		return app.GetWorld().Get<Transform>(Named(app, "Hips")).Translation.X;
+	}
+
+	[Fact]
+	public void FoxThatWalksRunsAndJumps()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		var keyboard = new KeyboardInput();
+		app.AddResource(keyboard);
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			AnimationTransitions transitions = new();
+			transitions.Play(ref player, fox.Animation("Walk"), TimeSpan.Zero).Repeat();
+			fox.Spawn(commands).Insert(player).Insert(transitions).Insert(new Fox());
+			commands.InsertResource(fox);
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			foreach (var (player, transitions) in foxes)
+				transitions.Ref.Play(ref player.Ref, fox.Value.Animation("Run"), TimeSpan.FromSeconds(0.25)).Repeat();
+		})
+		.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.R)).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
+			foreach (var (player, transitions) in foxes)
+				if (player.Ref.Animation(jump) is { IsFinished: true } && !player.Ref.IsPlaying(walk))
+					transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+		})
+		.InStage(Stage.Update).Build();
+
+		Assert.Equal(1, XOfHips(app, 0));
+		File.Delete("Content/fox.glb");
+		var gltf = app.GetResource<Gltf.Gltf>();
+		Assert.Empty(gltf.Warnings);
+		Assert.Equal(gltf.Animation("Walk"), gltf.Animation(0));
+
+		// Halfway through the fade, and at its end.
+		keyboard.SetSnapshot([KeyCode.R]);
+		keyboard.Update(0);
+		Assert.Equal(2, XOfHips(app, 0.125f), 1e-4f);
+		keyboard.SetSnapshot([]);
+		keyboard.Update(0);
+		Assert.Equal(3, XOfHips(app, 0.125f), 1e-4f);
+
+		var root = Only<Fox>(app);
+		h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation("Jump"), TimeSpan.Zero);
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Jump")));
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void SeveralAnimationsAtOnce()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var fox = Gltf.Gltf.FromFile("Content/fox.glb", h.Images, h.App.GetResource<Assets<Mesh>>(), h.App.GetResource<Assets<StandardMaterial>>(), h.App.GetResource<Assets<AnimationClip>>(), h.App.GetResource<Assets<AnimationGraph>>());
+		File.Delete("Content/fox.glb");
+		h.App.AddSystem((Commands commands) =>
+		{
+			AnimationPlayer player = new();
+			player.Play(fox.Animation("Walk")).Repeat().SetWeight(0.7f);
+			player.Play(fox.Animation("Limp")).Repeat().SetWeight(0.3f);
+			fox.Spawn(commands).Insert(player).Insert(new Fox());
+		})
+		.InStage(Stage.Startup).Build();
+		Assert.Equal(1 * 0.7f + 7 * 0.3f, XOfHips(h.App, 0.1f), 1e-4f);
+		h.App.GetWorld().Delete(Only<Fox>(h.App));
+
+		var isSpawned = false;
+		h.App.AddSystem((Commands commands, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			isSpawned = true;
+			var graph = new AnimationGraph();
+			var moving = graph.AddBlend(1, graph.Root);
+			var walk = graph.AddClip(fox.Animations[0].Clip, 1, moving);
+			var run = graph.AddClip(fox.Animations[1].Clip, 1, moving);
+			var look = graph.AddClip(fox.Animations[2].Clip, 3, graph.Root);   // three times as strong as walk and run together
+
+			AnimationPlayer player = new();
+			foreach (var node in new[] { walk, run, look })
+				player.Play(node).Repeat();
+			fox.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
+		})
+		.InStage(Stage.Update).RunIf(_ => !isSpawned).Build();
+		Assert.Equal(((1 + 3) / 2f + 3 * 7) / 4, XOfHips(h.App, 0.1f), 1e-4f);
+	}
+
+	[Fact]
+	public void SpriteThatMoves()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var id = AnimationTargetId.FromNames("Coin");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Translation([0, 0.5f, 1], [new(0, 0, 0), new(0, 12, 0), new(0, 0, 0)]));
+			clip.AddCurve(id, AnimationCurve.Rotation([0, 0.5f], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.4f)], Interpolation.Step));
+
+			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat().SetSpeed(2);
+
+			var coin = commands.Spawn()
+				.Insert(Sprite.FromColor(Color.Srgb(1, 0.8f, 0.2f), new Vector2(16, 16)))
+				.Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+				.Insert(player)
+				.Insert(id);
+			coin.Insert(new AnimatedBy { Player = coin.Id });
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var (y, angle) in new[] { (6f, 0f), (12, 0.4f), (6, 0.4f), (0, 0) })
+		{
+			app.GetResource<Time>().Frame = 0.125f;
+			app.Update();
+			var at = h.Get<Transform>(Only<Sprite>(app));
+			Assert.Equal((y, 1f), (MathF.Round(at.Translation.Y, 3), MathF.Round(MathF.Abs(Quaternion.Dot(at.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle))), 5)));
+		}
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void HeadThatIsTurnedAfterTheAnimation()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			player.Play(fox.Animation("Walk")).Repeat();
+			fox.Spawn(commands).Insert(player);
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<Transform, GltfName>> nodes) =>
+		{
+			foreach (var (_, transform, name) in nodes)
+				if (name.Ref.Value == "Head")
+					transform.Ref.Rotation *= Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f);
+		})
+		.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Before(TransformSystems.Propagate).Build();
+		for (var i = 0; i < 3; i++)
+		{
+			Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+			var sideways = Vector3.TransformNormal(Vector3.UnitZ, h.Get<GlobalTransform>(Named(app, "Head")).Value);
+			Assert.Equal(0.5f, MathF.Atan2(sideways.X, sideways.Z), 1e-4f);
+		}
+		File.Delete("Content/fox.glb");
+	}
+
+	[GpuFact]
+	public void StripWithJoints()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0.5f, 1, 4));
+
+			var strip = meshes.Value.Add(new Mesh
+			{
+				Positions = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), new(1, 1, 0), new(0, 2, 0), new(1, 2, 0)],
+				Joints = [new(0, 0, 0, 0), new(0, 0, 0, 0), new(0, 1, 0, 0), new(0, 1, 0, 0), new(1, 0, 0, 0), new(1, 0, 0, 0)],
+				JointWeights = [new(1, 0, 0, 0), new(1, 0, 0, 0), new(1, 1, 0, 0), new(1, 1, 0, 0), new(1, 0, 0, 0), new(1, 0, 0, 0)],
+				Indices = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4],
+			});
+			var lower = commands.Spawn().Insert(new Transform());
+			var upper = commands.Spawn().Insert(Transform.FromXYZ(0, 1, 0) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.8f) });
+			commands.AddChild(lower, upper);
+
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = strip })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { CullMode = CullMode.None, DoubleSided = true }) })
+				.Insert(new SkinnedMesh
+				{
+					Joints = [lower.Id, upper.Id],
+					InverseBindposes = [Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, -1, 0)],
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 1000;
+		TwoFrames(h);
+
+		Assert.Empty(h.Errors);
+		var box = h.Get<Aabb>(Only<SkinnedMesh>(h.App));
+		var top = box.Center + box.HalfExtents;
+		Assert.Equal(1 + MathF.Cos(0.8f), top.Y, 1e-4f);
+		Assert.Equal(MathF.Sin(0.8f), top.Z, 1e-4f);
+		// Its upper edge is 0.70 above the middle of the view and 3.28 away, which is row 15.6. Straight it would be 1 above and 4 away: row 12.7.
+		var clear = h.Pixel(2, 2);
+		Assert.Equal(clear, h.Pixel(32, 14));
+		Assert.All([17, 31, 40, 50], y => Assert.NotEqual(clear, h.Pixel(32, y)));
+	}
+
+	[GpuFact]
+	public void VertexShaderOfABentMesh()
+	{
+		using var h = New3d();
+		var app = h.App;
+		var (shaders, meshes) = (app.GetResource<Assets<Shader>>(), app.GetResource<Assets<Mesh>>());
+		var fat = shaders.Add(new Shader
+		{
+			Source = """
+				#import tinyecs::mesh3d
+
+				@vertex fn vertex(in: VertexInput) -> VertexOutput {
+				    var moved = in;
+				    moved.position += in.normal * 0.05;
+				    return mesh3d_vertex(moved);
+				}
+				""",
+		});
+		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = Stripes3d.Shader }), VertexShader = fat });
+		var world = app.GetWorld();
+		world.Entity().Set(Transform.FromXYZ(0, 1, 3)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		app.GetResource<GlobalAmbientLight>().Brightness = 1000;
+
+		var bar = SkinScene.Bar();
+		bar.Normals = [.. bar.Positions.Select(p => Vector3.Normalize(new(p.X, 0, p.Z)))];
+		// In the green of a stripe.
+		bar.Uvs = [.. bar.Positions.Select(_ => new Vector2(0.07f, 0))];
+		var mesh = meshes.Add(bar);
+		var material = app.GetResource<Assets<Stripes3d>>().Add(new());
+		var skin = SkinScene.Skin(world, Transform.FromXYZ(0, 0, 0));
+		h.Get<Transform>(skin.Joints[1]).Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.6f);
+		int Covered() => Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).G > 20);
+
+		// What the shader makes of it is the mesh that is fatter to begin with, bent by the material that is built in, which has no such shader.
+		var bent = world.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<Stripes3d> { Material = material }).Set(skin);
+		h.Frame();
+		var made = Covered();
+		bent.Unset<MeshMaterial3d<Stripes3d>>();
+		bent.Set(new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColor = Color.Green }) });
+		h.Frame();
+		var thin = Covered();
+		bar = SkinScene.Bar();
+		var normals = bar.Positions.Select(p => Vector3.Normalize(new(p.X, 0, p.Z))).ToArray();
+		bar.Positions = [.. bar.Positions.Zip(normals, (p, normal) => p + normal * 0.05f)];
+		bar.Normals = normals;
+		h.Get<Mesh3d>(bent.ID).Mesh = meshes.Add(bar);
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.True(thin > 200 && made > thin + 40, $"{thin}, {made}");
+		Assert.InRange(made, Covered() - 2, Covered() + 2);
 	}
 
 	[Fact]

@@ -14,6 +14,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
+- `src/TinyEcs.Bevy.Animation/` — clips, graphs and players that move `Transform`s; knows no renderer (see "Animation")
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
@@ -429,10 +430,23 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
+
+## Animation (`docs/animation.md`)
+
+Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
+
+- `TinyEcs.Bevy.Animation` references `TinyEcs.Bevy` alone, and `TinyEcs.Bevy.Pbr` does not reference it: they meet in the `Transform`s of the joints. `Gltf` references both.
+- Set `AnimationSystems.Animate` in `Stage.PostUpdate`, before `TransformSystems.Propagate`: transitions, then players (`AnimationPlayer.Steps` is what to blend), then targets in parts. A target finds its player with `World.TryGetRow` and writes its own `Transform`.
+- `AnimationPlayer` and `AnimationTransitions` are structs around a class. `EntityState.Entity` says whose it is; an entity with the state of another gets a copy, before the first frame that plays it.
+- Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
+  their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
+- A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.
+- `Support/SkinMath.cs` in the tests is the formula on the CPU, `Support/SkinScene.cs` a bar of two joints. Every example of `docs/animation.md` is a test in `DocExamples.cs`: change both.
+- The figure of the 3D sample (`Character.cs`) is tested without a window in `Sample3dTests`.
 
 ## Audio (`docs/audio.md`)
 

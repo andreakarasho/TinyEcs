@@ -14,6 +14,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Animation` | Moves models with joints, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
 
@@ -376,9 +377,9 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
-picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, and `--still` for cubes that do not turn. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks and waves. The keys 1 to 9 turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--screenshot out.png` writes a
+picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
 
@@ -601,6 +602,7 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
   prepass, so the shader does not compile there.
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
+- **A mesh that joints bend** needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
 - WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
 
 ### Many things
@@ -616,6 +618,7 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 | Things at rest | A comparison each, their transform and their visibility. With culling on the GPU nothing is sent; on the CPU what is seen is sent in every frame. |
 | Things that move | The same, and with culling on the GPU their matrices are sent. |
 | Things that come and go | The list of their material type is made anew in that frame, and all of it is sent. |
+| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, seen or not. They have a list of their own beside that of the other things of their material type. |
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
@@ -641,6 +644,12 @@ The times of a frame, the CPU part of it, measured without a window at 1920x1080
 | at rest, one spawned and one despawned in each frame | 5.2 ms | 5.0 to 5.3 ms |
 | moving, a tenth in view | 3.3 to 4.1 ms | 3.9 to 4.0 ms |
 | 1,000 cubes (the CPU culls) | 0.23 to 0.24 ms | 0.28 to 0.29 ms |
+| 1,000 [characters](animation.md) of 24 joints that all walk, each at another time of its step | 1.3 to 2.8 ms | 1.1 to 3.7 ms |
+| the same characters, standing | 1.2 to 4.6 ms | 0.91 to 2.4 ms |
+| the same scene without them | 0.43 to 0.93 ms | 0.37 to 0.61 ms |
+
+Those with characters are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
+and 0.7 and 0.5 ms without.
 
 ### Models
 
@@ -665,10 +674,11 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   `MeshMaterial3d<StandardMaterial>`. Cameras are spawned with `IsActive = false`.
 - `Nodes`, `Meshes`, `Materials` and `Images` hold what the file has, with names and handles, to use a part by itself.
 - `gltf.Unload(tree)` removes the assets, as handles are not counted. What was spawned draws nothing then: despawn it too. Outside of systems
-  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`.
+  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`, and those of clips and graphs for a file with animations.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
-- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
+- **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md).
+- **Not read:** morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
   `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
   `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
@@ -1534,8 +1544,9 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that shaders read: the vertex and the fragment shader of the UI, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
+- Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
 - Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
@@ -1672,7 +1683,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
-| `tinyecs::mesh3d_vertex` | those of the fragment shader | vertex |
+| `tinyecs::mesh3d_vertex` | those of the fragment shader; `SKINNED` changes what it has to do, see below | vertex |
 | `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER`, `NO_OCCLUSION` or both | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | the same | `PREPASS`, and `OPAQUE` or `MASK` | fragment, of the prepass |
@@ -1701,6 +1712,9 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
+
+**For meshes that joints bend, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
+matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. `Mesh3dShader.cs` is what it has to compute.
 
 The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.
@@ -1819,6 +1833,12 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **A device of yours** has to take the first index and the base vertex in `RecordDrawIndexed`: it does not compile without. `MaxBufferSize`, `CanDrawIndirect` and what comes with it are up to you.
 - **A mesh without the tangents** that its material needs is reported as soon as it is in the scene, not when it is first seen.
 
+Three things changed when meshes with joints began to [move](animation.md):
+
+- **A model with a skin** stands where its joints are, no longer where the node of its mesh is, as the format asks.
+- **`Gltf.Warnings`** no longer says that skins and animations are not read. It says that animations are left out, when there is no `AnimationPlugin`, or `FromFile` did not get the clips and the graphs.
+- **A device of yours** has to know two new values of `VertexFormat`, `Uint16x4` and `Unorm16x4`, and let a vertex shader of 3D read a storage buffer. They are used only for meshes with `Joints`. If you bring your own shaders, `tinyecs::mesh3d_vertex` has a [new define](#shaders-1), `SKINNED`.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -1841,7 +1861,7 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **DirectX 12** freezes for about a second when a kind of lit material is first drawn, and for less with DXC: see [How fast](#the-render-app), at its end.
 - **DirectX 12 on NVIDIA cards.** With `Msaa`, edges below something see-through are less smooth than on Vulkan. It is a fault of the driver, seen on an RTX 4080. Use Vulkan, or `Fxaa` with `Msaa.Off`.
 - **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
-  overwritten. `NoFrustumCulling` is the way out.
+  overwritten. `NoFrustumCulling` is the way out. That of a mesh with joints is around where these are.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
 - **UI.** Two root nodes that touch can part or overlap by a pixel at fractional scales: put them
   in one root. In the text editor an emoji is one character, but what is made of several (a family, a flag,
@@ -1859,7 +1879,8 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **The culling shaders** are compiled when a list first goes to the GPU: one frame takes 56 to 170 ms longer.
 - **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
   0.25 ms more at full load than when the CPU culls.
-- **Memory for many things.** The buffers of 3D instances and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
+- **Characters.** The GPU bends their vertices anew in each pass, and one that stands costs the CPU nearly what one that walks does: see [what it costs](animation.md#what-it-costs). What is not there yet is [listed](animation.md#what-is-not-there-yet).
+- **Memory for many things.** The buffers of 3D instances, of joints and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
   despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
   [prepass](#the-prepass) is freed, when no camera has an effect any more.
 - **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Without the variable it is never chosen: a machine that has nothing else gets "No GPU adapter was found".

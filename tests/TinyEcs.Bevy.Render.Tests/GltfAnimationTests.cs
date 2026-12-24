@@ -365,6 +365,56 @@ public sealed class GltfAnimationTests : IDisposable
 			Assert.True(Vector3.Distance(wanted[bar.Indices[i]], shown[i]) < 1e-4f, $"{i}: expected {wanted[bar.Indices[i]]}, got {shown[i]}");
 	}
 
+	// The same bar, on the GPU: as a plain mesh that has the shape of the formula.
+	[GpuTheory]
+	[BothWays]
+	public void SkinIsPictured(bool isOnGpu)
+	{
+		AddCharacter();
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()).AddPlugin(new AnimationPlugin()));
+		h.CullsOnGpu(isOnGpu);
+		var (world, meshes, materials) = (h.App.GetWorld(), h.App.GetResource<Assets<Mesh>>(), h.App.GetResource<Assets<StandardMaterial>>());
+		world.Entity().Set(Transform.FromXYZ(1.5f, 2, 5).LookingAt(new(0, 1, 0), Vector3.UnitY)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		world.Entity().Set(Transform.FromXYZ(1, 2, 3).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 3000 });
+		var gltf = Gltf.FromFile(_gltf.WriteGlb(), h.Images, meshes, materials, h.App.GetResource<Assets<AnimationClip>>(), h.App.GetResource<Assets<AnimationGraph>>());
+		var root = 0ul;
+		h.App.AddSystem((Commands commands) =>
+		{
+			AnimationPlayer player = new();
+			player.Play(gltf.Animation("Wave"));
+			root = gltf.Spawn(commands).Insert(player).Id;
+		}).InStage(Stage.Startup).Build();
+		byte[] Picture(float seconds)
+		{
+			h.App.GetResource<Time>().Frame = seconds;
+			h.Frame();
+			Assert.Empty(h.Errors);
+			return h.Render.ReadImage(h.Target);
+		}
+		var straight = Picture(0);
+		// Half of the quarter turn, about where the second joint is.
+		var bent = Picture(1);
+		world.Delete(root);
+		var nothing = Picture(0);
+
+		// The file has no normals, so each triangle is flat.
+		Matrix4x4[] joints = [Matrix4x4.Identity, Matrix4x4.CreateRotationZ(MathF.PI / 4) * Matrix4x4.CreateTranslation(0, 1, 0)];
+		var bar = SkinScene.Bar();
+		bar = new()
+		{
+			Positions = [.. bar.Indices!.Select(i => bar.Positions[i])],
+			Joints = [.. bar.Indices!.Select(i => bar.Joints![i])],
+			JointWeights = [.. bar.Indices!.Select(i => bar.JointWeights![i])],
+		};
+		bar.ComputeNormals();
+		world.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = meshes.Add(SkinMath.Shape(bar, new() { InverseBindposes = Bindposes }, joints)) }).Set(new MeshMaterial3d<StandardMaterial> { Material = gltf.Materials[0].Material });
+		var expected = Picture(0);
+		int Differing(byte[] a, byte[] b, int steps) => Enumerable.Range(0, a.Length / 4).Count(i => Enumerable.Range(i * 4, 4).Any(at => Math.Abs(a[at] - b[at]) > steps));
+		Assert.InRange(Differing(expected, nothing, 0), 150, 64 * 64);
+		Assert.InRange(Differing(expected, straight, 2), 100, 64 * 64);
+		Assert.Equal(0, Differing(expected, bent, 2));
+	}
+
 	[Fact]
 	public void SkinWithoutMatricesHasNone()
 	{
