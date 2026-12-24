@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Numerics;
 using System.Text;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Pbr;
 using TinyEcsRender;
@@ -30,12 +31,22 @@ public sealed class GltfDamageTests : IDisposable
 
 	private int Triangle() => _gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0));
 
+	/// <summary>The message starts with the name of the file and holds <paramref name="place"/>, for what is found when the assets are made.</summary>
+	private void RefusedAsModel(string place)
+	{
+		var e = Assert.Throws<InvalidDataException>(() => Gltf.Gltf.FromFile(_gltf.WriteGlb(), new(), new(), new(), new(), new()));
+		Assert.StartsWith("model.glb: ", e.Message);
+		Assert.Contains(place, e.Message);
+	}
+
 	/// <summary>A small file that uses most of what is read.</summary>
 	private byte[] GoodGlb()
 	{
 		var (position, index) = (Triangle(), _gltf.Indices(0, 1, 2));
 		var uv = _gltf.Accessor<ushort>([0, 0, 65535, 0, 0, 65535], GltfBuilder.UShort, "VEC2", 3, ",\"normalized\":true");
 		var (at, values) = (_gltf.View([1]), _gltf.View(new byte[12]));
+		var joints = _gltf.Accessor<byte>([0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], GltfBuilder.UByte, "VEC4", 3);
+		var weights = _gltf.Accessor<ushort>([65535, 9, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], GltfBuilder.UShort, "VEC4", 3, ",\"normalized\":true");
 		var sparse = _gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""");
 		var picture = Path.Combine(_gltf.Folder, "picture.png");
 		Png.Write(picture, new byte[4 * 4 * 4], 4);
@@ -45,11 +56,18 @@ public sealed class GltfDamageTests : IDisposable
 		_gltf.Textures.Add("""{"source":0,"sampler":0}""");
 		_gltf.Textures.Add("""{"source":1}""");
 		_gltf.Materials.Add("""{"name":"m","alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[1,1,1,1]},"normalTexture":{"index":0},"emissiveTexture":{"index":1}}""");
-		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv}", $",\"indices\":{index},\"material\":0");
+		_gltf.Mesh($"\"POSITION\":{position},\"NORMAL\":{sparse},\"TEXCOORD_0\":{uv},\"JOINTS_0\":{joints},\"WEIGHTS_0\":{weights}", $",\"indices\":{index},\"material\":0");
 		_gltf.Mesh($"\"POSITION\":{position}", ",\"mode\":5");
+		_gltf.Skins.Add($$"""{"name":"bones","joints":[0,2],"inverseBindMatrices":{{_gltf.Floats(Matrix4x4.Identity, Matrix4x4.Identity)}}}""");
+		_gltf.Skins.Add("""{"joints":[1]}""");
+		var times = _gltf.Floats(0f, 1f, 2.5f);
+		_gltf.Animations.Add($$"""
+			{"name":"move","samplers":[{"input":{{times}},"output":{{_gltf.Floats(Vector3.Zero, Vector3.One, Vector3.UnitX)}}},{"input":{{times}},"interpolation":"CUBICSPLINE","output":{{_gltf.Floats([.. Enumerable.Repeat(Vector4.UnitW, 9)])}}}],
+			"channels":[{"sampler":0,"target":{"node":0,"path":"translation"} },{"sampler":0,"target":{"node":2,"path":"scale"} },{"sampler":1,"target":{"node":2,"path":"rotation"} }]}
+			""");
 		_gltf.Cameras.Add("""{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}""");
 		_gltf.Nodes.Add("""{"name":"root","children":[1,2],"rotation":[0,0,0,1]}""");
-		_gltf.Nodes.Add("""{"mesh":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}""");
+		_gltf.Nodes.Add("""{"mesh":0,"skin":0,"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}""");
 		_gltf.Nodes.Add("""{"mesh":1,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}""");
 		_gltf.Scenes.Add("""{"nodes":[0]}""");
 		_gltf.Root.Add("""  "scene":0,"extensions":{"KHR_lights_punctual":{"lights":[{"type":"spot","spot":{"outerConeAngle":0.5}}]}}""");
@@ -449,10 +467,18 @@ public sealed class GltfDamageTests : IDisposable
 		_gltf.Materials.Add(Many("""{"normalTexture":{"index":0},"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}"""));
 		// The positions are read as colours too, in turn.
 		_gltf.Meshes.Add(Long($"\"primitives\":[{Many($"{{\"material\":0,\"indices\":{indices},\"attributes\":{{\"POSITION\":{floats},\"COLOR_0\":{floats},\"NORMAL\":{floats}}}}}")}]"));
+		var (times, matrices) = (_gltf.Floats(0f, 1f, 2f), _gltf.Floats(Matrix4x4.Identity));
+		foreach (var accessor in new[] { times, matrices })
+			_gltf.Accessors[accessor] = Long(_gltf.Accessors[accessor][1..^1]);
+		_gltf.Skins.Add(Long($"\"joints\":[0],\"inverseBindMatrices\":{matrices}"));
+		_gltf.Skins.Add(Many($"{{\"joints\":[0],\"inverseBindMatrices\":{matrices}}}"));
+		var channels = Enumerable.Range(0, users).Select(i => $$$"""{"sampler":0,"target":{"node":{{{i}}},"path":"scale"}}""");
+		_gltf.Animations.Add($"{{\"samplers\":[{Long($"\"input\":{times},\"output\":{floats}")}],\"channels\":[{string.Join(',', channels)}]}}");
+		_gltf.Animations.Add(Many($$$"""{"samplers":[{"input":{{{times}}},"output":{{{floats}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"scale"}}]}"""));
 		_gltf.Cameras.Add(Long("""  "type":"perspective","perspective":{"yfov":1,"znear":1}"""));
 		_gltf.Root.Add($$$""" "extensions":{"KHR_lights_punctual":{"lights":[{{{Long("\"type\":\"point\"")}}}]}}""");
-		_gltf.Nodes.Add(Long("\"mesh\":0"));
-		_gltf.Nodes.Add(Many("""{"mesh":0,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}"""));
+		_gltf.Nodes.Add(Long("\"mesh\":0,\"skin\":0"));
+		_gltf.Nodes.Add(Many("""{"mesh":0,"skin":0,"camera":0,"extensions":{"KHR_lights_punctual":{"light":0}}}"""));
 		_gltf.Scenes.Add(Many("""{"nodes":[0]}"""));
 		var path = _gltf.WriteGlb();
 
@@ -460,11 +486,174 @@ public sealed class GltfDamageTests : IDisposable
 		var file = GltfFile.Read(path);
 		Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), $"{time.Elapsed}");
 		Assert.Equal((users + 1, users, users), (file.Textures.Count, file.Meshes[0].Primitives.Count, file.Scenes.Count));
+		Assert.Equal((users + 1, users + 1, users), (file.Skins.Count, file.Animations.Count, file.Animations[0].Channels.Count));
 		Assert.Equal(GltfWrap.ClampToEdge, file.Textures[^1].WrapS);
 		var last = file.Meshes[0].Primitives[^1];
 		Assert.Same(file.Meshes[0].Primitives[0].Positions, last.Positions);
 		Assert.Same(file.Meshes[0].Primitives[0].Colors, last.Colors);
 		Assert.Equal(new(1, 0, 0, 1), last.Colors![1]);
+	}
+
+	private (int Position, int Joints, int Weights) Skinned(byte joint = 0)
+		=> (Triangle(), _gltf.Accessor([joint, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], GltfBuilder.UByte, "VEC4", 3), _gltf.Floats(Vector4.UnitX, Vector4.UnitX, Vector4.UnitX));
+
+	[Fact]
+	public void JointsAndWeightsThatDoNotFit()
+	{
+		var (position, joints, weights) = Skinned();
+		var shorts = _gltf.Accessor<ushort>([1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0], GltfBuilder.UShort, "VEC4", 3);
+		var (fewJoints, fewWeights) = (_gltf.Accessor(new byte[8], GltfBuilder.UByte, "VEC4", 2), _gltf.Floats(Vector4.UnitX, Vector4.UnitX));
+		var signed = _gltf.Accessor(new sbyte[12], GltfBuilder.Byte, "VEC4", 3);
+		var wide = _gltf.Accessor(new uint[12], GltfBuilder.UInt, "VEC4", 3);
+		var three = _gltf.Accessor(new byte[12], GltfBuilder.UByte, "VEC3", 3);
+		_gltf.Mesh("");
+		void Try(string attributes, string place)
+		{
+			_gltf.Meshes[0] = $$$"""{"primitives":[{"attributes":{"POSITION":{{{position}}}{{{attributes}}}}}]}""";
+			Refused(place);
+		}
+		Try($",\"JOINTS_0\":{joints}", "meshes[0].primitives[0].attributes: has JOINTS_0 without WEIGHTS_0");
+		Try($",\"WEIGHTS_0\":{weights}", "meshes[0].primitives[0].attributes: has WEIGHTS_0 without JOINTS_0");
+		Try($",\"JOINTS_0\":{fewJoints},\"WEIGHTS_0\":{weights}", "3 POSITION and 2 JOINTS_0");
+		Try($",\"JOINTS_0\":{joints},\"WEIGHTS_0\":{fewWeights}", "3 POSITION and 2 WEIGHTS_0");
+		foreach (var wrong in new[] { weights, signed, wide })
+			Try($",\"JOINTS_0\":{wrong},\"WEIGHTS_0\":{weights}", $"accessors[{wrong}].componentType");
+		Try($",\"JOINTS_0\":{three},\"WEIGHTS_0\":{weights}", $"accessors[{three}]");
+		Try($",\"JOINTS_0\":{joints},\"WEIGHTS_0\":{position}", $"accessors[{position}]");
+		Try($",\"JOINTS_0\":99,\"WEIGHTS_0\":{weights}", "attributes.JOINTS_0");
+		// One accessor as joints and as numbers.
+		_gltf.Meshes[0] = $$$"""{"primitives":[{"attributes":{"POSITION":{{{position}}},"JOINTS_0":{{{shorts}}},"WEIGHTS_0":{{{shorts}}},"TANGENT":{{{shorts}}}}}]}""";
+		var read = GltfFile.Read(_gltf.WriteGlb()).Meshes[0].Primitives[0];
+		Assert.Equal([new(1, 2, 3, 4), default, default], read.Joints!);
+		Assert.Equal([new(1, 2, 3, 4), default, default], read.JointWeights!);
+		Assert.Same(read.JointWeights, read.Tangents);
+	}
+
+	[Fact]
+	public void DamagedSkins()
+	{
+		_gltf.Nodes.AddRange(["{}", "{}"]);
+		var one = _gltf.Floats(Matrix4x4.Identity);
+		var (vectors, bytes) = (_gltf.Floats(new Vector4[8]), _gltf.Accessor(new byte[32], GltfBuilder.UByte, "MAT4", 2));
+		_gltf.Skins.Add("");
+		foreach (var (skin, place) in new[]
+		{
+			("{}", "skins[0]: has 0 joints"), ("""{"joints":[]}""", "skins[0]: has 0 joints"), ("""{"joints":[0,2]}""", "skins[0].joints"), ("""{"joints":[-1]}""", "skins[0].joints"),
+			($"{{\"joints\":[{string.Join(',', Enumerable.Repeat(0, 65_537))}]}}", "skins[0]: has 65537 joints"),
+			($$"""{"joints":[0,1],"inverseBindMatrices":{{one}}}""", "skins[0]: has 2 joints and 1 inverseBindMatrices"),
+			("""{"joints":[0],"inverseBindMatrices":99}""", "skins[0].inverseBindMatrices"),
+			($$"""{"joints":[0],"inverseBindMatrices":{{vectors}}}""", $"accessors[{vectors}]"), ($$"""{"joints":[0],"inverseBindMatrices":{{bytes}}}""", $"accessors[{bytes}].componentType"),
+		})
+		{
+			_gltf.Skins[0] = skin;
+			Refused(place);
+		}
+		_gltf.Skins[0] = $"{{\"joints\":[{string.Join(',', Enumerable.Repeat(1, 65_536))}]}}";
+		Assert.Equal((65_536, 65_536), (GltfFile.Read(_gltf.WriteGlb()).Skins[0].Joints.Length, GltfFile.Read(_gltf.WriteGlb()).Skins[0].InverseBindposes.Length));
+		_gltf.Nodes[1] = """{"skin":1}""";
+		Refused("nodes[1].skin");
+	}
+
+	[Fact]
+	public void JointThatTheSkinHasNot()
+	{
+		var (position, joints, weights) = Skinned(joint: 2);
+		_gltf.Mesh($"\"POSITION\":{position},\"JOINTS_0\":{joints},\"WEIGHTS_0\":{weights}");
+		_gltf.Nodes.AddRange(["{}", """{"mesh":0,"skin":0}""", """{"mesh":0,"skin":1}""", """{"mesh":0}"""]);
+		_gltf.Skins.AddRange(["""{"joints":[0,1,2]}""", """{"joints":[0,1]}"""]);
+		RefusedAsModel("nodes[2]: its mesh needs the joint 2, counted from 0, and skins[1] has 2");
+		_gltf.Skins[1] = _gltf.Skins[0];
+		Gltf.Gltf.FromFile(_gltf.WriteGlb(), new(), new(), new());
+
+		// One that does not move the vertex does not count.
+		_gltf.Skins[1] = """{"joints":[0]}""";
+		_gltf.Meshes.Clear();
+		_gltf.Mesh($"\"POSITION\":{position},\"JOINTS_0\":{_gltf.Accessor<byte>([0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], GltfBuilder.UByte, "VEC4", 3)},\"WEIGHTS_0\":{weights}");
+		Gltf.Gltf.FromFile(_gltf.WriteGlb(), new(), new(), new());
+	}
+
+	[Fact]
+	public void DamagedAnimations()
+	{
+		_gltf.Nodes.AddRange(["{}", "{}"]);
+		var (times, vectors, rotations) = (_gltf.Floats(0f, 1f), _gltf.Floats(Vector3.One, Vector3.One), _gltf.Floats(Vector4.UnitW, Vector4.UnitW));
+		var (back, same, below, none) = (_gltf.Floats(1f, 0f), _gltf.Floats(1f, 1f), _gltf.Floats(-1f, 1f), _gltf.Floats(0f, float.NaN));
+		var (three, zero) = (_gltf.Floats(0f, 1f, 2f), _gltf.Floats(new Vector4[2]));
+		_gltf.Animations.Add("");
+		void Try(string sampler, string channel, string place)
+		{
+			_gltf.Animations[0] = $"{{\"samplers\":[{sampler}],\"channels\":[{channel}]}}";
+			Refused(place);
+		}
+		string Sampler(int input, int output, string more = "") => $"{{\"input\":{input},\"output\":{output}{more}}}";
+		string Channel(string path = "translation", string node = "0", string sampler = "0") => $$$"""{"sampler":{{{sampler}}},"target":{"node":{{{node}}},"path":"{{{path}}}"}}""";
+		var good = Sampler(times, vectors);
+
+		foreach (var input in new[] { back, same, below, none, three })
+			Try(Sampler(input, vectors), Channel(), "animations[0].samplers[0]: ");
+		Try(Sampler(times, zero), Channel("rotation"), "animations[0].samplers[0]: The rotation of key 0");
+		Try(Sampler(times, vectors, ",\"interpolation\":\"CUBICSPLINE\""), Channel(), "animations[0].samplers[0]: ");
+		Try(Sampler(times, vectors, ",\"interpolation\":\"BEZIER\""), Channel(), "animations[0].samplers[0]: has the unknown interpolation 'BEZIER'");
+		Try(Sampler(times, rotations), Channel(), $"accessors[{rotations}]");
+		Try(good, Channel("rotation"), $"accessors[{vectors}]");
+		Try(Sampler(vectors, vectors), Channel(), $"accessors[{vectors}]");
+		Try(Sampler(99, vectors), Channel(), "animations[0].samplers[0].input");
+		Try(Sampler(times, 99), Channel(), "animations[0].samplers[0].output");
+		Try($$"""{"output":{{vectors}}}""", Channel(), "animations[0].samplers[0]: has no input");
+		Try($$"""{"input":{{times}}}""", Channel(), "animations[0].samplers[0]: has no output");
+		Try(good, Channel(sampler: "1"), "animations[0].channels[0].sampler");
+		Try(good, """{"target":{"node":0,"path":"scale"}}""", "animations[0].channels[0]: has no sampler");
+		Try(good, """{"sampler":0}""", "animations[0].channels[0]: has no target");
+		Try(good, Channel(node: "2"), "animations[0].channels[0].target.node");
+		Try(good, Channel("colour"), "animations[0].channels[0].target: has the unknown path 'colour'");
+		Try(good, """{"sampler":0,"target":{"node":0}}""", "animations[0].channels[0].target: has no path");
+		Try($"{good},{good}", $"{Channel()},{Channel(node: "1")},{Channel("scale")},{Channel(sampler: "1")}", "animations[0].channels[3].target: is moved by another channel already");
+		_gltf.Animations[0] = "7";
+		Refused("animations[0]");
+	}
+
+	[Fact]
+	public void SkinsWithoutMatricesNeedAFileThatExplainsThem()
+	{
+		// 26 MB of file that would become 800.
+		_gltf.Nodes.Add("{}");
+		_gltf.Skins.AddRange(Enumerable.Repeat($"{{\"joints\":[{string.Join(',', Enumerable.Repeat(0, 65_536))}]}}", 200));
+		Refused("asks for more memory");
+	}
+
+	[Fact]
+	public void KeysThatManyCurvesShareAreCheckedOnce()
+	{
+		const int Keys = 1_000_000, Users = 20_000;
+		_gltf.Nodes.AddRange(Enumerable.Repeat("{}", Users));
+		var times = _gltf.Floats([.. Enumerable.Range(0, Keys).Select(i => (float)i)]);
+		var values = _gltf.AccessorOf($"\"componentType\":5126,\"type\":\"VEC3\",\"count\":{Keys}");
+		var sampler = $$"""{"input":{{times}},"output":{{values}}}""";
+		var channels = Enumerable.Range(0, Users).Select(i => $$$"""{"sampler":0,"target":{"node":{{{i}}},"path":"scale"}}""");
+		_gltf.Animations.Add($"{{\"samplers\":[{sampler}],\"channels\":[{string.Join(',', channels)}]}}");
+		var time = Stopwatch.StartNew();
+		Assert.Equal(Users, GltfFile.Read(_gltf.WriteGlb()).Animations[0].Channels.Count);
+
+		// With a sampler for each channel there is a curve for each, which would take minutes to check.
+		channels = Enumerable.Range(0, Users).Select(i => $$$"""{"sampler":{{{i}}},"target":{"node":{{{i}}},"path":"scale"}}""");
+		_gltf.Animations[0] = $"{{\"samplers\":[{string.Join(',', Enumerable.Repeat(sampler, Users))}],\"channels\":[{string.Join(',', channels)}]}}";
+		Refused("animations[0].samplers[");
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), $"{time.Elapsed}");
+	}
+
+	[Fact]
+	public void LongNamesAreReadOnce()
+	{
+		// Below a name of 10 MB, whose path would be read again for each of the nodes.
+		const int Nodes = 20_000;
+		_gltf.Nodes.Add($$"""{"name":"{{new string('a', 10_000_000)}}","children":[{{string.Join(',', Enumerable.Range(1, Nodes))}}]}""");
+		_gltf.Nodes.AddRange(Enumerable.Repeat("{}", Nodes));
+		var (times, values) = (_gltf.Floats(0f, 1f), _gltf.Floats(Vector3.One, Vector3.One));
+		_gltf.Animations.Add($$$"""{"samplers":[{"input":{{{times}}},"output":{{{values}}}}],"channels":[{"sampler":0,"target":{"node":{{{Nodes}}},"path":"scale"}}]}""");
+		var path = _gltf.WriteGlb();
+		var time = Stopwatch.StartNew();
+		Assert.Single(Gltf.Gltf.FromFile(path, new(), new(), new(), new(), new()).Animations);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(10), $"{time.Elapsed}");
 	}
 
 	[Fact]
@@ -552,11 +741,13 @@ public sealed class GltfDamageTests : IDisposable
 	public void TenThousandDamagedFiles()
 	{
 		var good = GoodGlb();
-		Assert.Equal(3, Gltf.Gltf.From(GltfFile.Read("good.glb", good), "good.glb", new(), new(), new()).Images.Count);
+		var whole = Gltf.Gltf.From(GltfFile.Read("good.glb", good), "good.glb", new(), new(), new(), clips: new(), graphs: new());
+		Assert.Equal((3, 2, 1), (whole.Images.Count, whole.Skins.Count, whole.Animations.Count));
 		var digits = Enumerable.Range(0, good.Length).Where(at => char.IsAsciiDigit((char)good[at])).ToArray();
 		var random = new Random(1234);
 		var (read, refused, most) = (0, 0, 0L);
 		var (images, meshes, materials) = (new Assets<Image>(), new Assets<Mesh>(), new Assets<StandardMaterial>());
+		var (clips, graphs) = (new Assets<AnimationClip>(), new Assets<AnimationGraph>());
 		var time = Stopwatch.StartNew();
 		for (var i = 0; i < 10_000; i++)
 		{
@@ -577,7 +768,7 @@ public sealed class GltfDamageTests : IDisposable
 				// Not through the disk: a virus scanner takes 3 ms for each new file.
 				var file = GltfFile.Read("fuzz.glb", bytes);
 				read++;
-				Gltf.Gltf.From(file, "fuzz.glb", images, meshes, materials).Unload(images, meshes, materials);
+				Gltf.Gltf.From(file, "fuzz.glb", images, meshes, materials, clips: clips, graphs: graphs).Unload(images, meshes, materials, clips, graphs);
 			}
 			catch (InvalidDataException)
 			{
@@ -589,7 +780,7 @@ public sealed class GltfDamageTests : IDisposable
 			}
 			most = Math.Max(most, GC.GetAllocatedBytesForCurrentThread() - before);
 		}
-		Assert.Equal((0, 0, 0), (images.Count, meshes.Count, materials.Count));
+		Assert.Equal((0, 0, 0, 0, 0), (images.Count, meshes.Count, materials.Count, clips.Count, graphs.Count));
 		Assert.True(read > 100 && refused > 100, $"{read} read, {refused} refused");
 		Assert.True(most < 1L << 30, $"{most} bytes for one file");
 		Assert.True(time.Elapsed < TimeSpan.FromSeconds(60), $"{time.Elapsed}");

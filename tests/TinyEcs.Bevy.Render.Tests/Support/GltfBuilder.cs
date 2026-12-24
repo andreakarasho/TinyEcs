@@ -12,7 +12,7 @@ internal sealed class GltfBuilder : IDisposable
 	public const int Byte = 5120, UByte = 5121, Short = 5122, UShort = 5123, UInt = 5125, Float = 5126;
 
 	public readonly string Folder = Directory.CreateTempSubdirectory("tinyecs-gltf-").FullName;
-	public readonly List<string> Views = [], Accessors = [], Images = [], Samplers = [], Textures = [], Materials = [], Meshes = [], Cameras = [], Nodes = [], Scenes = [];
+	public readonly List<string> Views = [], Accessors = [], Images = [], Samplers = [], Textures = [], Materials = [], Meshes = [], Skins = [], Cameras = [], Nodes = [], Animations = [], Scenes = [];
 	/// <summary>Further properties of the root, such as <c>"scene": 1</c>.</summary>
 	public readonly List<string> Root = [];
 	public string Asset = """{"version":"2.0"}""";
@@ -46,7 +46,7 @@ internal sealed class GltfBuilder : IDisposable
 	}
 
 	/// <summary>Adds an accessor of floats, one element per <typeparamref name="T"/>.</summary>
-	public int Floats<T>(params T[] values) where T : unmanaged => Accessor(values, Float, Marshal.SizeOf<T>() switch { 4 => "SCALAR", 8 => "VEC2", 12 => "VEC3", _ => "VEC4" }, values.Length);
+	public int Floats<T>(params T[] values) where T : unmanaged => Accessor(values, Float, Marshal.SizeOf<T>() switch { 4 => "SCALAR", 8 => "VEC2", 12 => "VEC3", 64 => "MAT4", _ => "VEC4" }, values.Length);
 
 	/// <summary>Adds an accessor of indices.</summary>
 	public int Indices(params ushort[] values) => Accessor(values, UShort, "SCALAR", values.Length);
@@ -118,8 +118,10 @@ internal sealed class GltfBuilder : IDisposable
 		Add("textures", Textures);
 		Add("materials", Materials);
 		Add("meshes", Meshes);
+		Add("skins", Skins);
 		Add("cameras", Cameras);
 		Add("nodes", Nodes);
+		Add("animations", Animations);
 		Add("scenes", Scenes);
 		return $"{{{string.Join(',', parts)}}}";
 	}

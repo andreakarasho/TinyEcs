@@ -1,4 +1,6 @@
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
+using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.Gltf;
 
@@ -12,6 +14,8 @@ internal sealed class GltfFile
 	public int DefaultScene;
 	public List<NodeData> Nodes = [];
 	public List<MeshData> Meshes = [];
+	public List<SkinData> Skins = [];
+	public List<AnimationData> Animations = [];
 	public List<MaterialData> Materials = [];
 	public List<TextureData> Textures = [];
 	public List<ImageData> Images = [];
@@ -45,6 +49,24 @@ internal sealed class GltfFile
 			throw new IOException($"{name}: {e.Message}", e);
 		}
 	}
+
+	/// <summary>All nodes, as groups of sisters after the group of their parent. The first are the roots of the file, with the parent -1.</summary>
+	public IEnumerable<(int Parent, int[] Nodes)> Sisters()
+	{
+		var isChild = new bool[Nodes.Count];
+		foreach (var node in Nodes)
+			foreach (var child in node.Children)
+				isChild[child] = true;
+		var open = new Stack<(int, int[])>();
+		open.Push((-1, [.. Enumerable.Range(0, isChild.Length).Where(node => !isChild[node])]));
+		while (open.TryPop(out var next))
+		{
+			yield return next;
+			foreach (var node in next.Item2)
+				if (Nodes[node].Children is { Length: > 0 } children)
+					open.Push((node, children));
+		}
+	}
 }
 
 internal sealed class SceneData
@@ -61,7 +83,26 @@ internal sealed class NodeData
 	public Quaternion Rotation = Quaternion.Identity;
 	public Vector3 Scale = Vector3.One;
 	public int[] Children = [];
-	public int? Mesh, Camera, Light;
+	public int? Mesh, Skin, Camera, Light;
+}
+
+internal sealed class SkinData
+{
+	public string? Name;
+	/// <summary>The nodes that are the joints: one at least, and <see cref="MaxJoints"/> at most.</summary>
+	public int[] Joints = [];
+	/// <summary>One for each joint.</summary>
+	public Matrix4x4[] InverseBindposes = [];
+
+	/// <summary>As many as <see cref="VertexJoints"/> can name.</summary>
+	public const int MaxJoints = 65_536;
+}
+
+internal sealed class AnimationData
+{
+	public string? Name;
+	/// <summary>No two for the same property of a node.</summary>
+	public List<(int Node, AnimationCurve Curve)> Channels = [];
 }
 
 internal sealed class MeshData
@@ -78,6 +119,9 @@ internal sealed class PrimitiveData
 	public Vector3[]? Normals;
 	public Vector4[]? Tangents, Colors;
 	public Vector2[]? Uvs;
+	/// <summary>Both or none.</summary>
+	public VertexJoints[]? Joints;
+	public Vector4[]? JointWeights;
 	/// <summary>A list of triangles; null when the positions are one already.</summary>
 	public uint[]? Indices;
 	/// <summary>Null for the material that the format calls default: a <see cref="MaterialData"/> as it is made.</summary>
