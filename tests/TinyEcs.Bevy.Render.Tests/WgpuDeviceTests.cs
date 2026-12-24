@@ -47,7 +47,7 @@ public sealed class WgpuDeviceTests : UiScene
 	[InlineData("camera depth view")]
 	[InlineData("image view")]
 	[InlineData("sampler")]
-	[InlineData("ui glyphs view")]
+	[InlineData("glyphs view")]
 	public void RefusedViewOrSamplerDrawsNothing(string label)
 	{
 		Start();
@@ -61,7 +61,7 @@ public sealed class WgpuDeviceTests : UiScene
 		Node(0, 0, 100, 20).Set(new Text("HHH")).Set(new TextFont { Size = 20 }).Set(new TextColor(White));
 
 		FramesWithout(label);
-		var isText = label == "ui glyphs view";
+		var isText = label == "glyphs view";
 		Is(isText ? Red : Black, (50, 45));
 		Assert.Equal(!isText, HasText());
 		var (source, error) = Assert.Single(_h.Errors);

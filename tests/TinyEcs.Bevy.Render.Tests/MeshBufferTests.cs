@@ -8,8 +8,8 @@ namespace TinyEcs.Bevy.Render.Tests;
 public sealed class MeshBufferTests
 {
 	private const int OneMegabyte = 1 << 20;
-	// Bytes of a MeshVertex, a MeshSurface and an index.
-	private const int Vertex = 36, Surface = 28, Index = 4;
+	// Bytes of a MeshVertex, a MeshSurface, an index and a MeshJoints.
+	private const int Vertex = 36, Surface = 28, Index = 4, Joints = 16;
 	private const int FirstRoom = OneMegabyte / Vertex;
 
 	private static Assets<Mesh> MeshesOf(RenderHarness h) => h.App.GetResource<Assets<Mesh>>();
@@ -22,6 +22,15 @@ public sealed class MeshBufferTests
 
 	/// <summary>Without indices, all in one place.</summary>
 	private static Mesh OfSize(int vertices) => new() { Positions = new Vector3[vertices] };
+
+	/// <summary>The same mesh, with joints and weights that differ from vertex to vertex.</summary>
+	internal static Mesh WithJoints(Mesh mesh)
+	{
+		var count = mesh.Positions.Length;
+		mesh.Joints = [.. Enumerable.Range(0, count).Select(i => new VertexJoints((ushort)i, (ushort)(i + 1), 2, 3))];
+		mesh.JointWeights = [.. Enumerable.Range(0, count).Select(i => new Vector4(i % 7 + 1, i % 3, 1, 0))];
+		return mesh;
+	}
 
 	private static void Frame(RenderHarness h, BlankDevice device)
 	{
@@ -396,8 +405,123 @@ public sealed class MeshBufferTests
 		}
 	}
 
+	[Fact]
+	public void MeshesWithJointsLieInBuffersOfTheirOwn()
+	{
+		var device = new BlankDevice { KeepsData = true };
+		using var h = Blank3d(device);
+		var plain = Enumerable.Range(0, 2).Select(i => MeshesOf(h).Add(Numbered(300, i))).ToArray();
+		var jointed = Enumerable.Range(2, 2).Select(i => MeshesOf(h).Add(WithJoints(Numbered(300, i)))).ToArray();
+		Frame(h, device);
+		var meshes = OnTheGpu(h);
+		Assert.Equal(meshes[plain[0].Index].Vertices.Buffer, meshes[plain[1].Index].Vertices.Buffer);
+		Assert.Equal(meshes[jointed[0].Index].Vertices.Buffer, meshes[jointed[1].Index].Vertices.Buffer);
+		Assert.All(plain, mesh => Assert.False(meshes[mesh.Index].HasJoints));
+		Assert.All(jointed, mesh => Assert.True(meshes[mesh.Index].HasJoints));
+		Assert.Equal([(ulong)FirstRoom * Vertex, (ulong)FirstRoom * Vertex], Sizes(device, "mesh vertices"));
+		Assert.Equal([(ulong)FirstRoom * Surface, (ulong)FirstRoom * Surface], Sizes(device, "mesh surfaces"));
+		Assert.Equal([(ulong)FirstRoom * Joints], Sizes(device, "mesh joints"));
+		HasJointsOf(jointed[0], WithJoints(Numbered(300, 2)));
+		HasJointsOf(jointed[1], WithJoints(Numbered(300, 3)));
+
+		// The first one gets joints, and loses them again.
+		var (place, list, draws) = (meshes[plain[0].Index].Vertices, meshes.ListVersion, meshes.DrawVersion);
+		MeshesOf(h).GetMut(plain[0]) = WithJoints(Numbered(300, 4));
+		Frame(h, device);
+		Assert.Equal((true, meshes[jointed[0].Index].Vertices.Buffer), (meshes[plain[0].Index].HasJoints, meshes[plain[0].Index].Vertices.Buffer));
+		Assert.True(meshes.ListVersion > list && meshes.DrawVersion > draws);
+		HasJointsOf(plain[0], WithJoints(Numbered(300, 4)));
+		var another = MeshesOf(h).Add(Numbered(300, 5));
+		Frame(h, device);
+		Assert.Equal(place, meshes[another.Index].Vertices);
+
+		(place, list, draws) = (meshes[plain[0].Index].Vertices, meshes.ListVersion, meshes.DrawVersion);
+		MeshesOf(h).GetMut(plain[0]) = Numbered(300, 6);
+		Frame(h, device);
+		Assert.Equal((false, meshes[another.Index].Vertices.Buffer), (meshes[plain[0].Index].HasJoints, meshes[plain[0].Index].Vertices.Buffer));
+		Assert.True(meshes.ListVersion > list && meshes.DrawVersion > draws);
+		another = MeshesOf(h).Add(WithJoints(Numbered(300, 7)));
+		Frame(h, device);
+		Assert.Equal(place, meshes[another.Index].Vertices);
+		Assert.Equal((2, 1), (Sizes(device, "mesh vertices").Length, Sizes(device, "mesh joints").Length));
+
+		void HasJointsOf(Handle<Mesh> handle, Mesh mesh)
+		{
+			List<MeshJoints> packed = [];
+			MeshJoints.Pack(mesh, packed);
+			var bytes = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(packed));
+			Assert.Equal(300 * Joints, bytes.Length);
+			Assert.Equal(bytes.ToArray(), Assert.Single(device.Data, data => data.Label == "mesh joints").Data.AsSpan(meshes[handle.Index].Vertices.First * Joints, bytes.Length).ToArray());
+		}
+	}
+
+	/// <summary>The second one of each kind is twice as large, whatever there is of the other. An empty one is kept when it is the last of its kind.</summary>
+	[Fact]
+	public void BuffersWithJointsAreCountedAlone()
+	{
+		var device = new BlankDevice();
+		using (var h = Blank3d(device))
+		{
+			for (var i = 0; i < 9; i++)
+				MeshesOf(h).Add(OfSize(6000));
+			var jointed = Enumerable.Range(0, 9).Select(_ => MeshesOf(h).Add(WithJoints(OfSize(6000)))).ToArray();
+			Frame(h, device);
+			Assert.Equal(new[] { 1, 1, 2, 2 }.Select(times => (ulong)(times * FirstRoom * Vertex)), Sizes(device, "mesh vertices").Order());
+			Assert.Equal(new[] { 1, 2 }.Select(times => (ulong)(times * FirstRoom * Joints)), Sizes(device, "mesh joints").Order());
+
+			foreach (var mesh in jointed)
+				MeshesOf(h).Remove(mesh);
+			Frame(h, device);
+			Assert.Equal((3, 1), (Sizes(device, "mesh vertices").Length, Sizes(device, "mesh joints").Length));
+		}
+		Assert.Empty(device.Live);
+	}
+
+	/// <summary>In the formats and at the locations of <see cref="MeshJoints.Buffer"/>.</summary>
 	[GpuFact]
-	public void MeshChangedEachFrameAllocatesNothing()
+	public void JointsReachTheShader()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var stage = new ShaderStage("test", null, """
+			struct Out { @builtin(position) position: vec4f, @location(0) color: vec4f }
+			@vertex fn vertex(@builtin(vertex_index) index: u32, @location(11) joints: vec4u, @location(12) weights: vec4f) -> Out {
+				let is_right = all(joints == vec4u(1u, 300u, 65535u, 4u)) && all(abs(weights * 10.0 - vec4f(1.0, 2.0, 3.0, 4.0)) < vec4f(0.001));
+				return Out(vec4f(f32(index % 2u) * 4.0 - 1.0, f32(index / 2u) * 4.0 - 1.0, 0.0, 1.0), select(vec4f(1.0, 0.0, 0.0, 1.0), vec4f(0.0, 1.0, 0.0, 1.0), is_right));
+			}
+			@fragment fn fragment(in: Out) -> @location(0) vec4f { return in.color; }
+			""", []);
+		List<MeshJoints> packed = [];
+		MeshJoints.Pack(new()
+		{
+			Positions = new Vector3[3],
+			Joints = [.. Enumerable.Repeat(new VertexJoints(1, 300, 65535, 4), 3)],
+			JointWeights = [.. Enumerable.Repeat(new Vector4(1, 2, 3, 4), 3)],
+		}, packed);
+		var pipeline = device.CreatePipeline("test", new(stage, stage, [], [MeshJoints.Buffer], TextureFormat.Rgba8Unorm, 1, BlendMode.Replace, CullMode.None, false, 0));
+		var texture = device.CreateTexture("test", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource));
+		var view = device.CreateView("test", texture, new(TextureFormat.Rgba8Unorm));
+		var joints = device.CreateBuffer("test", BufferUsage.Vertex, 3 * Joints);
+		device.WriteBuffer(joints, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(packed)));
+
+		device.BeginFrame();
+		var pass = device.BeginPass("test", new(view, LoadOp.Clear, Vector4.UnitW));
+		pass.SetPipeline(pipeline);
+		pass.SetVertexBuffer(0, joints);
+		pass.Draw(3);
+		pass.End();
+		Assert.True(device.SubmitFrame());
+		Assert.Equal([0, 255, 0, 255], device.ReadTexture(texture, 4, 4)![..4]);
+
+		device.Release(joints);
+		device.Release(view);
+		device.Release(texture);
+		device.Release(pipeline);
+	}
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void MeshChangedEachFrameAllocatesNothing(bool withJoints)
 	{
 		using var h = Both(64, 64);
 		// The largest is the third; every second one has no indices.
@@ -405,7 +529,8 @@ public sealed class MeshBufferTests
 		{
 			var mesh = Mesh.RegularPolygon(16, sides);
 			mesh.Colors = [.. Enumerable.Repeat(Vector4.One, sides)];
-			return i % 2 == 0 ? mesh : Expanded(mesh);
+			mesh = i % 2 == 0 ? mesh : Expanded(mesh);
+			return withJoints ? WithJoints(mesh) : mesh;
 		})];
 		var handle = MeshesOf(h).Add(shapes[0]);
 		Spawn(h, false, handle, Transform.FromXY(-10, 0));
@@ -425,6 +550,7 @@ public sealed class MeshBufferTests
 	[Theory]
 	[InlineData("mesh vertices")]
 	[InlineData("mesh surfaces")]
+	[InlineData("mesh joints")]
 	public void RefusedBuffer(string label)
 	{
 		var device = new BlankDevice();
@@ -433,7 +559,7 @@ public sealed class MeshBufferTests
 		var material = h.App.GetResource<Assets<StandardMaterial>>().Add(new());
 		Handle<Mesh> Add()
 		{
-			var mesh = MeshesOf(h).Add(OfSize(21_000));
+			var mesh = MeshesOf(h).Add(label == "mesh joints" ? WithJoints(OfSize(21_000)) : OfSize(21_000));
 			h.App.GetWorld().Entity().Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
 			return mesh;
 		}
@@ -447,7 +573,7 @@ public sealed class MeshBufferTests
 		Add();
 		Frame(h, device);
 		Assert.Equal((2, 3), (asked, device.Draws));
-		Assert.Equal(21_000 * (label == "mesh vertices" ? (ulong)Vertex : Surface), Sizes(device, label)[1]);
+		Assert.Equal(21_000 * (ulong)(label switch { "mesh vertices" => Vertex, "mesh surfaces" => Surface, _ => Joints }), Sizes(device, label)[1]);
 
 		device.Refuses = of => of == label;
 		var refused = Add();

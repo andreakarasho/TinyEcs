@@ -197,6 +197,8 @@ internal static unsafe class WgpuPipelines
 		VertexFormat.Float32x3 => WGPUVertexFormat.Float32x3,
 		VertexFormat.Float32x4 => WGPUVertexFormat.Float32x4,
 		VertexFormat.Unorm8x4 => WGPUVertexFormat.Unorm8x4,
+		VertexFormat.Uint16x4 => WGPUVertexFormat.Uint16x4,
+		VertexFormat.Unorm16x4 => WGPUVertexFormat.Unorm16x4,
 		_ => WGPUVertexFormat.Uint32,
 	};
 }

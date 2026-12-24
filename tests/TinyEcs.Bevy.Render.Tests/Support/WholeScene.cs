@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
@@ -8,8 +9,8 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>
-/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
-/// mesh shows, two cameras beside each other and one for the sprites over them.
+/// One picture of 128x128 with everything of 3D in it, sprites, a text, gizmos and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
+/// mesh shows, two cameras beside each other and one for the sprites over them, and two bars that a clip bends.
 /// </summary>
 internal static class WholeScene
 {
@@ -18,7 +19,8 @@ internal static class WholeScene
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
 	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
-	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4)
+	/// <param name="hasJoints">Whether it has the bars.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
 		var (app, world) = (h.App, h.App.GetWorld());
@@ -56,6 +58,26 @@ internal static class WholeScene
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
 
+		if (hasJoints)
+		{
+			app.AddPlugin(new AnimationPlugin());
+			// The clock of the harness stands.
+			app.GetResource<Time>().Frame = 1f / 64;
+			var id = AnimationTargetId.FromNames("bends");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Rotation([0, 1, 2], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1), Quaternion.Identity]));
+			var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+			var plays = world.Entity().Set(player).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).ID;
+			foreach (var (at, material) in new[] { (new Vector3(2.4f, 0, 0.8f), new StandardMaterial { BaseColorTexture = photo }), (new(-1.7f, 0, 1.6f), Color.Srgb(0.9f, 0.8f, 0.1f, 0.5f)) })
+			{
+				var skin = SkinScene.Skin(world, new() { Translation = at, Scale = new(0.6f) });
+				world.Entity(skin.Joints[1]).Set(id).Set(new AnimatedBy { Player = plays });
+				world.Entity(Add(SkinScene.Bar(), material, Vector3.Zero)).Set(skin);
+			}
+		}
+
 		// Behind the cameras: its shadow is in view.
 		Add<StandardMaterial>(Mesh.Cuboid(), Color.Green, new(-2, 5, 5.5f));
 
@@ -87,6 +109,13 @@ internal static class WholeScene
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));
+		world.Entity().Set(Transform.FromXYZ(-44, -46, 2)).Set(new Text2d("2D\ntext") { Font = app.GetResource<Assets<Font>>().Add(FontTests.Roboto), FontSize = 12, Justify = Justify.Center });
+		app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
+		app.AddSystem((Gizmos gizmos) =>
+		{
+			gizmos.Axes(Transform.FromXYZ(-1.2f, 1.2f, 0), 1);
+			gizmos.Line(new(0, 0, 20), new(0, 0.5f, -5), Color.Red); // from behind the camera
+		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
 			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
 		return h;

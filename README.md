@@ -12,7 +12,9 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
--   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Asset loading**: Images, shaders, fonts, sounds, models and your own files, read in the background (`AssetServer`)
+-   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models that move, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Animation**: Clips that fade into each other, move a part of the body, are added on top and trigger events, for models with joints and any other entity (`TinyEcs.Bevy.Animation`)
 -   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
@@ -702,8 +704,8 @@ native host, which runs the component mods.
 
 ## Rendering
 
-`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, 2D
-meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
+`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, text, 2D
+meshes with your own WGSL materials, debug lines, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
 shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, is only in
 `TinyEcs.Bevy.Render.Wgpu`. Start with
 [docs/render.md](docs/render.md), or run the samples:
@@ -712,6 +714,13 @@ shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, 
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender      # 2D
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d    # 3D
 ```
+
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
+## Animation
+
+`TinyEcs.Bevy.Animation` plays the animations of glTF models, and clips made in code for any entity with a `Transform`, with the names and defaults of Bevy. It knows no renderer.
+Start with [docs/animation.md](docs/animation.md). The 3D sample above has a figure that walks, waves, breathes and leaves footprints; `-- --model fox.glb` plays the animations of a file.
 
 > Requires `net10.0` or `net11.0`. Checked on Windows only so far.
 

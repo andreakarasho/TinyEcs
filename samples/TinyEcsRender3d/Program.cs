@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using TinyEcs.Bevy;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
@@ -17,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, gizmos) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -43,7 +44,9 @@ app.AddPlugin(new SdlWindowPlugin
 });
 app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
+app.AddPlugin(new AnimationPlugin());
 app.AddPlugin(new EffectsPlugin { On = effects, Sky = sky, Visibility = count is null ? 150 : 400 });
+app.AddPlugin(new DebugLinesPlugin { On = gizmos });
 
 RenderTarget target = default;
 if (screenshot is not null)
@@ -55,11 +58,18 @@ if (screenshot is not null)
 		.InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 }
 
+// Before the overlay, which has a line for its animations.
+if (model is not null && !Model.TryAdd(app, model, hasKeys: screenshot is null))
+{
+	Close();
+	return 1;
+}
+
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
-	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
+	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still, Characters = characters });
+	times = new(app, characters == 0 ? $"{count} cubes" : $"{count} cubes and {characters} characters", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
 	// Which way a list went in the end is not public: this says what decides it.
 	var device = app.GetResource<RenderApp>().Device;
@@ -80,11 +90,6 @@ else
 		app.AddPlugin(new FlyCameraPlugin());
 		app.AddPlugin(new EffectKeysPlugin());
 	}
-}
-if (model is not null && !Model.TryAdd(app, model))
-{
-	Close();
-	return 1;
 }
 
 var events = app.GetResource<WindowEvents>();

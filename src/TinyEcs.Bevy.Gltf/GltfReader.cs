@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using TinyEcs.Bevy.Animation;
 
 namespace TinyEcs.Bevy.Gltf;
 
@@ -14,6 +16,8 @@ internal sealed class GltfReader(GltfResources resources)
 
 	private readonly GltfFile _file = new();
 	private readonly HashSet<string> _warned = [];
+	/// <summary>Whether what is warned of is about the animations.</summary>
+	private bool _isAtAnimations;
 
 	public GltfFile Read(byte[] bytes)
 	{
@@ -79,11 +83,12 @@ internal sealed class GltfReader(GltfResources resources)
 				throw extension.Fail($"the extension {extension.Text()} is not read");
 		foreach (var extension in root.Items("extensionsUsed"))
 			if (!IsRead(extension.Text()))
+			{
+				// This one says what the channels without a node move.
+				_isAtAnimations = extension.Text() == "KHR_animation_pointer";
 				Warn($"the extension {extension.Text()} is not read");
-		if (root.Count("animations") > 0)
-			Warn("animations are not read");
-		if (root.Count("skins") > 0)
-			Warn("skins are not read");
+				_isAtAnimations = false;
+			}
 
 		var buffers = ReadBuffers(root, binary);
 		var accessors = new GltfAccessors(root, buffers, size + resources.Size, Warn);
@@ -107,8 +112,14 @@ internal sealed class GltfReader(GltfResources resources)
 				_file.Lights.Add(ReadLight(item));
 
 		var nodes = root.Count("nodes");
+		foreach (var item in root.Items("skins"))
+			_file.Skins.Add(ReadSkin(item, nodes, accessors));
 		foreach (var item in root.Items("nodes"))
 			_file.Nodes.Add(ReadNode(item, nodes));
+		_isAtAnimations = true;
+		foreach (var item in root.Items("animations"))
+			_file.Animations.Add(ReadAnimation(item, nodes, accessors));
+		_isAtAnimations = false;
 		ReadScenes(root, CheckTree());
 	}
 
@@ -118,6 +129,8 @@ internal sealed class GltfReader(GltfResources resources)
 	{
 		if (_warned.Add(message))
 			_file.Warnings.Add(message);
+		if (_isAtAnimations)
+			_file.AnimationWarnings.Add(message);
 	}
 
 	private List<ReadOnlyMemory<byte>> ReadBuffers(GltfJson root, ReadOnlyMemory<byte>? binary)
@@ -237,9 +250,15 @@ internal sealed class GltfReader(GltfResources resources)
 					Warn($"{name} is not read, only TEXCOORD_0");
 				else if (name.StartsWith("COLOR_", StringComparison.Ordinal) && name != "COLOR_0")
 					Warn($"{name} is not read, only COLOR_0");
+				else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) && name != "JOINTS_0")
+					Warn($"{name} is not read, only JOINTS_0");
 			var positions = accessors.Vectors3(attributes, "POSITION") ?? throw attributes.Fail("has no POSITION");
 			T[]? Checked<T>(T[]? values, string name) => values is null || values.Length == positions.Length ? values
 				: throw attributes.Fail($"has {positions.Length} POSITION and {values.Length} {name}");
+			var joints = Checked(accessors.Joints(attributes, "JOINTS_0"), "JOINTS_0");
+			var weights = Checked(accessors.Vectors4(attributes, "WEIGHTS_0"), "WEIGHTS_0");
+			if (joints is null != weights is null)
+				throw attributes.Fail(joints is null ? "has WEIGHTS_0 without JOINTS_0" : "has JOINTS_0 without WEIGHTS_0");
 
 			mesh.Primitives.Add(new()
 			{
@@ -248,6 +267,8 @@ internal sealed class GltfReader(GltfResources resources)
 				Tangents = Checked(accessors.Vectors4(attributes, "TANGENT"), "TANGENT"),
 				Colors = Checked(accessors.Colors(attributes, "COLOR_0"), "COLOR_0"),
 				Uvs = Checked(accessors.Vectors2(attributes, "TEXCOORD_0"), "TEXCOORD_0"),
+				Joints = joints,
+				JointWeights = weights,
 				Indices = ToTriangles(primitive, mode, accessors.Indices(primitive, positions.Length), positions.Length, accessors),
 				Material = primitive.Index("material", _file.Materials.Count),
 			});
@@ -274,6 +295,93 @@ internal sealed class GltfReader(GltfResources resources)
 			(triangles[i * 3], triangles[i * 3 + 1], triangles[i * 3 + 2]) = (Corner(a), Corner(b), Corner(c));
 		}
 		return triangles;
+	}
+
+	private static SkinData ReadSkin(GltfJson item, int nodes, GltfAccessors accessors)
+	{
+		var joints = item.Indices("joints", nodes);
+		if (joints.Length is 0 or > SkinData.MaxJoints)
+			throw item.Fail($"has {joints.Length} joints, and 1 to {SkinData.MaxJoints} are allowed");
+		var matrices = accessors.Matrices(item, "inverseBindMatrices");
+		if (matrices?.Length < joints.Length)
+			throw item.Fail($"has {joints.Length} joints and {matrices.Length} inverseBindMatrices");
+		if (matrices?.Length != joints.Length)
+		{
+			accessors.Allow(item, joints.Length * (long)Unsafe.SizeOf<Matrix4x4>());
+			var own = new Matrix4x4[joints.Length];
+			if (matrices is null)
+				Array.Fill(own, Matrix4x4.Identity);
+			else
+				matrices.AsSpan(0, own.Length).CopyTo(own);
+			matrices = own;
+		}
+		return new() { Name = item.Text("name"), Joints = joints, InverseBindposes = matrices };
+	}
+
+	private AnimationData ReadAnimation(GltfJson item, int nodes, GltfAccessors accessors)
+	{
+		var animation = new AnimationData { Name = item.Text("name") };
+		// For each sampler the curves made of it, by property.
+		List<(GltfJson Json, AnimationCurve?[] Curves)> samplers = [.. item.Items("samplers").Select(sampler => (sampler, new AnimationCurve?[3]))];
+		var moved = new HashSet<(int, AnimatedProperty)>();
+		foreach (var channel in item.Items("channels"))
+		{
+			var (json, curves) = samplers[channel.RequiredIndex("sampler", samplers.Count)];
+			var target = channel.RequiredObject("target");
+			// The format: without a node the channel is ignored. An extension may say what it moves.
+			if (target.Index("node", nodes) is not { } node)
+				continue;
+			AnimatedProperty property;
+			switch (target.RequiredText("path"))
+			{
+				case "translation":
+					property = AnimatedProperty.Translation;
+					break;
+				case "rotation":
+					property = AnimatedProperty.Rotation;
+					break;
+				case "scale":
+					property = AnimatedProperty.Scale;
+					break;
+				case "weights":
+					Warn("morph targets are not read");
+					continue;
+				case var other:
+					throw target.Fail($"has the unknown path '{other}'");
+			}
+			if (!moved.Add((node, property)))
+				throw target.Fail("is moved by another channel already");
+			animation.Channels.Add((node, curves[(int)property] ??= ReadCurve(json, property, accessors)));
+		}
+		return animation;
+	}
+
+	private static AnimationCurve ReadCurve(GltfJson sampler, AnimatedProperty property, GltfAccessors accessors)
+	{
+		var interpolation = sampler.Text("interpolation") switch
+		{
+			null or "LINEAR" => Interpolation.Linear,
+			"STEP" => Interpolation.Step,
+			"CUBICSPLINE" => Interpolation.CubicSpline,
+			var other => throw sampler.Fail($"has the unknown interpolation '{other}'"),
+		};
+		var times = accessors.Floats(sampler, "input") ?? throw sampler.Fail("has no input");
+		// Not for memory, as curves share the arrays: many samplers may name the same keys, and each curve looks at all of its own.
+		accessors.Allow(sampler, times.Length * 4L);
+		Vector3[] Vectors() => accessors.Vectors3(sampler, "output") ?? throw sampler.Fail("has no output");
+		try
+		{
+			return property switch
+			{
+				AnimatedProperty.Rotation => AnimationCurve.Rotation(times, accessors.Rotations(sampler, "output") ?? throw sampler.Fail("has no output"), interpolation),
+				AnimatedProperty.Scale => AnimationCurve.Scale(times, Vectors(), interpolation),
+				_ => AnimationCurve.Translation(times, Vectors(), interpolation),
+			};
+		}
+		catch (ArgumentException e)
+		{
+			throw sampler.Fail(e.Message);
+		}
 	}
 
 	private static CameraData ReadCamera(GltfJson item)
@@ -339,6 +447,7 @@ internal sealed class GltfReader(GltfResources resources)
 			Name = item.Text("name"),
 			Children = item.Indices("children", nodes),
 			Mesh = item.Index("mesh", _file.Meshes.Count),
+			Skin = item.Index("skin", _file.Skins.Count),
 			Camera = item.Index("camera", _file.Cameras.Count),
 			Light = item.Extension(Lights)?.Index("light", _file.Lights.Count),
 		};

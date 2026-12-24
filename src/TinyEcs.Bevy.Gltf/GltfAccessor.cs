@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.Gltf;
 
@@ -84,8 +85,11 @@ internal sealed class GltfResources(string path, long limit = int.MaxValue)
 internal sealed class GltfAccessors
 {
 	private const int MaxZeros = 16_777_216;
+	private static readonly int[] s_indexTypes = [5121, 5123, 5125], s_numberTypes = [5120, 5121, 5122, 5123, 5125, 5126];
 
 	private readonly record struct View(ReadOnlyMemory<byte> Data, int? Stride);
+	/// <summary>Four joints as they are read: whole numbers of four bytes.</summary>
+	private readonly record struct FourIndices(uint A, uint B, uint C, uint D);
 
 	/// <summary>What was read of an accessor is kept: searching its JSON again for each user takes time by users times properties.</summary>
 	private sealed class Accessor(GltfJson json)
@@ -95,8 +99,11 @@ internal sealed class GltfAccessors
 		public Array? Values;
 		/// <summary>The values of a VEC3 as colours with alpha.</summary>
 		public Vector4[]? Colors;
+		public VertexJoints[]? Joints;
 		/// <summary>Of indices.</summary>
 		public uint Largest;
+		/// <summary>Whether some of its values were no numbers.</summary>
+		public bool IsDamaged;
 	}
 
 	private readonly List<View> _views = [];
@@ -139,6 +146,31 @@ internal sealed class GltfAccessors
 	/// <summary>As <see cref="Vectors4"/>, with alpha 1 for colours without one.</summary>
 	public Vector4[]? Colors(GltfJson attributes, string name) => Vectors<Vector4>(attributes, name, "VEC4", "VEC3");
 
+	/// <inheritdoc cref="Vectors2"/>
+	public float[]? Floats(GltfJson owner, string name) => Vectors<float>(owner, name, "SCALAR");
+
+	/// <inheritdoc cref="Vectors2"/>
+	public Quaternion[]? Rotations(GltfJson owner, string name) => Vectors<Quaternion>(owner, name, "VEC4");
+
+	/// <summary>As <see cref="Vectors2"/>. By columns for vectors that are columns: the same order as by rows for vectors that are rows.</summary>
+	public Matrix4x4[]? Matrices(GltfJson owner, string name) => Vectors<Matrix4x4>(owner, name, "MAT4");
+
+	/// <inheritdoc cref="Vectors2"/>
+	public VertexJoints[]? Joints(GltfJson attributes, string name)
+	{
+		if (attributes.Index(name, _accessors.Count) is not { } index)
+			return null;
+		var accessor = _accessors[index];
+		if (accessor.Joints is null)
+		{
+			var wide = Read<FourIndices>(accessor, "VEC4", null);
+			Allow(accessor.Json, wide.Length * (long)Unsafe.SizeOf<VertexJoints>());
+			accessor.Joints = Array.ConvertAll(wide, j => new VertexJoints((ushort)j.A, (ushort)j.B, (ushort)j.C, (ushort)j.D));
+			accessor.Values = null;
+		}
+		return accessor.Joints;
+	}
+
 	private T[]? Vectors<T>(GltfJson attributes, string name, string type, string? otherType = null) where T : unmanaged =>
 		attributes.Index(name, _accessors.Count) is { } index ? Read<T>(_accessors[index], type, otherType) : null;
 
@@ -172,10 +204,17 @@ internal sealed class GltfAccessors
 		if (stated != type && stated != otherType)
 			throw accessor.Fail($"has the type '{stated}' instead of {type}");
 		if ((stated == otherType ? source.Colors : source.Values) is T[] done)
+		{
+			WarnOfDamage(source);
 			return done;
+		}
 
-		var whole = typeof(T) == typeof(uint);
-		var format = new Format(ComponentType(accessor, whole), accessor.Bool("normalized"), whole, stated == "SCALAR" ? 1 : stated[3] - '0');
+		var whole = typeof(T) == typeof(uint) || typeof(T) == typeof(FourIndices);
+		// Joints are 16 bits at most, and whole numbers in a matrix would have gaps between its columns.
+		var componentType = typeof(T) == typeof(FourIndices) ? ComponentType(accessor, [5121, 5123])
+			: typeof(T) == typeof(Matrix4x4) ? ComponentType(accessor, [5126])
+			: ComponentType(accessor, whole ? s_indexTypes : s_numberTypes);
+		var format = new Format(componentType, accessor.Bool("normalized"), whole, stated switch { "SCALAR" => 1, "MAT4" => 16, _ => stated[3] - '0' });
 		var count = accessor.RequiredInt("count", 1);
 		var hasView = accessor.Has("bufferView");
 		var stride = 0;
@@ -203,8 +242,9 @@ internal sealed class GltfAccessors
 				largest = Math.Max(largest, part);
 			source.Largest = largest;
 		}
-		else if (ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts)))
-			_warn($"{accessor.Place}: what is not a number is read as 0");
+		else
+			source.IsDamaged = ClearWhatIsNoNumber(MemoryMarshal.Cast<uint, float>(parts));
+		WarnOfDamage(source);
 
 		if (stated == otherType)
 			source.Colors = result as Vector4[];
@@ -213,12 +253,19 @@ internal sealed class GltfAccessors
 		return result;
 	}
 
+	/// <summary>For each use, as the reader tells warnings of animations from others.</summary>
+	private void WarnOfDamage(Accessor accessor)
+	{
+		if (accessor.IsDamaged)
+			_warn($"{accessor.Json.Place}: what is not a number is read as 0");
+	}
+
 	/// <summary>Puts the elements of a sparse accessor in their places.</summary>
 	private void Replace(GltfJson sparse, Format format, int count, Span<uint> parts, int width)
 	{
 		var changed = sparse.RequiredInt("count", 1, count);
 		var (indices, values) = (sparse.RequiredObject("indices"), sparse.RequiredObject("values"));
-		var indexFormat = new Format(ComponentType(indices, true), false, true, 1);
+		var indexFormat = new Format(ComponentType(indices, s_indexTypes), false, true, 1);
 		var places = Elements(indices, indexFormat.Size, changed, out var placeStride);
 		var data = Elements(values, format.Size, changed, out var stride);
 		Span<uint> place = stackalloc uint[1];
@@ -245,10 +292,10 @@ internal sealed class GltfAccessors
 		return view.Data.Span[offset..];
 	}
 
-	private static int ComponentType(GltfJson owner, bool index)
+	private static int ComponentType(GltfJson owner, ReadOnlySpan<int> allowed)
 	{
 		var type = owner.RequiredInt("componentType");
-		if (type is 5121 or 5123 or 5125 || !index && type is 5120 or 5122 or 5126)
+		if (allowed.Contains(type))
 			return type;
 		throw new InvalidDataException($"{owner.Place}.componentType: {type} is not one that is allowed here");
 	}

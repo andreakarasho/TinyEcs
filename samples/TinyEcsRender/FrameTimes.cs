@@ -130,6 +130,6 @@ sealed class FrameTimes
 		var average = times.Average();
 		times.Sort();
 		var slowest = Math.Max(1, times.Count / 100);
-		output.WriteLine($"{what}: average {average:F2} ms ({1000 / average:F0} per second), slowest 1% {times.TakeLast(slowest).Average():F2} ms, worst {times[^1]:F2} ms");
+		output.WriteLine($"{what}: average {average:F2} ms ({1000 / average:F0} per second), median {times[times.Count / 2]:F2} ms, slowest 1% {times.TakeLast(slowest).Average():F2} ms, worst {times[^1]:F2} ms");
 	}
 }

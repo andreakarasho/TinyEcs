@@ -153,6 +153,65 @@ public class AssetsTests
 	}
 
 	[Fact]
+	public void AReservedHandleNamesNothingUntilItsAssetIsThere()
+	{
+		var assets = new Assets<string>();
+		Handle<string> first = assets.Reserve(), second = assets.Reserve();
+		var added = assets.Add("c");
+		Assert.Equal(1, assets.Count);
+		Assert.False(assets.TryGet(first, out _));
+		Assert.False(assets.Remove(first));
+		Assert.Equal(0ul, assets.Version(first));
+		Assert.Throws<KeyNotFoundException>(() => assets.GetMut(second));
+		List<Handle<string>> changed = [], removed = [];
+		assets.DrainChanges(changed, removed);
+		Assert.Equal([added], changed);
+
+		// In any order.
+		assets.Insert(second, "b");
+		assets.Insert(first, "a");
+		changed.Clear();
+		assets.DrainChanges(changed, removed);
+		Assert.Equal([second, first], changed);
+		Assert.Empty(removed);
+		Assert.True(assets.TryGet(first, out var a) && a == "a");
+		Assert.Equal(3, assets.Count);
+	}
+
+	[Fact]
+	public void AReleasedHandleIsDeadAndItsPlaceIsUsedAgain()
+	{
+		var assets = new Assets<string>();
+		var released = assets.Reserve();
+		assets.Release(released);
+		var next = assets.Add("a");
+		Assert.Equal((released.Index, released.Generation + 1), (next.Index, next.Generation));
+		Assert.False(assets.TryGet(released, out _));
+
+		// The last of all generations: 0 is left out, as default names nothing.
+		assets = new();
+		assets.Release(new(0, uint.MaxValue));
+		Assert.Equal(1u, assets.Reserve().Generation);
+	}
+
+	[Fact]
+	public void ChangesAreCountedAndRemovalsTold()
+	{
+		var assets = new Assets<string>();
+		List<Handle<string>> told = [];
+		assets.Removed = told.Add;
+		var a = assets.Add("a");
+		var added = assets.Changes;
+		assets.GetMut(a) = "b";
+		Assert.NotEqual(added, assets.Changes);
+		var changed = assets.Changes;
+		assets.Remove(a);
+		Assert.NotEqual(changed, assets.Changes);
+		assets.Remove(a);
+		Assert.Equal([a], told);
+	}
+
+	[Fact]
 	public void WindowDefaults()
 	{
 		var window = new Window();

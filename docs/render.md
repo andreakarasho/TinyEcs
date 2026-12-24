@@ -10,12 +10,13 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 |---|---|---|
 | `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Animation` | Moves models with joints, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 
@@ -233,6 +234,56 @@ var panel = new Sprite
   anchors the fitted image.
 - An image that is missing, was removed or is not there yet draws nothing, without an error.
 
+## Text in the world
+
+A `Text2d` is text that lies among sprites and meshes, as the name above a head: 2D cameras show it, with its `Transform`, `Visibility` and `RenderLayers`, and
+a higher Z is in front. For text that stays on the screen use [the UI](#the-ui).
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
+{
+    var roboto = fonts.Value.Add(Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+    commands.Spawn()
+        .Insert(new Text2d("Pepe") { Font = roboto, FontSize = 24, Color = Color.Green })
+        .Insert(Transform.FromXYZ(0, 40, 1));
+
+    commands.Spawn()
+        .Insert(new Text2d("Three lines at most, each in the middle, that wrap where the box ends.") { Font = roboto, Justify = Justify.Center })
+        .Insert(new TextBounds { Width = 150, Height = 60 })
+        .Insert(Anchor.TopCenter)
+        .Insert(Transform.FromXY(0, -20));
+})
+.InStage(Stage.Startup).Build();
+```
+
+| Field | |
+|---|---|
+| `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
+| `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
+
+`TextBounds` is a box to stay in. With a `Width` lines wrap, and with a `Height` those that begin below it are left out. The `Anchor`, the centre unless
+set, is a point of this box, or of the text itself. Write a text in place, without `SetChanged`; a frame allocates nothing but the string that you make:
+
+```csharp
+app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
+{
+    foreach (var (text, score) in texts)
+        text.Ref.Value = $"{score.Ref.Value.Points} points";
+})
+.InStage(Stage.Update).Build();
+```
+
+- **Sharp at any zoom.** Letters are made in the size that each camera shows them in: with its zoom, the scale of the window and that of the entity counted. The nearest quarter of a pixel is
+  taken, and in letters above 64 pixels the nearest of 16 steps between two powers of two, so that a zoom does not make new ones in every frame. Upright text is moved to whole pixels, so a slow
+  one goes in steps of a pixel. What is turned lies between them and is a little softer. Above 512 pixels letters are stretched.
+- **Blending** is in linear light, as for a sprite. The UI blends sRGB bytes, as a browser does: the same dark text on a light ground is a little thinner here, and light text on a dark ground a little bolder.
+- **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
+- **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
+- **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. Not there yet: parts of a text with a font or colour of their own (`TextSpan`), `Justify.Justified`, `Start` and `End`,
+  another way to break lines, shadows, a background, and a line height or letter spacing.
+
 ## Meshes and materials
 
 A `Mesh2d` says what is drawn, a `MeshMaterial2d<T>` with what. `ColorMaterial` is built in:
@@ -376,9 +427,9 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
-picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, and `--still` for cubes that do not turn. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), `--screenshot out.png` writes a
+picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
 
@@ -601,6 +652,7 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
   prepass, so the shader does not compile there.
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
+- **A mesh that joints bend** needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
 - WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
 
 ### Many things
@@ -616,6 +668,7 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 | Things at rest | A comparison each, their transform and their visibility. With culling on the GPU nothing is sent; on the CPU what is seen is sent in every frame. |
 | Things that move | The same, and with culling on the GPU their matrices are sent. |
 | Things that come and go | The list of their material type is made anew in that frame, and all of it is sent. |
+| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, in view or not. They have a list of their own beside that of the other things of their material type. |
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
@@ -641,6 +694,12 @@ The times of a frame, the CPU part of it, measured without a window at 1920x1080
 | at rest, one spawned and one despawned in each frame | 5.2 ms | 5.0 to 5.3 ms |
 | moving, a tenth in view | 3.3 to 4.1 ms | 3.9 to 4.0 ms |
 | 1,000 cubes (the CPU culls) | 0.23 to 0.24 ms | 0.28 to 0.29 ms |
+| 1,000 [characters](animation.md) of 24 joints that all walk, each at another time of its step | 1.3 to 2.8 ms | 1.1 to 3.7 ms |
+| the same characters without a player, standing | 1.2 to 4.6 ms | 0.91 to 2.4 ms |
+| the same scene without them | 0.43 to 0.93 ms | 0.37 to 0.61 ms |
+
+The last three are of a scene with one cube, `--stress 1 --characters 1000 --size 1920x1080 --frames 360 --screenshot out.png` of the [sample](#3d-and-light), with `--still` for those that stand. They are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
+and 0.7 and 0.5 ms without.
 
 ### Models
 
@@ -665,10 +724,13 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   `MeshMaterial3d<StandardMaterial>`. Cameras are spawned with `IsActive = false`.
 - `Nodes`, `Meshes`, `Materials` and `Images` hold what the file has, with names and handles, to use a part by itself.
 - `gltf.Unload(tree)` removes the assets, as handles are not counted. What was spawned draws nothing then: despawn it too. Outside of systems
-  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`.
+  there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`, and those of clips and graphs for a file with animations.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
-- **Not read:** animations, skins, morph targets, lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
+- **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
+- **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
+- **Not read:** morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
   `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
   `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
@@ -722,8 +784,8 @@ unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`
 `Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
 cannot be decoded throws `InvalidDataException`.
 
-- A file is read and decoded in the call: load large ones before the game starts. Load only files you
-  trust; the decoder is not made for malicious ones.
+- A file is read and decoded in the call: load large ones before the game starts, or in the background with an [`AssetServer`](bevy.md#loading-files--assetserver),
+  `server.Value.Load<Image>("pepe.png")`. Load only files you trust; the decoder is not made for malicious ones.
 - A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
 - `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
@@ -794,6 +856,8 @@ var grain = new Shader
 - `#ifdef NAME` keeps its lines when `NAME` is defined, `#else` the others. They nest.
   There is no `#define`, `#ifndef` or `#if`.
 - An error names the line, and the shader when it is an imported one.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads `.wgsl` files. One that others import needs its name, `server.Value.Load<Shader>("noise.wgsl", shader => shader.ImportName = "noise")`,
+  and has to be there first: what is drawn before is reported as an unknown import, and is right once it has come.
 
 ### Texture atlases
 
@@ -1143,6 +1207,67 @@ commands.Spawn()
 `CalculateBounds`, `Propagate` and `Check` of `VisibilitySystems`, after
 `TransformSystems.Propagate`. A system that computes `Bounds2d` joins `CalculateBounds`.
 
+## Gizmos
+
+Lines to see what a game does: take `Gizmos` in any system, and what you draw is there for this frame, in 2D and in 3D cameras.
+
+```csharp
+app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+{
+    gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+    foreach (var (_, global, velocity) in movers)
+    {
+        var at = global.Ref.Translation;
+        gizmos.Axes(global.Ref.Value, 1);
+        gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+        gizmos.Sphere(at, 2, Color.Green);
+    }
+})
+.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+```
+
+| Call | Draws |
+|---|---|
+| `Line`, `Line2d` | A line. |
+| `Rect`, `Rect2d`, `Circle`, `Circle2d` | A rectangle or a circle around a point, in the plane of X and Y before its rotation. |
+| `Arc2d`, `Arc3d` | A part of a circle: from the top, or from X around Y, counter-clockwise for an angle above 0. |
+| `Sphere` | Three circles. |
+| `Cube` | The unit cube with a `Transform`, or the matrix of a `GlobalTransform`. |
+| `Grid`, `Grid2d` | The lines between cells; with `outerEdges: true` those around them too. |
+| `Arrow`, `Arrow2d` | A line with a tip. |
+| `Axes`, `Axes2d` | The axes of a transform: X red, Y green, Z blue. |
+
+What ends in `2d` takes a `Vector2` and lies at a Z of 0. How the lines look is a setting of their group, in the resource `GizmoConfigStore`. `Gizmos` has one, and a struct of yours names another:
+
+```csharp
+struct PhysicsGizmos;
+
+app.AddSystem((ResMut<GizmoConfigStore> store) =>
+{
+    var config = store.Value.Config<PhysicsGizmos>();
+    config.Line.Width = 4;                        // physical pixels, 2 unless set
+    config.DepthBias = -1;                        // over what is in front of them, in 3D
+    config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+    store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+    store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+})
+.InStage(Stage.Startup).Build();
+app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+```
+
+- **All off:** `store.Value.Enabled = false`.
+- **`DepthBias`** goes from -1 to 1. At 0 what is in front of a line hides it, at -1 nothing does; a little below 0, as -0.01, shows a line that lies on a surface whole. 2D cameras always draw the lines over everything.
+- **Boxes.** `AabbGizmoConfigGroup` shows what an entity is culled by, if some camera sees it: its `Aabb` in 3D cameras, its `Bounds2d` in 2D ones. `DefaultColor` gives all of them one colour.
+- **Which cameras.** Every one that has a layer of the group, 2D and 3D: with one of each, give the group a layer that only one of them has.
+- **Several systems** draw at the same time, without waiting for each other. The lines come in the order in which the systems were added, the last on top. A system that takes `ResMut<GizmoConfigStore>` runs
+  alone among them. Do not share one `Gizmos` between threads of your own.
+- **Effects.** The lines are the last thing in the pass of a camera, as in Bevy. Bloom, TAA, motion blur, depth of field, the tone curve and FXAA come after them, and change them as anything else: a colour
+  is not exactly the one you gave when the camera has `Hdr`. They write no depth, so to an effect that reads it they are as far as what is behind them. The UI is drawn over them.
+- **For this frame** means until it is drawn. What is drawn in a [schedule](#schedules) of yours, as a fixed step, is there only in frames in which it ran, and what is drawn in `RenderStages.Extract` or later comes in the next frame.
+- A line with an end that is infinite or not a number is left out. One that begins behind the camera is cut where the view begins.
+- Not there yet, unlike in Bevy: dashed lines, joints between lines, colours that change along a line, a width in metres, gizmos that stay, `ShowAabbGizmo` for a single entity, and those of lights, and the shapes that are not in the table.
+
 ## The UI
 
 `UiRenderPlugin` paints everything of [the UI](ui.md) over the cameras, and feeds it the size
@@ -1214,6 +1339,8 @@ painter with a buffer of its own.
 
 - A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
   so a malicious one can end the process.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads one in the background: `fonts.Register(1, server.Load<Font>("Roboto-Regular.ttf"))`, where `fonts` is the `UiFontRegistry`. Text with that
+  number takes no space until the font is there.
 - A size is the height from the font's ascender to its descender, not the em, so the same
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
@@ -1414,7 +1541,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    [shaders compile](#the-render-app).
 2. **The order of the plugins.** `WgpuPlugin` comes before all else that draws, and before the first entity is spawned: one spawned earlier lacks
    what it needs. *Silent.*
-3. **A camera of the right kind.** A `Camera2d` draws `Sprite` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
+3. **A camera of the right kind.** A `Camera2d` draws `Sprite`, `Text2d` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
    a glTF file have `IsActive = false`. *Silent.*
 4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
    `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
@@ -1423,7 +1550,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    material. *Silent.*
 6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
    of yours is at the origin, inside of what is there too. In 2D one unit is a pixel, so a mesh of size 1 is a dot. A scale of 0, as in
-   `default(Transform)`, shows nothing. *Silent.*
+   `default(Transform)`, shows nothing. *Silent.* The [boxes of everything](#gizmos) show where things are.
 7. **The side.** The back of a triangle is not drawn: a `Mesh.Plane3d` cannot be seen from below. `CullMode.None` shows both.
 8. **Hidden.** A `Visibility.Hidden` of it or of a parent, or `RenderLayers` that it shares with no camera. *Silent.*
 9. **Covered.** A camera of a higher `Order` clears what those before it drew, unless its `ClearColor` is `ClearColorConfig.None`.
@@ -1583,9 +1710,10 @@ Depth of field costs more, the wider the blur. With every pixel at the widest, b
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
-object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. So a game
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints) compiles a whole one, also when something else is drawn with its material already: 0.94 seconds on
+DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. So a game
 freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
-each kind while the game loads. More objects, other values, `CullMode` and `DepthBias` cost nothing of that.
+each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that.
 
 **DXC compiles faster.** It is Microsoft's newer compiler. When its file `dxcompiler.dll` lies beside your program, in `AppContext.BaseDirectory`, `WgpuPlugin` has DirectX 12 use it. TinyEcs does not
 come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU, the median of 7 starts:
@@ -1618,8 +1746,9 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that shaders read: the vertex and the fragment shader of the UI, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
+- Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
 - Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
@@ -1756,7 +1885,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
-| `tinyecs::mesh3d_vertex` | those of the fragment shader | vertex |
+| `tinyecs::mesh3d_vertex` | those of the fragment shader; `SKINNED` changes what it has to do, see below | vertex |
 | `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER`, `NO_OCCLUSION` or both | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | the same | `PREPASS`, and `OPAQUE` or `MASK` | fragment, of the prepass |
@@ -1785,6 +1914,9 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
+
+**For meshes that joints bend, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
+matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. `Mesh3dShader.cs` is what it has to compute.
 
 The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.
@@ -1903,6 +2035,15 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **A device of yours** has to take the first index and the base vertex in `RecordDrawIndexed`: it does not compile without. `MaxBufferSize`, `CanDrawIndirect` and what comes with it are up to you.
 - **A mesh without the tangents** that its material needs is reported as soon as it is in the scene, not when it is first seen.
 
+Four things changed when meshes with joints began to [move](animation.md):
+
+- **A model with a skin** stands where its joints are, no longer where the node of its mesh is, as the format asks.
+- **`Gltf.Warnings`** no longer says that skins and animations are not read. It says that animations are left out, when there is no `AnimationPlugin`, or `FromFile` did not get the clips and the graphs.
+- **A file with a damaged animation or skin** was loaded without it. Now it throws an `InvalidDataException`, as with anything else that is damaged, also when animations are left out: with two keys at the same time, for example, or `JOINTS_0` without `WEIGHTS_0`.
+- **A device of yours** has to know two new values of `VertexFormat`, `Uint16x4` and `Unorm16x4`, and let a vertex shader of 3D read a storage buffer. They are used only for meshes with `Joints`. If you bring your own shaders, `tinyecs::mesh3d_vertex` has a [new define](#shaders-1), `SKINNED`.
+
+One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -1925,7 +2066,7 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **DirectX 12** freezes for about a second when a kind of lit material is first drawn, and for less with DXC: see [How fast](#the-render-app), at its end.
 - **DirectX 12 on NVIDIA cards.** With `Msaa`, edges below something see-through are less smooth than on Vulkan. It is a fault of the driver, seen on an RTX 4080. Use Vulkan, or `Fxaa` with `Msaa.Off`.
 - **Culling.** `Bounds2d` of a sprite and a mesh, and `Aabb` of a `Mesh3d`, are computed every frame: one you set is
-  overwritten. `NoFrustumCulling` is the way out.
+  overwritten. `NoFrustumCulling` is the way out. That of a mesh with joints is around where these are.
 - **Tiling.** With more than about 16 million tiles on an axis a tiled sprite is wrong.
 - **UI.** Two root nodes that touch can part or overlap by a pixel at fractional scales: put them
   in one root. In the text editor an emoji is one character, but what is made of several (a family, a flag,
@@ -1943,7 +2084,8 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **The culling shaders** are compiled when a list first goes to the GPU: one frame takes 56 to 170 ms longer.
 - **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
   0.25 ms more at full load than when the CPU culls.
-- **Memory for many things.** The buffers of 3D instances and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
+- **Characters.** The GPU bends their vertices anew in each pass, and hiding or pausing one saves the CPU little or nothing: see [what does](animation.md#what-it-costs). What is not there yet is [listed](animation.md#what-is-not-there-yet).
+- **Memory for many things.** The buffers of 3D instances, of joints and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
   despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
   [prepass](#the-prepass) is freed, when no camera has an effect any more.
 - **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Without the variable it is never chosen: a machine that has nothing else gets "No GPU adapter was found".
@@ -1959,7 +2101,7 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
+- One window. No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

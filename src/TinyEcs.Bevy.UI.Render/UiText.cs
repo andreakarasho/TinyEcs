@@ -39,7 +39,7 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 		if (measurer.Find(data.FontId) is { } font && !string.IsNullOrEmpty(data.Text))
 		{
 			var box = command.BoundingBox;
-			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, box.Width > 0 ? box.Width + SelfEditGeometry.WidthMargin : 0, data.WrapMode, _lines);
+			LineBreaker.Break(font, data.Text, data.FontSize, data.LetterSpacing, data.WrapMode == TextWrapMode.Words && box.Width > 0 ? box.Width + SelfEditGeometry.WidthMargin : 0, _lines);
 
 			var natural = font.LineHeight(data.FontSize);
 			var lineHeight = data.LineHeight > 0 ? data.LineHeight : natural;
@@ -90,7 +90,7 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 		var text = field.Value ?? "";
 		// As the layout sizes other texts.
 		var size = font.Size > 0 ? (ushort)MathF.Max(1, font.Size * scale) : TextConfig.Default.FontSize;
-		LineBreaker.Break(face, text, size, 0, field.WrapWidth * scale, TextWrapMode.Words, _lines);
+		LineBreaker.Break(face, text, size, 0, field.WrapWidth * scale, _lines);
 
 		var (inkTop, inkHeight, _) = measurer.CaretMetrics(font.FontId, size);
 		var lineHeight = face.LineHeight(size);
