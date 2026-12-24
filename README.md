@@ -12,6 +12,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
+-   **Asset loading**: Images, shaders, fonts, sounds, models and your own files, read in the background (`AssetServer`)
 -   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models that move, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
 -   **Animation**: Clips that fade into each other, move a part of the body, are added on top and trigger events, for models with joints and any other entity (`TinyEcs.Bevy.Animation`)
 -   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)

@@ -331,12 +331,12 @@ public sealed class AssetServerTests : IDisposable
 		for (var i = 0; i < 5; i++)
 			ServerOf(app).Load<Note>($"{i}.txt", group);
 		List<int> loaded = [];
-		while (!group.IsDone)
+		for (var i = 0; i < 4; i++)
 		{
 			app.Update();
 			loaded.Add(group.Loaded);
 		}
-		Assert.Equal([2, 4, 5], loaded);
+		Assert.Equal([2, 4, 5, 5], loaded);
 		Assert.Throws<ArgumentOutOfRangeException>(() => new App(ThreadingMode.Single).AddPlugin(new AssetPlugin { MaxPerFrame = 0 }));
 	}
 
@@ -396,6 +396,96 @@ public sealed class AssetServerTests : IDisposable
 		app.Update();
 		Assert.Equal(LoadState.Failed, server.GetLoadState(spoiled));
 		Assert.Equal(0, parts.Count);
+	}
+
+	// What makes the asset at last is code of the user: another thread may load meanwhile, and the file itself may be unloaded.
+	[Fact]
+	public void TheServerIsFreeWhileAnAssetIsMadeAtLast()
+	{
+		Write("a.kit", "3");
+		Write("a.txt", "A");
+		var app = NewAppWithKits();
+		var server = ServerOf(app);
+		var (parts, kits) = (app.GetResource<Assets<Part>>(), app.GetResource<Assets<Kit>>());
+		var other = false;
+		Handle<Kit> kit = default;
+		var events = 0;
+		app.AddSystem((EventReader<AssetLoadedEvent<Kit>> loaded, EventReader<AssetLoadFailedEvent<Kit>> failed) =>
+		{
+			foreach (var _ in loaded)
+				events++;
+			foreach (var _ in failed)
+				events++;
+		}).InStage(Stage.Update).Build();
+		kit = server.Load<Kit>("a.kit", _ =>
+		{
+			var thread = new Thread(() => server.Load<Note>("a.txt"));
+			thread.Start();
+			other = thread.Join(TimeSpan.FromSeconds(20));
+			server.Unload(kit);
+		});
+		app.Update();
+		Assert.True(other);
+		Assert.Equal((LoadState.NotLoaded, 0, 0, 0), (server.GetLoadState(kit), parts.Count, kits.Count, events));
+		kits.Add(new());
+		Assert.Equal(1, kits.Count);
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void AnAssetIsRemovedThoughItsLoaderAndTheErrorHandlerThrow()
+	{
+		Write("a.kit", "3");
+		var app = new App(ThreadingMode.Single).SetErrorHandler((_, error) => throw error);
+		app.AddPlugin(new AssetPlugin { FilePath = _folder });
+		app.RegisterAssetLoader<Kit>(_ => () => new Kit(), _ => throw new NotSupportedException(), "kit");
+		var kit = ServerOf(app).Load<Kit>("a.kit");
+		app.Update();
+		Assert.Equal(1, app.GetResource<Assets<Kit>>().Count);
+		ServerOf(app).Unload(kit);
+		Assert.ThrowsAny<Exception>(app.Update);
+		Assert.Equal(0, app.GetResource<Assets<Kit>>().Count);
+	}
+
+	// A group is kept as long as the game likes.
+	[Fact]
+	public void AGroupKeepsNothingOfWhatWasUnloaded()
+	{
+		Write("a.txt", "A");
+		var app = NewApp(threads: true);
+		var server = ServerOf(app);
+		server.MaxPerFrame = 0;
+		var group = new AssetGroup();
+		var asset = LoadAndUnload(server, group);
+		server.MaxPerFrame = int.MaxValue;
+		app.Update();
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		GC.Collect();
+		Assert.False(asset.IsAlive);
+		Assert.Equal(0, group.Count);
+		GC.KeepAlive(group);
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference LoadAndUnload(AssetServer server, AssetGroup group)
+		{
+			WeakReference? made = null;
+			var handle = server.Load<Note>("a.txt", note => { made = new(note); }, group);
+			Assert.True(SpinWait.SpinUntil(() => server.Ready == 1, TimeSpan.FromSeconds(20)));
+			server.Unload(handle);
+			return made!;
+		}
+	}
+
+	// Programs of today have systems there, and ask for this in their tests.
+	[Fact]
+	public void TheServerIsAmbiguousOnlyWithWhatNamesIt()
+	{
+		var app = NewApp();
+		app.AddSystem((Commands _) => { }).InStage(Stage.PreUpdate).Build();
+		Assert.Empty(app.FindAmbiguities());
+		app.AddSystem((Res<AssetServer> _) => { }).InStage(Stage.PreUpdate).Build();
+		Assert.Single(app.FindAmbiguities());
 	}
 
 	[Fact]

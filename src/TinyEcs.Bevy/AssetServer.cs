@@ -49,6 +49,7 @@ public sealed class AssetGroup
 	{
 		lock (_requests)
 		{
+			_requests.RemoveAll(static old => old.State == LoadState.NotLoaded);
 			if (!_requests.Contains(request))
 				_requests.Add(request);
 		}
@@ -150,7 +151,7 @@ public static class AssetLoaderExtensions
 /// </summary>
 /// <remarks>
 /// Threads of its own read and decode, up to a quarter of the cores and 4 at most. An app with <see cref="ThreadingMode.Single"/> has none: there the files are read in
-/// <see cref="Stage.PreUpdate"/>, in the order they were asked for, and are all there after it.
+/// <see cref="Stage.PreUpdate"/>, in the order they were asked for, and are all there after it, but for those above <see cref="AssetPlugin.MaxPerFrame"/> and those that a loader asks for.
 /// </remarks>
 public sealed class AssetServer
 {
@@ -200,21 +201,37 @@ public sealed class AssetServer
 
 		public override void Arrive(AssetServer server)
 		{
+			var finish = _finish;
+			_finish = null;
+			if (State != LoadState.Loading)
+				return;
+			var asset = default(T);
+			try
+			{
+				if (Error is null)
+					asset = finish!();
+			}
+			catch (Exception e)
+			{
+				Error = e;
+			}
+			bool isWanted;
 			lock (server._gate)
 			{
-				if (State != LoadState.Loading)
-					return;
-				try
+				// Unloaded by what has just run, or by another thread meanwhile.
+				isWanted = State == LoadState.Loading;
+				if (isWanted)
 				{
 					if (Error is null)
-						Assets.Insert(Handle, _finish!());
+						Assets.Insert(Handle, asset!);
+					State = Error is null ? LoadState.Loaded : LoadState.Failed;
 				}
-				catch (Exception e)
-				{
-					Error = e;
-				}
-				_finish = null;
-				State = Error is null ? LoadState.Loaded : LoadState.Failed;
+			}
+			if (!isWanted)
+			{
+				if (Error is null)
+					RemoveOthers(server, asset!);
+				return;
 			}
 			if (Error is null)
 			{
@@ -230,13 +247,25 @@ public sealed class AssetServer
 			try
 			{
 				if (Assets.TryGet(Handle, out var asset))
-					loader!.Unload?.Invoke(asset);
+					RemoveOthers(server, asset);
+			}
+			finally
+			{
+				Assets.Remove(Handle);
+			}
+		}
+
+		/// <summary>Removes the assets that came with this one.</summary>
+		private void RemoveOthers(AssetServer server, T asset)
+		{
+			try
+			{
+				loader!.Unload?.Invoke(asset);
 			}
 			catch (Exception e)
 			{
 				server._app.ReportError(nameof(AssetServer), e);
 			}
-			Assets.Remove(Handle);
 		}
 	}
 
@@ -249,7 +278,7 @@ public sealed class AssetServer
 	}
 
 	private readonly App _app;
-	/// <summary>Held for all that follows, and for the lists of each store. Never while a file is read or an error is reported.</summary>
+	/// <summary>Held for all that follows, and for the lists of each store. Never while a loader runs or an error is reported.</summary>
 	private readonly Lock _gate = new();
 	private readonly Dictionary<Type, object> _stores = [];
 	private readonly Queue<Request> _waiting = new(), _ready = new(), _unloaded = new();
@@ -259,6 +288,16 @@ public sealed class AssetServer
 	private string? _first;
 
 	internal int MaxPerFrame = int.MaxValue;
+
+	/// <summary>How many files were read by a thread and wait for a frame.</summary>
+	internal int Ready
+	{
+		get
+		{
+			lock (_gate)
+				return _ready.Count;
+		}
+	}
 
 	private AssetServer(App app)
 	{
@@ -273,8 +312,8 @@ public sealed class AssetServer
 			return app.GetResource<AssetServer>();
 		var server = new AssetServer(app);
 		app.AddResource(server);
-		// Alone: it changes the assets of all types.
-		app.AddSystem(server.Update).InStage(Stage.PreUpdate).SingleThreaded().Build();
+		// Alone: it changes the assets of all types. It names the server, as a system without parameters is one that may touch all, for FindAmbiguities.
+		app.AddSystem((ResMut<AssetServer> server) => server.Value.Update()).InStage(Stage.PreUpdate).SingleThreaded().Build();
 		return server;
 	}
 
@@ -315,7 +354,9 @@ public sealed class AssetServer
 
 	/// <inheritdoc cref="Load{T}(string, AssetGroup)"/>
 	/// <param name="path">From the folder of the <see cref="AssetPlugin"/> on.</param>
-	/// <param name="then">Changes the asset before it is there, on the thread that has read it. Only the first one counts for a path.</param>
+	/// <param name="then">
+	/// Changes the asset before it is there, on the thread that has read it, or on that of the app for one that brings assets of other types, as a glTF model. Only the first one counts for a path.
+	/// </param>
 	/// <param name="group">Counts this file from now on.</param>
 	public Handle<T> Load<T>(string path, Action<T> then, AssetGroup? group = null) where T : class
 	{

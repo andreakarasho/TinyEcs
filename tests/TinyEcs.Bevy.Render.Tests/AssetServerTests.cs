@@ -107,6 +107,101 @@ public sealed class AssetServerTests : IDisposable
 		}
 	}
 
+	// As docs/render.md says.
+	[GpuFact]
+	public void AnImportThatComesLaterIsReportedAndRightThen()
+	{
+		File.WriteAllText(Path.Combine(_folder, "red.wgsl"), "fn red() -> vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }");
+		File.WriteAllText(Path.Combine(_folder, "flat.wgsl"), """
+			#import tinyecs::mesh2d
+			#import red
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f { return red(); }
+			""");
+		Start(plugins: app => app.AddPlugin(new Material2dPlugin<Flat> { FragmentShader = app.GetResource<AssetServer>().Load<Shader>("flat.wgsl") }));
+		_h.Spawn(new Mesh2d { Mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(40, 40)) },
+			new MeshMaterial2d<Flat> { Material = _h.App.GetResource<Assets<Flat>>().Add(new()) });
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Contains(_h.Errors, e => e.Error.Message.Contains("unknown import 'red'"));
+		var errors = _h.Errors.Count;
+		Assert.Equal(Black, _h.Pixel(32, 32));
+
+		Server.Load<Shader>("red.wgsl", shader => shader.ImportName = "red");
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Assert.Equal(errors, _h.Errors.Count);
+		Assert.Equal(Red, _h.Pixel(32, 32));
+	}
+
+	private struct Flat : IMaterial2d<Flat>
+	{
+		public readonly AlphaMode2d AlphaMode => AlphaMode2d.Opaque;
+		public readonly void Bind(ref BindGroupBuilder builder) { }
+	}
+
+	private enum Screen { Loading, Playing }
+	private sealed record Level(string[] Lines);
+
+	// The examples of docs/bevy.md: change them there too.
+	[GpuFact]
+	public void TheExamplesOfTheDocs()
+	{
+		WriteRed("tree.png");
+		File.WriteAllLines(Path.Combine(_folder, "first.level"), ["tree", "house"]);
+		Start();
+		var app = _h.App;
+		app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "level");
+		app.RegisterAssetLoader(path => Font.FromFile(path, lineGap: 2), "ttf");
+
+		app.AddSystem((Commands commands, Res<AssetServer> server) =>
+		{
+			Handle<Image> tree = server.Value.Load<Image>("tree.png");
+			commands.Spawn().Insert(new Sprite { Image = tree });
+		})
+		.InStage(Stage.Startup).Build();
+
+		List<string> lines = [];
+		app.AddSystem((EventReader<AssetLoadedEvent<Image>> loaded, EventReader<AssetLoadFailedEvent<Image>> failed) =>
+		{
+			foreach (var file in loaded)
+				lines.Add($"{file.Path} is there");
+			foreach (var file in failed)
+				lines.Add($"{file.Path}: {file.Error.Message}");
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddState(Screen.Loading);
+		app.AddResource(new AssetGroup());
+
+		app.AddSystem((Res<AssetServer> server, ResMut<AssetGroup> level) =>
+		{
+			server.Value.Load<Image>("tree.png", level.Value);
+			server.Value.Load<Image>("missing.png", level.Value);
+			server.Value.Load<Level>("first.level", level.Value);
+		})
+		.OnEnter(Screen.Loading).Build();
+
+		var last = "";
+		app.AddSystem((Res<AssetGroup> level, ResMut<NextState<Screen>> next) =>
+		{
+			last = $"{level.Value.Loaded} of {level.Value.Count}, {level.Value.Failed} failed";
+			if (level.Value.IsDone)
+				next.Value.Set(Screen.Playing);
+		})
+		.InStage(Stage.Update).RunIfState(Screen.Loading).Build();
+
+		for (var i = 0; i < 4; i++)
+			_h.Frame();
+		Assert.Equal(Screen.Playing, app.GetState<Screen>());
+		Assert.Equal("2 of 3, 1 failed", last);
+		Assert.Equal(2, lines.Count);
+		Assert.Equal("tree.png is there", lines[0]);
+		Assert.StartsWith("missing.png: ", lines[1]);
+		Assert.True(app.GetResource<Assets<Level>>().TryGet(Server.Load<Level>("first.level"), out var first));
+		Assert.Equal(["tree", "house"], first.Lines);
+		Assert.Equal(Red, _h.Pixel(32, 32));
+	}
+
 	[GpuFact]
 	public void AMeshIn3dWaitsForItsTexture()
 	{
@@ -183,16 +278,21 @@ public sealed class AssetServerTests : IDisposable
 			random.NextBytes(pixels);
 			Png.Write(Path.Combine(_folder, $"{i}.png"), pixels, 30);
 		}
+		for (var i = 0; i < 20; i++)
+		{
+			File.WriteAllBytes(Path.Combine(_folder, $"{i}.jpg"), DamagedPictures.Jpeg);
+			File.WriteAllBytes(Path.Combine(_folder, $"{i}.hdr"), ImageTests.Hdr(16 + i, 6, i % 2 == 0, (x, y) => [(byte)(x * 7 + i), (byte)(x * y), 7, 130]));
+		}
 		File.Copy("Content/pepe.png", Path.Combine(_folder, "pepe.png"));
 		File.Copy("Content/fonts/Roboto-Regular.ttf", Path.Combine(_folder, "roboto.ttf"));
 		Start(device: new BlankDevice(), executor: new ThreadedSystemExecutor(2));
 		_h.App.RegisterAssetLoader(path => Font.FromFile(path), "ttf");
 		var group = new AssetGroup();
-		string[] names = ["pepe.png", .. Enumerable.Range(0, 60).Select(i => $"{i}.png")];
+		string[] names = ["pepe.png", .. Enumerable.Range(0, 60).Select(i => $"{i}.png"), .. Enumerable.Range(0, 20).SelectMany(i => new[] { $"{i}.jpg", $"{i}.hdr" })];
 		var handles = names.Select(name => Server.Load<Image>(name, group)).ToArray();
 		Server.Load<Font>("roboto.ttf", group);
 		Finish(group);
-		Assert.Equal(62, group.Loaded);
+		Assert.Equal(102, group.Loaded);
 		for (var i = 0; i < names.Length; i++)
 		{
 			Assert.True(_h.Images.TryGet(handles[i], out var image));
@@ -249,12 +349,20 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Single(_h.Errors);
 		_h.Errors.Clear();
 
+		if (threads)
+			Server.MaxPerFrame = 0;
 		var handle = Server.Load<Gltf>("model.glb", group);
-		while (!group.IsDone)
+		if (threads)
 		{
-			Assert.Equal(before, Counts);
+			// All of the file was read before a frame wants it.
+			Assert.True(SpinWait.SpinUntil(() => Server.Ready == 1, TimeSpan.FromSeconds(20)));
+			File.Delete(Path.Combine(gltf.Folder, "model.glb"));
 			_h.Frame();
+			Assert.Equal(before, Counts);
+			Server.MaxPerFrame = 1;
 		}
+		_h.Frame();
+		Assert.Equal(1, group.Loaded);
 		var (images, meshes, materials, clips, graphs) = before;
 		Assert.Equal((images + 1, meshes + 1, materials + 1, clips + 1, graphs + 1), Counts);
 		Assert.True(_h.App.GetResource<Assets<Gltf>>().TryGet(handle, out var model));

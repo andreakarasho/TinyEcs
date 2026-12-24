@@ -468,6 +468,13 @@ dotnet test tests/TinyEcs.Bevy.Audio.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    # without it, it is heard
 ```
 
+## Loading files (`docs/bevy.md`, "Loading files")
+
+- `AssetServer` (`src/TinyEcs.Bevy/AssetServer.cs`): `Load` reserves a handle in `Assets<T>`, threads of its own read, one system in `Stage.PreUpdate` that runs alone puts in what is ready. `ThreadingMode.Single` has no thread and reads there.
+- A plugin brings a loader with `RegisterAssetLoader`. What a loader does on its thread may touch no `Assets<T>`; the form that returns a function does that part on the thread of the app (`GltfPlugin`).
+- A handle whose file is not there yet must be waited for without an error by all that takes one: `AssetServerTests` of the renderer and of audio. `Assets<T>.Count` leaves reserved handles out.
+- The gate of the server is never held while a loader runs. Tests: `tests/AssetServer.cs`; the examples of the docs are in `AssetServerTests.TheExamplesOfTheDocs`.
+
 ## Important Implementation Details
 
 ### Ptr<T> and Component Access

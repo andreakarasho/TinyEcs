@@ -7,7 +7,7 @@ namespace TinyEcs.Bevy.Gltf;
 /// <summary>
 /// Lets an <see cref="AssetServer"/> load .gltf and .glb files, as <see cref="Assets{T}"/> of <see cref="Gltf"/>. It reads and decodes a file in the background, and adds the meshes, materials, pictures
 /// and animations in one frame, or none when the file is damaged. <see cref="AssetServer.Unload"/> removes them too. The app needs a <see cref="PbrPlugin"/>, and an
-/// <see cref="AnimationPlugin"/> for the animations. A <see cref="GltfLoader"/> needs none of this.
+/// <see cref="AnimationPlugin"/> for the animations, both added before the first model is loaded. A <see cref="GltfLoader"/> needs none of this.
 /// </summary>
 public struct GltfPlugin : IPlugin
 {
