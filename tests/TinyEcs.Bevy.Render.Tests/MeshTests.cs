@@ -287,4 +287,68 @@ public class MeshTests
 		AssertThrows(m => m.Normals = [Vector3.UnitY], normals: false);
 		AssertThrows(m => m.Uvs = [Vector2.Zero], normals: false);
 	}
+
+	[Fact]
+	public void WeightsAddUpToOne()
+	{
+		static (VertexJoints Joints, int[] Weights) Pack(Vector4 weights)
+		{
+			// What a former mesh left in the list must not stay.
+			List<MeshJoints> packed = [default, default];
+			MeshJoints.Pack(new() { Positions = new Vector3[1], Joints = [new(5, 6, 7, 8)], JointWeights = [weights] }, packed);
+			var one = Assert.Single(packed);
+			return (one.Joints, [one.WeightA, one.WeightB, one.WeightC, one.WeightD]);
+		}
+
+		var (joints, bits) = Pack(new(0.1f, 0.2f, 0.3f, 0));
+		Assert.Equal((new(5, 6, 7, 0), 65535), (joints, bits.Sum()));
+		for (var i = 0; i < 4; i++)
+			Assert.InRange(bits[i], ShareOf(i) - 1, ShareOf(i) + 1);
+		static double ShareOf(int i) => 65535 * new[] { 1, 2, 3, 0 }[i] / 6.0;
+
+		const float Huge = float.MaxValue, Tiny = float.Epsilon, None = float.NaN, Endless = float.PositiveInfinity;
+		foreach (var nothing in new Vector4[] { default, new(None), new(-1), new(Endless), new(None, -1, -Endless, 0) })
+		{
+			(joints, bits) = Pack(nothing);
+			Assert.Equal(new(5, 0, 0, 0), joints);
+			Assert.Equal([65535, 0, 0, 0], bits);
+		}
+		(joints, bits) = Pack(new(None, 0.5f, -3, Endless));
+		Assert.Equal(new(0, 6, 0, 0), joints);
+		Assert.Equal([0, 65535, 0, 0], bits);
+		// So little that nothing of it is left in 16 bits.
+		(joints, bits) = Pack(new(1, 0, 1e-6f, 0));
+		Assert.Equal(new(5, 0, 0, 0), joints);
+		Assert.Equal([65535, 0, 0, 0], bits);
+		foreach (var same in new[] { Huge, Tiny, 1 })
+			Assert.Equal([16383, 16384, 16384, 16384], Pack(new(same)).Weights.Order());
+
+		var random = new Random(6);
+		for (var n = 0; n < 1000; n++)
+		{
+			float[] weights = [random.NextSingle(), random.NextSingle(), random.NextSingle(), random.Next(2) * random.NextSingle()];
+			(_, bits) = Pack(new(weights));
+			Assert.Equal(65535, bits.Sum());
+			// Half for rounding, and the largest takes what that leaves of the three others.
+			for (var i = 0; i < 4; i++)
+				Assert.InRange(bits[i] - 65535 * (double)weights[i] / weights.Sum(weight => (double)weight), -1.51, 1.51);
+		}
+	}
+
+	[Fact]
+	public void JointsNeedWeights()
+	{
+		static string? Check(int? joints, int? weights) => new Mesh
+		{
+			Positions = new Vector3[3], Joints = joints is { } j ? new VertexJoints[j] : null, JointWeights = weights is { } w ? new Vector4[w] : null,
+		}.Check();
+		Assert.Null(Check(null, null));
+		Assert.Null(Check(3, 3));
+		Assert.Equal("The mesh has joints but no joint weights.", Check(3, null));
+		Assert.Equal("The mesh has joint weights but no joints.", Check(null, 3));
+		Assert.Equal("The mesh has 3 positions but 2 joints.", Check(2, 3));
+		Assert.Equal("The mesh has 3 positions but 4 joint weights.", Check(3, 4));
+		Assert.Equal("The mesh has 3 positions but 0 joints.", Check(0, 0));
+		Assert.Null(new Mesh { Joints = [], JointWeights = [] }.Check());
+	}
 }

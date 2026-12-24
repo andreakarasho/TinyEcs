@@ -13,6 +13,8 @@ internal struct GpuMesh
 	public int IndexCount;
 	/// <summary>Whether the mesh brought tangents; without, they are zero.</summary>
 	public bool HasTangents;
+	/// <summary>Whether it lies in a buffer that has a <see cref="MeshJoints"/> for each vertex.</summary>
+	public bool HasJoints;
 }
 
 /// <summary>Resource of the render app: every mesh that can be drawn, by the index of its handle.</summary>
@@ -27,6 +29,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	private readonly Dictionary<uint, GpuMesh> _meshes = [];
 	private List<MeshVertex> _vertices = [];
 	private List<MeshSurface> _surfaces = [];
+	private List<MeshJoints> _joints = [];
 	// Of a mesh that brings none.
 	private List<Vector3> _normals = [];
 	// 0, 1, 2 and so on, for meshes that bring no indices.
@@ -40,13 +43,16 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	public Handle<Shader> VertexShader => vertexShader;
 
-	/// <summary>Part 0 is the <see cref="MeshVertex"/>, and part 1 the <see cref="MeshSurface"/>, which there is only when <see cref="HasSurfaces"/>.</summary>
+	/// <summary>
+	/// Part 0 is the <see cref="MeshVertex"/>, and part 1 the <see cref="MeshSurface"/>, which there is only when <see cref="HasSurfaces"/>. Then meshes that have joints lie in
+	/// buffers of their own, with the <see cref="MeshJoints"/> as part 2.
+	/// </summary>
 	public MeshBuffers Vertices { get; private set; } = new(device, BufferUsage.Vertex, ("mesh vertices", sizeof(MeshVertex)));
 
 	/// <summary>Of 32 bits, counted from the first vertex of their mesh.</summary>
 	public MeshBuffers Indices { get; } = new(device, BufferUsage.Index, ("mesh indices", sizeof(uint)));
 
-	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, or gained or lost its tangents.</summary>
+	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, as when it gained or lost its joints, or gained or lost its tangents.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>Goes on when the place of a mesh or the number of its indices changed, also when it appeared or was removed.</summary>
@@ -63,7 +69,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 				throw new InvalidOperationException("PbrPlugin has to be added before the first frame: there are meshes on the GPU without their normals.");
 			field = value;
 			Vertices.Dispose();
-			Vertices = new(device, BufferUsage.Vertex, value ? [("mesh vertices", sizeof(MeshVertex)), ("mesh surfaces", sizeof(MeshSurface))] : [("mesh vertices", sizeof(MeshVertex))]);
+			Vertices = new(device, BufferUsage.Vertex, value ? [("mesh vertices", sizeof(MeshVertex)), ("mesh surfaces", sizeof(MeshSurface)), ("mesh joints", sizeof(MeshJoints))] : [("mesh vertices", sizeof(MeshVertex))]);
 		}
 	}
 
@@ -121,7 +127,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		// A list has room for less than twice what it grew for.
 		_unneeded = _vertices.Capacity > Large && _vertices.Capacity / 2 > _largest ? _unneeded + 1 : 0;
 		if (_unneeded > KeptFrames)
-			(_vertices, _surfaces, _normals, _counting) = ([], [], [], []);
+			(_vertices, _surfaces, _joints, _normals, _counting) = ([], [], [], [], []);
 	}
 
 	public void Dispose()
@@ -149,12 +155,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		var indices = source.Indices is { } own ? own : CountTo(vertexCount);
 		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
 		var before = mesh;
-		if (!Fit(Vertices, vertexCount, handle, ref mesh.Vertices) || !Fit(Indices, indices.Length, handle, ref mesh.Indices))
+		// Only 3D bends meshes.
+		var hasJoints = HasSurfaces && source.Joints is not null;
+		if (!Fit(Vertices, vertexCount, hasJoints, handle, ref mesh.Vertices) || !Fit(Indices, indices.Length, false, handle, ref mesh.Indices))
 		{
 			Remove(handle.Index);
 			return;
 		}
-		(mesh.Generation, mesh.IndexCount, mesh.HasTangents) = (handle.Generation, indices.Length, source.Tangents is not null);
+		(mesh.Generation, mesh.IndexCount, mesh.HasTangents, mesh.HasJoints) = (handle.Generation, indices.Length, source.Tangents is not null, hasJoints);
 
 		// One that is new was in no place, which has room for nothing.
 		if ((before.Generation, before.Vertices.Buffer, before.Indices.Buffer, before.HasTangents) != (mesh.Generation, mesh.Vertices.Buffer, mesh.Indices.Buffer, mesh.HasTangents))
@@ -165,11 +173,17 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		Vertices.Write(mesh.Vertices, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_vertices)));
 		if (HasSurfaces)
 			Vertices.Write(mesh.Vertices, 1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_surfaces)));
+		if (hasJoints)
+		{
+			MeshJoints.Pack(source, _joints);
+			Vertices.Write(mesh.Vertices, 2, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_joints)));
+		}
 		Indices.Write(mesh.Indices, 0, MemoryMarshal.AsBytes(indices));
 	}
 
 	// Its name is made only when it may be needed: a mesh that changes in each frame then allocates nothing.
-	private static bool Fit(MeshBuffers buffers, int count, Handle<Mesh> handle, ref MeshPlace place) => count <= place.Count || buffers.TryPlace(count, NameOf(handle), ref place);
+	private static bool Fit(MeshBuffers buffers, int count, bool hasJoints, Handle<Mesh> handle, ref MeshPlace place)
+		=> buffers.Fits(count, hasJoints, place) || buffers.TryPlace(count, NameOf(handle), hasJoints, ref place);
 
 	private ReadOnlySpan<uint> CountTo(int count)
 	{
@@ -216,6 +230,9 @@ internal struct MeshInstance
 		ZAxis = new(world.M31, world.M32, world.M33);
 		Origin = world.Translation;
 	}
+
+	/// <summary>As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.</summary>
+	public readonly bool IsMirrored => Vector3.Dot(Vector3.Cross(XAxis, YAxis), ZAxis) < 0;
 
 	/// <summary>Where a point of the mesh is in the world. It rounds as the matrix does, so that what is as deep as something else stays so.</summary>
 	public readonly Vector3 Transform(Vector3 point)

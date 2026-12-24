@@ -36,8 +36,7 @@ internal struct CullBounds
 			isCulled = false;
 			Vector3 c = Vector3.Abs(center), h = Vector3.Abs(half);
 			// What is not a number is outside of everything.
-			if (!(IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin))
-				|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
+			if (!box.IsEverywhere && (!IsFinite(world) || float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z)))
 				layers.Mask = 0;
 		}
 		if (!isCulled)
@@ -62,6 +61,7 @@ internal struct CullBounds
 
 	// Not by their sum, as ExtractedLight.IsFinite: two that are finite may be infinite together.
 	internal static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+	internal static bool IsFinite(in MeshInstance world) => IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin);
 }
 
 /// <summary>What a camera or a shadow map sees, as the shader takes it: 128 bytes. All numbers are finite.</summary>

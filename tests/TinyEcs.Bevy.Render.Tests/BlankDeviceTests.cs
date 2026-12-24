@@ -1213,6 +1213,20 @@ public sealed class BlankDeviceTests
 		], device.PassesBut(isOnGpu));
 	}
 
+	[Theory]
+	[BothWays]
+	public void WithoutJointsNothingOfThem(bool isOnGpu)
+	{
+		var device = new BlankDevice();
+		using var h = WholeScene.Create(device);
+		h.CullsOnGpu(isOnGpu);
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Contains("OPAQUE", device.Defines);
+		Assert.DoesNotContain(device.Live.Concat(device.Defines), name => name.Contains("joint", StringComparison.OrdinalIgnoreCase) || name.Contains("skin", StringComparison.OrdinalIgnoreCase));
+	}
+
 	[Fact]
 	public void RefusedHdrTextureLeavesTheRest()
 	{

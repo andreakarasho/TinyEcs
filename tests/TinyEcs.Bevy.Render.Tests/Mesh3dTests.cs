@@ -449,6 +449,29 @@ public class Mesh3dTests : Scene3d
 		Assert.Single(_h.Errors);
 	}
 
+	[GpuTheory]
+	[BothWays]
+	public void MeshWithJointsWithoutSkinIsDrawnAsEver(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		// The three have one material, and the first two go on lying in different buffers.
+		var white = Standard.Add(Unlit(Color.White));
+		Spawn(Meshes.Add(MeshBufferTests.WithJoints(Mesh.Sphere(0.3f))), white, Transform.FromXYZ(-1.2f, 0, 0));
+		Spawn(Meshes.Add(Mesh.Sphere(0.3f)), white, Transform.FromXYZ(1.2f, 0, 0));
+		var turned = new Transform { Rotation = Quaternion.CreateFromYawPitchRoll(0.6f, 0.5f, 0) };
+		var cube = Meshes.Add(ColouredCube());
+		Spawn(cube, white, turned);
+		Spawn(cube, Unlit(Color.White with { A = 0.5f }) with { AlphaMode = AlphaMode.Blend }, turned with { Translation = new(0, 1.2f, 0) });
+		Frame();
+		var expected = _h.Render.ReadImage(_h.Target);
+		Assert.DoesNotContain(Black, new[] { Pixel(), Pixel(14, 32), Pixel(50, 32), Pixel(32, 14) });
+
+		Meshes.GetMut(cube) = MeshBufferTests.WithJoints(ColouredCube());
+		Frame();
+		Assert.True(_h.Render.App.GetResource<GpuMeshes>()[cube.Index].HasJoints);
+		Assert.Equal(expected, _h.Render.ReadImage(_h.Target));
+	}
+
 	[GpuFact]
 	public void PluginAfterTheFirstMeshThrows()
 	{
