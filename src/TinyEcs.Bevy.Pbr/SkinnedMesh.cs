@@ -104,6 +104,7 @@ internal sealed class SkinBounds
 {
 	// Of the volume of the axes of an entity, each divided by its largest number: with less they are taken to lie in a plane. Below a parent that is flat, rounding leaves some 1e-7 instead of 0, and
 	// the error of an inverse is that divided by the volume. Of 4,000 turned bars, 2 long, none missed its box by more than 0.0015 with this limit, but by 0.02 with 1e-6 and by 2.5 with 1e-7.
+	// That is with both joints below the flat parent; with joints anywhere it was 0.021 at a height of 1e-6.
 	private const float Flattest = 1e-5f;
 
 	private readonly JointBoxes _boxes;

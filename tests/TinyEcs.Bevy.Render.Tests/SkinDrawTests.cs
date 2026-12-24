@@ -441,7 +441,7 @@ public sealed class SkinDrawTests : LitScene
 		Assert.Equal((Green, Red, Black), (Pixel(43), Pixel(20), Pixel(32)));
 	}
 
-	// Focus: 500 come after the buffer of matrices was made for one. Out of bounds or from the old one, they would be elsewhere.
+	// 500 come after the buffer of matrices was made for one. Out of bounds or from the old one, they would be elsewhere.
 	[GpuTheory]
 	[BothWays]
 	public void MoreCharactersAtOnceArePictured(bool isOnGpu)
@@ -727,14 +727,39 @@ public sealed class SkinDrawTests : LitScene
 			Add(i);
 		for (var frame = 0; frame < 2; frame++)
 		{
-			// In their frame already. BlankDevice finds a draw with what was released.
+			// In their frame already.
 			scene.Frame();
 			Assert.Equal(version + 1, scene.Matrices.Version);
 			// A layout and one bind group: that of the old buffer is gone.
 			Assert.Equal(2, scene.Device.Live.Count(label => label == "alpha threshold and joints"));
+			Assert.True(Assert.Single(scene.Device.HoldsWhatLives("alpha threshold and joints")));
 			if (!isOnGpu)
 				Assert.Equal(skins.Select(scene.Expected).OrderBy(matrices => matrices[0].Origin.X), Drawn(scene.Device).OrderBy(matrices => matrices[0].Origin.X));
 		}
+		Assert.Empty(scene.H.Errors);
+	}
+
+	// They are two lists of one phase: in which order they were spawned says nothing.
+	[Theory]
+	[BothWays(false)]
+	[BothWays(true)]
+	public void PlainOnesBlendBeforeBentOnesAtTheSameDepth(bool isBentFirst, bool isOnGpu)
+	{
+		using var scene = new SkinScene();
+		scene.H.CullsOnGpu(isOnGpu);
+		var app = scene.H.App;
+		var glass = new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new() { AlphaMode = AlphaMode.Blend }) };
+		// Both boxes have their middle at 0, 1, 0.
+		var box = app.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid(0.5f, 2, 0.5f));
+		for (var i = 0; i < 2; i++)
+		{
+			if (i == 0 == isBentFirst)
+				scene.Spawn(scene.Skin()).Set(glass);
+			else
+				scene.World.Entity().Set(Transform.FromXYZ(0, 1, 0)).Set(new Mesh3d { Mesh = box }).Set(glass);
+		}
+		scene.Frame();
+		Assert.Equal([false, true], scene.Device.Drawn.Where(draw => scene.Device.Passes[draw.Pass] == "camera pass").Select(draw => draw.Buffers.ContainsKey(4)));
 		Assert.Empty(scene.H.Errors);
 	}
 

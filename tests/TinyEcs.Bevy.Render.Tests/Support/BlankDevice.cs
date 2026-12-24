@@ -139,6 +139,10 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of what was made and not released.</summary>
 	public IEnumerable<string> Live => _items.Values.Select(item => item.Label);
 
+	/// <summary>For each bind group of this label that lives: whether what is in it lives too.</summary>
+	public IEnumerable<bool> HoldsWhatLives(string label)
+		=> _items.Values.Where(item => item.Label == label && item.Memory.Length > 0).Select(group => group.Memory.All(_items.Values.Contains));
+
 	/// <summary>What was asked of it after it was closed.</summary>
 	public IEnumerable<string> LateCalls => Calls.SkipWhile(call => call != nameof(Close)).Skip(1);
 

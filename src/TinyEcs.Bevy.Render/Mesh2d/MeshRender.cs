@@ -352,7 +352,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 		var material = _materials[(uint)(batch[0].Group >> 32)];
 		var blend = material.Traits.Alpha == AlphaKind.Blend ? BlendMode.BlendStraightWithDepth : BlendMode.Opaque;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
-			new(_vertexShader, _fragmentShader, _materials.DefinesOf(material), _materials.Layout, pass.Format, pass.Samples, blend), out var pipeline))
+			new(_vertexShader, _fragmentShader, _materials.Defines[(int)material.Traits.Alpha], _materials.Layout, pass.Format, pass.Samples, blend), out var pipeline))
 			return;
 
 		pass.State.SetPipeline(pipeline);

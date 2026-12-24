@@ -74,7 +74,6 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly BindGroupLayoutId _viewLayout;
 	private readonly BindGroupLayoutId[] _more;
 	private readonly VertexBuffer[] _buffers;
-	private readonly int[] _defines;
 	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
 	// Of all that is no mask, so that a pass sets it once.
 	private readonly BoundGroup _noThreshold = new();
@@ -96,13 +95,13 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		_viewLayout = render.GetResource<ViewUniforms>().Layout;
 		_more = more;
 		_buffers = buffers;
-		_defines = AddDefines();
+		Defines = AddDefines();
 		if (fragment == default)
 			_device.Errors.Add(typeof(T).Name, "The plugin of this material has no FragmentShader: nothing with it is drawn.");
 	}
 
 	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get.</summary>
-	public int[] Defines => _defines;
+	public int[] Defines { get; }
 
 	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>
 	public int[] AddDefines(params string[] more) =>
@@ -135,9 +134,6 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 
 	/// <summary>False also while it cannot be drawn.</summary>
 	public bool TryGet(Handle<T> handle, out Material material) => TryGetAny(handle, out material) && IsReady(material);
-
-	/// <summary>For <see cref="PipelineKey.Defines"/>.</summary>
-	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
 
 	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
 	/// <param name="consequence">What becomes of the material then.</param>

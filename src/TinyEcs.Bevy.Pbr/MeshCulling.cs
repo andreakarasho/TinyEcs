@@ -334,7 +334,8 @@ internal sealed class CpuCulling
 
 	/// <summary>
 	/// Finds what each view sees, one view after another. The first <paramref name="cameras"/> views get their places in <paramref name="before"/>
-	/// too, the same as in <paramref name="instances"/>: the number of 3D cameras while one of them has a prepass, else 0. What was in the two is gone.
+	/// too, the same as in <paramref name="instances"/>: of plain meshes the 3D cameras while one of them has a prepass, else none; of bent ones, for which it says where their joints are,
+	/// all views. What was in the two is gone.
 	/// </summary>
 	public void Run(App game, MeshTable table, List<CullView> views, int cameras, GpuBuffer<MeshInstance> instances, GpuBuffer<MeshInstance> before)
 	{

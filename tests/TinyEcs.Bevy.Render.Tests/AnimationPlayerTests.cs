@@ -203,6 +203,22 @@ public sealed class AnimationPlayerTests
 		Close(0.5f, X(target));
 	}
 
+	[Theory]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	public void FadeThatBeginsWhenTimeIsNoNumberIsAtItsBeginning(float seconds)
+	{
+		var (player, target, nodes) = Scene(At(0), At(1));
+		player.Set(new AnimationTransitions());
+		player.Get<AnimationTransitions>().Play(ref player.Get<AnimationPlayer>(), nodes[0], TimeSpan.Zero);
+		player.Get<AnimationTransitions>().Play(ref player.Get<AnimationPlayer>(), nodes[1], TimeSpan.FromSeconds(1));
+
+		Frame(seconds);
+		Close(0, X(target));
+		Frame(0.25f);
+		Close(0.25f, X(target));
+	}
+
 	[Fact]
 	public void PlayGoesOnAndStartBeginsAnew()
 	{
