@@ -926,9 +926,9 @@ public class DocExamples
 
 		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
 		{
-			var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
+			var (walk, run, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Run"), fox.Value.Animation("Jump"));
 			foreach (var (player, transitions) in foxes)
-				if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk))
+				if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk) && !player.Ref.IsPlaying(run))
 					transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
 		})
 		.InStage(Stage.Update).Build();
@@ -941,6 +941,31 @@ public class DocExamples
 		var root = Only<Fox>(app);
 		Assert.Equal(0.2f, h.Get<AnimationPlayer>(root).Animation(app.GetResource<Gltf.Gltf>().Animation("Walk"))!.SeekTime, 1e-4f);
 		Assert.False(h.Get<AnimationPlayer>(root).AllFinished);
+
+		// A run that is started shortly before the jump ends goes on, though that ends while it fades out.
+		var gltf = app.GetResource<Gltf.Gltf>();
+		ActiveAnimation Start(string name, double fade) =>
+			h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation(name), TimeSpan.FromSeconds(fade));
+		Start("Jump", 0);
+		Assert.Equal(5, XOfHips(app, 0.4f), 1e-4f);
+		Start("Run", 0.25).Repeat();
+		Assert.Equal(5 * 0.6f + 3 * 0.4f, XOfHips(app, 0.1f), 1e-4f);
+		Assert.True(h.Get<AnimationPlayer>(root).Animation(gltf.Animation("Jump"))!.IsFinished);
+		Assert.Equal(5 * 0.2f + 3 * 0.8f, XOfHips(app, 0.1f), 1e-4f);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+
+		// So does one that is started a frame after the walk: that is gone before the jump is.
+		Start("Jump", 0);
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		Assert.Equal(5 * 0.95f + 1 * 0.05f, XOfHips(app, 0.01f), 1e-4f);
+		Start("Run", 0.25).Repeat();
+		Assert.Equal(5 * 0.85f + 3 * 0.15f, XOfHips(app, 0.02f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Walk")));
+		Assert.True(h.Get<AnimationPlayer>(root).Animation(gltf.Animation("Jump"))!.IsFinished);
+		Assert.Equal(5 * 0.35f + 3 * 0.65f, XOfHips(app, 0.1f), 1e-4f);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
 	}
 
 	/// <summary>Writes a knight whose hips, right arm and right hand, each below the one before, go from one X to another in each animation, in a second.</summary>

@@ -91,14 +91,14 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 .InStage(Stage.Update).Build();
 ```
 
-`AllFinished` is true too when nothing plays. It is never true while something that repeats plays beside the jump, as breathing or an arm that waves: ask the jump itself then. It still plays while it fades out, so ask for the walk too, or that starts anew in each frame of the fade:
+`AllFinished` is true too when nothing plays. It is never true while something that repeats plays beside the jump, as breathing or an arm that waves: ask the jump itself then. It still plays, and still finishes, while it fades out. So ask too for all that may take its place, here the walk and the run. Otherwise the walk starts anew in each frame of the fade, or takes the place of a run that you started in the middle of the jump:
 
 ```csharp
 app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf> fox) =>
 {
-    var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
+    var (walk, run, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Run"), fox.Value.Animation("Jump"));
     foreach (var (player, transitions) in foxes)
-        if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk))
+        if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk) && !player.Ref.IsPlaying(run))
             transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
 })
 .InStage(Stage.Update).Build();
