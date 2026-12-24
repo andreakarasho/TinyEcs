@@ -419,6 +419,16 @@ public sealed class AssetServer
 	/// <summary>Why a handle is <see cref="LoadState.Failed"/>; null when it is not.</summary>
 	public Exception? GetLoadError<T>(Handle<T> handle) where T : notnull => TryGetRequest(handle, out var request) && request.State == LoadState.Failed ? request.Error : null;
 
+	/// <summary>The path to load a handle with again, from the folder of the <see cref="AssetPlugin"/> on and with '/'; null when the server does not know the handle.</summary>
+	public string? GetPath<T>(Handle<T> handle) where T : notnull
+	{
+		if (!TryGetRequest(handle, out var request))
+			return null;
+		// The first name is the full path, but for one outside of the folder: that is as it was asked for.
+		var path = request.Names[0];
+		return path.StartsWith(_folder, StringComparison.Ordinal) ? Path.GetRelativePath(_folder, path).Replace(Path.DirectorySeparatorChar, '/') : request.Path;
+	}
+
 	/// <summary>
 	/// Frees what was loaded, as handles are not counted: the server forgets the handle now, and the asset is removed in <see cref="Stage.PreUpdate"/>. While the file is loading, nothing will
 	/// come of it. Another <see cref="Load{T}(string, AssetGroup)"/> reads it anew, and gives another handle.

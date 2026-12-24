@@ -125,6 +125,25 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Equal(20, seen.Count);
 	}
 
+	[Fact]
+	public void AHandleKnowsItsPath()
+	{
+		Write("sub/a.txt", "A");
+		var app = NewApp();
+		var server = ServerOf(app);
+		var a = server.Load<Note>(Path.Combine(_folder, "sub", "..", "sub", "a.txt"));
+		Assert.Equal("sub/a.txt", server.GetPath(a));
+		app.Update();
+		Assert.Equal("sub/a.txt", server.GetPath(a));
+
+		var outside = server.Load<Note>("../secret.txt");
+		Assert.Equal("../secret.txt", server.GetPath(outside));
+		Assert.Null(server.GetPath(NotesOf(app).Add(new Note())));
+		Assert.Null(server.GetPath(default(Handle<Note>)));
+		server.Unload(a);
+		Assert.Null(server.GetPath(a));
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
