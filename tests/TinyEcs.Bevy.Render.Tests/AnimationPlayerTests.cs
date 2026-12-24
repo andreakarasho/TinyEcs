@@ -541,6 +541,153 @@ public sealed class AnimationPlayerTests
 		Assert.Equal([0.5f, 0.25f, 0.75f], targets.Select(X));
 	}
 
+	public static IEnumerable<object[]> InTheFrameOfTheSpawn => from what in new[] { "seek", "speed", "play", "fade" } from how in new[] { "by commands", "directly", "in place of others" } select (object[])[what, how];
+
+	[Theory]
+	[MemberData(nameof(InTheFrameOfTheSpawn))]
+	public void OneValueIsChangedForEachInTheFrameOfTheSpawn(string what, string how)
+	{
+		var graph = AnimationGraph.FromClips([Clip(AnimationCurve.Translation([0, 8], [Vector3.Zero, new(8, 0, 0)])), At(10), At(11), At(12), At(13)], out var nodes);
+		var handle = new AnimationGraphHandle { Graph = _graphs.Add(graph) };
+		AnimationPlayer player = new();
+		AnimationTransitions transitions = new();
+		var active = transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
+		List<ulong> players = [];
+		var isFirst = true;
+		if (how == "by commands")
+			_app.AddSystem((Commands commands) =>
+			{
+				for (var i = 0; isFirst && i < 4; i++)
+					players.Add(commands.Spawn().Insert(player).Insert(transitions).Insert(handle).Id);
+			}).InStage(Stage.First).Build();
+		else
+			players.AddRange(Enumerable.Range(0, 4).Select(_ => _world.Entity().Set(handle).ID));
+		if (how == "in place of others")
+		{
+			players.ForEach(id => _world.Entity(id).Set(new AnimationPlayer()).Set(new AnimationTransitions()));
+			Frame(0);
+		}
+		if (how != "by commands")
+			players.ForEach(id => _world.Entity(id).Set(player).Set(transitions));
+		_app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>> all) =>
+		{
+			for (var i = 0; isFirst && i < 4; i++)
+			{
+				var (_, own, fades) = all.Get(players[i]);
+				switch (what)
+				{
+					case "seek": own.Ref.Animation(nodes[0])!.SeekTo(i * 2); break;
+					case "speed": own.Ref.Animation(nodes[0])!.SetSpeed(i); break;
+					case "play":
+						own.Ref.StopAll();
+						own.Ref.Play(nodes[1 + i]);
+						break;
+					case "fade": fades.Ref.Play(ref own.Ref, nodes[1 + i], TimeSpan.FromSeconds(1)).Repeat(); break;
+				}
+			}
+			isFirst = false;
+		}).InStage(Stage.Update).Build();
+		_app.AddSystem((Commands commands) =>
+		{
+			for (var i = 0; isFirst && i < 4; i++)
+				commands.Spawn().Insert(new Transform()).Insert(Id).Insert(new AnimatedBy { Player = players[i] });
+		}).InStage(Stage.PreUpdate).Build();
+
+		Frame(0.5f);
+
+		var targets = players.Select(id => Assert.Single(Targets(), target => target.Get<AnimatedBy>().Player == id)).ToArray();
+		for (var i = 0; i < 4; i++)
+			Close(what switch { "seek" => i * 2 + 0.5f, "speed" => i * 0.5f, "play" => 10 + i, _ => (0.5f + 10 + i) / 2 }, X(targets[i]));
+		// What the first plays is still what was started before the spawn.
+		Assert.Equal(what != "play", _world.Get<AnimationPlayer>(players[0]).Animation(nodes[0]) == active);
+	}
+
+	private EntityView[] Targets()
+	{
+		List<EntityView> found = [];
+		foreach (var (entity, _) in _world.Query<Data<AnimatedBy>>())
+			found.Add(_world.Entity(entity.Ref));
+		return [.. found];
+	}
+
+	[Fact]
+	public void ObserversOfAnInsertedPlayerSeeItsOwnState()
+	{
+		var graph = AnimationGraph.FromClip(Ramp(), out var node);
+		AnimationPlayer value = new();
+		value.Play(node);
+		List<ActiveAnimation> seen = [];
+		_app.AddObserver<OnAdd<AnimationPlayer>>(trigger => seen.Add(_world.Get<AnimationPlayer>(trigger.EntityId).Animation(node)!));
+
+		_world.Entity().Set(value);
+		_world.Entity().Set(value);
+		Frame(0);
+
+		Assert.Equal(2, seen.Distinct().Count());
+	}
+
+	[Fact]
+	public void WhatIsGoneAgainInTheSameFlushOwnsNothing()
+	{
+		var app = new App(ThreadingMode.Single);
+		var world = app.GetWorld();
+		// Before those of the plugin: these are gone when it comes to them.
+		app.AddObserver<OnInsert<Sprite>>(trigger => world.Delete(trigger.EntityId));
+		app.AddObserver<OnAdd<AnimationPlayer>>(trigger =>
+		{
+			if (world.Has<AnimatedBy>(trigger.EntityId))
+				world.Delete(trigger.EntityId);
+			else if (world.Has<AnimationTargetId>(trigger.EntityId))
+				world.Unset<AnimationPlayer>(trigger.EntityId);
+		});
+		app.AddPlugin(new AnimationPlugin());
+		AnimationPlayer value = new();
+		var active = value.Play(new(1));
+
+		world.Entity().Set(value).Delete();
+		world.Entity().Set(value).Unset<AnimationPlayer>();
+		world.Entity().Set(new AnimatedBy()).Set(value);
+		world.Entity().Set(Id).Set(value);
+		var stays = world.Entity().Set(value);
+		var next = world.Entity().Set(value);
+		app.Update();
+
+		Assert.Same(active, stays.Get<AnimationPlayer>().Animation(new(1)));
+		Assert.NotSame(active, next.Get<AnimationPlayer>().Animation(new(1)));
+
+		// Its own value once more changes nothing, that of another gives a copy.
+		var own = next.Get<AnimationPlayer>().Animation(new(1));
+		stays.Set(value);
+		next.Set(next.Get<AnimationPlayer>());
+		app.Update();
+		Assert.Same(active, stays.Get<AnimationPlayer>().Animation(new(1)));
+		Assert.Same(own, next.Get<AnimationPlayer>().Animation(new(1)));
+		next.Set(value);
+		app.Update();
+		Assert.Same(active, stays.Get<AnimationPlayer>().Animation(new(1)));
+		Assert.NotSame(active, next.Get<AnimationPlayer>().Animation(new(1)));
+	}
+
+	[Fact]
+	public void ValueWrittenInPlaceIsOwnedInTheFrame()
+	{
+		var (first, _, nodes) = Scene(Ramp(), Ramp());
+		first.Set(new AnimationTransitions());
+		first.Get<AnimationTransitions>().Play(ref first.Get<AnimationPlayer>(), nodes[0], TimeSpan.Zero);
+		var second = _world.Entity().Set(new AnimationPlayer()).Set(new AnimationTransitions());
+		Frame(0);
+
+		// No observer sees this.
+		second.Get<AnimationPlayer>() = first.Get<AnimationPlayer>();
+		second.Get<AnimationTransitions>() = first.Get<AnimationTransitions>();
+		Frame(0);
+
+		second.Get<AnimationTransitions>().Play(ref second.Get<AnimationPlayer>(), nodes[1], TimeSpan.Zero);
+		Assert.Equal((true, false), (first.Get<AnimationPlayer>().IsPlaying(nodes[0]), second.Get<AnimationPlayer>().IsPlaying(nodes[0])));
+		first.Get<AnimationTransitions>().Play(ref first.Get<AnimationPlayer>(), nodes[1], TimeSpan.Zero);
+		Assert.False(first.Get<AnimationPlayer>().IsPlaying(nodes[0]));
+	}
+
 	[Fact]
 	public void OwnerThatIsGoneLeavesItsState()
 	{

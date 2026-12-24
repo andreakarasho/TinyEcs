@@ -29,11 +29,14 @@ public struct AnimationPlugin : IPlugin
 		if (!app.HasResource<Assets<AnimationGraph>>())
 			app.AddResource(new Assets<AnimationGraph>());
 
+		OwnWhenInserted<AnimationPlayer>(app);
+		OwnWhenInserted<AnimationTransitions>(app);
+
 		app.ConfigureSets(AnimationSystems.Animate).Before(TransformSystems.Propagate);
 
 		app.AddSystem((Query<Data<AnimationPlayer>> players, Query<Data<AnimationTransitions>> transitions, Query<Data<AnimationTransitions, AnimationPlayer>> fading, Res<Time> time) =>
 		{
-			// All of them before the first goes on: a copy of one that went on would be a frame ahead.
+			// No observer sees a value that was written in place. All of them before the first goes on: a copy of one that went on would be a frame ahead.
 			foreach (var (entity, player) in players)
 				Own(app.GetWorld(), entity.Ref, ref player.Ref);
 			foreach (var (entity, transition) in transitions)
@@ -65,6 +68,21 @@ public struct AnimationPlugin : IPlugin
 			Res<Assets<AnimationClip>> _,
 			Local<TargetWork> work) => work.Value.Run(app, targets.Inner))
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
+	}
+
+	// So that a system that sees the component for the first time changes that of one entity only.
+	private static void OwnWhenInserted<T>(App app) where T : struct, IHasEntityState
+	{
+		var world = app.GetWorld();
+		void OnInserted(ulong entity)
+		{
+			// An observer before this one may have taken it away.
+			if (world.Exists(entity) && world.Has<T>(entity))
+				Own(world, entity, ref world.Get<T>(entity));
+		}
+		// OnAdd comes first, and the game may have an observer of it. A value that replaces another has only OnInsert.
+		app.AddObserver<OnAdd<T>>(trigger => OnInserted(trigger.EntityId));
+		app.AddObserver<OnInsert<T>>(trigger => OnInserted(trigger.EntityId));
 	}
 
 	// The first entity that has a state keeps it, others get a copy. When that one is gone or has another, the next takes it over.

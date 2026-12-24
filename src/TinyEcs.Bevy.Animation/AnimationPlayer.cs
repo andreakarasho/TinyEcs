@@ -157,7 +157,7 @@ public sealed class ActiveAnimation
 /// <summary>What is behind a component that was perhaps given to several entities: each gets one of its own.</summary>
 internal abstract class EntityState
 {
-	/// <summary>Whose it is; 0 before the first frame.</summary>
+	/// <summary>Whose it is; 0 until an entity has it.</summary>
 	public ulong Entity;
 
 	public abstract EntityState Copy();
@@ -171,10 +171,14 @@ internal interface IHasEntityState
 
 /// <summary>
 /// Component: plays nodes of the <see cref="AnimationGraph"/> that an <see cref="AnimationGraphHandle"/> beside it names, for each entity with
-/// an <see cref="AnimatedBy"/> that names this one. One value may be given to many entities: before the first frame that plays them each gets a
-/// state of its own. The first of them keeps the state behind the value, and others get a copy of it as it is then: for entities that are spawned
-/// later, make a new value. To change one of them later, ask the component of that entity.
+/// an <see cref="AnimatedBy"/> that names this one. One value may be given to many entities: each gets a state of its own when the observers of
+/// its insertion run, at the end of the stage. The first of them keeps the state behind the value, and others get a copy of it as it is then: for
+/// entities that are spawned later, make a new value. To change one of them later, ask the component of that entity.
 /// </summary>
+/// <remarks>
+/// Use <see cref="Data{T0}"/> in a query to change one, also when only an <see cref="ActiveAnimation"/> of it is changed, and <see cref="View{T0}"/>
+/// only to look: the state is behind a reference, so the compiler lets a view change it too, and two systems with views may run at the same time.
+/// </remarks>
 public struct AnimationPlayer : IHasEntityState
 {
 	/// <summary>A clip that has a part in this frame, or a blend of those that follow it.</summary>

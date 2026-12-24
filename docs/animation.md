@@ -109,11 +109,15 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 - `Repeat()`, or `SetRepeat(RepeatAnimation.Count(3))`. Without it an animation is played once, and holds its last pose until you stop it.
 - `SetSpeed(2)` is twice as fast. Below 0 it runs backwards: go to its end first, with `SeekTo`.
 - `SetWeight(0.3f)`, for [several at once](#several-at-once). The transitions set it for what they play.
-- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek. `Repeat()` makes it go on; `Replay` and `Start` play it again from time 0, and keep speed, weight, repetition and pause. When it runs backwards, go to its end after them, as in `Replay().SeekTo(2)`: one that is played once is over at once otherwise.
+- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek. `Repeat()` makes it go on; `Replay` and `Start` play it again from time 0, and keep speed, weight, repetition and pause. When it runs backwards, go to its end after them, as in `Replay().SeekTo(2)` for a clip of 2 seconds: one that is played once is over at once otherwise.
 - `SeekTime`, `Completions`, `IsFinished`, `IsPaused`, `Speed` and `Weight` tell how it stands. `Completions` stops at the number of times that it was to be played.
 
 **A player is a small value, and each entity has a state of its own.** Give the same value to a hundred foxes that you spawn together, and each goes its own way from the first frame on. The first of them keeps the state behind the value, though:
 for one that is spawned later, make a new `AnimationPlayer`, or it begins where the first one is by then. The same goes for `AnimationTransitions`. To change a fox later, ask its component, as the systems above do.
+
+- **From the next stage on** you can change one of them alone: each gets its own state at the end of the stage that spawns it. What you spawn outside of the stages, as before the first `app.Update()` or in an `OnEnter` system, shares the state until the first stage of the next frame is over.
+- **Ask for `Data<AnimationPlayer>` to change one**, also when you only call `Pause()` or `SeekTo` on what `Animation(node)` returns, and for `Data<AnimationTransitions>` to fade. `View` is for looking only. The compiler does not stop you, as the state is behind a reference, but two systems with a `View`
+  may run at the same time, and `app.FindAmbiguities()` says nothing of them.
 
 ## Several at once
 
@@ -340,6 +344,7 @@ below them: their ids are made [from their places](#gltf-files). Of sisters with
 7. *Nodes without names, and sisters of one name*, are animated. Bevy leaves out the first and mixes up the second.
 8. *A fade of 0* ends older fades too.
 9. *A player that was given to several entities* gives each a state of its own.
+10. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it.
 
 ## What is not there yet
 
