@@ -171,6 +171,7 @@ public struct AnimationPlugin : IPlugin
 		{
 			if (isRotation)
 			{
+				// As Bevy 0.20 adds them (MIT or Apache-2.0, bevy.org): animatable.rs of bevy_animation.
 				var turned = (Quaternion.Slerp(Quaternion.Identity, by.AsQuaternion(), weight) * value.AsQuaternion()).AsVector4();
 				var length = turned.LengthSquared();
 				return float.IsNormal(length) ? turned / MathF.Sqrt(length) : value;

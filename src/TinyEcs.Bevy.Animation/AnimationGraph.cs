@@ -47,8 +47,13 @@ public sealed class AnimationGraph
 
 	/// <summary>
 	/// Adds a blend below a blend that adds its children up: the first is the base, and of each other one the difference to its reference is added,
-	/// times its weight. See <see cref="AnimationClip.RelativeTo"/> for the reference. The weight of the base only says whether it has a part.
+	/// times its weight. See <see cref="AnimationClip.RelativeTo"/> for the reference. The first is the one that was added to the graph first,
+	/// whatever was played first.
 	/// </summary>
+	/// <remarks>
+	/// The weight of the base only says whether it has a part. But where this blend is itself added to something, its first child is a difference
+	/// like the others, and its weight counts. Unlike in Bevy, the reference of what is added stands in for a base that does not move a property.
+	/// </remarks>
 	/// <exception cref="ArgumentException"><paramref name="parent"/> is not a blend of this graph.</exception>
 	public AnimationNodeIndex AddAdditiveBlend(float weight, AnimationNodeIndex parent) => Add(new(null, weight, true), parent);
 

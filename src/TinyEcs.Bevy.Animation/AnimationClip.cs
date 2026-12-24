@@ -99,7 +99,7 @@ public sealed class AnimationClip
 	/// key of each curve, which is none for a clip that holds one pose. Where nothing is added, the new clip plays like this one.
 	/// </summary>
 	/// <param name="reference">For what it does not move, the first key counts again.</param>
-	/// <param name="seconds">The time in <paramref name="reference"/>.</param>
+	/// <param name="seconds">The time in <paramref name="reference"/>. Before the first key of a curve that key counts, after the last one the last.</param>
 	public AnimationClip RelativeTo(AnimationClip reference, float seconds = 0)
 	{
 		ArgumentNullException.ThrowIfNull(reference);

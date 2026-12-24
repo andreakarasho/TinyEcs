@@ -116,6 +116,25 @@ public sealed class AnimationBlendTests : AnimationScene
 		graph.SetMask(nodes[1]);
 		Frame(0.1f);
 		Assert.All(targets, target => Close(2, X(target)));
+
+		// Another graph with the same nodes and mask, but without groups, and back.
+		graph.SetMask(nodes[1], 5);
+		var masked = player.Get<AnimationGraphHandle>();
+		var ungrouped = AnimationGraph.FromClips([At(1), At(3)], out _);
+		ungrouped.SetMask(nodes[1], 5);
+		player.Set(new AnimationGraphHandle { Graph = _graphs.Add(ungrouped) });
+		Frame(0.1f);
+		Close(2, X(targets[0]));
+		Close(1, X(targets[1]));
+		player.Set(masked);
+		Frame(0.1f);
+		Assert.All(targets, target => Close(1, X(target)));
+
+		_graphs.Remove(masked.Graph);
+		foreach (var target in targets)
+			target.Get<Transform>().Translation.X = 7;
+		Frame(0.1f);
+		Assert.All(targets, target => Close(7, X(target)));
 	}
 
 	[Fact]
