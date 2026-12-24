@@ -84,7 +84,7 @@ public class SystemParamAccess
 /// If params are added after construction, the cache becomes stale — register
 /// all params in the constructor only.
 /// </summary>
-public abstract class CompositeSystemParam : ISystemParam
+public abstract class CompositeSystemParam : ISystemParam, IAddedParam
 {
 	private readonly List<ISystemParam> _params = new();
 	// The inner params' Fetch as delegates: an interface call per param per frame went through the
@@ -100,6 +100,12 @@ public abstract class CompositeSystemParam : ISystemParam
 	{
 		_params.Add(param);
 		return param;
+	}
+
+	void IAddedParam.OnAdded(App app)
+	{
+		foreach (var p in _params)
+			(p as IAddedParam)?.OnAdded(app);
 	}
 
 	public virtual void Initialize(App app)
@@ -1637,6 +1643,8 @@ public class ParameterizedSystem : ISystem
 	internal void SetApp(App app)
 	{
 		_app = app;
+		foreach (var param in _parameters)
+			(param as IAddedParam)?.OnAdded(app);
 	}
 
 	public void Run(TinyEcs.World world)

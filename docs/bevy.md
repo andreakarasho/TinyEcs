@@ -403,6 +403,24 @@ before it, or an event seen while that does not hold is gone for the condition:
 .RunIf((EventReader<ScoreEvent> r) => r.HasEvents)
 ```
 
+### `RemovedComponents<T>`
+
+The entities that lost a component since this system last ran, by `Remove` or with the entity itself:
+
+```csharp
+app.AddSystem((RemovedComponents<Burning> removed, Commands commands) =>
+{
+    foreach (var entity in removed.Read())
+        commands.Spawn().Insert(new Smoke { From = entity });
+}).InStage(Stage.PostUpdate).Build();
+```
+
+- Each system sees each removal once, from when it was added to the app on, also when a `RunIf` kept it from running for long (Bevy
+  forgets after two frames). What it has not seen is kept, 8 bytes each: a system that never runs again keeps all.
+- Commands apply at the end of a stage: a later stage sees the removal in the same frame, an earlier one in the next.
+- The entity may be gone, or have the component again. For the value it had, observe `OnRemove<T>`.
+- Types that no system asks for are not recorded.
+
 ### States — `Res<State<T>>` / `ResMut<NextState<T>>`
 
 ```csharp
@@ -457,7 +475,7 @@ app.AddSystem(Fight).InStage(Stage.Update).RunIfState(Phase.Battle).Build();
   A computed state cannot be set.
 - All change together, after the frame; with `app.SetState` at once. With such states in the app, everything is left before anything is entered:
   `OnExit` from the sub-state up to what it depends on, `OnEnter` the other way. Without any, each state is left and entered in turn.
-- A source that changes while the result stays the same is no transition. Bevy runs `OnExit` and `OnEnter` again there.
+- A source that changes while the result stays the same is no transition. Bevy runs `OnExit` and `OnEnter` again for one with a single source.
 
 ### `RunIf`
 Gate a system on any system-parameter-driven condition. Multiple conditions
