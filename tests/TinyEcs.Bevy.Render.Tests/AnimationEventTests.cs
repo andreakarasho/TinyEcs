@@ -124,6 +124,15 @@ public sealed class AnimationEventTests : AnimationScene
 	}
 
 	[Fact]
+	public void FrameThatStopsAHairBeforeTheEndHasPassedAll()
+	{
+		var active = Played(Abc()).Active.Repeat().SetSpeed(1.2716041f).SeekTo(0.7368043f);
+		Assert.Equal("cab", Written(1, 0.9933876f));
+		// Rounded to the end, which is the start.
+		Assert.Equal((0f, 1), (active.SeekTime, active.Completions));
+	}
+
+	[Fact]
 	public void SpeedCounts()
 	{
 		Played(Abc()).Active.SetSpeed(2);
@@ -168,6 +177,24 @@ public sealed class AnimationEventTests : AnimationScene
 			active.SetWeight(0);
 
 		Assert.Equal("- -", Written(2, why == "time" ? float.NaN : 0.25f));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void NothingWhileOneWithoutLengthStands(bool repeats)
+	{
+		var clip = _clips.Add(new AnimationClip());
+		AddMark(clip, 0, 'a');
+		var active = Played(clip).Active.SetSpeed(0);
+		if (repeats)
+			active.Repeat();
+		Assert.Equal("- -", Written(2));
+		Assert.Equal(repeats ? 2 : 1, active.Completions);
+		// It was not triggered yet, also when it is at its end.
+		active.Repeat().SetSpeed(1);
+		Assert.Equal("a a", Written(2));
+		Assert.Equal("a", Written(1, 0));
 	}
 
 	[Fact]
@@ -360,6 +387,68 @@ public sealed class AnimationEventTests : AnimationScene
 
 		Assert.Equal("a -", Written(2));
 		Assert.Equal("", own);
+	}
+
+	[Fact]
+	public void FrameThatThrewLeavesNoEvents()
+	{
+		Played(Abc());
+		var throws = true;
+		_app.AddSystem((Res<Time> _) =>
+		{
+			if (throws)
+				throw new InvalidOperationException("once");
+		}).InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Before(TransformSystems.Propagate).Build();
+
+		Assert.Throws<InvalidOperationException>(() => Frame(0.25f));
+		throws = false;
+		Assert.Equal("- b", Written(2));
+	}
+
+	[Fact]
+	public void NothingComesAgainWhileTheSetDoesNotRun()
+	{
+		var runs = true;
+		_app.ConfigureSets(AnimationSystems.Animate).RunIf(_ => runs);
+		Played(Abc());
+		Assert.Equal("a", Written(1));
+		runs = false;
+		Assert.Equal("- -", Written(2));
+	}
+
+	/// <summary>No scheduler knows what an observer touches.</summary>
+	[Fact]
+	public void ObserversRunBesideNoOtherSystem()
+	{
+		using var executor = new ThreadedSystemExecutor(3);
+		var app = new App(new World(), executor);
+		app.AddPlugin(new AnimationPlugin());
+		app.AddResource(new List<string>());
+		var clip = new AnimationClip();
+		clip.AddEvent(0, new Mark('a'));
+		clip.Duration = 1;
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		var player = app.GetWorld().Entity().Set(new AnimationPlayer()).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) });
+		player.Get<AnimationPlayer>().Play(node);
+
+		var (inside, overlaps) = (0, 0);
+		void Write(List<string> names, string name)
+		{
+			Interlocked.Increment(ref inside);
+			// Long enough for the other to come, if it may.
+			if (SpinWait.SpinUntil(() => Volatile.Read(ref inside) > 1, 200))
+				Interlocked.Increment(ref overlaps);
+			else
+				names.Add(name);
+			Interlocked.Decrement(ref inside);
+		}
+		app.AddObserver<On<Mark>, ResMut<List<string>>>((_, names) => Write(names.Value, "observer"));
+		app.AddSystem((ResMut<List<string>> names) => Write(names.Value, "system")).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		app.GetResource<Time>().Frame = 0.25f;
+		app.Update();
+
+		Assert.Equal(0, overlaps);
+		Assert.Equal(["observer", "system"], app.GetResource<List<string>>().Order());
 	}
 
 	/// <summary>Against an animation that goes eighths of a second, one after the other. In those all numbers are exact.</summary>

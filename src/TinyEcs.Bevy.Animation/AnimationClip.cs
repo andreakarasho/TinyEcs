@@ -70,6 +70,7 @@ public sealed class AnimationClip
 	private float _duration;
 
 	/// <summary>Length in seconds: the last key of all curves or the last event, unless it was set. Events after it are not triggered.</summary>
+	/// <remarks>When it is set shorter while an animation is beyond the new end, what lies at that end is triggered, perhaps a second time.</remarks>
 	/// <exception cref="ArgumentOutOfRangeException">Set below 0, or to what is not finite.</exception>
 	public float Duration
 	{

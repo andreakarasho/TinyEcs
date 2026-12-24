@@ -54,6 +54,8 @@ public struct AnimationPlugin : IPlugin
 			ResMut<PassedEvents> events,
 			Res<Time> time) =>
 		{
+			// Those of a frame that threw before they were triggered.
+			events.Value.Found.Clear();
 			foreach (var (player, handle) in players)
 			{
 				if (player.Ref.State is not { } state)
@@ -75,12 +77,14 @@ public struct AnimationPlugin : IPlugin
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
 
 		// A trigger runs its observers as soon as its system ends. Those of the players' system would see the pose of the last frame.
+		// It runs beside no other system, as the scheduler does not know what the observers touch.
 		app.AddSystem((ResMut<PassedEvents> events, Commands commands) =>
 		{
 			foreach (var (player, passed) in events.Value.Found)
 				passed.Trigger(commands, player);
+			// The system that finds them may have a condition, and not run in the next frame.
 			events.Value.Found.Clear();
-		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).SingleThreaded().Build();
 	}
 
 	/// <summary>The events of the frame, from the system that finds them to the one that triggers them.</summary>

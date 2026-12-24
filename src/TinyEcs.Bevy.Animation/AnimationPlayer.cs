@@ -41,7 +41,7 @@ public sealed class ActiveAnimation
 	/// <summary>Where an animation went in a frame, for the events of its clip. The default is nowhere.</summary>
 	/// <param name="From">Included, unless it is a given end.</param>
 	/// <param name="To">Not included. After an end that it stays at it is the other one, from which it did not go on.</param>
-	/// <param name="Ends">How often it came to an end, which is included: 0, 1, or 2 when it passed the whole clip.</param>
+	/// <param name="Ends">How often it came to an end, which is included: 0, 1, or 2 when it passed the whole clip. 0 for one that stands.</param>
 	/// <param name="IsBackwards">Whether it went from late to early.</param>
 	/// <param name="IsFromGivenEnd">Whether the events at <paramref name="From"/> were triggered when it came there.</param>
 	internal readonly record struct Way(float From, float To, int Ends, bool IsBackwards, bool IsFromGivenEnd);
@@ -157,12 +157,13 @@ public sealed class ActiveAnimation
 
 		// From beyond an end it is as from that end: the rounds between were not passed in this frame.
 		from = Math.Clamp(from, 0, duration);
-		var ends = Math.Abs(moved) < duration ? 1 : 2;
+		// One without a length comes to its end also when it stands, but then it passes nothing.
+		var ends = Speed == 0 ? 0 : Math.Abs(moved) < duration ? 1 : 2;
 		if (_repeat.Left(Completions) is { } left && rounds >= left)
 		{
 			Completions += left;
 			SeekTime = isBackwards ? 0 : duration;
-			_isAtGivenEnd = true;
+			_isAtGivenEnd |= ends > 0;
 			return new(from, isBackwards ? duration : 0, Math.Min(left, ends), isBackwards, isFromGivenEnd);
 		}
 		Completions = (int)Math.Min(Completions + rounds, int.MaxValue);
@@ -170,8 +171,9 @@ public sealed class ActiveAnimation
 		// Rounded up to the end, it would count that once more.
 		if (!isBackwards && SeekTime >= duration)
 			SeekTime = 0;
-		_isAtGivenEnd = false;
-		return new(from, SeekTime, (int)Math.Min(rounds, ends), isBackwards, isFromGivenEnd);
+		_isAtGivenEnd &= ends == 0;
+		// Not the time that was rounded: from 0 it would have passed nothing of this round.
+		return new(from, (float)rest, (int)Math.Min(rounds, ends), isBackwards, isFromGivenEnd);
 	}
 }
 
