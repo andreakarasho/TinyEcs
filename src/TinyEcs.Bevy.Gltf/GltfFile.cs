@@ -86,6 +86,8 @@ internal sealed class NodeData
 	public Vector3 Scale = Vector3.One;
 	public int[] Children = [];
 	public int? Mesh, Skin, Camera, Light;
+	/// <summary>One for each morph target of its mesh; null for those of the mesh.</summary>
+	public float[]? Weights;
 }
 
 internal sealed class SkinData
@@ -112,7 +114,14 @@ internal sealed class MeshData
 	public string? Name;
 	/// <summary>Only those of triangles: empty when the mesh is all lines or points.</summary>
 	public List<PrimitiveData> Primitives = [];
+	/// <summary>One for each morph target. Each primitive has as many targets, or none.</summary>
+	public float[] Weights = [];
+	/// <summary>One for each morph target, or none at all.</summary>
+	public string[] TargetNames = [];
 }
+
+/// <summary>What a morph target moves, as differences: one for each vertex, or null. Two are equal when they have the same arrays.</summary>
+internal readonly record struct TargetData(Vector3[]? Positions, Vector3[]? Normals, Vector3[]? Tangents);
 
 /// <summary>Triangles of one material. Primitives that use the same accessor share its array.</summary>
 internal sealed class PrimitiveData
@@ -124,6 +133,7 @@ internal sealed class PrimitiveData
 	/// <summary>Both or none.</summary>
 	public VertexJoints[]? Joints;
 	public Vector4[]? JointWeights;
+	public TargetData[] Targets = [];
 	/// <summary>A list of triangles; null when the positions are one already.</summary>
 	public uint[]? Indices;
 	/// <summary>Null for the material that the format calls default: a <see cref="MaterialData"/> as it is made.</summary>

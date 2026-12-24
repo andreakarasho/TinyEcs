@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, gizmos) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -68,8 +68,8 @@ if (model is not null && !Model.TryAdd(app, model, hasKeys: screenshot is null))
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still, Characters = characters });
-	times = new(app, characters == 0 ? $"{count} cubes" : $"{count} cubes and {characters} characters", screenshot is null ? null : size * scale);
+	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still, Characters = characters, Faces = faces });
+	times = new(app, characters == 0 ? $"{count} cubes" : $"{count} cubes and {characters} characters{(faces ? " with faces" : "")}", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
 	// Which way a list went in the end is not public: this says what decides it.
 	var device = app.GetResource<RenderApp>().Device;
@@ -89,6 +89,7 @@ else
 	{
 		app.AddPlugin(new FlyCameraPlugin());
 		app.AddPlugin(new EffectKeysPlugin());
+		app.AddPlugin(new HighlightPlugin());
 	}
 }
 

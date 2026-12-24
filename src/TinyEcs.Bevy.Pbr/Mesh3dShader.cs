@@ -36,6 +36,9 @@ internal static class Mesh3dShader
 			@location(10) tinyecs_skin_before: u32,
 			@location(11) joints: vec4u,
 			@location(12) weights: vec4f,
+			// Where the list of the morph targets that it shows begins, and the number of the vertex in the mesh.
+			@location(13) tinyecs_list: u32,
+			@location(14) tinyecs_vertex: u32,
 		#else
 		#ifdef PREPASS
 			// Where it was in the last frame.
@@ -87,8 +90,28 @@ internal static class Mesh3dShader
 			return sum;
 		}
 
+		// MorphDifference: three floats, and six half floats in pairs.
+		@group(1) @binding(2) var<storage, read> tinyecs_differences: array<array<u32, 6>>;
+		// See MorphLists. For each mesh: where its differences begin and its vertices; how many targets are on and where its list of the last frame begins; and each of those targets with its weight.
+		@group(1) @binding(3) var<storage, read> tinyecs_lists: array<vec2u>;
+
+		// The place in the differences, by the number of what is on.
+		fn tinyecs_difference(list: u32, i: u32, vertex: u32) -> u32 {
+			let mesh = tinyecs_lists[list];
+			return mesh.x + tinyecs_lists[list + 2 + i].x * mesh.y + vertex;
+		}
+
 		fn mesh3d_vertex(unbent: VertexInput) -> VertexOutput {
 			var in = unbent;
+			let state = tinyecs_lists[in.tinyecs_list + 1];
+			for (var i = 0u; i < state.x; i++) {
+				let weight = bitcast<f32>(tinyecs_lists[in.tinyecs_list + 2 + i].y);
+				let moved = tinyecs_differences[tinyecs_difference(in.tinyecs_list, i, in.tinyecs_vertex)];
+				let last = unpack2x16float(moved[4]);
+				in.position += weight * bitcast<vec3f>(vec3u(moved[0], moved[1], moved[2]));
+				in.normal += weight * vec3f(unpack2x16float(moved[3]), last.x);
+				in.tangent += weight * vec4f(last.y, unpack2x16float(moved[5]), 0);
+			}
 			// Not of its entity: the joints alone say where a mesh is that they bend.
 			let bent = tinyecs_bend(in.tinyecs_skin, in.joints, in.weights);
 			in.x_axis = bent[0];
@@ -105,8 +128,13 @@ internal static class Mesh3dShader
 			let side = select(1.0, -1.0, dot(normals[2], in.z_axis) < 0);
 		#ifdef PREPASS
 		#ifdef SKINNED
+			var before = unbent.position;
+			for (var i = 0u; i < tinyecs_lists[state.y + 1].x; i++) {
+				let moved = tinyecs_differences[tinyecs_difference(state.y, i, in.tinyecs_vertex)];
+				before += bitcast<f32>(tinyecs_lists[state.y + 2 + i].y) * bitcast<vec3f>(vec3u(moved[0], moved[1], moved[2]));
+			}
 			let last = tinyecs_bend(in.tinyecs_skin_before, in.joints, in.weights);
-			let previous = vec4f(mat3x3f(last[0], last[1], last[2]) * in.position + last[3], 1);
+			let previous = vec4f(mat3x3f(last[0], last[1], last[2]) * before + last[3], 1);
 		#else
 			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
 		#endif

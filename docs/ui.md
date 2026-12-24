@@ -370,6 +370,9 @@ widget.
 `UiPickCache` (`Topmost`, `TopmostMovable`, `TopmostWith(query)`, `Hits`,
 `IsTopmostWindow`); answers for the cached pointer position are free.
 
+With a `PickingPlugin` the same hit-test decides what of the world is under the UI, and nodes also get the
+`Pointer...` events that meshes and sprites get: see [Picking](render.md#picking).
+
 Pixel-perfect picking — set the hook on `UiLayoutContext`:
 ```csharp
 app.GetResource<UiLayoutContext>().PixelHitTest =

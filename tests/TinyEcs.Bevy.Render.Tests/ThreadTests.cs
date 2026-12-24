@@ -205,12 +205,16 @@ public class ThreadTests
 		using var executor = new ThreadedSystemExecutor(workers);
 		var together = Animated(executor);
 		// To the bit.
-		Assert.Equal(MemoryMarshal.AsBytes<Transform>(alone).ToArray(), MemoryMarshal.AsBytes<Transform>(together).ToArray());
-		Assert.Equal(alone.Length, alone.Select(transform => transform.Translation).Distinct().Count());
+		Assert.Equal(MemoryMarshal.AsBytes<Transform>(alone.Transforms).ToArray(), MemoryMarshal.AsBytes<Transform>(together.Transforms).ToArray());
+		Assert.Equal(MemoryMarshal.AsBytes<float>(alone.Weights).ToArray(), MemoryMarshal.AsBytes<float>(together.Weights).ToArray());
+		Assert.Equal(alone.Transforms.Length, alone.Transforms.Select(transform => transform.Translation).Distinct().Count());
+		// Every second target has them, 1 to 5. Of so many numbers a few are the same by chance.
+		Assert.Equal(300 * (1 + 3 + 5 + 2 + 4) * 2, alone.Weights.Length);
+		Assert.InRange(alone.Weights.Distinct().Count(), 8900, 9000);
 	}
 
-	/// <summary>Where the 20 targets of each of 300 characters are after some frames of two clips and a fade, with a third added to all but some.</summary>
-	private static Transform[] Animated(SystemExecutor executor)
+	/// <summary>Where the 20 targets of each of 300 characters are, and the weights of every second, after some frames of two clips and a fade, with a third added to all but some.</summary>
+	private static (Transform[] Transforms, float[] Weights) Animated(SystemExecutor executor)
 	{
 		const int characters = 300, targets = 20;
 		var app = new App(new World(), executor) { FewThings = 1 };
@@ -228,6 +232,8 @@ public class ThreadTests
 				clip.AddCurve(id, AnimationCurve.Rotation([0, 0.7f], [new(Any(), 1), new(Any(), -1)]));
 				if (i % 3 == 0)
 					clip.AddCurve(id, AnimationCurve.Scale([0, 0.3f], [Any(), Any()]));
+				if (i % 2 == 0)
+					clip.AddCurve(id, AnimationCurve.Weights([0, 0.4f, 1.1f], [.. Enumerable.Range(0, 18).Select(_ => random.NextSingle())], 6));
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}).ToArray();
@@ -260,6 +266,8 @@ public class ThreadTests
 				var entity = world.Entity().Set(new Transform()).Set(AnimationTargetId.FromNames($"bone {i}")).Set(new AnimatedBy { Player = player });
 				if (random.Next(4) == 0)
 					entity.Set(new Extra());
+				if (i % 2 == 0)
+					entity.Set(new MorphWeights(new float[1 + i % 5]));
 				entities.Add(entity);
 			}
 		}
@@ -267,7 +275,7 @@ public class ThreadTests
 		app.GetResource<Time>().Frame = 0.1f;
 		for (var frame = 0; frame < 5; frame++)
 			app.Update();
-		return [.. entities.Select(entity => entity.Get<Transform>())];
+		return ([.. entities.Select(entity => entity.Get<Transform>())], [.. entities.Where(entity => entity.Has<MorphWeights>()).SelectMany(entity => entity.Get<MorphWeights>().Weights.ToArray())]);
 	}
 
 	[GpuFact]

@@ -1,0 +1,217 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Input;
+
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>
+/// Component: what the pointer does with an entity that it is over. Without it, and as <c>default</c>, the entity gets events and hides what is behind it. It is asked of the entity
+/// that is hit alone, not of its parents. Backends may be told to look only at entities that have it: see <see cref="SpritePickingSettings.RequireMarkers"/>.
+/// </summary>
+public struct Pickable
+{
+	// Turned around, so that the default is what an entity without the component does.
+	private bool _letsThrough, _isDeaf;
+
+	/// <summary>Whether what is behind it is not under the pointer. True unless set.</summary>
+	public bool ShouldBlockLower { readonly get => !_letsThrough; set => _letsThrough = !value; }
+
+	/// <summary>Whether the pointer can be over it, so that it gets events. True unless set.</summary>
+	public bool IsHoverable { readonly get => !_isDeaf; set => _isDeaf = !value; }
+
+	/// <summary>Neither: as if it were not there.</summary>
+	public static Pickable Ignore => new() { _letsThrough = true, _isDeaf = true };
+}
+
+/// <summary>Where the pointer is on an entity.</summary>
+public struct HitData
+{
+	/// <summary>The camera that shows it there; 0 for the UI.</summary>
+	public ulong Camera;
+	/// <summary>
+	/// How far it is from the near plane of the camera, along the ray, in units of the world. For the UI, how many nodes are in front of it there.
+	/// </summary>
+	public float Depth;
+	/// <summary>The point in the world; null for the UI.</summary>
+	public Vector3? Position;
+	/// <summary>In the world, of length 1: that of the surface there. It points to the front, also when the back is hit. Null for the UI.</summary>
+	public Vector3? Normal;
+}
+
+/// <summary>
+/// Resource: what is under the pointer, by those that know, in <see cref="PickingSystems.Backend"/>. A backend of your own adds to it there. It is empty again after
+/// <see cref="PickingSystems.Hover"/>.
+/// </summary>
+public sealed class PointerHits
+{
+	internal struct Entry
+	{
+		public ulong Entity;
+		public HitData Hit;
+		public float Order;
+		/// <summary>The <see cref="PointerRays.Entry.Turn"/> of the camera.</summary>
+		public int Turn;
+		/// <summary>The <see cref="HitData.Depth"/>, or what it was before it was rounded.</summary>
+		public double Depth;
+		public int Number;
+	}
+
+	internal readonly List<Entry> Entries = [];
+
+	/// <summary>Adds an entity.</summary>
+	/// <param name="entity">One that is hit more than once counts where it is in front. 0 for something that is none, and only hides what is behind it.</param>
+	/// <param name="hit">Where. Of one order what has the least <see cref="HitData.Depth"/> is in front.</param>
+	/// <param name="order">What has a higher one is in front of all with a lower one. That of the world is the <see cref="Camera.Order"/>, that of the UI is above all.</param>
+	public void Add(ulong entity, in HitData hit, float order) => Add(entity, hit, order, 0, hit.Depth);
+
+	internal void Add(ulong entity, in HitData hit, float order, int turn, double depth)
+		=> Entries.Add(new() { Entity = entity, Hit = hit, Order = order, Turn = turn, Depth = depth, Number = Entries.Count });
+
+	// Of equal ones the first added is in front.
+	internal void Sort() => Entries.Sort(static (a, b) => a.Order != b.Order ? b.Order.CompareTo(a.Order)
+		: a.Turn != b.Turn ? b.Turn.CompareTo(a.Turn)
+		: a.Depth != b.Depth ? a.Depth.CompareTo(b.Depth) : a.Number.CompareTo(b.Number));
+}
+
+/// <summary>Resource: the entities that the pointer is over, settled in <see cref="PickingSystems.Hover"/>. Before that it is what was in the last frame.</summary>
+public sealed class HoverMap
+{
+	internal readonly List<(ulong Entity, HitData Hit)> Entries = [];
+
+	/// <summary>The one in front first. More than one only when a <see cref="Pickable"/> lets the pointer through.</summary>
+	public ReadOnlySpan<(ulong Entity, HitData Hit)> Hovered => CollectionsMarshal.AsSpan(Entries);
+
+	/// <summary>Whether the pointer is over an entity itself, and where. A parent of what is hit is not asked.</summary>
+	public bool TryGet(ulong entity, out HitData hit)
+	{
+		foreach (ref readonly var entry in Hovered)
+		{
+			if (entry.Entity == entity)
+			{
+				hit = entry.Hit;
+				return true;
+			}
+		}
+		hit = default;
+		return false;
+	}
+}
+
+/// <summary>Resource: how picking works.</summary>
+public sealed class PickingSettings
+{
+	/// <summary>When false, the pointer is over nothing, and what it held down or dragged is cut off with a <see cref="PointerCancel"/>.</summary>
+	public bool IsEnabled { get; set; } = true;
+	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms. By <see cref="Time.Real"/>, also while the game is paused. <c>SdlWindowPlugin</c> moves it; a
+	/// host of your own has to.</summary>
+	public TimeSpan MultiClickInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+}
+
+/// <summary>The sets of <see cref="PickingPlugin.PickingStage"/>, in this order.</summary>
+public static class PickingSystems
+{
+	/// <summary>Finds the cameras that the pointer is over.</summary>
+	internal static readonly SystemSet Rays = new("picking:rays");
+	/// <summary>Fills <see cref="PointerHits"/>.</summary>
+	public static readonly SystemSet Backend = new("picking:backend");
+	/// <summary>Settles the <see cref="HoverMap"/>, and sends the events.</summary>
+	public static readonly SystemSet Hover = new("picking:hover");
+}
+
+/// <summary>
+/// Sends events to the entities under the mouse: <see cref="PointerOver"/>, <see cref="PointerClick"/>, <see cref="PointerDrag"/> and others. What is under it say backends:
+/// <see cref="SpritePickingPlugin"/>, <c>MeshPickingPlugin</c> of <c>TinyEcs.Bevy.Pbr</c>, both of which add this, and <c>UiRenderPlugin</c> by itself.
+/// </summary>
+public struct PickingPlugin : IPlugin
+{
+	/// <summary>After <see cref="Stage.PostUpdate"/> and the layout of the UI, before <see cref="Stage.Last"/>: a hit is where the entity is drawn in this frame.</summary>
+	public static readonly Stage PickingStage = Stage.Custom("Picking");
+
+	/// <inheritdoc/>
+	public readonly void Build(App app)
+	{
+		app.AddPlugin(new CameraPlugin());
+		app.AddPlugin(new InputPlugin());
+		app.AddPlugin(new TimePlugin());
+		app.AddResource(new PointerHits());
+		app.AddResource(new HoverMap());
+		app.AddResource(new PointerRays());
+		if (!app.HasResource<PickingSettings>())
+			app.AddResource(new PickingSettings());
+
+		app.AddStage(PickingStage).After(Stage.PostUpdate).Before(Stage.Last);
+		app.ConfigureSets(PickingSystems.Rays, PickingSystems.Backend, PickingSystems.Hover).Chain();
+		// A chain does not reach across a set without systems.
+		app.ConfigureSets(PickingSystems.Rays).Before(PickingSystems.Hover);
+
+		app.AddSystem((
+			Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
+			Res<MouseInput> mouse, Res<ClearColor> clear, Res<PickingSettings> settings, ResMut<PointerRays> rays) =>
+			rays.Value.Find(cameras, settings.Value.IsEnabled ? mouse.Value.Position : null, clear.Value.Value))
+			.InStage(PickingStage).InSet(PickingSystems.Rays).Build();
+
+		var world = app.GetWorld();
+		app.AddSystem((Commands commands, ResMut<PointerHits> hits, ResMut<HoverMap> map, Res<PickingSettings> settings, Res<MouseInput> mouse, Res<Time.Real> time,
+			Query<View<Pickable>> pickables, Query<View<Parent>> parents, Local<PointerState> state) =>
+			state.Value.Update(world, commands, hits.Value, map.Value, settings.Value, mouse.Value, time.Value.Total, pickables, parents))
+			.InStage(PickingStage).InSet(PickingSystems.Hover).Build();
+	}
+}
+
+/// <summary>Resource: a ray for each camera that the pointer is over.</summary>
+internal sealed class PointerRays
+{
+	public struct Entry
+	{
+		public ulong Camera;
+		public int Order, Spawned;
+		/// <summary>How many cameras of the same order draw before it.</summary>
+		public int Turn;
+		public Ray3d Ray;
+		/// <summary>To where the camera sees; infinite for a perspective, which <see cref="Frustum"/> ends.</summary>
+		public float Length;
+		public RenderLayers Layers;
+		public Frustum Frustum;
+		public bool Is3d;
+		/// <summary>Whether it covers what cameras before it drew.</summary>
+		public bool Covers;
+	}
+
+	/// <summary>In the order in which they draw. Those that nothing is seen of are left out.</summary>
+	public readonly List<Entry> Entries = [];
+
+	/// <param name="cameras">All.</param>
+	/// <param name="pointer">In the window, in logical pixels; null for nowhere.</param>
+	/// <param name="clear">Of cameras that do not choose their own.</param>
+	public void Find(Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras, Vector2? pointer, Color clear)
+	{
+		Entries.Clear();
+		if (pointer is not { } at)
+			return;
+		foreach (var (entity, cameraPtr, global, layers, spawned) in cameras)
+		{
+			ref readonly var camera = ref cameraPtr.Ref;
+			var within = at - camera.LogicalViewportOffset;
+			if (!camera.Draws || camera.Kind == Camera.Marker.None || camera.Target.Image != default
+				|| !(within.X >= 0 && within.Y >= 0 && within.X < camera.LogicalViewportSize.X && within.Y < camera.LogicalViewportSize.Y)
+				|| camera.ViewportToWorld(global.Ref, at, out var length) is not { } ray)
+				continue;
+			Entries.Add(new()
+			{
+				Camera = entity.Ref, Order = camera.Order, Spawned = spawned.IsValid() ? spawned.Ref.Number : 0,
+				Ray = ray, Length = length, Layers = layers.IsValid() ? layers.Ref : new(), Frustum = camera.Frustum, Is3d = camera.Is3d,
+				Covers = camera.ClearColor.Kind switch { ClearColorConfig.Mode.None => false, ClearColorConfig.Mode.Custom => camera.ClearColor.Color.A >= 1, _ => clear.A >= 1 },
+			});
+		}
+		// As ExtractedViews.
+		Entries.Sort(static (a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Spawned.CompareTo(b.Spawned));
+		for (var i = 1; i < Entries.Count; i++)
+		{
+			if (Entries[i].Order == Entries[i - 1].Order)
+				Entries[i] = Entries[i] with { Turn = Entries[i - 1].Turn + 1 };
+		}
+		var last = Entries.FindLastIndex(static entry => entry.Covers);
+		if (last > 0)
+			Entries.RemoveRange(0, last);
+	}
+}

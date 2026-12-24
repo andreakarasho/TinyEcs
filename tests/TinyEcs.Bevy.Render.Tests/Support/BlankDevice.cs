@@ -115,8 +115,11 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The draws of the last frame. An indirect call is one, whatever its count is.</summary>
 	public int Draws { get; private set; }
 
-	/// <summary>Whether it fills <see cref="Drawn"/> and <see cref="Data"/>.</summary>
+	/// <summary>Whether it fills <see cref="Drawn"/>, <see cref="Data"/> and <see cref="Writes"/>.</summary>
 	public bool KeepsData;
+
+	/// <summary>Each write into a buffer, by its label.</summary>
+	public readonly List<(string Label, ulong Offset, int Bytes)> Writes = [];
 
 	/// <summary>Where a call of <see cref="PassEncoder.DrawIndexedIndirect"/> has its numbers.</summary>
 	public readonly record struct IndirectCall(BufferId Buffer, ulong Offset, int Count);
@@ -418,6 +421,7 @@ public sealed class BlankDevice : RenderDevice
 		item.IsOfCpu = true;
 		if (KeepsData)
 		{
+			Writes.Add((item.Label, offset, data.Length));
 			// A new one, as draws of the last frame may be looked at that had the old.
 			var all = new byte[Math.Max(item.Data?.Length ?? 0, (int)offset + data.Length)];
 			item.Data?.CopyTo(all, 0);

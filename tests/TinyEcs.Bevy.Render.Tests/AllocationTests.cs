@@ -115,9 +115,9 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends, and so do two groups of gizmos.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen, the bar that bends and the face on a skeleton. The other bar and the other face blend, and so do two groups of gizmos.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 7 : 6, 1, 6), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 8 : 7, 1, 7), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
@@ -174,6 +174,7 @@ public sealed class AllocationTests : UiScene
 			{
 				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
 				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
+				clip.AddCurve(id, AnimationCurve.Weights([0, 1], [.. new float[70], .. Enumerable.Repeat(x, 70)], 70));
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
@@ -197,15 +198,16 @@ public sealed class AllocationTests : UiScene
 		{
 			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
 			foreach (var id in ids)
-				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID });
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID }).Set(new MorphWeights(new float[70]));
 		}
 		app.GetResource<Time>().Frame = 1f / 64;
 		Assert.Equal(10, app.PartsFor(characters * targets));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
-		var before = last.Get<Transform>().Translation.X;
+		var before = (last.Get<Transform>().Translation.X, last.Get<MorphWeights>()[69]);
 		app.Update();
-		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
+		Assert.NotEqual(before.X, last.Get<Transform>().Translation.X);
+		Assert.NotEqual(before.Item2, last.Get<MorphWeights>()[69]);
 
 		// Nor when what plays is started anew in each frame, and fades there and back.
 		var frame = 0;

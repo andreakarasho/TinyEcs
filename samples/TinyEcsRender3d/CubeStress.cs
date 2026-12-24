@@ -24,6 +24,8 @@ sealed class CubeStress : IPlugin
 	public float Range;
 	/// <summary>How many figures walk on the spot between the cubes, each at another time of the walk. They need an <see cref="AnimationPlugin"/>.</summary>
 	public int Characters;
+	/// <summary>Whether each figure has a face of <see cref="Character.ManyExpressions"/>, about five of them on at a time, moved by the clip of the walk.</summary>
+	public bool Faces;
 	/// <summary>The cubes do not turn, and the figures stand, without a player.</summary>
 	public bool Still;
 
@@ -80,7 +82,7 @@ sealed class CubeStress : IPlugin
 
 		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
 		{
-			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value, walksOnly: true);
+			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value, walksOnly: true, Faces ? Character.ManyExpressions : 0);
 			var columns = (int)MathF.Ceiling(MathF.Sqrt(Characters));
 			for (var i = 0; i < Characters; i++)
 			{

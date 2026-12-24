@@ -14,7 +14,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Animation` | Moves models with joints, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Animation` | Moves models with joints and faces, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
@@ -652,7 +652,7 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
   prepass, so the shader does not compile there.
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
-- **A mesh that joints bend** needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
+- **A mesh that joints bend**, or that has a [face](animation.md#faces), needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
 - WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
 
 ### Many things
@@ -668,7 +668,7 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 | Things at rest | A comparison each, their transform and their visibility. With culling on the GPU nothing is sent; on the CPU what is seen is sent in every frame. |
 | Things that move | The same, and with culling on the GPU their matrices are sent. |
 | Things that come and go | The list of their material type is made anew in that frame, and all of it is sent. |
-| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, in view or not. They have a list of their own beside that of the other things of their material type. |
+| [Characters with joints](animation.md) | Where each joint is, computed and sent in every frame, moving or not, in view or not. They have a list of their own beside that of the other things of their material type. Those with a [face](animation.md#faces) send which expressions are on, too. |
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
@@ -730,7 +730,8 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 - **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
   `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
-- **Not read:** morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
+- **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
+- **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
   `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
   `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
@@ -821,6 +822,9 @@ removed.
 All meshes, 2D and 3D, share a few buffers. The first holds 1 MiB; when none has room the next is twice as large as the largest, up to 256 MiB or what the device takes. None ever grows, so
 nothing is copied. A mesh that is changed stays where it is while it fits, and one that grows gets twice the room it had, if that is to be had. A mesh without `Indices` gets 0, 1, 2 and so on.
 In a vertex shader, `@builtin(vertex_index)` counts from where the mesh begins in its buffer, not from 0.
+
+`MorphTargets` are the [expressions of a face](animation.md#made-in-code). They take 24 bytes on the GPU for each vertex and target, and as much again in main memory beside the arrays of the mesh: 6 MB for a head of 5,000 vertices with 52 of them. Those of all meshes lie in one buffer, which begins with 1 MiB,
+grows to twice its size as long as the device takes that, and never shrinks. A mesh for which it has no room is reported and drawn at rest, until that mesh changes.
 
 ### Shaders
 
@@ -1347,6 +1351,122 @@ painter with a buffer of its own.
 - Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
   between letters. There is no shaping for complex scripts and no right-to-left text.
 
+## Picking
+
+Events for what is under the mouse: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
+needed:
+
+```csharp
+app.AddPlugin(new SpritePickingPlugin());   // Sprite and Mesh2d, after RenderPlugin or WgpuPlugin
+app.AddPlugin(new MeshPickingPlugin());     // Mesh3d, after PbrPlugin; in TinyEcs.Bevy.Pbr
+```
+
+Then observe an entity. An event goes up to the parents, so a model hears of a click on any part of it:
+
+```csharp
+gltf.Load("Content/car.glb").Spawn(commands)
+    .Observe<On<PointerClick>>(click =>
+    {
+        if (click.Event.Button == PointerButton.Primary && click.Event.Hit.Position is { } point)
+            Console.WriteLine($"{click.EntityId} was hit at {point}, {click.Event.Hit.Depth} away");
+    });
+```
+
+`EntityId` is the part that was hit. `click.Propagate(false)` keeps an event from the parents. With `app.AddObserver<On<PointerClick>>(...)` you hear of all entities, once for each event, and can ask for
+system parameters.
+
+| Event | When |
+|---|---|
+| `PointerOver`, `PointerOut` | The pointer came over an entity, or is not over it any more: also when the entity moves, or another one gets in front |
+| `PointerEnter`, `PointerLeave` | The same for an entity with all that is below it: not when the pointer goes from one part of a model to another. They do not go up: each entity hears its own |
+| `PointerMove` | The pointer moved, and is over it |
+| `PointerPress`, `PointerRelease` | A button went down or up over it. `Count` is 2 for a double click |
+| `PointerClick` | It went down and up over the same entity, also after a drag |
+| `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
+| `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
+| `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
+
+Each has the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
+So this moves a sprite with the mouse, where a unit is a pixel:
+
+```csharp
+app.AddObserver<On<PointerDrag>, Query<Data<Transform>, With<Sprite>>>((drag, sprites) =>
+{
+    if (sprites.TryGet(drag.EntityId, out var row))
+    {
+        var (_, transform) = row;
+        transform.Ref.Translation += new Vector3(drag.Event.Delta.X, -drag.Event.Delta.Y, 0);
+    }
+});
+```
+
+Without events, `Res<HoverMap>` says what the pointer is over, the one in front first.
+
+- **When.** In a stage of its own, after `Stage.PostUpdate` and the layout of the UI: what is hit is where it is drawn in this frame, also when it moves and the mouse rests. Observers run at its end,
+  and what they move is drawn in the next frame. An entity that is gone hears nothing; what it was dragged over gets its `PointerDragLeave`.
+- **Meshes** are hit by their triangles, from the sides that the `CullMode` of their material shows, and characters as their joints and faces bend them. What an alpha mask cuts out is hit too.
+  `Mesh2d` is hit from both sides.
+- **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
+  At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
+- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
+  `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
+- **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
+  `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
+
+### What can be picked
+
+Everything, and what is hit hides what is behind it. A `Pickable` on the entity itself, not on its parents, changes that:
+
+```csharp
+commands.Entity(glass).Insert(new Pickable { ShouldBlockLower = false });   // hears, and so does what is behind it
+commands.Entity(wall).Insert(new Pickable { IsHoverable = false });         // hides what is behind it, and hears nothing
+commands.Entity(smoke).Insert(Pickable.Ignore);                             // as if it were not there
+```
+
+With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
+`PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
+
+Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
+out by itself which cameras show its things at the pointer.
+
+### Casting a ray
+
+`MeshRayCast` is a system parameter, and needs `PbrPlugin` but no picking. It finds every `Mesh3d` on a ray, the nearest first:
+
+```csharp
+app.AddSystem((MeshRayCast rays, Query<View<GlobalTransform>, With<Turret>> turrets, Query<Empty, With<Turret>> own) =>
+{
+    foreach (var (_, turret) in turrets)
+    {
+        var ray = new Ray3d { Origin = turret.Ref.Translation, Direction = -Vector3.UnitZ };
+        foreach (var (entity, hit) in rays.CastRay(ray, new MeshRayCastSettings { Visibility = RayCastVisibility.Any, Filter = other => !own.Contains(other) }))
+            Console.WriteLine($"{entity} is {hit.Distance} away, at {hit.Point}");
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- By default you get the nearest hit alone, of what some camera sees. `Visibility` widens that. `EarlyExitTest` says whether the ray ends at an entity: `_ => false` gives all.
+- A hit also has the normal, the texture coordinates, and which triangle it is and where in it.
+- Entities are where they were last drawn: in `Stage.Update` that is the last frame.
+- For the ray of the cursor see [From the cursor to the world](#from-the-cursor-to-the-world).
+
+What the stage costs each frame on one core of the machine under [How fast](#the-render-app), with .NET 10, the shortest frames of three runs:
+
+| Under the pointer | Time |
+|---|---|
+| 100,000 cubes in view | 0.8 ms |
+| 100,000 sprites | 1.9 ms |
+| 100,000 `Mesh2d` | 1.0 to 1.9 ms |
+| A mesh of 1,000,000 triangles | 0.13 ms, and 9 ms when it is first hit or was changed |
+| A character of 51,000 vertices, bent by two joints each | 2.3 ms |
+
+Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
+Frames without an event allocate nothing.
+
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`, a `PointerOut` when the mouse leaves the window,
+an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
+
 ## The window
 
 The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window
@@ -1710,8 +1830,8 @@ Depth of field costs more, the wider the blur. With every pixel at the widest, b
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
-object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints) compiles a whole one, also when something else is drawn with its material already: 0.94 seconds on
-DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. So a game
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: about a second on
+DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. It is the same one for both, so the second of them compiles nothing. So a game
 freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
 each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that.
 
@@ -1746,9 +1866,9 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend, and the fragment shader of a lit 3D material, which has three at once. WebGPU promises eight for each stage.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend or that have a face, and the fragment shader of a lit 3D material, each of which has three at once. WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
-- Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints.
+- Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints or morph targets.
 - Bind groups, one buffer of which gets its offset when the group is set.
 - Targets with 4 samples that are resolved at the end of a pass, and a depth buffer of 32 bit floats.
 - Textures of four half floats, `Rgba16Float`, for cameras with `Hdr`: drawn into and blended, with 4 samples too, and sampled with a linear filter.
@@ -1915,8 +2035,9 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**For meshes that joints bend, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
-matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. `Mesh3dShader.cs` is what it has to compute.
+**For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
+matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
+All three are there for each such mesh: one without a face has an empty list, and one without joints its own matrix. `Mesh3dShader.cs` is what it has to compute.
 
 The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.
@@ -2042,6 +2163,14 @@ Four things changed when meshes with joints began to [move](animation.md):
 - **A file with a damaged animation or skin** was loaded without it. Now it throws an `InvalidDataException`, as with anything else that is damaged, also when animations are left out: with two keys at the same time, for example, or `JOINTS_0` without `WEIGHTS_0`.
 - **A device of yours** has to know two new values of `VertexFormat`, `Uint16x4` and `Unorm16x4`, and let a vertex shader of 3D read a storage buffer. They are used only for meshes with `Joints`. If you bring your own shaders, `tinyecs::mesh3d_vertex` has a [new define](#shaders-1), `SKINNED`.
 
+Five things changed when [faces](animation.md#faces) began to move. The first three matter only for models with morph targets, which were loaded without them before:
+
+- **The weights of the file show** from the first frame on.
+- **They are always drawn as bent meshes are**, also while all weights are 0. So a vertex shader of yours gets `SKINNED` for them, with [what that means](animation.md#a-shader-of-your-own): changes of `x_axis` to `origin` before `mesh3d_vertex` do not count, and one that reads the `previous_` axes is left out of the prepass.
+- **A file with damaged morph targets throws** an `InvalidDataException`, as with wrong numbers of targets or weights. Weights of a mesh that has no targets are only left out, with a warning.
+- **A device of yours** has to let a vertex shader of 3D read three storage buffers instead of one, also for characters without a face. Nothing else is new. If you bring your own shaders, `tinyecs::mesh3d_vertex` with `SKINNED` has [more to do](#shaders-1).
+- **On DirectX 12 the first bent mesh** takes a little longer to compile, also a character without a face: in one measurement its shader for shadow maps 41 instead of 23 ms, that for the prepass 69 instead of 45, and the lit one 0.93 instead of 0.91 seconds, which is less than two runs differ.
+
 One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
@@ -2085,7 +2214,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
 - **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
   0.25 ms more at full load than when the CPU culls.
 - **Characters.** The GPU bends their vertices anew in each pass, and hiding or pausing one saves the CPU little or nothing: see [what does](animation.md#what-it-costs). What is not there yet is [listed](animation.md#what-is-not-there-yet).
-- **Memory for many things.** The buffers of 3D instances, of joints and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
+- **Memory for many things.** The buffers of 3D instances, of joints, of [morph targets](#meshes) and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
   despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
   [prepass](#the-prepass) is freed, when no camera has an effect any more.
 - **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Without the variable it is never chosen: a machine that has nothing else gets "No GPU adapter was found".

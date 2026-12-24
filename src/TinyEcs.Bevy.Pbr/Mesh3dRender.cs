@@ -28,9 +28,9 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 /// the CPU when it cannot: the same in the same order.
 /// </summary>
 /// <remarks>
-/// There is one for the meshes that a <see cref="SkinnedMesh"/> bends, and one for all others. They share the materials. That of bent ones gives its shaders the define <c>SKINNED</c>, in
-/// <c>@group(1)</c> the <see cref="SkinMatrices"/>, and in each pass, not only in the prepass, a fourth vertex buffer, with the <see cref="SkinPlace"/> of each instance, and a fifth with the joints
-/// of each vertex.
+/// There is one for the meshes that a <see cref="SkinnedMesh"/> bends or that show <see cref="MorphWeights"/>, and one for all others. They share the materials. That of bent ones gives its shaders
+/// the define <c>SKINNED</c>, in <c>@group(1)</c> the <see cref="SkinMatrices"/> and the <see cref="MorphLists"/>, and in each pass, not only in the prepass,
+/// a fourth vertex buffer, with the <see cref="SkinPlace"/> of each instance, and a fifth with the joints of each vertex and its number.
 /// </remarks>
 internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : struct, IMaterial<T>
 {
@@ -41,7 +41,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	public static readonly VertexBuffer[] Buffers = [MeshVertex.Buffer, MeshInstance.Buffer, MeshSurface.Buffer];
 
 	// MeshTable.Before of a list of bent meshes, and what bends each vertex.
-	private static readonly VertexBuffer[] s_bent = [.. Buffers, MeshInstance.Buffer with { Attributes = [new(VertexFormat.Uint32, 0, 9), new(VertexFormat.Uint32, sizeof(uint), 10)] }, MeshJoints.Buffer];
+	private static readonly VertexBuffer[] s_bent =
+	[
+		.. Buffers,
+		MeshInstance.Buffer with { Attributes = [new(VertexFormat.Uint32, 0, 9), new(VertexFormat.Uint32, sizeof(uint), 10), new(VertexFormat.Uint32, 2 * sizeof(uint), 13)] },
+		MeshJoints.Buffer,
+	];
 
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
@@ -53,6 +58,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	private readonly Handle<Shader> _vertexShader, _fragmentShader, _prepassFragmentShader, _wholePrepassShader;
 	// Of bent meshes; null for the others.
 	private readonly SkinMatrices? _skins;
+	private readonly MorphLists _faces;
 	// The usual ones; of the prepass; of those with NotShadowReceiver; of those that the prepass left out; and of those that are both.
 	private readonly int[] _usual, _prepass, _unshadowed, _unoccluded, _unshadowedUnoccluded;
 	private readonly int _drawer;
@@ -106,7 +112,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_lights = render.App.GetResource<LightUniforms>();
 		_shadows = render.App.GetResource<ShadowMaps>();
 		_prepasses = render.App.GetResource<Prepasses>();
-		(_materials, _list, _skins) = (materials, list, skins);
+		(_materials, _list, _skins, _faces) = (materials, list, skins, render.App.GetResource<MorphLists>());
 		(_gpuCulling, _culledOnGpu) = (render.App.GetResource<GpuCulling>(), new(_device));
 		var shaders = render.App.GetResource<Mesh3dShaders>();
 		_vertexShader = vertexShader == default ? shaders.Vertex : vertexShader;
@@ -128,7 +134,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	{
 		var list = _list;
 		if (_skins is not null)
-			_materials.UseJoints(_skins.Buffer, _skins.Version);
+			// Each version only goes on, so another sum says that one did.
+			_materials.UseJoints(new(_skins.Buffer, _faces.Differences, _faces.Buffer), _skins.Version + _faces.Version);
 		list.Settle(_game, _materials, _meshes);
 
 		_views = views;
@@ -458,7 +465,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	}
 }
 
-/// <summary>Resource of the render app: the meshes with a <see cref="SkinnedMesh"/> and a material of one type, and what draws them.</summary>
+/// <summary>Resource of the render app: the meshes with a <see cref="SkinnedMesh"/> or a <see cref="MeshMorphWeights"/> and a material of one type, and what draws them.</summary>
 internal sealed class BentMeshes<T>(MeshList<T> list, Mesh3dDrawer<T> drawer) : IDisposable where T : struct, IMaterial<T>
 {
 	public MeshList<T> List => list;

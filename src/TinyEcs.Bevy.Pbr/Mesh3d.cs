@@ -18,7 +18,7 @@ internal static class Mesh3dBounds
 {
 	/// <summary>Gives each <see cref="Mesh3d"/> what it needs, and keeps its <see cref="Aabb"/>.</summary>
 	/// <param name="app">The game.</param>
-	/// <param name="boxes">For those that a <see cref="SkinnedMesh"/> bends.</param>
+	/// <param name="boxes">For those that a <see cref="SkinnedMesh"/> bends or that have a face.</param>
 	public static void AddTo(App app, JointBoxes boxes)
 	{
 		app.RequireComponent<Mesh3d, Transform>(() => new Transform());
@@ -26,7 +26,7 @@ internal static class Mesh3dBounds
 		app.RequireComponent<Mesh3d, Aabb>();
 		app.RequireComponent<Mesh3d, PreviousTransform>();
 
-		app.AddSystem((Query<Data<Read<Mesh3d>, Aabb>, Without<SkinnedMesh>> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
+		app.AddSystem((Query<Data<Read<Mesh3d>, Aabb>, Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>>> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
 		{
 			foreach (var (mesh, box) in entities)
 			{

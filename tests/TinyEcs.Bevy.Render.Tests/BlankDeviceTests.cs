@@ -988,6 +988,7 @@ public sealed class BlankDeviceTests
 			app.AddSystem((Gizmos gizmos) => gizmos.Sphere(default, 1, Color.Red, 32 * _h.App.GetResource<Assets<Mesh>>().Count)).InStage(Stage.Update).Build();
 			Meshes(photo, picture);
 			Bars();
+			Faces();
 			Cubes(photo, picture);
 			Lights(hasPointShadows);
 			_h.Spawn(new Quad());
@@ -1057,6 +1058,21 @@ public sealed class BlankDeviceTests
 			}
 		}
 
+		private void Faces()
+		{
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			{
+				foreach (var hasJoints in new[] { false, true })
+				{
+					var face = World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Face(SkinScene.Bar(), hasJoints)) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) })
+						.Set(new MorphWeights(0.5f, 0, 1)).Set(new MeshMorphWeights());
+					if (hasJoints)
+						face.Set(SkinScene.Skin(World, new()));
+					_things.Add(face.ID);
+				}
+			}
+		}
+
 		private void Lights(bool hasPointShadows)
 		{
 			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
@@ -1108,10 +1124,14 @@ public sealed class BlankDeviceTests
 			ball.GenerateTangents();
 			var bent = Mesh.Sphere(2, 10);
 			(bent.Joints, bent.JointWeights) = (new VertexJoints[bent.Positions.Length], new Vector4[bent.Positions.Length]);
+			// More targets than there is room for so far.
+			var targets = Enumerable.Repeat(new MorphTarget { Positions = new Vector3[ball.Positions.Length] }, 20).ToArray();
 			foreach (var handle in All<Mesh>())
 			{
 				ref var mesh = ref Assets<Mesh>().GetMut(handle);
-				mesh = mesh.Joints is null ? ball : bent;
+				var shape = mesh.Joints is null ? ball : bent;
+				mesh = mesh.MorphTargets is null ? shape
+					: new() { Positions = shape.Positions, Normals = shape.Normals, Tangents = shape.Tangents, Uvs = shape.Uvs, Indices = shape.Indices, Joints = shape.Joints, JointWeights = shape.JointWeights, MorphTargets = targets };
 			}
 			foreach (var handle in All<Shader>())
 				Assets<Shader>().GetMut(handle).Source += "\n// changed";
@@ -1139,7 +1159,10 @@ public sealed class BlankDeviceTests
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
 			for (var i = 0; i < 10; i++)
+			{
 				Bars();
+				Faces();
+			}
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
@@ -1302,7 +1325,8 @@ public sealed class BlankDeviceTests
 			h.Frame();
 		Assert.Empty(h.Errors);
 		Assert.Contains("OPAQUE", device.Defines);
-		Assert.DoesNotContain(device.Live.Concat(device.Defines), name => name.Contains("joint", StringComparison.OrdinalIgnoreCase) || name.Contains("skin", StringComparison.OrdinalIgnoreCase));
+		Assert.DoesNotContain(device.Live.Concat(device.Defines), name => name.Contains("joint", StringComparison.OrdinalIgnoreCase) || name.Contains("skin", StringComparison.OrdinalIgnoreCase)
+			|| name.Contains("morph", StringComparison.OrdinalIgnoreCase));
 	}
 
 	[Fact]

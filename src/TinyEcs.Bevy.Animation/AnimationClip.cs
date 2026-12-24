@@ -42,10 +42,13 @@ public readonly record struct AnimationTargetId(ulong Value)
 /// <summary>The curves that a clip has for one target.</summary>
 internal struct CurveSet
 {
-	public AnimationCurve? Translation, Rotation, Scale;
+	public AnimationCurve? Translation, Rotation, Scale, Weights;
 
 	/// <summary>The value of each curve that is taken away when the clip is added to others.</summary>
 	public Vector4 TranslationFrom, RotationFrom, ScaleFrom;
+
+	/// <summary>The same for each weight of <see cref="Weights"/>; null without that curve.</summary>
+	public float[]? WeightsFrom;
 }
 
 /// <summary>What a clip triggers at a time of it. It does not change, so clips may share it.</summary>
@@ -101,11 +104,16 @@ public sealed class AnimationClip
 			slot = ref set.Scale;
 			from = ref set.ScaleFrom;
 		}
+		else if (curve.Property == AnimatedProperty.Weights)
+			slot = ref set.Weights;
 		if (slot is not null)
 			throw new ArgumentException($"Target {target.Value} has a {curve.Property} curve already.", nameof(curve));
 
 		slot = curve;
-		from = curve.Sample(0);
+		if (curve.Property == AnimatedProperty.Weights)
+			set.WeightsFrom = WeightsAt(curve, null, 0);
+		else
+			from = curve.Sample(0);
 		_curves[target] = set;
 		_duration = Math.Max(_duration, curve.End);
 	}
@@ -129,11 +137,21 @@ public sealed class AnimationClip
 				TranslationFrom = others.Translation?.Sample(seconds) ?? curves.Translation?.Sample(0) ?? default,
 				RotationFrom = others.Rotation?.Sample(seconds) ?? curves.Rotation?.Sample(0) ?? default,
 				ScaleFrom = others.Scale?.Sample(seconds) ?? curves.Scale?.Sample(0) ?? default,
+				WeightsFrom = curves.Weights is null ? null : WeightsAt(curves.Weights, others.Weights, seconds),
 			});
 		}
 		clip._events.AddRange(_events);
 		clip._eventsBackwards.AddRange(_eventsBackwards);
 		return clip;
+	}
+
+	// Those of the reference; for what it does not have, the first key.
+	private static float[] WeightsAt(AnimationCurve curve, AnimationCurve? reference, float seconds)
+	{
+		var weights = new float[curve.Count];
+		curve.Sample(0, weights);
+		reference?.Sample(seconds, weights);
+		return weights;
 	}
 
 	/// <summary>

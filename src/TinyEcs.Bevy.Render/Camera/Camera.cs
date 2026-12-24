@@ -122,8 +122,14 @@ public struct Camera
 	/// </summary>
 	/// <param name="camera">The camera entity's own transform.</param>
 	/// <param name="viewport">The point; it may lie outside the viewport.</param>
-	public readonly Ray3d? ViewportToWorld(in GlobalTransform camera, Vector2 viewport)
+	public readonly Ray3d? ViewportToWorld(in GlobalTransform camera, Vector2 viewport) => ViewportToWorld(camera, viewport, out _);
+
+	/// <param name="camera">As for the other one.</param>
+	/// <param name="viewport">As for the other one.</param>
+	/// <param name="length">To the far plane of an orthographic one; infinite for a perspective, which has none.</param>
+	internal readonly Ray3d? ViewportToWorld(in GlobalTransform camera, Vector2 viewport, out float length)
 	{
+		length = 0;
 		if (LogicalViewportSize == Vector2.Zero || !Matrix4x4.Invert(ClipFromView, out var viewFromClip))
 			return null;
 
@@ -135,6 +141,7 @@ public struct Camera
 		var direction = Vector3.TransformNormal(far.AsVector3() - origin * far.W, camera.Value);
 		if (!float.IsNormal(direction.LengthSquared()))
 			return null;
+		length = far.W == 0 ? float.PositiveInfinity : direction.Length() / MathF.Abs(far.W);
 		return new() { Origin = Vector3.Transform(origin, camera.Value), Direction = Vector3.Normalize(direction) };
 	}
 

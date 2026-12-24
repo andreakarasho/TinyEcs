@@ -36,6 +36,33 @@ public class Sample3dTests
 	}
 
 	[Fact]
+	public void WhatIsUnderTheMouseLightsUp()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var world = h.App.GetWorld();
+		h.App.AddPlugin(new AnimationPlugin()).AddPlugin(new ScenePlugin()).AddPlugin(new HighlightPlugin());
+		world.Entity().Set(new Windowing.Window { LogicalSize = new(1280, 720) }).Set(new Windowing.PrimaryWindow());
+
+		// The white ball in the middle, then the floor in front of it.
+		Vector3 ball = new(0, 0.6f, 0.6f);
+		var glow = new List<Vector3>();
+		foreach (var y in new[] { 10, 393, 700 })
+		{
+			h.App.GetResource<MouseInput>().SetSnapshot(new(640, y), MouseButtons.None);
+			h.App.GetResource<MouseInput>().Update(0);
+			h.Frame();
+			h.Frame();
+			foreach (var (at, mesh) in world.Query<Data<Transform, MeshMaterial3d<StandardMaterial>>>())
+			{
+				if (at.Ref.Translation == ball && h.App.GetResource<Assets<StandardMaterial>>().TryGet(mesh.Ref.Material, out var material))
+					glow.Add(material.Emissive);
+			}
+		}
+		Assert.Equal([Vector3.Zero, new(0.15f), Vector3.Zero], glow);
+		Assert.Empty(h.App.GetResource<HoverMap>().Hovered.ToArray());
+	}
+
+	[Fact]
 	public void SizeAndSkyOfTheArguments()
 	{
 		var options = Options.Parse(["--size", "1920x1080", "--sky", "a.hdr"], out _)!.Value;
@@ -118,6 +145,19 @@ public class Sample3dTests
 		Assert.Equal("--characters needs --stress", alone);
 	}
 
+	[Fact]
+	public void FacesOfTheArguments()
+	{
+		Assert.False(Options.Parse(["--stress", "10", "--characters", "7"], out _)!.Value.Faces);
+		var options = Options.Parse(["--faces", "--stress", "10", "--characters", "7"], out _)!.Value;
+		Assert.Equal((true, 7), (options.Faces, options.Characters));
+		foreach (var args in new string[][] { ["--faces"], ["--stress", "10", "--faces"] })
+		{
+			Assert.Null(Options.Parse(args, out var message));
+			Assert.Equal("--faces needs --characters", message);
+		}
+	}
+
 	private static RenderHarness Animated(Action<App> scene) => new(camera: false, plugins: app => scene(app.AddPlugin(new PbrPlugin()).AddPlugin(new AnimationPlugin())), device: new BlankDevice());
 
 	private static void Frame(RenderHarness h, float seconds)
@@ -127,12 +167,28 @@ public class Sample3dTests
 		Assert.Empty(h.Errors);
 	}
 
+	private static Mesh MeshOf(RenderHarness h, ulong entity)
+	{
+		Assert.True(h.App.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(entity).Mesh, out var mesh));
+		return mesh;
+	}
+
+	/// <summary>Its mesh with the expression that it has, by the formula, before joints bend it.</summary>
+	private static Mesh MovedOf(RenderHarness h, ulong entity)
+		=> h.App.GetWorld().Has<MeshMorphWeights>(entity) ? MorphMath.Moved(MeshOf(h, entity), h.Get<MorphWeights>(entity).Weights) : MeshOf(h, entity);
+
 	/// <summary>Where the vertices of what is bent are, by the formula.</summary>
 	private static Vector3[] BentOf(RenderHarness h, ulong entity)
 	{
-		Assert.True(h.App.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(entity).Mesh, out var mesh));
 		var skin = h.Get<SkinnedMesh>(entity);
-		return SkinMath.Bend(mesh, skin, [.. skin.Joints.Select(joint => h.Get<GlobalTransform>(joint).Value)]);
+		return SkinMath.Bend(MovedOf(h, entity), skin, [.. skin.Joints.Select(joint => h.Get<GlobalTransform>(joint).Value)]);
+	}
+
+	/// <summary>The numbers of the vertices that a target moves.</summary>
+	private static int[] MovedBy(Mesh mesh, string target)
+	{
+		var moves = Assert.Single(mesh.MorphTargets ?? [], one => one.Name == target).Positions!;
+		return [.. Enumerable.Range(0, moves.Length).Where(i => moves[i] != default)];
 	}
 
 	private static List<ulong> BentIn(RenderHarness h)
@@ -207,6 +263,83 @@ public class Sample3dTests
 		Assert.True(walked > 300 && waved > 100 && faded > 30, $"{walked} frames walked, {waved} waved, {faded} of both");
 		Assert.True(both > 60, $"{both} frames in which it walks and waves");
 		Assert.InRange(way, 6, 12);
+	}
+
+	[Fact]
+	public void FigureBlinks()
+	{
+		using var h = Animated(app => app.AddPlugin(new CharacterPlugin()));
+		Frame(h, 0);
+		var body = Assert.Single(BentIn(h));
+		var mesh = MeshOf(h, body);
+		var eyes = MovedBy(mesh, "blink").GroupBy(i => mesh.Positions[i].X > 0).Select(eye => eye.ToArray()).ToArray();
+		Assert.Equal(2, eyes.Length);
+		// Of each eye, how high it is, as a part of what it is at rest.
+		float[] Open()
+		{
+			var now = MovedOf(h, body).Positions;
+			return [.. eyes.Select(eye => (eye.Max(i => now[i].Y) - eye.Min(i => now[i].Y)) / (eye.Max(i => mesh.Positions[i].Y) - eye.Min(i => mesh.Positions[i].Y)))];
+		}
+		var (blinks, frames, least, longest) = (0, 0, 1f, 0);
+		for (var i = 0; i < 60 * 20; i++)
+		{
+			Frame(h, 1 / 60f);
+			var open = Open();
+			Assert.Equal(open[0], open[1], 1e-3f);
+			if (open[0] < 0.999f)
+			{
+				(frames, least) = (frames + 1, MathF.Min(least, open[0]));
+				longest = Math.Max(longest, frames);
+			}
+			else if (frames > 0)
+			{
+				// It was closed.
+				Assert.InRange(least, 0, 0.3f);
+				(blinks, frames, least) = (blinks + 1, 0, 1);
+			}
+		}
+		Assert.InRange(blinks, 3, 20);
+		Assert.InRange(longest / 60f, 0, 0.4f);
+	}
+
+	[Fact]
+	public void FigureSmilesWhileItWaves()
+	{
+		using var h = Animated(app => app.AddPlugin(new CharacterPlugin()));
+		Frame(h, 0);
+		var (body, root, figure) = (Assert.Single(BentIn(h)), Assert.Single(PlayersOf(h)), h.App.GetResource<Character>());
+		var mesh = MeshOf(h, body);
+		var mouth = MovedBy(mesh, "smile").OrderBy(i => mesh.Positions[i].X).ToArray();
+		int[] corners = [mouth[0], mouth[^1]];
+		Assert.True(mesh.Positions[corners[0]].X < 0 && mesh.Positions[corners[1]].X > 0);
+		Vector3[] Corners()
+		{
+			var now = MovedOf(h, body).Positions;
+			return [.. corners.Select(i => now[i])];
+		}
+		var (before, walks, waves, both) = (Corners(), 0, 0, 0);
+		for (var i = 0; i < 60 * 12; i++)
+		{
+			Frame(h, 1 / 60f);
+			var now = Corners();
+			Assert.InRange(now.Zip(before, Vector3.Distance).Max(), 0, 0.004f);
+			before = now;
+			var player = h.Get<AnimationPlayer>(root);
+			var higher = now.Zip(corners, (at, corner) => at.Y - mesh.Positions[corner].Y).ToArray();
+			var (walk, wave, arm) = (player.Animation(figure.Walk)?.Weight ?? 0, player.Animation(figure.Wave)?.Weight ?? 0, player.Animation(figure.WaveArm)?.Weight ?? 0);
+			if (walk == 1 && arm == 0)
+			{
+				walks++;
+				Assert.All(higher, by => Assert.Equal(0, by, 1e-5f));
+			}
+			// It stands and waves, or waves with one arm while it walks.
+			else if (wave == 1 || arm > 50)
+			{
+				(waves, both) = (waves + (wave == 1 ? 1 : 0), both + (arm > 50 ? 1 : 0));
+				Assert.All(higher, by => Assert.InRange(by, 0.005f, 0.02f));
+			}
+		}
+		Assert.True(walks > 60 && waves > 60 && both > 60, $"{walks} frames walked, {waves} waved, {both} of both");
 	}
 
 	private static List<ulong> PlayersOf(RenderHarness h)
@@ -410,6 +543,51 @@ public class Sample3dTests
 		Assert.Equal(!still, bodies.Select((body, i) => !BentOf(h, body).SequenceEqual(before[i])).All(moved => moved));
 		if (still)
 			Assert.Equal(before, bodies.Select(body => BentOf(h, body)));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FacesOfTheStressMode(bool still)
+	{
+		using var h = Animated(_ => { });
+		h.App.AddPlugin(new CubeStress { Count = 4, Characters = 7, Faces = true, Target = new() { Image = h.Target }, Still = still });
+		Frame(h, 0);
+		Frame(h, 0.1f);
+		var bodies = BentIn(h);
+		Assert.Equal((7, still ? 0 : 7), (bodies.Count, PlayersOf(h).Count));
+		Assert.Single(bodies.Select(body => h.Get<Mesh3d>(body).Mesh).Distinct());
+		var targets = MeshOf(h, bodies[0]).MorphTargets ?? [];
+		Assert.Equal(52, targets.Length);
+		// Each of them can be seen.
+		Assert.All(targets, target => Assert.Contains(target.Positions!, by => by.Length() > 0.001f));
+		float[][] Weights() => [.. bodies.Select(body => h.Get<MorphWeights>(body).Weights.ToArray())];
+		string[] Faces() => [.. Weights().Select(weights => string.Join(' ', weights))];
+		// A few are on, as in a face that speaks.
+		Assert.All(Weights(), weights =>
+		{
+			Assert.Equal(52, weights.Length);
+			Assert.InRange(weights.Count(weight => weight != 0), still ? 0 : 4, still ? 0 : 6);
+		});
+		var before = Faces();
+		// No two have the same expression at a time.
+		Assert.Equal(still ? 1 : 7, before.Distinct().Count());
+		Frame(h, 0.1f);
+		Assert.Equal(!still, before.Zip(Faces()).All(face => face.First != face.Second));
+	}
+
+	// So that what it takes can be compared with that of a program from before there were faces.
+	[Fact]
+	public void NoFacesInTheStressModeUnlessAsked()
+	{
+		using var h = Animated(_ => { });
+		h.App.AddPlugin(new CubeStress { Count = 4, Characters = 7, Target = new() { Image = h.Target } });
+		Frame(h, 0);
+		Assert.All(BentIn(h), body =>
+		{
+			Assert.Null(MeshOf(h, body).MorphTargets);
+			Assert.False(h.App.GetWorld().Has<MorphWeights>(body) || h.App.GetWorld().Has<MeshMorphWeights>(body) || h.App.GetWorld().Has<AnimationTargetId>(body));
+		});
 	}
 
 	[Fact]

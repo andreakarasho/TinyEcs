@@ -7,9 +7,21 @@ internal sealed class FreeRanges(int capacity)
 {
 	// In order, and no two of them touch.
 	private readonly List<(int First, int Count)> _gaps = [(0, capacity)];
+	private int _capacity = capacity;
 
 	/// <summary>Whether nothing is taken.</summary>
-	public bool IsEmpty => _gaps is [var (_, count)] && count == capacity;
+	public bool IsEmpty => _gaps is [var (_, count)] && count == _capacity;
+
+	/// <summary>The number behind the last one that is taken.</summary>
+	public int End => _gaps is [.., var (first, count)] && first + count == _capacity ? first : _capacity;
+
+	/// <summary>Adds the numbers from the present capacity up to a larger one, all of them free.</summary>
+	public void Grow(int capacity)
+	{
+		var before = _capacity;
+		_capacity = capacity;
+		Give(before, capacity - before);
+	}
 
 	/// <summary>Takes the first gap that is large enough, or its beginning; false when there is none.</summary>
 	public bool TryTake(int count, out int first)
@@ -62,7 +74,7 @@ internal readonly record struct MeshPlace(int Buffer, int First, int Count);
 /// <param name="usage">What they are for.</param>
 /// <param name="parts">
 /// What there is of each vertex, and its bytes. Each part has a buffer of its own, and is at the same place in it, so one base vertex does for all. The third is that of the joints,
-/// which only those have that are asked for with it.
+/// which only those have that are asked for with it: the meshes with joints or morph targets.
 /// </param>
 internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params (string Label, int Stride)[] parts) : IDisposable
 {
