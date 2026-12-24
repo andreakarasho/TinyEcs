@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
-using TinyEcs.Bevy.Render;
 
-namespace TinyEcs.Bevy.UI.Render;
+namespace TinyEcs.Bevy.Render;
 
 /// <summary>A glyph in the atlas. The page and its place there are in texels; from the pen, on the baseline, to the
 /// quad's corner, and the quad's size, in physical pixels.</summary>

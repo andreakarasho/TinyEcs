@@ -1,3 +1,4 @@
+using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Paint;
 
 namespace TinyEcs.Bevy.UI.Render;
@@ -31,7 +32,7 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	{
 		if (Find(fontId) is not { } font)
 			return default;
-		LineBreaker.Break(font, text, fontSize, letterSpacing, maxWidth, TextWrapMode.Words, _lines);
+		LineBreaker.Break(font, text, fontSize, letterSpacing, maxWidth, _lines);
 		var width = 0f;
 		foreach (var line in _lines)
 			width = MathF.Max(width, line.Width);
@@ -70,7 +71,7 @@ public sealed class FontTextMeasurer(UiFontRegistry fonts) : ITextEditMeasurer
 	{
 		if (Find(fontId) is not { } font)
 			return;
-		LineBreaker.Break(font, text, fontSize, letterSpacing, wrapWidth, TextWrapMode.Words, _lines);
+		LineBreaker.Break(font, text, fontSize, letterSpacing, wrapWidth, _lines);
 		for (var i = 0; i < _lines.Count; i++)
 		{
 			var line = _lines[i];
