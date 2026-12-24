@@ -60,6 +60,7 @@ public static class UiPick
 	// Absolute element WITHOUT ClipToParent escapes its ancestors' clip, exactly
 	// like the renderer draws it. Without that query every ancestor clips.
 	// `bounds`: UiContainsByBounds elements hit anywhere in their box (no hook).
+	// `below`: only elements painted before this PaintOrder.
 	public static UiHit Topmost(
 		Vector2 pos,
 		Query<Data<ComputedNode, Node, UiCustom, BackgroundColor, Text>, Filter<Optional<UiCustom>, Optional<BackgroundColor>, Optional<Text>>> rendered,
@@ -68,14 +69,15 @@ public static class UiPick
 		Query<Data<Node>>? nodes = null,
 		UiPixelHitTest? pixelHit = null,
 		Query<Data<ClipToParent>>? clipToParent = null,
-		Query<Data<UiPointerEventsNone>>? passThrough = null)
+		Query<Data<UiPointerEventsNone>>? passThrough = null,
+		int below = int.MaxValue)
 	{
 		var hit = UiHit.None;
 		foreach (var (ent, computed, node, custom, bg, text) in rendered)
 		{
 			if (node.Ref.Display == Display.None) continue;
 			ref readonly var bb = ref computed.Ref;
-			if (bb.PaintOrder < hit.PaintOrder) continue;
+			if (bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below) continue;
 			bool boundsOnly = bounds != null && bounds.Contains(ent.Ref);
 			if (!boundsOnly && !custom.IsValid() && !bg.IsValid() && !text.IsValid()) continue;
 			if (boundsOnly || pixelHit == null)
@@ -257,8 +259,11 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public UiPixelHitTest? PixelHitTest => Cache.Value.PixelHitTest;
 
 	/// <summary>Live pick (no cache) with every filter applied.</summary>
-	public UiHit Compute(Vector2 pos)
-		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents, PassThrough));
+	public UiHit Compute(Vector2 pos) => Below(pos, int.MaxValue);
+
+	/// <summary>The same for what is behind an element: only what was painted before <paramref name="paintOrder"/>.</summary>
+	public UiHit Below(Vector2 pos, int paintOrder)
+		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents, PassThrough, paintOrder));
 
 	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
 	/// <paramref name="entity"/> is inside one).</summary>

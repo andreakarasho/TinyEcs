@@ -15,7 +15,8 @@ namespace TinyEcs.Bevy.UI.Render;
 /// <see cref="UiTextEditPlugin"/>, which takes the text measurer when it is added.
 /// Text is drawn with the <see cref="Font"/>s of <see cref="UiFontRegistry"/>; an image is a <see cref="Handle{T}"/> or
 /// a <see cref="UiImageDraw"/> in <see cref="UiImage.ImageData"/>. Pages of markup show their images from files, unless
-/// <see cref="MarkupHooks.Image"/> is set.
+/// <see cref="MarkupHooks.Image"/> is set. With a <see cref="PickingPlugin"/> its nodes get pointer events, and hide what is behind them in the window, unless a <see cref="Pickable"/> or
+/// <see cref="UiPointerEventsNone"/> lets the pointer through.
 /// Root nodes that touch can part or overlap by a pixel at fractional scales: put them in one root.
 /// </summary>
 public sealed class UiRenderPlugin : IPlugin
@@ -89,6 +90,9 @@ public sealed class UiRenderPlugin : IPlugin
 			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 
+		if (target.Image == default)
+			AddPicking(app);
+
 		// Each frame, as pages and hooks may come later than this plugin.
 		MarkupImages? markup = null;
 		app.AddSystem((ResMut<Assets<Image>> images) =>
@@ -106,6 +110,28 @@ public sealed class UiRenderPlugin : IPlugin
 				if (RenderAppOf(app) is not null)
 					app.ReportError(nameof(UiRenderPlugin), new InvalidOperationException("The UI is not painted: add UiRenderPlugin after RenderPlugin."));
 			}).InStage(Stage.Startup).Build();
+	}
+
+	// For a PickingPlugin, whenever it is added: without one there are no PointerHits.
+	private static void AddPicking(App app)
+	{
+		app.AddStage(PickingPlugin.PickingStage).After(UiPlugin.UiStage).Before(Stage.Last);
+		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Res<MouseInput> mouse, Res<UiLayoutContext> context, Res<PickingSettings> settings, ResMut<PointerHits> hits) =>
+		{
+			var at = mouse.Value.Position * context.Value.MouseToLayout;
+			var hit = settings.Value.IsEnabled ? pick.Topmost(at) : UiHit.None;
+			for (var depth = 0; hit.Found; depth++)
+			{
+				// Outside of a modal nothing is hit, but nothing behind it either.
+				hits.Value.Add(hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity);
+				if (hit.ModalBlock || !pickables.TryGet(hit.Entity, out var row))
+					break;
+				row.Deconstruct(out PtrRO<Pickable> pickable);
+				if (pickable.Ref.ShouldBlockLower)
+					break;
+				hit = pick.Below(at, hit.PaintOrder);
+			}
+		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).RunIfResourceExists<PointerHits>().Build();
 	}
 
 	// One that is disposed is none: RenderPlugin leaves it so when it throws, and a game that has stopped drawing.

@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TinyEcs.Bevy\TinyEcs.Bevy.csproj" />
+    <ProjectReference Include="..\TinyEcs.Bevy.Input\TinyEcs.Bevy.Input.csproj" />
     <ProjectReference Include="..\TinyEcs.Bevy.Windowing\TinyEcs.Bevy.Windowing.csproj" />
   </ItemGroup>
 </Project>
