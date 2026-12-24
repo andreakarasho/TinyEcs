@@ -377,7 +377,7 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks and waves. The keys 1 to 9 turn its effects on and off, and so
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
 does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
@@ -677,7 +677,7 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`, and those of clips and graphs for a file with animations.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
-- **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md).
+- **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Not read:** morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
   `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
   `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and

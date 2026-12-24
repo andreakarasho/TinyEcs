@@ -23,6 +23,9 @@ public class DocExamples
 	private struct Fox;
 	private struct Health { public int Value; }
 	private struct Walking;
+	private struct Waving { public bool IsOn; public float Share; }
+	private struct Footstep { public bool IsLeft; }
+	private struct Dust;
 	private sealed class Sound;
 
 	private sealed class OsClipboard : IClipboardBackend
@@ -902,86 +905,184 @@ public class DocExamples
 		Assert.Empty(h.Errors);
 	}
 
-	// The character has no animations, or one that moves its spine alone, so that only that has an id.
+	/// <summary>Writes a knight whose hips, right arm and right hand, each below the one before, go from one X to another in each animation, in a second.</summary>
+	private static void WriteKnight(string path, params (string Name, (int Node, float From, float To)[] Moves)[] animations)
+	{
+		using var file = new GltfBuilder();
+		file.Nodes.AddRange(["""{"name":"Hips","children":[1]}""", """{"name":"RightArm","children":[2]}""", """{"name":"RightHand"}"""]);
+		foreach (var (name, moves) in animations)
+			file.AddMoves(name, moves);
+		File.Move(file.WriteGlb(), path, true);
+	}
+
+	/// <summary>Where its hips, its right arm and its right hand are after a frame of so many seconds.</summary>
+	private static void KnightIsAt(App app, float seconds, float hips, float arm, float hand)
+	{
+		Assert.Equal(hips, XOfHips(app, seconds), 1e-4f);
+		Assert.Equal(arm, app.GetWorld().Get<Transform>(Named(app, "RightArm")).Translation.X, 1e-4f);
+		Assert.Equal(hand, app.GetWorld().Get<Transform>(Named(app, "RightHand")).Translation.X, 1e-4f);
+	}
+
+	// The knight has no animations of its own, or one of its arm alone.
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public void AnimationsFromAnotherFile(bool nods)
 	{
-		void Write(string path, bool isCharacter)
-		{
-			using var file = new GltfBuilder();
-			// In another order, as the names count and not the places.
-			file.Nodes.Add(isCharacter ? """{"name":"Spine"}""" : """{"name":"Hips","children":[1,2]}""");
-			file.Nodes.Add(isCharacter ? """{"name":"Hips","children":[0,2]}""" : """{"name":"Spine"}""");
-			// A sister of the same name, which the file with the animations does not move.
-			file.Nodes.Add("""{"name":"Spine"}""");
-			var (times, turns) = (file.Floats(0f, 1f), file.Floats(Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1)));
-			if (!isCharacter)
-				file.Animations.Add($"{{\"name\":\"Walk\",\"samplers\":[{{\"input\":{times},\"output\":{file.Floats<Vector3>(new(0, 0, 0), new(4, 0, 0))}}},{{\"input\":{times},\"output\":{turns}}}],"
-					+ "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}]}");
-			else if (nods)
-				file.Animations.Add($"{{\"name\":\"Nod\",\"samplers\":[{{\"input\":{times},\"output\":{turns}}}],\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":0,\"path\":\"rotation\"}}}}]}}");
-			File.Move(file.WriteGlb(), path, true);
-		}
-		Write("Content/knight.glb", true);
-		Write("Content/moves.glb", false);
+		WriteKnight("Content/knight.glb", nods ? [("Nod", [(1, 3, 3)])] : []);
+		WriteKnight("Content/walk.glb", ("mixamo.com", [(0, 0, 4), (1, 0, 8), (2, 0, 2)]));
+		WriteKnight("Content/moves.glb", ("Jump", [(0, 5, 5)]), ("Climb", [(2, 6, 6)]));
 		using var h = NewAnimated();
 		var app = h.App;
 
 		app.AddSystem((Commands commands, GltfLoader gltf) =>
 		{
-			var moves = gltf.Load("Content/moves.glb");
+			var knight = gltf.Load("Content/knight.glb");
+			gltf.LoadAnimations("Content/walk.glb", knight, "Walk");   // one animation, and what to call it
+			gltf.LoadAnimations("Content/moves.glb", knight);          // several, with the names of the file
+			foreach (var warning in knight.Warnings)
+				Console.WriteLine(warning);
+
 			AnimationPlayer player = new();
-			player.Play(moves.Animation("Walk")).Repeat();
-			gltf.Load("Content/knight.glb").Spawn(commands)
-				.Insert(player)
-				.Insert(new AnimationGraphHandle { Graph = moves.AnimationGraph!.Value });
+			player.Play(knight.Animation("Walk")).Repeat();
+			knight.Spawn(commands).Insert(player);
+			commands.InsertResource(knight);
 		})
 		.InStage(Stage.Startup).Build();
 
-		app.AddSystem((
-			Commands commands,
-			Query<View<GltfName>, Filter<Added<GltfName>, Without<AnimationTargetId>>> added,
-			Query<View<GltfName>> names,
-			Query<View<Parent>> parents,
-			Query<View<AnimationPlayer>> players) =>
+		foreach (var time in new[] { 0.25f, 0.5f, 0.75f })
+			KnightIsAt(app, 0.25f, 4 * time, 8 * time, 2 * time);
+		foreach (var file in new[] { "knight", "walk", "moves" })
+			File.Delete($"Content/{file}.glb");
+		var knight = app.GetResource<Gltf.Gltf>();
+		Assert.Empty(knight.Warnings);
+		Assert.Equal([.. nods ? ["Nod"] : (string[])[], "Walk", "Jump", "Climb"], knight.Animations.Select(animation => animation.Name));
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void KnightThatWavesWithItsArm()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 1, 1), (1, 2, 2), (2, 3, 3)]), ("Wave", [(0, 10, 10), (1, 20, 20), (2, 30, 30)]));
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationGraph>> graphs) =>
 		{
-			foreach (var (node, _) in added)
+			var knight = gltf.Load("Content/knight.glb");
+
+			const int Arm = 0, Rest = 1;
+			var graph = graphs.Value.GetMut(knight.AnimationGraph!.Value);
+			var arm = knight.Targets("RightArm");   // the node with this name, and all below it
+			foreach (var target in knight.Targets())
+				graph.AddTargetToMaskGroup(target, arm.Contains(target) ? Arm : Rest);
+			graph.SetMask(knight.Animation("Walk"), Arm);    // walks with all but the arm
+			graph.SetMask(knight.Animation("Wave"), Rest);   // waves with the arm alone
+
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Walk")).Repeat();
+			player.Play(knight.Animation("Wave")).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(new Waving { IsOn = true });
+			commands.InsertResource(knight);
+		})
+		.InStage(Stage.Startup).Build();
+		KnightIsAt(app, 0.1f, 1, 20, 30);
+		File.Delete("Content/knight.glb");
+
+		// The other way: the walk has the arm too.
+		var knight = app.GetResource<Gltf.Gltf>();
+		app.GetResource<Assets<AnimationGraph>>().GetMut(knight.AnimationGraph!.Value).SetMask(knight.Animation("Walk"));
+		app.AddSystem((Query<Data<AnimationPlayer, Waving>> knights, Res<Gltf.Gltf> knight, Res<Time> time) =>
+		{
+			foreach (var (player, waving) in knights)
 			{
-				// The names from below the player down to the node.
-				List<string> path = [];
-				var above = node.Ref;
-				while (names.Contains(above) && parents.Contains(above))
-				{
-					var (_, name) = names.Get(above);
-					var (_, parent) = parents.Get(above);
-					path.Insert(0, name.Ref.Value);
-					above = parent.Ref.Id;
-				}
-				if (players.Contains(above))
-					commands.Entity(node.Ref).Insert(AnimationTargetId.FromNames([.. path])).Insert(new AnimatedBy { Player = above });
+				// The share of the wave: from 0 to 1 in 0.4 seconds, or back.
+				var step = time.Value.Frame / 0.4f;
+				waving.Ref.Share = Math.Clamp(waving.Ref.Share + (waving.Ref.IsOn ? step : -step), 0, 0.99f);
+				player.Ref.Animation(knight.Value.Animation("Wave"))?.SetWeight(waving.Ref.Share / (1 - waving.Ref.Share));
 			}
 		})
 		.InStage(Stage.Update).Build();
+		// The share after each frame.
+		foreach (var share in new[] { 0.25f, 0.5f, 0.75f, 0.99f, 0.99f })
+			KnightIsAt(app, 0.1f, 1, 2 + share * 18, 3 + share * 27);
+		h.Get<Waving>(Only<Waving>(app)).IsOn = false;
+		foreach (var share in new[] { 0.74f, 0.49f, 0.24f, 0, 0 })
+			KnightIsAt(app, 0.1f, 1, 2 + share * 18, 3 + share * 27);
+		Assert.Empty(h.Errors);
+	}
 
-		foreach (var time in new[] { 0.25f, 0.5f, 0.75f })
+	[Fact]
+	public void KnightThatBreathesAndLeans()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 4), (1, 2, 2)]), ("Run", [(0, 0, 8), (1, 2, 2)]), ("Breathe", [(1, 5, 7)]), ("Stand", [(1, 6, 6)]), ("Lean", [(1, 9, 9)]));
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
 		{
-			Assert.Equal(4 * time, XOfHips(app, 0.25f), 1e-4f);
-			// Both spines are where the hips are, and turned by the curve of the first.
-			var spines = 0;
-			foreach (var (name, place) in app.GetWorld().Query<Data<GltfName, GlobalTransform>>())
-			{
-				if (name.Ref.Value != "Spine")
-					continue;
-				spines++;
-				var spine = place.Ref.Value;
-				Assert.Equal((4 * time, time), (MathF.Round(spine.Translation.X, 3), MathF.Round(MathF.Atan2(spine.M12, spine.M11), 3)));
-			}
-			Assert.Equal(2, spines);
+			var knight = gltf.Load("Content/knight.glb");
+
+			var graph = new AnimationGraph();
+			var body = graph.AddAdditiveBlend(1, graph.Root);
+			var moves = graph.AddBlend(1, body);                             // the first child is what is added to
+			var walk = graph.AddClip(knight.Clip("Walk"), 1, moves);
+			var run = graph.AddClip(knight.Clip("Run"), 1, moves);
+			var breathe = graph.AddClip(knight.Clip("Breathe"), 0.5f, body); // half as deep
+
+			var lean = clips.Value.GetMut(knight.Clip("Lean")).RelativeTo(clips.Value.GetMut(knight.Clip("Stand")));
+			var leaning = graph.AddClip(clips.Value.Add(lean), 1, body);
+
+			AnimationPlayer player = new();
+			foreach (var node in new[] { walk, run, breathe, leaning })
+				player.Play(node).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
+		})
+		.InStage(Stage.Startup).Build();
+		// Nothing moves the hand. Breathing goes 2 up in a second, and leaning is 3 from standing.
+		KnightIsAt(app, 0.25f, (1 + 2) / 2f, 2 + 0.5f * 0.5f + 3, 0);
+		KnightIsAt(app, 0.25f, (2 + 4) / 2f, 2 + 0.5f * 1 + 3, 0);
+		File.Delete("Content/knight.glb");
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void StepsThatRaiseDust()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0)]));
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+
+			var walk = clips.Value.GetMut(knight.Clip("Walk"));
+			walk.AddEvent(0.1f, new Footstep { IsLeft = true });
+			walk.AddEvent(0.6f, new Footstep());
+
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Walk")).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(Transform.FromXYZ(7, 0, 0));
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddObserver<On<Footstep>, Commands, Query<View<GlobalTransform>>>((step, commands, places) =>
+		{
+			var (_, place) = places.Get(step.EntityId);
+			var side = step.Event.IsLeft ? 0.1f : -0.1f;
+			commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
+		});
+
+		foreach (var expected in new[] { "7.1", "7.1", "7.1 6.9", "7.1 6.9", "7.1 6.9 7.1" })
+		{
+			app.GetResource<Time>().Frame = 0.25f;
+			app.Update();
+			List<float> places = [];
+			foreach (var (at, _) in app.GetWorld().Query<Data<Transform, Dust>>())
+				places.Add(at.Ref.Translation.X);
+			Assert.Equal(expected.Split(' ').Order(), places.Select(x => x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Order());
 		}
 		File.Delete("Content/knight.glb");
-		File.Delete("Content/moves.glb");
 		Assert.Empty(h.Errors);
 	}
 
@@ -1009,9 +1110,9 @@ public class DocExamples
 			isSpawned = true;
 			var graph = new AnimationGraph();
 			var moving = graph.AddBlend(1, graph.Root);
-			var walk = graph.AddClip(fox.Animations[0].Clip, 1, moving);
-			var run = graph.AddClip(fox.Animations[1].Clip, 1, moving);
-			var look = graph.AddClip(fox.Animations[2].Clip, 3, graph.Root);   // three times as strong as walk and run together
+			var walk = graph.AddClip(fox.Clip("Walk"), 1, moving);
+			var run = graph.AddClip(fox.Clip("Run"), 1, moving);
+			var look = graph.AddClip(fox.Clip("Limp"), 3, graph.Root);   // three times as strong as walk and run together
 
 			AnimationPlayer player = new();
 			foreach (var node in new[] { walk, run, look })

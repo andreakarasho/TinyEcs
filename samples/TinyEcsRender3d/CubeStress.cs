@@ -80,7 +80,7 @@ sealed class CubeStress : IPlugin
 
 		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
 		{
-			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value);
+			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value, walksOnly: true);
 			var columns = (int)MathF.Ceiling(MathF.Sqrt(Characters));
 			for (var i = 0; i < Characters; i++)
 			{

@@ -26,8 +26,8 @@ struct SpinPlugin : IPlugin
 struct Racer;
 
 /// <summary>
-/// The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, one that races around all, a figure that walks and waves, a light of each kind, and a
-/// camera to fly around them.
+/// The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, one that races around all, a figure that walks, waves and leaves footprints, a light of each kind,
+/// and a camera to fly around them.
 /// </summary>
 sealed class ScenePlugin : IPlugin
 {

@@ -6,7 +6,13 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>Resource: a figure of 24 joints that is made in code, 1.8 metres high, with one mesh that they bend and two clips. It looks along Z.</summary>
+/// <summary>An event of the walk: a foot stands. For the observers of <see cref="On{TEvent}"/>.</summary>
+struct Footstep
+{
+	public bool IsLeft;
+}
+
+/// <summary>Resource: a figure of 24 joints that is made in code, 1.8 metres high, with one mesh that they bend and three clips. It looks along Z.</summary>
 sealed class Character
 {
 	// Of the left side, where X is above 0. The right side has the same from Shoulder on, Side later.
@@ -14,6 +20,8 @@ sealed class Character
 
 	/// <summary>A round of the walk, two steps, in seconds.</summary>
 	public const float WalkSeconds = 1;
+	/// <summary>How long it takes to wave once.</summary>
+	public const float WaveSeconds = 0.8f;
 	// The part of the round in which a foot is on the floor, and how far the body goes in it.
 	private const float Stance = 0.6f, Stride = 0.6f;
 
@@ -23,21 +31,45 @@ sealed class Character
 	// Where they are at rest. None is turned then.
 	private static readonly (string Name, int Parent, Vector3 At)[] s_joints = Joints();
 
-	/// <summary>Of the graph.</summary>
-	public readonly AnimationNodeIndex Walk, Wave;
+	/// <summary>Of the graph. <see cref="WaveArm"/> moves the right arm alone, and <see cref="Breathe"/> is added to what the others do.</summary>
+	public readonly AnimationNodeIndex Walk, Wave, WaveArm, Breathe;
 	private readonly Handle<AnimationGraph> _graph;
 	private readonly Handle<Mesh> _mesh;
 	private readonly Handle<StandardMaterial> _material;
 	private readonly Matrix4x4[] _inverseBindposes = [.. s_joints.Select(joint => Matrix4x4.CreateTranslation(-joint.At))];
 	private readonly AnimationTargetId[] _targets = [.. s_joints.Select((_, i) => AnimationTargetId.FromNames(PathOf(i)))];
 
-	public Character(Assets<Mesh> meshes, Assets<StandardMaterial> materials, Assets<AnimationClip> clips, Assets<AnimationGraph> graphs)
+	/// <param name="walksOnly">Whether its graph has nothing but the walk, without a <see cref="Footstep"/>.</param>
+	public Character(Assets<Mesh> meshes, Assets<StandardMaterial> materials, Assets<AnimationClip> clips, Assets<AnimationGraph> graphs, bool walksOnly = false)
 	{
 		_mesh = meshes.Add(Body());
 		_material = materials.Add(new() { PerceptualRoughness = 0.8f });
-		var graph = AnimationGraph.FromClips([clips.Add(ClipOf(WalkSeconds, WalkAt)), clips.Add(ClipOf(0.8f, WaveAt))], out var nodes);
-		(_graph, Walk, Wave) = (graphs.Add(graph), nodes[0], nodes[1]);
+		var walk = ClipOf(WalkSeconds, WalkAt);
+		if (walksOnly)
+		{
+			_graph = graphs.Add(AnimationGraph.FromClip(clips.Add(walk), out Walk));
+			return;
+		}
+		walk.AddEvent(0.1f * WalkSeconds, new Footstep { IsLeft = true });
+		walk.AddEvent(0.6f * WalkSeconds, new Footstep());
+		var wave = clips.Add(ClipOf(WaveSeconds, WaveAt));
+
+		var graph = new AnimationGraph();
+		var body = graph.AddAdditiveBlend(1, graph.Root);
+		var moves = graph.AddBlend(1, body); // what is added to
+		(Walk, Wave, WaveArm) = (graph.AddClip(clips.Add(walk), 1, moves), graph.AddClip(wave, 1, moves), graph.AddClip(wave, 1, moves));
+		Breathe = graph.AddClip(clips.Add(ClipOf(4, BreatheAt)), 1, body);
+		const int Rest = 0;
+		for (var i = 0; i < _targets.Length; i++)
+		{
+			if (i is < Side + Shoulder or > Side + Fingers)
+				graph.AddTargetToMaskGroup(_targets[i], Rest);
+		}
+		graph.SetMask(WaveArm, Rest);
+		_graph = graphs.Add(graph);
 	}
+
+	public AnimationTargetId FootOf(bool isLeft) => _targets[isLeft ? Foot : Side + Foot];
 
 	/// <summary>One that stands still, until its root, which this returns, gets an <see cref="AnimationPlayer"/>.</summary>
 	public EntityCommands Spawn(Commands commands)
@@ -84,7 +116,7 @@ sealed class Character
 	private static string[] PathOf(int joint) => joint < 0 ? [] : [.. PathOf(s_joints[joint].Parent), s_joints[joint].Name];
 
 	/// <param name="seconds">Its length.</param>
-	/// <param name="poseAt">Of a time from 0 to 1: how far the hips are from where they rest, and how each joint is turned.</param>
+	/// <param name="poseAt">Of a time from 0 to 1: how far the hips are from where they rest, and how each joint is turned; the default for one that the clip leaves alone.</param>
 	private static AnimationClip ClipOf(float seconds, Func<float, (Vector3 Hips, Quaternion[] Turns)> poseAt)
 	{
 		const int Keys = 48;
@@ -95,8 +127,12 @@ sealed class Character
 			(times[key], poses[key]) = (seconds * key / Keys, poseAt(key % Keys / (float)Keys));
 		var clip = new AnimationClip();
 		for (var i = 0; i < s_joints.Length; i++)
-			clip.AddCurve(AnimationTargetId.FromNames(PathOf(i)), AnimationCurve.Rotation(times, [.. poses.Select(pose => pose.Turns[i])]));
-		clip.AddCurve(AnimationTargetId.FromNames(PathOf(Hips)), AnimationCurve.Translation(times, [.. poses.Select(pose => s_joints[Hips].At + pose.Hips)]));
+		{
+			if (poses[0].Turns[i] != default)
+				clip.AddCurve(AnimationTargetId.FromNames(PathOf(i)), AnimationCurve.Rotation(times, [.. poses.Select(pose => pose.Turns[i])]));
+		}
+		if (poses[0].Turns[Hips] != default)
+			clip.AddCurve(AnimationTargetId.FromNames(PathOf(Hips)), AnimationCurve.Translation(times, [.. poses.Select(pose => s_joints[Hips].At + pose.Hips)]));
 		return clip;
 	}
 
@@ -155,6 +191,15 @@ sealed class Character
 		(turns[Arm], turns[Forearm]) = (Turn(0, 0, 0.08f), Turn(-0.15f));
 		// The right one is up.
 		(turns[Side + Shoulder], turns[Side + Arm], turns[Side + Forearm], turns[Side + Hand]) = (Turn(0, 0, -0.25f), Turn(0, 0, -1.85f), Turn(0, 0, -0.75f - 0.35f * sin), Turn(0, 0, -0.25f * sin));
+		return (default, turns);
+	}
+
+	// It begins without a turn: what is added is the way from there.
+	private static (Vector3, Quaternion[]) BreatheAt(float time)
+	{
+		var turns = new Quaternion[s_joints.Length];
+		var breath = (1 - MathF.Cos(time * MathF.Tau)) / 2;
+		(turns[Chest], turns[Shoulder], turns[Side + Shoulder]) = (Turn(-0.04f * breath), Turn(0, 0, 0.08f * breath), Turn(0, 0, -0.08f * breath));
 		return (default, turns);
 	}
 
@@ -264,20 +309,27 @@ sealed class Character
 	}
 }
 
-/// <summary>Component: walks around a place, and stops after each round to wave.</summary>
+/// <summary>Component: walks around a place, waves while it does, and stops after each round to wave again.</summary>
 struct Walker
 {
 	public Vector3 Middle;
 	/// <summary>How far it went, in radians.</summary>
 	public float Turned;
-	/// <summary>How long it goes on waving, in seconds.</summary>
+	/// <summary>How long it goes on standing and waving, in seconds.</summary>
 	public float Waves;
+}
+
+/// <summary>Component: shrinks until it is gone.</summary>
+struct Footprint
+{
+	/// <summary>In seconds.</summary>
+	public float Age;
 }
 
 /// <summary>Adds the <see cref="Character"/>, and one that is a <see cref="Walker"/>.</summary>
 sealed class CharacterPlugin : IPlugin
 {
-	private const float Radius = 1.1f;
+	private const float Radius = 1.1f, PrintSeconds = 4;
 	private static readonly TimeSpan s_fade = TimeSpan.FromSeconds(0.3);
 
 	public void Build(App app)
@@ -288,6 +340,7 @@ sealed class CharacterPlugin : IPlugin
 			AnimationPlayer player = new();
 			AnimationTransitions transitions = new();
 			transitions.Play(ref player, figure.Value.Walk, TimeSpan.Zero).Repeat();
+			player.Play(figure.Value.Breathe).Repeat();
 			figure.Value.Spawn(commands).Insert(player).Insert(transitions).Insert(new Walker { Middle = new(2.7f, 0, 2.7f) });
 		}).InStage(Stage.Startup).Build();
 
@@ -297,9 +350,9 @@ sealed class CharacterPlugin : IPlugin
 			{
 				// As fast as its feet go, also while it fades.
 				var step = Character.Speed * (player.Ref.Animation(figure.Value.Walk)?.Weight ?? 0) * time.Value.Frame / Radius;
-				var isRound = (int)((walker.Ref.Turned + step) / MathF.Tau) > (int)(walker.Ref.Turned / MathF.Tau);
+				var (from, to) = (walker.Ref.Turned / MathF.Tau, (walker.Ref.Turned + step) / MathF.Tau);
 				walker.Ref.Turned += step;
-				if (isRound)
+				if (MathF.Floor(to) > MathF.Floor(from))
 				{
 					walker.Ref.Waves = 3;
 					transitions.Ref.Play(ref player.Ref, figure.Value.Wave, s_fade).Repeat();
@@ -307,9 +360,54 @@ sealed class CharacterPlugin : IPlugin
 				else if (walker.Ref.Waves > 0 && (walker.Ref.Waves -= time.Value.Frame) <= 0)
 					transitions.Ref.Play(ref player.Ref, figure.Value.Walk, s_fade).Repeat();
 
+				// After a quarter of the round, for so long that it is done before it stops.
+				if (MathF.Floor(to - 0.25f) > MathF.Floor(from - 0.25f))
+					player.Ref.Start(figure.Value.WaveArm).SetRepeat(RepeatAnimation.Count(4)).SetWeight(0);
+				if (player.Ref.Animation(figure.Value.WaveArm) is { } arm)
+				{
+					// Half a wave to take the arm over from the walk, three, and half a wave to give it back.
+					var waved = arm.Completions + arm.SeekTime / Character.WaveSeconds;
+					var share = Math.Clamp(MathF.Min(waved, 4 - waved) * 2, 0, 0.99f);
+					// The walk has a weight of 1.
+					arm.SetWeight(share / (1 - share));
+					if (arm.IsFinished)
+						player.Ref.Stop(figure.Value.WaveArm);
+				}
+
 				var (sin, cos) = MathF.SinCos(walker.Ref.Turned);
 				transform.Ref.Translation = walker.Ref.Middle + new Vector3(-cos, 0, sin) * Radius;
 				transform.Ref.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, walker.Ref.Turned);
+			}
+		}).InStage(Stage.Update).Build();
+
+		// As large as a sole.
+		var print = app.GetResource<Assets<Mesh>>().Add(Mesh.Plane3d(0.1f, 0.265f));
+		var dark = app.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColor = Color.FromHex(0x20262CFF), PerceptualRoughness = 1 });
+		app.AddObserver<On<Footstep>, Commands, Res<Character>, Query<View<AnimatedBy, AnimationTargetId, GlobalTransform>>>((step, commands, figure, joints) =>
+		{
+			foreach (var (by, id, place) in joints)
+			{
+				if (by.Ref.Player != step.EntityId || id.Ref != figure.Value.FootOf(step.Event.IsLeft))
+					continue;
+				// The sole reaches farther to the front of the ankle than behind it.
+				var middle = Vector3.Transform(new(0, 0, 0.0675f), place.Ref.Value);
+				var ahead = Vector3.TransformNormal(Vector3.UnitZ, place.Ref.Value);
+				commands.Spawn()
+					.Insert(new Footprint())
+					.Insert(new Mesh3d { Mesh = print })
+					.Insert(new MeshMaterial3d<StandardMaterial> { Material = dark })
+					.Insert(new NotShadowCaster())
+					.Insert(new Transform { Translation = middle with { Y = 0.003f }, Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(ahead.X, ahead.Z)) });
+			}
+		});
+		app.AddSystem((Commands commands, Query<Data<Transform, Footprint>> prints, Res<Time> time) =>
+		{
+			foreach (var (entity, transform, footprint) in prints)
+			{
+				footprint.Ref.Age += time.Value.Frame;
+				transform.Ref.Scale = new(MathF.Max(1 - footprint.Ref.Age / PrintSeconds, 0));
+				if (footprint.Ref.Age >= PrintSeconds)
+					commands.Entity(entity.Ref).Despawn();
 			}
 		}).InStage(Stage.Update).Build();
 	}

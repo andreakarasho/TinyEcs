@@ -1,7 +1,7 @@
 # Animation
 
 Models that walk, run and go from one to the other smoothly, and any other entity that moves by curves: a sprite, a door, a lamp, a camera.
-Names and defaults follow Bevy 0.20; [where it differs](#differences-from-bevy) is listed below. `samples/TinyEcsRender3d` has a figure that walks and waves, made in code, and plays the animations of a glTF file.
+Names and defaults follow Bevy 0.20; [where it differs](#differences-from-bevy) is listed below. `samples/TinyEcsRender3d` has a figure that walks, waves while it does, breathes and leaves footprints, made in code, and plays the animations of a glTF file.
 
 ## Project requirements
 
@@ -135,9 +135,9 @@ An `AnimationGraph` says what is mixed with what. That of a glTF file has all it
 ```csharp
 var graph = new AnimationGraph();
 var moving = graph.AddBlend(1, graph.Root);
-var walk = graph.AddClip(fox.Animations[0].Clip, 1, moving);
-var run = graph.AddClip(fox.Animations[1].Clip, 1, moving);
-var look = graph.AddClip(fox.Animations[2].Clip, 3, graph.Root);   // three times as strong as walk and run together
+var walk = graph.AddClip(fox.Clip("Walk"), 1, moving);
+var run = graph.AddClip(fox.Clip("Run"), 1, moving);
+var look = graph.AddClip(fox.Clip("Limp"), 3, graph.Root);   // three times as strong as walk and run together
 
 AnimationPlayer player = new();
 foreach (var node in new[] { walk, run, look })
@@ -145,7 +145,134 @@ foreach (var node in new[] { walk, run, look })
 fox.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
 ```
 
-The weight of a clip is that of its node times that of its `ActiveAnimation`. You play clips, not blends.
+The weight of a clip is that of its node times that of its `ActiveAnimation`. You play clips, not blends. `fox.Clip("Walk")` is the clip of an animation of the file, for a graph of your own.
+
+## A part of the body
+
+A node of the graph can leave parts of the body to others: put the ids of the body into groups, and name in the mask of the node those that it leaves alone. This knight walks, and waves with its right arm:
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationGraph>> graphs) =>
+{
+    var knight = gltf.Load("Content/knight.glb");
+
+    const int Arm = 0, Rest = 1;
+    var graph = graphs.Value.GetMut(knight.AnimationGraph!.Value);
+    var arm = knight.Targets("RightArm");   // the node with this name, and all below it
+    foreach (var target in knight.Targets())
+        graph.AddTargetToMaskGroup(target, arm.Contains(target) ? Arm : Rest);
+    graph.SetMask(knight.Animation("Walk"), Arm);    // walks with all but the arm
+    graph.SetMask(knight.Animation("Wave"), Rest);   // waves with the arm alone
+
+    AnimationPlayer player = new();
+    player.Play(knight.Animation("Walk")).Repeat();
+    player.Play(knight.Animation("Wave")).Repeat();
+    knight.Spawn(commands).Insert(player).Insert(new Waving { IsOn = true });
+    commands.InsertResource(knight);
+})
+.InStage(Stage.Startup).Build();
+```
+
+- `Targets` gives the ids of the nodes of the file, all of them or a part. A name that is not there throws.
+- Groups are 0 to 63. A target may be in several, and is left out when one of them is in the mask. A mask counts for all that is below the node too, and `graph.Root` may have one.
+- `SetMask` takes the place of the mask that was there, and without groups there is none. It counts from the next frame on, for all that play this graph: the characters of a file share the one of the file. For masks of its own a character needs a graph of its own.
+- What a node leaves alone it does not move: the others share the weight there, as if it did not play. What nobody moves stays where it is.
+
+**With a mask on both, as above, the arm changes in one frame** when you start or stop the wave: what only one animation moves, it moves whole, whatever its weight. To fade the arm in and out, give the mask to the wave only, so that both move the arm, and let the wave take over by its weight:
+
+```csharp
+app.AddSystem((Query<Data<AnimationPlayer, Waving>> knights, Res<Gltf> knight, Res<Time> time) =>
+{
+    foreach (var (player, waving) in knights)
+    {
+        // The share of the wave: from 0 to 1 in 0.4 seconds, or back.
+        var step = time.Value.Frame / 0.4f;
+        waving.Ref.Share = Math.Clamp(waving.Ref.Share + (waving.Ref.IsOn ? step : -step), 0, 0.99f);
+        player.Ref.Animation(knight.Value.Animation("Wave"))?.SetWeight(waving.Ref.Share / (1 - waving.Ref.Share));
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+`Waving` is a component of yours, `struct Waving { public bool IsOn; public float Share; }`. Beside others that have a weight of 1 together, as those of `AnimationTransitions` always have in the graph of a file, a weight of `w` is a share of `w / (1 + w)`. So for a share of `f` it is `f / (1 - f)`, with `f` up to 0.99: at 1
+the weight would be infinite, which counts as no part. Start the wave with `player.Play`: the transitions would fade out the walk.
+
+## On top of others
+
+An additive blend takes its first child as it is, and adds the others to it: breathing goes on whatever the body does.
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+{
+    var knight = gltf.Load("Content/knight.glb");
+
+    var graph = new AnimationGraph();
+    var body = graph.AddAdditiveBlend(1, graph.Root);
+    var moves = graph.AddBlend(1, body);                             // the first child is what is added to
+    var walk = graph.AddClip(knight.Clip("Walk"), 1, moves);
+    var run = graph.AddClip(knight.Clip("Run"), 1, moves);
+    var breathe = graph.AddClip(knight.Clip("Breathe"), 0.5f, body); // half as deep
+
+    var lean = clips.Value.GetMut(knight.Clip("Lean")).RelativeTo(clips.Value.GetMut(knight.Clip("Stand")));
+    var leaning = graph.AddClip(clips.Value.Add(lean), 1, body);
+
+    AnimationPlayer player = new();
+    foreach (var node in new[] { walk, run, breathe, leaning })
+        player.Play(node).Repeat();
+    knight.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
+})
+.InStage(Stage.Startup).Build();
+```
+
+What is added is the difference to a reference, times the weight. The reference is the first key of each curve of the clip, so an ordinary animation can be added as it is, and adds nothing at its beginning. A turn is added in the space of the parent. Weights are not relative here: with 0.5 it is half as deep,
+above 1 it exaggerates.
+
+- **A clip that holds one pose adds nothing**, as each key is the same as the first. `RelativeTo` makes a new clip that is the difference to another one, or to a time of it, `RelativeTo(stand, 0.5f)`: here leaning is what `Lean` has more than `Stand`. What the other does not move has its own first key as reference. The new clip is
+  yours: `Unload` of the model does not remove it. It has the `Duration` and the [events](#events) that the old one had by then.
+- **The first child is the one that was added to the graph first.** Its weight only says whether it has a part at all, above 0 or not. Where it moves nothing, as it has no curve there, is masked, or does not play, the reference takes its place: what is added alone, with a weight of 1, looks as if it was played alone.
+- **A blend can be added too.** The differences of its children are mixed by weight. In an additive blend that is itself added all children are differences, also the first, and are summed. When the turns of such a sum come to more than 180 degrees and the weight of that blend is not 1, the joint snaps: a part of a turn is taken the short way round.
+- Masks work the same in it: what a node leaves alone gets nothing added.
+
+## Events
+
+A clip can trigger events of yours when it passes a time, such as a foot that touches the floor. Add them once, after loading, and not for each character, as all share the clip:
+
+```csharp
+app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips) =>
+{
+    var knight = gltf.Load("Content/knight.glb");
+
+    var walk = clips.Value.GetMut(knight.Clip("Walk"));
+    walk.AddEvent(0.1f, new Footstep { IsLeft = true });
+    walk.AddEvent(0.6f, new Footstep());
+
+    AnimationPlayer player = new();
+    player.Play(knight.Animation("Walk")).Repeat();
+    knight.Spawn(commands).Insert(player).Insert(Transform.FromXYZ(7, 0, 0));
+})
+.InStage(Stage.Startup).Build();
+```
+
+Observers of `On<Footstep>` get them, with the entity of the player:
+
+```csharp
+app.AddObserver<On<Footstep>, Commands, Query<View<GlobalTransform>>>((step, commands, places) =>
+{
+    var (_, place) = places.Get(step.EntityId);
+    var side = step.Event.IsLeft ? 0.1f : -0.1f;
+    commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
+});
+```
+
+`Footstep` is any struct, `struct Footstep { public bool IsLeft; }`. For one character alone there is `Observe<On<Footstep>>` of its entity. An event does not go up to the parents.
+
+- **They run in `Stage.PostUpdate` after `TransformSystems.Propagate`**, beside no other system, and see the `GlobalTransform`s of the pose of this frame. What they spawn, insert or despawn is there at the end of the stage. So a new entity is first drawn in the next frame, and a character that is despawned still gets the
+  other events of this frame.
+- **Each event comes once in a frame at most**, also when the frame is longer than the clip: a pause of the program is not followed by a volley of steps.
+- In the order in which the animation passes them, also backwards; those of the same time in the order in which they were added. What lies at the end comes when it gets there, and what lies at 0 when it begins and each time it goes round.
+- What ended has given what lies at its end. When it goes on from there by `Repeat()`, forwards or backwards, that does not come again; after `SeekTo`, `Replay` and `Start` it does.
+- Nothing comes from what is paused, finished or stopped, for times that `SeekTo` jumps over, or without a part, when its weight or that of a blend above is 0. What fades out triggers until the fade is over, and what is masked triggers too.
+- An event after the end makes the clip longer, which holds its last pose until then. A `Duration` that you set shorter silences what comes after it.
 
 ## Clips made in code
 
@@ -178,7 +305,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
 - `Duration` is the last key of all curves. Set it for a pause before it repeats.
-- Of several parts, as the turret and the barrel of a tank, each has an id and the `AnimatedBy` of the tank. `AnimationTargetId.FromNames("Turret", "Barrel")` is made of the names on the way from the player to the entity, and is the same in every program. So a clip fits every skeleton that has the same names on the way, once its entities have their ids: those of a glTF model get them only [for animations of their own file](#animations-from-another-file).
+- Of several parts, as the turret and the barrel of a tank, each has an id and the `AnimatedBy` of the tank. `AnimationTargetId.FromNames("Turret", "Barrel")` is made of the names on the way from the player to the entity, and is the same in every program. So a clip fits every skeleton that has the same names on the way, once its entities have their ids: those of a glTF model get them when an animation of the model moves them, one of its own or [from another file](#animations-from-another-file).
 
 A system that adds something to an animation, such as a head that looks at something, comes after it:
 
@@ -259,53 +386,38 @@ What `Spawn` returns has an `AnimationPlayer` that plays nothing yet, and the `A
 - A file with a damaged animation or skin throws, as with anything else that is damaged, also when its animations are left out.
 - A node without a name is animated as well: its name for the clips is "node 7", after its place in the file. Of sisters with the same name all but the first get their place appended, "Arm 7".
 - A mesh whose skin has joints outside of the spawned scene is drawn unbent, which is a warning.
+- `Targets()` gives the ids of its nodes, which clips and [masks](#a-part-of-the-body) know them by.
 - Not read, with a warning: morph targets, and more than four joints for a vertex (`JOINTS_1`).
 
 ### Animations from another file
 
-`Spawn` gives an `AnimationTargetId` and an `AnimatedBy` only to the nodes that an animation of that same file moves. A character without animations gets none, and one with a single animation of its spine gets them for its spine alone. When the character is in one file and its animations are in
-another, play them with the graph of the other file, and add what is missing yourself:
+The character may be in one file and its animations in others, as those of Mixamo are. Load them into the character before you spawn it:
 
 ```csharp
 app.AddSystem((Commands commands, GltfLoader gltf) =>
 {
-    var moves = gltf.Load("Content/moves.glb");
+    var knight = gltf.Load("Content/knight.glb");
+    gltf.LoadAnimations("Content/walk.glb", knight, "Walk");   // one animation, and what to call it
+    gltf.LoadAnimations("Content/moves.glb", knight);          // several, with the names of the file
+    foreach (var warning in knight.Warnings)
+        Console.WriteLine(warning);
+
     AnimationPlayer player = new();
-    player.Play(moves.Animation("Walk")).Repeat();
-    gltf.Load("Content/knight.glb").Spawn(commands)
-        .Insert(player)
-        .Insert(new AnimationGraphHandle { Graph = moves.AnimationGraph!.Value });
+    player.Play(knight.Animation("Walk")).Repeat();
+    knight.Spawn(commands).Insert(player);
+    commands.InsertResource(knight);
 })
 .InStage(Stage.Startup).Build();
-
-app.AddSystem((
-    Commands commands,
-    Query<View<GltfName>, Filter<Added<GltfName>, Without<AnimationTargetId>>> added,
-    Query<View<GltfName>> names,
-    Query<View<Parent>> parents,
-    Query<View<AnimationPlayer>> players) =>
-{
-    foreach (var (node, _) in added)
-    {
-        // The names from below the player down to the node.
-        List<string> path = [];
-        var above = node.Ref;
-        while (names.Contains(above) && parents.Contains(above))
-        {
-            var (_, name) = names.Get(above);
-            var (_, parent) = parents.Get(above);
-            path.Insert(0, name.Ref.Value);
-            above = parent.Ref.Id;
-        }
-        if (players.Contains(above))
-            commands.Entity(node.Ref).Insert(AnimationTargetId.FromNames([.. path])).Insert(new AnimatedBy { Player = above });
-    }
-})
-.InStage(Stage.Update).Build();
 ```
 
-`Parent` needs `using TinyEcs;`. The second system sees each node once, right after it was spawned. The names have to be the same from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. Neither do nodes without a name, nor what is
-below them: their ids are made [from their places](#gltf-files). Of sisters with the same name in the character all get the id of the first one of the other file, and move as that one does.
+They are in `knight.Animations` and in the graph of the knight then, beside its own, and `Unload` removes them too. Nothing else of those files is added, so they may have a mesh in them. Outside of systems it is `knight.AddAnimations(path, clips, graphs, "Walk")`.
+
+- **The names have to be the same** from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. `Warnings` says how many of the nodes that the animations move the character does not have, and names the first. Nodes without a name, all but the first of sisters with
+  one name, and what is below them are known by [places in the file](#gltf-files), and fit only when those are the same.
+- **Load first, then spawn.** `Spawn` gives an `AnimationTargetId` and an `AnimatedBy` to the nodes that one of the animations moves by then. What was spawned before does not get those of the new ones.
+- **Give the name when there is one animation.** Mixamo calls each one "mixamo.com": without a name of yours several files have animations of the same name, and `Animation(name)` and `Clip(name)` give the first of them. For a file with several animations a name throws.
+- A file without animations throws an `InvalidDataException`, and `LoadAnimations` without an `AnimationPlugin` an `InvalidOperationException`. When it throws, nothing was added.
+- The proportions are not fitted: bones get the length that they have in the file of the animation, where that moves their `Translation`.
 
 ## It does not move
 
@@ -313,10 +425,14 @@ below them: their ids are made [from their places](#gltf-files). Of sisters with
 2. *Does something play?* `Spawn` alone starts nothing.
 3. *Is the player beside the graph?* The nodes are those of the `AnimationGraphHandle` on the same entity. *Silent.*
 4. *Does time go on?* `Time.Frame` is 0 when nobody sets it. *Silent.*
-5. *Do the names fit?* The `AnimationTargetId` of the entity has to be that of the clip, and its `AnimatedBy` has to name the player. A glTF model has neither for the animations of [another file](#animations-from-another-file). *Silent.*
+5. *Do the names fit?* The `AnimationTargetId` of the entity has to be that of the clip, and its `AnimatedBy` has to name the player. For the animations of [another file](#animations-from-another-file) `Gltf.Warnings` says whether they do, and what was spawned before they were loaded has no ids for them. Otherwise *silent.*
 6. *Does it start anew in each frame?* `Start`, and `Play` of the transitions, go to the beginning.
 7. *Does it stop?* An animation is played once, and then holds its last pose, unless you say `Repeat()`.
 8. *Do you move it yourself?* What a system of yours writes into the same `Transform` before `AnimationSystems.Animate` is overwritten.
+9. *Is it left out by a [mask](#a-part-of-the-body)?* Of the node, or of one above it. *Silent.*
+10. *Is it added, and holds one pose?* That is no difference to itself: see [`RelativeTo`](#on-top-of-others). *Silent.*
+
+When an [event](#events) does not come: is the observer one of `On<T>`, does its animation have a weight above 0, and is it not after the `Duration`? *Silent.*
 
 ## What it costs
 
@@ -329,9 +445,18 @@ below them: their ids are made [from their places](#gltf-files). Of sisters with
 | Hiding | 0.1 to 0.2 ms, and what the GPU does for it | Only the matrices of its joints are not computed. The player goes on, and the `Transform`s of the joints and the box around them are computed |
 | Despawning | all | |
 
+What the same characters cost more when they do more than walk, measured when the walk alone took 1.1 to 1.3 ms:
+
+| | Costs more |
+|---|---|
+| A second animation for the 5 joints of an arm, with [masks](#a-part-of-the-body) on both | 0.04 ms |
+| The same with a mask on the second only, as for a fade | 0.08 ms |
+| Breathing [on top](#on-top-of-others), which moves 3 joints | 0.27 ms |
+| An animation of all 24 joints on top | 0.4 ms |
+
 - A character outside of the view costs the CPU as much as one in it, but it is not drawn. For a crowd far away stop the players, and despawn whom nobody will miss.
 - The GPU bends each vertex anew in each pass: once for the picture, once for each shadow map that sees it, and once for the prepass.
-- Nothing is allocated in a frame.
+- Nothing is allocated in a frame without an event. An event with one observer takes about 120 bytes, as any trigger does.
 
 ## Differences from Bevy
 
@@ -344,8 +469,16 @@ below them: their ids are made [from their places](#gltf-files). Of sisters with
 7. *Nodes without names, and sisters of one name*, are animated. Bevy leaves out the first and mixes up the second.
 8. *A fade of 0* ends older fades too.
 9. *A player that was given to several entities* gives each a state of its own.
-10. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it.
+10. *Animations of other files* come with one call, `LoadAnimations`, into the graph of the model. In Bevy each program loads the clips and builds the graph.
+11. *What is added* is the difference to a reference, the first key of the clip or what `RelativeTo` names. Bevy takes the values of the clip as differences, so that an ordinary one twists the figure. One that is made of differences, and begins with none, gives the same in both.
+12. *Where the first child of an additive blend moves nothing*, the reference takes its place. Bevy sets the bare difference.
+13. *The weight of that first child* only says whether it has a part. Bevy scales its pose, so that with 0.5 a figure sinks halfway into the ground.
+14. *Masks* are set with one method, `SetMask`. Bevy has several, and makes nodes with a mask.
+15. *Events without a part.* An animation with a weight of 0, its own or of a blend above, triggers nothing. In Bevy it does.
+16. *Events at the end* come once when an animation ends there and goes on. Bevy triggers them twice.
+17. *Events are for the player* alone. Bevy has some for a target too: put into the event which foot it is.
+18. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it.
 
 ## What is not there yet
 
-Morph targets, animations of a part of the body only (masks), adding one animation on top of another, events at a time of an animation, curves for anything but a `Transform`, inverse kinematics, root motion, fitting an animation to another skeleton, graphs from files, and joints of a `Mesh2d`.
+Morph targets, events that are tied to a joint, layers that cover what is below them by a share (a [weight](#a-part-of-the-body) does that), curves for anything but a `Transform`, inverse kinematics, root motion, fitting an animation to another skeleton, graphs from files, and joints of a `Mesh2d`.

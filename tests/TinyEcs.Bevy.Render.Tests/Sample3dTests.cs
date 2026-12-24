@@ -141,6 +141,16 @@ public class Sample3dTests
 		return found;
 	}
 
+	/// <summary>The joint at the end of these names.</summary>
+	private static Matrix4x4 JointOf(RenderHarness h, params string[] path)
+	{
+		var id = AnimationTargetId.FromNames(path);
+		foreach (var (own, place) in h.App.GetWorld().Query<Data<AnimationTargetId, GlobalTransform>>())
+			if (own.Ref == id)
+				return place.Ref.Value;
+		throw new InvalidOperationException(path[^1]);
+	}
+
 	// A whole round, and what comes after it.
 	[Fact]
 	public void FigureWalksOnTheFloorAndWaves()
@@ -153,8 +163,9 @@ public class Sample3dTests
 		var root = Assert.Single(PlayersOf(h));
 		var figure = h.App.GetResource<Character>();
 
-		var (walked, waved, faded, way, stands) = (0, 0, 0, 0f, false);
+		var (walked, waved, faded, both, way, stands) = (0, 0, 0, 0, 0f, false);
 		var last = h.Get<Transform>(root);
+		var before = BentOf(h, body);
 		for (var i = 0; i < 60 * 12; i++)
 		{
 			Frame(h, 1 / 60f);
@@ -164,6 +175,8 @@ public class Sample3dTests
 
 			// Each vertex is in the box that is culled, and the lowest one is on the floor.
 			var bent = BentOf(h, body);
+			Assert.InRange(bent.Zip(before, Vector3.Distance).Max(), 0, 0.12f);
+			before = bent;
 			var box = h.Get<Aabb>(body);
 			Assert.True(Matrix4x4.Invert(h.Get<GlobalTransform>(body).Value, out var toBody));
 			foreach (var vertex in bent)
@@ -173,6 +186,10 @@ public class Sample3dTests
 			}
 			// Halfway from one pose to another the feet are where neither has them.
 			Assert.InRange(bent.Min(vertex => vertex.Y), walks && waves ? -0.04f : -0.001f, 0.001f);
+			Assert.True(player.IsPlaying(figure.Breathe));
+			var hand = JointOf(h, "Hips", "Belly", "Chest", "Right shoulder", "Right arm", "Right forearm", "Right hand");
+			if (player.Animation(figure.Walk)?.Weight == 1 && hand.Translation.Y > JointOf(h, "Hips", "Belly", "Chest", "Neck", "Head").Translation.Y)
+				both++;
 			// It goes where it looks.
 			var now = h.Get<Transform>(root);
 			var step = now.Translation - last.Translation;
@@ -184,6 +201,7 @@ public class Sample3dTests
 			(last, stands) = (now, waves && !walks);
 		}
 		Assert.True(walked > 300 && waved > 100 && faded > 30, $"{walked} frames walked, {waved} waved, {faded} of both");
+		Assert.True(both > 60, $"{both} frames in which it walks and waves");
 		Assert.InRange(way, 6, 12);
 	}
 
@@ -195,17 +213,78 @@ public class Sample3dTests
 		return found;
 	}
 
+	/// <summary>A figure that stays where it is and plays one animation.</summary>
+	private static RenderHarness Playing(Func<Character, AnimationNodeIndex> node) => Animated(app =>
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value);
+			var player = new AnimationPlayer();
+			player.Play(node(figure)).Repeat();
+			figure.Spawn(commands).Insert(player);
+		}).InStage(Stage.Startup).Build());
+
+	[Fact]
+	public void FigureBreathes()
+	{
+		using var h = Playing(figure => figure.Breathe);
+		Frame(h, 0);
+		var body = Assert.Single(BentIn(h));
+		Quaternion Chest() => Quaternion.CreateFromRotationMatrix(JointOf(h, "Hips", "Belly", "Chest"));
+		var (first, most) = (Chest(), 0f);
+		for (var i = 0; i < 60 * 4; i++)
+		{
+			Frame(h, 1 / 60f);
+			most = MathF.Max(most, 2 * MathF.Acos(MathF.Min(MathF.Abs(Quaternion.Dot(first, Chest())), 1)));
+			Assert.InRange(BentOf(h, body).Min(vertex => vertex.Y), -0.001f, 0.001f);
+		}
+		Assert.InRange(most, 0.01f, 0.1f);
+	}
+
+	// While it walks, then waves, and walks again.
+	[Fact]
+	public void FootprintsAreWhereTheFeetAre()
+	{
+		using var h = Animated(app => app.AddPlugin(new CharacterPlugin()));
+		Frame(h, 0);
+		var (body, root) = (Assert.Single(BentIn(h)), Assert.Single(PlayersOf(h)));
+		var born = new Dictionary<ulong, int>();
+		for (var i = 1; i <= 60 * 14; i++)
+		{
+			Frame(h, 1 / 60f);
+			// A round of the walk takes a second, and it does not stop in the first six.
+			if (i == 60 * 6)
+				Assert.Equal(2 * 6, born.Count);
+			foreach (var (entity, place, _) in h.App.GetWorld().Query<Data<Transform, Footprint>>())
+			{
+				if (!born.TryAdd(entity.Ref, i))
+				{
+					Assert.InRange(i - born[entity.Ref], 0, 60 * 5);
+					continue;
+				}
+				if (i > 60 * 6)
+					continue;
+				// Of the feet the one that lies flat, not that on its toes: what is on the floor of it is as long as a sole.
+				Assert.True(Matrix4x4.Invert(h.Get<GlobalTransform>(root).Value, out var toFigure));
+				var soles = BentOf(h, body).Where(vertex => vertex.Y < 0.005f).Select(vertex => Vector3.Transform(vertex, toFigure)).GroupBy(vertex => vertex.X > 0)
+					.Where(sole => sole.Max(vertex => vertex.Z) - sole.Min(vertex => vertex.Z) > 0.2f);
+				var stands = Assert.Single(soles);
+				// The left one first.
+				Assert.Equal(born.Count % 2 == 1, stands.Key);
+				float Middle(Func<Vector3, float> of) => (stands.Min(of) + stands.Max(of)) / 2;
+				var print = Vector3.Transform(place.Ref.Translation, toFigure);
+				// Above the floor, or it would not be seen.
+				Assert.InRange(print.Y, 0.0001f, 0.05f);
+				Assert.InRange(Vector3.Distance(print, new(Middle(vertex => vertex.X), print.Y, Middle(vertex => vertex.Z))), 0, 0.05f);
+			}
+		}
+		Assert.True(born.Count > 14, $"{born.Count}");
+	}
+
 	// The foot that carries stays where it is while the figure walks by.
 	[Fact]
 	public void FeetDoNotSlide()
 	{
-		using var h = Animated(app => app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
-		{
-			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value);
-			var player = new AnimationPlayer();
-			player.Play(figure.Walk).Repeat();
-			figure.Spawn(commands).Insert(player);
-		}).InStage(Stage.Startup).Build());
+		using var h = Playing(figure => figure.Walk);
 		Frame(h, 0);
 		var body = Assert.Single(BentIn(h));
 		var before = BentOf(h, body);
