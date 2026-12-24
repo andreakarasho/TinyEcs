@@ -21,7 +21,9 @@ namespace TinyEcs.Bevy.Render;
 /// <item>Depth is 1 near and 0 far. Clip space is that of WebGPU: y up, z from 0 to 1. Texture coordinates, viewports and scissors start at the top left.</item>
 /// <item>Depth that a pass keeps (<see cref="PassDescriptor.KeepDepth"/>) can be read by the later passes of the frame, and the same layer be drawn and read again after that. With
 /// <see cref="CanPrepass"/> a later pass also goes on with it (<see cref="PassDescriptor.LoadDepth"/>), before or after it is read.</item>
-/// <item>What a dispatch wrote is read by the later ones of the frame, also in the same pass, and by its later passes.</item>
+/// <item>What a dispatch wrote is read by the later ones of the frame, also in the same pass, and by its later passes. With <see cref="CanDrawIndirect"/> that goes for buffers too:
+/// a later pass reads them as the numbers of its indirect draws and as vertex buffers, and what the CPU wrote before is there for the dispatch. A library that does not keep track of who writes
+/// has to put its barriers there itself.</item>
 /// <item>After it is warm, a frame allocates nothing.</item>
 /// </list>
 /// <para>What callers promise:</para>
@@ -30,7 +32,9 @@ namespace TinyEcs.Bevy.Render;
 /// <see cref="ReadTexture"/>, which gives null. Others are reported.</item>
 /// <item>Nothing that was set in a pass is released before the pass ends.</item>
 /// <item>No pass is given a texture that it draws into, but for another level or layer of it.</item>
-/// <item>No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings.</item>
+/// <item>No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings. A buffer that it writes is at one binding of it only, also when
+/// the parts are different ones.</item>
+/// <item>The numbers of an indirect draw, and the vertex buffers that it reads, were last written by the CPU, or by an earlier dispatch of the same frame: a frame before it may have been dropped.</item>
 /// <item>Depth is loaded, or read as a <see cref="BindingKind.DepthTexture"/> or <see cref="BindingKind.MultisampledDepthTexture"/>, only after a pass of the same frame kept it.</item>
 /// <item>A buffer or texture is not written after a command that uses it was recorded in the same frame: some libraries draw at once.</item>
 /// <item>All calls come from the thread that updates the app, but for <see cref="RenderErrors.Add(string, string)"/> of <see cref="Errors"/>, which may come from any.</item>
@@ -50,6 +54,9 @@ public abstract class RenderDevice : IDisposable
 	private const string TwoTargets = "it has a second target, which this GPU cannot draw into";
 	private const string Computes = "it computes, which this GPU cannot";
 
+	/// <summary>What is reported for an indirect draw when <see cref="DrawsIndirectly"/> says no.</summary>
+	internal const string NoIndirect = "it draws indirectly, which this GPU cannot";
+
 	private readonly RefusedPass _refused = new();
 	private readonly RefusedComputePass _refusedCompute = new();
 	private FrameEncoder? _open;
@@ -63,6 +70,9 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>The largest width or height of a texture.</summary>
 	public abstract int MaxTextureSize { get; }
+
+	/// <summary>The largest buffer that it makes and that shaders read, in bytes. 128 MiB unless the implementation says otherwise, which is what WebGPU promises; it stays the same.</summary>
+	public virtual ulong MaxBufferSize => 128 << 20;
 
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
 	public virtual bool CanClampDepth => false;
@@ -84,6 +94,17 @@ public abstract class RenderDevice : IDisposable
 	/// <see cref="MakeComputePipeline"/>, <see cref="Free(ComputePipelineId)"/> and <see cref="StartComputePass"/>.
 	/// </summary>
 	public virtual bool CanCompute => false;
+
+	/// <summary>
+	/// Whether shaders can say what is drawn: compute shaders that write buffers (<see cref="BindingKind.StorageWrite"/>), with up to eight storage buffers in one shader, those that it only reads
+	/// among them; and draws whose numbers are read from a buffer, many in one call, each with a first index, a base vertex and a first instance of its own, which <c>@builtin(vertex_index)</c> and
+	/// <c>@builtin(instance_index)</c> have in them as in a direct draw. It needs <see cref="CanCompute"/>: without that it counts as false, so ask both. False unless the implementation says otherwise; it stays
+	/// the same. Without it none of this is asked of it. One that says so overrides <see cref="PassEncoder.RecordDrawIndexedIndirect"/>.
+	/// </summary>
+	public virtual bool CanDrawIndirect => false;
+
+	/// <summary>What <see cref="CanDrawIndirect"/> counts as.</summary>
+	internal bool DrawsIndirectly => CanCompute && CanDrawIndirect;
 
 	/// <summary>Makes a buffer. None when it was refused, as for all that is made here: that was reported under its label.</summary>
 	/// <param name="label">Names it in errors.</param>

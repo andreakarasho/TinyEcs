@@ -128,6 +128,7 @@ public sealed class BlankDeviceTests
 		{
 			Uniform = Device.CreateBuffer("uniform", BufferUsage.Uniform, 16);
 			Vertices = Device.CreateBuffer("vertices", BufferUsage.Vertex, 16);
+			Device.WriteBuffer(Vertices, 0, new byte[16]);
 			Indices = Device.CreateBuffer("indices", BufferUsage.Index, 16);
 			Texture = Device.CreateTexture("texture", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Sampled | TextureUsage.CopyTarget));
 			Target = Device.CreateTexture("target", new(4, 4, TextureFormat.Rgba8Unorm, TextureUsage.Target | TextureUsage.CopySource));
@@ -174,6 +175,43 @@ public sealed class BlankDeviceTests
 
 		/// <summary>A view of one, or of one of its levels.</summary>
 		public TextureViewId MakeStorageView(TextureId texture, int? level = null) => Device.CreateView("storage view", texture, new(TextureFormat.R32Float, level));
+
+		/// <summary>A buffer that dispatches write, and that holds draws. The CPU wrote it, unless it says otherwise.</summary>
+		public BufferId MakeDraws(ulong size = 40, bool isWritten = true)
+		{
+			var buffer = Device.CreateBuffer("draws", BufferUsage.Indirect | BufferUsage.Storage, size);
+			if (isWritten)
+				Device.WriteBuffer(buffer, 0, new byte[size]);
+			return buffer;
+		}
+
+		/// <summary>A buffer that a dispatch writes.</summary>
+		public static BindingLayout WrittenBuffer(uint slot = 0) => new(slot, BindingKind.StorageWrite, ShaderStages.Compute, 16);
+
+		/// <summary>A buffer that a dispatch only reads.</summary>
+		public static BindingLayout ReadBuffer(uint slot = 0) => new(slot, BindingKind.Storage, ShaderStages.Compute, 16);
+
+		/// <summary>A dispatch in a pass of its own, with these buffers from binding 0 on.</summary>
+		public void Dispatch(BindingLayout[] layout, params BufferId[] buffers)
+		{
+			var pass = BeginCompute();
+			SetUp(pass, layout, [.. buffers.Select((buffer, slot) => new Binding((uint)slot, buffer))]);
+			pass.Dispatch(1, 1);
+			pass.End();
+		}
+
+		/// <summary>A buffer that dispatches write, and that draws read as vertices.</summary>
+		public BufferId MakeResults() => Device.CreateBuffer("results", BufferUsage.Vertex | BufferUsage.Storage, 64);
+
+		/// <summary>An indirect draw that has all else it needs, in a pass of its own.</summary>
+		public void DrawIndirect(BufferId draws, ulong offset = 0, int count = 1, BufferId? vertices = null)
+		{
+			var pass = Ready();
+			if (vertices is { } other)
+				pass.SetVertexBuffer(0, other);
+			pass.DrawIndexedIndirect(draws, offset, count);
+			pass.End();
+		}
 
 		/// <summary>Sets a bind group with these, and a pipeline for it.</summary>
 		public void SetUp(ComputeEncoder pass, BindingLayout[] layout, params Binding[] bindings)
@@ -444,6 +482,64 @@ public sealed class BlankDeviceTests
 		{ "late: a layout with a UnfilteredTexture for Fragment, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [new(0, BindingKind.UnfilteredTexture, ShaderStages.Fragment)]); } },
 		{ "late: a layout with a UintTexture for Fragment, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [new(0, BindingKind.UintTexture, ShaderStages.Fragment)]); } },
 		{ "late: a layout with a Uniform for Vertex, Compute, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Compute, 16)]); } },
+
+		// Indirect draws, and buffers that dispatches write. First what the base of all devices sees.
+		{ "pass: it draws indirectly, which this GPU cannot", b => { var draws = b.MakeDraws(); b.Device.HasIndirect = false; b.DrawIndirect(draws); } },
+		{ "pass: it was given a buffer of draws that is none", b => b.DrawIndirect(default) },
+		{ "pass: it was given a draw with a negative number", b => b.DrawIndirect(b.MakeDraws(), count: -1) },
+		{ "pass: it was given draws that do not begin at a multiple of 4", b => b.DrawIndirect(b.MakeDraws(), 6) },
+		{ "pass: it was used after it ended", b => { var draws = b.MakeDraws(); var pass = b.Ready(); pass.End(); pass.DrawIndexedIndirect(draws, 0, 1); } },
+
+		{ "pass: a buffer of draws that is unknown or released", b => b.DrawIndirect(s_unknown) },
+		{ "draws: a buffer was released in the pass that uses it", b => { var draws = b.MakeDraws(); b.Ready().DrawIndexedIndirect(draws, 0, 1); b.Device.Release(draws); } },
+		{ "pass: an indirect draw from a buffer without Indirect", b => b.DrawIndirect(b.Vertices) },
+		{ "pass: an indirect draw beyond the end of its buffer", b => b.DrawIndirect(b.MakeDraws(), 24) },
+		{ "pass: an indirect draw beyond the end of its buffer", b => b.DrawIndirect(b.MakeDraws(), 0, 3) },
+		{ "pass: an indirect draw beyond the end of its buffer", b => b.DrawIndirect(b.MakeDraws(), ulong.MaxValue - 3) },
+		{ "pass: an indirect draw with numbers that neither the CPU nor a dispatch of the frame wrote", b => b.DrawIndirect(b.MakeDraws(isWritten: false)) },
+		{ "pass: an indirect draw with numbers that neither the CPU nor a dispatch of the frame wrote", b => // that of an earlier frame wrote over those of the CPU, or was dropped
+			{
+				var draws = b.MakeDraws();
+				b.Dispatch([Bench.WrittenBuffer()], draws);
+				b.Device.SubmitFrame();
+				b.DrawIndirect(draws);
+			} },
+		{ "pass: an indirect draw with numbers that neither the CPU nor a dispatch of the frame wrote", b => // one that only reads them
+			{
+				var draws = b.MakeDraws(isWritten: false);
+				b.Dispatch([Bench.ReadBuffer()], draws);
+				b.DrawIndirect(draws);
+			} },
+		{ "pass: an indirect draw with a vertex buffer 0 that neither the CPU nor a dispatch of the frame wrote", b => b.DrawIndirect(b.MakeDraws(), vertices: b.MakeResults()) },
+		{ "pass: an indirect draw with a vertex buffer 0 that neither the CPU nor a dispatch of the frame wrote", b => // the dispatch comes too late
+			{
+				var (draws, results) = (b.MakeDraws(), b.MakeResults());
+				b.DrawIndirect(draws, vertices: results);
+				b.Dispatch([Bench.WrittenBuffer()], results);
+			} },
+		{ "pass: a draw without an index buffer", b =>
+			{
+				var draws = b.MakeDraws();
+				var pass = b.Begin();
+				pass.SetPipeline(b.Pipeline);
+				pass.SetBindGroup(0, b.Group);
+				pass.SetVertexBuffer(0, b.Vertices);
+				pass.DrawIndexedIndirect(draws, 0, 1);
+			} },
+		{ "draws: a buffer was written after a command of the frame used it", b => { var draws = b.MakeDraws(); b.Dispatch([Bench.WrittenBuffer()], draws); b.Device.WriteBuffer(draws, 0, new byte[4]); } },
+		{ "draws: a buffer was written after a command of the frame used it", b => { var draws = b.MakeDraws(); b.DrawIndirect(draws); b.Device.WriteBuffer(draws, 0, new byte[4]); } },
+		{ "computes: a dispatch that has a buffer that it writes at two bindings", b => b.Dispatch([Bench.WrittenBuffer(), Bench.ReadBuffer(1)], [.. Enumerable.Repeat(b.MakeDraws(), 2)]) },
+		{ "computes: a dispatch that has a buffer that it writes at two bindings", b => b.Dispatch([Bench.WrittenBuffer(), Bench.WrittenBuffer(1)], [.. Enumerable.Repeat(b.MakeDraws(), 2)]) },
+		{ "late: a compute pipeline with 9 storage buffers, which CanDrawIndirect does not promise", b => b.Device.CreateComputePipeline("late", s_compute with { Groups =
+			[b.Device.CreateLayout("four", [.. Enumerable.Range(0, 4).Select(slot => Bench.WrittenBuffer((uint)slot))]), b.Device.CreateLayout("five", [.. Enumerable.Range(0, 5).Select(slot => Bench.ReadBuffer((uint)slot))])] }) },
+		{ "late: a bind group with a buffer without Storage at binding 0", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.ReadBuffer()]), [new(0, b.Vertices)]) },
+		{ "late: a bind group with a buffer without Storage at binding 0", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.WrittenBuffer()]), [new(0, b.Vertices)]) },
+		{ "late: a bind group with 18 bytes of a storage buffer at binding 0, not a multiple of 4", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.WrittenBuffer()]), [new(0, b.MakeDraws(), 0, 18)]) },
+		{ "late: a bind group with 18 bytes of a storage buffer at binding 0, not a multiple of 4", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.ReadBuffer()]), [new(0, b.Device.CreateBuffer("odd", BufferUsage.Storage, 256 + 18), 256)]) },
+		{ "late: a layout with a StorageWrite for Vertex, which CanDrawIndirect does not promise", b => b.Device.CreateLayout("late", [Bench.WrittenBuffer() with { Stages = ShaderStages.Vertex }]) },
+		{ "late: a layout with a StorageWrite for Compute, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
+		{ "late: a layout with a StorageWrite for Compute, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
+		{ "late: a buffer for Vertex, Indirect, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateBuffer("late", BufferUsage.Vertex | BufferUsage.Indirect, 16); } },
 	};
 
 	[Theory]
@@ -487,6 +583,75 @@ public sealed class BlankDeviceTests
 		const string mistake = "it computes, which this GPU cannot";
 		Assert.Equal([$"late: {mistake}", $"computes: {mistake}"], ErrorsOf(b.Device));
 		Assert.Equal(["StartFrame", "Drop"], b.Device.Calls);
+		Assert.Empty(b.Device.Mistakes);
+	}
+
+	// One without compute shaders that says it can has not understood the question.
+	[Theory]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void WithoutCanDrawIndirect(bool computes, bool drawsIndirectly)
+	{
+		var b = new Bench();
+		var draws = b.MakeDraws();
+		(b.Device.HasCompute, b.Device.HasIndirect) = (computes, drawsIndirectly);
+		b.Device.Calls.Clear();
+		var pass = b.Begin();
+		pass.DrawIndexedIndirect(draws, 0, 0);
+		pass.DrawIndexedIndirect(draws, 0, 1);
+		pass.DrawIndexed(3);
+		pass.End();
+		Assert.False(b.Device.SubmitFrame());
+		Assert.Equal(["pass: it draws indirectly, which this GPU cannot"], ErrorsOf(b.Device));
+		Assert.Equal(["StartFrame", "StartPass", "Drop"], b.Device.Calls);
+		Assert.Equal(0, b.Device.Draws);
+		Assert.Empty(b.Device.Mistakes);
+	}
+
+	[Fact]
+	public void WrittenBuffersThatAreAllowed()
+	{
+		var b = new Bench();
+		b.Device.KeepsData = true;
+		var (draws, own) = (b.MakeDraws(isWritten: false), b.MakeDraws());
+		var results = b.MakeResults();
+		for (var frame = 0; frame < 3; frame++)
+		{
+			b.Device.BeginFrame();
+			b.Device.WriteBuffer(results, 0, new byte[4]); // before the dispatch
+			// Written, read by the next dispatch of the pass, by turns; and one that is only read may be at two bindings.
+			var pass = b.BeginCompute();
+			b.SetUp(pass, [Bench.WrittenBuffer(), Bench.ReadBuffer(1), Bench.ReadBuffer(2)], new(0, results), new(1, own), new(2, own));
+			pass.Dispatch(1, 1);
+			b.SetUp(pass, [Bench.WrittenBuffer(), Bench.ReadBuffer(1)], new(0, draws), new(1, results));
+			pass.Dispatch(1, 1);
+			pass.End();
+			for (var view = 0; view < 2; view++)
+			{
+				var drawing = b.Ready();
+				drawing.SetVertexBuffer(0, results);
+				drawing.DrawIndexedIndirect(draws, (ulong)view * 20, 1);
+				drawing.DrawIndexedIndirect(own, 0, 2); // the numbers of the CPU stay good
+				drawing.DrawIndexedIndirect(own, 40, 0);
+				drawing.End();
+			}
+			if (frame == 1)
+				b.Device.DropFrame();
+			else
+			{
+				if (frame == 2)
+					b.Device.Release(draws); // its pass has ended, the frame has not
+				Assert.True(b.Device.SubmitFrame());
+			}
+			// Each call is one draw, whatever its numbers are.
+			Assert.Equal(4, b.Device.Draws);
+			Assert.Equal([(1, draws, 0, 1), (1, own, 0, 2), (2, draws, 20, 1), (2, own, 0, 2)], b.Device.Drawn.Select(draw => (draw.Pass, draw.Indirect!.Value.Buffer, draw.Indirect.Value.Offset, draw.Indirect.Value.Count)));
+			Assert.All(b.Device.Drawn, draw => Assert.Equal((0, 0, true), (draw.First, draw.Instances, draw.Buffers.ContainsKey(0))));
+		}
+		// Eight storage buffers in the compute shader; those of other stages do not count.
+		BindingLayout[] nine = [.. Enumerable.Range(0, 8).Select(slot => Bench.WrittenBuffer((uint)slot)), new(8, BindingKind.Storage, ShaderStages.Fragment, 16)];
+		b.Device.CreateComputePipeline("eight", s_compute with { Groups = [b.Device.CreateLayout("nine", nine)] });
+		Assert.Empty(ErrorsOf(b.Device));
 		Assert.Empty(b.Device.Mistakes);
 	}
 
@@ -777,10 +942,11 @@ public sealed class BlankDeviceTests
 		/// <summary>The labels of all passes there were.</summary>
 		public readonly HashSet<string> Passes = [];
 
-		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true)
+		public Scene(BlankDevice device, UiTarget where, bool hasPointShadows = true, bool asksGpuToCull = false)
 		{
 			_device = device;
 			_h = new(plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(4));
+			_h.CullsOnGpu(asksGpuToCull);
 			var app = _h.App;
 			app.FewThings = 1;
 			_window = World.Entity().Set(new Window { LogicalSize = new(320, 200), Handle = s_window }).Set<PrimaryWindow>().ID;
@@ -1005,11 +1171,15 @@ public sealed class BlankDeviceTests
 	[InlineData(UiTarget.ImageOfACamera)]
 	[InlineData(UiTarget.Window, false)]
 	[InlineData(UiTarget.Window, true, false)]
-	public void SceneKeepsTheRules(UiTarget ui, bool hasDepthClamp = true, bool hasCubeArrays = true)
+	[InlineData(UiTarget.Window, true, true, true)]
+	[InlineData(UiTarget.Image, true, true, true)]
+	[InlineData(UiTarget.Window, true, true, true, false)]
+	public void SceneKeepsTheRules(UiTarget ui, bool hasDepthClamp = true, bool hasCubeArrays = true, bool asksGpuToCull = false, bool hasIndirect = true)
 	{
-		var device = new BlankDevice { HasDepthClamp = hasDepthClamp, HasCubeArrays = hasCubeArrays };
-		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays);
+		var device = new BlankDevice { HasDepthClamp = hasDepthClamp, HasCubeArrays = hasCubeArrays, HasIndirect = hasIndirect };
+		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays, asksGpuToCull);
 		scene.Run();
+		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
@@ -1022,11 +1192,13 @@ public sealed class BlankDeviceTests
 	}
 
 	// Written down before there was Hdr: who does not use it gets no more passes for it.
-	[Fact]
-	public void CameraWithoutHdrRecordsWhatItDid()
+	[Theory]
+	[BothWays]
+	public void CameraWithoutHdrRecordsWhatItDid(bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		using var h = WholeScene.Create(device, hasEffects: false);
+		h.CullsOnGpu(isOnGpu);
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Empty(h.Errors);
@@ -1038,7 +1210,7 @@ public sealed class BlankDeviceTests
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
 			"camera pass", "blit pass", "ui",
-		], device.Passes);
+		], device.PassesBut(isOnGpu));
 	}
 
 	[Fact]
@@ -1099,14 +1271,16 @@ public sealed class BlankDeviceTests
 		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => throw new InvalidOperationException("no luck");
 	}
 
-	[Fact]
-	public void DrawerThatThrowsInAShadowPassLeavesNoPassOpen()
+	[Theory]
+	[BothWays]
+	public void DrawerThatThrowsInAShadowPassLeavesNoPassOpen(bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		using var h = ShadowScene(device);
+		h.CullsOnGpu(isOnGpu);
 		h.Frame();
 		string[] passes = ["clear pass", .. Enumerable.Repeat("shadow pass", 6), "camera pass", "blit pass"];
-		Assert.Equal(passes.Order(), device.Passes.Order());
+		Assert.Equal(passes.Order(), device.PassesBut(isOnGpu).Order());
 		Assert.Equal(8, device.Draws); // the cube in six maps and in the picture, and that over the target
 		var number = h.Render.App.GetResource<RenderPhases>().AddDrawer(new Thrower());
 		h.Render.App.AddSystem((ResMut<RenderPhases> phases) =>
@@ -1116,7 +1290,7 @@ public sealed class BlankDeviceTests
 		}).InStage(RenderSteps.Queue).Build();
 		h.Frame();
 		Assert.Equal((nameof(Thrower), "no luck"), (Assert.Single(h.Errors).Source, h.Errors[0].Error.Message));
-		Assert.Equal(passes.Order(), device.Passes.Order());
+		Assert.Equal(passes.Order(), device.PassesBut(isOnGpu).Order());
 		Assert.Equal(8, device.Draws);
 		Assert.Equal("Submit", device.Calls.Last(call => call is "Submit" or "Drop"));
 		Assert.Empty(device.Mistakes);
@@ -1434,12 +1608,13 @@ public sealed class BlankDeviceTests
 	}
 
 	[Theory]
-	[InlineData(UiTarget.Window)]
-	[InlineData(UiTarget.Image)]
-	public void EverythingIsReleased(UiTarget ui)
+	[InlineData(UiTarget.Window, false)]
+	[InlineData(UiTarget.Image, false)]
+	[InlineData(UiTarget.Window, true)]
+	public void EverythingIsReleased(UiTarget ui, bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var scene = new Scene(device, ui);
+		var scene = new Scene(device, ui, asksGpuToCull: isOnGpu);
 		scene.Run();
 		Assert.NotEmpty(device.Live);
 		scene.Dispose();

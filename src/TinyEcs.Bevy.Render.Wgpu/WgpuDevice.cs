@@ -8,8 +8,8 @@ using static WebGPU.WebGPU;
 namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>
-/// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>. For code that calls
-/// wgpu itself it gives the native device and queue, and the handles of what was made with it.
+/// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>, which does not work at present: wgpu
+/// refuses every image there. For code that calls wgpu itself it gives the native device and queue, and the handles of what was made with it.
 /// </summary>
 public sealed unsafe class WgpuDevice : RenderDevice
 {
@@ -41,7 +41,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	private readonly WgpuFrame _frame;
 
-	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
+	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL", which does not work at present; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
 	public override string GraphicsApi => Backend switch
 	{
 		WGPUBackendType.Vulkan => "Vulkan",
@@ -55,6 +55,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	public override int MaxTextureSize { get; }
 
 	/// <inheritdoc/>
+	public override ulong MaxBufferSize { get; }
+
+	/// <inheritdoc/>
 	public override bool CanClampDepth { get; }
 
 	/// <inheritdoc/>
@@ -65,6 +68,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	/// <inheritdoc/>
 	public override bool CanCompute { get; }
+
+	/// <inheritdoc/>
+	public override bool CanDrawIndirect { get; }
 
 	/// <summary>Whether DXC compiles the shaders. Only on DirectX 12; there FXC, which is part of Windows, does it otherwise.</summary>
 	internal bool HasDxc { get; }
@@ -155,11 +161,20 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		// Without them a device has WebGPU's minimum, textures of 8192 pixels among them.
 		wgpuAdapterGetLimits(Adapter, out WGPULimits limits);
 		MaxTextureSize = (int)limits.maxTextureDimension2D;
+		MaxBufferSize = Math.Min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
 		CanCompute = limits is { maxComputeWorkgroupsPerDimension: > 0, maxStorageTexturesPerShaderStage: >= 4 }; // all of compute is 0 for a GPU without
 
 		CanClampDepth = wgpuAdapterHasFeature(Adapter, WGPUFeatureName.DepthClipControl);
-		var clamp = WGPUFeatureName.DepthClipControl;
-		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = &clamp, requiredFeatureCount = CanClampDepth ? 1u : 0 };
+		// Many draws in one call need no feature: where the GPU has none, wgpu makes them one by one.
+		CanDrawIndirect = CanCompute && limits.maxStorageBuffersPerShaderStage >= 8 && Backend is not (WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
+			&& wgpuAdapterHasFeature(Adapter, WGPUFeatureName.IndirectFirstInstance);
+		var features = stackalloc WGPUFeatureName[2];
+		var featureCount = 0u;
+		if (CanClampDepth)
+			features[featureCount++] = WGPUFeatureName.DepthClipControl;
+		if (CanDrawIndirect)
+			features[featureCount++] = WGPUFeatureName.IndirectFirstInstance;
+		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = features, requiredFeatureCount = featureCount };
 		Calls.Attach(ref descriptor);
 		WGPUDevice device = default;
 		wgpuAdapterRequestDevice(Adapter, &descriptor, new WGPURequestDeviceCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnDevice, userdata1 = &device });
@@ -221,6 +236,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		{
 			chain = new() { sType = (WGPUSType)WGPUNativeSType.InstanceExtras },
 			backends = backends,
+			// With its check of indirect draws, though it takes time for each: without it @builtin(vertex_index) is wrong in them on DirectX 12.
 			flags = WGPUInstanceFlag.Default,
 		};
 		var path = Encoding.UTF8.GetBytes(dxc ?? "");
@@ -346,6 +362,8 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			native |= WGPUBufferUsage.Uniform;
 		if (usage.HasFlag(BufferUsage.Storage))
 			native |= WGPUBufferUsage.Storage;
+		if (usage.HasFlag(BufferUsage.Indirect))
+			native |= WGPUBufferUsage.Indirect;
 		return new(MakeBuffer(label, native, size).Handle);
 	}
 
@@ -478,9 +496,15 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			{
 				case BindingKind.Uniform:
 				case BindingKind.Storage:
+				case BindingKind.StorageWrite:
 					entry.buffer = new()
 					{
-						type = binding.Kind == BindingKind.Uniform ? WGPUBufferBindingType.Uniform : WGPUBufferBindingType.ReadOnlyStorage,
+						type = binding.Kind switch
+						{
+							BindingKind.Uniform => WGPUBufferBindingType.Uniform,
+							BindingKind.Storage => WGPUBufferBindingType.ReadOnlyStorage,
+							_ => WGPUBufferBindingType.Storage,
+						},
 						hasDynamicOffset = binding.HasOffset,
 						minBindingSize = (ulong)binding.Size,
 					};

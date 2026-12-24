@@ -7,30 +7,12 @@ namespace TinyEcs.Bevy.Render;
 internal struct GpuMesh
 {
 	public uint Generation;
-	public BufferId Vertices;
-	public BufferId Indices;
-	/// <summary>A <see cref="MeshSurface"/> for each vertex; null unless <see cref="GpuMeshes.HasSurfaces"/>.</summary>
-	public BufferId Surfaces;
+	/// <summary>Where it is in <see cref="GpuMeshes.Vertices"/> and in <see cref="GpuMeshes.Indices"/>.</summary>
+	public MeshPlace Vertices, Indices;
+	/// <summary>What is drawn, which may be less than there is room for.</summary>
+	public int IndexCount;
 	/// <summary>Whether the mesh brought tangents; without, they are zero.</summary>
 	public bool HasTangents;
-	/// <summary>What is drawn. Without indices, the vertices are in triangle order.</summary>
-	public int VertexCount, IndexCount;
-	/// <summary>What the buffers have room for.</summary>
-	public int VertexCapacity, IndexCapacity, SurfaceCapacity;
-
-	/// <summary>Draws it once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
-	public readonly void Draw(PassState pass, BufferId instances, int count, int first)
-	{
-		pass.SetVertexBuffer(0, Vertices);
-		pass.SetVertexBuffer(1, instances);
-		if (IndexCount == 0)
-		{
-			pass.Draw(VertexCount, count, first);
-			return;
-		}
-		pass.SetIndexBuffer(Indices);
-		pass.DrawIndexed(IndexCount, count, first);
-	}
 }
 
 /// <summary>Resource of the render app: every mesh that can be drawn, by the index of its handle.</summary>
@@ -47,12 +29,30 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	private List<MeshSurface> _surfaces = [];
 	// Of a mesh that brings none.
 	private List<Vector3> _normals = [];
+	// 0, 1, 2 and so on, for meshes that bring no indices.
+	private uint[] _counting = [];
+	// See NumberOf: by the index of a handle; the meshes in their order; and the ListVersion they are of.
+	private (uint Generation, int Number)[] _numbers = [];
+	private ulong[] _order = [];
+	private uint? _numbered;
 	// Vertices of the largest mesh of the frame, and frames in a row that needed less than half the room.
 	private int _largest, _unneeded;
 
 	public Handle<Shader> VertexShader => vertexShader;
 
-	/// <summary>Whether each mesh gets its <see cref="GpuMesh.Surfaces"/>, for 3D.</summary>
+	/// <summary>Part 0 is the <see cref="MeshVertex"/>, and part 1 the <see cref="MeshSurface"/>, which there is only when <see cref="HasSurfaces"/>.</summary>
+	public MeshBuffers Vertices { get; private set; } = new(device, BufferUsage.Vertex, ("mesh vertices", sizeof(MeshVertex)));
+
+	/// <summary>Of 32 bits, counted from the first vertex of their mesh.</summary>
+	public MeshBuffers Indices { get; } = new(device, BufferUsage.Index, ("mesh indices", sizeof(uint)));
+
+	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, or gained or lost its tangents.</summary>
+	public uint ListVersion { get; private set; }
+
+	/// <summary>Goes on when the place of a mesh or the number of its indices changed, also when it appeared or was removed.</summary>
+	public uint DrawVersion { get; private set; }
+
+	/// <summary>Whether each vertex gets a <see cref="MeshSurface"/> besides, for 3D.</summary>
 	/// <exception cref="InvalidOperationException">It is set after a mesh was uploaded.</exception>
 	public bool HasSurfaces
 	{
@@ -62,6 +62,8 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			if (_meshes.Count > 0)
 				throw new InvalidOperationException("PbrPlugin has to be added before the first frame: there are meshes on the GPU without their normals.");
 			field = value;
+			Vertices.Dispose();
+			Vertices = new(device, BufferUsage.Vertex, value ? [("mesh vertices", sizeof(MeshVertex)), ("mesh surfaces", sizeof(MeshSurface))] : [("mesh vertices", sizeof(MeshVertex))]);
 		}
 	}
 
@@ -69,6 +71,44 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	public bool Contains(Handle<Mesh> handle) => _meshes.TryGetValue(handle.Index, out var mesh) && mesh.Generation == handle.Generation;
 
 	public GpuMesh this[uint index] => _meshes[index];
+
+	/// <summary>For <see cref="NumberOf"/>, when <see cref="ListVersion"/> went on.</summary>
+	public void Number()
+	{
+		if (_numbered == ListVersion)
+			return;
+		_numbered = ListVersion;
+		if (_order.Length < _meshes.Count)
+			_order = new ulong[Math.Max(_meshes.Count, _order.Length * 2)];
+		var (count, indices) = (0, 0u);
+		foreach (var (index, mesh) in _meshes)
+		{
+			_order[count++] = (ulong)mesh.Vertices.Buffer << 48 | (ulong)mesh.Indices.Buffer << 32 | index;
+			indices = Math.Max(indices, index + 1);
+		}
+		Array.Sort(_order, 0, count);
+		if (_numbers.Length < indices)
+			_numbers = new (uint, int)[Math.Max((int)indices, _numbers.Length * 2)];
+		Array.Fill(_numbers, (0u, -1));
+		for (var i = 0; i < count; i++)
+			_numbers[(uint)_order[i]] = (_meshes[(uint)_order[i]].Generation, i);
+	}
+
+	/// <summary>The index of the handle of a mesh, by the <see cref="NumberOf"/> it.</summary>
+	public uint IndexOf(int number) => (uint)_order[number];
+
+	/// <summary>One for each mesh, from 0 on, so that those in the same buffers follow each other, by their index; -1 for one that is not there. Any thread, after <see cref="Number"/>.</summary>
+	public int NumberOf(Handle<Mesh> handle)
+		=> handle.Index < (uint)_numbers.Length && _numbers[handle.Index] is var (generation, number) && generation == handle.Generation ? number : -1;
+
+	/// <summary>Draws a mesh once for each of <paramref name="count"/> <see cref="MeshInstance"/>s.</summary>
+	public void Draw(PassState pass, in GpuMesh mesh, BufferId instances, int count, int first)
+	{
+		pass.SetVertexBuffer(0, Vertices[mesh.Vertices.Buffer, 0]);
+		pass.SetVertexBuffer(1, instances);
+		pass.SetIndexBuffer(Indices[mesh.Indices.Buffer, 0]);
+		pass.DrawIndexed(mesh.IndexCount, count, first, mesh.Indices.First, mesh.Vertices.First);
+	}
 
 	public void Prepare(ExtractedAssets<Mesh> extracted)
 	{
@@ -81,13 +121,13 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		// A list has room for less than twice what it grew for.
 		_unneeded = _vertices.Capacity > Large && _vertices.Capacity / 2 > _largest ? _unneeded + 1 : 0;
 		if (_unneeded > KeptFrames)
-			(_vertices, _surfaces, _normals) = ([], [], []);
+			(_vertices, _surfaces, _normals, _counting) = ([], [], [], []);
 	}
 
 	public void Dispose()
 	{
-		foreach (var mesh in _meshes.Values)
-			Release(mesh);
+		Vertices.Dispose();
+		Indices.Dispose();
 		_meshes.Clear();
 	}
 
@@ -98,7 +138,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			error = MeshSurface.Pack(source, _surfaces, _normals);
 		if (error is not null)
 			device.Errors.Add(NameOf(handle), error);
-		var (vertexCount, indexCount) = (_vertices.Count, source.Indices?.Length ?? 0);
+		var vertexCount = _vertices.Count;
 		_largest = Math.Max(_largest, vertexCount);
 		if (error is not null || vertexCount == 0 || source.Indices is { Length: 0 })
 		{
@@ -106,37 +146,40 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			return;
 		}
 
+		var indices = source.Indices is { } own ? own : CountTo(vertexCount);
 		ref var mesh = ref CollectionsMarshal.GetValueRefOrAddDefault(_meshes, handle.Index, out _);
-		(mesh.Generation, mesh.VertexCount, mesh.IndexCount, mesh.HasTangents) = (handle.Generation, vertexCount, indexCount, source.Tangents is not null);
-		if (!Fit(ref mesh.Vertices, ref mesh.VertexCapacity, vertexCount, sizeof(MeshVertex), BufferUsage.Vertex, handle)
-			|| !Fit(ref mesh.Indices, ref mesh.IndexCapacity, indexCount, sizeof(uint), BufferUsage.Index, handle)
-			|| HasSurfaces && !Fit(ref mesh.Surfaces, ref mesh.SurfaceCapacity, vertexCount, sizeof(MeshSurface), BufferUsage.Vertex, handle, " surfaces"))
+		var before = mesh;
+		if (!Fit(Vertices, vertexCount, handle, ref mesh.Vertices) || !Fit(Indices, indices.Length, handle, ref mesh.Indices))
 		{
 			Remove(handle.Index);
 			return;
 		}
+		(mesh.Generation, mesh.IndexCount, mesh.HasTangents) = (handle.Generation, indices.Length, source.Tangents is not null);
 
-		device.WriteBuffer(mesh.Vertices, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_vertices)));
+		// One that is new was in no place, which has room for nothing.
+		if ((before.Generation, before.Vertices.Buffer, before.Indices.Buffer, before.HasTangents) != (mesh.Generation, mesh.Vertices.Buffer, mesh.Indices.Buffer, mesh.HasTangents))
+			ListVersion++;
+		if ((before.Vertices, before.Indices, before.IndexCount) != (mesh.Vertices, mesh.Indices, mesh.IndexCount))
+			DrawVersion++;
+
+		Vertices.Write(mesh.Vertices, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_vertices)));
 		if (HasSurfaces)
-			device.WriteBuffer(mesh.Surfaces, 0, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_surfaces)));
-		if (indexCount > 0)
-			device.WriteBuffer(mesh.Indices, 0, MemoryMarshal.AsBytes(source.Indices.AsSpan()));
+			Vertices.Write(mesh.Vertices, 1, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_surfaces)));
+		Indices.Write(mesh.Indices, 0, MemoryMarshal.AsBytes(indices));
 	}
 
-	// Makes a buffer large enough, twice as large as before if there is room; false when it is too large, which was reported.
-	private bool Fit(ref BufferId buffer, ref int capacity, int count, int stride, BufferUsage usage, Handle<Mesh> handle, string part = "")
+	// Its name is made only when it may be needed: a mesh that changes in each frame then allocates nothing.
+	private static bool Fit(MeshBuffers buffers, int count, Handle<Mesh> handle, ref MeshPlace place) => count <= place.Count || buffers.TryPlace(count, NameOf(handle), ref place);
+
+	private ReadOnlySpan<uint> CountTo(int count)
 	{
-		if (!device.CanWrite(count, stride))
+		if (_counting.Length < count)
 		{
-			device.Errors.Add(NameOf(handle) + part, RenderDevice.TooLarge);
-			return false;
+			_counting = new uint[Math.Max(count, _counting.Length * 2)];
+			for (var i = 0; i < _counting.Length; i++)
+				_counting[i] = (uint)i;
 		}
-		if (count <= capacity)
-			return true;
-		device.Release(buffer);
-		capacity = Math.Max(count, capacity * 2);
-		buffer = device.CreateBuffer(NameOf(handle) + part, usage, stride, count, ref capacity);
-		return buffer.IsNotNull;
+		return _counting.AsSpan(0, count);
 	}
 
 	/// <summary>Names it in errors.</summary>
@@ -144,15 +187,12 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	private void Remove(uint index)
 	{
-		if (_meshes.Remove(index, out var mesh))
-			Release(mesh);
-	}
-
-	private void Release(in GpuMesh mesh)
-	{
-		device.Release(mesh.Vertices);
-		device.Release(mesh.Indices);
-		device.Release(mesh.Surfaces);
+		if (!_meshes.Remove(index, out var mesh))
+			return;
+		Vertices.Free(ref mesh.Vertices);
+		Indices.Free(ref mesh.Indices);
+		ListVersion++;
+		DrawVersion++;
 	}
 }
 
@@ -176,6 +216,10 @@ internal struct MeshInstance
 		ZAxis = new(world.M31, world.M32, world.M33);
 		Origin = world.Translation;
 	}
+
+	/// <summary>Where a point of the mesh is in the world. It rounds as the matrix does, so that what is as deep as something else stays so.</summary>
+	public readonly Vector3 Transform(Vector3 point)
+		=> Vector3.Transform(point, new Matrix4x4(XAxis.X, XAxis.Y, XAxis.Z, 0, YAxis.X, YAxis.Y, YAxis.Z, 0, ZAxis.X, ZAxis.Y, ZAxis.Z, 0, Origin.X, Origin.Y, Origin.Z, 1));
 }
 
 internal struct ExtractedMesh<T> where T : struct, IMaterial2d<T>
@@ -296,7 +340,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 
 		pass.State.SetPipeline(pipeline);
 		_materials.Set(pass.State, material);
-		_meshes[(uint)batch[0].Group].Draw(pass.State, _instances.Buffer, batch.Length, batch[0].Instance);
+		_meshes.Draw(pass.State, _meshes[(uint)batch[0].Group], _instances.Buffer, batch.Length, batch[0].Instance);
 	}
 
 	public void Dispose()

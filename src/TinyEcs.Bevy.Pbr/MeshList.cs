@@ -1,0 +1,405 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.Pbr;
+
+/// <summary>What is drawn one after another with the same pipeline, bind groups and buffers.</summary>
+internal struct MeshBatch
+{
+	/// <summary>Of <see cref="MeshTable.Groups"/>.</summary>
+	public int FirstGroup, Groups;
+	/// <summary>The index of its handle.</summary>
+	public uint Material;
+	/// <summary>Whether the world shows them mirrored, whether they get no shadows, and whether the material blends: then the batch is for shadow maps alone.</summary>
+	public bool Mirrored, Unshadowed, Blends;
+	/// <summary>Of <see cref="GpuMeshes.Vertices"/> and <see cref="GpuMeshes.Indices"/>.</summary>
+	public int VertexBuffer, IndexBuffer;
+}
+
+/// <summary>A buffer that is made from a <see cref="MeshTable"/>.</summary>
+internal enum TableBuffer { Worlds, Before, Bounds }
+
+/// <summary>What is kept of a mesh in the order in which the queries give them. 64 bytes, as all of them are read in each frame.</summary>
+internal struct MeshRow<T> where T : struct, IMaterial<T>
+{
+	public ulong Entity;
+	public Handle<Mesh> Mesh;
+	public Handle<T> Material;
+	/// <summary>default without one.</summary>
+	public Aabb Box;
+	/// <summary>None while it is hidden.</summary>
+	public RenderLayers Layers;
+	/// <summary>In the <see cref="MeshTable"/>, which has the matrices; -1 without one, as it is new, or its mesh or its material is not there.</summary>
+	public int Place;
+	public bool Receives, IsMirrored, IsCulled, Casts, Blends;
+	/// <summary><see cref="CullBounds.IsTooFar"/>, of one that is culled.</summary>
+	public bool IsTooFar;
+}
+
+/// <summary>
+/// Resource of the render app: every 3D mesh with a material of one type, seen or not, kept from frame to frame. Each frame compares it with the world, thing by thing, as a write through a
+/// <c>.Ref</c> leaves no mark. What moved or was hidden is changed in the <see cref="Table"/>; when anything else is different, the table is made anew.
+/// </summary>
+/// <param name="errors">Gets what is wrong with the meshes.</param>
+internal sealed class MeshList<T> where T : struct, IMaterial<T>
+{
+	/// <summary>In <see cref="MeshGroup.Key"/>, between the index of the material and the <see cref="GpuMeshes.NumberOf"/> the mesh, which is never as high.</summary>
+	public const uint Mirrored = 1u << 31, Unshadowed = 1u << 30;
+
+	// Places that have one mark, and ranges that TakeChanges gives.
+	private const int BlockSize = 64, MostChanges = 16;
+
+	private readonly RenderErrors _errors;
+	private readonly QueryRows _walk = new();
+	private readonly MeshGroups _groups = new();
+	private readonly Action<int, int> _compare, _countGroups, _write;
+	private MeshRow<T>[] _rows = [];
+	// By row, for those without a place: where they are, and while a camera has a prepass where they were in the last frame.
+	private MeshInstance[] _worlds = [], _before = [];
+	private int _count;
+	private bool _hasBefore, _hasShadows;
+	private Prepasses _prepasses = null!;
+	private GpuMeshes _meshes = null!;
+	private uint _materialVersion, _meshVersion;
+	// Whether the table is to be made anew. It stays so until that is done, as a frame may end before.
+	private bool _isStale;
+	private int[] _blended = [], _blendedOf = [];
+	private int _blendedCount;
+	// By TableBuffer, one for each block of places: not 0 when something in it changed. Threads set it, also two at once, and never clear it.
+	private readonly byte[][] _marks = [[], [], []];
+	private readonly (int First, int Count)[] _changes = new (int, int)[MostChanges];
+	// By group.
+	private readonly List<uint> _meshOf = [];
+	// Meshes without tangents that were reported.
+	private readonly HashSet<Handle<Mesh>> _bare = [];
+
+	public MeshList(RenderErrors errors) => (_errors, _compare, _countGroups, _write) = (errors, Compare, CountGroups, Write);
+
+	/// <summary>What is drawn, in order. Of this frame from <see cref="Settle"/> on.</summary>
+	public readonly MeshTable Table = new();
+
+	/// <summary>In order; each group is in one of them. Those of a material that is not ready are among them.</summary>
+	public readonly List<MeshBatch> Batches = [];
+
+	/// <summary>The rows with a place whose material blends, in order.</summary>
+	public ReadOnlySpan<int> Blended => _blended.AsSpan(0, _blendedCount);
+
+	/// <summary>How often the table was made anew.</summary>
+	public int Remakes { get; private set; }
+
+	/// <summary>Those of the last <see cref="Settle"/> that made it anew.</summary>
+	public GpuMaterials<T, Kind3d<T>> Materials { get; private set; } = null!;
+
+	public ref readonly MeshRow<T> this[int row] => ref _rows[row];
+
+	/// <summary>The index of the mesh of a group.</summary>
+	public uint MeshOf(int group) => _meshOf[group];
+
+	/// <summary>Compares what is kept with the world.</summary>
+	// Two queries, as a query has no column for a tag; an entity is in one of them.
+	public void Extract(App app, TinyEcs.Query culled, TinyEcs.Query unculled, bool hasShadows, Prepasses prepasses)
+	{
+		(_hasShadows, _prepasses) = (hasShadows, prepasses);
+		if (_hasBefore != prepasses.IsWanted)
+		{
+			_hasBefore = prepasses.IsWanted;
+			(_before, Table.Before) = ([], []);
+			_isStale |= _hasBefore;
+		}
+		var count = _walk.Match(culled, unculled);
+		if (_rows.Length < count)
+		{
+			Array.Resize(ref _rows, Math.Max(count, _rows.Length * 2));
+			Array.Resize(ref _worlds, _rows.Length);
+		}
+		if (_hasBefore && _before.Length < count)
+			Array.Resize(ref _before, _rows.Length);
+		if (count != _count)
+		{
+			_isStale = true;
+			// They may have been in use once, and their places are of an older table.
+			if (count > _count)
+				Array.Clear(_rows, _count, count - _count);
+			_count = count;
+		}
+		app.RunParts(_compare, app.PartsFor(count));
+	}
+
+	// Compiled once, fully: by what .NET saw in the first frames it took what moves for rare, and that then took three times as long.
+	[MethodImpl(MethodImplOptions.AggressiveOptimization)]
+	private void Compare(int part, int parts)
+	{
+		var isStale = false;
+		// Not in the first frame with a prepass.
+		var hasBefore = Table.Before.Length > 0;
+		var at = _walk.FirstOf(part, parts);
+		foreach (var (archetype, first, count) in _walk.Of(part, parts))
+		{
+			var meshes = QueryRows.Column<Mesh3d>(archetype).Slice(first, count);
+			var materials = QueryRows.Column<MeshMaterial3d<T>>(archetype).Slice(first, count);
+			var worlds = QueryRows.Column<GlobalTransform>(archetype).Slice(first, count);
+			var shown = QueryRows.Column<InheritedVisibility>(archetype).Slice(first, count);
+			var previous = QueryRows.Column<PreviousTransform>(archetype).Slice(first, count);
+			OptionalColumn<Aabb> boxes = new(archetype, first);
+			OptionalColumn<RenderLayers> layersOf = new(archetype, first);
+			var isCulled = Without<NoFrustumCulling>.Matches(archetype) && boxes[0].IsValid();
+			var casts = Without<NotShadowCaster>.Matches(archetype);
+			// While nothing casts a shadow they are drawn together.
+			var receives = !_hasShadows || Without<NotShadowReceiver>.Matches(archetype);
+			for (var i = 0; i < count; i++, at++)
+			{
+				ref var row = ref _rows[at];
+				var entity = archetype.EntityIdAt(first + i);
+				var isSame = row.Entity == entity && row.Mesh == meshes[i].Mesh && row.Material == materials[i].Material && row.Receives == receives;
+				if (!isSame)
+				{
+					(row.Entity, row.Mesh, row.Material, row.Receives) = (entity, meshes[i].Mesh, materials[i].Material, receives);
+					// The one that it has is of another thing.
+					row.Place = -1;
+					isStale = true;
+				}
+				var hasPlace = row.Place >= 0;
+
+				ref var keptWorld = ref hasPlace ? ref Table.Worlds[row.Place] : ref _worlds[at];
+				var isMoved = !isSame || !AreSame(worlds[i].Value, keptWorld);
+				if (isMoved)
+				{
+					var world = keptWorld = new(worlds[i].Value);
+					if (hasPlace)
+						Mark(TableBuffer.Worlds, row.Place);
+					// Not written again when it is the same: the memory would have to take all rows back.
+					if (row.IsMirrored != IsMirrored(world))
+					{
+						row.IsMirrored = !row.IsMirrored;
+						isStale = true;
+					}
+				}
+
+				var box = boxes[i].IsValid() ? boxes[i].Ref : default;
+				RenderLayers layers = !shown[i].Value ? default : layersOf[i].IsValid() ? layersOf[i].Ref : new();
+				if (!isSame || row.Layers.Mask != layers.Mask || row.IsCulled != isCulled || row.Casts != casts || !AreSame(box, row.Box)
+					|| isMoved && isCulled && row.IsTooFar | CullBounds.IsTooFar(keptWorld, box))
+				{
+					(row.Box, row.Layers, row.IsCulled, row.Casts, row.IsTooFar) = (box, layers, isCulled, casts, isCulled && CullBounds.IsTooFar(keptWorld, box));
+					if (hasPlace)
+						ChangeBounds(row, keptWorld);
+				}
+				if (!_hasBefore)
+					continue;
+				var before = new MeshInstance(_prepasses.Before(previous[i], worlds[i].Value));
+				ref var keptBefore = ref hasPlace && hasBefore ? ref Table.Before[row.Place] : ref _before[at];
+				if (AreSame(before, keptBefore))
+					continue;
+				keptBefore = before;
+				if (hasPlace && hasBefore)
+					Mark(TableBuffer.Before, row.Place);
+			}
+		}
+		if (isStale)
+			_isStale = true;
+	}
+
+	private void ChangeBounds(in MeshRow<T> row, in MeshInstance world)
+	{
+		ref var bounds = ref Table.Bounds[row.Place];
+		var now = BoundsOf(row, world, (int)(bounds.Group & (CullBounds.Blends - 1)));
+		if (AreSame(now, bounds))
+			return;
+		bounds = now;
+		Mark(TableBuffer.Bounds, row.Place);
+	}
+
+	private static CullBounds BoundsOf(in MeshRow<T> row, in MeshInstance world, int group) => CullBounds.Of(world, row.Box, row.IsCulled, row.Casts, row.Blends, row.Layers, group);
+
+	private void Mark(TableBuffer buffer, int place)
+	{
+		ref var mark = ref _marks[(int)buffer][place / BlockSize];
+		// Written once: other threads look at its neighbours.
+		if (mark == 0)
+			mark = 1;
+	}
+
+	// By their bits: what is no number is the same as itself.
+	private static bool AreSame<TValue>(in TValue a, in TValue b) where TValue : unmanaged
+		=> MemoryMarshal.AsBytes(new ReadOnlySpan<TValue>(in a)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<TValue>(in b)));
+
+	// The same where the matrix lies: to make a MeshInstance of each first took a fifth longer.
+	private static bool AreSame(in Matrix4x4 world, in MeshInstance kept)
+	{
+		ref var rows = ref Unsafe.As<Matrix4x4, Vector128<int>>(ref Unsafe.AsRef(in world));
+		ref var numbers = ref Unsafe.As<MeshInstance, int>(ref Unsafe.AsRef(in kept));
+		// Not of the last column. The last three numbers of the kept one are read with the one before them, as nothing may be after them.
+		return ((rows ^ Vector128.LoadUnsafe(ref numbers) | Unsafe.Add(ref rows, 1) ^ Vector128.LoadUnsafe(ref numbers, 3) | Unsafe.Add(ref rows, 2) ^ Vector128.LoadUnsafe(ref numbers, 6)
+			| Unsafe.Add(ref rows, 3) ^ Vector128.Shuffle(Vector128.LoadUnsafe(ref numbers, 8), Vector128.Create(1, 2, 3, 0))) & Vector128.Create(-1, -1, -1, 0)) == Vector128<int>.Zero;
+	}
+
+	// As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.
+	private static bool IsMirrored(in MeshInstance world) => Vector3.Dot(Vector3.Cross(world.XAxis, world.YAxis), world.ZAxis) < 0;
+
+	/// <summary>Once the assets of the frame are there: makes the table anew when it has to be.</summary>
+	public void Settle(App app, GpuMaterials<T, Kind3d<T>> materials, GpuMeshes meshes)
+	{
+		if (!_isStale && _materialVersion == materials.ListVersion && _meshVersion == meshes.ListVersion)
+			return;
+		Remakes++;
+		(Materials, _meshes) = (materials, meshes);
+		meshes.Number();
+		var count = _count;
+		// If this ends early, the places are of no table: then all begins anew.
+		_count = 0;
+		var parts = app.PartsFor(count);
+		if (_blended.Length < count)
+			_blended = new int[_rows.Length];
+		if (_blendedOf.Length < parts)
+			_blendedOf = new int[parts];
+		_groups.Begin(parts);
+		app.RunParts(_countGroups, parts);
+		Table.Count = _groups.Settle(Table.Groups);
+		AddBatches();
+
+		Reserve(ref Table.Worlds, Table.Count);
+		Reserve(ref Table.Bounds, Table.Count);
+		if (_hasBefore)
+			Reserve(ref Table.Before, Table.Count);
+		app.RunParts(_write, parts);
+		foreach (ref var marks in _marks.AsSpan())
+		{
+			Reserve(ref marks, Blocks);
+			marks.AsSpan(0, Blocks).Fill(1);
+		}
+
+		_blendedCount = 0;
+		for (var part = 0; part < parts; part++)
+		{
+			Array.Copy(_blended, _walk.FirstOf(part, parts), _blended, _blendedCount, _blendedOf[part]);
+			_blendedCount += _blendedOf[part];
+		}
+		(_count, _isStale, _materialVersion, _meshVersion) = (count, false, materials.ListVersion, meshes.ListVersion);
+	}
+
+	private int Blocks => (Table.Count + BlockSize - 1) / BlockSize;
+
+	// Takes the matrices out of the old table. Until Write, the place of a row is what MeshGroups gives for it.
+	private void CountGroups(int part, int parts)
+	{
+		var hasBefore = Table.Before.Length > 0;
+		var (first, end, blended) = (_walk.FirstOf(part, parts), _walk.FirstOf(part + 1, parts), 0);
+		for (var i = first; i < end; i++)
+		{
+			ref var row = ref _rows[i];
+			if (row.Place >= 0)
+			{
+				_worlds[i] = Table.Worlds[row.Place];
+				if (hasBefore)
+					_before[i] = Table.Before[row.Place];
+			}
+			row.Place = -1;
+			var mesh = _meshes.NumberOf(row.Mesh);
+			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material))
+				continue;
+			row.Blends = material.Traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
+			if (row.Blends)
+				_blended[first + blended++] = i;
+			row.Place = _groups.Add(part, (ulong)row.Material.Index << 32 | (row.IsMirrored ? Mirrored : 0) | (row.Receives ? 0 : Unshadowed) | (uint)mesh);
+		}
+		_blendedOf[part] = blended;
+	}
+
+	private void Write(int part, int parts)
+	{
+		var end = _walk.FirstOf(part + 1, parts);
+		for (var i = _walk.FirstOf(part, parts); i < end; i++)
+		{
+			ref var row = ref _rows[i];
+			if (row.Place < 0)
+				continue;
+			(row.Place, var group) = _groups.Place(part, row.Place);
+			Table.Worlds[row.Place] = _worlds[i];
+			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group);
+			if (_hasBefore)
+				Table.Before[row.Place] = _before[i];
+		}
+	}
+
+	private void AddBatches()
+	{
+		Batches.Clear();
+		_meshOf.Clear();
+		for (var i = 0; i < Table.Groups.Count; i++)
+		{
+			var key = Table.Groups[i].Key;
+			var index = _meshes.IndexOf((int)((uint)key & ~(Mirrored | Unshadowed)));
+			_meshOf.Add(index);
+			var mesh = _meshes[index];
+			MeshBatch batch = new()
+			{
+				FirstGroup = i,
+				Groups = 1,
+				Material = (uint)(key >> 32),
+				Mirrored = (key & Mirrored) != 0,
+				Unshadowed = (key & Unshadowed) != 0,
+				VertexBuffer = mesh.Vertices.Buffer,
+				IndexBuffer = mesh.Indices.Buffer,
+			};
+			var traits = Materials[batch.Material].Traits;
+			batch.Blends = traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
+			if (traits.NeedsTangents && !mesh.HasTangents)
+				ReportBare(new(index, mesh.Generation));
+
+			if (Batches.Count > 0)
+			{
+				ref var last = ref CollectionsMarshal.AsSpan(Batches)[^1];
+				if ((last.Material, last.Mirrored, last.Unshadowed, last.VertexBuffer, last.IndexBuffer) == (batch.Material, batch.Mirrored, batch.Unshadowed, batch.VertexBuffer, batch.IndexBuffer))
+				{
+					last.Groups++;
+					continue;
+				}
+			}
+			Batches.Add(batch);
+		}
+	}
+
+	private void ReportBare(Handle<Mesh> mesh)
+	{
+		if (_bare.Add(mesh))
+			_errors.Add(GpuMeshes.NameOf(mesh), "It has no tangents, so the normal map of its material is left out. Mesh.GenerateTangents makes them.");
+	}
+
+	/// <summary>
+	/// The places of a buffer that changed since the last call, in up to 16 ranges; when there would be more, one from the first to the last. For whoever sends them, after
+	/// <see cref="Settle"/>: they are not given again. Good until the next call.
+	/// </summary>
+	public ReadOnlySpan<(int First, int Count)> TakeChanges(TableBuffer buffer)
+	{
+		if (buffer == TableBuffer.Before && !_hasBefore)
+			return [];
+		var marks = _marks[(int)buffer].AsSpan(0, Blocks);
+		var count = 0;
+		var isOne = false;
+		for (var block = 0; block < marks.Length; block++)
+		{
+			if (marks[block] == 0)
+				continue;
+			marks[block] = 0;
+			var first = block * BlockSize;
+			var end = Math.Min(first + BlockSize, Table.Count);
+			if (count == MostChanges && _changes[^1].First + _changes[^1].Count != first)
+				(isOne, count) = (true, 1);
+			if (count > 0 && (isOne || _changes[count - 1].First + _changes[count - 1].Count == first))
+				_changes[count - 1].Count = end - _changes[count - 1].First;
+			else
+				_changes[count++] = (first, end - first);
+		}
+		return _changes.AsSpan(0, count);
+	}
+
+	// What was in it is not kept.
+	private static void Reserve<TValue>(ref TValue[] array, int count)
+	{
+		if (array.Length < count)
+			array = new TValue[Math.Max(count, array.Length * 2)];
+	}
+}

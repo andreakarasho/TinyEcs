@@ -314,6 +314,8 @@ public class Mesh3dTests : Scene3d
 	[GpuFact]
 	public void OutOfViewIsNotQueued()
 	{
+		// The GPU finds that later: all is queued then.
+		_h.CullsOnGpu(false);
 		// A material for each: those that share one are one item.
 		Handle<StandardMaterial> Paint() => Standard.Add(Unlit(Color.Red));
 		var cube = Meshes.Add(Mesh.Cuboid());
@@ -390,9 +392,7 @@ public class Mesh3dTests : Scene3d
 				flat.Spawn(new Mesh2d { Mesh = mesh }, new MeshMaterial2d<ColorMaterial> { Material = flat.App.GetResource<Assets<ColorMaterial>>().Add(new()) });
 				flat.Frame();
 				Assert.Equal(White, flat.Pixel(32, 32));
-				var meshes = flat.Render.App.GetResource<GpuMeshes>();
-				Assert.False(meshes.HasSurfaces);
-				Assert.True(meshes[mesh.Index].Surfaces.IsNull);
+				Assert.False(flat.Render.App.GetResource<GpuMeshes>().HasSurfaces);
 			}
 			Assert.Equal(0, surfaces);
 

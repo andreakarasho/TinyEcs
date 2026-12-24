@@ -17,7 +17,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -58,9 +58,15 @@ if (screenshot is not null)
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
+	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
 	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
+	// Which way a list went in the end is not public: this says what decides it.
+	var device = app.GetResource<RenderApp>().Device;
+	var asked = Environment.GetEnvironmentVariable("TINYECS_GPU_CULLING");
+	Console.WriteLine(!(device.CanCompute && device.CanDrawIndirect) || asked == "0" ? "Culling: by the CPU."
+		: asked == "1" ? "Culling: by the GPU."
+		: "Culling: by the GPU for a list of 5,000 things or more, and 25 for each indirect call it would need; else by the CPU. TINYECS_GPU_CULLING=0 or 1 settles it.");
 }
 else
 {

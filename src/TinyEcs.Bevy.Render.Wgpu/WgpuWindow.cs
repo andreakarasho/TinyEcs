@@ -48,6 +48,7 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device)
 	/// <summary>
 	/// The texture that the window shows next. Only when nothing can fail any more: one that is not shown is not given back by Vulkan,
 	/// makes DirectX 12 wait, and asking a lost device for one ends the process.
+	/// So does Vulkan when Windows is busy and takes over a second for one, with the same message: a mistake of wgpu 29 (gfx-rs/wgpu#11000).
 	/// </summary>
 	public bool Acquire(out TextureViewId view)
 	{

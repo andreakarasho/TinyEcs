@@ -95,16 +95,39 @@ public abstract class PassEncoder : FrameEncoder
 			Refuse("it was given a draw with a negative number");
 	}
 
-	/// <summary>Draws triangles from the vertices that the first <paramref name="indices"/> of the index buffer name.</summary>
+	/// <summary>Draws triangles from the vertices that <paramref name="indices"/> of the index buffer name.</summary>
 	/// <param name="indices">How many.</param>
 	/// <param name="instances">How often.</param>
 	/// <param name="firstInstance">From where <c>@builtin(instance_index)</c> and the buffers of instances count.</param>
-	public void DrawIndexed(int indices, int instances = 1, int firstInstance = 0)
+	/// <param name="firstIndex">The first of them, counted from where the part of the index buffer begins.</param>
+	/// <param name="baseVertex">Is added to each of them, so that meshes can share buffers. <c>@builtin(vertex_index)</c> has it in it.</param>
+	public void DrawIndexed(int indices, int instances = 1, int firstInstance = 0, int firstIndex = 0, int baseVertex = 0)
 	{
-		if (Records && (indices | instances | firstInstance) >= 0)
-			RecordDrawIndexed(indices, instances, firstInstance);
+		if (Records && (indices | instances | firstInstance | firstIndex | baseVertex) >= 0)
+			RecordDrawIndexed(indices, instances, firstInstance, firstIndex, baseVertex);
 		else
 			Refuse("it was given a draw with a negative number");
+	}
+
+	/// <summary>
+	/// Makes draws as <see cref="DrawIndexed"/> does, with numbers that are in a buffer, as a compute shader may have written them. Each draw has five of 32 bits, one draw behind the other: indices, instances,
+	/// first index, base vertex and first instance. One with no indices or no instances draws nothing. Only when <see cref="RenderDevice.CanDrawIndirect"/>.
+	/// </summary>
+	/// <param name="draws">One with <see cref="BufferUsage.Indirect"/>. Nobody looks at its numbers: what a draw shows whose indices or instances lie outside of their buffers is up to the GPU.</param>
+	/// <param name="offset">Where the first draw begins, in bytes: a multiple of 4.</param>
+	/// <param name="count">How many draws. For none it draws nothing, but still reports what is wrong with the rest.</param>
+	public void DrawIndexedIndirect(BufferId draws, ulong offset, int count)
+	{
+		var mistake = !Records ? ""
+			: !DrawsIndirectly ? RenderDevice.NoIndirect
+			: draws.IsNull ? "it was given a buffer of draws that is none"
+			: offset % 4 != 0 ? "it was given draws that do not begin at a multiple of 4"
+			: count < 0 ? "it was given a draw with a negative number"
+			: null;
+		if (mistake is not null)
+			Refuse(mistake);
+		else if (count > 0)
+			RecordDrawIndexedIndirect(draws, offset, count);
 	}
 
 	/// <summary>Does what <see cref="SetPipeline"/> says. The pass is open and the pipeline never none; the same for all of these.</summary>
@@ -126,7 +149,10 @@ public abstract class PassEncoder : FrameEncoder
 	protected abstract void RecordDraw(int vertices, int instances, int firstInstance);
 
 	/// <summary>Does what <see cref="DrawIndexed"/> says. No number is negative.</summary>
-	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance);
+	protected abstract void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex);
+
+	/// <summary>Does what <see cref="DrawIndexedIndirect"/> says. Only with <see cref="RenderDevice.CanDrawIndirect"/>. The buffer is never none, the offset a multiple of 4, and there is one draw at least.</summary>
+	protected virtual void RecordDrawIndexedIndirect(BufferId draws, ulong offset, int count) { }
 }
 
 /// <summary>Stands for a pass that could not begin, which was reported.</summary>
@@ -139,6 +165,6 @@ internal sealed class RefusedPass : PassEncoder
 	protected override void RecordViewport(float x, float y, float width, float height) { }
 	protected override void RecordScissor(int x, int y, int width, int height) { }
 	protected override void RecordDraw(int vertices, int instances, int firstInstance) { }
-	protected override void RecordDrawIndexed(int indices, int instances, int firstInstance) { }
+	protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex) { }
 	protected override void RecordEnd() { }
 }

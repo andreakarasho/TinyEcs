@@ -102,6 +102,59 @@ public class Sample3dTests
 	}
 
 	[Fact]
+	public void MeshesAndMaterialsOfTheArguments()
+	{
+		static (int, int) Of(params string[] args)
+		{
+			var options = Options.Parse(args, out _)!.Value;
+			return (options.Meshes, options.Materials);
+		}
+		Assert.Equal((1, 10), Of("--stress", "1000"));
+		Assert.Equal((2000, 50), Of("--stress", "20000", "--meshes", "2000", "--materials", "50"));
+		foreach (var (option, value) in new[] { ("--meshes", "0"), ("--meshes", "x"), ("--materials", "0") })
+		{
+			Assert.Null(Options.Parse(["--stress", "10", option, value], out var message));
+			Assert.StartsWith($"{option} needs ", message);
+		}
+		foreach (var option in new[] { "--meshes", "--materials" })
+		{
+			Assert.Null(Options.Parse([option, "2"], out var message));
+			Assert.Equal($"{option} needs --stress", message);
+		}
+	}
+
+	[Fact]
+	public void CubesOfSeveralMeshesAndMaterials()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		h.App.AddPlugin(new CubeStress { Count = 7, Meshes = 3, Materials = 5, Target = new() { Image = h.Target }, Still = true });
+		h.Frame();
+		h.Frame();
+
+		var meshes = h.App.GetResource<Assets<Mesh>>();
+		var cubes = new List<(Vector3 Place, Handle<Mesh> Mesh, Handle<StandardMaterial> Paint)>();
+		foreach (var (transform, mesh, paint) in h.App.GetWorld().Query<Data<Transform, Mesh3d, MeshMaterial3d<StandardMaterial>>>())
+			if (transform.Ref.Translation != Vector3.Zero) // Not the floor.
+				cubes.Add((transform.Ref.Translation, mesh.Ref.Mesh, paint.Ref.Material));
+		cubes = [.. cubes.OrderBy(c => c.Place.Z).ThenBy(c => c.Place.X)];
+
+		// Cube i has mesh i % 3. Three columns, so the material is that of (x + 3z) % 5 = i % 5.
+		Assert.Equal(7, cubes.Count);
+		for (var i = 0; i < 7; i++)
+			Assert.Equal((cubes[i % 3].Mesh, cubes[i % 5].Paint), (cubes[i].Mesh, cubes[i].Paint));
+		Assert.Equal((3, 5), (cubes.Select(c => c.Mesh).Distinct().Count(), cubes.Select(c => c.Paint).Distinct().Count()));
+		// Mesh m is m * 1e-5 higher than the first.
+		float Top(int m)
+		{
+			Assert.True(meshes.TryGet(cubes[m].Mesh, out var mesh));
+			return mesh.Positions.Max(p => p.Y);
+		}
+		for (var m = 1; m < 3; m++)
+			Assert.Equal(m * 1e-5f / 2, Top(m) - Top(0), 1e-6f);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
 	public void StepsOfTheFrame()
 	{
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());

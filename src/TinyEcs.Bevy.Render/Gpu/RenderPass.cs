@@ -109,7 +109,9 @@ internal sealed class PassState
 
 	public void Draw(int vertices, int instances, int firstInstance) => _encoder.Draw(vertices, instances, firstInstance);
 
-	public void DrawIndexed(int indices, int instances, int firstInstance) => _encoder.DrawIndexed(indices, instances, firstInstance);
+	public void DrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex) => _encoder.DrawIndexed(indices, instances, firstInstance, firstIndex, baseVertex);
+
+	public void DrawIndexedIndirect(BufferId draws, ulong offset, int count) => _encoder.DrawIndexedIndirect(draws, offset, count);
 
 	private bool IsNew<T>(ref T set, T value) where T : struct, IEquatable<T>
 	{

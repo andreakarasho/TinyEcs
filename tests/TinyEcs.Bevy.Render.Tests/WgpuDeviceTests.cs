@@ -372,6 +372,10 @@ public sealed class WgpuDeviceTests : UiScene
 		{ "it was given a scissor with a negative number", pass => pass.SetScissor(-1, 0, 2, 2) },
 		{ "it was given a draw with a negative number", pass => pass.Draw(3, 1, -1) },
 		{ "it was given a draw with a negative number", pass => pass.DrawIndexed(-1) },
+		{ "it was given a draw with a negative number", pass => pass.DrawIndexedIndirect(new(1), 0, -1) },
+		{ "it was given draws that do not begin at a multiple of 4", pass => pass.DrawIndexedIndirect(new(1), 2, 1) },
+		{ "it was given draws that do not begin at a multiple of 4", pass => pass.DrawIndexedIndirect(new(1), 2, 0) },
+		{ "it was given a buffer of draws that is none", pass => pass.DrawIndexedIndirect(default, 0, 1) },
 		{ "it was used after it ended", pass => pass.End() },
 		{ "it was used after it ended", pass => { pass.End(); pass.SetViewport(0, 0, 1, 1); } },
 		{ "it was used after it ended", pass => { pass.End(); pass.Draw(3); } },
@@ -435,6 +439,241 @@ public sealed class WgpuDeviceTests : UiScene
 		Assert.False(device.SubmitFrame());
 		device.Release(view);
 		device.Release(texture);
+	}
+
+	/// <summary>
+	/// Five columns of 4 x 4 pixels, one for each instance, on the shared device. Two meshes share the buffers: a quad has the vertices 2 to 5 and the indices 3 to 8,
+	/// a triangle those after them. What nothing draws would cover the first pixel of a column.
+	/// </summary>
+	private sealed class Columns : IDisposable
+	{
+		/// <summary>The quad in the columns 1 and 2, nothing, and the triangle in column 4: indices, instances, first index, base vertex and first instance of each.</summary>
+		public static readonly uint[] Numbers = [6, 2, 3, 2, 1, 6, 0, 3, 2, 0, 3, 1, 9, 6, 4];
+
+		/// <summary>The same as direct draws.</summary>
+		public static void DrawDirectly(PassEncoder pass)
+		{
+			pass.DrawIndexed(6, 2, 1, 3, 2);
+			pass.DrawIndexed(3, 1, 4, 9, 6);
+		}
+
+		private readonly RenderDevice _device = RenderHarness.Device;
+		private readonly List<Action> _releases = [];
+		private readonly TextureId _picture;
+		private readonly TextureViewId _target;
+		private readonly BufferId _vertices, _indices;
+		private readonly PipelineId _pipeline;
+
+		/// <param name="color">What the vertex shader gives, of <c>column</c>, <c>vertex_index</c> and <c>instance_index</c>, all of them numbers. Each triangle has that of its first vertex.</param>
+		public Columns(string color)
+		{
+			Assert.True(_device.CanDrawIndirect);
+			(_picture, _target) = Target(20, 4);
+			_releases.Add(() => _device.Release(_target));
+			_releases.Add(() => _device.Release(_picture));
+			_vertices = Buffer<float>(BufferUsage.Vertex, [0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1]);
+			_indices = Buffer<uint>(BufferUsage.Index, [0, 1, 2, 0, 1, 2, 2, 1, 3, 0, 1, 2]);
+			ShaderStage shader = new("columns", null, $$"""
+				struct Output { @builtin(position) at: vec4f, @location(0) @interpolate(flat) color: vec4f }
+				@vertex fn vertex(@location(0) corner: vec2f, @location(1) column: f32, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Output {
+					let vertex_index = f32(vertex);
+					let instance_index = f32(instance);
+					return Output(vec4f((column + corner.x) / 5 * 2 - 1, 1 - corner.y * 2, 0, 1), vec4f({{color}}, 0, 255) / 255);
+				}
+				@fragment fn fragment(in: Output) -> @location(0) vec4f { return in.color; }
+				""", []);
+			VertexBuffer[] buffers = [new(8, false, [new(VertexFormat.Float32x2, 0, 0)]), new(4, true, [new(VertexFormat.Float32, 0, 1)])];
+			PipelineId pipeline = default;
+			Assert.Empty(ErrorsOf(() => pipeline = _device.CreatePipeline("columns", s_pipeline with { Vertex = shader, Fragment = shader, Buffers = buffers })));
+			_pipeline = pipeline;
+			_releases.Add(() => _device.Release(pipeline));
+		}
+
+		/// <summary>One with these in it.</summary>
+		public BufferId Buffer<T>(BufferUsage usage, T[] data) where T : unmanaged
+		{
+			var bytes = MemoryMarshal.AsBytes<T>(data);
+			var buffer = _device.CreateBuffer("columns", usage, (ulong)bytes.Length);
+			_device.WriteBuffer(buffer, 0, bytes);
+			_releases.Add(() => _device.Release(buffer));
+			return buffer;
+		}
+
+		/// <summary>The number of each column.</summary>
+		public BufferId Places => Buffer<float>(BufferUsage.Vertex, [0, 1, 2, 3, 4]);
+
+		/// <summary>The red and green of all pixels, after a frame in which nothing is wrong.</summary>
+		/// <param name="places">The instances.</param>
+		/// <param name="draws">Records the draws.</param>
+		/// <param name="before">Records what comes before their pass.</param>
+		/// <param name="after">Comes after it, before the frame is submitted.</param>
+		public (byte R, byte G)[] Picture(BufferId places, Action<PassEncoder> draws, Action? before = null, Action? after = null)
+		{
+			Assert.Empty(ErrorsOf(() =>
+			{
+				_device.BeginFrame();
+				before?.Invoke();
+				var pass = _device.BeginPass("columns", new(_target, LoadOp.Clear, Vector4.UnitW));
+				pass.SetPipeline(_pipeline);
+				pass.SetVertexBuffer(0, _vertices);
+				pass.SetVertexBuffer(1, places);
+				pass.SetIndexBuffer(_indices);
+				draws(pass);
+				pass.End();
+				after?.Invoke();
+				Assert.True(_device.SubmitFrame());
+			}));
+			return [.. _device.ReadTexture(_picture, 20, 4)!.Chunk(4).Select(pixel => (pixel[0], pixel[1]))];
+		}
+
+		public void Dispose() => _releases.ForEach(release => release());
+	}
+
+	/// <summary>Records a pass with one dispatch.</summary>
+	private static void Dispatch(string source, BindGroupLayoutId layout, BindGroupId group, int x)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var pipeline = device.CreateComputePipeline("dispatch", new(new("dispatch", null, source, []), [layout]));
+		var pass = device.BeginComputePass("dispatch");
+		pass.SetPipeline(pipeline);
+		pass.SetBindGroup(0, group);
+		pass.Dispatch(x, 1);
+		pass.End();
+		device.Release(pipeline);
+	}
+
+	// The numbers and the instances come from a dispatch of the frame, and both buffers are let go of before it is sent.
+	private static void DrawsWhatADispatchWrote(string color, Func<int, int, (int, int)> expected)
+	{
+		RenderDevice device = RenderHarness.Device;
+		using Columns columns = new(color);
+		var direct = columns.Picture(columns.Places, Columns.DrawDirectly);
+		var wanted = columns.Buffer(BufferUsage.Storage, Columns.Numbers);
+		var draws = device.CreateBuffer("draws", BufferUsage.Indirect | BufferUsage.Storage, 60);
+		var places = device.CreateBuffer("places", BufferUsage.Vertex | BufferUsage.Storage, 20);
+		var layout = device.CreateLayout("draws",
+			[new(0, BindingKind.Storage, ShaderStages.Compute), new(1, BindingKind.StorageWrite, ShaderStages.Compute, 60), new(2, BindingKind.StorageWrite, ShaderStages.Compute, 20)]);
+		var group = device.CreateBindGroup("draws", layout, [new(0, wanted), new(1, draws), new(2, places)]);
+		var indirect = columns.Picture(places, pass => pass.DrawIndexedIndirect(draws, 0, 3), before: () => Dispatch("""
+			@group(0) @binding(0) var<storage, read> wanted: array<u32>;
+			@group(0) @binding(1) var<storage, read_write> draws: array<u32, 15>;
+			@group(0) @binding(2) var<storage, read_write> places: array<f32, 5>;
+			@compute @workgroup_size(1) fn compute(@builtin(global_invocation_id) id: vec3u) {
+				draws[id.x] = wanted[id.x];
+				if (id.x < 5) {
+					places[id.x] = f32(id.x);
+				}
+			}
+			""", layout, group, 15), after: () =>
+		{
+			device.Release(group);
+			device.Release(draws);
+			device.Release(places);
+		});
+		device.Release(layout);
+		Assert.Equal(direct, indirect);
+		// The upper left pixel of each column.
+		Assert.Equal([(0, 0), expected(2, 1), expected(2, 2), (0, 0), expected(6, 4)], Enumerable.Range(0, 5).Select(column => ((int, int))indirect[column * 4]));
+	}
+
+	[GpuFact]
+	public void IndirectDrawIsTheSameAsDirect() => DrawsWhatADispatchWrote("column * 40 + 10, 200", (_, instance) => (instance * 40 + 10, 200));
+
+	[GpuFact]
+	public void VertexIndexOfAnIndirectDraw() => DrawsWhatADispatchWrote("vertex_index * 20, instance_index * 40", (vertex, instance) => (vertex * 20, instance * 40));
+
+	// The numbers come from the CPU.
+	[GpuFact]
+	public void OffsetAndCountAreFollowed()
+	{
+		using Columns columns = new("column * 40 + 10, 200");
+		var draws = columns.Buffer(BufferUsage.Indirect, [.. Columns.Numbers[..5], .. Columns.Numbers[10..], .. Columns.Numbers[..5]]);
+		var places = columns.Places;
+		Assert.Equal(columns.Picture(places, pass => pass.DrawIndexed(3, 1, 4, 9, 6)), columns.Picture(places, pass => pass.DrawIndexedIndirect(draws, 20, 1)));
+		Assert.Equal(columns.Picture(places, Columns.DrawDirectly), columns.Picture(places, pass => pass.DrawIndexedIndirect(draws, 0, 2)));
+		Assert.All(columns.Picture(places, pass => pass.DrawIndexedIndirect(draws, 20, 0)), pixel => Assert.Equal((0, 0), pixel));
+	}
+
+	// Best effort, as for all draws: wgpu can tell.
+	[GpuTheory]
+	[InlineData(BufferUsage.Indirect, 24, 2)]
+	[InlineData(BufferUsage.Indirect, 44, 1)]
+	[InlineData(BufferUsage.Storage, 0, 1)]
+	public void WrongIndirectDrawIsReported(BufferUsage usage, ulong offset, int count)
+	{
+		RenderDevice device = RenderHarness.Device;
+		var (texture, view) = Target();
+		var buffer = device.CreateBuffer("draws", usage, 60);
+		var pipeline = device.CreatePipeline("test", s_pipeline);
+		var indices = device.CreateBuffer("indices", BufferUsage.Index, 12);
+		var (source, message) = Assert.Single(ErrorsOf(() =>
+		{
+			device.BeginFrame();
+			var pass = device.BeginPass("lacking", new(view, LoadOp.Clear, Vector4.One));
+			pass.SetPipeline(pipeline);
+			pass.SetIndexBuffer(indices);
+			pass.DrawIndexedIndirect(buffer, offset, count);
+			pass.End();
+			Assert.False(device.SubmitFrame());
+		}));
+		Assert.Equal("lacking", source);
+		Assert.Contains("DrawIndirect", message);
+		device.Release(indices);
+		device.Release(pipeline);
+		device.Release(buffer);
+		device.Release(view);
+		device.Release(texture);
+	}
+
+	[GpuFact]
+	public void ProbeReadsWhatWasWritten()
+	{
+		RenderDevice device = RenderHarness.Device;
+		var bytes = new byte[4096];
+		new Random(1).NextBytes(bytes);
+		var words = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan());
+		var buffer = device.CreateBuffer("probed", BufferUsage.Storage, 4096);
+		var layout = device.CreateLayout("probed", [new(0, BindingKind.StorageWrite, ShaderStages.Compute, 4096)]);
+		var group = device.CreateBindGroup("probed", layout, [new(0, buffer)]);
+		static string Shader(string value) => $$"""
+			@group(0) @binding(0) var<storage, read_write> words: array<u32, 1024>;
+			@compute @workgroup_size(64) fn compute(@builtin(global_invocation_id) id: vec3u) { words[id.x] = {{value}}; }
+			""";
+		byte[] written = [], dispatched = [], dropped = [], patched = [];
+		Assert.Empty(ErrorsOf(() =>
+		{
+			Assert.Equal(new byte[4096], BufferProbe.Read(device, buffer, 4096)); // what never was written is zero
+			device.WriteBuffer(buffer, 0, bytes);
+			written = BufferProbe.Read(device, buffer, 4096);
+
+			// What the CPU writes in a frame is there for its dispatches, and each of these sees what the one before it wrote.
+			device.WriteBuffer(buffer, 0, new byte[4096]);
+			device.BeginFrame();
+			device.WriteBuffer(buffer, 0, bytes);
+			Dispatch(Shader("words[id.x] * 3 + 1"), layout, group, 16);
+			Dispatch(Shader("words[id.x] ^ (id.x * 2654435761u)"), layout, group, 16);
+			Assert.True(device.SubmitFrame());
+			dispatched = BufferProbe.Read(device, buffer, 4096);
+
+			device.BeginFrame();
+			Dispatch(Shader("0"), layout, group, 16);
+			device.DropFrame();
+			dropped = BufferProbe.Read(device, buffer, 4096);
+
+			device.WriteBuffer(buffer, 8, [1, 2, 3, 4]); // the rest stays
+			patched = BufferProbe.Read(device, buffer, 4096);
+		}));
+		Assert.Equal(bytes, written);
+		for (var i = 0; i < words.Length; i++)
+			words[i] = words[i] * 3 + 1 ^ (uint)i * 2654435761;
+		Assert.Equal(bytes, dispatched);
+		Assert.Equal(bytes, dropped);
+		new byte[] { 1, 2, 3, 4 }.CopyTo(bytes, 8);
+		Assert.Equal(bytes, patched);
+		Assert.Equal(bytes[..12], BufferProbe.Read(device, buffer, 12));
+		device.Release(group);
+		device.Release(layout);
+		device.Release(buffer);
 	}
 
 	// A cube filled by Image.CubeDirection shows each direction where the GPU looks for it.

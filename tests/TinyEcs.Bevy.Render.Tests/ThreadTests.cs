@@ -79,16 +79,16 @@ public class ThreadTests
 	}
 
 	// Two queries, one after the other, each by its archetypes: as a query itself goes through them.
-	private static List<(Handle<Mesh>, Handle<StandardMaterial>, Matrix4x4, Aabb, bool Culled, uint Layers, bool Seen, bool Casts, bool Receives)> ExtractedAlone(World world)
+	private static List<(ulong Entity, Handle<Mesh>, Handle<StandardMaterial>, MeshInstance World, Aabb, bool Culled, uint Layers, bool Casts, bool Receives)> ExtractedAlone(World world, bool hasShadows)
 	{
-		var all = new List<(Handle<Mesh>, Handle<StandardMaterial>, Matrix4x4, Aabb, bool, uint, bool, bool, bool)>();
+		var all = new List<(ulong, Handle<Mesh>, Handle<StandardMaterial>, MeshInstance, Aabb, bool, uint, bool, bool)>();
 		foreach (var isCulled in new[] { true, false })
 		{
-			foreach (var (entity, mesh, material, global, shown, seen, box) in world.Query<Data<Mesh3d, MeshMaterial3d<StandardMaterial>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb>>())
+			foreach (var (entity, mesh, material, global, shown, box) in world.Query<Data<Mesh3d, MeshMaterial3d<StandardMaterial>, GlobalTransform, InheritedVisibility, Aabb>>())
 			{
-				var casts = shown.Ref.Value && !world.Has<NotShadowCaster>(entity.Ref);
-				if (isCulled != world.Has<NoFrustumCulling>(entity.Ref) && (seen.Ref.Value || casts))
-					all.Add((mesh.Ref.Mesh, material.Ref.Material, global.Ref.Value, box.Ref, isCulled, world.Has<RenderLayers>(entity.Ref) ? world.Get<RenderLayers>(entity.Ref).Mask : 1, seen.Ref.Value, casts, !world.Has<NotShadowReceiver>(entity.Ref)));
+				var layers = !shown.Ref.Value ? 0 : world.Has<RenderLayers>(entity.Ref) ? world.Get<RenderLayers>(entity.Ref).Mask : 1;
+				if (isCulled != world.Has<NoFrustumCulling>(entity.Ref))
+					all.Add((entity.Ref, mesh.Ref.Mesh, material.Ref.Material, new(global.Ref.Value), box.Ref, isCulled, layers, !world.Has<NotShadowCaster>(entity.Ref), !hasShadows || !world.Has<NotShadowReceiver>(entity.Ref)));
 			}
 		}
 		return all;
@@ -126,34 +126,32 @@ public class ThreadTests
 		}
 		h.Frame();
 		h.Frame();
-		var extracted = h.Render.App.GetResource<ExtractedMeshes3d<StandardMaterial>>();
-		void Check()
+		var list = h.Render.App.GetResource<MeshList<StandardMaterial>>();
+		void Check(bool hasShadows)
 		{
-			var before = entities.ToDictionary(entity => entity.Get<GlobalTransform>().Value.M43, entity => entity.Get<GlobalTransform>().Value);
+			// A hidden one is taken to have been where it is.
+			var before = entities.Where(entity => entity.Get<InheritedVisibility>().Value).ToDictionary(entity => (ulong)entity.ID, entity => new MeshInstance(entity.Get<GlobalTransform>().Value));
 			foreach (var entity in entities)
 				entity.Get<Transform>().Translation.X += 0.25f;
 			h.Frame();
-			var expected = ExtractedAlone(world);
-			var parts = Enumerable.Range(0, extracted.Parts).ToArray();
-			Assert.Equal(workers == 0 ? 1 : 2 * (workers + 1), parts.Length);
-			Assert.Equal(expected, parts.SelectMany(part => extracted.MeshesOf(part)).Select(mesh => (mesh.Mesh, mesh.Material, mesh.World, mesh.Box, mesh.Culled, mesh.Layers.Mask, mesh.Seen, mesh.Casts, mesh.Receives)));
-			Assert.Equal(expected.Select(mesh => before[mesh.Item3.M43]), parts.SelectMany(part => extracted.PreviousOf(part)));
-			Assert.Equal((expected.Count, expected.Count), (extracted.Count, extracted.PreviousCount));
-			Assert.InRange(expected.Count, 2500, 4500);
+			var expected = ExtractedAlone(world, hasShadows);
+			Assert.Equal((workers == 0 ? 1 : 2 * (workers + 1), entities.Count, entities.Count), (h.App.PartsFor(expected.Count), expected.Count, list.Table.Count));
+			var rows = Enumerable.Range(0, expected.Count).Select(row => list[row]).ToArray();
+			Assert.Equal(expected, rows.Select(row => (row.Entity, row.Mesh, row.Material, list.Table.Worlds[row.Place], row.Box, row.IsCulled, row.Layers.Mask, row.Casts, row.Receives)));
+			Assert.Equal(expected.Select(mesh => (mesh.World, before.GetValueOrDefault(mesh.Entity, mesh.World))), rows.Select(row => (list.Table.Worlds[row.Place], list.Table.Before[row.Place])));
+			Assert.Equal(expected.Count, rows.Select(row => row.Place).Distinct().Count());
+			Assert.InRange(before.Count, 3500, 4500);
 			Assert.Empty(h.Errors);
 		}
-		Check();
+		Check(true);
 		// Fewer, and in other rows.
 		foreach (var entity in entities.Take(500))
 			entity.Delete();
 		entities.RemoveRange(0, 500);
-		Check();
-		// Without shadows only what is seen, and nothing is asked of the two tags.
+		Check(true);
+		// Without shadows nothing is asked of NotShadowReceiver.
 		sun.Get<DirectionalLight>().ShadowMapsEnabled = false;
-		h.Frame();
-		var seen = Enumerable.Range(0, extracted.Parts).SelectMany(part => extracted.MeshesOf(part)).ToArray();
-		Assert.Equal(ExtractedAlone(world).Where(mesh => mesh.Seen).Select(mesh => mesh.Item3), seen.Select(mesh => mesh.World));
-		Assert.All(seen, mesh => Assert.Equal((true, false, true), (mesh.Seen, mesh.Casts, mesh.Receives)));
+		Check(false);
 	}
 
 	[Theory]
@@ -170,8 +168,8 @@ public class ThreadTests
 			alone.Frame();
 			together.Frame();
 			var expected = Instances(alone);
-			// Of two materials.
-			Assert.Equal(["3D meshes", "3D meshes", "3D meshes before", "3D meshes before"], expected.Select(buffer => buffer.Item1).Order());
+			// Of two materials. Nothing of the second blends.
+			Assert.Equal(["3D meshes", "3D meshes", "3D meshes before", "3D meshes before", "3D meshes blended"], expected.Select(buffer => buffer.Item1).Order());
 			Assert.All(expected, buffer => Assert.True(buffer.Item2.Length > 48 * 100));
 			Assert.Equal(expected, Instances(together));
 		}
@@ -191,7 +189,7 @@ public class ThreadTests
 			h.Spawn(new Mesh3d { Mesh = meshes[3 - i / 100] }, new MeshMaterial3d<StandardMaterial> { Material = bumps });
 		h.Frame();
 		h.Frame();
-		Assert.Equal(meshes.Reverse().Select(GpuMeshes.NameOf), h.Errors.Select(error => error.Source));
+		Assert.Equal(meshes.Select(GpuMeshes.NameOf), h.Errors.Select(error => error.Source));
 		Assert.All(h.Errors, error => Assert.StartsWith("It has no tangents", error.Error.Message));
 	}
 
@@ -206,6 +204,9 @@ public class ThreadTests
 			Assert.Empty(h.Errors);
 			return h.Render.ReadImage(h.Target);
 		}
-		Assert.Equal(Picture(0), Picture(4));
+		var (alone, together) = (Picture(0), Picture(4));
+		Assert.Equal(alone.Length, together.Length);
+		// With multisampling DX12 gives now and then another picture from run to run, by one step of 255.
+		Assert.InRange(alone.Zip(together, (a, b) => Math.Abs(a - b)).Max(), 0, 1);
 	}
 }

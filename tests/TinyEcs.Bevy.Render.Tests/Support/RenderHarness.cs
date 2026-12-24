@@ -1,3 +1,5 @@
+using TinyEcs.Bevy.Pbr;
+
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>An app that renders to an image, on the device all tests share unless it is given another. It ends the threads of the executor that it is given.</summary>
@@ -35,6 +37,9 @@ public sealed class RenderHarness : IDisposable
 	public RenderApp Render => App.GetResource<RenderApp>();
 	internal GpuImages GpuImages => Render.App.GetResource<GpuImages>();
 
+	/// <summary>Lets the GPU cull the 3D meshes of every list from now on, or the CPU.</summary>
+	public void CullsOnGpu(bool isOnGpu) => Render.App.GetResource<CullingSettings>().Mode = isOnGpu ? CullingMode.Always : CullingMode.Never;
+
 	public ulong SpawnCamera(int order, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null)
 		=> Spawn(new Camera2d(), new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? Target } });
 
@@ -65,4 +70,11 @@ public sealed class RenderHarness : IDisposable
 		Render.Dispose();
 		(_executor as IDisposable)?.Dispose();
 	}
+}
+
+/// <summary>A row for each way of culling: what is given, and false or true for the GPU.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class BothWaysAttribute(params object[] given) : Xunit.Sdk.DataAttribute
+{
+	public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) => [[.. given, false], [.. given, true]];
 }

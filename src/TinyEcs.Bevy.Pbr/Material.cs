@@ -129,7 +129,7 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
 		ExtractedAssets<T>.AddTo(app);
-		render.App.AddResource(new ExtractedMeshes3d<T>());
+		render.App.AddResource(new MeshList<T>(render.Device.Errors));
 		// Threads look for these, and may not be the first to ask for them.
 		app.GetWorld().IsTag<NotShadowCaster>();
 		app.GetWorld().IsTag<NotShadowReceiver>();
@@ -139,15 +139,15 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		var prepasses = render.App.GetResource<Prepasses>();
 
 		app.AddSystem((
-			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
-				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> culled,
-			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, ViewVisibility, Aabb, RenderLayers, PreviousTransform>,
-				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>, Optional<PreviousTransform>>> unculled,
-			RenderRes<ExtractedMeshes3d<T>> extracted) => extracted.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses))
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
+				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
+				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+			RenderRes<MeshList<T>> list) => list.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses))
 			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).Before(PrepassSets.Remembered).Build();
 
-		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<ExtractedMeshes3d<T>> meshes, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases)
-				=> drawer.Queue(materials.Value, meshes.Value, views.Value.Views, extra.Value.Views, phases.Value))
+		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<MeshList<T>> list, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases)
+				=> drawer.Queue(materials.Value, list.Value, views.Value.Views, extra.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
 	}

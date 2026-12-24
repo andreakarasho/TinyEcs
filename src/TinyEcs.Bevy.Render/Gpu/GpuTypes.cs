@@ -121,6 +121,8 @@ public enum BufferUsage : byte
 	Uniform = 4,
 	/// <summary>A <c>var&lt;storage&gt;</c>.</summary>
 	Storage = 8,
+	/// <summary>The numbers of <see cref="PassEncoder.DrawIndexedIndirect"/>. Only when <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
+	Indirect = 16,
 }
 
 /// <summary>What a texture is for.</summary>
@@ -182,6 +184,8 @@ public enum BindingKind : byte
 	UnfilteredTexture,
 	/// <summary>A <c>texture_2d&lt;u32&gt;</c>, read with <c>textureLoad</c> only. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
 	UintTexture,
+	/// <summary>A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone. Only when <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
+	StorageWrite,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -342,7 +346,7 @@ public readonly record struct Binding
 	public BufferId Buffer { get; }
 	/// <summary>Where the part of the buffer begins, in bytes: a multiple of 256.</summary>
 	public ulong Offset { get; }
-	/// <summary>The bytes of that part; the rest of the buffer when null.</summary>
+	/// <summary>The bytes of that part, of a storage buffer a multiple of 4; the rest of the buffer when null.</summary>
 	public ulong? Size { get; }
 	/// <summary>The view; none when it is something else.</summary>
 	public TextureViewId View { get; }

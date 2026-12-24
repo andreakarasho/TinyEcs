@@ -502,99 +502,102 @@ public sealed class AmbientOcclusionTests : LitScene
 		s_prepass = ["prepass", .. s_without], s_motionBlur = ["prepass", "camera pass", "motion blur", "clear pass", "blit pass"], s_with = ["prepass", "ssao depth", "ssao", "ssao denoise", .. s_without];
 
 	/// <summary>A cube that is lit, with a device that draws nothing.</summary>
-	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device)
+	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device, bool isOnGpu)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		h.CullsOnGpu(isOnGpu);
 		var world = h.App.GetWorld();
 		world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) })
 			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new()) });
 		return (h, world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { Target = new() { Image = h.Target } }).Set(new ScreenSpaceAmbientOcclusion()));
 	}
 
-	[Fact]
-	public void FourSamplesHaveNoComputePass()
+	[Theory]
+	[BothWays]
+	public void FourSamplesHaveNoComputePass(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		h.Frame();
 		h.Frame();
-		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(s_with, device.PassesBut(isOnGpu));
 		camera.Set(Msaa.Sample4).Set(new MotionBlur());
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Contains("Msaa.Off", Assert.Single(h.Errors).Error.Message);
-		Assert.Equal(s_motionBlur, device.Passes);
+		Assert.Equal(s_motionBlur, device.PassesBut(isOnGpu));
 		Assert.Empty(device.Mistakes);
 	}
 
-	[Fact]
-	public void WithoutCanCompute()
+	[Theory]
+	[BothWays]
+	public void WithoutCanCompute(bool isOnGpu)
 	{
 		var device = new BlankDevice { HasCompute = false };
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		var error = Assert.Single(h.Errors);
 		Assert.Contains(nameof(ScreenSpaceAmbientOcclusion), error.Error.Message);
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		Assert.Equal(2, device.Draws);
 		// Other effects stay.
 		camera.Set(new MotionBlur());
 		h.Frame();
-		Assert.Equal(s_motionBlur, device.Passes);
+		Assert.Equal(s_motionBlur, device.PassesBut(isOnGpu));
 		Assert.Single(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]
-	[InlineData("ssao depth")]
-	[InlineData("ssao depth view")]
-	[InlineData("ssao visibility")]
-	[InlineData("ssao visibility view")]
-	[InlineData("ssao differences")]
-	[InlineData("ssao differences view")]
-	[InlineData("ssao")]
-	[InlineData("ssao view")]
-	[InlineData("ssao depth level")]
-	[InlineData("ssao uniforms")]
-	[InlineData("ssao depth group")]
-	[InlineData("ssao group")]
-	[InlineData("ssao denoise group")]
-	public void Refused(string label)
+	[BothWays("ssao depth")]
+	[BothWays("ssao depth view")]
+	[BothWays("ssao visibility")]
+	[BothWays("ssao visibility view")]
+	[BothWays("ssao differences")]
+	[BothWays("ssao differences view")]
+	[BothWays("ssao")]
+	[BothWays("ssao view")]
+	[BothWays("ssao depth level")]
+	[BothWays("ssao uniforms")]
+	[BothWays("ssao depth group")]
+	[BothWays("ssao group")]
+	[BothWays("ssao denoise group")]
+	public void Refused(string label, bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		var asked = 0;
 		device.Refuses = made => made == label && asked++ >= 0;
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		for (var i = 0; i < 4; i++)
 			h.Frame();
 		Assert.True(asked > 0);
 		Assert.Equal(label, Assert.Single(h.Errors).Source);
-		Assert.Equal(s_prepass, device.Passes);
+		Assert.Equal(s_prepass, device.PassesBut(isOnGpu));
 		// It is tried again once it was not wanted for a frame.
 		device.Refuses = null;
 		camera.Unset<ScreenSpaceAmbientOcclusion>();
 		h.Frame();
 		camera.Set(new ScreenSpaceAmbientOcclusion());
 		h.Frame();
-		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(s_with, device.PassesBut(isOnGpu));
 		Assert.Single(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]
-	[InlineData("no ssao")]
-	[InlineData("no ssao view")]
-	public void WhitePixelIsRefused(string label)
+	[BothWays("no ssao")]
+	[BothWays("no ssao view")]
+	public void WhitePixelIsRefused(string label, bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		var asked = 0;
 		var isRefused = true;
 		device.Refuses = made => made == label && asked++ >= 0 && isRefused;
-		var (h, _) = Blank(device);
+		var (h, _) = Blank(device, isOnGpu);
 		using var used = h;
 		// One without the effect.
 		h.App.GetWorld().Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { Order = 1, Target = new() { Image = h.Target } });
@@ -602,7 +605,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Equal((label, 3), (Assert.Single(h.Errors).Source, asked));
-		Assert.Equal(passes, device.Passes.Where(pass => pass != "clear pass"));
+		Assert.Equal(passes, device.PassesBut(isOnGpu).Where(pass => pass != "clear pass"));
 		// The first camera draws the cube. The second one only has its picture put over the output.
 		Assert.Equal(5, device.Draws);
 		isRefused = false;
@@ -653,11 +656,12 @@ public sealed class AmbientOcclusionTests : LitScene
 		Assert.Contains(name, Assert.Single(_h.Errors).Source);
 	}
 
-	[Fact]
-	public void TexturesAreFreed()
+	[Theory]
+	[BothWays]
+	public void TexturesAreFreed(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		int Live() => device.Live.Count(live => live is "ssao depth view" or "ssao visibility view" or "ssao differences view" or "ssao view");
 		h.Frame();

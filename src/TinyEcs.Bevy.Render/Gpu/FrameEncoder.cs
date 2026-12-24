@@ -12,6 +12,9 @@ public abstract class FrameEncoder
 	/// <summary>Whether the pass is open and nothing was wrong in it.</summary>
 	private protected bool Records { get; private set; }
 
+	/// <summary>Whether its device can draw indirectly.</summary>
+	private protected bool DrawsIndirectly => _device is { DrawsIndirectly: true };
+
 	/// <summary>Sets a bind group.</summary>
 	/// <param name="index">Its <c>@group</c>.</param>
 	/// <param name="group">The bind group.</param>

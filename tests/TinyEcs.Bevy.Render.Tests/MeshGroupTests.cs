@@ -8,37 +8,39 @@ public class MeshGroupTests
 {
 	private readonly Random _random = new(1);
 
-	// The calls of each part, as (view, group).
-	private static void Check(MeshGroups groups, int views, (int View, ulong Group)[][] calls)
+	// The group of each call of each part.
+	private static void Check(MeshGroups groups, ulong[][] calls)
 	{
-		groups.Begin(views, calls.Length);
+		var numbers = calls.Select(part => new int[part.Length]).ToArray();
+		groups.Begin(calls.Length);
 		// Parts run at the same time: here their calls take turns.
 		for (var i = 0; i < calls.Max(part => part.Length); i++)
 		{
 			for (var part = 0; part < calls.Length; part++)
 			{
 				if (i < calls[part].Length)
-					groups.Add(part, calls[part][i].View, calls[part][i].Group);
+					numbers[part][i] = groups.Add(part, calls[part][i]);
 			}
 		}
-		groups.Settle();
+		List<MeshGroup> filled = [new() { Key = 77 }];
+		var total = groups.Settle(filled);
 
-		var sorted = calls.SelectMany((part, number) => part.Select((call, i) => (call.View, call.Group, Part: number, Call: i))).OrderBy(call => call.View).ThenBy(call => call.Group).ToArray();
-		Assert.Equal(sorted.Length, groups.Total);
+		var sorted = calls.SelectMany((part, number) => part.Select((group, i) => (Group: group, Part: number, Call: i))).OrderBy(call => call.Group).ToArray();
+		Assert.Equal(sorted.Length, total);
+		var expected = sorted.Select((call, place) => (call.Group, Place: place)).GroupBy(call => call.Group);
+		Assert.Equal(expected.Select(group => (group.Key, group.First().Place, group.Count())), filled.Select(group => (group.Key, group.First, group.Count)));
 		for (var part = calls.Length - 1; part >= 0; part--)
 		{
 			for (var i = 0; i < calls[part].Length; i++)
-				Assert.Equal((calls[part][i].View, calls[part][i].Group, part, i), sorted[groups.Place(part)]);
-		}
-		for (var view = 0; view < views; view++)
-		{
-			var expected = sorted.Select((call, place) => (call.View, call.Group, Place: place)).Where(call => call.View == view).GroupBy(call => call.Group);
-			Assert.Equal(expected.Select(group => (group.Key, group.First().Place, group.Count())), groups.Of(view).ToArray());
+			{
+				var (place, group) = groups.Place(part, numbers[part][i]);
+				Assert.Equal((calls[part][i], part, i), sorted[place]);
+				Assert.Equal(calls[part][i], filled[group].Key);
+			}
 		}
 	}
 
-	private (int, ulong)[][] Calls(int views, int parts, int most, ulong[] groups)
-		=> [.. Enumerable.Range(0, parts).Select(_ => Enumerable.Range(0, _random.Next(most)).Select(_ => (_random.Next(views), groups[_random.Next(groups.Length)])).ToArray())];
+	private ulong[][] Calls(int parts, int most, ulong[] groups) => [.. Enumerable.Range(0, parts).Select(_ => Enumerable.Range(0, _random.Next(most)).Select(_ => groups[_random.Next(groups.Length)]).ToArray())];
 
 	[Fact]
 	public void PlacesAreThoseOfAStableSort()
@@ -46,88 +48,81 @@ public class MeshGroupTests
 		var groups = new MeshGroups();
 		ulong[] all = [0, ulong.MaxValue, 1, 1ul << 32, 1ul << 32 | 1, 2ul << 32 | 2, .. Enumerable.Range(0, 60).Select(_ => (ulong)_random.NextInt64())];
 		for (var frame = 0; frame < 200; frame++)
-		{
-			var views = 1 + _random.Next(6);
-			Check(groups, views, Calls(views, 1 + _random.Next(10), 80, [.. all.Where(_ => _random.Next(3) > 0)]));
-		}
+			Check(groups, Calls(1 + _random.Next(10), 80, [.. all.Where(_ => _random.Next(3) > 0)]));
 	}
 
 	[Fact]
-	public void EmptyViewsAndNoMeshes()
+	public void PartsWithNothing()
 	{
 		var groups = new MeshGroups();
-		Check(groups, 3, [[]]);
-		Check(groups, 0, [[], []]);
-		Check(groups, 5, [[], [(3, 8), (1, 8), (3, 2)], []]);
-		Check(groups, 5, [[], []]);
-		Check(groups, 5, [[(4, 2)]]);
+		Check(groups, [[]]);
+		Check(groups, [[], [8, 8, 2], []]);
+		Check(groups, [[], []]);
+		Check(groups, [[2]]);
 	}
 
 	[Fact]
 	public void GroupsComeAndGo()
 	{
 		var groups = new MeshGroups();
-		(int, ulong)[][] calls = [new (int, ulong)[200], new (int, ulong)[200], new (int, ulong)[200]];
+		ulong[][] calls = [new ulong[200], new ulong[200], new ulong[200]];
 		var next = 0ul;
 		void Fill()
 		{
-			// Half of them are new in each frame, and stay for two.
+			// Half of them are new each time, and stay for two.
 			foreach (var part in calls)
 			{
 				for (var i = 0; i < part.Length; i++)
-					part[i] = (i % 2, next + (ulong)(i * 7 % 100));
+					part[i] = next + (ulong)(i * 7 % 100);
 			}
 			next += 50;
 		}
 		for (var frame = 0; frame < 50; frame++)
 		{
 			Fill();
-			Check(groups, 2, calls);
+			Check(groups, calls);
 		}
 		// What is gone is forgotten: otherwise it would grow.
+		List<MeshGroup> filled = new(200);
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var frame = 0; frame < 5000; frame++)
 		{
 			Fill();
-			Count(groups, 2, calls);
+			Count(groups, calls, filled);
 		}
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 	}
 
-	private static int Count(MeshGroups groups, int views, (int View, ulong Group)[][] calls)
+	private static void Count(MeshGroups groups, ulong[][] calls, List<MeshGroup> filled)
 	{
-		groups.Begin(views, calls.Length);
+		groups.Begin(calls.Length);
 		for (var part = 0; part < calls.Length; part++)
 		{
-			foreach (var (view, group) in calls[part])
-				groups.Add(part, view, group);
+			foreach (var group in calls[part])
+				groups.Add(part, group);
 		}
-		groups.Settle();
-		var sum = 0;
-		for (var part = 0; part < calls.Length; part++)
-		{
-			for (var i = 0; i < calls[part].Length; i++)
-				sum += groups.Place(part);
-		}
-		return sum + groups.Of(0).Length;
+		groups.Settle(filled);
 	}
 
 	[Fact]
 	public void WarmCountingAllocatesNothing()
 	{
 		var groups = new MeshGroups();
-		var calls = Calls(4, 6, 2000, [.. Enumerable.Range(0, 300).Select(i => (ulong)i << 20)]);
+		var calls = Calls(6, 2000, [.. Enumerable.Range(0, 300).Select(i => (ulong)i << 20)]);
+		List<MeshGroup> filled = [];
 		for (var i = 0; i < 3; i++)
-			Count(groups, 4, calls);
+			Count(groups, calls, filled);
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++)
-			Count(groups, 4, calls);
+			Count(groups, calls, filled);
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 	}
 
 	private static RenderHarness Cubes(BlankDevice device, int count, int materials, out Handle<Mesh>[] meshes, out Handle<StandardMaterial>[] paint)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		// Tests count the instances of its draws.
+		h.CullsOnGpu(false);
 		var world = h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		meshes = [.. Enumerable.Range(0, 2).Select(_ => h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()))];
@@ -140,7 +135,7 @@ public class MeshGroupTests
 	private static BlankDevice.DrawCall[] InCamera(BlankDevice device) => [.. device.Drawn.Where(draw => device.Passes[draw.Pass] == "camera pass")];
 
 	[Fact]
-	public void OneItemPerGroup()
+	public void OneItemPerBatch()
 	{
 		var device = new BlankDevice { KeepsData = true };
 		using var h = Cubes(device, 1000, 10, out _, out _);
@@ -163,8 +158,6 @@ public class MeshGroupTests
 		for (var frame = 0; frame < 5; frame++)
 		{
 			scene.Frame();
-			if (frame < 2)
-				continue; // in which the meshes get a component that says where they were
 			var (expected, actual) = (scene.Expected(), scene.Actual());
 			Assert.Equal(expected.Select(pass => pass.Pass), actual.Select(pass => pass.Pass));
 			for (var pass = 0; pass < expected.Count; pass++)
@@ -173,7 +166,8 @@ public class MeshGroupTests
 				for (var draw = 0; draw < expected[pass].Draws.Length; draw++)
 					Assert.True(expected[pass].Draws[draw].SequenceEqual(actual[pass].Draws[draw]), $"{expected[pass].Pass} {pass}, draw {draw}");
 			}
-			Assert.Equal(expected.Sum(pass => pass.Draws.Length), scene.Phases.Batches);
+			Assert.Equal(scene.ExpectedBatches, scene.Phases.Batches);
+			Assert.True(scene.ExpectedBatches < expected.Sum(pass => pass.Draws.Length) / 2);
 
 			// All kinds are there, else it would show nothing.
 			Assert.Equal((1, 3 * 4 + 1 + 6), (expected.Count(pass => pass.Pass == "prepass"), expected.Count(pass => pass.Pass == "shadow pass")));
