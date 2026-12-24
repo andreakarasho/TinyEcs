@@ -172,7 +172,8 @@ internal interface IHasEntityState
 /// <summary>
 /// Component: plays nodes of the <see cref="AnimationGraph"/> that an <see cref="AnimationGraphHandle"/> beside it names, for each entity with
 /// an <see cref="AnimatedBy"/> that names this one. One value may be given to many entities: before the first frame that plays them each gets a
-/// state of its own. To change one of them later, ask the component of that entity.
+/// state of its own. The first of them keeps the state behind the value, and others get a copy of it as it is then: for entities that are spawned
+/// later, make a new value. To change one of them later, ask the component of that entity.
 /// </summary>
 public struct AnimationPlayer : IHasEntityState
 {

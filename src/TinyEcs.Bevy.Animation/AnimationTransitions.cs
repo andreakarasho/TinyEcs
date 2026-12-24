@@ -75,7 +75,8 @@ public struct AnimationTransitions : IHasEntityState
 	/// <summary>Gives each animation its weight for this frame.</summary>
 	internal readonly void Advance(in AnimationPlayer player, float seconds)
 	{
-		if (_state is null)
+		// A frame whose time is no number is left out, as the player does.
+		if (_state is null || !float.IsFinite(seconds))
 			return;
 		// The newest takes what it wants, those before it share the rest, and what is left is for the one that was started last.
 		var left = 1f;

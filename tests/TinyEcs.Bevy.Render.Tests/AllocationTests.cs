@@ -173,7 +173,7 @@ public sealed class AllocationTests : UiScene
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
-		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2)], out var nodes));
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2), Clip(3)], out var nodes));
 
 		// One value for all, and a fade that outlasts the test.
 		AnimationPlayer player = new();
@@ -194,6 +194,22 @@ public sealed class AllocationTests : UiScene
 		var before = last.Get<Transform>().Translation.X;
 		app.Update();
 		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
+
+		// Nor when what plays is started anew in each frame, and fades there and back.
+		var frame = 0;
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>> characters) =>
+		{
+			// Halfway to the second in 32 frames, then 8 back and 8 there: neither is ever at 0, where it would be stopped.
+			var node = ++frame == 1 ? 0 : frame <= 33 ? 1 : frame / 8 % 2;
+			foreach (var (player, transitions) in characters)
+			{
+				player.Ref.Start(nodes[2]);
+				transitions.Ref.Play(ref player.Ref, nodes[node], TimeSpan.FromSeconds(1)).Repeat();
+			}
+		}).InStage(Stage.Update).Build();
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var one = world.Get<AnimationPlayer>(last.Get<AnimatedBy>().Player);
+		Assert.All(nodes[..2], node => Assert.InRange(one.Animation(node)!.Weight, 0.3f, 0.7f));
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));

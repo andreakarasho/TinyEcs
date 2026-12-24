@@ -60,8 +60,9 @@ public struct AnimationPlugin : IPlugin
 
 		app.AddSystem((
 			Query<Data<Transform, Read<AnimatedBy>, Read<AnimationTargetId>>> targets,
-			// For the scheduler: the parts look up the player of each target.
+			// For the scheduler: the parts look up the player of each target, and read the clips that it plays.
 			Query<View<AnimationPlayer>> _,
+			Res<Assets<AnimationClip>> _,
 			Local<TargetWork> work) => work.Value.Run(app, targets.Inner))
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
 	}

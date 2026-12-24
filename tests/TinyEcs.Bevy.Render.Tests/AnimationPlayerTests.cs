@@ -186,6 +186,23 @@ public sealed class AnimationPlayerTests
 		Assert.Equal((0.5f, 0.5f, 0), (X(target), active.SeekTime, active.Completions));
 	}
 
+	[Theory]
+	[InlineData(float.NaN)]
+	[InlineData(float.PositiveInfinity)]
+	public void TimeThatIsNoNumberFadesNothing(float seconds)
+	{
+		var (player, target, nodes) = Scene(At(0), At(1));
+		player.Set(new AnimationTransitions());
+		player.Get<AnimationTransitions>().Play(ref player.Get<AnimationPlayer>(), nodes[0], TimeSpan.Zero);
+		player.Get<AnimationTransitions>().Play(ref player.Get<AnimationPlayer>(), nodes[1], TimeSpan.FromSeconds(1));
+		Frame(0.25f);
+
+		Frame(seconds);
+		Close(0.25f, X(target));
+		Frame(0.25f);
+		Close(0.5f, X(target));
+	}
+
 	[Fact]
 	public void PlayGoesOnAndStartBeginsAnew()
 	{
@@ -600,10 +617,13 @@ public sealed class AnimationPlayerTests
 		_app.AddSystem((Query<Data<AnimationPlayer>> _) => { }).InStage(Stage.PostUpdate).Build();
 		_app.AddSystem((Query<Data<AnimationGraphHandle>> _) => { }).InStage(Stage.PostUpdate).Build();
 		_app.AddSystem((Query<Data<AnimatedBy>> _) => { }).InStage(Stage.PostUpdate).Build();
+		_app.AddSystem((ResMut<Assets<AnimationGraph>> _) => { }).InStage(Stage.PostUpdate).Build();
+		_app.AddSystem((ResMut<Assets<AnimationClip>> _) => { }).InStage(Stage.PostUpdate).Build();
 
-		// All three of them have to do with players.
-		Assert.Equal(
-			[typeof(AnimatedBy), typeof(AnimationGraphHandle), typeof(AnimationPlayer), typeof(AnimationPlayer), typeof(AnimationPlayer)],
-			_app.FindAmbiguities().SelectMany(found => found.Conflicts).OrderBy(type => type.Name));
+		// How many of the three systems have to do with each.
+		var conflicts = _app.FindAmbiguities().SelectMany(found => found.Conflicts).ToLookup(type => type);
+		int Of<T>() => conflicts[typeof(T)].Count();
+		Assert.Equal((3, 1, 1, 1, 2), (Of<AnimationPlayer>(), Of<AnimationGraphHandle>(), Of<AnimatedBy>(), Of<Assets<AnimationGraph>>(), Of<Assets<AnimationClip>>()));
+		Assert.Equal(5, conflicts.Count);
 	}
 }
