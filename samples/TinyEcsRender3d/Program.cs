@@ -61,6 +61,12 @@ if (count is not null)
 	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still });
 	times = new(app, $"{count} cubes", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
+	// Which way a list went in the end is not public: this says what decides it.
+	var device = app.GetResource<RenderApp>().Device;
+	var asked = Environment.GetEnvironmentVariable("TINYECS_GPU_CULLING");
+	Console.WriteLine(!(device.CanCompute && device.CanDrawIndirect) || asked == "0" ? "Culling: by the CPU."
+		: asked == "1" ? "Culling: by the GPU."
+		: "Culling: by the GPU for a list of 5,000 things or more, and 25 for each indirect draw; else by the CPU. TINYECS_GPU_CULLING=0 or 1 settles it.");
 }
 else
 {

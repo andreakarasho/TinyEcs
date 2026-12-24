@@ -15,7 +15,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
-		  --meshes N         of the cubes of --stress, each a mesh of its own; 1 unless given
+		  --meshes N         how many different meshes the cubes of --stress have, shared among them in turn; 1 unless given
 		  --materials N      how many materials they are painted with; 10 unless given
 		  --lights N         of the lamps of --stress; 16 unless given. More than 16 are each dimmer, to give as much light together
 		  --range R          how far each of them reaches, in metres; 20 unless given

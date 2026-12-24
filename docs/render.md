@@ -378,7 +378,7 @@ app.GetResource<SdlWindow>().Dispose();
 
 The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all. The keys 1 to 9 turn its effects on and off, and so
 does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, `--screenshot out.png` writes a
-picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, and `--still` for cubes that do not turn.
+picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, and `--still` for cubes that do not turn. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
 
@@ -603,6 +603,44 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
 - WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
 
+### Many things
+
+3D meshes are kept from frame to frame: for each type of material a list of every entity with a `Mesh3d` and that material, seen or not, in the order they are drawn. From it each camera and shadow
+map finds what it sees, on the GPU or on the CPU, with the same result.
+
+| What there is much of | What it costs |
+|---|---|
+| Different meshes | Little: they [share buffers](#meshes). With culling on the GPU, what has the same material and buffers is one call, however many meshes are in it. On the CPU each mesh that is seen is a draw of its own in each view. |
+| Materials | A call for each material and buffer, in each view. 5,000 materials are 5,000 calls. |
+| Views: cameras, cascades, spot lights, the faces of point lights | On the GPU little: one compute pass for all of them. On the CPU each view goes through all things again. |
+| Things at rest | A comparison each, their transform and their visibility. With culling on the GPU nothing is sent; on the CPU what is seen is sent in every frame. |
+| Things that move | The same, and with culling on the GPU their matrices are sent. |
+| Things that come and go | The list of their material type is made anew in that frame, and all of it is sent. |
+
+**The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
+among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
+the first camera gets an effect with a [prepass](#the-prepass). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
+
+**Who culls.** The GPU, for a list of at least 5,000 things that has at least 25 things for each indirect draw it would need: the batches that are ready, times the views, and once more for the cameras
+while there is a prepass. A batch is what has the same material and buffers. Otherwise the CPU does: it is faster there, and can leave out what no view sees. The environment variable
+`TINYECS_GPU_CULLING`, read when `PbrPlugin` is added, settles it: `0` never the GPU, `1` always. Set it when a driver is at fault, or when your scene is one that the choice gets wrong, see
+[Known limits](#known-limits). The CPU also does it on a GPU without `CanDrawIndirect`, for results of more than 256 MiB or than one buffer takes (100,000 things in 56 views), and for good once
+the GPU has refused a buffer for them. For cameras, what blends is always culled and sorted on the CPU. Each list is settled by itself, so ten materials of different types are ten lists.
+
+The times of a frame, the CPU part of it, measured without a window at 1920x1080 with 16 point lights and a sun, on an RTX 4080 and a CPU that was busy with other programs:
+
+| Scene | Vulkan | DirectX 12 |
+|---|---|---|
+| 20,000 things of 2,000 meshes and 50 materials | 1.5 to 1.8 ms | 2.2 ms |
+| 5,000 different meshes | 0.59 to 0.64 ms | 0.98 to 1.1 ms |
+| the same with a sun of four shadow maps | 1.3 to 1.5 ms | 1.9 ms |
+| 100,000 moving cubes | 3.5 to 4.7 ms | 4.8 to 5.6 ms |
+| the same at rest | 2.7 to 2.8 ms | 3.2 to 4.1 ms |
+| moving, with four shadow maps | 3.5 to 4.3 ms | 4.7 to 4.8 ms |
+| at rest, one spawned and one despawned in each frame | 5.2 ms | 5.0 to 5.3 ms |
+| moving, a tenth in view | 3.3 to 4.1 ms | 3.9 to 4.0 ms |
+| 1,000 cubes (the CPU culls) | 0.23 to 0.24 ms | 0.28 to 0.29 ms |
+
 ### Models
 
 `TinyEcs.Bevy.Gltf` loads glTF 2.0 files, `.gltf` and `.glb`. A system takes a `GltfLoader`, and needs no plugin besides `PbrPlugin`:
@@ -716,6 +754,10 @@ A malformed mesh, such as one with fewer UVs than positions, is reported and not
 bounds of a `Mesh2d` are a rectangle in X and Y, so one with depth that is tilted can be culled too
 early; `NoFrustumCulling` stops that. A mesh that shrank keeps its GPU memory until it is
 removed.
+
+All meshes, 2D and 3D, share a few buffers. The first holds 1 MiB; when none has room the next is twice as large as the largest, up to 256 MiB or what the device takes. None ever grows, so
+nothing is copied. A mesh that is changed stays where it is while it fits, and one that grows gets twice the room it had, if that is to be had. A mesh without `Indices` gets 0, 1, 2 and so on.
+In a vertex shader, `@builtin(vertex_index)` counts from where the mesh begins in its buffer, not from 0.
 
 ### Shaders
 
@@ -1075,6 +1117,9 @@ app.AddSystem((Query<View<ViewVisibility>> entities) =>
 .InStage(Stage.PostUpdate).After(VisibilitySystems.Check).Build();
 ```
 
+For a `Mesh3d`, `ViewVisibility` only says what is seen and does not settle it: what is drawn is found anew from `InheritedVisibility`, the layers and the box. Setting it to false hides nothing: use
+`Visibility` or `RenderLayers`.
+
 **Culling.** `Bounds2d` is the rectangle the entity fills, in its own space. Outside of
 every camera's view the entity is not seen; rotation and scale are counted. Without a
 `Bounds2d`, or with `NoFrustumCulling`, it is never culled. For 3D cameras it is the `Aabb`, a box, which a `Mesh3d` gets by itself.
@@ -1344,7 +1389,7 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderStages.Extract` | the game | Systems copy what is drawn into resources of the render app, through `RenderRes<T>`. |
 | `RenderStages.Render` | the game | Runs the render app: |
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
-| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. 3D meshes that do not blend have one item for all that are one draw. After them the shadow maps of spot and point lights are drawn. |
+| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. The list of 3D meshes is brought up to date, and each view has one item for all of it that does not blend and has the same material and buffers. After them, the compute pass that culls on the GPU, and the shadow maps of spot and point lights. |
 | `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
 | `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `Prepass`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
@@ -1409,18 +1454,16 @@ The average time of a frame on an RTX 4080, in a window of 1600x900:
 | | Vulkan | DirectX 12 |
 |---|---|---|
 | `TinyEcsRender --stress 100000`: moving sprites | 6.6 ms | not measured |
-| `TinyEcsRender3d --stress 10000`: turning cubes, a sun with four shadow maps, 16 point lights | 1.6 ms | 1.5 ms |
-| `TinyEcsRender3d --stress 100000`: the same with more cubes | 6.4 ms | 6.1 ms |
 | `TinyEcsRender3d --stress 1000 --lights 1000 --range 5`: many small lamps | 1.3 ms | 1.4 ms |
 
-The last one takes 0.84 ms on Vulkan as NativeAOT. The first seconds of a program that is not NativeAOT are slower, until .NET has compiled its code fully.
+The last one takes 0.84 ms on Vulkan as NativeAOT. For 3D meshes by the thousand, see [Many things](#many-things). The first seconds of a program that is not NativeAOT are slower, until .NET has compiled its code fully.
 
 **On several cores.** Transforms, visibility and the meshes of 3D are shared out among a few threads, each of them once there are 2,000 things to go through. The picture is the same with any number of threads.
 
 - An app has one thread less for that than the machine has cores, at most 4, beside the one that calls `Update`, and as many again for systems that run at the same time. `TINYECS_WORKERS`, an environment
   variable that is read when the app is made, sets another number. With one or two cores they bring little or nothing. `ThreadingMode.Single` starts none.
 - When two systems want these threads at the same time, one gets them and the other works alone. So of two types of material whose meshes are extracted at the same time, one runs on one thread.
-- Meshes that do not blend, with the same mesh and material, are one draw, however many there are. Different ones are a draw each, which is most of the work with thousands of them: share the handles.
+- Meshes that do not blend, with the same mesh and material, are one draw, however many there are. Different meshes [share buffers](#meshes), and different materials are what costs calls: see [Many things](#many-things).
 
 What the effects cost was measured before a pixel paid only for the lamps of its cluster, in both tables below: compare the rows, as whole frames are faster now. In a window of 2400x1350 with 10,000 cubes `sky,light,fog,bloom,fxaa` together add 0.1 to 0.2 ms, as the CPU sets the pace there. They cost the GPU more, the more pixels there are:
 the average frame of `TinyEcsRender3d --stress 1000 --frames 600 --screenshot out.png --scale 4 --effects ...`, 5120x2880 pixels, on the same machine.
@@ -1503,6 +1546,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
 - Good to have, for what `CanCompute` promises: compute shaders with workgroups of 8 x 8, that write up to four textures at once in `R32Float` or `R32Uint`, or four levels of one,
   which later dispatches and passes of the frame read. The GPU has to take four such textures in one shader.
+- Good to have, for what `CanDrawIndirect` promises, so that the GPU culls 3D meshes: compute shaders that write storage buffers, with eight storage buffers in one shader and workgroups of 64 along one axis, and
+  indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
@@ -1510,8 +1555,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; only Vulkan and Direct3D 12 were tried. |
-| Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; `CanDrawIndirect` on all but OpenGL, where the adapter has eight storage buffers in a shader and `IndirectFirstInstance`; only Vulkan and Direct3D 12 were tried. |
+| Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. Indirect draws are one at a time or partly there: say false for `CanDrawIndirect` if in doubt, and the CPU culls. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
 
@@ -1539,7 +1584,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute` | Say what the GPU is. The last four are false unless you say otherwise. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect` | Say what the GPU is. The last five are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -1547,6 +1592,8 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
 | `Close` | Closes the device: the last call it gets, once. |
 | `Record...` of `PassEncoder` and `ComputeEncoder` | Set what a draw or a dispatch needs, draw or dispatch, and end the pass. |
+| `RecordDrawIndexed` | Its last two numbers are the first index, counted from where the part of the index buffer begins, and the base vertex, which is added to each index. |
+| `RecordDrawIndexedIndirect` | Only with `CanDrawIndirect`, and not abstract: `count` draws of five numbers of 32 bits each, one behind the other in the buffer from `offset` on: indices, instances, first index, base vertex, first instance. A draw of 0 instances draws nothing. A library without many in one call makes them one by one. |
 
 ### What you promise
 
@@ -1574,6 +1621,9 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   fragment shader, and is written without blending.
 - **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
   barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
+- **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.
+- **With `CanDrawIndirect`** what a dispatch wrote into a buffer is read by later passes of the frame as the numbers of indirect draws and as vertex buffers, and what the CPU wrote before is there for the
+  dispatch. A library that does not keep track of who writes puts the barriers itself.
 - **A pipeline with a `CustomBlend`** blends by its factors and uses depth as its `DepthUse` says: its `BlendMode` then says nothing.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
@@ -1595,6 +1645,8 @@ Three things decide how you build it:
 - Nothing that was set in a pass is released before it ends.
 - No pass gets a texture to read that it draws into, but for another level or layer of it.
 - No dispatch reads a texture that it writes, also not another level of it, or writes one level of it through two bindings. None has 0 workgroups.
+- A buffer that a dispatch writes is at one binding of it only, also when the parts are different ones.
+- The numbers of an indirect draw, and the vertex buffers that it reads, were last written by the CPU, or by an earlier dispatch of the same frame.
 - A `StorageTexture` is only written, by compute shaders alone. Its view has one level, in the format that the layout names: `R32Float` or `R32Uint`.
 - Depth is loaded, or read as a `DepthTexture` or `MultisampledDepthTexture`, only after a pass of the same frame kept it.
 - A buffer or texture is written before the first command of the frame that uses it. A library that draws at once, as OpenGL does, needs no list for them.
@@ -1638,6 +1690,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
+| `tinyecs::mesh_culling_mark`, `_rank`, `_sum`, `_write`, `_draws` | none | compute, only with `CanDrawIndirect`; without your own version of one the CPU culls, which is reported |
 
 **With `CanPrepass`, `tinyecs::mesh3d_vertex` must give the same position with `PREPASS` and without, to the last bit**, or lit meshes have holes or flicker. Compute it in the same way in both, and keep the `@invariant` that it
 has in WGSL: `precise` in HLSL, `invariant` in GLSL.
@@ -1662,7 +1715,7 @@ window plugin: see [Another window library](#another-window-library). A device t
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays`, `HasPrepass` or `HasCompute` false it is a GPU without that. A compute pipeline that writes more than four textures is a mistake too. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays`, `HasPrepass`, `HasCompute` or `HasIndirect` false it is a GPU without that. A compute pipeline that writes more than four textures is a mistake too. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
 what buffers and textures were made for, except textures that are copied, read or written by a shader.
 
 ## Required components
@@ -1757,6 +1810,14 @@ If you wrote a [device of your own](#another-implementation):
   `tinyecs::standard_material`, and those of the game's materials that are lit: the array of 64 lights is gone from the uniform at `@group(3) @binding(0)`, whose other fields have moved, and the lamps are
   in [three buffers](#shaders-1).
 
+Five things changed when meshes went into [shared buffers](#meshes) and 3D meshes were [kept and culled on the GPU](#many-things):
+
+- **`@builtin(vertex_index)`** in a vertex shader of yours counts from where the mesh begins in its buffer, no longer from 0, as in Bevy. `VertexInput` and all else stay.
+- **Surfaces in the very same place**: which of two meshes wins may differ from before when they are in different buffers. It stays the same from frame to frame.
+- **`ViewVisibility`** says whether a 3D mesh is seen, and no longer settles it: one that you set to false after `VisibilitySystems.Check` is still drawn. Hide with `Visibility` or `RenderLayers`.
+- **A device of yours** has to take the first index and the base vertex in `RecordDrawIndexed`: it does not compile without. `MaxBufferSize`, `CanDrawIndirect` and what comes with it are up to you.
+- **A mesh without the tangents** that its material needs is reported as soon as it is in the scene, not when it is first seen.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -1787,6 +1848,16 @@ If you wrote a [device of your own](#another-implementation):
   `letter-spacing` of an `input` or a `textarea` do nothing. Text is laid out every
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
+- **Many 3D meshes.** One thing that comes or goes makes the whole list of its material type anew in that frame, and all of it is sent. A thing outside of all views still costs its comparison, its
+  transform and its visibility: with a tenth of 100,000 in view the CPU does more than it did when only what was seen was extracted. There is no occlusion culling.
+- **Calls.** One for each material and buffer, in each view. Meshes above 1 MiB (29,127 vertices of 3D, or 262,144 indices) may each have a buffer of their own, and share nothing: a game of only such meshes
+  has a call for each. With culling on the GPU wgpu checks each indirect draw, one for each mesh and view: 20,000 with a sun of four cascades cost the CPU 1.4 ms. Without the check
+  `vertex_index` would be wrong on DirectX 12, so it stays.
+- **Who culls** is chosen by the number of things and calls, not by how much is in view. With nearly as many different pairs of mesh and material as things, that matters: 100,000 things, 2,000 meshes,
+  200 materials and 5 views take 30 ms of the CPU in a frame when the CPU culls and 22 ms when the GPU does, with all in view; with a tenth in view 10 and 21 ms. Set `TINYECS_GPU_CULLING=0` for such a scene.
+- **The culling shaders** are compiled when a list first goes to the GPU: one frame takes 56 to 170 ms longer.
+- **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
+  0.25 ms at full load.
 - **A stalled desktop ends the game, on Vulkan.** When Windows takes over a second to give the window's next texture, as it can while other
   programs keep the GPU busy, wgpu-native ends the process: "Error in wgpuSurfaceGetCurrentTexture", "Parent device is lost". The device is
   not lost then, and the game cannot catch it. It is a mistake of wgpu, corrected in
