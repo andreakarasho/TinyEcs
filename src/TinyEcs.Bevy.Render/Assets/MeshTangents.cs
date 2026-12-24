@@ -21,6 +21,35 @@ public sealed partial class Mesh
 		Normals = normals;
 	}
 
+	/// <summary>
+	/// Sets the <see cref="MorphTarget.Normals"/> of each of the <see cref="MorphTargets"/> that has none: the normals that <see cref="ComputeNormals()"/> finds for the mesh when
+	/// the target is shown with the weight 1, less those that it finds for the mesh at rest. The <see cref="Normals"/> of the mesh are neither read nor set.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">There are no positions, or the indices or the targets do not fit them.</exception>
+	public void ComputeMorphNormals()
+	{
+		if (Positions is null)
+			throw new InvalidOperationException("The mesh has no positions.");
+		if ((CheckTriangles() ?? CheckTargets()) is { } error)
+			throw new InvalidOperationException(error);
+
+		var resting = new Vector3[Positions.Length];
+		ComputeNormals(resting);
+		var moved = new Mesh { Positions = new Vector3[Positions.Length], Indices = Indices };
+		foreach (var target in MorphTargets ?? [])
+		{
+			if (target.Normals is not null)
+				continue;
+			for (var i = 0; i < resting.Length; i++)
+				moved.Positions[i] = Positions[i] + MorphDifference.Finite(target.Positions is { } positions ? positions[i] : default);
+			var normals = new Vector3[resting.Length];
+			moved.ComputeNormals(normals);
+			for (var i = 0; i < normals.Length; i++)
+				normals[i] -= resting[i];
+			target.Normals = normals;
+		}
+	}
+
 	/// <summary>Writes what <see cref="ComputeNormals()"/> would set, for a mesh without mistakes.</summary>
 	internal void ComputeNormals(Span<Vector3> normals)
 	{
