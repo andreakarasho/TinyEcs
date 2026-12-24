@@ -9,6 +9,7 @@
   <Folder Name="/src/">
     <Project Path="src/TinyEcs/TinyEcs.csproj" />
     <Project Path="src/TinyEcs.Bevy/TinyEcs.Bevy.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Animation/TinyEcs.Bevy.Animation.csproj" />
     <Project Path="src/TinyEcs.Bevy.Audio/TinyEcs.Bevy.Audio.csproj" />
     <Project Path="src/TinyEcs.Bevy.Audio.Sdl/TinyEcs.Bevy.Audio.Sdl.csproj" />
     <Project Path="src/TinyEcs.Bevy.UI/TinyEcs.Bevy.UI.csproj" />

@@ -38,6 +38,7 @@
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Render.Wgpu\TinyEcs.Bevy.Render.Wgpu.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Pbr\TinyEcs.Bevy.Pbr.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Gltf\TinyEcs.Bevy.Gltf.csproj" />
+    <ProjectReference Include="..\..\src\TinyEcs.Bevy.Animation\TinyEcs.Bevy.Animation.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.UI.Render\TinyEcs.Bevy.UI.Render.csproj" />
     <ProjectReference Include="..\..\src\TinyEcs.Bevy.Sdl\TinyEcs.Bevy.Sdl.csproj" />
   </ItemGroup>

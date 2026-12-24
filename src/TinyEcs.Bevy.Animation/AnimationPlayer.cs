@@ -1,0 +1,298 @@
+namespace TinyEcs.Bevy.Animation;
+
+/// <summary>Component beside an <see cref="AnimationTargetId"/>: the entity with the <see cref="AnimationPlayer"/> that moves this one.</summary>
+public struct AnimatedBy
+{
+	/// <summary>The entity with the player. It may be this one itself.</summary>
+	public ulong Player;
+}
+
+/// <summary>How often an animation is played. The default is <see cref="Never"/>.</summary>
+public readonly record struct RepeatAnimation
+{
+	private const int NoEnd = int.MaxValue;
+
+	// Beside the first time, so that the default plays once.
+	private readonly int _more;
+
+	private RepeatAnimation(int more) => _more = more;
+
+	/// <summary>Once.</summary>
+	public static RepeatAnimation Never => default;
+
+	/// <summary>Again and again.</summary>
+	public static RepeatAnimation Forever => new(NoEnd);
+
+	/// <summary>So many times in all.</summary>
+	/// <exception cref="ArgumentOutOfRangeException">Below 0.</exception>
+	public static RepeatAnimation Count(int times)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(times);
+		return new(times - 1);
+	}
+
+	/// <summary>How many completions are left after so many; null without an end.</summary>
+	internal int? Left(int completions) => _more == NoEnd ? null : Math.Max(_more - completions + 1, 0);
+}
+
+/// <summary>An animation that an <see cref="AnimationPlayer"/> plays, until it is stopped: one that ended keeps its last pose.</summary>
+public sealed class ActiveAnimation
+{
+	private RepeatAnimation _repeat;
+
+	internal ActiveAnimation() { }
+
+	/// <summary>How fast it runs: 1 as it was made, below 0 backwards.</summary>
+	public float Speed { get; private set; } = 1;
+
+	/// <summary>Its part beside the others that play, times the weight of its node. One that is not above 0, or not finite, has no part.</summary>
+	public float Weight { get; private set; } = 1;
+
+	/// <summary>Where in the clip it is, in seconds.</summary>
+	public float SeekTime { get; private set; }
+
+	/// <summary>How often it came to its end, or to its start when it runs backwards.</summary>
+	public int Completions { get; private set; }
+
+	/// <summary>Whether it stands still until <see cref="Resume"/>.</summary>
+	public bool IsPaused { get; private set; }
+
+	/// <summary>Whether it was played as often as it should.</summary>
+	public bool IsFinished => _repeat.Left(Completions) == 0;
+
+	/// <summary>Plays it again and again.</summary>
+	public ActiveAnimation Repeat() => SetRepeat(RepeatAnimation.Forever);
+
+	/// <summary>Sets how often it is played.</summary>
+	public ActiveAnimation SetRepeat(RepeatAnimation repeat)
+	{
+		_repeat = repeat;
+		return this;
+	}
+
+	/// <summary>Sets <see cref="Speed"/>. With one that is not finite it stands still.</summary>
+	public ActiveAnimation SetSpeed(float speed)
+	{
+		Speed = speed;
+		return this;
+	}
+
+	/// <summary>Sets <see cref="Weight"/>. <see cref="AnimationTransitions"/> sets that of what it plays in each frame.</summary>
+	public ActiveAnimation SetWeight(float weight)
+	{
+		Weight = weight;
+		return this;
+	}
+
+	/// <summary>Goes to a time of the clip. What is finished stays so: see <see cref="Replay"/>.</summary>
+	public ActiveAnimation SeekTo(float seconds)
+	{
+		SeekTime = seconds;
+		return this;
+	}
+
+	/// <summary>Holds the pose it has.</summary>
+	public ActiveAnimation Pause()
+	{
+		IsPaused = true;
+		return this;
+	}
+
+	/// <summary>Goes on after <see cref="Pause"/>.</summary>
+	public ActiveAnimation Resume()
+	{
+		IsPaused = false;
+		return this;
+	}
+
+	/// <summary>Goes back to time 0 without completions. Speed, weight, repetition and pause stay.</summary>
+	public ActiveAnimation Replay()
+	{
+		SeekTime = 0;
+		Completions = 0;
+		return this;
+	}
+
+	internal ActiveAnimation Copy() => (ActiveAnimation)MemberwiseClone();
+
+	/// <summary>Goes on by a frame, in a clip that is <paramref name="duration"/> long.</summary>
+	internal void Advance(float seconds, float duration)
+	{
+		if (IsPaused || IsFinished)
+			return;
+		// In double: no product of two floats is too large, and what is left after many rounds is exact.
+		var time = SeekTime + (double)seconds * Speed;
+		if (!double.IsFinite(time))
+			return;
+		var isBackwards = Speed < 0;
+		if (duration > 0 && (isBackwards ? time >= 0 : time < duration || Speed == 0))
+		{
+			SeekTime = (float)time;
+			return;
+		}
+
+		double rest = 0, rounds = 1;
+		if (duration > 0)
+		{
+			rest = time % duration;
+			if (rest < 0)
+				rest += duration;
+			rounds = Math.Round(Math.Abs(time - rest) / duration);
+		}
+
+		if (_repeat.Left(Completions) is { } left && rounds >= left)
+		{
+			Completions += left;
+			SeekTime = isBackwards ? 0 : duration;
+			return;
+		}
+		Completions = (int)Math.Min(Completions + rounds, int.MaxValue);
+		SeekTime = (float)rest;
+		// Rounded up to the end, it would count that once more.
+		if (!isBackwards && SeekTime >= duration)
+			SeekTime = 0;
+	}
+}
+
+/// <summary>What is behind a component that was perhaps given to several entities: each gets one of its own.</summary>
+internal abstract class EntityState
+{
+	/// <summary>Whose it is; 0 before the first frame.</summary>
+	public ulong Entity;
+
+	public abstract EntityState Copy();
+}
+
+/// <summary>A component with an <see cref="EntityState"/>.</summary>
+internal interface IHasEntityState
+{
+	EntityState? State { get; set; }
+}
+
+/// <summary>
+/// Component: plays nodes of the <see cref="AnimationGraph"/> that an <see cref="AnimationGraphHandle"/> beside it names, for each entity with
+/// an <see cref="AnimatedBy"/> that names this one. One value may be given to many entities: before the first frame that plays them each gets a
+/// state of its own. The first of them keeps the state behind the value, and others get a copy of it as it is then: for entities that are spawned
+/// later, make a new value. To change one of them later, ask the component of that entity.
+/// </summary>
+public struct AnimationPlayer : IHasEntityState
+{
+	/// <summary>A clip that has a part in this frame, or a blend of those that follow it.</summary>
+	/// <param name="Clip">Null for a blend.</param>
+	/// <param name="Weight">Above 0 and finite.</param>
+	/// <param name="End">The first step that is not below this one.</param>
+	internal readonly record struct Step(AnimationClip? Clip, float Time, double Weight, int End);
+
+	internal sealed class PlayerState : EntityState
+	{
+		public readonly Dictionary<AnimationNodeIndex, ActiveAnimation> Active = [];
+
+		/// <summary>What is to blend in this frame, in the order of the graph. Its targets read it on many threads.</summary>
+		public readonly List<Step> Steps = [];
+
+		public override EntityState Copy()
+		{
+			var copy = new PlayerState();
+			foreach (var (node, active) in Active)
+				copy.Active.Add(node, active.Copy());
+			return copy;
+		}
+
+		/// <summary>Goes on by a frame, and finds what is to blend.</summary>
+		public void Advance(AnimationGraph graph, Assets<AnimationClip> clips, float seconds) => AddBelow(graph.Root, graph, clips, seconds);
+
+		private void AddBelow(AnimationNodeIndex parent, AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
+		{
+			foreach (var index in graph.Nodes[parent.Value].Children)
+			{
+				var node = graph.Nodes[index.Value];
+				var at = Steps.Count;
+				if (node.Clip is { } handle)
+				{
+					if (!Active.TryGetValue(index, out var active) || !clips.TryGet(handle, out var clip))
+						continue;
+					active.Advance(seconds, clip.Duration);
+					if (HasPart(node.Weight) && HasPart(active.Weight))
+						Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1));
+					continue;
+				}
+
+				// What is below goes on even when the blend has no part.
+				Steps.Add(default);
+				AddBelow(index, graph, clips, seconds);
+				if (Steps.Count > at + 1 && HasPart(node.Weight))
+					Steps[at] = new(null, 0, node.Weight, Steps.Count);
+				else
+					Steps.RemoveRange(at, Steps.Count - at);
+			}
+		}
+	}
+
+	internal PlayerState? State;
+
+	EntityState? IHasEntityState.State
+	{
+		readonly get => State;
+		set => State = (PlayerState?)value;
+	}
+
+	internal static bool HasPart(float weight) => weight > 0 && float.IsFinite(weight);
+
+	/// <summary>Plays a node of the graph, beside what plays already. One that plays goes on.</summary>
+	public ActiveAnimation Play(AnimationNodeIndex node)
+	{
+		State ??= new();
+		if (!State.Active.TryGetValue(node, out var active))
+			State.Active.Add(node, active = new());
+		return active;
+	}
+
+	/// <summary>Plays a node of the graph from its beginning, also when it plays already.</summary>
+	public ActiveAnimation Start(AnimationNodeIndex node) => Play(node).Replay();
+
+	/// <summary>Ends an animation. What no other animation moves stays where it is.</summary>
+	public readonly void Stop(AnimationNodeIndex node) => State?.Active.Remove(node);
+
+	/// <summary>Ends all animations.</summary>
+	public readonly void StopAll() => State?.Active.Clear();
+
+	/// <summary>Pauses all animations that play.</summary>
+	public readonly void PauseAll()
+	{
+		if (State is null)
+			return;
+		foreach (var active in State.Active.Values)
+			active.Pause();
+	}
+
+	/// <summary>Resumes all animations that play.</summary>
+	public readonly void ResumeAll()
+	{
+		if (State is null)
+			return;
+		foreach (var active in State.Active.Values)
+			active.Resume();
+	}
+
+	/// <summary>The animation of a node; null when it was not played, or was stopped.</summary>
+	public readonly ActiveAnimation? Animation(AnimationNodeIndex node) => State?.Active.GetValueOrDefault(node);
+
+	/// <summary>Whether a node was played and not stopped, also when it is paused or finished.</summary>
+	public readonly bool IsPlaying(AnimationNodeIndex node) => Animation(node) is not null;
+
+	/// <summary>Whether each animation is finished, also when there is none.</summary>
+	public readonly bool AllFinished
+	{
+		get
+		{
+			if (State is null)
+				return true;
+			foreach (var active in State.Active.Values)
+			{
+				if (!active.IsFinished)
+					return false;
+			}
+			return true;
+		}
+	}
+}
