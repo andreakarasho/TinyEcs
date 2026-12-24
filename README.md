@@ -16,6 +16,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models that move, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
 -   **Animation**: Clips that fade into each other, move a part of the body, are added on top and trigger events, for models with joints and faces, and any other entity (`TinyEcs.Bevy.Animation`)
 -   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)
+-   **Scenes**: Savegames, levels and prefabs as text, without reflection (`TinyEcs.Bevy.Scene`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -734,6 +735,13 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio    # -- music.og
 ```
 
 > Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
+## Scenes
+
+`TinyEcs.Bevy.Scene` writes chosen entities and resources to JSON and spawns them again, for savegames, levels and prefabs. The components of the engine are ready for it.
+Start with [docs/scene.md](docs/scene.md).
+
+> Requires `net10.0` or `net11.0`.
 
 ## Run the pepe game!
 

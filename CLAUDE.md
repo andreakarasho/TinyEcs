@@ -15,6 +15,10 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
 - `src/TinyEcs.Bevy.Animation/` — clips, graphs and players that move `Transform`s; knows no renderer (see "Animation")
+- `src/TinyEcs.Bevy.Scene/` — entities and resources to JSON and back; `docs/scene.md`, its examples are `DocExamples.cs` in `tests/TinyEcs.Bevy.Scene.Tests`: change both. It references `TinyEcs.Bevy` only.
+  A new component that belongs in savegames and levels goes into `RegisterRenderTypes`, `RegisterPbrTypes` or `RegisterAudioTypes` of its own project (`RenderTypes.cs` ...), with a value in `EngineTypeTests`:
+  with a converter when it has private fields, with a `MapEntities` when it names entities. No plugin calls these methods, as a NativeAOT program without scenes would carry them.
+  A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned.
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
