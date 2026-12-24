@@ -209,6 +209,8 @@ public sealed unsafe class SdlAudioDevice : AudioDevice
 	private static SdlAudioDevice? TryOpen(out string? problem, int inMemoryRate = 0, int channels = 2)
 	{
 		problem = null;
+		// SDL first: on Linux SDL_mixer asks for libSDL3.so.0, which is found only when SDL is loaded, as its file is called libSDL3.so.
+		_ = SDL_GetVersion();
 		if (MIX_Init())
 		{
 			var spec = new SDL_AudioSpec { format = SDL_AUDIO_F32, channels = channels, freq = inMemoryRate };

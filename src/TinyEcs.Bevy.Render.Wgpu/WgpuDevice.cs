@@ -121,9 +121,6 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	private bool IsGoodWithDxc()
 	{
-		// What is left when there is no DirectX 12.
-		if (Backend is WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
-			return string.Equals(Environment.GetEnvironmentVariable(BackendVariable), "gl", StringComparison.OrdinalIgnoreCase);
 		if (!HasDxc)
 			return true;
 		// A module alone is not compiled yet.
@@ -218,24 +215,31 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		wgpuInstanceRelease(Instance);
 	}
 
-	private static WGPUInstance CreateInstance(string? dxc, out string? unknown)
+	/// <summary>What wgpu may choose from.</summary>
+	/// <param name="name">The value of <c>WGPU_BACKEND</c>.</param>
+	/// <param name="unknown">The name, when it is none of ours.</param>
+	internal static WGPUInstanceBackend BackendsOf(string? name, out string? unknown)
 	{
 		unknown = null;
-		var backends = WGPUInstanceBackend.All;
-		switch (Environment.GetEnvironmentVariable(BackendVariable)?.ToLowerInvariant())
+		switch (name?.ToLowerInvariant())
 		{
+			case "vulkan": return WGPUInstanceBackend.Vulkan;
+			case "dx12": return WGPUInstanceBackend.DX12;
+			case "metal": return WGPUInstanceBackend.Metal;
+			case "gl": return WGPUInstanceBackend.GL;
 			case null or "": break;
-			case "vulkan": backends = WGPUInstanceBackend.Vulkan; break;
-			case "dx12": backends = WGPUInstanceBackend.DX12; break;
-			case "metal": backends = WGPUInstanceBackend.Metal; break;
-			case "gl": backends = WGPUInstanceBackend.GL; break;
 			case var other: unknown = other; break;
 		}
+		// Not OpenGL: wgpu would take it where there is no other, and draw nothing.
+		return WGPUInstanceBackend.Primary;
+	}
 
+	private static WGPUInstance CreateInstance(string? dxc, out string? unknown)
+	{
 		WGPUInstanceExtras extras = new()
 		{
 			chain = new() { sType = (WGPUSType)WGPUNativeSType.InstanceExtras },
-			backends = backends,
+			backends = BackendsOf(Environment.GetEnvironmentVariable(BackendVariable), out unknown),
 			// With its check of indirect draws, though it takes time for each: without it @builtin(vertex_index) is wrong in them on DirectX 12.
 			flags = WGPUInstanceFlag.Default,
 		};

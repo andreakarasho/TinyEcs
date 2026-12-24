@@ -1862,7 +1862,7 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **Memory for many things.** The buffers of 3D instances and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
   despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
   [prepass](#the-prepass) is freed, when no camera has an effect any more.
-- **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Use `vulkan` or `dx12`.
+- **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Without the variable it is never chosen: a machine that has nothing else gets "No GPU adapter was found".
 - **A stalled desktop ends the game, on Vulkan.** When Windows takes over a second to give the window's next texture, as it can while other
   programs keep the GPU busy, wgpu-native ends the process: "Error in wgpuSurfaceGetCurrentTexture", "Parent device is lost". The device is
   not lost then, and the game cannot catch it. It is a mistake of wgpu, corrected in
@@ -1878,4 +1878,4 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - One window. No gamepads, no text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
-- Linux and macOS: written for, never run.
+- Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

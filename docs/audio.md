@@ -10,7 +10,7 @@ Names and defaults follow Bevy 0.20; [where it differs](#differences-from-bevy) 
 | `TinyEcs.Bevy.Audio` | Components, sinks, `AudioDevice`; no sound library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Audio.Sdl` | Plays it through SDL_mixer 3 | .NET 10.0 / 11.0 |
 
-Neither needs a window or the renderer. Checked on Windows only so far. NativeAOT works.
+Neither needs a window or the renderer. Heard on Windows only so far; on Linux the tests pass, which make no sound. NativeAOT works.
 
 ## Quick start
 

@@ -24,7 +24,8 @@ public sealed class RenderHarness : IDisposable
 		(_width, _executor) = (w, executor);
 		App = new(new World(), executor ?? new SequentialSystemExecutor());
 		App.SetErrorHandler((source, error) => Errors.Add((source, error)));
-		App.AddPlugin(new RenderPlugin { Device = device ?? Device });
+		// Without a GPU a blank one, for the tests that draw nothing but are in a class that has a scene.
+		App.AddPlugin(new RenderPlugin { Device = device ?? (WgpuDevice.IsAvailable ? Device : new BlankDevice()) });
 		App.AddPlugin(new QuadPlugin());
 		plugins?.Invoke(App);
 		Target = Images.Add(Image.NewRenderTarget(w, h));

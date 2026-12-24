@@ -1107,6 +1107,17 @@ public class RenderCoreTests
 		Assert.Single(System.Text.RegularExpressions.Regex.Matches(ReadBackend("quantum"), "quantum"));
 	}
 
+	/// <summary>wgpu takes OpenGL where there is no other, as on a Linux without Vulkan, and draws nothing there.</summary>
+	[Fact]
+	public void OpenGlOnlyWhenNamed()
+	{
+		Assert.Equal(WebGPU.WGPUInstanceBackend.Primary, WgpuDevice.BackendsOf(null, out _));
+		Assert.Equal(WebGPU.WGPUInstanceBackend.Primary, WgpuDevice.BackendsOf("quantum", out var unknown));
+		Assert.Equal("quantum", unknown);
+		Assert.Equal(WebGPU.WGPUInstanceBackend.GL, WgpuDevice.BackendsOf("GL", out unknown));
+		Assert.Null(unknown);
+	}
+
 	// Another process: a device reads the variable once, when it is made.
 	private static string ReadBackend(string backend) => ChildProcess.Run(nameof(BackendChild), backend);
 
