@@ -67,7 +67,7 @@ public sealed class AssetGroup
 }
 
 /// <summary>
-/// Sets the <see cref="AssetServer"/>, before or after the plugins that bring loaders. Without this plugin it is there too, with the defaults.
+/// Sets the <see cref="AssetServer"/>, before or after the plugins that bring loaders, but before the first file is loaded. Without this plugin it is there too, with the defaults.
 /// </summary>
 public struct AssetPlugin : IPlugin
 {
@@ -80,6 +80,7 @@ public struct AssetPlugin : IPlugin
 	public int? MaxPerFrame;
 
 	/// <inheritdoc/>
+	/// <exception cref="InvalidOperationException">A file was loaded already, from the default folder.</exception>
 	public readonly void Build(App app)
 	{
 		if (MaxPerFrame is { } most)
@@ -254,6 +255,8 @@ public sealed class AssetServer
 	private readonly Queue<Request> _waiting = new(), _ready = new(), _unloaded = new();
 	private int _readers;
 	private string _folder = "";
+	/// <summary>The path of the first file.</summary>
+	private string? _first;
 
 	internal int MaxPerFrame = int.MaxValue;
 
@@ -276,7 +279,11 @@ public sealed class AssetServer
 	}
 
 	internal void SetFolder(string folder)
-		=> _folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder, AppContext.BaseDirectory));
+	{
+		if (_first is not null)
+			throw new InvalidOperationException($"'{_first}' was loaded before the {nameof(AssetPlugin)} was added, from another folder: add the plugin first.");
+		_folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder, AppContext.BaseDirectory));
+	}
 
 	internal void Register<T>(Loader<T> loader, ReadOnlySpan<string> extensions) where T : notnull
 	{
@@ -333,6 +340,7 @@ public sealed class AssetServer
 				throw new InvalidOperationException($"There is no loader for {typeof(T).Name}: add the plugin that brings it, or call {nameof(AssetLoaderExtensions.RegisterAssetLoader)}.");
 			if (!store.ByName.TryGetValue(path, out var request))
 			{
+				_first ??= path;
 				var error = Find(path, out var fullPath);
 				if (!store.ByName.TryGetValue(fullPath, out request))
 				{

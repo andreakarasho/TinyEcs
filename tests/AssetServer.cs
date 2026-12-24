@@ -437,6 +437,15 @@ public sealed class AssetServerTests : IDisposable
 	}
 
 	[Fact]
+	public void TheFolderIsNotChangedUnderTheFiles()
+	{
+		var app = new App(ThreadingMode.Single);
+		app.RegisterAssetLoader(ReadNote, "txt");
+		ServerOf(app).Load<Note>("a.txt");
+		Assert.Contains("'a.txt'", Assert.Throws<InvalidOperationException>(() => app.AddPlugin(new AssetPlugin { FilePath = _folder })).Message);
+	}
+
+	[Fact]
 	public void TheFolderIsBesideTheProgramUnlessSet()
 	{
 		var app = new App(ThreadingMode.Single).SetErrorHandler((_, _) => { });
