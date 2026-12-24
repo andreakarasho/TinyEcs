@@ -9,6 +9,9 @@ namespace TinyEcs.Bevy.Render;
 /// </summary>
 public struct SpritePlugin : IPlugin
 {
+	/// <summary>Of <see cref="VisibilitySystems.CalculateBounds"/>: writes the <see cref="Bounds2d"/> of sprites.</summary>
+	internal static readonly SystemSet Bounds = new("sprite:bounds");
+
 	public readonly void Build(App app)
 	{
 		var render = app.GetResource<RenderApp>();
@@ -48,7 +51,7 @@ public struct SpritePlugin : IPlugin
 			Query<Data<Read<Sprite>, Read<Anchor>, Bounds2d>, Empty> sprites,
 			Res<Assets<Image>> images,
 			Res<Assets<TextureAtlasLayout>> layouts) => CalculateBounds(sprites, images.Value, layouts.Value))
-			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
+			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds).InSet(Bounds)
 			.After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 

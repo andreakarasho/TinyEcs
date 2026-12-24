@@ -10,13 +10,13 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 |---|---|---|
 | `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Animation` | Moves models with joints, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 
@@ -233,6 +233,55 @@ var panel = new Sprite
 - `FitCenter` and its kind keep the image inside `CustomSize` whatever the `Anchor`; Bevy
   anchors the fitted image.
 - An image that is missing, was removed or is not there yet draws nothing, without an error.
+
+## Text in the world
+
+A `Text2d` is text that lies among sprites and meshes, as the name above a head: 2D cameras show it, with its `Transform`, `Visibility` and `RenderLayers`, and
+a higher Z is in front. For text that stays on the screen use [the UI](#the-ui).
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
+{
+    var roboto = fonts.Value.Add(Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+    commands.Spawn()
+        .Insert(new Text2d("Pepe") { Font = roboto, FontSize = 24, Color = Color.Green })
+        .Insert(Transform.FromXYZ(0, 40, 1));
+
+    commands.Spawn()
+        .Insert(new Text2d("Three lines at most, each in the middle, that wrap where the box ends.") { Font = roboto, Justify = Justify.Center })
+        .Insert(new TextBounds { Width = 150, Height = 60 })
+        .Insert(Anchor.TopCenter)
+        .Insert(Transform.FromXY(0, -20));
+})
+.InStage(Stage.Startup).Build();
+```
+
+| Field | |
+|---|---|
+| `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
+| `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
+
+`TextBounds` is a box to stay in. With a `Width` lines wrap, and with a `Height` those that begin below it are left out. The `Anchor`, the centre unless
+set, is a point of this box, or of the text itself. Write a text in place, without `SetChanged`; a frame allocates nothing but the string that you make:
+
+```csharp
+app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
+{
+    foreach (var (text, score) in texts)
+        text.Ref.Value = $"{score.Ref.Value.Points} points";
+})
+.InStage(Stage.Update).Build();
+```
+
+- **Sharp at any zoom.** Letters are made in the size that each camera shows them in: with its zoom, the scale of the window and that of the entity counted. The nearest quarter of a pixel is
+  taken, and in letters above 64 pixels the nearest of 16 steps between two powers of two, so that a zoom does not make new ones in every frame. Upright text is moved to whole pixels, so a slow
+  one goes in steps of a pixel. What is turned lies between them and is a little softer. Above 512 pixels letters are stretched.
+- **Blending** is in linear light, as for a sprite. The UI blends sRGB bytes, as a browser does: the same dark text on a light ground is a little thinner here, and light text on a dark ground a little bolder.
+- **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
+- **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
+- **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
+- Not there yet, unlike in Bevy: parts of a text with a font or colour of their own (`TextSpan`), shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -1340,7 +1389,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    [shaders compile](#the-render-app).
 2. **The order of the plugins.** `WgpuPlugin` comes before all else that draws, and before the first entity is spawned: one spawned earlier lacks
    what it needs. *Silent.*
-3. **A camera of the right kind.** A `Camera2d` draws `Sprite` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
+3. **A camera of the right kind.** A `Camera2d` draws `Sprite`, `Text2d` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
    a glTF file have `IsActive = false`. *Silent.*
 4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
    `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
@@ -1841,6 +1890,8 @@ Four things changed when meshes with joints began to [move](animation.md):
 - **A file with a damaged animation or skin** was loaded without it. Now it throws an `InvalidDataException`, as with anything else that is damaged, also when animations are left out: with two keys at the same time, for example, or `JOINTS_0` without `WEIGHTS_0`.
 - **A device of yours** has to know two new values of `VertexFormat`, `Uint16x4` and `Unorm16x4`, and let a vertex shader of 3D read a storage buffer. They are used only for meshes with `Joints`. If you bring your own shaders, `tinyecs::mesh3d_vertex` has a [new define](#shaders-1), `SKINNED`.
 
+One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -1898,7 +1949,7 @@ Four things changed when meshes with joints began to [move](animation.md):
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
+- One window. No gamepads, no output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

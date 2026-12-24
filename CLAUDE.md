@@ -366,12 +366,12 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
 
-- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
+- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Font` and `Text2d`, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
 - `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are at `@group(3)`, written before the passes (`LightRender.cs`): suns, shadow matrices and fog in one uniform, point and spot lights in three storage buffers (lights, clusters, indices). In each cluster those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Prepass.cs` draws depth, normal and motion before the lit pass, for `AmbientOcclusion.cs`, `TemporalAntiAliasing.cs`, `MotionBlur.cs` and `DepthOfField.cs`: a camera without one of these has none. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
-- `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
+- `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `UiZoom`, `UiImageDraw`, `IUiPainter`.
 - `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
 
 ```csharp

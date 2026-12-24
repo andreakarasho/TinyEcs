@@ -1,0 +1,526 @@
+using System.Numerics;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>How a <see cref="Text2d"/> is laid out, without a GPU.</summary>
+public class Text2dLayoutTests
+{
+	private readonly App _app = new(ThreadingMode.Single);
+	private readonly List<Exception> _errors = [];
+	private readonly Handle<Font> _font;
+
+	public Text2dLayoutTests()
+	{
+		_app.SetErrorHandler((_, error) => _errors.Add(error));
+		Text2dPlugin.AddBounds(_app);
+		_font = _app.GetResource<Assets<Font>>().Add(FontTests.Roboto);
+	}
+
+	private EntityView Spawn(string value) => _app.GetWorld().Entity().Set(new Text2d(value) { Font = _font });
+
+	private static (Vector2 Min, Vector2 Max) Bounds(EntityView entity) => (entity.Get<Bounds2d>().Min, entity.Get<Bounds2d>().Max);
+
+	private static float Width(string text)
+	{
+		var lines = new List<TextLine>();
+		LineBreaker.Break(FontTests.Roboto, text, 20, 0, 0, lines);
+		return lines[0].Width;
+	}
+
+	[Fact]
+	public void DefaultsAreThoseOfBevy()
+	{
+		var text = new Text2d("a");
+		Assert.Equal(("a", 20f, Color.White, Justify.Left), (text.Value, text.FontSize, text.Color, text.Justify));
+		var entity = Spawn("a");
+		_app.Update();
+		Assert.Equal(Anchor.Center, entity.Get<Anchor>());
+		Assert.Equal(Vector3.One, entity.Get<Transform>().Scale);
+		Assert.True(entity.Has<GlobalTransform>() && entity.Has<ViewVisibility>());
+	}
+
+	[Fact]
+	public void BoxIsAsLargeAsTheText()
+	{
+		var entity = Spawn("Hello\na");
+		_app.Update();
+		var size = new Vector2(Width("Hello"), 40);
+		Assert.Equal(size, entity.Get<TextLayoutInfo>().Size);
+		Assert.Equal((-size / 2, size / 2), Bounds(entity));
+
+		entity.Get<Anchor>() = Anchor.TopLeft;
+		entity.Get<Text2d>().Value = "a";
+		_app.Update();
+		Assert.Equal((new(0, -20), new(Width("a"), 0)), Bounds(entity));
+	}
+
+	[Fact]
+	public void TextWrapsInItsBounds()
+	{
+		var entity = Spawn("hello world").Set(new TextBounds { Width = Width("hello world") - 1 }).Set(Anchor.BottomLeft);
+		_app.Update();
+		Assert.Equal(2, entity.Get<TextLayoutInfo>().Count);
+		// As wide as the bounds say, not as the text.
+		Assert.Equal((Vector2.Zero, new(Width("hello world") - 1, 40)), Bounds(entity));
+
+		// Without a width it does not.
+		entity.Get<TextBounds>().Width = null;
+		_app.Update();
+		Assert.Equal((Vector2.Zero, new(Width("hello world"), 20)), Bounds(entity));
+	}
+
+	[Theory]
+	[InlineData(0, 0)]
+	[InlineData(-5, 0)]
+	[InlineData(1, 1)]
+	[InlineData(20, 1)]
+	[InlineData(21, 2)]
+	[InlineData(float.PositiveInfinity, 3)]
+	[InlineData(float.NaN, 3)]
+	public void LinesBelowTheBoundsAreLeftOut(float height, int lines)
+	{
+		var entity = Spawn("a\nb\nc").Set(new TextBounds { Height = height });
+		_app.Update();
+		Assert.True(float.IsFinite(entity.Get<TextLayoutInfo>().Size.Y));
+		Assert.Equal(lines, entity.Get<TextLayoutInfo>().Count);
+	}
+
+	[Theory]
+	[InlineData(0f)]
+	[InlineData(-1f)]
+	[InlineData(float.NaN, 1)]
+	[InlineData(float.PositiveInfinity, 1)]
+	public void NoWidthIsALetterALine(float width, int lines = 3)
+	{
+		var entity = Spawn("abc").Set(new TextBounds { Width = width });
+		_app.Update();
+		Assert.Equal(lines, entity.Get<TextLayoutInfo>().Count);
+		Assert.True(float.IsFinite(entity.Get<TextLayoutInfo>().Size.X));
+	}
+
+	[Theory]
+	[InlineData("", 20f)]
+	[InlineData(null, 20f)]
+	[InlineData("a", 0f)]
+	[InlineData("a", -3f)]
+	[InlineData("a", float.NaN)]
+	[InlineData("a", float.PositiveInfinity)]
+	public void NothingToWriteHasNoSize(string? value, float size)
+	{
+		var entity = Spawn(value!);
+		entity.Get<Text2d>().FontSize = size;
+		_app.Update();
+		Assert.Equal((Vector2.Zero, 0), (entity.Get<TextLayoutInfo>().Size, entity.Get<TextLayoutInfo>().Count));
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void TextWithoutAFontIsReportedOnce()
+	{
+		_app.GetWorld().Entity().Set(new Text2d("a"));
+		_app.GetWorld().Entity().Set(new Text2d("b"));
+		_app.Update();
+		_app.Update();
+		Assert.Contains("no Font", Assert.Single(_errors).Message);
+	}
+
+	// As an image that is not there yet.
+	[Fact]
+	public void RemovedFontIsNoError()
+	{
+		var entity = Spawn("a");
+		_app.Update();
+		_app.GetResource<Assets<Font>>().Remove(_font);
+		_app.Update();
+		Assert.Equal(Vector2.Zero, entity.Get<TextLayoutInfo>().Size);
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void BoundsAreOrdered()
+	{
+		Mesh2dPlugin.AddBounds(_app);
+		SpritePlugin.AddBounds(_app);
+		Assert.Empty(_app.FindAmbiguities());
+	}
+
+	[Theory]
+	[InlineData(20f, 20f)]
+	[InlineData(22.5f, 22.5f)]
+	[InlineData(27.4f, 27.5f)]
+	[InlineData(65f, 64f)]
+	[InlineData(500f, 496f)]
+	[InlineData(5000f, 512f)]
+	[InlineData(0f, 0f)]
+	public void SizesInTheAtlasAreFew(float pixels, float expected) => Assert.Equal(expected, Text2dDrawer.GlyphSize(pixels));
+}
+
+/// <summary>Text on the GPU. The target is 64x64 with its centre at the origin; 1 unit is 1 pixel.</summary>
+public class Text2dDrawTests : IDisposable
+{
+	private static readonly (int, int, int, int) Black = (0, 0, 0, 255);
+
+	private RenderHarness _h = new();
+
+	public void Dispose() => _h.Dispose();
+
+	private Handle<Font>? _font;
+
+	private EntityView Spawn(Text2d text, Transform? at = null)
+	{
+		text.Font = _font ??= _h.App.GetResource<Assets<Font>>().Add(FontTests.Roboto);
+		return _h.App.GetWorld().Entity().Set(at ?? new()).Set(text);
+	}
+
+	private void Frame()
+	{
+		_h.Frame();
+		Assert.Empty(_h.Errors);
+	}
+
+	private int[] Reds() => Enumerable.Range(0, 64 * 64).Select(i => _h.Pixel(i % 64, i / 64).R).ToArray();
+
+	/// <summary>The pixels that are not black.</summary>
+	private (int Left, int Top, int Right, int Bottom) Ink()
+	{
+		var ink = Enumerable.Range(0, 64 * 64).Where(i => _h.Pixel(i % 64, i / 64) != Black).ToArray();
+		Assert.NotEmpty(ink);
+		return (ink.Min(i => i % 64), ink.Min(i => i / 64), ink.Max(i => i % 64) + 1, ink.Max(i => i / 64) + 1);
+	}
+
+	private static int Srgb(float linear) => (int)MathF.Round(255 * (linear <= 0.0031308f ? linear * 12.92f : 1.055f * MathF.Pow(linear, 1 / 2.4f) - 0.055f));
+
+	/// <summary>That each pixel has what the font gives for a letter of this size, with its box at some whole pixel.</summary>
+	private void IsSharp(char letter, float size)
+	{
+		Assert.True(FontTests.Roboto.Rasterize(FontTests.Roboto.Glyph(letter), size, out var expected));
+		var (left, top, right, bottom) = Ink();
+		// The outermost pixels may be too faint to be seen.
+		var found = false;
+		for (var x = right - expected.Width; x <= left && !found; x++)
+			for (var y = bottom - expected.Height; y <= top && !found; y++)
+				found = Enumerable.Range(0, 64 * 64).All(i =>
+				{
+					var (u, v) = (i % 64 - x, i / 64 - y);
+					var coverage = u >= 0 && v >= 0 && u < expected.Width && v < expected.Height ? expected.Coverage[v * expected.Width + u] : 0;
+					return Math.Abs(_h.Pixel(i % 64, i / 64).R - Srgb(coverage / 255f)) <= 3;
+				});
+		Assert.True(found, $"'{letter}' of {size} pixels is not as the font makes it");
+	}
+
+	[GpuTheory]
+	[InlineData(1f, 1f, 0f, 0f)]
+	// A window with a scale, or a camera that zooms.
+	[InlineData(1.5f, 1f, 0f, 0f)]
+	[InlineData(1.25f, 1f, 0f, 0f)]
+	[InlineData(2f, 1f, 0f, 0f)]
+	[InlineData(0.5f, 1f, 0f, 0f)]
+	// The entity's own scale.
+	[InlineData(1f, 2f, 0f, 0f)]
+	[InlineData(2f, 0.75f, 0f, 0f)]
+	// Between the pixels.
+	[InlineData(1f, 1f, 3.3f, -5.6f)]
+	[InlineData(1.5f, 1f, -2.4f, 1.1f)]
+	public void LettersAreAsTheFontMakesThem(float zoom, float scale, float x, float y)
+	{
+		Frame();
+		_h.Get<Projection>(_h.Camera).Scale = 1 / zoom;
+		Spawn(new("R"), Transform.FromXY(x, y) with { Scale = new(scale) });
+		Frame();
+		IsSharp('R', 20 * zoom * scale);
+	}
+
+	[GpuFact]
+	public void EachCameraHasItsOwnSize()
+	{
+		_h.Get<Camera>(_h.Camera).Viewport = new() { Width = 32, Height = 64 };
+		var other = _h.SpawnCamera(1, ClearColorConfig.Custom(Color.Black), new() { X = 32, Width = 32, Height = 64 });
+		Frame();
+		_h.Get<Projection>(other).Scale = 0.5f;
+		Spawn(new("I"));
+		Frame();
+		int HeightOfInk(int from) => Enumerable.Range(0, 64).Count(y => Enumerable.Range(from, 32).Any(x => _h.Pixel(x, y).R > 100));
+		Assert.True(FontTests.Roboto.Rasterize(FontTests.Roboto.Glyph('I'), 20, out var small));
+		Assert.True(FontTests.Roboto.Rasterize(FontTests.Roboto.Glyph('I'), 40, out var large));
+		Assert.InRange(HeightOfInk(0), small.Height - 1, small.Height);
+		Assert.InRange(HeightOfInk(32), large.Height - 1, large.Height);
+	}
+
+	[GpuFact]
+	public void LettersKeepTheirDistancesWhenTextMoves()
+	{
+		var text = Spawn(new("wave") { FontSize = 13.7f });
+		Frame();
+		int[] Shape()
+		{
+			var (left, top, right, bottom) = Ink();
+			return [right - left, bottom - top, .. from y in Enumerable.Range(top, bottom - top) from x in Enumerable.Range(left, right - left) select _h.Pixel(x, y).R / 4];
+		}
+		var shape = Shape();
+		for (var i = 0; i < 10; i++)
+		{
+			text.Get<Transform>().Translation.X += 0.27f;
+			text.Get<Transform>().Translation.Y -= 0.13f;
+			Frame();
+			Assert.Equal(shape, Shape());
+		}
+	}
+
+	[GpuFact]
+	public void TurnedTextIsTurned()
+	{
+		Spawn(new("IIIII"), new() { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2) });
+		Frame();
+		var (left, top, right, bottom) = Ink();
+		Assert.InRange(right - left, 12, 17);
+		Assert.InRange(bottom - top, 20, 40);
+		// And as bright as upright, but for the edges.
+		Assert.InRange(Reds().Max(), 200, 255);
+	}
+
+	// Without MSAA: the edges are smooth because of what the atlas has around the letter.
+	[GpuFact]
+	public void TurnedLettersHaveSmoothEdges()
+	{
+		_h.App.GetWorld().Entity(_h.Camera).Set(Msaa.Off);
+		Spawn(new("I") { FontSize = 60 }, new() { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.1f) });
+		Frame();
+		Assert.InRange(Reds().Count(red => red is > 20 and < 235), 40, 400);
+	}
+
+	[GpuFact]
+	public void MirroredTextIsMirrored()
+	{
+		var text = Spawn(new("L") { FontSize = 40 });
+		Frame();
+		var plain = Reds();
+		text.Get<Transform>().Scale.X = -1;
+		Frame();
+		var mirrored = Reds();
+		int Sum(int[] reds, int from) => Enumerable.Range(0, 64 * 64).Where(i => i % 64 / 32 == from).Sum(i => reds[i]);
+		Assert.True(Sum(plain, 0) > Sum(plain, 1) * 1.2f && Sum(mirrored, 1) > Sum(mirrored, 0) * 1.2f);
+	}
+
+	[GpuFact]
+	public void LinesAreJustified()
+	{
+		var text = Spawn(new("III\nI"));
+		int[] LeftOf(Justify justify)
+		{
+			text.Get<Text2d>().Justify = justify;
+			Frame();
+			// Of the first line and of the second.
+			return [.. new[] { 12, 32 }.Select(top => Enumerable.Range(0, 64).First(x => Enumerable.Range(top, 20).Any(y => _h.Pixel(x, y).R > 100)))];
+		}
+		var (left, center, right) = (LeftOf(Justify.Left), LeftOf(Justify.Center), LeftOf(Justify.Right));
+		Assert.Equal((left[0], left[0]), (center[0], right[0]));
+		Assert.Equal(left[0], left[1]);
+		var step = FontTests.Roboto.Advance(FontTests.Roboto.Glyph('I'), 20);
+		Assert.InRange(center[1] - left[1], step - 1, step + 1);
+		Assert.InRange(right[1] - left[1], 2 * step - 1, 2 * step + 1);
+	}
+
+	[GpuFact]
+	public void AnchorIsAPointOfTheBox()
+	{
+		Spawn(new("H") { FontSize = 24 }).Set(Anchor.BottomRight);
+		Frame();
+		var (left, top, right, bottom) = Ink();
+		Assert.True(right <= 32 && bottom <= 32 && left > 10 && top >= 8, $"{(left, top, right, bottom)}");
+	}
+
+	// The I is about 3 pixels wide in the middle.
+	[GpuTheory]
+	[InlineData(-1f, 0, 0, 255)]
+	[InlineData(1f, 255, 0, 0)]
+	public void ZOrdersItAmongSpritesAndMeshes(float z, int r, int g, int b)
+	{
+		foreach (var alphaMode in new[] { SpriteAlphaMode.Blend, SpriteAlphaMode.Opaque })
+		{
+			var sprite = _h.Spawn(Sprite.FromColor(Color.Blue, new(60, 60)) with { AlphaMode = alphaMode });
+			var text = Spawn(new("I") { FontSize = 60, Color = Color.Red }, Transform.FromXYZ(0, 0, z));
+			Frame();
+			Assert.Equal((r, g, b, 255), _h.Pixel(32, 32));
+			_h.App.GetWorld().Delete(sprite);
+			text.Delete();
+		}
+		_h.App.GetWorld().Entity().Set(new Mesh2d { Mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(60, 60)) })
+			.Set(new MeshMaterial2d<ColorMaterial> { Material = _h.App.GetResource<Assets<ColorMaterial>>().Add(new() { Color = Color.Blue }) });
+		Spawn(new("I") { FontSize = 60, Color = Color.Red }, Transform.FromXYZ(0, 0, z));
+		Frame();
+		Assert.Equal((r, g, b, 255), _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void AlphaBlendsInLinearLightAsSpritesDo()
+	{
+		Spawn(new("I") { FontSize = 60, Color = Color.White with { A = 0.5f } });
+		_h.Spawn(Sprite.FromColor(Color.White with { A = 0.5f }, new(4, 4)), Transform.FromXY(-20, 0));
+		Frame();
+		Assert.Equal(_h.Pixel(12, 32), _h.Pixel(32, 32));
+		Assert.InRange(_h.Pixel(32, 32).R, 186, 190);
+	}
+
+	[GpuFact]
+	public void OnlyCamerasOfItsLayersShowIt()
+	{
+		Spawn(new("I") { FontSize = 60 }).Set(RenderLayers.Layer(1));
+		Frame();
+		Assert.Equal(Black, _h.Pixel(32, 32));
+		_h.App.GetWorld().Entity(_h.Camera).Set(new RenderLayers { Mask = 2 });
+		Frame();
+		Assert.NotEqual(Black, _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void HiddenTextIsNotDrawn()
+	{
+		var text = Spawn(new("I") { FontSize = 60 }).Set(Visibility.Hidden);
+		Frame();
+		Assert.Equal(Black, _h.Pixel(32, 32));
+		text.Get<Visibility>() = Visibility.Inherited;
+		Frame();
+		Assert.NotEqual(Black, _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void ItIsNotDrawnBy3dCameras()
+	{
+		_h.App.GetWorld().Delete(_h.Camera);
+		_h.App.GetWorld().Entity().Set(Transform.FromXYZ(0, 0, 60)).Set(new Camera3d()).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = _h.Target } });
+		Spawn(new("I") { FontSize = 60 });
+		Frame();
+		Assert.Equal(Black, _h.Pixel(32, 32));
+	}
+
+	private GlyphAtlas Atlas => (GlyphAtlas)typeof(Text2dDrawer).GetField("_atlas", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+		.GetValue(_h.Render.App.GetResource<Text2dDrawer>())!;
+
+	[GpuFact]
+	public void WhatIsOutOfViewIsNotMade()
+	{
+		var text = Spawn(new("I"), Transform.FromXY(500, 0)).Set(new NoFrustumCulling());
+		Spawn(new("."), new());
+		Frame();
+		var items = _h.Render.App.GetResource<RenderPhases>()[0].Transparent;
+		Assert.Single(items);
+		// Of a long line only the letters around the picture.
+		text.Get<Text2d>().Value = new('I', 10_000);
+		text.Get<Transform>().Translation = default;
+		Frame();
+		Assert.InRange(items.Count, 10, 60);
+		// And of many lines those around it.
+		text.Get<Text2d>().Value = string.Concat(Enumerable.Repeat("I\n", 1000));
+		Frame();
+		Assert.InRange(items.Count, 3, 12);
+	}
+
+	// Pages of 64 texels: the letters of 30 pixels take several, and in the next frame the atlas starts anew.
+	[GpuFact]
+	public void FullAtlasGoesOnInMorePages()
+	{
+		_h.Render.App.GetResource<Text2dDrawer>().LargestPage = 64;
+		const string letters = "ABCDEFGHKLMNOPQRSTUVWXYZ";
+		var texts = letters.Select((letter, i) => Spawn(new($"{letter}") { FontSize = 30 }, Transform.FromXY(1000 + i * 100, 0))).ToArray();
+		Frame();
+		for (var i = 0; i < letters.Length; i++)
+		{
+			_h.Get<Transform>(_h.Camera).Translation.X = 1000 + i * 100;
+			Frame();
+			IsSharp(letters[i], 30);
+		}
+		// All at once.
+		_h.Get<Transform>(_h.Camera).Translation.X = 0;
+		foreach (var text in texts)
+			text.Get<Transform>().Translation.X = 0;
+		Frame();
+		Frame();
+		Assert.InRange(Atlas.Pages.Count, 3, 6);
+		Assert.Equal(letters.Length, _h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count);
+		// It is still right after that.
+		for (var i = 1; i < texts.Length; i++)
+			texts[i].Delete();
+		for (var i = 0; i < 70; i++)
+			Frame();
+		IsSharp('A', 30);
+		Assert.Single(Atlas.Pages);
+	}
+
+	[GpuFact]
+	public void HugeTextIsStretchedAndNoError()
+	{
+		Spawn(new("I") { FontSize = 20 }, new() { Scale = new(1e4f) });
+		Frame();
+		Assert.Equal(255, _h.Pixel(32, 32).R);
+	}
+
+	[GpuTheory]
+	[InlineData(0f, 1f)]
+	[InlineData(float.NaN, 1f)]
+	[InlineData(float.PositiveInfinity, 1f)]
+	[InlineData(1f, float.NaN)]
+	[InlineData(1f, float.PositiveInfinity)]
+	public void TextThatIsNowhereIsNoError(float scale, float z)
+	{
+		Spawn(new("I"), Transform.FromXYZ(0, 0, z) with { Scale = new(scale) }).Set(new NoFrustumCulling());
+		Frame();
+		Assert.Equal(Black, _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void RemovedFontIsForgotten()
+	{
+		Spawn(new("I") { FontSize = 60 });
+		Frame();
+		var generation = Atlas.Pages[0].Generation;
+		_h.App.GetResource<Assets<Font>>().Remove(_font!.Value);
+		Frame();
+		Assert.NotEqual(generation, Atlas.Pages[0].Generation);
+		Assert.Equal(Black, _h.Pixel(32, 32));
+	}
+
+	[GpuFact]
+	public void WorksWithHdrAndWithoutMsaa()
+	{
+		_h.App.GetWorld().Entity(_h.Camera).Set<Hdr>().Set(Msaa.Off);
+		Spawn(new("R"));
+		Frame();
+		IsSharp('R', 20);
+	}
+
+	[GpuFact]
+	public void TextWithoutGlyphsMakesNothing()
+	{
+		Spawn(new("   \n  "));
+		Frame();
+		Assert.Empty(_h.Render.App.GetResource<RenderPhases>()[0].Transparent);
+	}
+
+	// Texts that change each frame, as a score, and a camera that moves and zooms.
+	[GpuFact]
+	public void WarmFrameAllocatesNothing()
+	{
+		string[] scores = [.. Enumerable.Range(0, 100).Select(i => $"Score: {i}\nof a player")];
+		var texts = Enumerable.Range(0, 100).Select(i => Spawn(new("") { FontSize = 8 + i % 5 }, Transform.FromXYZ(i % 10 * 6 - 30, i / 10 * 6 - 30, i % 3)).Set(new TextBounds { Width = 30 })).ToArray();
+		var frame = 0;
+		_h.App.AddSystem((Query<Data<Text2d, Transform>> all) =>
+		{
+			frame++;
+			foreach (var (text, transform) in all)
+			{
+				text.Ref.Value = scores[frame % 100];
+				transform.Ref.Translation.X += frame % 2 == 0 ? 0.3f : -0.3f;
+			}
+		}).InStage(Stage.Update).Build();
+		_h.App.AddSystem((Query<Data<Projection>> cameras) =>
+		{
+			foreach (var (_, projection) in cameras)
+				projection.Ref.Scale = 1 + frame % 10 * 0.05f;
+		}).InStage(Stage.Update).Build();
+		for (var i = 0; i < 100; i++)
+			Frame();
+		Assert.True(_h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count > 500);
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
+		Assert.Empty(_h.Errors);
+	}
+}

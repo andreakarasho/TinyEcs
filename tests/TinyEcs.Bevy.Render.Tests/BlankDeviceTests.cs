@@ -983,6 +983,7 @@ public sealed class BlankDeviceTests
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
+			Texts();
 			Meshes(photo, picture);
 			Bars();
 			Cubes(photo, picture);
@@ -1005,6 +1006,12 @@ public sealed class BlankDeviceTests
 			Add(new() { Image = small, Atlas = new() { Layout = layout, Index = 1 } });
 			Add(new() { Image = picture });
 			Add(new() { Image = page });
+		}
+
+		private void Texts()
+		{
+			foreach (var text in (string[])["Text in the world", "Another\nfont"])
+				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 }).ID);
 		}
 
 		private void Meshes(Handle<Image> photo, Handle<Image> picture)
@@ -1117,6 +1124,11 @@ public sealed class BlankDeviceTests
 				World.Get<TextFont>(thing).Size = 60;
 				World.Get<Text>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
 			}
+			foreach (var thing in _things.Where(World.Has<Text2d>).ToArray())
+			{
+				World.Get<Text2d>(thing).FontSize = 80;
+				World.Get<Text2d>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
+			}
 			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
 			{
 				World.Get<UiNode>(thing).Width = Val.Px(100);
@@ -1146,6 +1158,8 @@ public sealed class BlankDeviceTests
 				Assets<ColorMaterial>().Remove(handle);
 			foreach (var handle in Half(All<StandardMaterial>()))
 				Assets<StandardMaterial>().Remove(handle);
+			foreach (var handle in Half(All<Font>()))
+				Assets<Font>().Remove(handle);
 		}
 
 		public void Frame()
@@ -1201,7 +1215,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
@@ -1229,6 +1243,26 @@ public sealed class BlankDeviceTests
 			.. sun, "camera pass", "blit pass",
 			"camera pass", "blit pass", "ui",
 		], device.PassesBut(isOnGpu));
+	}
+
+	[Fact]
+	public void WithoutTextNothingOfIt()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		h.Spawn(Sprite.FromColor(Color.Red, new(10, 10)));
+		h.Frame();
+		h.Frame();
+		string[] OfText() => [.. device.Live.Where(label => label.Contains("text2d") || label.Contains("glyph") || label == "text")];
+		Assert.Equal(["text"], OfText()); // the layout
+		Assert.Equal(2, device.Draws);
+
+		h.Spawn(new Text2d("a") { Font = h.App.GetResource<Assets<Font>>().Add(FontTests.Roboto) });
+		h.Frame();
+		Assert.Equal(3, device.Draws);
+		Assert.True(OfText().Length > 3);
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]

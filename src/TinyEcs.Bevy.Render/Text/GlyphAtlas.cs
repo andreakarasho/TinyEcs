@@ -40,14 +40,15 @@ internal sealed class GlyphAtlas
 	public List<GlyphPage> Pages => _pages;
 
 	/// <summary>Call before the first <see cref="TryGet"/> of a frame: slots of the last one may become invalid.</summary>
-	public void BeginFrame()
+	/// <param name="anew">Empties it whatever is in it, so that it keeps no font that is of no use any more.</param>
+	public void BeginFrame(bool anew = false)
 	{
 		var isUsed = true;
 		foreach (var page in _pages)
 			isUsed &= page.UsedIn == _frame;
 		_wasteful = isUsed || _pages.Count == 1 ? 0 : _wasteful + 1;
 		_frame++;
-		if ((_spilled && !_fresh) || _wasteful == Patience)
+		if (anew || (_spilled && !_fresh) || _wasteful == Patience)
 		{
 			_wasteful = 0;
 			_slots.Clear();
