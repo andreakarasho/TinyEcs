@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcsRender;
@@ -99,6 +100,214 @@ public class Sample3dTests
 		foreach (var (_, transform) in h.App.GetWorld().Query<Data<Transform>, With<Mesh3d>>())
 			Assert.Equal(Quaternion.Identity, transform.Ref.Rotation);
 		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void CharactersOfTheArguments()
+	{
+		Assert.Equal(0, Options.Parse(["--stress", "10"], out _)!.Value.Characters);
+		Assert.Equal(1000, Options.Parse(["--stress", "10", "--characters", "1000"], out _)!.Value.Characters);
+		foreach (var value in new[] { "0", "x" })
+		{
+			Assert.Null(Options.Parse(["--stress", "10", "--characters", value], out var message));
+			Assert.Equal($"--characters needs a whole number above 0, not '{value}'", message);
+		}
+		Assert.Null(Options.Parse(["--characters", "1000"], out var alone));
+		Assert.Equal("--characters needs --stress", alone);
+	}
+
+	private static RenderHarness Animated(Action<App> scene) => new(camera: false, plugins: app => scene(app.AddPlugin(new PbrPlugin()).AddPlugin(new AnimationPlugin())), device: new BlankDevice());
+
+	private static void Frame(RenderHarness h, float seconds)
+	{
+		h.App.GetResource<Time>().Frame = seconds;
+		h.Frame();
+		Assert.Empty(h.Errors);
+	}
+
+	/// <summary>Where the vertices of what is bent are, by the formula.</summary>
+	private static Vector3[] BentOf(RenderHarness h, ulong entity)
+	{
+		Assert.True(h.App.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(entity).Mesh, out var mesh));
+		var skin = h.Get<SkinnedMesh>(entity);
+		return SkinMath.Bend(mesh, skin, [.. skin.Joints.Select(joint => h.Get<GlobalTransform>(joint).Value)]);
+	}
+
+	private static List<ulong> BentIn(RenderHarness h)
+	{
+		List<ulong> found = [];
+		foreach (var (entity, _) in h.App.GetWorld().Query<Data<SkinnedMesh>>())
+			found.Add(entity.Ref);
+		return found;
+	}
+
+	// A whole round, and what comes after it.
+	[Fact]
+	public void FigureWalksOnTheFloorAndWaves()
+	{
+		using var h = Animated(app => app.AddPlugin(new CharacterPlugin()));
+		Frame(h, 0);
+		Frame(h, 0);
+		var body = Assert.Single(BentIn(h));
+		Assert.InRange(h.Get<SkinnedMesh>(body).Joints.Length, 2, 24);
+		var root = Assert.Single(PlayersOf(h));
+		var figure = h.App.GetResource<Character>();
+
+		var (walked, waved, faded, way, stands) = (0, 0, 0, 0f, false);
+		var last = h.Get<Transform>(root);
+		for (var i = 0; i < 60 * 12; i++)
+		{
+			Frame(h, 1 / 60f);
+			var player = h.Get<AnimationPlayer>(root);
+			var (walks, waves) = (player.IsPlaying(figure.Walk), player.IsPlaying(figure.Wave));
+			(walked, waved, faded) = (walked + (walks && !waves ? 1 : 0), waved + (waves && !walks ? 1 : 0), faded + (walks && waves ? 1 : 0));
+
+			// Each vertex is in the box that is culled, and the lowest one is on the floor.
+			var bent = BentOf(h, body);
+			var box = h.Get<Aabb>(body);
+			Assert.True(Matrix4x4.Invert(h.Get<GlobalTransform>(body).Value, out var toBody));
+			foreach (var vertex in bent)
+			{
+				var outside = Vector3.Abs(Vector3.Transform(vertex, toBody) - box.Center) - box.HalfExtents;
+				Assert.True(MathF.Max(outside.X, MathF.Max(outside.Y, outside.Z)) < 1e-4f, $"frame {i}: {vertex} is {outside} out of its box");
+			}
+			// Halfway from one pose to another the feet are where neither has them.
+			Assert.InRange(bent.Min(vertex => vertex.Y), walks && waves ? -0.04f : -0.001f, 0.001f);
+			// It goes where it looks.
+			var now = h.Get<Transform>(root);
+			var step = now.Translation - last.Translation;
+			way += step.Length();
+			if (step.Length() > 1e-4f)
+				Assert.InRange(Vector3.Dot(Vector3.Normalize(step), Vector3.Transform(Vector3.UnitZ, now.Rotation)), 0.99f, 1.001f);
+			if (stands && waves)
+				Assert.Equal(last, now);
+			(last, stands) = (now, waves && !walks);
+		}
+		Assert.True(walked > 300 && waved > 100 && faded > 30, $"{walked} frames walked, {waved} waved, {faded} of both");
+		Assert.InRange(way, 6, 12);
+	}
+
+	private static List<ulong> PlayersOf(RenderHarness h)
+	{
+		List<ulong> found = [];
+		foreach (var (entity, _) in h.App.GetWorld().Query<Data<AnimationPlayer>>())
+			found.Add(entity.Ref);
+		return found;
+	}
+
+	// The foot that carries stays where it is while the figure walks by.
+	[Fact]
+	public void FeetDoNotSlide()
+	{
+		using var h = Animated(app => app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value);
+			var player = new AnimationPlayer();
+			player.Play(figure.Walk).Repeat();
+			figure.Spawn(commands).Insert(player);
+		}).InStage(Stage.Startup).Build());
+		Frame(h, 0);
+		var body = Assert.Single(BentIn(h));
+		var before = BentOf(h, body);
+		const float Step = 1 / 64f;
+		var steps = 0;
+		for (var i = 0; i < 64; i++)
+		{
+			Frame(h, Step);
+			var now = BentOf(h, body);
+			// What stays on the floor goes backwards as fast as the figure walks forwards, 16 mm in a step, but for 3.1 mm at most: as the heel lands
+			// the foot turns about its ball, which is 0.03 above the sole and 0.18 in front of the heel, by up to 0.059 in a step while it is still tipped by 0.125. That is 0.059 * (0.03 + 0.18 * 0.125).
+			for (var vertex = 0; vertex < now.Length; vertex++)
+			{
+				if (before[vertex].Y > 0.001f || now[vertex].Y > 0.001f)
+					continue;
+				steps++;
+				Assert.InRange(now[vertex].Z - before[vertex].Z + Character.Speed * Step, -0.004f, 0.004f);
+			}
+			before = now;
+		}
+		Assert.True(steps > 200, $"{steps}");
+	}
+
+	// A bar of two joints that lie where they bend it to be 4 high, not 2 as it is without them. It has 2 animations, or none.
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void ModelIsAsLargeAsItIsBentAndPlaysItsAnimations(bool isAnimated, bool hasKeys)
+	{
+		using var file = new GltfBuilder();
+		var bar = SkinScene.Bar();
+		file.Mesh($"\"POSITION\":{file.Floats(bar.Positions)},\"JOINTS_0\":{file.Accessor(bar.Joints!, GltfBuilder.UShort, "VEC4", bar.Joints!.Length)},\"WEIGHTS_0\":{file.Floats(bar.JointWeights!)}",
+			$",\"indices\":{file.Indices([.. bar.Indices!.Select(i => (ushort)i)])}");
+		file.Nodes.Add("""{"name":"Hips","children":[1]}""");
+		file.Nodes.Add("""{"name":"Spine","translation":[0,3,0]}""");
+		file.Nodes.Add("""{"translation":[70,0,0],"mesh":0,"skin":0}""");
+		file.Skins.Add($$"""{"joints":[0,1],"inverseBindMatrices":{{file.Floats(Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, -1, 0))}}}""");
+		if (isAnimated)
+			foreach (var (name, x) in new[] { ("Left", 4), ("Right", 8) })
+				file.Animations.Add($$"""
+					{"name":"{{name}}","samplers":[{"input":{{file.Floats(0f, 1f)}},"output":{{file.Floats<Vector3>(new(x, 0, 0), new(x, 0, 0))}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"} }]}
+					""");
+
+		using var h = Animated(_ => { });
+		var keyboard = new KeyboardInput();
+		h.App.AddResource(keyboard);
+		Assert.True(Model.TryAdd(h.App, file.WriteGlb(), hasKeys));
+		Frame(h, 0);
+		var body = Assert.Single(BentIn(h));
+		Assert.Equal(isAnimated, h.App.HasResource<ModelAnimation>());
+
+		// 4 high is made 2, and it stands at 0, 0, 2.
+		var bent = BentOf(h, body);
+		Assert.Equal((0f, 2f), (bent.Min(vertex => vertex.Y), bent.Max(vertex => vertex.Y)));
+		Assert.Equal(2, bent.Average(vertex => vertex.Z), 1e-4f);
+		float Middle() => BentOf(h, body).Average(vertex => vertex.X);
+		Assert.Equal(isAnimated ? 2 : 0, Middle(), 1e-4f);
+		if (!isAnimated)
+			return;
+
+		Assert.Equal("1 of 2, Left", h.App.GetResource<ModelAnimation>().Name);
+		void Press()
+		{
+			keyboard.SetSnapshot([KeyCode.N]);
+			keyboard.Update(0);
+			Frame(h, 0.15f);
+			keyboard.SetSnapshot([]);
+			keyboard.Update(0);
+		}
+		Press();
+		Assert.Equal(hasKeys ? "2 of 2, Right" : "1 of 2, Left", h.App.GetResource<ModelAnimation>().Name);
+		// Halfway through the 0.3 seconds, and at their end.
+		Assert.Equal(hasKeys ? 3 : 2, Middle(), 1e-4f);
+		Frame(h, 0.15f);
+		Assert.Equal(hasKeys ? 4 : 2, Middle(), 1e-4f);
+		// After the last comes the first.
+		Press();
+		Frame(h, 0.15f);
+		Assert.Equal(("1 of 2, Left", 2f), (h.App.GetResource<ModelAnimation>().Name, MathF.Round(Middle(), 3)));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void CharactersOfTheStressMode(bool still)
+	{
+		using var h = Animated(_ => { });
+		h.App.AddPlugin(new CubeStress { Count = 4, Characters = 7, Target = new() { Image = h.Target }, Still = still });
+		Frame(h, 0);
+		Frame(h, 0.1f);
+		var bodies = BentIn(h);
+		Assert.Equal((7, still ? 0 : 7), (bodies.Count, PlayersOf(h).Count));
+		Assert.Single(bodies.Select(body => h.Get<Mesh3d>(body).Mesh).Distinct());
+		var before = bodies.Select(body => BentOf(h, body)).ToArray();
+		// No two are at the same time of the walk: their shapes differ, wherever they stand.
+		var shapes = bodies.Select((body, i) => string.Join(' ', before[i].Select(vertex => (vertex - before[i][0]).ToString("F3")))).Distinct().Count();
+		Assert.Equal(still ? 1 : 7, shapes);
+		Frame(h, 0.1f);
+		Assert.Equal(!still, bodies.Select((body, i) => !BentOf(h, body).SequenceEqual(before[i])).All(moved => moved));
+		if (still)
+			Assert.Equal(before, bodies.Select(body => BentOf(h, body)));
 	}
 
 	[Fact]

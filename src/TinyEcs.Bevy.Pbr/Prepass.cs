@@ -257,6 +257,9 @@ internal sealed unsafe class Prepasses : IDisposable
 	/// <summary>Of <c>@group(3)</c> in the prepass.</summary>
 	public BindGroupLayoutId Layout { get; private set; }
 
+	/// <summary>The number of the frame: one more than that of the last, or two when that did not reach the GPU. Good after <see cref="PrepassSets.Wanted"/>.</summary>
+	public uint Frame => _frame;
+
 	/// <summary>Whether some camera of the frame has an effect that is on.</summary>
 	public bool IsWanted => _wanted.Count > 0;
 

@@ -434,16 +434,6 @@ public sealed class GltfFileTests : IDisposable
 	}
 
 	[Fact]
-	public void AnimationsAndSkinsWarnOnce()
-	{
-		_gltf.Root.Add("\"animations\":[{},{}],\"skins\":[{},{}]");
-		var warnings = Read().Warnings;
-		Assert.Equal(2, warnings.Count);
-		Assert.Contains("animations", warnings[0]);
-		Assert.Contains("skins", warnings[1]);
-	}
-
-	[Fact]
 	public void MorphTargetsWarnOnce()
 	{
 		var position = _gltf.Floats(Corners);

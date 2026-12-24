@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
@@ -110,13 +111,13 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes and the screen.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 6 : 5, 1, 3), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 7 : 6, 1, 4), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
-		Assert.Equal(isOnGpu, render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu);
+		Assert.Equal((isOnGpu, isOnGpu), (render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu, render.GetResource<BentMeshes<StandardMaterial>>().Drawer.IsOnGpu));
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
 		var prepasses = render.GetResource<Prepasses>();
@@ -151,6 +152,64 @@ public sealed class AllocationTests : UiScene
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
+	}
+
+	[Fact]
+	public void FadingCharactersAllocateNothing()
+	{
+		const int characters = 100, targets = 20;
+		using var executor = new ThreadedSystemExecutor(4);
+		var app = new App(new World(), executor) { FewThings = 1000 };
+		app.AddPlugin(new AnimationPlugin());
+		var world = app.GetWorld();
+		var ids = Enumerable.Range(0, targets).Select(i => AnimationTargetId.FromNames($"bone {i}")).ToArray();
+		Handle<AnimationClip> Clip(float x)
+		{
+			var clip = new AnimationClip();
+			foreach (var id in ids)
+			{
+				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
+				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
+			}
+			return app.GetResource<Assets<AnimationClip>>().Add(clip);
+		}
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2), Clip(3)], out var nodes));
+
+		// One value for all, and a fade that outlasts the test.
+		AnimationPlayer player = new();
+		AnimationTransitions transitions = new();
+		transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
+		transitions.Play(ref player, nodes[1], TimeSpan.FromDays(1)).Repeat();
+		var last = default(EntityView);
+		for (var i = 0; i < characters; i++)
+		{
+			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
+			foreach (var id in ids)
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID });
+		}
+		app.GetResource<Time>().Frame = 1f / 64;
+		Assert.Equal(10, app.PartsFor(characters * targets));
+
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var before = last.Get<Transform>().Translation.X;
+		app.Update();
+		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
+
+		// Nor when what plays is started anew in each frame, and fades there and back.
+		var frame = 0;
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>> characters) =>
+		{
+			// Halfway to the second in 32 frames, then 8 back and 8 there: neither is ever at 0, where it would be stopped.
+			var node = ++frame == 1 ? 0 : frame <= 33 ? 1 : frame / 8 % 2;
+			foreach (var (player, transitions) in characters)
+			{
+				player.Ref.Start(nodes[2]);
+				transitions.Ref.Play(ref player.Ref, nodes[node], TimeSpan.FromSeconds(1)).Repeat();
+			}
+		}).InStage(Stage.Update).Build();
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var one = world.Get<AnimationPlayer>(last.Get<AnimatedBy>().Player);
+		Assert.All(nodes[..2], node => Assert.InRange(one.Animation(node)!.Weight, 0.3f, 0.7f));
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));

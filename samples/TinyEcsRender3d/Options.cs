@@ -5,25 +5,26 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
 		  --meshes N         how many different meshes the cubes of --stress have, shared among them in turn; 1 unless given
 		  --materials N      how many materials they are painted with; 10 unless given
+		  --characters N     as many walking figures of 24 joints between the cubes of --stress; none unless given
 		  --lights N         of the lamps of --stress; 16 unless given. More than 16 are each dimmer, to give as much light together
 		  --range R          how far each of them reaches, in metres; 20 unless given
-		  --still            the cubes do not turn
+		  --still            the cubes do not turn, and the figures stand
 		  --tonemapping NAME the tone curve of the cubes, such as ReinhardLuminance, to compare what they cost
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
-		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres
+		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres, and plays its first animation; the key N goes to the next
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
 		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
 		                     there is no MSAA. A --sky needs sky or light
@@ -34,7 +35,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
-		int? frames = null, stress = null, lights = null, meshes = null, materials = null;
+		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null;
 		float? range = null;
 		var still = false;
 		string? screenshot = null, model = null, sky = null;
@@ -69,6 +70,12 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 				case "--materials":
 					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var paints) && paints > 0)
 						materials = paints;
+					else
+						needs = "a whole number above 0";
+					break;
+				case "--characters":
+					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var figures) && figures > 0)
+						characters = figures;
 					else
 						needs = "a whole number above 0";
 					break;
@@ -148,10 +155,11 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"
 			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress"
+			: characters is not null && stress is null ? "--characters needs --stress"
 			: lights is not null && stress is null ? "--lights needs --stress" : range is not null && stress is null ? "--range needs --stress" : still && stress is null ? "--still needs --stress"
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0) : null;
 	}
 }
