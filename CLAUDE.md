@@ -434,6 +434,12 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
 
+## Gamepads (`docs/render.md`, "Gamepads")
+
+- `TinyEcs.Bevy.Input` has all of it but the device: a backend feeds the resource `GamepadInput`, and one system (`InputPlugin.GamepadSet`, after `FeedSet`) makes `Gamepad`, `GamepadConnectionEvent` and the rumble of it. `SdlGamepads` is the backend; `SdlWindowPlugin.Gamepads` turns it on.
+- `GamepadInput.Apply` steps buttons through every change in order, then reads all raw values anew each frame: so a new `GamepadSettings` holds for a stick at rest. `Rescale` must give a number for any zones.
+- Tests need no pad: `tests/Gamepad.cs` feeds by hand, `SdlGamepadTests` uses SDL's virtual joystick. A real pad may be plugged in: look for yours by name.
+
 ## Audio (`docs/audio.md`)
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only. `Assets<T>` / `Handle<T>` are in `TinyEcs.Bevy` (`Assets.cs`).
