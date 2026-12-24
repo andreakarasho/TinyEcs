@@ -645,7 +645,7 @@ public sealed class GltfDamageTests : IDisposable
 		_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive("{},{}")},{Primitive("")},{Primitive("{}")}]}}";
 		RefusedAsModel("meshes[0].primitives[2]: has 1 morph targets, and one before it has 2");
 
-		foreach (var (weights, count) in new[] { ("[1]", 2), ("[1,1,1]", 2), ("[]", 2), ("[1]", 0) })
+		foreach (var (weights, count) in new[] { ("[1]", 2), ("[1,1,1]", 2), ("[]", 2) })
 		{
 			var targets = string.Join(',', Enumerable.Repeat("{}", count));
 			_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive(targets)}],\"weights\":{weights}}}";

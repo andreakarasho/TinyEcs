@@ -220,6 +220,30 @@ public sealed class GltfMorphTests : GltfModelTests
 		Close([.5f, 2], WeightsOf(ChildrenOf(root)[0]));
 	}
 
+	/// <summary>The nodes of the other file have no mesh, as in one with animations alone, so only the model knows how many there are.</summary>
+	[Theory]
+	[InlineData("Head", 2, false)]
+	[InlineData("Head", 1, true)]
+	[InlineData("Head", 3, true)]
+	[InlineData("Hat", 1, true)]
+	public void FromAnotherFileWithOtherWeights(string node, int count, bool isWarnedOf)
+	{
+		AddMesh("", Triangle(Target(1), Target(2)));
+		_gltf.Nodes.AddRange(["""{"name":"Head","mesh":0}""", """{"name":"Hat"}"""]);
+		var gltf = Load();
+		using var other = new GltfBuilder();
+		other.Nodes.Add($$"""{"name":"{{node}}"}""");
+		// Two animations, one warning.
+		for (var i = 0; i < 2; i++)
+			other.Animations.Add($$$"""{"samplers":[{"input":{{{other.Floats(0f, 1f)}}},"output":{{{other.Floats(new float[2 * count])}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}""");
+		gltf.AddAnimations(_gltf.Write("other.glb", File.ReadAllBytes(other.WriteGlb())), Clips, Graphs);
+
+		if (isWarnedOf)
+			Assert.Equal($"other.glb: animations[0] moves {count} weights of nodes[0], and that node of the model has {(node == "Head" ? 2 : 0)} morph targets", Assert.Single(gltf.Warnings));
+		else
+			Assert.Empty(gltf.Warnings);
+	}
+
 	[Fact]
 	public void NumberByName()
 	{
@@ -277,6 +301,19 @@ public sealed class GltfMorphTests : GltfModelTests
 		var gltf = Load();
 		Assert.Empty(gltf.Warnings);
 		Assert.Empty(gltf.Meshes[0].MorphTargetNames);
+	}
+
+	/// <summary>Such files are wrong, but nothing is missing without the weights.</summary>
+	[Fact]
+	public void WeightsWithoutTargets()
+	{
+		AddMesh(",\"weights\":[0,0]", $$$"""{"attributes":{"POSITION":{{{_gltf.Floats(Corners)}}}}}""");
+		_gltf.Nodes.AddRange(["""{"mesh":0,"weights":[1]}""", """{"mesh":0}"""]);
+		var gltf = Load();
+
+		Assert.Equal(["meshes[0].weights: is left out, as the mesh has no morph targets", "nodes[0].weights: is left out, as the mesh has no morph targets"], gltf.Warnings);
+		var node = ChildrenOf(Spawn(gltf))[0];
+		Assert.False(World.Has<MorphWeights>(node) || World.Has<MeshMorphWeights>(Assert.Single(ChildrenOf(node))));
 	}
 
 	[Fact]

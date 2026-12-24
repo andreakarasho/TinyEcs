@@ -292,11 +292,25 @@ internal sealed class GltfReader(GltfResources resources)
 				Material = primitive.Index("material", _file.Materials.Count),
 			});
 		}
-		mesh.Weights = new float[targets];
-		item.Floats("weights", mesh.Weights);
+		mesh.Weights = ReadWeights(item, targets) ?? new float[targets];
 		if (targets > 0 && !item.TryExtraTexts("targetNames", targets, out mesh.TargetNames))
 			Warn($"{item.Place}.extras.targetNames: is left out, as it is no list of {targets} names");
 		return mesh;
+	}
+
+	/// <summary>Of a mesh or a node; null when it has none. Those of a mesh without targets say nothing, and the model is whole without them.</summary>
+	private float[]? ReadWeights(GltfJson item, int targets)
+	{
+		if (!item.Has("weights"))
+			return null;
+		if (targets == 0)
+		{
+			Warn($"{item.Place}.weights: is left out, as the mesh has no morph targets");
+			return null;
+		}
+		var weights = new float[targets];
+		item.Floats("weights", weights);
+		return weights;
 	}
 
 	private TargetData[] ReadTargets(GltfJson primitive, int vertices, GltfAccessors accessors)
@@ -515,8 +529,8 @@ internal sealed class GltfReader(GltfResources resources)
 			Camera = item.Index("camera", _file.Cameras.Count),
 			Light = item.Extension(Lights)?.Index("light", _file.Lights.Count),
 		};
-		if (node.Mesh is { } mesh && item.Has("weights"))
-			item.Floats("weights", node.Weights = new float[_file.Meshes[mesh].Weights.Length]);
+		if (node.Mesh is { } mesh)
+			node.Weights = ReadWeights(item, _file.Meshes[mesh].Weights.Length);
 		// By columns for vectors that are columns: the same order as by rows for vectors that are rows.
 		var matrix = Matrix4x4.Identity;
 		if (Fill(item, "matrix", ref matrix))

@@ -193,7 +193,8 @@ public sealed class Gltf
 	/// </summary>
 	/// <remarks>
 	/// They move the nodes that have the same names in both files, from the top of the file on; <see cref="Warnings"/> tells of those that the model does not
-	/// have. Do it before <see cref="Spawn"/>: what was spawned already is not moved by them where no animation did before. <see cref="Unload"/> removes them too.
+	/// have, and of weights that are not as many as the morph targets there. Do it before <see cref="Spawn"/>: what was spawned already is not moved by them where no
+	/// animation did before. <see cref="Unload"/> removes them too.
 	/// This changes the model: a system that has it as a resource asks for <c>ResMut&lt;Gltf&gt;</c>, not for <c>Res</c>.
 	/// </remarks>
 	/// <param name="path">A .gltf or .glb file. The files it names have to lie in its folder or below.</param>
@@ -221,6 +222,8 @@ public sealed class Gltf
 		List<string> warnings = [.. Warnings, .. file.AnimationWarnings.Select(warning => $"{from}: {warning}")];
 		if (moves.MissingFrom([.. _ids], ways) is { } missing)
 			warnings.Add(missing);
+		if (moves.WeightsThatDiffer(_ids, Nodes) is { } differ)
+			warnings.Add(differ);
 
 		// Nothing below can fail.
 		Warnings = warnings;

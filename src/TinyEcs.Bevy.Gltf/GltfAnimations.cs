@@ -83,6 +83,25 @@ internal sealed class GltfAnimations
 			: $"{_name}: {missing} of the {moved} nodes that its animations move are not in the model, the first is {called}";
 	}
 
+	/// <summary>What to say of the first curve that moves another number of weights than its node of a model has; null when all fit.</summary>
+	/// <param name="ids">Those of the nodes of the model.</param>
+	/// <param name="nodes">The nodes of the model.</param>
+	public string? WeightsThatDiffer(AnimationTargetId[] ids, IReadOnlyList<GltfNode> nodes)
+	{
+		var counts = new Dictionary<AnimationTargetId, int>();
+		for (var i = 0; i < ids.Length; i++)
+			counts.TryAdd(ids[i], nodes[i].Weights?.Length ?? 0);
+		for (var i = 0; i < _file.Animations.Count; i++)
+		{
+			foreach (var (node, curve) in _file.Animations[i].Channels)
+			{
+				if (curve.Property == AnimatedProperty.Weights && counts.TryGetValue(Targets[node]!.Value, out var count) && count != curve.Count)
+					return $"{_name}: animations[{i}] moves {curve.Count} weights of nodes[{node}], and that node of the model has {count} morph targets";
+			}
+		}
+		return null;
+	}
+
 	/// <summary>
 	/// The id of each node, from the names on the way from a root of the file to it. Bevy leaves out nodes below one without a name, and mixes up sisters of one name: here the first
 	/// are called "node 7", and of the others all but the first get their number too.
