@@ -425,3 +425,180 @@ public sealed class GltfMorphTests : GltfModelTests
 		Assert.Equal(before, Counts);
 	}
 }
+
+/// <summary>Faces of files drawn on the GPU, against plain meshes of the shape that the formulas give what was written into the file.</summary>
+public sealed class GltfFaceTests : BentScene, IDisposable
+{
+	private readonly GltfBuilder _gltf = new();
+	private Action<Commands>? _next;
+
+	public GltfFaceTests()
+	{
+		_h.App.AddPlugin(new AnimationPlugin());
+		_h.App.AddSystem((Commands commands) =>
+		{
+			_next?.Invoke(commands);
+			_next = null;
+		}).InStage(Stage.Update).Build();
+		_gltf.Materials.Add("""{"pbrMetallicRoughness":{"metallicFactor":0}}""");
+		Light(new DirectionalLight { Illuminance = 3000 }, Towards(1, 2, 3));
+	}
+
+	public new void Dispose()
+	{
+		base.Dispose();
+		_gltf.Dispose();
+	}
+
+	/// <summary>All of a mesh but its UVs and tangents.</summary>
+	private string Primitive(Mesh mesh)
+	{
+		var attributes = $"\"POSITION\":{_gltf.Floats(mesh.Positions)}";
+		if (mesh.Normals is { } normals)
+			attributes += $",\"NORMAL\":{_gltf.Floats(normals)}";
+		if (mesh is { Joints: { } joints, JointWeights: { } weights })
+			attributes += $",\"JOINTS_0\":{_gltf.Accessor(joints, GltfBuilder.UShort, "VEC4", joints.Length)},\"WEIGHTS_0\":{_gltf.Floats(weights)}";
+		var targets = (mesh.MorphTargets ?? []).Select(target => $"{{\"POSITION\":{_gltf.Floats(target.Positions!)}{(target.Normals is { } moves ? $",\"NORMAL\":{_gltf.Floats(moves)}" : "")}}}").ToArray();
+		return $"{{\"attributes\":{{{attributes}}},\"indices\":{_gltf.Indices([.. mesh.Indices!.Select(i => (ushort)i)])},\"material\":0{(targets.Length > 0 ? $",\"targets\":[{string.Join(',', targets)}]" : "")}}}";
+	}
+
+	/// <summary>A file of one mesh, on a skeleton whose second joint is turned if it has joints.</summary>
+	private Gltf Load(float[]? weights, params Mesh[] primitives)
+	{
+		_gltf.Meshes.Add($"{{\"primitives\":[{string.Join(',', primitives.Select(Primitive))}]{(weights is null ? "" : $",\"weights\":[{string.Join(',', weights.Select(weight => FormattableString.Invariant($"{weight}")))}]")}}}");
+		if (primitives[0].Joints is null)
+			_gltf.Nodes.Add("""{"mesh":0}""");
+		else
+		{
+			_gltf.Nodes.AddRange(["""{"mesh":0,"skin":0}""", """{"children":[2]}""", """{"translation":[0,1,0],"rotation":[0,0,0.38268343,0.92387953]}"""]);
+			_gltf.Skins.Add($"{{\"joints\":[1,2],\"inverseBindMatrices\":{_gltf.Floats(Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, -1, 0))}}}");
+		}
+		var gltf = Gltf.FromFile(_gltf.WriteGlb(), _h.Images, Meshes, Standard, _h.App.GetResource<Assets<AnimationClip>>(), _h.App.GetResource<Assets<AnimationGraph>>());
+		Assert.Empty(gltf.Warnings);
+		return gltf;
+	}
+
+	/// <returns>What was spawned, its node with the mesh, and the skin of that.</returns>
+	private (EntityView Root, EntityView Node, SkinnedMesh? Skin) Spawn(Gltf gltf, Transform at)
+	{
+		var root = 0ul;
+		_next = commands => root = gltf.Spawn(commands).Insert(at).Id;
+		Frame();
+		var node = First(root);
+		return (World.Entity(root), World.Entity(node), World.Has<SkinnedMesh>(First(node)) ? World.Get<SkinnedMesh>(First(node)) : null);
+
+		ulong First(ulong parent)
+		{
+			foreach (var child in World.Get<Children>(parent))
+				return child;
+			throw new KeyNotFoundException();
+		}
+	}
+
+	[GpuTheory]
+	[BothWays(false, false)]
+	[BothWays(false, true)]
+	[BothWays(true, false)]
+	[BothWays(true, true)]
+	public void Face(bool hasJoints, bool hasWeights, bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var mesh = SkinScene.Face(Bar(), hasJoints);
+		float[] from = [-0.5f, 1, 0.25f], to = [1, 0, 0.75f];
+		_gltf.Animations.Add($$$"""{"samplers":[{"input":{{{_gltf.Floats(0f, 1f)}}},"output":{{{_gltf.Floats<float>([.. from, .. to])}}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}""");
+		float[] weights = [0.5f, 0, 1];
+		var gltf = Load(hasWeights ? weights : null, mesh);
+		var (root, _, skin) = Spawn(gltf, Root());
+		Assert.Equal(hasJoints, skin is not null);
+		// As MorphDrawTests: the differences of normals are half floats.
+		IsDrawnAs(root, mesh, hasWeights ? weights : [0, 0, 0], gltf.Materials[0].Material, skin, steps: 3);
+
+		root.Get<AnimationPlayer>().Play(gltf.Animation(0));
+		_h.App.GetResource<Time>().Frame = 0.25f;
+		Frame();
+		_h.App.GetResource<Time>().Frame = 0;
+		IsDrawnAs(root, mesh, [.. from.Zip(to, (a, b) => a * 0.75f + b * 0.25f)], gltf.Materials[0].Material, skin, steps: 3);
+	}
+
+	[GpuTheory]
+	[BothWays]
+	public void FlatWithoutNormals(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var mesh = SkinScene.Face(SkinScene.Bar(), hasJoints: false);
+		foreach (var target in mesh.MorphTargets!)
+			target.Normals = null;
+		var gltf = Load([0, 0, 1], mesh);
+		var (root, _, _) = Spawn(gltf, Root());
+		var got = Picture();
+		root.Delete();
+
+		// Without indices each triangle has a normal of its own.
+		Mesh Flat(float weight)
+		{
+			var flat = new Mesh { Positions = [.. mesh.Indices!.Select(i => mesh.Positions[i] + mesh.MorphTargets![2].Positions![i] * weight)] };
+			flat.ComputeNormals();
+			return flat;
+		}
+		var (moved, resting) = (Flat(1), Flat(0));
+		IsSame(PictureOf(gltf.Materials[0].Material, Root(), moved), got, 3);
+		// The light tells the normals of the moved mesh from those of the resting one.
+		moved.Normals = resting.Normals;
+		Assert.InRange(Differing(PictureOf(gltf.Materials[0].Material, Root(), moved), got), 100, 64 * 64);
+	}
+
+	public enum Seam { BothMove, OneMovesButNotTheSeam, OneMoves }
+
+	public static IEnumerable<object[]> Seams => from seam in Enum.GetValues<Seam>() from hasJoints in new[] { false, true } from isOnGpu in new[] { false, true } select (object[])[seam, hasJoints, isOnGpu];
+
+	/// <summary>The bar in two parts, which meet at its middle.</summary>
+	[GpuTheory]
+	[MemberData(nameof(Seams))]
+	public void TwoPrimitives(Seam seam, bool hasJoints, bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var whole = Bar();
+		if (!hasJoints)
+			(whole.Joints, whole.JointWeights) = (null, null);
+		whole.MorphTargets = [new() { Positions = [.. whole.Positions.Select(at => seam == Seam.OneMovesButNotTheSeam && at.Y <= 1 ? default : new Vector3(0.1f, 0.3f, 0))] }];
+		Mesh Part(bool isUpper, bool hasTargets) => new()
+		{
+			Positions = whole.Positions, Normals = whole.Normals, Joints = whole.Joints, JointWeights = whole.JointWeights, MorphTargets = hasTargets ? whole.MorphTargets : null,
+			Indices = [.. whole.Indices!.Chunk(3).Where(corners => corners.Average(i => whole.Positions[i].Y) > 1 == isUpper).SelectMany(corners => corners)],
+		};
+		Mesh[] parts = [Part(isUpper: false, hasTargets: seam == Seam.BothMove), Part(isUpper: true, hasTargets: true)];
+		Assert.Equal(whole.Indices!.Length, parts.Sum(part => part.Indices!.Length));
+		var gltf = Load([1], parts);
+		var (root, _, skin) = Spawn(gltf, Root());
+		if (seam != Seam.OneMoves)
+		{
+			IsDrawnAs(root, whole, [1], gltf.Materials[0].Material, skin);
+			return;
+		}
+		var got = Picture();
+		root.Set(Visibility.Hidden);
+		var expected = PictureOf(gltf.Materials[0].Material, skin is null ? Root() : null, [.. parts.Select(part => Shape(part, [1], skin))]);
+		IsSame(expected, got, 2);
+		Assert.InRange(Differing(expected, PictureOf(gltf.Materials[0].Material, skin is null ? Root() : null, Shape(whole, [1], skin))), 20, 64 * 64);
+	}
+
+	[GpuTheory]
+	[BothWays(false)]
+	[BothWays(true)]
+	public void TwoCopies(bool hasJoints, bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var mesh = SkinScene.Face(Bar(), hasJoints);
+		var gltf = Load([0.5f, 0, 0], mesh);
+		var ((first, _, firstSkin), (second, node, secondSkin)) = (Spawn(gltf, Root(-0.7f)), Spawn(gltf, Root(0.7f)));
+		float[] weights = [0, 1, -0.5f];
+		weights.CopyTo(node.Get<MorphWeights>().Weights);
+		var got = Picture();
+		Assert.Single(Phases[0].Opaque);
+		first.Set(Visibility.Hidden);
+		second.Set(Visibility.Hidden);
+		foreach (var (at, shown, skin) in new[] { (Root(-0.7f), new[] { 0.5f, 0, 0 }, firstSkin), (Root(0.7f), weights, secondSkin) })
+			Spawn(Meshes.Add(Shape(mesh, shown, skin)), gltf.Materials[0].Material, skin is null ? at : null);
+		IsSame(Picture(), got, 3);
+	}
+}

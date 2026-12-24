@@ -20,41 +20,6 @@ public sealed class MorphDrawTests : BentScene
 		return face;
 	}
 
-	private Mesh Shape(Mesh mesh, ReadOnlySpan<float> weights, SkinnedMesh? skin)
-	{
-		var moved = MorphMath.Moved(mesh, weights);
-		if (skin is not { } bends)
-			return moved;
-		var shape = SkinMath.Shape(moved, bends, Worlds(bends));
-		// The triangles of a mirrored one are turned the other way, which is that of its front.
-		if (Worlds(bends)[0].GetDeterminant() < 0)
-			shape.Indices = [.. shape.Indices!.Chunk(3).SelectMany(corners => corners.Reverse())];
-		return shape;
-	}
-
-	private byte[] PictureOf<T>(Handle<T> material, Transform? at, params Mesh[] shapes) where T : struct, IMaterial<T>
-	{
-		var plain = shapes.Select(shape => Spawn(Meshes.Add(shape), material, at)).ToArray();
-		var picture = Picture();
-		foreach (var entity in plain)
-			World.Delete(entity);
-		return picture;
-	}
-
-	/// <summary>Draws a face, then a plain mesh of its shape instead of it, and compares the pictures, which it gives.</summary>
-	/// <param name="shown">The weights that it is to show.</param>
-	private byte[] IsDrawnAs<T>(EntityView face, Mesh mesh, float[] shown, Handle<T> material, SkinnedMesh? skin = null, int steps = 2) where T : struct, IMaterial<T>
-	{
-		var got = Picture();
-		face.Set(Visibility.Hidden);
-		var nothing = Picture();
-		var expected = PictureOf(material, skin is null ? face.Get<Transform>() : null, Shape(mesh, shown, skin));
-		face.Set(Visibility.Inherited);
-		Assert.InRange(Differing(expected, nothing), 100, 64 * 64);
-		IsSame(expected, got, steps, string.Join(' ', shown));
-		return got;
-	}
-
 	private Handle<Image> Bumps() => _h.Images.Add(Image.FromPixels(1, 1, [190, 90, 200, 255], ImageFormat.Rgba8Unorm));
 
 	private static readonly float[][] s_mixes = [[0, 0, 0], [0.5f, 0, 0], [1, 0, 0], [0, -0.5f, 0], [0, 0, 1.7f], [0.5f, 1, 0], [-0.5f, 0.5f, 1]];
