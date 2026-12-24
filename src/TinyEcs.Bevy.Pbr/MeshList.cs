@@ -171,7 +171,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 					if (hasPlace)
 						Mark(TableBuffer.Worlds, row.Place);
 					// Not written again when it is the same: the memory would have to take all rows back.
-					if (row.IsMirrored != IsMirrored(world))
+					if (row.IsMirrored != world.IsMirrored)
 					{
 						row.IsMirrored = !row.IsMirrored;
 						isStale = true;
@@ -235,9 +235,6 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 		return ((rows ^ Vector128.LoadUnsafe(ref numbers) | Unsafe.Add(ref rows, 1) ^ Vector128.LoadUnsafe(ref numbers, 3) | Unsafe.Add(ref rows, 2) ^ Vector128.LoadUnsafe(ref numbers, 6)
 			| Unsafe.Add(ref rows, 3) ^ Vector128.Shuffle(Vector128.LoadUnsafe(ref numbers, 8), Vector128.Create(1, 2, 3, 0))) & Vector128.Create(-1, -1, -1, 0)) == Vector128<int>.Zero;
 	}
-
-	// As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.
-	private static bool IsMirrored(in MeshInstance world) => Vector3.Dot(Vector3.Cross(world.XAxis, world.YAxis), world.ZAxis) < 0;
 
 	/// <summary>Once the assets of the frame are there: makes the table anew when it has to be.</summary>
 	public void Settle(App app, GpuMaterials<T, Kind3d<T>> materials, GpuMeshes meshes)

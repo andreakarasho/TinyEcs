@@ -231,6 +231,9 @@ internal struct MeshInstance
 		Origin = world.Translation;
 	}
 
+	/// <summary>As the shader finds it. One that is flat, with a scale of 0, has no inside to tell it by: mirrored too, it shows its back.</summary>
+	public readonly bool IsMirrored => Vector3.Dot(Vector3.Cross(XAxis, YAxis), ZAxis) < 0;
+
 	/// <summary>Where a point of the mesh is in the world. It rounds as the matrix does, so that what is as deep as something else stays so.</summary>
 	public readonly Vector3 Transform(Vector3 point)
 		=> Vector3.Transform(point, new Matrix4x4(XAxis.X, XAxis.Y, XAxis.Z, 0, YAxis.X, YAxis.Y, YAxis.Z, 0, ZAxis.X, ZAxis.Y, ZAxis.Z, 0, Origin.X, Origin.Y, Origin.Z, 1));
