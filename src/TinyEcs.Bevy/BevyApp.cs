@@ -75,6 +75,22 @@ public class Stage
 	public static readonly Stage PostUpdate = new("PostUpdate");
 	public static readonly Stage Last = new("Last");
 
+	// Schedules, run just before Update as many times as Time.Fixed asks for (App.RunFixedSteps).
+	/// <summary>The first stage of a fixed step.</summary>
+	public static readonly Stage FixedFirst = new("FixedFirst");
+	/// <summary>In a fixed step, before <see cref="FixedUpdate"/>.</summary>
+	public static readonly Stage FixedPreUpdate = new("FixedPreUpdate");
+	/// <summary>
+	/// The logic of the game that needs steps of the same length, as physics. It runs none, one or several times per
+	/// frame, 64 times a second of <see cref="Time.Virtual"/> unless <see cref="Time.Fixed"/> says otherwise, and in it
+	/// <see cref="Time"/> is that of the step. Needs <see cref="TimePlugin"/>.
+	/// </summary>
+	public static readonly Stage FixedUpdate = new("FixedUpdate");
+	/// <summary>In a fixed step, after <see cref="FixedUpdate"/>.</summary>
+	public static readonly Stage FixedPostUpdate = new("FixedPostUpdate");
+	/// <summary>The last stage of a fixed step.</summary>
+	public static readonly Stage FixedLast = new("FixedLast");
+
 	// Factory for custom stages
 	public static Stage Custom(string name) => new(name);
 
@@ -426,9 +442,9 @@ public class SystemDescriptor
 	}
 
 	// --- profiling (opt-in via SystemProfiler.Enabled) ---
-	// A descriptor runs at most once per frame and never on two threads at once
-	// (it lives in exactly one parallel batch), so these counters are written by
-	// a single thread per frame — no locking needed.
+	// A descriptor never runs on two threads at once (it lives in exactly one
+	// parallel batch), so these counters need no locking. In a fixed stage it can
+	// run several times per frame, which add up.
 	public long ProfTicks;
 	public long ProfCalls;
 	public long ProfMaxTicks;
@@ -611,6 +627,8 @@ public partial class App
 		AddStage(Stage.Update).After(Stage.PreUpdate);
 		AddStage(Stage.PostUpdate).After(Stage.Update);
 		AddStage(Stage.Last).After(Stage.PostUpdate);
+		foreach (var stage in s_fixedStages)
+			AddSchedule(stage);
 
 		// Core profiling resource (opt-in via TINYECS_PROFILE / the Enabled field).
 		// Always registered so Res/ResMut<SystemProfiler> resolves in any consumer.
@@ -1552,12 +1570,16 @@ public partial class App
 		}
 		finally
 		{
+			if (TryGetResource<Time>(out var time))
+				time.ShowHost();
 			EndRun(outerTick);
 		}
 	}
 
 	private void RunFrameStages(bool startup)
 	{
+		_stepped = false;
+
 		// Increment world tick for change detection
 		// This marks all modifications in this frame with the new tick
 		_world.Update();
@@ -1577,7 +1599,13 @@ public partial class App
 				if (stageDesc.Stage == Stage.Startup)
 					continue;
 
+				if (stageDesc.Stage == Stage.Update)
+					RunFixedSteps();
+
 				RunStage(stageDesc.Stage);
+
+				if (stageDesc.Stage == Stage.First)
+					AdvanceClocks();
 			}
 		}
 
