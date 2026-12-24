@@ -19,8 +19,8 @@ internal sealed class CullingSettings
 {
 	/// <summary>From the environment variable <c>TINYECS_GPU_CULLING</c>: 0 is <see cref="CullingMode.Never"/>, 1 is <see cref="CullingMode.Always"/>.</summary>
 	public CullingMode Mode = Environment.GetEnvironmentVariable("TINYECS_GPU_CULLING") switch { "0" => CullingMode.Never, "1" => CullingMode.Always, _ => CullingMode.Auto };
-	/// <summary>With <see cref="CullingMode.Auto"/> the CPU does a table with fewer.</summary>
-	public int FewThings = 1000;
+	/// <summary>With <see cref="CullingMode.Auto"/> the CPU does a table with fewer. Measured with few meshes: the GPU wins from some 5,000 things on Vulkan and 10,000 on DX12; with many meshes earlier.</summary>
+	public int FewThings = 5000;
 	/// <summary>Of one table, in bytes: more than that for <see cref="CullBuffers.Results"/> and <see cref="CullBuffers.Before"/> together, and the CPU does it.</summary>
 	public ulong MostResults = 256 << 20;
 }

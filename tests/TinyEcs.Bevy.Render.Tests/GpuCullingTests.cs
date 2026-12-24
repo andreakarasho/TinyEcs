@@ -230,7 +230,7 @@ public sealed class GpuCullingTests : IDisposable
 	{
 		var device = new BlankDevice();
 		Start(device, CullingMode.Auto);
-		Assert.Equal((1000, 256ul << 20), (Settings.FewThings, Settings.MostResults));
+		Assert.Equal((5000, 256ul << 20), (Settings.FewThings, Settings.MostResults));
 		void Expect(bool gpu, int things, int views = 1, int cameras = 0)
 		{
 			device.Passes.Clear();
@@ -239,6 +239,9 @@ public sealed class GpuCullingTests : IDisposable
 				Run();
 			Assert.Equal(gpu ? ["mesh culling"] : [], device.Passes);
 		}
+		Expect(false, 4999);
+		Expect(true, 5000);
+		Settings.FewThings = 1000;
 		Expect(false, 999);
 		Expect(true, 1000);
 		Settings.Mode = CullingMode.Never;
@@ -542,7 +545,8 @@ public sealed class GpuCullingTests : IDisposable
 		foreach (var way in new[] { CullingMode.Never, mode })
 		{
 			using var h = create();
-			h.Render.App.GetResource<CullingSettings>().Mode = way;
+			var settings = h.Render.App.GetResource<CullingSettings>();
+			(settings.Mode, settings.FewThings) = (way, 1000);
 			var isDropped = false;
 			h.Render.App.AddSystem(() =>
 			{
@@ -876,7 +880,8 @@ public sealed class GpuCullingTests : IDisposable
 	{
 		var device = new BlankDevice { KeepsData = true };
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
-		h.Render.App.GetResource<CullingSettings>().Mode = CullingMode.Auto;
+		var settings = h.Render.App.GetResource<CullingSettings>();
+		(settings.Mode, settings.FewThings) = (CullingMode.Auto, 1000);
 		var world = h.App.GetWorld();
 		var camera = world.Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		var sun = world.Entity().Set(Transform.FromXYZ(3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
@@ -915,7 +920,6 @@ public sealed class GpuCullingTests : IDisposable
 		Expect(false);
 		h.CullsOnGpu(true);
 		// One camera and four maps; and with a prepass once more for the camera. Two of them stand for none.
-		var settings = h.Render.App.GetResource<CullingSettings>();
 		settings.MostResults = (5 * 999 + 1) * 48;
 		Expect(true);
 		settings.MostResults--;
