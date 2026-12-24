@@ -173,13 +173,21 @@ public sealed class AllocationTests : UiScene
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
-		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2), Clip(3)], out var nodes));
+		var tree = new AnimationGraph();
+		var both = tree.AddAdditiveBlend(1, tree.Root);
+		var moves = tree.AddBlend(1, both);
+		AnimationNodeIndex[] nodes = [tree.AddClip(Clip(1), 1, moves), tree.AddClip(Clip(2), 1, moves), tree.AddClip(Clip(3), 1, moves)];
+		var breath = tree.AddClip(Clip(4), 0.5f, both);
+		tree.AddTargetToMaskGroup(ids[0], 5);
+		tree.SetMask(breath, 5);
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(tree);
 
 		// One value for all, and a fade that outlasts the test.
 		AnimationPlayer player = new();
 		AnimationTransitions transitions = new();
 		transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
 		transitions.Play(ref player, nodes[1], TimeSpan.FromDays(1)).Repeat();
+		player.Play(breath).Repeat();
 		var last = default(EntityView);
 		for (var i = 0; i < characters; i++)
 		{

@@ -133,7 +133,7 @@ public sealed class AnimationCurve
 
 	private static Vector4 AsVector(Quaternion q) => new(q.X, q.Y, q.Z, q.W);
 
-	private static bool IsFinite(Vector4 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) && float.IsFinite(v.W);
+	internal static bool IsFinite(Vector4 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) && float.IsFinite(v.W);
 
 	// Files fill curves, so all of one is checked here and Sample trusts it.
 	private void Check()

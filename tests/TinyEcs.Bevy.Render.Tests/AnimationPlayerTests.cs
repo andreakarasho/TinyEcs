@@ -3,62 +3,8 @@ using TinyEcs.Bevy.Animation;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
-public sealed class AnimationPlayerTests
+public sealed class AnimationPlayerTests : AnimationScene
 {
-	private static readonly AnimationTargetId Id = AnimationTargetId.FromNames("Hips");
-
-	private readonly App _app = new(ThreadingMode.Single);
-	private readonly World _world;
-	private readonly Assets<AnimationClip> _clips;
-	private readonly Assets<AnimationGraph> _graphs;
-
-	public AnimationPlayerTests()
-	{
-		_app.AddPlugin(new AnimationPlugin());
-		_world = _app.GetWorld();
-		_clips = _app.GetResource<Assets<AnimationClip>>();
-		_graphs = _app.GetResource<Assets<AnimationGraph>>();
-	}
-
-	private Handle<AnimationClip> Clip(params AnimationCurve[] curves)
-	{
-		var clip = new AnimationClip();
-		foreach (var curve in curves)
-			clip.AddCurve(Id, curve);
-		return _clips.Add(clip);
-	}
-
-	/// <summary>X from 0 to 1 in 1 second.</summary>
-	private Handle<AnimationClip> Ramp() => Clip(AnimationCurve.Translation([0, 1], [Vector3.Zero, Vector3.UnitX]));
-
-	/// <summary>Always there, for 1 second.</summary>
-	private Handle<AnimationClip> At(Vector3 place) => Clip(AnimationCurve.Translation([0, 1], [place, place]));
-
-	private Handle<AnimationClip> At(float x) => At(new Vector3(x, 0, 0));
-
-	private EntityView Player(AnimationGraph graph) => _world.Entity().Set(new AnimationPlayer()).Set(new AnimationGraphHandle { Graph = _graphs.Add(graph) });
-
-	private EntityView Target(ulong player) => _world.Entity().Set(new Transform()).Set(Id).Set(new AnimatedBy { Player = player });
-
-	/// <summary>A player of these clips, which plays none of them yet, and what moves by it.</summary>
-	private (EntityView Player, EntityView Target, AnimationNodeIndex[] Nodes) Scene(params Handle<AnimationClip>[] clips)
-	{
-		var player = Player(AnimationGraph.FromClips(clips, out var nodes));
-		return (player, Target(player.ID), nodes);
-	}
-
-	private void Frame(float seconds)
-	{
-		_app.GetResource<Time>().Frame = seconds;
-		_app.Update();
-	}
-
-	private static float X(EntityView entity) => entity.Get<Transform>().Translation.X;
-
-	private static void Close(float expected, float actual) => Assert.InRange(actual, expected - 1e-5f, expected + 1e-5f);
-
-	private static void Close(Vector3 expected, Vector3 actual) => Assert.True(Vector3.Distance(expected, actual) < 1e-5f, $"expected {expected}, got {actual}");
-
 	[Fact]
 	public void PlayMovesTheTarget()
 	{
@@ -814,7 +760,7 @@ public sealed class AnimationPlayerTests
 		// How many of the three systems have to do with each.
 		var conflicts = _app.FindAmbiguities().SelectMany(found => found.Conflicts).ToLookup(type => type);
 		int Of<T>() => conflicts[typeof(T)].Count();
-		Assert.Equal((3, 1, 1, 1, 2), (Of<AnimationPlayer>(), Of<AnimationGraphHandle>(), Of<AnimatedBy>(), Of<Assets<AnimationGraph>>(), Of<Assets<AnimationClip>>()));
+		Assert.Equal((3, 1, 1, 2, 2), (Of<AnimationPlayer>(), Of<AnimationGraphHandle>(), Of<AnimatedBy>(), Of<Assets<AnimationGraph>>(), Of<Assets<AnimationClip>>()));
 		Assert.Equal(5, conflicts.Count);
 	}
 }

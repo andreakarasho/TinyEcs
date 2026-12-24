@@ -185,7 +185,10 @@ public struct AnimationPlayer : IHasEntityState
 	/// <param name="Clip">Null for a blend.</param>
 	/// <param name="Weight">Above 0 and finite.</param>
 	/// <param name="End">The first step that is not below this one.</param>
-	internal readonly record struct Step(AnimationClip? Clip, float Time, double Weight, int End);
+	/// <param name="Mask">The groups of targets that it leaves alone, also those of all that is above it.</param>
+	/// <param name="IsAdditive">Whether it is a blend that adds up what is below it.</param>
+	/// <param name="IsAdded">Whether it is below such a blend and not its base. The base may have no step.</param>
+	internal readonly record struct Step(AnimationClip? Clip, float Time, double Weight, int End, ulong Mask, bool IsAdditive, bool IsAdded);
 
 	internal sealed class PlayerState : EntityState
 	{
@@ -193,6 +196,9 @@ public struct AnimationPlayer : IHasEntityState
 
 		/// <summary>What is to blend in this frame, in the order of the graph. Its targets read it on many threads.</summary>
 		public readonly List<Step> Steps = [];
+
+		/// <summary>The groups of the graph of <see cref="Steps"/>, by target; null when it has none.</summary>
+		public Dictionary<AnimationTargetId, ulong>? Groups;
 
 		public override EntityState Copy()
 		{
@@ -203,13 +209,20 @@ public struct AnimationPlayer : IHasEntityState
 		}
 
 		/// <summary>Goes on by a frame, and finds what is to blend.</summary>
-		public void Advance(AnimationGraph graph, Assets<AnimationClip> clips, float seconds) => AddBelow(graph.Root, graph, clips, seconds);
-
-		private void AddBelow(AnimationNodeIndex parent, AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
+		public void Advance(AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
 		{
-			foreach (var index in graph.Nodes[parent.Value].Children)
+			Groups = graph.Groups;
+			AddBelow(graph.Root, 0, graph, clips, seconds);
+		}
+
+		private void AddBelow(AnimationNodeIndex parent, ulong mask, AnimationGraph graph, Assets<AnimationClip> clips, float seconds)
+		{
+			var above = graph.Nodes[parent.Value];
+			mask |= above.Mask;
+			foreach (var index in above.Children)
 			{
 				var node = graph.Nodes[index.Value];
+				var isAdded = above.IsAdditive && index != above.Children[0];
 				var at = Steps.Count;
 				if (node.Clip is { } handle)
 				{
@@ -217,15 +230,15 @@ public struct AnimationPlayer : IHasEntityState
 						continue;
 					active.Advance(seconds, clip.Duration);
 					if (HasPart(node.Weight) && HasPart(active.Weight))
-						Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1));
+						Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1, mask | node.Mask, false, isAdded));
 					continue;
 				}
 
 				// What is below goes on even when the blend has no part.
 				Steps.Add(default);
-				AddBelow(index, graph, clips, seconds);
+				AddBelow(index, mask, graph, clips, seconds);
 				if (Steps.Count > at + 1 && HasPart(node.Weight))
-					Steps[at] = new(null, 0, node.Weight, Steps.Count);
+					Steps[at] = new(null, 0, node.Weight, Steps.Count, mask | node.Mask, node.IsAdditive, isAdded);
 				else
 					Steps.RemoveRange(at, Steps.Count - at);
 			}

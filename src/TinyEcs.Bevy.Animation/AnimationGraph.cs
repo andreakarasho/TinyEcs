@@ -11,19 +11,27 @@ public struct AnimationGraphHandle
 }
 
 /// <summary>An asset: a tree of clips and of blends of them.</summary>
+/// <remarks>What is changed while it is played counts from the next frame on, for all players of it.</remarks>
 public sealed class AnimationGraph
 {
-	internal sealed class Node(Handle<AnimationClip>? clip, float weight)
+	internal sealed class Node(Handle<AnimationClip>? clip, float weight, bool isAdditive = false)
 	{
 		/// <summary>Null for a blend.</summary>
 		public readonly Handle<AnimationClip>? Clip = clip;
 		public readonly float Weight = weight;
+		/// <summary>Whether the children after the first are added to it.</summary>
+		public readonly bool IsAdditive = isAdditive;
+		/// <summary>A bit for each group that it leaves alone, with all below it.</summary>
+		public ulong Mask;
 		/// <summary>In the order they were added.</summary>
 		public readonly List<AnimationNodeIndex> Children = [];
 	}
 
 	/// <summary>By index; the first is the root.</summary>
 	internal List<Node> Nodes { get; } = [new(null, 1)];
+
+	/// <summary>A bit for each group that a target is in; null while no target is in any.</summary>
+	internal Dictionary<AnimationTargetId, ulong>? Groups { get; private set; }
 
 	/// <summary>The blend that holds all others.</summary>
 	public AnimationNodeIndex Root => new(0);
@@ -36,6 +44,42 @@ public sealed class AnimationGraph
 	/// <summary>Adds a blend below a blend.</summary>
 	/// <exception cref="ArgumentException"><paramref name="parent"/> is not a blend of this graph.</exception>
 	public AnimationNodeIndex AddBlend(float weight, AnimationNodeIndex parent) => Add(new(null, weight), parent);
+
+	/// <summary>
+	/// Adds a blend below a blend that adds its children up: the first is the base, and of each other one the difference to its reference is added,
+	/// times its weight. See <see cref="AnimationClip.RelativeTo"/> for the reference. The weight of the base only says whether it has a part.
+	/// </summary>
+	/// <exception cref="ArgumentException"><paramref name="parent"/> is not a blend of this graph.</exception>
+	public AnimationNodeIndex AddAdditiveBlend(float weight, AnimationNodeIndex parent) => Add(new(null, weight, true), parent);
+
+	/// <summary>Puts a target into a group for <see cref="SetMask"/>. It may be in several.</summary>
+	/// <param name="target">What the group is to hold.</param>
+	/// <param name="group">From 0 to 63.</param>
+	/// <exception cref="ArgumentOutOfRangeException">There is no such group.</exception>
+	public void AddTargetToMaskGroup(AnimationTargetId target, int group)
+	{
+		var bit = Bit(group);
+		Groups ??= [];
+		Groups[target] = Groups.GetValueOrDefault(target) | bit;
+	}
+
+	/// <summary>
+	/// Sets which groups a node leaves alone, with all below it, in place of those that were set before. For a target in one of them the node counts
+	/// as one that does not move it.
+	/// </summary>
+	/// <param name="node">Any node, also <see cref="Root"/>.</param>
+	/// <param name="groups">From 0 to 63. None for a node that leaves nothing alone.</param>
+	/// <exception cref="ArgumentException"><paramref name="node"/> is not a node of this graph.</exception>
+	/// <exception cref="ArgumentOutOfRangeException">There is no such group.</exception>
+	public void SetMask(AnimationNodeIndex node, params ReadOnlySpan<int> groups)
+	{
+		if ((uint)node.Value >= (uint)Nodes.Count)
+			throw new ArgumentException($"There is no node {node.Value} in this graph.", nameof(node));
+		var mask = 0ul;
+		foreach (var group in groups)
+			mask |= Bit(group);
+		Nodes[node.Value].Mask = mask;
+	}
 
 	/// <summary>A graph of one clip, at <paramref name="node"/>.</summary>
 	public static AnimationGraph FromClip(Handle<AnimationClip> clip, out AnimationNodeIndex node)
@@ -53,6 +97,13 @@ public sealed class AnimationGraph
 		for (var i = 0; i < clips.Length; i++)
 			nodes[i] = graph.AddClip(clips[i], 1, graph.Root);
 		return graph;
+	}
+
+	private static ulong Bit(int group)
+	{
+		if (group is < 0 or > 63)
+			throw new ArgumentOutOfRangeException(nameof(group), group, "The groups of a mask are 0 to 63.");
+		return 1ul << group;
 	}
 
 	private AnimationNodeIndex Add(Node node, AnimationNodeIndex parent)

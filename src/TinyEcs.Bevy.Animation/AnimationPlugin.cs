@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Animation;
@@ -56,6 +57,7 @@ public struct AnimationPlugin : IPlugin
 				if (player.Ref.State is not { } state)
 					continue;
 				state.Steps.Clear();
+				state.Groups = null;
 				if (state.Active.Count > 0 && handle.IsValid() && graphs.Value.TryGet(handle.Ref.Value.Graph, out var graph))
 					state.Advance(graph, clips.Value, time.Value.Frame);
 			}
@@ -63,9 +65,10 @@ public struct AnimationPlugin : IPlugin
 
 		app.AddSystem((
 			Query<Data<Transform, Read<AnimatedBy>, Read<AnimationTargetId>>> targets,
-			// For the scheduler: the parts look up the player of each target, and read the clips that it plays.
+			// For the scheduler: the parts look up the player of each target, and read the clips that it plays and the groups of its graph.
 			Query<View<AnimationPlayer>> _,
 			Res<Assets<AnimationClip>> _,
+			Res<Assets<AnimationGraph>> _,
 			Local<TargetWork> work) => work.Value.Run(app, targets.Inner))
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
 	}
@@ -115,6 +118,78 @@ public struct AnimationPlugin : IPlugin
 	private struct Pose
 	{
 		public Blended Translation, Rotation, Scale;
+
+		public void Add(in Pose other, double weight)
+		{
+			if (other.Translation.Weight > 0)
+				Translation.Add(other.Translation.Value, weight, false);
+			if (other.Rotation.Weight > 0)
+				Rotation.Add(other.Rotation.Value, weight, true);
+			if (other.Scale.Weight > 0)
+				Scale.Add(other.Scale.Value, weight, false);
+		}
+	}
+
+	/// <summary>How one property changes, of what was added so far.</summary>
+	private struct Difference
+	{
+		/// <summary>What is to add. A rotation is one in the space of the parent. Its weight only counts in a mix.</summary>
+		public Blended By;
+
+		/// <summary>What it is the difference to, mixed as <see cref="By"/> is, or by the weights of what is summed. Without a weight there is no difference.</summary>
+		public Blended From;
+
+		public Difference(Vector4 value, Vector4 from, bool isRotation)
+		{
+			By.Add(isRotation ? (value.AsQuaternion() * Quaternion.Conjugate(from.AsQuaternion())).AsVector4() : value - from, 1, isRotation);
+			From.Add(from, 1, isRotation);
+		}
+
+		public void Add(in Difference other, double weight, bool isRotation, bool isSum)
+		{
+			if (other.From.Weight == 0)
+				return;
+			if (isSum)
+				By.Value = Sum(From.Weight == 0 && isRotation ? Vector4.UnitW : By.Value, other.By.Value, (float)weight, isRotation);
+			else
+				By.Add(other.By.Value, weight, isRotation);
+			From.Add(other.From.Value, weight, isRotation);
+		}
+
+		/// <summary>Adds it to a pose. Where that has nothing, <see cref="From"/> takes its place.</summary>
+		public readonly void AddTo(ref Blended pose, bool isRotation)
+		{
+			if (From.Weight == 0)
+				return;
+			if (pose.Weight == 0)
+				pose = From;
+			pose.Value = Sum(pose.Value, By.Value, 1, isRotation);
+		}
+
+		// Weights and values are finite, but what is computed of very large ones may not be: that is not added.
+		private static Vector4 Sum(Vector4 value, Vector4 by, float weight, bool isRotation)
+		{
+			if (isRotation)
+			{
+				var turned = (Quaternion.Slerp(Quaternion.Identity, by.AsQuaternion(), weight) * value.AsQuaternion()).AsVector4();
+				var length = turned.LengthSquared();
+				return float.IsNormal(length) ? turned / MathF.Sqrt(length) : value;
+			}
+			var sum = value + weight * by;
+			return AnimationCurve.IsFinite(sum) ? sum : value;
+		}
+	}
+
+	private struct PoseDifference
+	{
+		public Difference Translation, Rotation, Scale;
+
+		public void Add(in PoseDifference other, double weight, bool isSum)
+		{
+			Translation.Add(other.Translation, weight, false, isSum);
+			Rotation.Add(other.Rotation, weight, true, isSum);
+			Scale.Add(other.Scale, weight, false, isSum);
+		}
 	}
 
 	// Each part writes the transforms of its own rows, and only reads players, also when a row has both.
@@ -136,6 +211,7 @@ public struct AnimationPlugin : IPlugin
 		{
 			var lastPlayer = 0ul;
 			ReadOnlySpan<AnimationPlayer.Step> steps = default;
+			Dictionary<AnimationTargetId, ulong>? groups = null;
 			foreach (var (archetype, first, count) in _rows.Of(part, parts))
 			{
 				var transforms = QueryRows.Column<Transform>(archetype).Slice(first, count);
@@ -146,12 +222,12 @@ public struct AnimationPlugin : IPlugin
 					if (players[i].Player != lastPlayer)
 					{
 						lastPlayer = players[i].Player;
-						steps = StepsOf(lastPlayer);
+						steps = StepsOf(lastPlayer, out groups);
 					}
 					if (steps.IsEmpty)
 						continue;
 
-					var pose = Blend(steps, 0, steps.Length, ids[i]);
+					var pose = Blend(steps, 0, steps.Length, ids[i], groups?.GetValueOrDefault(ids[i]) ?? 0);
 					ref var transform = ref transforms[i];
 					if (pose.Translation.Weight > 0)
 						transform.Translation = pose.Translation.Value.AsVector3();
@@ -163,29 +239,31 @@ public struct AnimationPlugin : IPlugin
 			}
 		}
 
-		private ReadOnlySpan<AnimationPlayer.Step> StepsOf(ulong player)
+		private ReadOnlySpan<AnimationPlayer.Step> StepsOf(ulong player, out Dictionary<AnimationTargetId, ulong>? groups)
 		{
+			groups = null;
 			if (!_world.TryGetRow(player, out var archetype, out var row))
 				return default;
 			var players = QueryRows.Column<AnimationPlayer>(archetype);
-			return players.IsEmpty ? default : CollectionsMarshal.AsSpan(players[row].State?.Steps);
+			if (players.IsEmpty || players[row].State is not { } state)
+				return default;
+			groups = state.Groups;
+			return CollectionsMarshal.AsSpan(state.Steps);
 		}
 
-		private static Pose Blend(ReadOnlySpan<AnimationPlayer.Step> steps, int first, int end, AnimationTargetId id)
+		// Without this it is a call for each target, which costs a tenth more when nothing is masked or added.
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		private static Pose Blend(ReadOnlySpan<AnimationPlayer.Step> steps, int first, int end, AnimationTargetId id, ulong groups)
 		{
 			Pose pose = default;
 			for (var i = first; i < end; i = steps[i].End)
 			{
 				ref readonly var step = ref steps[i];
+				if ((step.Mask & groups) != 0)
+					continue;
 				if (step.Clip is null)
 				{
-					var below = Blend(steps, i + 1, step.End, id);
-					if (below.Translation.Weight > 0)
-						pose.Translation.Add(below.Translation.Value, step.Weight, false);
-					if (below.Rotation.Weight > 0)
-						pose.Rotation.Add(below.Rotation.Value, step.Weight, true);
-					if (below.Scale.Weight > 0)
-						pose.Scale.Add(below.Scale.Value, step.Weight, false);
+					pose.Add(step.IsAdditive ? AddUp(steps, i + 1, step.End, id, groups) : Blend(steps, i + 1, step.End, id, groups), step.Weight);
 				}
 				else if (step.Clip.TryGetCurves(id, out var curves))
 				{
@@ -198,6 +276,50 @@ public struct AnimationPlugin : IPlugin
 				}
 			}
 			return pose;
+		}
+
+		/// <summary>The pose of an additive blend.</summary>
+		private static Pose AddUp(ReadOnlySpan<AnimationPlayer.Step> steps, int first, int end, AnimationTargetId id, ulong groups)
+		{
+			Pose pose = default;
+			if (!steps[first].IsAdded)
+			{
+				// Alone in its mix, so its weight does not count.
+				var added = steps[first].End;
+				pose = Blend(steps, first, added, id, groups);
+				first = added;
+			}
+			var difference = DifferenceOf(steps, first, end, id, groups, true);
+			difference.Translation.AddTo(ref pose.Translation, false);
+			difference.Rotation.AddTo(ref pose.Rotation, true);
+			difference.Scale.AddTo(ref pose.Scale, false);
+			return pose;
+		}
+
+		/// <summary>The sum or the mix of the differences of these steps.</summary>
+		private static PoseDifference DifferenceOf(ReadOnlySpan<AnimationPlayer.Step> steps, int first, int end, AnimationTargetId id, ulong groups, bool isSum)
+		{
+			PoseDifference all = default;
+			for (var i = first; i < end; i = steps[i].End)
+			{
+				ref readonly var step = ref steps[i];
+				if ((step.Mask & groups) != 0)
+					continue;
+				PoseDifference one = default;
+				if (step.Clip is null)
+					one = DifferenceOf(steps, i + 1, step.End, id, groups, step.IsAdditive);
+				else if (step.Clip.TryGetCurves(id, out var curves))
+				{
+					if (curves.Translation is not null)
+						one.Translation = new(curves.Translation.Sample(step.Time), curves.TranslationFrom, false);
+					if (curves.Rotation is not null)
+						one.Rotation = new(curves.Rotation.Sample(step.Time), curves.RotationFrom, true);
+					if (curves.Scale is not null)
+						one.Scale = new(curves.Scale.Sample(step.Time), curves.ScaleFrom, false);
+				}
+				all.Add(one, step.Weight, isSum);
+			}
+			return all;
 		}
 	}
 }
