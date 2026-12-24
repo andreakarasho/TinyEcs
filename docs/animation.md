@@ -314,7 +314,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
 .InStage(Stage.Startup).Build();
 ```
 
-- A curve moves the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces): the first three relative to the parent, and overwrites what was there. Put the coin below a parent to place it.
+- A curve moves the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces), and overwrites what was there. The first three are relative to the parent. Put the coin below a parent to place it.
 - The times are seconds, not below 0, and grow. `Interpolation.Linear` is the default, and turns the short way round. `Step` holds each value until the next. `CubicSpline` takes three values for each key, as in glTF: in-tangent, value, out-tangent. What is no curve throws an
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
@@ -471,6 +471,7 @@ app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<Sta
 ```
 
 Leave out what does not move: `Positions`, `Normals` and `Tangents` may each be null. For a face that no clip moves, the `Mesh3d`, its material, `MorphWeights` and `MeshMorphWeights` are enough. For one of several meshes put the weights on one entity, and name it in the `Reference` of each `MeshMorphWeights`.
+When a clip moves them and that entity has no `Mesh3d`, which brings a `Transform`, insert a `Transform` too: an animation moves only what has one.
 
 | When | the mesh is drawn |
 |---|---|
@@ -491,8 +492,8 @@ What `Spawn` returns has an `AnimationPlayer` that plays nothing yet, and the `A
 - A node without a name is animated as well: its name for the clips is "node 7", after its place in the file. Of sisters with the same name all but the first get their place appended, "Arm 7".
 - A mesh whose skin has joints outside of the spawned scene is drawn unbent, which is a warning.
 - `Targets()` gives the ids of its nodes, which clips and [masks](#a-part-of-the-body) know them by.
-- **Faces:** a mesh may have parts with morph targets and parts without, as a head and its collar: the latter stay at rest. Two parts with different numbers of targets throw, and so do weights that are not as many as the targets. Names in `extras.targetNames` that do not fit are ignored, and an animation of weights for a mesh without targets
-  is left out, both with a warning. A mesh without normals gets those of flat triangles, at rest and moved.
+- **Faces:** a mesh may have parts with morph targets and parts without, as a head and its collar: the latter stay at rest. Two parts with different numbers of targets throw, and so do weights that are not as many as the targets. Names in `extras.targetNames` that do not fit are ignored, and weights of a mesh without targets,
+  be it those that the file begins with or an animation of them, are left out, all with a warning. A mesh without normals gets those of flat triangles, at rest and moved.
 - Not read, with a warning: what morph targets do to colours and UVs, and more than four joints for a vertex (`JOINTS_1`).
 
 ### Animations from another file
@@ -518,7 +519,7 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 
 They are in `knight.Animations` and in the graph of the knight then, beside its own, and `Unload` removes them too. Nothing else of those files is added, so they may have a mesh in them. Outside of systems it is `knight.AddAnimations(path, clips, graphs, "Walk")`. Both change the `Gltf`: a system that has it as a resource asks for `ResMut<Gltf>`, not for `Res<Gltf>`.
 
-- **The names have to be the same** from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. `Warnings` says how many of the nodes that the animations move the character does not have, and names the first. Nodes without a name, all but the first of sisters with
+- **The names have to be the same** from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. `Warnings` says how many of the nodes that the animations move the character does not have, and names the first. It also names the first animation that moves another number of [weights](#faces) than the mesh of the node has morph targets. Nodes without a name, all but the first of sisters with
   one name, and what is below them are known by [places in the file](#gltf-files), and fit only when those are the same.
 - **Load first, then spawn.** `Spawn` gives an `AnimationTargetId` and an `AnimatedBy` to the nodes that one of the animations moves by then. What was spawned before does not get those of the new ones.
 - **Give the name when there is one animation.** Mixamo calls each one "mixamo.com": without a name of yours several files have animations of the same name, and `Animation(name)` and `Clip(name)` give the first of them. For a file with several animations a name throws.
@@ -537,7 +538,7 @@ They are in `knight.Animations` and in the graph of the knight then, beside its 
 8. *Do you move it yourself?* What a system of yours writes into the same `Transform` before `AnimationSystems.Animate` is overwritten.
 9. *Is it left out by a [mask](#a-part-of-the-body)?* Of the node, or of one above it. *Silent.*
 10. *Is it added, and holds one pose?* That is no difference to itself: see [`RelativeTo`](#on-top-of-others). *Silent.*
-11. *Is it a [face](#faces)?* Without a `MeshMorphWeights` beside the `Mesh3d` the `MorphWeights` move nothing. The entity with the weights needs the `AnimationTargetId` and the `AnimatedBy`, not each of the meshes that show them. *Silent.* A mesh for whose targets the GPU has no room stays at rest, which is reported.
+11. *Is it a [face](#faces)?* Without a `MeshMorphWeights` beside the `Mesh3d` the `MorphWeights` move nothing. The entity with the weights needs a `Transform`, the `AnimationTargetId` and the `AnimatedBy`, not each of the meshes that show them. *Silent.* A mesh for whose targets the GPU has no room stays at rest, which is reported.
 
 When an [event](#events) does not come: is the observer one of `On<T>`, does its animation have a weight above 0, and is it not after the `Duration`? *Silent.*
 
@@ -560,7 +561,7 @@ What the same characters cost more when they do more than walk, measured when th
 | The same with a mask on the second only, as for a fade | 0.08 ms |
 | Breathing [on top](#on-top-of-others), which moves 3 joints | 0.27 ms |
 | An animation of all 24 joints on top | 0.4 ms |
-| A [face](#faces) of 52 expressions that the walk moves too, about five of them on at a time | 0.1 to 0.25 ms |
+| A [face](#faces) of 52 expressions that the walk moves too, about five of them on at a time | 0.2 to 0.25 ms |
 
 - A character outside of the view costs the CPU as much as one in it, but it is not drawn. For a crowd far away stop the players, and despawn whom nobody will miss.
 - The GPU bends each vertex anew in each pass: once for the picture, once for each shadow map that sees it, and once for the prepass.
@@ -588,7 +589,7 @@ What the same characters cost more when they do more than walk, measured when th
 17. *Events are for the player* alone. Bevy has some for a target too: put into the event which foot it is.
 18. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it.
 19. *`MorphWeights`* lie in `TinyEcs.Bevy`, beside `Transform`, so that animations need no renderer. There may be more than 256 of them. Each entity has its own, as with the player.
-20. *`MeshMorphWeights`* without a `Reference` shows the weights of its own entity.
+20. *`MeshMorphWeights`* without a `Reference` shows the weights of its own entity. In Bevy it can hold weights itself; here they are always in a `MorphWeights`.
 21. *`Mesh.MorphTargets`* is a list of targets, each with a name and arrays of its own that may be null. In Bevy all differences are one flat list, and the names lie apart. `ComputeMorphNormals`, and `Gltf.MorphTarget`, which finds an expression by its name, are not in Bevy.
 22. *The box for culling follows the face.* Bevy leaves that of the resting mesh, so that what a target moves out of it vanishes at the edge of the screen.
 23. *What the GPU gets.* 24 bytes for each vertex and target instead of 48, with normals and tangents as half floats, and only the expressions that are on, not all.

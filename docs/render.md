@@ -1513,7 +1513,7 @@ Depth of field costs more, the wider the blur. With every pixel at the widest, b
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
-object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: 0.94 seconds on
+object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: about a second on
 DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. It is the same one for both, so the second of them compiles nothing. So a game
 freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
 each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that.
@@ -1850,7 +1850,7 @@ Five things changed when [faces](animation.md#faces) began to move. The first th
 
 - **The weights of the file show** from the first frame on.
 - **They are always drawn as bent meshes are**, also while all weights are 0. So a vertex shader of yours gets `SKINNED` for them, with [what that means](animation.md#a-shader-of-your-own): changes of `x_axis` to `origin` before `mesh3d_vertex` do not count, and one that reads the `previous_` axes is left out of the prepass.
-- **A file with damaged morph targets throws** an `InvalidDataException`, as with wrong numbers of targets or weights.
+- **A file with damaged morph targets throws** an `InvalidDataException`, as with wrong numbers of targets or weights. Weights of a mesh that has no targets are only left out, with a warning.
 - **A device of yours** has to let a vertex shader of 3D read three storage buffers instead of one, also for characters without a face. Nothing else is new. If you bring your own shaders, `tinyecs::mesh3d_vertex` with `SKINNED` has [more to do](#shaders-1).
 - **On DirectX 12 the first bent mesh** takes a little longer to compile, also a character without a face: in one measurement its shader for shadow maps 41 instead of 23 ms, that for the prepass 69 instead of 45, and the lit one 0.93 instead of 0.91 seconds, which is less than two runs differ.
 

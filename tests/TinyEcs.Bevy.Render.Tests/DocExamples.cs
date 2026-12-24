@@ -1353,14 +1353,14 @@ public class DocExamples
 				new() { Name = "flat", Positions = [.. ball.Positions.Select(at => new Vector3(0, -at.Y / 2, 0))] },
 			];
 			ball.ComputeMorphNormals();   // or the light on it stays that of a round one
-		
+
 			var id = AnimationTargetId.FromNames("Ball");
 			var clip = new AnimationClip();
 			clip.AddCurve(id, AnimationCurve.Weights([0, 0.5f, 1], [0, 0, 1, 1, 0, 0], 2));   // three keys of two weights
 			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
 			AnimationPlayer player = new();
 			player.Play(node).Repeat();
-		
+
 			var entity = commands.Spawn()
 				.Insert(new Mesh3d { Mesh = meshes.Value.Add(ball) })
 				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(Color.FromHex(0xD03030FF)) })
@@ -1387,6 +1387,37 @@ public class DocExamples
 		Assert.True(app.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(Only<MeshMorphWeights>(app)).Mesh, out var mesh));
 		Assert.All(mesh.MorphTargets!, target => Assert.Contains(target.Normals!, by => by.Length() > 0.1f));
 		Assert.Empty(h.Errors);
+	}
+
+	// The weights of a face of several meshes, on an entity that is none of them: a clip moves what has a Transform.
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void WeightsOnAnEntityWithoutAMesh(bool hasTransform)
+	{
+		using var h = NewAnimated();
+		var (app, world) = (h.App, h.App.GetWorld());
+		var id = AnimationTargetId.FromNames("Face");
+		var clip = new AnimationClip();
+		clip.AddCurve(id, AnimationCurve.Weights([0, 1], [0, 1], 1));
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		AnimationPlayer player = new();
+		player.Play(node);
+		var face = world.Entity().Set(new MorphWeights(0)).Set(id).Set(player).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) });
+		face.Set(new AnimatedBy { Player = face.ID });
+		if (hasTransform)
+			face.Set(new Transform());
+		var ball = Mesh.Sphere(1);
+		ball.MorphTargets = [new() { Positions = [.. ball.Positions.Select(at => new Vector3(at.X, 0, 0))] }];
+		var shown = world.Entity().Set(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(ball) }).Set(new MeshMaterial3d<StandardMaterial>()).Set(new MeshMorphWeights { Reference = face.ID });
+		app.Update();
+
+		app.GetResource<Time>().Frame = 0.5f;
+		app.Update();
+
+		Assert.Equal(hasTransform ? 0.5f : 0, face.Get<MorphWeights>()[0]);
+		var box = shown.Get<Aabb>();
+		Assert.Equal(ball.Positions.Max(at => at.X) * (hasTransform ? 1.5f : 1), box.Center.X + box.HalfExtents.X, 1e-4f);
 	}
 
 	[GpuFact]
