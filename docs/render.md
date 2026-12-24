@@ -10,13 +10,13 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 |---|---|---|
 | `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Animation` | Moves models with joints and faces, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Sdl` | The window, input, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; fonts and text measuring | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
 
@@ -234,6 +234,56 @@ var panel = new Sprite
   anchors the fitted image.
 - An image that is missing, was removed or is not there yet draws nothing, without an error.
 
+## Text in the world
+
+A `Text2d` is text that lies among sprites and meshes, as the name above a head: 2D cameras show it, with its `Transform`, `Visibility` and `RenderLayers`, and
+a higher Z is in front. For text that stays on the screen use [the UI](#the-ui).
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
+{
+    var roboto = fonts.Value.Add(Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+    commands.Spawn()
+        .Insert(new Text2d("Pepe") { Font = roboto, FontSize = 24, Color = Color.Green })
+        .Insert(Transform.FromXYZ(0, 40, 1));
+
+    commands.Spawn()
+        .Insert(new Text2d("Three lines at most, each in the middle, that wrap where the box ends.") { Font = roboto, Justify = Justify.Center })
+        .Insert(new TextBounds { Width = 150, Height = 60 })
+        .Insert(Anchor.TopCenter)
+        .Insert(Transform.FromXY(0, -20));
+})
+.InStage(Stage.Startup).Build();
+```
+
+| Field | |
+|---|---|
+| `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
+| `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
+
+`TextBounds` is a box to stay in. With a `Width` lines wrap, and with a `Height` those that begin below it are left out. The `Anchor`, the centre unless
+set, is a point of this box, or of the text itself. Write a text in place, without `SetChanged`; a frame allocates nothing but the string that you make:
+
+```csharp
+app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
+{
+    foreach (var (text, score) in texts)
+        text.Ref.Value = $"{score.Ref.Value.Points} points";
+})
+.InStage(Stage.Update).Build();
+```
+
+- **Sharp at any zoom.** Letters are made in the size that each camera shows them in: with its zoom, the scale of the window and that of the entity counted. The nearest quarter of a pixel is
+  taken, and in letters above 64 pixels the nearest of 16 steps between two powers of two, so that a zoom does not make new ones in every frame. Upright text is moved to whole pixels, so a slow
+  one goes in steps of a pixel. What is turned lies between them and is a little softer. Above 512 pixels letters are stretched.
+- **Blending** is in linear light, as for a sprite. The UI blends sRGB bytes, as a browser does: the same dark text on a light ground is a little thinner here, and light text on a dark ground a little bolder.
+- **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
+- **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
+- **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. Not there yet: parts of a text with a font or colour of their own (`TextSpan`), `Justify.Justified`, `Start` and `End`,
+  another way to break lines, shadows, a background, and a line height or letter spacing.
+
 ## Meshes and materials
 
 A `Mesh2d` says what is drawn, a `MeshMaterial2d<T>` with what. `ColorMaterial` is built in:
@@ -378,7 +428,7 @@ app.GetResource<SdlWindow>().Dispose();
   a small one, can come out in the wrong order.
 
 The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--screenshot out.png` writes a
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -677,6 +727,8 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   there are `Gltf.FromFile` and `Unload`, which take the three `Assets<T>`, and those of clips and graphs for a file with animations.
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
+- **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
 - **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
@@ -733,8 +785,8 @@ unless you set `Nearest` (blocky, for pixel art); `AddressMode` is `ClampToEdge`
 `Repeat` or `MirrorRepeat`, and `AddressModeV` another one from top to bottom. A file that
 cannot be decoded throws `InvalidDataException`.
 
-- A file is read and decoded in the call: load large ones before the game starts. Load only files you
-  trust; the decoder is not made for malicious ones.
+- A file is read and decoded in the call: load large ones before the game starts, or in the background with an [`AssetServer`](bevy.md#loading-files--assetserver),
+  `server.Value.Load<Image>("pepe.png")`. Load only files you trust; the decoder is not made for malicious ones.
 - A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
 - `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
@@ -808,6 +860,8 @@ var grain = new Shader
 - `#ifdef NAME` keeps its lines when `NAME` is defined, `#else` the others. They nest.
   There is no `#define`, `#ifndef` or `#if`.
 - An error names the line, and the shader when it is an imported one.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads `.wgsl` files. One that others import needs its name, `server.Value.Load<Shader>("noise.wgsl", shader => shader.ImportName = "noise")`,
+  and has to be there first: what is drawn before is reported as an unknown import, and is right once it has come.
 
 ### Texture atlases
 
@@ -1157,6 +1211,67 @@ commands.Spawn()
 `CalculateBounds`, `Propagate` and `Check` of `VisibilitySystems`, after
 `TransformSystems.Propagate`. A system that computes `Bounds2d` joins `CalculateBounds`.
 
+## Gizmos
+
+Lines to see what a game does: take `Gizmos` in any system, and what you draw is there for this frame, in 2D and in 3D cameras.
+
+```csharp
+app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+{
+    gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+    foreach (var (_, global, velocity) in movers)
+    {
+        var at = global.Ref.Translation;
+        gizmos.Axes(global.Ref.Value, 1);
+        gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+        gizmos.Sphere(at, 2, Color.Green);
+    }
+})
+.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+```
+
+| Call | Draws |
+|---|---|
+| `Line`, `Line2d` | A line. |
+| `Rect`, `Rect2d`, `Circle`, `Circle2d` | A rectangle or a circle around a point, in the plane of X and Y before its rotation. |
+| `Arc2d`, `Arc3d` | A part of a circle: from the top, or from X around Y, counter-clockwise for an angle above 0. |
+| `Sphere` | Three circles. |
+| `Cube` | The unit cube with a `Transform`, or the matrix of a `GlobalTransform`. |
+| `Grid`, `Grid2d` | The lines between cells; with `outerEdges: true` those around them too. |
+| `Arrow`, `Arrow2d` | A line with a tip. |
+| `Axes`, `Axes2d` | The axes of a transform: X red, Y green, Z blue. |
+
+What ends in `2d` takes a `Vector2` and lies at a Z of 0. How the lines look is a setting of their group, in the resource `GizmoConfigStore`. `Gizmos` has one, and a struct of yours names another:
+
+```csharp
+struct PhysicsGizmos;
+
+app.AddSystem((ResMut<GizmoConfigStore> store) =>
+{
+    var config = store.Value.Config<PhysicsGizmos>();
+    config.Line.Width = 4;                        // physical pixels, 2 unless set
+    config.DepthBias = -1;                        // over what is in front of them, in 3D
+    config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+    store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+    store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+})
+.InStage(Stage.Startup).Build();
+app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+```
+
+- **All off:** `store.Value.Enabled = false`.
+- **`DepthBias`** goes from -1 to 1. At 0 what is in front of a line hides it, at -1 nothing does; a little below 0, as -0.01, shows a line that lies on a surface whole. 2D cameras always draw the lines over everything.
+- **Boxes.** `AabbGizmoConfigGroup` shows what an entity is culled by, if some camera sees it: its `Aabb` in 3D cameras, its `Bounds2d` in 2D ones. `DefaultColor` gives all of them one colour.
+- **Which cameras.** Every one that has a layer of the group, 2D and 3D: with one of each, give the group a layer that only one of them has.
+- **Several systems** draw at the same time, without waiting for each other. The lines come in the order in which the systems were added, the last on top. A system that takes `ResMut<GizmoConfigStore>` runs
+  alone among them. Do not share one `Gizmos` between threads of your own.
+- **Effects.** The lines are the last thing in the pass of a camera, as in Bevy. Bloom, TAA, motion blur, depth of field, the tone curve and FXAA come after them, and change them as anything else: a colour
+  is not exactly the one you gave when the camera has `Hdr`. They write no depth, so to an effect that reads it they are as far as what is behind them. The UI is drawn over them.
+- **For this frame** means until it is drawn. What is drawn in a [schedule](#schedules) of yours, as a fixed step, is there only in frames in which it ran, and what is drawn in `RenderStages.Extract` or later comes in the next frame.
+- A line with an end that is infinite or not a number is left out. One that begins behind the camera is cut where the view begins.
+- Not there yet, unlike in Bevy: dashed lines, joints between lines, colours that change along a line, a width in metres, gizmos that stay, `ShowAabbGizmo` for a single entity, and those of lights, and the shapes that are not in the table.
+
 ## The UI
 
 `UiRenderPlugin` paints everything of [the UI](ui.md) over the cameras, and feeds it the size
@@ -1228,6 +1343,8 @@ painter with a buffer of its own.
 
 - A `Font` is a TTF or OTF file. Load only files you trust: the glyphs inside are read without a check,
   so a malicious one can end the process.
+- An [`AssetServer`](bevy.md#loading-files--assetserver) loads one in the background: `fonts.Register(1, server.Load<Font>("Roboto-Regular.ttf"))`, where `fonts` is the `UiFontRegistry`. Text with that
+  number takes no space until the font is there.
 - A size is the height from the font's ascender to its descender, not the em, so the same
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
@@ -1347,7 +1464,7 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `PointerOut` when the mouse leaves the window,
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`, a `PointerOut` when the mouse leaves the window,
 an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
@@ -1403,6 +1520,87 @@ app.AddSystem((EventReader<CharInput> chars) =>
 
 When the window loses the focus, all keys and buttons are let go.
 
+### Gamepads
+
+Ask the plugin for them. They are off otherwise, because starting them takes SDL about 0.1 seconds:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Gamepads = true });
+```
+
+Each pad is an entity with a `Gamepad` and a `GamepadSettings`. `GamepadConnectionEvent` tells when one is
+plugged in, those that were there at the start included, and when one goes away. A game with one player
+for each pad:
+
+```csharp
+struct Player { public ulong Pad; }
+
+var known = new HashSet<ulong>();
+app.AddSystem((EventReader<GamepadConnectionEvent> events, Commands commands) =>
+{
+    foreach (var e in events)
+        if (e.Connected && known.Add(e.Gamepad)) // a pad that comes back is the same entity
+            commands.Spawn().Insert(new Player { Pad = e.Gamepad }).Insert(Transform.FromXY(0, 0));
+})
+.InStage(Stage.Update).Build();
+
+app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads, EventWriter<GamepadRumbleRequest> rumble, Res<Time> time) =>
+{
+    foreach (var (_, player, transform) in players)
+    {
+        if (!pads.TryGet(player.Ref.Pad, out var row))
+            continue; // unplugged
+        row.Deconstruct(out var pad);
+        var speed = 200 + 300 * pad.Ref.Get(GamepadButton.RightTrigger2);
+        transform.Ref.Translation += new Vector3(pad.Ref.LeftStick, 0) * speed * time.Value.Frame;
+        if (pad.Ref.JustPressed(GamepadButton.South))
+            rumble.Send(GamepadRumbleRequest.Add(player.Ref.Pad, TimeSpan.FromSeconds(0.2), new(StrongMotor: 0.8f, WeakMotor: 0.3f)));
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+| `Gamepad` | |
+|---|---|
+| `Pressed`, `JustPressed`, `JustReleased` | Of a `GamepadButton`. `Pressed` is true from the first frame on, as in Bevy and unlike `KeyboardInput.IsPressed`. |
+| `LeftStick`, `RightStick`, `DPad` | A `Vector2`; right and up are positive. A corner can be longer than 1. |
+| `Get` | The value of a button, from 0 to 1, or of an axis, from -1 to 1. The triggers are `LeftTrigger2` and `RightTrigger2`. |
+| `Name`, `Kind`, `VendorId`, `ProductId` | `Kind` is `Xbox`, `PlayStation`, `Nintendo` or `Unknown`. Buttons are places: `South` says A on an Xbox pad and B on a Nintendo one. |
+
+- **Between two frames.** A button tapped in that time is `JustPressed` and `JustReleased` in one frame, and not `Pressed`. Of a stick only the last place counts.
+- **Unplugged.** In the frame of the event the pad is still there, with everything released; in the next one the entity has no `Gamepad`. It keeps its
+  `GamepadSettings` and whatever you gave it, and gets the `Gamepad` back when the same pad is plugged in again. Two pads of one model are told apart by their serial
+  number; those without one take the entities in the order they come back. If you despawn the entity, the pad is gone for the game until it is plugged in again: when you
+  clear a level, leave out what has a `GamepadSettings`.
+- **Without the focus** nothing is held and no motor turns, as for keys. When the focus comes back, a button that is still held counts once it was let go; sticks and
+  triggers are where they are.
+- **Rumble.** Rumbles at the same time add up, to 1 at most. `GamepadRumbleRequest.Stop(pad)` ends all of them. A pad without motors ignores them.
+- **A joystick that SDL does not know as a gamepad**, such as a flight stick, is not there. SDL reads the mapping of an unusual pad from the environment variable
+  `SDL_GAMECONTROLLERCONFIG`.
+- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights, the battery, and moving the focus of the UI with a pad.
+
+A stick at rest is never quite at 0. `GamepadSettings`, on the entity of the pad, says what counts, with the defaults of Bevy:
+
+```csharp
+app.AddSystem((Query<Data<GamepadSettings>> pads) =>
+{
+    foreach (var (_, settings) in pads)
+    {
+        settings.Ref.DefaultAxisSettings = new() { DeadzoneLowerbound = -0.15f, DeadzoneUpperbound = 0.15f };
+        settings.Ref.ButtonSettings = new() { [GamepadButton.RightTrigger2] = new() { PressThreshold = 0.3f, ReleaseThreshold = 0.2f } };
+    }
+})
+.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.F1)).Build();
+```
+
+| | Default | |
+|---|---|---|
+| `DefaultAxisSettings` | dead zone ±0.05, live zone ±1, threshold 0.01 | In the dead zone a stick is at 0, from the live zone on at 1; between, the value goes evenly from 0 to 1, so there is no jump at the edge. |
+| `DefaultButtonSettings` | pressed at 0.75, released at 0.65 | When a trigger counts as pressed. |
+| `DefaultButtonAxisSettings` | 0 up to 0.05, 1 from 0.95, threshold 0.01 | The value of a trigger. |
+
+`AxisSettings`, `ButtonSettings` and `ButtonAxisSettings` hold those of single axes and buttons. A change smaller than the threshold is ignored; one that ends at 0 or 1 never is.
+
 ### Clipboard
 
 `SdlClipboard.Get()` and `Set(text)` reach the clipboard of the system while the window
@@ -1443,6 +1641,9 @@ and does what `SdlWindowPlugin` does:
   `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
   pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
   (`TimePlugin`).
+- Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
+  happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
+  motors. The entities, dead zones and edges are made from that.
 - Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
 - Fill `Handle`, and keep it, `LogicalSize`, `ScaleFactor` and `Focused` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
@@ -1460,7 +1661,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    [shaders compile](#the-render-app).
 2. **The order of the plugins.** `WgpuPlugin` comes before all else that draws, and before the first entity is spawned: one spawned earlier lacks
    what it needs. *Silent.*
-3. **A camera of the right kind.** A `Camera2d` draws `Sprite` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
+3. **A camera of the right kind.** A `Camera2d` draws `Sprite`, `Text2d` and `Mesh2d`, a `Camera3d` draws `Mesh3d`, and neither draws the other's. Cameras of
    a glTF file have `IsActive = false`. *Silent.*
 4. **The material.** A mesh without a `MeshMaterial3d<T>` or `MeshMaterial2d<T>` draws nothing, and so does one whose `MaterialPlugin<T>` or
    `Material2dPlugin<T>` was not added: only that plugin knows the type. *Silent*, but asking for its `Assets<T>` throws unless you added those yourself.
@@ -1469,7 +1670,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    material. *Silent.*
 6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
    of yours is at the origin, inside of what is there too. In 2D one unit is a pixel, so a mesh of size 1 is a dot. A scale of 0, as in
-   `default(Transform)`, shows nothing. *Silent.*
+   `default(Transform)`, shows nothing. *Silent.* The [boxes of everything](#gizmos) show where things are.
 7. **The side.** The back of a triangle is not drawn: a `Mesh.Plane3d` cannot be seen from below. `CullMode.None` shows both.
 8. **Hidden.** A `Visibility.Hidden` of it or of a parent, or `RenderLayers` that it shares with no camera. *Silent.*
 9. **Covered.** A camera of a higher `Order` clears what those before it drew, unless its `ClearColor` is `ClearColorConfig.None`.
@@ -1970,6 +2171,8 @@ Five things changed when [faces](animation.md#faces) began to move. The first th
 - **A device of yours** has to let a vertex shader of 3D read three storage buffers instead of one, also for characters without a face. Nothing else is new. If you bring your own shaders, `tinyecs::mesh3d_vertex` with `SKINNED` has [more to do](#shaders-1).
 - **On DirectX 12 the first bent mesh** takes a little longer to compile, also a character without a face: in one measurement its shader for shadow maps 41 instead of 23 ms, that for the prepass 69 instead of 45, and the lit one 0.93 instead of 0.91 seconds, which is less than two runs differ.
 
+One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
+
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
 `RenderPlugin` had added `TransformPlugin`, `CameraPlugin` and the assets by then: a game that goes on without drawing adds what it needs of them.
 
@@ -2027,7 +2230,7 @@ Five things changed when [faces](animation.md#faces) began to move. The first th
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No gamepads, no text in the world (`Text2d`), no output for HDR screens: the window has 8 bits for each colour.
+- One window. No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

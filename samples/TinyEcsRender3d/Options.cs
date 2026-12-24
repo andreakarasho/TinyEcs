@@ -5,13 +5,13 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
@@ -30,7 +30,8 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
 		                     there is no MSAA. A --sky needs sky or light
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
-		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 9 to turn each effect on and off
+		  --gizmos           the box of everything, and the axes of what turns, as with the key G
+		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 9 to turn each effect on and off, G the gizmos
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
@@ -38,7 +39,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 	{
 		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null;
 		float? range = null;
-		var (still, faces) = (false, false);
+		var (still, faces, gizmos) = (false, false, false);
 		string? screenshot = null, model = null, sky = null;
 		float? scale = null;
 		Tonemapping? tonemapping = null;
@@ -98,6 +99,10 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					break;
 				case "--faces":
 					faces = true;
+					i--;
+					break;
+				case "--gizmos":
+					gizmos = true;
 					i--;
 					break;
 				case "--screenshot":
@@ -165,6 +170,6 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos) : null;
 	}
 }

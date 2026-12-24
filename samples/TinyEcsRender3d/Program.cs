@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos) = options;
 if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -46,6 +46,7 @@ app.AddPlugin(new WgpuPlugin());
 app.AddPlugin(new PbrPlugin());
 app.AddPlugin(new AnimationPlugin());
 app.AddPlugin(new EffectsPlugin { On = effects, Sky = sky, Visibility = count is null ? 150 : 400 });
+app.AddPlugin(new DebugLinesPlugin { On = gizmos });
 
 RenderTarget target = default;
 if (screenshot is not null)

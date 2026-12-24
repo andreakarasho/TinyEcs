@@ -1,7 +1,6 @@
 using System.Text;
-using TinyEcs.Bevy.UI.Paint;
 
-namespace TinyEcs.Bevy.UI.Render;
+namespace TinyEcs.Bevy.Render;
 
 /// <summary>A line of a text: its characters, without the line break or the spaces it was wrapped at.</summary>
 internal struct TextLine
@@ -13,16 +12,15 @@ internal struct TextLine
 /// <summary>Breaks text into lines, for measuring and painting alike.</summary>
 internal static class LineBreaker
 {
-	/// <summary>Replaces <paramref name="lines"/> with the lines of <paramref name="text"/>, at least one. Only
-	/// <see cref="TextWrapMode.Words"/> looks at <paramref name="maxWidth"/>, and 0 or less is no limit. A word wider
-	/// than it breaks between letters. A high surrogate that ends the text is left out.</summary>
-	public static void Break(Font font, ReadOnlySpan<char> text, float px, float letterSpacing, float maxWidth, TextWrapMode wrap, List<TextLine> lines)
+	/// <summary>Replaces <paramref name="lines"/> with the lines of <paramref name="text"/>, at least one. They wrap
+	/// at spaces to stay within <paramref name="maxWidth"/>; 0 or less is no limit. A word wider than it breaks between letters. A high surrogate that ends the text is left out.</summary>
+	public static void Break(Font font, ReadOnlySpan<char> text, float px, float letterSpacing, float maxWidth, List<TextLine> lines)
 	{
 		lines.Clear();
 		// The first half of a character that is not whole yet: the editor measures every prefix.
 		if (text.Length > 0 && char.IsHighSurrogate(text[^1]))
 			text = text[..^1];
-		if (wrap != TextWrapMode.Words || maxWidth <= 0)
+		if (maxWidth <= 0)
 			maxWidth = float.PositiveInfinity;
 
 		int start = 0, i = 0, previous = -1;

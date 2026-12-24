@@ -9,7 +9,7 @@ using UiNode = TinyEcs.Bevy.UI.Node;
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>
-/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
+/// One picture of 128x128 with everything of 3D in it, sprites, a text, gizmos and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
 /// mesh shows, two cameras beside each other and one for the sprites over them, two bars that a clip bends, and two faces that it moves, one of them on a skeleton.
 /// </summary>
 internal static class WholeScene
@@ -117,6 +117,13 @@ internal static class WholeScene
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));
+		world.Entity().Set(Transform.FromXYZ(-44, -46, 2)).Set(new Text2d("2D\ntext") { Font = app.GetResource<Assets<Font>>().Add(FontTests.Roboto), FontSize = 12, Justify = Justify.Center });
+		app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
+		app.AddSystem((Gizmos gizmos) =>
+		{
+			gizmos.Axes(Transform.FromXYZ(-1.2f, 1.2f, 0), 1);
+			gizmos.Line(new(0, 0, 20), new(0, 0.5f, -5), Color.Red); // from behind the camera
+		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
 			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
 		return h;

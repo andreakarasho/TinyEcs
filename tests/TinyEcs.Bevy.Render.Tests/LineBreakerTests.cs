@@ -1,5 +1,4 @@
 using TinyEcs.Bevy.UI.Paint;
-using TinyEcs.Bevy.UI.Render;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
@@ -11,7 +10,7 @@ public class LineBreakerTests
 	{
 		// Not empty: Break replaces what was there.
 		var lines = new List<TextLine> { default };
-		LineBreaker.Break(Roboto, text, 20, letterSpacing, maxWidth, wrap, lines);
+		LineBreaker.Break(Roboto, text, 20, letterSpacing, wrap == TextWrapMode.Words ? maxWidth : 0, lines);
 		return lines;
 	}
 

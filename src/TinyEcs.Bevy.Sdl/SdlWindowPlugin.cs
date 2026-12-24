@@ -17,6 +17,11 @@ public struct SdlWindowPlugin : IPlugin
 	public Vector2 Size;
 	/// <summary>Vertical sync.</summary>
 	public PresentMode PresentMode;
+	/// <summary>
+	/// Also feeds the gamepads that are plugged in, <see cref="Gamepad"/>. Off unless asked for: starting them takes SDL
+	/// about 0.1 seconds. When it cannot, <c>App.ReportError</c> says so and the game runs without them.
+	/// </summary>
+	public bool Gamepads;
 	/// <summary>For tests: the window never shows.</summary>
 	internal bool Hidden;
 
@@ -31,13 +36,18 @@ public struct SdlWindowPlugin : IPlugin
 		var sdl = new SdlWindow(app.GetWorld(), window, Hidden);
 
 		app.AddPlugin(new InputPlugin());
+		if (Gamepads)
+			sdl.Gamepads = SdlGamepads.Start(app);
 		if (!app.HasResource<Time>())
 			app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<WindowEvents>())
 			app.AddResource(new WindowEvents());
 		app.AddResource(sdl);
 		app.AddSystem((Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
-				EventWriter<CharInput> text, ResMut<WindowEvents> events) => sdl.Pump(windows, time, mouse, keyboard, text, events))
+				ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events) => sdl.Pump(windows, time, mouse, keyboard, gamepads, text, events))
 			.InStage(InputPlugin.FeedStage).InSet(InputPlugin.FeedSet).SingleThreaded().Build();
+		if (sdl.Gamepads is { } pads)
+			app.AddSystem((Res<GamepadInput> input) => pads.Rumble(input.Value))
+				.InStage(InputPlugin.FeedStage).After(InputPlugin.GamepadSet).SingleThreaded().Build();
 	}
 }

@@ -36,7 +36,7 @@ public struct Sprite
 }
 
 /// <summary>
-/// Component: the point of a sprite that is at its <see cref="Transform"/>, in sizes of the sprite from its
+/// Component: the point of a <see cref="Sprite"/> or <see cref="Text2d"/> that is at its <see cref="Transform"/>, in sizes of it from its
 /// centre, Y up. The default is <see cref="Center"/>.
 /// </summary>
 public record struct Anchor

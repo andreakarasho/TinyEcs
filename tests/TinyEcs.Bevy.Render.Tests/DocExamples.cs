@@ -233,6 +233,116 @@ public class DocExamples
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
 	}
 
+	private struct PhysicsGizmos;
+
+	private struct Speed
+	{
+		public Vector3 Value;
+	}
+
+	[GpuFact]
+	public void GizmosIn3d()
+	{
+		using var h = new RenderHarness(100, 100, camera: false);
+		var app = h.App;
+		app.GetWorld().Entity().Set(Transform.FromXYZ(0, 6, 8).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new Camera3d())
+			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		app.GetWorld().Entity().Set(Transform.FromXYZ(1, 1, 0)).Set(new Speed { Value = new(-3, 0, 0) });
+		app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+		{
+			gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+			foreach (var (_, global, velocity) in movers)
+			{
+				var at = global.Ref.Translation;
+				gizmos.Axes(global.Ref.Value, 1);
+				gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+				gizmos.Sphere(at, 2, Color.Green);
+			}
+		})
+		.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var pixels = Enumerable.Range(0, 10_000).Select(i => h.Pixel(i % 100, i / 100)).ToArray();
+		Assert.Contains(pixels, p => p.R > 200 && p.G < 50);
+		Assert.Contains(pixels, p => p.G > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.B > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.R > 40 && p.R == p.G && p.G == p.B);
+	}
+
+	[GpuFact]
+	public void GizmoSettings()
+	{
+		using var h = new RenderHarness(60, 60);
+		var app = h.App;
+		app.GetWorld().Entity(h.Camera).Set(Msaa.Off);
+		app.AddSystem((ResMut<GizmoConfigStore> store) =>
+		{
+			var config = store.Value.Config<PhysicsGizmos>();
+			config.Line.Width = 4;                        // physical pixels, 2 unless set
+			config.DepthBias = -1;                        // over what is in front of them, in 3D
+			config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+			store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+			store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+		app.AddSystem((Gizmos gizmos) => gizmos.Line2d(new(-10, 10), new(10, 10), Color.Green)).InStage(Stage.Update).Build();
+		h.Spawn(Sprite.FromColor(Color.Black, new(10, 10)), Transform.FromXY(0, -20));
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal(4, Enumerable.Range(0, 40).Count(y => h.Pixel(30, y) != (0, 0, 0, 255)));
+		Assert.Contains(Enumerable.Range(40, 20), y => h.Pixel(30, y) != (0, 0, 0, 255)); // the box of the sprite
+	}
+
+	private struct Score
+	{
+		public int Points;
+	}
+
+	[GpuFact]
+	public void TextInTheWorld()
+	{
+		using var h = new RenderHarness(200, 200);
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
+		{
+			var roboto = fonts.Value.Add(Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+			commands.Spawn()
+				.Insert(new Text2d("Pepe") { Font = roboto, FontSize = 24, Color = Color.Green })
+				.Insert(Transform.FromXYZ(0, 40, 1));
+
+			commands.Spawn()
+				.Insert(new Text2d("Three lines at most, each in the middle, that wrap where the box ends.") { Font = roboto, Justify = Justify.Center })
+				.Insert(new TextBounds { Width = 150, Height = 60 })
+				.Insert(Anchor.TopCenter)
+				.Insert(Transform.FromXY(0, -20));
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
+		{
+			foreach (var (text, score) in texts)
+				text.Ref.Value = $"{score.Ref.Value.Points} points";
+		})
+		.InStage(Stage.Update).Build();
+		var counts = app.GetWorld().Entity().Set(new Text2d("none")).Set(new Score { Points = 3 });
+		h.Frame();
+		h.Frame();
+
+		Assert.Equal("3 points", counts.Get<Text2d>().Value);
+		Assert.Contains("no Font", Assert.Single(h.Errors).Error.Message); // that of the score
+		bool Has(int x0, int y0, int x1, int y1, Func<(int R, int G, int B, int A), bool> of)
+			=> Enumerable.Range(x0, x1 - x0).Any(x => Enumerable.Range(y0, y1 - y0).Any(y => of(h.Pixel(x, y))));
+		Assert.True(Has(70, 48, 130, 72, p => p is { G: > 200, R: 0 }));
+		foreach (var top in new[] { 120, 140, 160 })
+			Assert.True(Has(25, top, 175, top + 20, p => p.R > 200));
+		Assert.False(Has(0, 180, 200, 200, p => p.R > 0) || Has(0, 120, 25, 200, p => p.R > 0) || Has(176, 120, 200, 200, p => p.R > 0));
+	}
+
 	[GpuFact]
 	public void ColoredMesh()
 	{
@@ -2052,6 +2162,89 @@ public class DocExamples
 		{
 			Assert.StartsWith("0 s, cursor", window.Ref.Title);
 			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+		}
+	}
+
+	private struct Player { public ulong Pad; }
+
+	[Fact]
+	public void Gamepads()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		var known = new HashSet<ulong>();
+		app.AddSystem((EventReader<GamepadConnectionEvent> events, Commands commands) =>
+		{
+			foreach (var e in events)
+				if (e.Connected && known.Add(e.Gamepad)) // a pad that comes back is the same entity
+					commands.Spawn().Insert(new Player { Pad = e.Gamepad }).Insert(Transform.FromXY(0, 0));
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads, EventWriter<GamepadRumbleRequest> rumble, Res<Time> time) =>
+		{
+			foreach (var (_, player, transform) in players)
+			{
+				if (!pads.TryGet(player.Ref.Pad, out var row))
+					continue; // unplugged
+				row.Deconstruct(out var pad);
+				var speed = 200 + 300 * pad.Ref.Get(GamepadButton.RightTrigger2);
+				transform.Ref.Translation += new Vector3(pad.Ref.LeftStick, 0) * speed * time.Value.Frame;
+				if (pad.Ref.JustPressed(GamepadButton.South))
+					rumble.Send(GamepadRumbleRequest.Add(player.Ref.Pad, TimeSpan.FromSeconds(0.2), new(StrongMotor: 0.8f, WeakMotor: 0.3f)));
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<GamepadSettings>> pads) =>
+		{
+			foreach (var (_, settings) in pads)
+			{
+				settings.Ref.DefaultAxisSettings = new() { DeadzoneLowerbound = -0.15f, DeadzoneUpperbound = 0.15f };
+				settings.Ref.ButtonSettings = new() { [GamepadButton.RightTrigger2] = new() { PressThreshold = 0.3f, ReleaseThreshold = 0.2f } };
+			}
+		})
+		.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.F1)).Build();
+
+		var (input, keyboard) = (app.GetResource<GamepadInput>(), app.GetResource<KeyboardInput>());
+		app.GetResource<Time>().Frame = 0.1f;
+		var pad = input.Connect("Pad");
+		input.Set(pad, GamepadAxis.LeftStickX, 1);
+		input.Set(pad, GamepadButton.RightTrigger2, 1);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update(); // spawns the player
+		Assert.Equal(new Vector3(0, 0, 0), Player());
+
+		input.Set(pad, GamepadButton.South, 0);
+		app.Update();
+		Assert.Equal(50, Player().X, 1e-3f);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update();
+		app.Update();
+		Assert.Equal(new(0.8f, 0.3f), input.Rumble(pad));
+
+		keyboard.SetSnapshot([KeyCode.F1]);
+		keyboard.Update(0);
+		input.Set(pad, GamepadAxis.LeftStickX, 0.12f);
+		app.Update();
+		input.Set(pad, GamepadButton.RightTrigger2, 0.25f);
+		app.Update();
+		foreach (var (_, state) in app.GetWorld().Query<Data<Gamepad>>())
+			Assert.Equal((0f, true), (state.Ref.LeftStick.X, state.Ref.Pressed(GamepadButton.RightTrigger2)));
+
+		input.Disconnect(pad);
+		app.Update();
+		app.Update();
+		input.Connect("Pad");
+		app.Update();
+		app.Update();
+		Player(); // still one
+
+		Vector3 Player()
+		{
+			var places = new List<Vector3>();
+			foreach (var (_, _, transform) in app.GetWorld().Query<Data<Player, Transform>>())
+				places.Add(transform.Ref.Translation);
+			return Assert.Single(places);
 		}
 	}
 
