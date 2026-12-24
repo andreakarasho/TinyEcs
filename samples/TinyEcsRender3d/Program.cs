@@ -66,7 +66,7 @@ if (count is not null)
 	var asked = Environment.GetEnvironmentVariable("TINYECS_GPU_CULLING");
 	Console.WriteLine(!(device.CanCompute && device.CanDrawIndirect) || asked == "0" ? "Culling: by the CPU."
 		: asked == "1" ? "Culling: by the GPU."
-		: "Culling: by the GPU for a list of 5,000 things or more, and 25 for each indirect draw; else by the CPU. TINYECS_GPU_CULLING=0 or 1 settles it.");
+		: "Culling: by the GPU for a list of 5,000 things or more, and 25 for each indirect call it would need; else by the CPU. TINYECS_GPU_CULLING=0 or 1 settles it.");
 }
 else
 {

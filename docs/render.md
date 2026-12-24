@@ -115,7 +115,7 @@ them, and pass over an entity that was there before.
 - `WgpuPlugin` throws when there is no GPU. Later mistakes, such as a shader that does not
   compile, never end the game: see [Errors](#errors).
 - `RenderDevice.GraphicsApi`, of `RenderApp.Device`, tells the graphics API in use.
-  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it. Without it, it was Vulkan on the Windows machine this was checked on.
+  `WGPU_BACKEND` set to `vulkan`, `dx12`, `metal` or `gl` chooses it; `gl` does not work at present, see [Known limits](#known-limits). Without it, it was Vulkan on the Windows machine this was checked on.
   `WgpuPlugin.ForceFallbackAdapter` takes a GPU in software, where the system has one: after
   `WgpuPlugin` threw, add it again with that set.
 - `WgpuPlugin` opens the GPU and adds `RenderPlugin` with it, which does the drawing. To choose the device yourself, add
@@ -621,11 +621,12 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
 the first camera gets an effect with a [prepass](#the-prepass). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
 
-**Who culls.** The GPU, for a list of at least 5,000 things that has at least 25 things for each indirect draw it would need: the batches that are ready, times the views, and once more for the cameras
-while there is a prepass. A batch is what has the same material and buffers. Otherwise the CPU does: it is faster there, and can leave out what no view sees. The environment variable
+**Who culls.** The GPU, for a list of at least 5,000 things that has at least 25 things for each indirect call it would need: the batches that are ready, times the views, and once more for each
+camera with a prepass. A batch is what has the same material and buffers (mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are
+batches of their own). Otherwise the CPU does: it is faster there, and can leave out what no view sees. The environment variable
 `TINYECS_GPU_CULLING`, read when `PbrPlugin` is added, settles it: `0` never the GPU, `1` always. Set it when a driver is at fault, or when your scene is one that the choice gets wrong, see
-[Known limits](#known-limits). The CPU also does it on a GPU without `CanDrawIndirect`, for results of more than 256 MiB or than one buffer takes (100,000 things in 56 views), and for good once
-the GPU has refused a buffer for them. For cameras, what blends is always culled and sorted on the CPU. Each list is settled by itself, so ten materials of different types are ten lists.
+[Known limits](#known-limits). The CPU also does it on a GPU without `CanDrawIndirect`, when it refuses one of the culling shaders, for results of more than 256 MiB or than one buffer takes (100,000 things in
+56 views), and for good once the GPU has refused a buffer for them, which is reported. For cameras, what blends is always culled and sorted on the CPU. Who culls is decided for each list on its own, so ten materials of different types are ten lists.
 
 The times of a frame, the CPU part of it, measured without a window at 1920x1080 with 16 point lights and a sun, on an RTX 4080 and a CPU that was busy with other programs:
 
@@ -1389,7 +1390,7 @@ entities, only resources. Each frame, after `Stage.Last`:
 | `RenderStages.Extract` | the game | Systems copy what is drawn into resources of the render app, through `RenderRes<T>`. |
 | `RenderStages.Render` | the game | Runs the render app: |
 | `RenderSteps.PrepareAssets`, `PrepareViews` | the render app | Images and shaders to the GPU; the cameras of the frame. |
-| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. The list of 3D meshes is brought up to date, and each view has one item for all of it that does not blend and has the same material and buffers. After them, the compute pass that culls on the GPU, and the shadow maps of spot and point lights. |
+| `RenderSteps.Queue`, `PhaseSort`, `Prepare` | the render app | An item for each thing and camera into `RenderPhases`, sorted, then the buffers. The list of 3D meshes is brought up to date, and each view has one item for all of it that does not blend and has the same material and buffers (mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are batches of their own). After them, the compute pass that culls on the GPU, and the shadow maps of spot and point lights. |
 | `RenderSteps.Core2d` | the render app | A schedule, run for each 2D camera: `Core2dSets.MainPass`, `PostProcess`. |
 | `RenderSteps.Core3d` | the render app | The same for each 3D camera: `Core3dSets.Shadows`, `Prepass`, `MainPass`, `PostProcess`. |
 | `RenderSteps.Finish` | the render app | `FinishSets.Ui`, `FinishSets.Present`. |
@@ -1555,7 +1556,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; `CanDrawIndirect` on all but OpenGL, where the adapter has eight storage buffers in a shader and `IndirectFirstInstance`; only Vulkan and Direct3D 12 were tried. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; only Vulkan and Direct3D 12 were tried. |
 | Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. Indirect draws are one at a time or partly there: say false for `CanDrawIndirect` if in doubt, and the CPU culls. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
@@ -1794,7 +1795,7 @@ Four things changed when lamps went into [clusters](#many-lamps) and the work on
 
 - **All point and spot lights shine**, not only the 64 nearest: a scene with more of them is brighter.
 - **A `Parent` that was inserted by hand** no longer moves an entity with the parent that has it among its `Children`: link with `AddChild`, as [here](#transforms).
-- **`RenderPhases`** has one item in `Opaque` and `AlphaMask` for all 3D meshes that are one draw, not one for each mesh. That matters only to a system of yours that counts them.
+- **`RenderPhases`** has one item in `Opaque` and `AlphaMask` for all 3D meshes that have the same material and buffers, not one for each mesh. That matters only to a system of yours that counts them.
 - **A lit shader of yours** that reads `lights.points`, `lights.point_count` or `lights.caster_count`, or that calls `fetch_spot_shadow` or `fetch_point_shadow` with an index, does not compile any more, as the two now take the
   light: use `apply_pbr_lighting`, as [here](#a-3d-material-of-your-own). None of these names was ever documented.
 
@@ -1851,13 +1852,17 @@ Five things changed when meshes went into [shared buffers](#meshes) and 3D meshe
 - **Many 3D meshes.** One thing that comes or goes makes the whole list of its material type anew in that frame, and all of it is sent. A thing outside of all views still costs its comparison, its
   transform and its visibility: with a tenth of 100,000 in view the CPU does more than it did when only what was seen was extracted. There is no occlusion culling.
 - **Calls.** One for each material and buffer, in each view. Meshes above 1 MiB (29,127 vertices of 3D, or 262,144 indices) may each have a buffer of their own, and share nothing: a game of only such meshes
-  has a call for each. With culling on the GPU wgpu checks each indirect draw, one for each mesh and view: 20,000 with a sun of four cascades cost the CPU 1.4 ms. Without the check
+  has a call for each. With culling on the GPU wgpu checks each indirect draw, one for each mesh and view: with 20,000 different meshes and a sun of four cascades the check alone costs the CPU 1.4 ms. Without the check
   `vertex_index` would be wrong on DirectX 12, so it stays.
 - **Who culls** is chosen by the number of things and calls, not by how much is in view. With nearly as many different pairs of mesh and material as things, that matters: 100,000 things, 2,000 meshes,
   200 materials and 5 views take 30 ms of the CPU in a frame when the CPU culls and 22 ms when the GPU does, with all in view; with a tenth in view 10 and 21 ms. Set `TINYECS_GPU_CULLING=0` for such a scene.
 - **The culling shaders** are compiled when a list first goes to the GPU: one frame takes 56 to 170 ms longer.
 - **DirectX 12, things that come and go.** With culling on the GPU all matrices and boxes are sent when the list is made anew: with 100,000 things, one coming and one going in each frame costs the GPU
-  0.25 ms at full load.
+  0.25 ms more at full load than when the CPU culls.
+- **Memory for many things.** The buffers of 3D instances and of culling grow and never shrink. With a camera, and a sun and a point light that cast shadows, about 30 MiB stay after 50,000 things were
+  despawned, until the app ends. With culling on the GPU what the views see takes up to 256 MiB for each type of material, and that stays too when nothing with that type is left. Only what is there for a
+  [prepass](#the-prepass) is freed, when no camera has an effect any more.
+- **OpenGL** does not work at present. With `WGPU_BACKEND=gl` wgpu refuses every image: "Downlevel flags DownlevelFlags(VIEW_FORMATS) are required". Use `vulkan` or `dx12`.
 - **A stalled desktop ends the game, on Vulkan.** When Windows takes over a second to give the window's next texture, as it can while other
   programs keep the GPU busy, wgpu-native ends the process: "Error in wgpuSurfaceGetCurrentTexture", "Parent device is lost". The device is
   not lost then, and the game cannot catch it. It is a mistake of wgpu, corrected in

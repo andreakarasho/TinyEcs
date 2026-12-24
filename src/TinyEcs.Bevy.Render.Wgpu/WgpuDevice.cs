@@ -8,8 +8,8 @@ using static WebGPU.WebGPU;
 namespace TinyEcs.Bevy.Render.Wgpu;
 
 /// <summary>
-/// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>. For code that calls
-/// wgpu itself it gives the native device and queue, and the handles of what was made with it.
+/// A GPU, through wgpu. The <c>WGPU_BACKEND</c> variable chooses <c>vulkan</c>, <c>dx12</c>, <c>metal</c> or <c>gl</c>, which does not work at present: wgpu
+/// refuses every image there. For code that calls wgpu itself it gives the native device and queue, and the handles of what was made with it.
 /// </summary>
 public sealed unsafe class WgpuDevice : RenderDevice
 {
@@ -41,7 +41,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 
 	private readonly WgpuFrame _frame;
 
-	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL"; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
+	/// <summary>The graphics API in use: "Vulkan", "DX12", "Metal" or "GL", which does not work at present; "unknown" for any other. The <c>WGPU_BACKEND</c> variable chooses it.</summary>
 	public override string GraphicsApi => Backend switch
 	{
 		WGPUBackendType.Vulkan => "Vulkan",
