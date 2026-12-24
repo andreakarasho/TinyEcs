@@ -110,6 +110,32 @@ public sealed class GltfOtherAnimationsTests : GltfModelTests
 	}
 
 	[Fact]
+	public void MaskByName()
+	{
+		AddBody();
+		var gltf = Load();
+		Add(gltf, WriteMoves("walk.glb", "Walk", (Hips, 0, 4), (Spine, 0, 8)));
+		Add(gltf, WriteMoves("wave.glb", "Wave", (Hips, 10, 14), (Spine, 10, 18)));
+		var graph = GraphOf(gltf);
+		var upper = gltf.Targets("Spine");
+		foreach (var target in upper)
+			graph.AddTargetToMaskGroup(target, 0);
+		foreach (var target in gltf.Targets().Except(upper))
+			graph.AddTargetToMaskGroup(target, 1);
+		graph.SetMask(gltf.Animation("Walk"), 0);
+		graph.SetMask(gltf.Animation("Wave"), 1);
+
+		var root = Spawn(gltf);
+		var (hips, spine, _) = PartsOf(root);
+		foreach (var animation in gltf.Animations)
+			World.Get<AnimationPlayer>(root).Play(animation.Node);
+		Frame(.25f);
+		// Each has one bone for itself. Without masks both would be in the middle, at 6 and 7.
+		Assert.Equal(1, X(hips), 1e-5);
+		Assert.Equal(12, X(spine), 1e-5);
+	}
+
+	[Fact]
 	public void BesideItsOwn()
 	{
 		AddBody();
