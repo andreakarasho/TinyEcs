@@ -233,6 +233,49 @@ public class DocExamples
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
 	}
 
+	[GpuFact]
+	public void Tiles()
+	{
+		using var h = new RenderHarness(200, 200);
+		var app = h.App;
+		byte[] colors = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]; // red, green, blue, white: four tiles of 16x16
+		var file = Image.FromPixels(64, 16, [.. Enumerable.Range(0, 64 * 16).SelectMany(i => colors.AsSpan(i % 64 / 16 * 4, 4).ToArray())]);
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var tiles = file.GridToArray(16, 16);   // numbered from the top left, row by row
+			tiles.Filter = ImageFilter.Nearest;     // for pixel art
+			TileData grass = new(1), water = new(2), none = default;
+			TileData slope = new(3) { Orientation = TileOrientation.MirrorH };
+
+			commands.Spawn()
+				.Insert(new TilemapChunk { ChunkSize = new(4, 2), TileDisplaySize = new(16, 16), Tileset = images.Value.Add(tiles) })
+				.Insert(TilemapChunkTileData.FromYDownTiles(new(4, 2),
+				[
+					none, none, slope, grass,
+					grass, water, water, grass,
+				]));
+		})
+		.InStage(Stage.Startup).Build();
+		var digs = false;
+		app.AddSystem((Query<Data<Read<TilemapChunk>, TilemapChunkTileData, Read<GlobalTransform>>> chunks) =>
+		{
+			var point = new Vector2(24, -8);
+			foreach (var (chunk, data, at) in chunks)
+				if (Matrix4x4.Invert(at.Ref.Value.Value, out var toChunk) && chunk.Ref.Value.TryGetTilePos(Vector2.Transform(point, toChunk), out var tile))
+					data.Ref.Tiles[tile.Y * chunk.Ref.Value.ChunkSize.X + tile.X] = default;   // dug away
+		})
+		.InStage(Stage.Update).RunIf(_ => digs).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		(int, int, int, int) black = (0, 0, 0, 255), green = (0, 255, 0, 255), blue = (0, 0, 255, 255), white = (255, 255, 255, 255);
+		Assert.Equal((black, black, white, green), (h.Pixel(76, 92), h.Pixel(92, 92), h.Pixel(108, 92), h.Pixel(124, 92)));
+		Assert.Equal((green, blue, blue, green), (h.Pixel(76, 108), h.Pixel(92, 108), h.Pixel(108, 108), h.Pixel(124, 108)));
+		digs = true;
+		h.Frame();
+		Assert.Equal(black, h.Pixel(124, 108));
+	}
+
 	private struct PhysicsGizmos;
 
 	private struct Speed

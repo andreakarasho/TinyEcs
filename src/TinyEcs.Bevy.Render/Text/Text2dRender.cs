@@ -46,7 +46,7 @@ internal struct Text2dPlugin : IPlugin
 			Res<Assets<Font>> fonts,
 			ResMut<TextLines> lines) => lines.Value.LayOut(app, texts, fonts.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
-			.After(SpritePlugin.Bounds).After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
+			.After(SpritePlugin.Bounds).After(TilemapPlugin.Bounds).After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 }
 

@@ -24,11 +24,12 @@ public struct GpuImage
 	internal TextureFormat Format;
 	/// <summary>Those that <see cref="View"/> shows: 1 without mipmaps.</summary>
 	internal int MipLevels;
-	/// <summary>Whether <see cref="View"/> shows a cube, and <see cref="Width"/> and <see cref="Height"/> are those of a face.</summary>
-	internal bool IsCube;
+	/// <summary>What <see cref="View"/> is: a picture, a cube or an array. <see cref="Width"/> and <see cref="Height"/> are those of one layer.</summary>
+	internal ViewKind Kind;
+	/// <summary>1 for a picture, and 6 for a cube.</summary>
+	internal int Layers;
 
-	/// <summary>What <see cref="View"/> is.</summary>
-	internal readonly ViewKind Kind => IsCube ? ViewKind.Cube : ViewKind.Single;
+	internal readonly bool IsCube => Kind == ViewKind.Cube;
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>
@@ -60,28 +61,31 @@ public sealed class GpuImages : IDisposable
 	/// <summary>How many of the errors so far say that an image was asked for as what it is not.</summary>
 	internal int Misuses { get; private set; }
 
-	/// <summary>A picture. False when the image was removed, was not added yet, or could not be uploaded, and when it is a cube, which is reported once.</summary>
-	public bool TryGet(Handle<Image> handle, out GpuImage image) => TryGet(handle, isCube: false, out image);
+	/// <summary>A picture. False when the image was removed, was not added yet, or could not be uploaded, and when it is a cube or an array, which is reported once.</summary>
+	public bool TryGet(Handle<Image> handle, out GpuImage image) => TryGet(handle, ViewKind.Single, out image);
 
-	/// <summary>A cube. False as for <see cref="TryGet(Handle{Image}, out GpuImage)"/>, and when it is a picture, which is reported once.</summary>
-	internal bool TryGetCube(Handle<Image> handle, out GpuImage image) => TryGet(handle, isCube: true, out image);
+	/// <summary>A cube. False as for <see cref="TryGet(Handle{Image}, out GpuImage)"/>, and when it is no cube, which is reported once.</summary>
+	internal bool TryGetCube(Handle<Image> handle, out GpuImage image) => TryGet(handle, ViewKind.Cube, out image);
 
-	/// <summary>A picture or a cube.</summary>
+	/// <summary>A picture, a cube or an array.</summary>
 	internal bool TryGetAny(Handle<Image> handle, out GpuImage image) => _images.TryGetValue(handle, out image);
 
-	private bool TryGet(Handle<Image> handle, bool isCube, out GpuImage image)
+	/// <summary>One of a kind. False as for <see cref="TryGet(Handle{Image}, out GpuImage)"/>, and when it is of another, which is reported once.</summary>
+	internal bool TryGet(Handle<Image> handle, ViewKind kind, out GpuImage image)
 	{
 		if (!_images.TryGetValue(handle, out image))
 			return false;
-		if (image.IsCube == isCube)
+		if (image.Kind == kind)
 			return true;
-		image = default;
 		if (_misused.Add(handle))
 		{
-			_device.Errors.Add(NameOf(handle), isCube ? "it is a picture, where a cube belongs: it is left out" : "it is a cube, where a picture belongs: what shows it is not drawn");
+			_device.Errors.Add(NameOf(handle), $"it is {Name(image.Kind)}, where {Name(kind)} belongs: {(kind == ViewKind.Cube ? "it is left out" : "what shows it is not drawn")}");
 			Misuses++;
 		}
+		image = default;
 		return false;
+
+		static string Name(ViewKind kind) => kind switch { ViewKind.Cube => "a cube", ViewKind.Array => "an array", _ => "a picture" };
 	}
 
 	/// <summary>With the generation, as each slot is used again and each message is reported once.</summary>
@@ -211,14 +215,14 @@ public sealed class GpuImages : IDisposable
 			ImageFormat.Rgba16Float => TextureFormat.Rgba16Float,
 			_ => TextureFormat.R8Unorm,
 		};
-		var layers = source.IsCube ? 6 : 1;
+		var (kind, layers) = source.IsCube ? (ViewKind.Cube, 6) : source.ArrayLayers is { } count ? (ViewKind.Array, count) : (ViewKind.Single, 1);
 
 		if (source.IsRenderTarget && source.Mipmaps)
 			_device.Errors.Add(NameOf(handle), "its Mipmaps are ignored: a render target has none");
 		var levels = (source.Mipmaps || source.IsCube) && !source.IsRenderTarget ? BitOperations.Log2((uint)Math.Max(source.Width, source.Height)) + 1 : 1;
 
 		if (!_images.TryGetValue(handle, out var image) || image.Width != source.Width || image.Height != source.Height
-			|| image.Format != format || image.MipLevels != levels || image.IsCube != source.IsCube || image.Srgb.IsNotNull != source.IsRenderTarget)
+			|| image.Format != format || image.MipLevels != levels || image.Kind != kind || image.Layers != layers || image.Srgb.IsNotNull != source.IsRenderTarget)
 		{
 			Remove(handle);
 			var usage = TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget;
@@ -228,7 +232,7 @@ public sealed class GpuImages : IDisposable
 			if (texture.IsNull)
 				return;
 			var name = ViewNameOf(handle);
-			image = new() { Texture = texture, Width = source.Width, Height = source.Height, Format = format, MipLevels = levels, IsCube = source.IsCube };
+			image = new() { Texture = texture, Width = source.Width, Height = source.Height, Format = format, MipLevels = levels, Kind = kind, Layers = layers };
 			image.View = _device.CreateView(name, texture, new(format, Kind: image.Kind));
 			if (source.IsRenderTarget)
 			{
@@ -279,11 +283,15 @@ public sealed class GpuImages : IDisposable
 			return $"a render target has the format Rgba8UnormSrgb, not {image.Format}";
 		if (image.IsRenderTarget && image.IsCube)
 			return "a render target is no cube";
+		if (image.ArrayLayers is not null && (image.IsRenderTarget || image.IsCube))
+			return $"a {(image.IsCube ? "cube" : "render target")} is no array";
+		if (image.ArrayLayers < 1)
+			return $"an array has at least one layer, not {image.ArrayLayers}";
 		if (image.IsCube && image.Width != image.Height)
 			return $"a cube has square faces, not {image.Width}x{image.Height}";
-		var expected = (long)image.Width * image.Height * Image.BytesPerPixel(image.Format) * (image.IsCube ? 6 : 1);
+		var expected = (long)image.Width * image.Height * Image.BytesPerPixel(image.Format) * (image.IsCube ? 6 : image.ArrayLayers ?? 1);
 		if (image.Data is { } data && data.Length != expected)
-			return $"a {(image.IsCube ? "cube of " : "")}{image.Width}x{image.Height} {image.Format} {(image.IsCube ? "faces" : "image")} takes {expected} bytes, not {data.Length}";
+			return $"{(image.IsCube ? "a cube of" : image.ArrayLayers is { } layers ? $"an array of {layers}" : "a")} {image.Width}x{image.Height} {image.Format} {(image.IsCube ? "faces" : image.ArrayLayers is null ? "image" : "images")} takes {expected} bytes, not {data.Length}";
 		return null;
 	}
 

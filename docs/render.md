@@ -10,7 +10,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 |---|---|---|
 | `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, tile maps, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
@@ -233,6 +233,55 @@ var panel = new Sprite
 - `FitCenter` and its kind keep the image inside `CustomSize` whatever the `Anchor`; Bevy
   anchors the fitted image.
 - An image that is missing, was removed or is not there yet draws nothing, without an error.
+
+## Tile maps
+
+A `TilemapChunk` is a grid of tiles that is drawn as one thing: all of a small map, or a part of a large one. Its `TilemapChunkTileData` has a `TileData` for each place.
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+{
+    var tiles = Image.FromFile("Content/tiles.png").GridToArray(16, 16);   // numbered from the top left, row by row
+    tiles.Filter = ImageFilter.Nearest;     // for pixel art
+    TileData grass = new(1), water = new(2), none = default;
+    TileData slope = new(3) { Orientation = TileOrientation.MirrorH };
+
+    commands.Spawn()
+        .Insert(new TilemapChunk { ChunkSize = new(4, 2), TileDisplaySize = new(16, 16), Tileset = images.Value.Add(tiles) })
+        .Insert(TilemapChunkTileData.FromYDownTiles(new(4, 2),
+        [
+            none, none, slope, grass,
+            grass, water, water, grass,
+        ]));
+})
+.InStage(Stage.Startup).Build();
+```
+
+| Field of `TilemapChunk` | |
+|---|---|
+| `ChunkSize` | Columns and rows. |
+| `TileDisplaySize` | The size of a tile in world units, whatever that of its picture is. |
+| `Tileset` | An image with a tile in each of its `ArrayLayers`, as `GridToArray` cuts them out of a picture. From an [`AssetServer`](bevy.md#loading-files--assetserver): `server.Value.Load<Image>("tiles.png", image => image.GridToArray(16, 16))`. |
+| `AlphaMode` | `Opaque` (default), `Mask(threshold)`, or `Blend` for tiles that are half there. `Opaque` leaves out only what has no alpha at all. |
+
+A `TileData` has the `TilesetIndex`, a `Color` that multiplies the picture, an `Orientation`, and `Visible`. `new TileData(3)` is a tile as it is, `default` an empty place. `Tiles` goes from the bottom left, row by
+row, as Y goes up; `FromYDownTiles` turns rows that begin at the top. Change tiles in place, without `SetChanged`. This one removes the tile at a point of the world:
+
+```csharp
+foreach (var (chunk, data, at) in chunks)   // Query<Data<Read<TilemapChunk>, TilemapChunkTileData, Read<GlobalTransform>>>
+    if (Matrix4x4.Invert(at.Ref.Value.Value, out var toChunk) && chunk.Ref.Value.TryGetTilePos(Vector2.Transform(point, toChunk), out var tile))
+        data.Ref.Tiles[tile.Y * chunk.Ref.Value.ChunkSize.X + tile.X] = default;   // dug away
+```
+
+- **A chunk lies around its `Transform`**, whose Z says what it is in front of. `CalculateTileTransform` is the place of a tile in it, for a child that is to stand there.
+- **No lines between tiles**, at any zoom, angle and filter: a tile never shows a pixel of another one, nor of what is behind the chunk. For chunks beside each other that holds too, if their places
+  are a whole number of tiles apart. Set `Mipmaps` on the tileset if the map is also shown much smaller than it is.
+- **Large maps** are many chunks, as of 64 by 64 tiles: one out of view costs its culling and nothing else. Those with the same tileset and alpha mode are one draw while nothing lies between them in depth.
+- **What changes cost:** the tiles of the chunks in view are compared with those of the last frame, and only what differs is sent, 8 bytes for a tile. 256 chunks in view, a million tiles, take about 1 ms of the CPU, and 10,000 more out of view another 0.5 ms (.NET 10, the best frames of two runs, on the machine under [How fast](#the-render-app)).
+- A number of tiles other than that of the chunk is reported once, and nothing is drawn. A `TilesetIndex` that the tileset does not have draws nothing.
+- **Not together with a `Sprite`, a `Mesh2d` or a `Text2d`** on one entity, as each has bounds of its own.
+- **Unlike in Bevy** `TileDisplaySize` may be a fraction, an empty place is a `default(TileData)` instead of `None`, and the colour of a tile has 8 bits for each channel.
+  As in Bevy there are no hexagons, no animated tiles and no layers in one chunk: write the index of what moves, and give each layer a chunk.
 
 ## Text in the world
 
@@ -789,6 +838,8 @@ cannot be decoded throws `InvalidDataException`.
   `server.Value.Load<Image>("pepe.png")`. Load only files you trust; the decoder is not made for malicious ones.
 - A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
 - `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
+- `ArrayLayers` is a number of pictures of one size in one image, one after the other in `Data`: for a [tile map](#tile-maps), or for a `texture_2d_array` in a material of your own, bound with
+  `BindGroupBuilder.TextureArray`. On a sprite it is reported and not drawn. The GPU has room for 2048 at most, and some for fewer.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
   copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
   A smooth image with mipmaps stays sharp on floors and walls seen at a flat angle too (anisotropic filtering, 16 samples).
@@ -1357,7 +1408,7 @@ Events for what is under the mouse: a mesh, a sprite or a node of the UI hears w
 needed:
 
 ```csharp
-app.AddPlugin(new SpritePickingPlugin());   // Sprite and Mesh2d, after RenderPlugin or WgpuPlugin
+app.AddPlugin(new SpritePickingPlugin());   // Sprite, Mesh2d and TilemapChunk, after RenderPlugin or WgpuPlugin
 app.AddPlugin(new MeshPickingPlugin());     // Mesh3d, after PbrPlugin; in TinyEcs.Bevy.Pbr
 ```
 
@@ -1408,6 +1459,7 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
   At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
+- **Tile maps** are hit where they have a tile, by its alpha as a sprite. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
 - **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
@@ -1426,7 +1478,7 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
 `PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
 
-Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
+Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
 out by itself which cameras show its things at the pointer.
 
 ### Casting a ray
@@ -1876,6 +1928,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   layers with a sampler that compares.
 - For skies and the light from them: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader
   that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
+- For tile maps: textures with many layers that a shader reads as a `texture_2d_array<f32>`, `BindingKind.TextureArray`, with the gradients given, and a storage buffer in the fragment shader.
 - Good to have, for what `CanPrepass` promises: passes and pipelines with a second colour target of another format; depth that is kept in a pass with colours, and that a later pass
   goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
 - Good to have, for what `CanCompute` promises: compute shaders with workgroups of 8 x 8, that write up to four textures at once in `R32Float` or `R32Uint`, or four levels of one,
@@ -2003,6 +2056,7 @@ These are the names that a stage can have, and what is defined for it:
 | Name | Defines | Stages |
 |---|---|---|
 | `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
+| `tinyecs::tilemap_chunk` | none, `OPAQUE` or `MASK` | both |
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
 | `tinyecs::mesh3d_vertex` | those of the fragment shader; `SKINNED` changes what it has to do, see below | vertex |

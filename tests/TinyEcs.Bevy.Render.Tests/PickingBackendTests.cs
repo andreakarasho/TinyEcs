@@ -18,6 +18,7 @@ public class PickingBackendTests
 		_app.AddPlugin(new CameraPlugin());
 		_app.AddResource(new Assets<Image>());
 		SpritePlugin.AddBounds(_app);
+		TilemapPlugin.AddBounds(_app);
 		Mesh2dPlugin.AddBounds(_app);
 		Mesh3dBounds.AddTo(_app, new JointBoxes());
 		_app.AddResource(new Assets<StandardMaterial>());
@@ -58,6 +59,60 @@ public class PickingBackendTests
 
 	private Handle<Image> Picture(int width, int height, params byte[] alphas)
 		=> _app.GetResource<Assets<Image>>().Add(Image.FromPixels(width, height, [.. alphas.SelectMany(alpha => new byte[] { 255, 255, 255, alpha })]));
+
+	// Three by two tiles of 20 a side, whose corner at the bottom left is in the middle of the window.
+	private EntityView Chunk(AlphaMode2d alpha, params TileData[] tiles)
+	{
+		// Layer 0 is opaque; of layer 1 only the top left pixel is; layer 2 is half there.
+		byte[] alphas = [255, 255, 255, 255, 255, 0, 0, 0, 128, 128, 128, 128];
+		var tileset = _app.GetResource<Assets<Image>>().Add(new Image { Width = 2, Height = 2, ArrayLayers = 3, Data = [.. alphas.SelectMany(a => new byte[] { 255, 255, 255, a })] });
+		return World.Entity().Set(Transform.FromXYZ(30, 20, 1)).Set(new TilemapChunk { ChunkSize = new(3, 2), TileDisplaySize = new(20), Tileset = tileset, AlphaMode = alpha })
+			.Set(new TilemapChunkTileData { Tiles = tiles });
+	}
+
+	[Fact]
+	public void ChunksWhereTheyHaveATile()
+	{
+		Camera2();
+		var chunk = Chunk(AlphaMode2d.Blend, new(0), new(1), default, new(1) { Orientation = TileOrientation.Rotate90 }, new(3), new(0) { Visible = false }).ID;
+		var (entity, hit) = Assert.Single(Under(105, 45));
+		Assert.Equal(chunk, entity);
+		IsNear(new(5, 5, 1), hit.Position);
+		IsNear(Vector3.UnitZ, hit.Normal);
+		// The second: its top left quarter alone.
+		Assert.Equal((chunk, 0ul, 0ul), (Front(125, 35), Front(135, 35), Front(125, 45)));
+		// Turned to the left, what was there is at the bottom left.
+		Assert.Equal((0ul, chunk), (Front(105, 15), Front(105, 25)));
+		// Empty, not in the set, not visible, and beside the chunk.
+		Assert.Equal((0ul, 0ul, 0ul, 0ul), (Front(150, 45), Front(130, 15), Front(150, 15), Front(95, 45)));
+
+		_app.GetResource<SpritePickingSettings>().PickingMode = SpritePickingMode.BoundingBox;
+		Assert.Equal((chunk, 0ul, 0ul), (Front(135, 35), Front(150, 45), Front(130, 15)));
+		World.Get<Visibility>(chunk) = Visibility.Hidden;
+		Assert.Empty(Under(105, 45));
+	}
+
+	[Fact]
+	public void ChunksByTheirAlpha()
+	{
+		Camera2();
+		var chunk = Chunk(AlphaMode2d.Mask(0.4f), new(2), new(2) { Color = Color.White with { A = 0.5f } }, new(1), new(2), new(2), new(2));
+		Assert.Equal((chunk.ID, 0ul), (Front(105, 45), Front(130, 45)));
+		// Opaque, all is covered that has any alpha.
+		chunk.Get<TilemapChunk>().AlphaMode = AlphaMode2d.Opaque;
+		_app.GetResource<SpritePickingSettings>().PickingMode = SpritePickingMode.AlphaThreshold(0.9f);
+		Assert.Equal((chunk.ID, 0ul), (Front(130, 45), Front(155, 45)));
+		// Wrong, or without a set, nothing is drawn, and nothing hit.
+		var tiles = chunk.Get<TilemapChunkTileData>().Tiles;
+		chunk.Get<TilemapChunkTileData>().Tiles = tiles[..5];
+		Assert.Equal(0ul, Front(105, 45));
+		chunk.Get<TilemapChunkTileData>().Tiles = null!;
+		Assert.Equal(0ul, Front(105, 45));
+		chunk.Get<TilemapChunkTileData>().Tiles = tiles;
+		Assert.Equal(chunk.ID, Front(105, 45));
+		_app.GetResource<Assets<Image>>().Remove(chunk.Get<TilemapChunk>().Tileset);
+		Assert.Equal(0ul, Front(105, 45));
+	}
 
 	[Fact]
 	public void SpritesWhereTheyAre()

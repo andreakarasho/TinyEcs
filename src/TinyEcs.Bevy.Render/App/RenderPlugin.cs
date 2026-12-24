@@ -105,6 +105,7 @@ public struct RenderPlugin : IPlugin
 		AddRenderSystems(render.App);
 		AddExtraction(app);
 		app.AddPlugin(new SpritePlugin());
+		app.AddPlugin(new TilemapPlugin());
 		app.AddPlugin(new Text2dPlugin());
 		app.AddPlugin(new Mesh2dPlugin());
 		app.AddPlugin(new GizmoPlugin());

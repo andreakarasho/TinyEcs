@@ -20,8 +20,8 @@ public sealed partial class Image
 	/// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is below 1, or above 6688: six larger faces do not fit into one array.</exception>
 	public Image PanoramaToCube(int? size = null)
 	{
-		if (IsCube || IsRenderTarget || Data is null || Format == ImageFormat.R8Unorm || Width <= 0 || Width != Height * 2L)
-			throw new InvalidOperationException($"A panorama is a picture with colours, twice as wide as high: not {Width}x{Height} {Format}{(IsCube ? ", a cube" : Data is null ? " without pixels" : "")}.");
+		if (IsCube || IsRenderTarget || ArrayLayers is not null || Data is null || Format == ImageFormat.R8Unorm || Width <= 0 || Width != Height * 2L)
+			throw new InvalidOperationException($"A panorama is a picture with colours, twice as wide as high: not {Width}x{Height} {Format}{(IsCube ? ", a cube" : ArrayLayers is not null ? ", an array" : Data is null ? " without pixels" : "")}.");
 		if (Data.Length != (long)Width * Height * BytesPerPixel(Format))
 			throw new InvalidOperationException($"The panorama has {Data.Length} bytes, which do not fit {Width}x{Height} {Format}.");
 		var side = size ?? CubeSizeFor(Width);
