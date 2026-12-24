@@ -478,31 +478,45 @@ public sealed class MotionTests : LitScene
 		}
 	}
 
-	[Fact]
-	public void NoCostWithout()
+	[Theory]
+	[BothWays]
+	public void NoCostWithout(bool isOnGpu)
 	{
-		const string Before = "3D meshes before";
 		var device = new BlankDevice();
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
-		h.CullsOnGpu(false);
+		h.CullsOnGpu(isOnGpu);
 		var world = h.App.GetWorld();
 		var camera = world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
-		var mesh = world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) })
-			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new()) });
+		var (cube, paint) = (h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()), h.App.GetResource<Assets<StandardMaterial>>().Add(new()));
+		for (var i = 0; i < 3; i++)
+			world.Entity().Set(new Mesh3d { Mesh = cube }).Set(new MeshMaterial3d<StandardMaterial> { Material = paint });
 		var table = h.Render.App.GetResource<MeshList<StandardMaterial>>().Table;
+		// Shaders have to be given something: the GPU keeps room for one.
+		(string, ulong)[] Before() => [.. device.Buffers.Where(buffer => buffer.Label is "3D meshes before" or "culling worlds before" or "culled meshes before").Select(buffer => (buffer.Label, buffer.Size / 48)).Order()];
 		for (var i = 0; i < 2; i++)
 		{
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, 0), (table.Count, table.Before.Length));
-			Assert.DoesNotContain(Before, device.Live);
+			Assert.Equal((3, 0), (table.Count, table.Before.Length));
+			Assert.Equal(isOnGpu ? [("culled meshes before", 1), ("culling worlds before", 1)] : [], Before());
 			camera.Set(new MotionBlur());
 			h.Frame();
 			h.Frame();
-			Assert.Equal((1, true), (table.Count, table.Before.Length > 0));
-			Assert.Single(device.Live, Before);
+			Assert.Equal((3, true), (table.Count, table.Before.Length > 0));
+			Assert.Equal(isOnGpu ? ["culled meshes before", "culling worlds before"] : ["3D meshes before"], Before().Select(buffer => buffer.Item1));
+			Assert.All(Before(), buffer => Assert.True(buffer.Item2 >= 3));
 			camera.Unset<MotionBlur>();
 		}
+		// By the other way what this one had goes too.
+		h.Frame();
+		camera.Set(new MotionBlur());
+		h.Frame();
+		h.CullsOnGpu(!isOnGpu);
+		camera.Unset<MotionBlur>();
+		h.Frame();
+		Assert.All(Before(), buffer => Assert.Equal(1ul, buffer.Item2));
+		if (isOnGpu)
+			Assert.DoesNotContain("mesh culling group", device.Live);
 		Assert.Empty(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}

@@ -230,7 +230,7 @@ public sealed class GpuCullingTests : IDisposable
 	{
 		var device = new BlankDevice();
 		Start(device, CullingMode.Auto);
-		Assert.Equal((5000, 256ul << 20), (Settings.FewThings, Settings.MostResults));
+		Assert.Equal((5000, 75, 256ul << 20), (Settings.FewThings, Settings.ThingsPerCall, Settings.MostResults));
 		void Expect(bool gpu, int things, int views = 1, int cameras = 0)
 		{
 			device.Passes.Clear();
@@ -546,7 +546,7 @@ public sealed class GpuCullingTests : IDisposable
 		{
 			using var h = create();
 			var settings = h.Render.App.GetResource<CullingSettings>();
-			(settings.Mode, settings.FewThings) = (way, 1000);
+			(settings.Mode, settings.FewThings, settings.ThingsPerCall) = (way, 1000, 1);
 			var isDropped = false;
 			h.Render.App.AddSystem(() =>
 			{
@@ -900,7 +900,7 @@ public sealed class GpuCullingTests : IDisposable
 			while (things.Count < count)
 				things.Add(world.Entity().Set(Transform.FromXYZ(things.Count % 10 - 5, 0, 0)).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = solid }));
 		}
-		void Expect(bool gpu)
+		void Expect(bool gpu, int blended = 0)
 		{
 			h.Frame();
 			Assert.Empty(h.Errors);
@@ -911,7 +911,7 @@ public sealed class GpuCullingTests : IDisposable
 				Assert.Equal("mesh culling", device.Passes[0]);
 			var draws = device.Drawn.Where(draw => device.Passes[draw.Pass] is "camera pass" or "shadow pass" or "prepass" && draw.Buffers.ContainsKey(1)).ToArray();
 			Assert.NotEmpty(draws);
-			Assert.All(draws, draw => Assert.Equal(gpu, draw.Indirect is not null));
+			Assert.Equal(gpu ? draws.Length - blended : 0, draws.Count(draw => draw.Indirect is not null));
 		}
 		Have(999);
 		Expect(false);
@@ -953,6 +953,55 @@ public sealed class GpuCullingTests : IDisposable
 		Assert.Equal(999, device.Drawn.Where(draw => device.Passes[draw.Pass] == "camera pass").Sum(draw => draw.Instances));
 		sun.Delete();
 		Expect(false);
+
+		// Many materials: a call for each in each view, seen or not. At the edge of what is still worth it, a view more or less.
+		settings.MostResults = ulong.MaxValue;
+		(settings.Mode, settings.ThingsPerCall) = (CullingMode.Auto, 100);
+		Have(1199);
+		Handle<StandardMaterial>[] paints = [glass, .. Enumerable.Range(0, 11).Select(_ => h.App.GetResource<Assets<StandardMaterial>>().Add(new()))];
+		for (var i = 0; i < things.Count; i++)
+			things[i].Get<MeshMaterial3d<StandardMaterial>>().Material = paints[i % 12];
+		var second = world.Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(new Camera { Order = 1, Target = new() { Image = h.Target } });
+		Expect(false); // 22 calls: what blends is none of a camera
+		second.Delete();
+		Expect(true, blended: 1); // 11
+		settings.ThingsPerCall = 110;
+		Expect(false);
+		h.CullsOnGpu(true);
+		Expect(true, blended: 1);
+	}
+
+	// What a view costs that comes and goes, when it is the one too many: nothing is sent anew.
+	[Fact]
+	public void AtTheEdgeNothingIsSentAgain()
+	{
+		var device = new BlankDevice { KeepsData = true };
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		var settings = h.Render.App.GetResource<CullingSettings>();
+		(settings.Mode, settings.FewThings, settings.ThingsPerCall) = (CullingMode.Auto, 100, 100);
+		var world = h.App.GetWorld();
+		world.Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+		var sun = world.Entity().Set(Transform.FromXYZ(3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+		var (mesh, material) = (h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()), h.App.GetResource<Assets<StandardMaterial>>().Add(new()));
+		for (var i = 0; i < 300; i++)
+			world.Entity().Set(Transform.FromXYZ(i % 10 - 5, 0, 0)).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
+		byte[][] Sent() => [.. device.Data.Where(buffer => buffer.Label is "culling worlds" or "culling bounds" or "culling groups").Select(buffer => buffer.Data)];
+		sun.Get<DirectionalLight>().ShadowMapsEnabled = false;
+		h.Frame();
+		h.Frame();
+		var sent = Sent();
+		Assert.Equal(3, sent.Length);
+		for (var i = 0; i < 6; i++)
+		{
+			sun.Get<DirectionalLight>().ShadowMapsEnabled = i % 2 == 0;
+			h.Frame();
+			// One call, or five of 100 things each.
+			Assert.Equal(i % 2 != 0, IsOnGpu(h));
+			// Each write makes another array.
+			Assert.Equal(sent.Length, Sent().Zip(sent).Count(pair => ReferenceEquals(pair.First, pair.Second)));
+		}
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]

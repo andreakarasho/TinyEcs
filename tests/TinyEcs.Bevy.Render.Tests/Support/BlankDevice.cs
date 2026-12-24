@@ -75,6 +75,13 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of the passes of the last frame.</summary>
 	public readonly List<string> Passes = [];
 
+	/// <summary>Those that draw, and what they need of compute: all but the culling, of which there is one before what draws meshes, or none by the CPU.</summary>
+	public IEnumerable<string> PassesBut(bool cullsOnGpu)
+	{
+		Assert.InRange(Passes.Count(pass => pass == "mesh culling"), 0, cullsOnGpu ? 1 : 0);
+		return Passes.Where(pass => pass != "mesh culling");
+	}
+
 	/// <summary>Those of them that went on with the depth of an earlier one.</summary>
 	public readonly List<string> DepthLoads = [];
 

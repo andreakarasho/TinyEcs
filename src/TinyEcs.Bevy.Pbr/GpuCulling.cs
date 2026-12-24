@@ -21,6 +21,11 @@ internal sealed class CullingSettings
 	public CullingMode Mode = Environment.GetEnvironmentVariable("TINYECS_GPU_CULLING") switch { "0" => CullingMode.Never, "1" => CullingMode.Always, _ => CullingMode.Auto };
 	/// <summary>With <see cref="CullingMode.Auto"/> the CPU does a table with fewer. Measured with few meshes: the GPU wins from some 5,000 things on Vulkan and 10,000 on DX12; with many meshes earlier.</summary>
 	public int FewThings = 5000;
+	/// <summary>
+	/// With <see cref="CullingMode.Auto"/> the CPU does a table with fewer things for each call that the GPU needs, one for each material in each view: also where nothing of it is seen, which only
+	/// the CPU can leave out. Measured: with 20 the CPU wins mostly, from 40 to 60 it is even, from 80 on the GPU wins mostly.
+	/// </summary>
+	public int ThingsPerCall = 75;
 	/// <summary>Of one table, in bytes: more than that for <see cref="CullBuffers.Results"/> and <see cref="CullBuffers.Before"/> together, and the CPU does it.</summary>
 	public ulong MostResults = 256 << 20;
 }
@@ -224,6 +229,17 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		_sentGroups = [];
 	}
 
+	/// <summary>Lets go of what is only for cameras with a prepass. Not between <see cref="GpuCulling.TryBegin"/> and <see cref="GpuCulling.Run"/>.</summary>
+	public void ReleaseBefore()
+	{
+		// Room for one stays: something has to be bound.
+		if (_before.Capacity <= 1 && _resultsBefore.Capacity <= 1)
+			return;
+		ReleaseBindGroups();
+		Release(_before);
+		Release(_resultsBefore);
+	}
+
 	private void Release(Room room)
 	{
 		device.Release(room.Buffer);
@@ -298,7 +314,8 @@ internal sealed class GpuCulling : IDisposable
 	/// <param name="table">The table.</param>
 	/// <param name="views">How many views there are.</param>
 	/// <param name="cameras">As for <see cref="CpuCulling.Run"/>.</param>
-	public bool TryBegin(CullBuffers buffers, MeshTable table, int views, int cameras)
+	/// <param name="calls">How many indirect draws the views take together.</param>
+	public bool TryBegin(CullBuffers buffers, MeshTable table, int views, int cameras, long calls = 0)
 	{
 		if (_isRefused)
 		{
@@ -306,7 +323,7 @@ internal sealed class GpuCulling : IDisposable
 			buffers.Dispose();
 			return false;
 		}
-		if (_settings.Mode == CullingMode.Never || _settings.Mode == CullingMode.Auto && table.Count < _settings.FewThings || !_device.DrawsIndirectly || !HasRoom(table, views, cameras))
+		if (_settings.Mode == CullingMode.Never || _settings.Mode == CullingMode.Auto && table.Count < Math.Max(_settings.FewThings, calls * _settings.ThingsPerCall) || !_device.DrawsIndirectly || !HasRoom(table, views, cameras))
 			return false;
 		for (var step = 0; step < Steps; step++)
 		{

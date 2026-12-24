@@ -107,14 +107,19 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_before.Clear();
 		_blended.Clear();
 		IsOnGpu = false;
-		// Whether something is ready, and whether some of it is for cameras: what blends is for shadow maps alone.
-		var (hasAny, hasSolid) = (false, false);
+		if (!_prepasses.IsWanted)
+			_culledOnGpu.ReleaseBefore();
+		// How many are ready, and how many of them are for cameras: what blends is for shadow maps alone.
+		var (ready, solid) = (0, 0);
 		foreach (ref readonly var batch in CollectionsMarshal.AsSpan(list.Batches))
 		{
-			var isReady = _materials.IsReady(_materials[batch.Material]);
-			(hasAny, hasSolid) = (hasAny | isReady, hasSolid | isReady & !batch.Blends);
+			if (!_materials.IsReady(_materials[batch.Material]))
+				continue;
+			ready++;
+			if (!batch.Blends)
+				solid++;
 		}
-		if (!hasAny)
+		if (ready == 0)
 			return;
 		_culled.Clear();
 		_numbers.Clear();
@@ -124,18 +129,21 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		{
 			has3d |= view.Is3d;
 			_eyes.Add(view.Is3d ? CullView.Of(view) : default);
-			_numbers.Add(view.Is3d && hasSolid ? _culled.Count : -1);
+			_numbers.Add(view.Is3d && solid > 0 ? _culled.Count : -1);
 			if (_numbers[^1] >= 0)
 				_culled.Add(_eyes[^1]);
 		}
-		_withBefore = _prepasses.IsWanted ? _culled.Count : 0;
+		var cameras = _culled.Count;
+		_withBefore = _prepasses.IsWanted ? cameras : 0;
 		// There are none when the GPU refused the uniforms.
 		foreach (ref readonly var map in extra.Count > 0 ? CollectionsMarshal.AsSpan(_shadows.Views) : [])
 		{
 			_numbers.Add(_culled.Count);
 			_culled.Add(CullView.Of(map));
 		}
-		IsOnGpu = _gpuCulling.TryBegin(_culledOnGpu, list.Table, _culled.Count, _withBefore);
+		// A prepass draws all once more.
+		var calls = (long)solid * (cameras + _withBefore) + (long)ready * (_culled.Count - cameras);
+		IsOnGpu = _gpuCulling.TryBegin(_culledOnGpu, list.Table, _culled.Count, _withBefore, calls);
 		if (!IsOnGpu)
 			_culling.Run(_game, list.Table, _culled, _withBefore, _instances, _before);
 

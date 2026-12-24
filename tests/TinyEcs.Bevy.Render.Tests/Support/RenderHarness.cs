@@ -71,3 +71,10 @@ public sealed class RenderHarness : IDisposable
 		(_executor as IDisposable)?.Dispose();
 	}
 }
+
+/// <summary>A row for each way of culling: what is given, and false or true for the GPU.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public sealed class BothWaysAttribute(params object[] given) : Xunit.Sdk.DataAttribute
+{
+	public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) => [[.. given, false], [.. given, true]];
+}

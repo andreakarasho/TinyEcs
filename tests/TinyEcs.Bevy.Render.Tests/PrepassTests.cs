@@ -380,20 +380,20 @@ public sealed class PrepassTests : LitScene
 	}
 
 	[Theory]
-	[InlineData("lights", true, 3)] // the sky, the blur, and the picture over the output
-	[InlineData("material", true, 3)]
-	[InlineData("3D meshes before", true, 5)] // the two cubes as well, but not in the prepass
-	[InlineData("prepass uniforms", false, 3)]
-	[InlineData("prepass", false, 3)]
-	public void WhatIsRefusedHidesNothing(string label, bool hasPrepass, int draws)
+	[BothWays("lights", true, 3)] // the sky, the blur, and the picture over the output
+	[BothWays("material", true, 3)]
+	[InlineData("3D meshes before", true, 5, false)] // the two cubes as well, but not in the prepass; that of the GPU is in RefusedPipelineOrBuffer
+	[BothWays("prepass uniforms", false, 3)]
+	[BothWays("prepass", false, 3)]
+	public void WhatIsRefusedHidesNothing(string label, bool hasPrepass, int draws, bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, _) = Blank(device);
+		var (h, _) = Blank(device, isOnGpu);
 		using var used = h;
 		device.Refuses = made => made == label;
 		h.Frame();
 		h.Frame();
-		Assert.Equal(hasPrepass ? s_with : s_without, device.Passes);
+		Assert.Equal(hasPrepass ? s_with : s_without, device.PassesBut(isOnGpu));
 		Assert.Equal(draws, device.Draws);
 		Assert.Equal(hasPrepass, h.Render.App.GetResource<Prepasses>()[0].Exists);
 		Assert.Contains(h.Errors, e => e.Source == label);
@@ -504,11 +504,10 @@ public sealed class PrepassTests : LitScene
 	public void ReturnsSomething(string source, bool expected) => Assert.Equal(expected, ShaderPreprocessor.ReturnsSomething(source, "fragment"));
 
 	/// <summary>Two cubes, one before the other, with a device that draws nothing. The camera is without <see cref="Msaa"/>.</summary>
-	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device, bool hasEffect = true)
+	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device, bool isOnGpu, bool hasEffect = true)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
-		// Tests count its passes and draws.
-		h.CullsOnGpu(false);
+		h.CullsOnGpu(isOnGpu);
 		var world = h.App.GetWorld();
 		var camera = world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { Target = new() { Image = h.Target } });
 		if (hasEffect)
@@ -521,15 +520,16 @@ public sealed class PrepassTests : LitScene
 
 	private static readonly string[] s_without = ["camera pass", "clear pass", "blit pass"], s_with = ["prepass", "camera pass", "motion blur", "clear pass", "blit pass"];
 
-	[Fact]
-	public void HiddenIsNotLit()
+	[Theory]
+	[BothWays]
+	public void HiddenIsNotLit(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		h.Frame();
 		h.Frame();
-		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(isOnGpu ? ["mesh culling", .. s_with] : s_with, device.Passes);
 		Assert.Equal(["camera pass"], device.DepthLoads);
 		// Good for one pass.
 		Assert.False(h.Render.App.GetResource<CameraTextures>().Get(h.Render.App.GetResource<ExtractedViews>().Views[0]).HasDepth);
@@ -537,7 +537,7 @@ public sealed class PrepassTests : LitScene
 		Assert.Equal(7, device.Draws);
 		camera.Unset<MotionBlur>();
 		h.Frame();
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		Assert.Empty(device.DepthLoads);
 		Assert.Equal(3, device.Draws);
 		Assert.Empty(device.Mistakes);
@@ -545,11 +545,12 @@ public sealed class PrepassTests : LitScene
 	}
 
 	// Two probes, as the effects will read: before the main pass, and after it.
-	[Fact]
-	public void DepthIsKeptForWhatReadsIt()
+	[Theory]
+	[BothWays]
+	public void DepthIsKeptForWhatReadsIt(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		_ = new PrepassProbe(h);
 		_ = new PrepassProbe(h, set: Core3dSets.PostProcess);
@@ -558,17 +559,18 @@ public sealed class PrepassTests : LitScene
 		{
 			camera.Set(msaa);
 			h.Frame();
-			Assert.Equal(["prepass", "bit probe", "camera pass", "motion blur", "bit probe", "clear pass", "blit pass"], device.Passes);
+			Assert.Equal(["prepass", "bit probe", "camera pass", "motion blur", "bit probe", "clear pass", "blit pass"], device.PassesBut(isOnGpu));
 		}
 		Assert.Empty(device.Mistakes);
 		Assert.Empty(h.Errors);
 	}
 
-	[Fact]
-	public void WithoutCanPrepass()
+	[Theory]
+	[BothWays]
+	public void WithoutCanPrepass(bool isOnGpu)
 	{
 		var device = new BlankDevice { HasPrepass = false };
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		camera.Set(new DepthOfField()).Set(new TemporalAntiAliasing()).Set(new ScreenSpaceAmbientOcclusion()).Set(Msaa.Sample4);
 		for (var i = 0; i < 3; i++)
@@ -576,56 +578,58 @@ public sealed class PrepassTests : LitScene
 		var message = Assert.Single(h.Errors).Error.Message;
 		foreach (var effect in new[] { nameof(MotionBlur), nameof(DepthOfField), nameof(TemporalAntiAliasing), nameof(ScreenSpaceAmbientOcclusion) })
 			Assert.Contains(effect, message);
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		Assert.Empty(device.Mistakes);
 	}
 
 	[Theory]
-	[InlineData("prepass normal")]
-	[InlineData("prepass normal view")]
-	[InlineData("prepass motion")]
-	[InlineData("prepass motion view")]
-	public void RefusedPrepassTexture(string label)
+	[BothWays("prepass normal")]
+	[BothWays("prepass normal view")]
+	[BothWays("prepass motion")]
+	[BothWays("prepass motion view")]
+	public void RefusedPrepassTexture(string label, bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		var asked = 0;
 		device.Refuses = made => made == label && asked++ >= 0;
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Equal((label, 1), (Assert.Single(h.Errors).Source, asked));
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		// It is tried again once it was not wanted for a frame.
 		device.Refuses = null;
 		camera.Unset<MotionBlur>();
 		h.Frame();
 		camera.Set(new MotionBlur());
 		h.Frame();
-		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(s_with, device.PassesBut(isOnGpu));
 		Assert.Empty(device.Mistakes);
 	}
 
-	[Fact]
-	public void DepthThatShadersReadIsRefused()
+	[Theory]
+	[BothWays]
+	public void DepthThatShadersReadIsRefused(bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		var asked = 0;
 		device.Refuses = made => made == "camera depth" && asked++ == 0;
-		var (h, _) = Blank(device);
+		var (h, _) = Blank(device, isOnGpu);
 		using var used = h;
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Equal(("camera depth", 2), (Assert.Single(h.Errors).Source, asked));
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		Assert.Empty(device.Mistakes);
 	}
 
-	[Fact]
-	public void FourSamplesAreReported()
+	[Theory]
+	[BothWays]
+	public void FourSamplesAreReported(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device, hasEffect: false);
+		var (h, camera) = Blank(device, isOnGpu, hasEffect: false);
 		using var used = h;
 		var prepasses = h.Render.App.GetResource<Prepasses>();
 		// What a camera has that says nothing of it.
@@ -635,7 +639,7 @@ public sealed class PrepassTests : LitScene
 		Assert.Equal(2, h.Errors.Count);
 		foreach (var effect in new[] { nameof(TemporalAntiAliasing), nameof(ScreenSpaceAmbientOcclusion) })
 			Assert.Single(h.Errors, e => e.Error.Message.Contains(effect) && e.Error.Message.Contains("Msaa.Off"));
-		Assert.Equal(s_without, device.Passes);
+		Assert.Equal(s_without, device.PassesBut(isOnGpu));
 		Assert.False(prepasses.IsWanted);
 
 		// The other two do not mind.
@@ -666,11 +670,12 @@ public sealed class PrepassTests : LitScene
 			(lens.Mode, lens.FocalDistance, lens.SensorHeight, lens.ApertureFStops, lens.MaxCircleOfConfusionDiameter, lens.MaxDepth));
 	}
 
-	[Fact]
-	public void NonsenseSwitchesTheEffectOff()
+	[Theory]
+	[BothWays]
+	public void NonsenseSwitchesTheEffectOff(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device, hasEffect: false);
+		var (h, camera) = Blank(device, isOnGpu, hasEffect: false);
 		using var used = h;
 		var prepasses = h.Render.App.GetResource<Prepasses>();
 		void Is<T>(bool isOn, T effect, float value = 0, [CallerArgumentExpression(nameof(effect))] string what = "") where T : struct
@@ -741,11 +746,12 @@ public sealed class PrepassTests : LitScene
 		}
 	}
 
-	[Fact]
-	public void TexturesAreFreed()
+	[Theory]
+	[BothWays]
+	public void TexturesAreFreed(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, camera) = Blank(device);
+		var (h, camera) = Blank(device, isOnGpu);
 		using var used = h;
 		int Live(string label) => device.Live.Count(live => live == label);
 		h.Frame();
@@ -792,11 +798,12 @@ public sealed class PrepassTests : LitScene
 		}
 	}
 
-	[Fact]
-	public void DrawerThatThrowsInThePrepass()
+	[Theory]
+	[BothWays]
+	public void DrawerThatThrowsInThePrepass(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		var (h, _) = Blank(device);
+		var (h, _) = Blank(device, isOnGpu);
 		using var used = h;
 		var phases = h.Render.App.GetResource<RenderPhases>();
 		var thrower = new Thrower();
@@ -805,7 +812,7 @@ public sealed class PrepassTests : LitScene
 		h.Frame();
 		h.Frame();
 		Assert.Equal((nameof(Thrower), "no luck"), (Assert.Single(h.Errors).Source, h.Errors[0].Error.Message));
-		Assert.Equal(s_with, device.Passes);
+		Assert.Equal(s_with, device.PassesBut(isOnGpu));
 		Assert.Equal((7, 2), (device.Draws, thrower.Others));
 		Assert.Empty(device.Mistakes);
 	}

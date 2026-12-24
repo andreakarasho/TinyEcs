@@ -1192,12 +1192,13 @@ public sealed class BlankDeviceTests
 	}
 
 	// Written down before there was Hdr: who does not use it gets no more passes for it.
-	[Fact]
-	public void CameraWithoutHdrRecordsWhatItDid()
+	[Theory]
+	[BothWays]
+	public void CameraWithoutHdrRecordsWhatItDid(bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		using var h = WholeScene.Create(device, hasEffects: false);
-		h.CullsOnGpu(false);
+		h.CullsOnGpu(isOnGpu);
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		Assert.Empty(h.Errors);
@@ -1209,7 +1210,7 @@ public sealed class BlankDeviceTests
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
 			"camera pass", "blit pass", "ui",
-		], device.Passes);
+		], device.PassesBut(isOnGpu));
 	}
 
 	[Fact]
@@ -1270,15 +1271,16 @@ public sealed class BlankDeviceTests
 		public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch) => throw new InvalidOperationException("no luck");
 	}
 
-	[Fact]
-	public void DrawerThatThrowsInAShadowPassLeavesNoPassOpen()
+	[Theory]
+	[BothWays]
+	public void DrawerThatThrowsInAShadowPassLeavesNoPassOpen(bool isOnGpu)
 	{
 		var device = new BlankDevice();
 		using var h = ShadowScene(device);
-		h.CullsOnGpu(false);
+		h.CullsOnGpu(isOnGpu);
 		h.Frame();
 		string[] passes = ["clear pass", .. Enumerable.Repeat("shadow pass", 6), "camera pass", "blit pass"];
-		Assert.Equal(passes.Order(), device.Passes.Order());
+		Assert.Equal(passes.Order(), device.PassesBut(isOnGpu).Order());
 		Assert.Equal(8, device.Draws); // the cube in six maps and in the picture, and that over the target
 		var number = h.Render.App.GetResource<RenderPhases>().AddDrawer(new Thrower());
 		h.Render.App.AddSystem((ResMut<RenderPhases> phases) =>
@@ -1288,7 +1290,7 @@ public sealed class BlankDeviceTests
 		}).InStage(RenderSteps.Queue).Build();
 		h.Frame();
 		Assert.Equal((nameof(Thrower), "no luck"), (Assert.Single(h.Errors).Source, h.Errors[0].Error.Message));
-		Assert.Equal(passes.Order(), device.Passes.Order());
+		Assert.Equal(passes.Order(), device.PassesBut(isOnGpu).Order());
 		Assert.Equal(8, device.Draws);
 		Assert.Equal("Submit", device.Calls.Last(call => call is "Submit" or "Drop"));
 		Assert.Empty(device.Mistakes);
