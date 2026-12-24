@@ -133,8 +133,7 @@ internal sealed class MorphLists : IDisposable
 					list[1] = default;
 					continue;
 				}
-				var reference = faces[i].Reference;
-				var on = Fill(list[Head..], reference == 0 ? WeightsOf(archetype, first + i) : _world.TryGetRow(reference, out var of, out var row) ? WeightsOf(of, row) : default);
+				var on = Fill(list[Head..], WeightsOf(_world, faces[i], archetype, first + i));
 				var before = place.List;
 				if (_hasBefore)
 				{
@@ -150,8 +149,17 @@ internal sealed class MorphLists : IDisposable
 		}
 	}
 
-	// Empty when the entity has none.
-	private static ReadOnlySpan<float> WeightsOf(Archetype archetype, int row) => QueryRows.Column<MorphWeights>(archetype) is { IsEmpty: false } column ? column[row].Weights : default;
+	/// <summary>Those that a face shows, for any thread. Empty when their entity is gone or has none.</summary>
+	/// <param name="world">The world.</param>
+	/// <param name="face">Of the entity that is this row of the archetype.</param>
+	/// <param name="archetype">Its archetype.</param>
+	/// <param name="row">Its row.</param>
+	public static ReadOnlySpan<float> WeightsOf(World world, in MeshMorphWeights face, Archetype archetype, int row)
+	{
+		if (face.Reference != 0 && !world.TryGetRow(face.Reference, out archetype!, out row))
+			return default;
+		return QueryRows.Column<MorphWeights>(archetype) is { IsEmpty: false } column ? column[row].Weights : default;
+	}
 
 	/// <returns>How many are on.</returns>
 	private static int Fill(Span<MorphEntry> targets, ReadOnlySpan<float> weights)

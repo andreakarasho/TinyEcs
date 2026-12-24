@@ -109,8 +109,6 @@ public sealed class MorphDrawTests : BentScene
 		foreach (var skin in new SkinnedMesh?[] { Skin(Root(-0.3f, 0.8f), 60), null })
 		{
 			var face = Spawn(mesh, material, [1.5f, 0, 0], skin, skin is null ? Root(-0.3f, 0.8f) : null);
-			// Its box is that of the mesh at rest, and one side of a point light sees only what the face moves out of that.
-			face.Set<NoFrustumCulling>();
 			var with = IsDrawnAs(face, mesh, [1.5f, 0, 0], material, skin);
 			// The shadow is there.
 			face.Set<NotShadowCaster>();
@@ -757,7 +755,7 @@ public sealed class MorphDrawTests : BentScene
 	}
 
 	[Fact]
-	public void ListsAreThoseOfOneThread()
+	public void ListsAndBoxesAreThoseOfOneThread()
 	{
 		static byte[][] Lists(int workers)
 		{
@@ -782,7 +780,7 @@ public sealed class MorphDrawTests : BentScene
 				}
 				scene.Frame();
 				Assert.Empty(scene.H.Errors);
-				return Assert.Single(scene.Device.Data, buffer => buffer.Label == "morph lists").Data.ToArray();
+				return (byte[])[.. Assert.Single(scene.Device.Data, buffer => buffer.Label == "morph lists").Data, .. MemoryMarshal.AsBytes<Aabb>(faces.Select(face => face.Get<Aabb>()).ToArray())];
 			})];
 		}
 		var (alone, together) = (Lists(0), Lists(4));
