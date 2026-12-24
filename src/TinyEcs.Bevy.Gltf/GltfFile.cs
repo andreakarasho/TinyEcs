@@ -23,6 +23,8 @@ internal sealed class GltfFile
 	public List<LightData> Lights = [];
 	/// <summary>What the file asks for and is not read.</summary>
 	public List<string> Warnings = [];
+	/// <summary>Those of them that are about the animations, each once, also when something else was warned of in the same words.</summary>
+	public HashSet<string> AnimationWarnings = [];
 
 	/// <summary>
 	/// Reads a file, and the buffers and images it names, which must lie in its folder or below. Links in there are not

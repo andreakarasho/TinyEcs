@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -56,6 +57,15 @@ internal sealed class GltfBuilder : IDisposable
 	{
 		Meshes.Add($$"""{"primitives":[{"attributes":{{{attributes}}}{{more}}}]}""");
 		return Meshes.Count - 1;
+	}
+
+	/// <summary>Adds an animation of one channel for each of <paramref name="moves"/>, from <paramref name="from"/> to <paramref name="to"/> in 1 second, along X.</summary>
+	public void AddMoves(string name, params (int Node, float From, float To)[] moves)
+	{
+		var times = Floats(0f, 1f);
+		var samplers = moves.Select(m => $"{{\"input\":{times},\"output\":{Floats<Vector3>(new(m.From, 0, 0), new(m.To, 0, 0))}}}").ToArray();
+		var channels = moves.Select((m, i) => $$$"""{"sampler":{{{i}}},"target":{"node":{{{m.Node}}},"path":"translation"}}""");
+		Animations.Add($$"""{"name":"{{name}}","samplers":[{{string.Join(',', samplers)}}],"channels":[{{string.Join(',', channels)}}]}""");
 	}
 
 	/// <summary>Writes one file with everything in it and returns its path.</summary>
