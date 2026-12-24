@@ -121,10 +121,10 @@ public class GizmoShapeTests
 	}
 
 	[Fact]
-	public void CuboidHasTheEdgesOfACube()
+	public void CubeHasItsEdges()
 	{
 		var transform = new Transform { Translation = new(5, 0, 0), Rotation = s_quarter, Scale = new(2, 4, 6) };
-		var lines = Of(gizmos => gizmos.Cuboid(transform, Color.White));
+		var lines = Of(gizmos => gizmos.Cube(transform, Color.White));
 		Assert.Equal(12, lines.Length);
 		Matrix4x4.Invert(transform.ToMatrix(), out var back);
 		Assert.All(lines, line =>
@@ -289,9 +289,23 @@ public class GizmoShapeTests
 	public void ObserversDrawToo()
 	{
 		_app.AddObserver<OnSpawn, Gizmos>((_, gizmos) => gizmos.Line(default, Vector3.One, Color.White));
-		_app.AddSystem((Commands commands) => { commands.Spawn(); }).InStage(Stage.Startup).Build();
+		_app.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Observe<OnInsert<Mine>, Gizmos>((_, gizmos) => gizmos.Line(default, Vector3.One, Color.White)).Insert(new Mine());
+		}).InStage(Stage.Startup).Build();
 		_app.Update();
-		Assert.Single(Take());
+		Assert.Equal(2, Take().Length);
+	}
+
+	[Fact]
+	public void SystemThatRunsTwiceDrawsTwice()
+	{
+		var step = Stage.Custom("step");
+		_app.AddSchedule(step);
+		_app.AddSystem((Gizmos gizmos) => gizmos.Line(default, Vector3.One, Color.White)).InStage(step).Build();
+		_app.RunSchedule(step);
+		_app.RunSchedule(step);
+		Assert.Equal(2, Take().Length);
 	}
 }
 
@@ -472,6 +486,39 @@ public class GizmoDrawTests : IDisposable
 		Assert.InRange(Differences(picture), 0, 4);
 	}
 
+	[GpuTheory]
+	[InlineData(0f)]
+	[InlineData(-1f)]
+	public void CutAlsoWithoutAPerspective(float bias)
+	{
+		Config.DepthBias = bias;
+		Camera3d().Set(new Projection { Near = 0, Far = 10 });
+		var end = new Vector3(20, 0, -10);
+		Draw(gizmos => gizmos.Line(new(-20, 0, 10), end, Color.White));
+		Frame();
+		Assert.InRange(Lit(), 38, 42); // from the middle to the right
+		Assert.Equal((Black, White), (_h.Pixel(20, 32), _h.Pixel(44, 32)));
+	}
+
+	// Through the camera, as to the horizon of a large world: what is seen of it does not depend on how long it is.
+	[GpuFact]
+	public void VeryLongLinesAreWhereTheyAre()
+	{
+		Camera3d();
+		Config.DepthBias = -1;
+		(float Behind, float Before) length = (100, 1e5f);
+		Draw(gizmos => gizmos.Line(new(0.5f, -1, length.Behind), new(0.5f, -1, -length.Before), Color.White));
+		Frame();
+		var picture = Picture();
+		Assert.True(Lit() > 30);
+		for (var i = 0; i < 40; i++)
+		{
+			length = (1e6f + i * 733_333, 1e7f - i * 111_111);
+			Frame();
+			Assert.InRange(Differences(picture), 0, 6);
+		}
+	}
+
 	private (int, int, int, int)[] Picture() => [.. Enumerable.Range(0, 64 * 64).Select(i => _h.Pixel(i % 64, i / 64))];
 	private int Differences((int, int, int, int)[] other) => Picture().Zip(other).Count(pair => pair.First != pair.Second);
 
@@ -640,7 +687,7 @@ public class GizmoDrawTests : IDisposable
 					gizmos.Line2d(new(-j, number), new(j, -number), Color.White);
 				own.Sphere(default, number, Color.Red);
 				own.Axes(new Transform(), 10);
-				own.Cuboid(new Transform(), Color.Green);
+				own.Cube(new Transform(), Color.Green);
 				own.Grid2d(default, frame, 5, 5, Vector2.One, Color.White);
 			}).InStage(Stage.Update).Build();
 		}

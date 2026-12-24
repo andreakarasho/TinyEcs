@@ -56,10 +56,10 @@ public partial class Gizmos<T>
 	}
 
 	/// <summary>A cube of size 1 around the origin, moved, turned and scaled.</summary>
-	public void Cuboid(Transform transform, Color color) => Cuboid(transform.ToMatrix(), color);
+	public void Cube(Transform transform, Color color) => Cube(transform.ToMatrix(), color);
 
 	/// <summary>The same, by the matrix of a <see cref="GlobalTransform"/>.</summary>
-	public void Cuboid(in Matrix4x4 world, Color color)
+	public void Cube(in Matrix4x4 world, Color color)
 	{
 		var linear = color.ToLinear();
 		var center = world.Translation;

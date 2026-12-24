@@ -17,11 +17,11 @@ internal struct Text2dPlugin : IPlugin
 		render.Own(new Text2dDrawer(render, app.GetResource<Assets<Shader>>().Add(new() { ImportName = "tinyecs::text2d", Source = Text2dDrawer.ShaderSource })));
 		app.AddSystem((
 			Query<View<Text2d, TextLayoutInfo, Anchor, GlobalTransform, ViewVisibility, RenderLayers>, Optional<RenderLayers>> texts,
-			Res<TextLines> lines,
-			RenderRes<ExtractedTexts> extracted) => extracted.Value.Extract(texts, lines.Value))
+			Res<TextLines> lines, Res<Assets<Font>> fonts,
+			RenderRes<ExtractedTexts> extracted) => extracted.Value.Extract(texts, lines.Value, fonts.Value))
 			.InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<Text2dDrawer> drawer, Res<ExtractedTexts> texts, Res<ExtractedAssets<Font>> fonts, Res<ExtractedViews> views, Res<RenderPhases> phases)
-				=> drawer.Value.Queue(texts.Value, fonts.Value.Removed.Count > 0, views.Value.Views, phases.Value))
+				=> drawer.Value.Queue(texts.Value, fonts.Value.Removed.Count + fonts.Value.Changed.Count > 0, views.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem((Res<Text2dDrawer> drawer) => drawer.Value.Upload())
 			.InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
@@ -69,13 +69,14 @@ internal sealed class ExtractedTexts
 	public readonly List<ExtractedText> Texts = [];
 	public readonly List<TextLine> Lines = [];
 
-	public void Extract(Query<View<Text2d, TextLayoutInfo, Anchor, GlobalTransform, ViewVisibility, RenderLayers>, Optional<RenderLayers>> texts, TextLines lines)
+	public void Extract(Query<View<Text2d, TextLayoutInfo, Anchor, GlobalTransform, ViewVisibility, RenderLayers>, Optional<RenderLayers>> texts, TextLines lines, Assets<Font> fonts)
 	{
 		Texts.Clear();
 		Lines.Clear();
 		foreach (var (text, info, anchor, global, seen, layers) in texts)
 		{
-			if (!seen.Ref.Value || info.Ref.Count == 0)
+			// After it was laid out the text may have been put there, or its font replaced: then it comes in the next frame.
+			if (!seen.Ref.Value || info.Ref.Count == 0 || info.Ref.Frame != lines.Frame || !fonts.TryGet(text.Ref.Font, out var font) || font != info.Ref.Font)
 				continue;
 			Texts.Add(new()
 			{
@@ -162,12 +163,12 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 		]));
 	}
 
-	/// <param name="forgets">Whether the atlas starts anew: it keeps the fonts of its glyphs, also those that were removed.</param>
+	/// <param name="forgets">Whether the atlas starts anew: it keeps the fonts of its glyphs, also those that were removed or replaced.</param>
 	public void Queue(ExtractedTexts extracted, bool forgets, List<ExtractedView> views, RenderPhases phases)
 	{
 		_instances.Clear();
 		_glyphs.Clear();
-		if (extracted.Texts.Count == 0 && !(forgets && _atlas is not null))
+		if (extracted.Texts.Count == 0 && _atlas is null)
 			return;
 		_atlas ??= new(Math.Min(LargestPage, _device.MaxTextureSize));
 		_atlas.BeginFrame(forgets);
@@ -213,7 +214,7 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 		var baseline = font.Ascent(fontSize);
 		foreach (ref readonly var line in lines)
 		{
-			var room = (text.Layout.Size.X - line.Width) * (text.Justify switch { Justify.Center => 0.5f, Justify.Right => 1, _ => 0 });
+			var room = text.Justify.Shift(text.Layout.Size.X - line.Width);
 			if (Shows(new(room - reach, baseline - reach), new(room + line.Width + reach, baseline + reach), view.WorldArea))
 				PlaceLine(line, room, view.WorldArea, text);
 			baseline += font.LineHeight(fontSize);
@@ -294,10 +295,11 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 
 	public void Upload()
 	{
-		if (_instances.Count == 0)
+		// Without letters too: the atlas may have given pages back.
+		if (_atlas is null)
 			return;
 		_instances.Upload(_device);
-		_textures.Upload(_atlas!);
+		_textures.Upload(_atlas);
 	}
 
 	public void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> batch)

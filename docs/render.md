@@ -280,8 +280,9 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **Blending** is in linear light, as for a sprite. The UI blends sRGB bytes, as a browser does: the same dark text on a light ground is a little thinner here, and light text on a dark ground a little bolder.
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
-- **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- Not there yet, unlike in Bevy: parts of a text with a font or colour of their own (`TextSpan`), shadows, a background, and a line height or letter spacing.
+- **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. Not there yet: parts of a text with a font or colour of their own (`TextSpan`), `Justify.Justified`, `Start` and `End`,
+  another way to break lines, shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -1227,7 +1228,7 @@ app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
 | `Rect`, `Rect2d`, `Circle`, `Circle2d` | A rectangle or a circle around a point, in the plane of X and Y before its rotation. |
 | `Arc2d`, `Arc3d` | A part of a circle: from the top, or from X around Y, counter-clockwise for an angle above 0. |
 | `Sphere` | Three circles. |
-| `Cuboid` | The unit cube with a `Transform`, or the matrix of a `GlobalTransform`. |
+| `Cube` | The unit cube with a `Transform`, or the matrix of a `GlobalTransform`. |
 | `Grid`, `Grid2d` | The lines between cells; with `outerEdges: true` those around them too. |
 | `Arrow`, `Arrow2d` | A line with a tip. |
 | `Axes`, `Axes2d` | The axes of a transform: X red, Y green, Z blue. |
@@ -1252,16 +1253,16 @@ app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0
 ```
 
 - **All off:** `store.Value.Enabled = false`.
-- **`DepthBias`** goes from -1 to 1. At 0 what is in front of a line hides it, at -1 nothing does; a little below 0, as -0.1, shows a line that lies on a surface whole. 2D cameras always draw the lines over everything.
+- **`DepthBias`** goes from -1 to 1. At 0 what is in front of a line hides it, at -1 nothing does; a little below 0, as -0.01, shows a line that lies on a surface whole. 2D cameras always draw the lines over everything.
 - **Boxes.** `AabbGizmoConfigGroup` shows what an entity is culled by, if some camera sees it: its `Aabb` in 3D cameras, its `Bounds2d` in 2D ones. `DefaultColor` gives all of them one colour.
 - **Which cameras.** Every one that has a layer of the group, 2D and 3D: with one of each, give the group a layer that only one of them has.
 - **Several systems** draw at the same time, without waiting for each other. The lines come in the order in which the systems were added, the last on top. A system that takes `ResMut<GizmoConfigStore>` runs
   alone among them. Do not share one `Gizmos` between threads of your own.
 - **Effects.** The lines are the last thing in the pass of a camera, as in Bevy. Bloom, TAA, motion blur, depth of field, the tone curve and FXAA come after them, and change them as anything else: a colour
   is not exactly the one you gave when the camera has `Hdr`. They write no depth, so to an effect that reads it they are as far as what is behind them. The UI is drawn over them.
-- **For this frame** means until it is drawn. What is drawn in a [schedule](#schedules) of yours, as a fixed step, is there only in frames in which it ran.
+- **For this frame** means until it is drawn. What is drawn in a [schedule](#schedules) of yours, as a fixed step, is there only in frames in which it ran, and what is drawn in `RenderStages.Extract` or later comes in the next frame.
 - A line with an end that is infinite or not a number is left out. One that begins behind the camera is cut where the view begins.
-- Not there yet, unlike in Bevy: dashed lines, joints between lines, colours that change along a line, a width in metres, gizmos that stay, `ShowAabbGizmo` for a single entity, and those of lights.
+- Not there yet, unlike in Bevy: dashed lines, joints between lines, colours that change along a line, a width in metres, gizmos that stay, `ShowAabbGizmo` for a single entity, and those of lights, and the shapes that are not in the table.
 
 ## The UI
 

@@ -98,6 +98,28 @@ public class Text2dLayoutTests
 		Assert.True(float.IsFinite(entity.Get<TextLayoutInfo>().Size.X));
 	}
 
+	// What is drawn, though Size is the box: a letter wider than it, and a line that begins in it.
+	[Theory]
+	[InlineData(Justify.Left, 0f, 1f)]
+	[InlineData(Justify.Center, -0.5f, 0.5f)]
+	[InlineData(Justify.Right, -1f, 0f)]
+	public void BoundsReachAroundWhatIsDrawn(Justify justify, float left, float right)
+	{
+		var entity = Spawn("W\nlonger").Set(new TextBounds { Width = 0, Height = 1 }).Set(Anchor.TopLeft);
+		entity.Get<Text2d>().Justify = justify;
+		_app.Update();
+		Assert.Equal(new(0, 1), entity.Get<TextLayoutInfo>().Size);
+		Assert.Equal((new(left * Width("W"), -20), new(right * Width("W"), 0)), Bounds(entity));
+	}
+
+	[Fact]
+	public void LinesLeftOutDoNotWidenIt()
+	{
+		var entity = Spawn("a\nmuch longer").Set(new TextBounds { Height = 20 });
+		_app.Update();
+		Assert.Equal(new(Width("a"), 20), entity.Get<TextLayoutInfo>().Size);
+	}
+
 	[Theory]
 	[InlineData("", 20f)]
 	[InlineData(null, 20f)]
@@ -477,6 +499,118 @@ public class Text2dDrawTests : IDisposable
 		Frame();
 		Assert.NotEqual(generation, Atlas.Pages[0].Generation);
 		Assert.Equal(Black, _h.Pixel(32, 32));
+	}
+
+	private static bool Keeps(GlyphAtlas atlas, Font font)
+		=> ((System.Collections.IDictionary)typeof(GlyphAtlas).GetField("_slots", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(atlas)!)
+			.Keys.Cast<(Font Font, int, float)>().Any(key => key.Font == font);
+
+	[GpuTheory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void FontThatGoesAfterTheLayoutIsForgotten(bool isReplaced)
+	{
+		var fonts = _h.App.GetResource<Assets<Font>>();
+		var old = Font.FromFile("Content/fonts/Roboto-Regular.ttf");
+		var handle = fonts.Add(old);
+		_h.App.GetWorld().Entity().Set(new Transform()).Set(new Text2d("I") { Font = handle, FontSize = 60 });
+		var goes = false;
+		_h.App.AddSystem((ResMut<Assets<Font>> all) =>
+		{
+			if (goes && isReplaced)
+				all.Value.GetMut(handle) = FontTests.Roboto;
+			else if (goes)
+				all.Value.Remove(handle);
+			goes = false;
+		}).InStage(Stage.Last).Build();
+		Frame();
+		Assert.True(Keeps(Atlas, old));
+		goes = true;
+		Frame();
+		Assert.False(Keeps(Atlas, old));
+		Frame();
+		Assert.Equal(isReplaced, _h.Pixel(32, 32) != Black);
+	}
+
+	[GpuFact]
+	public void TextThatWasNotLaidOutWaits()
+	{
+		var world = _h.App.GetWorld();
+		var text = Spawn(new("a long text\nof some\nlines"));
+		var other = Spawn(new("I") { FontSize = 60 });
+		var change = 0;
+		_h.App.AddSystem(() =>
+		{
+			if (change == 1)
+				text.Unset<Text2d>();
+			else if (change == 2)
+				text.Set(new Text2d("another") { Font = _font!.Value });
+		}).InStage(Stage.Last).SingleThreaded().Build();
+		Frame();
+		for (change = 1; change < 3; change++)
+		{
+			Frame();
+			Assert.NotEqual(Black, _h.Pixel(32, 32)); // the other one is not lost with it
+		}
+		Frame();
+		other.Delete();
+		Frame();
+		Assert.Contains(Reds(), red => red > 200);
+		// It is not culled without: it is not a text any more.
+		text.Unset<Bounds2d>();
+		Frame();
+		Frame();
+	}
+
+	[GpuFact]
+	public void LettersOutOfTheirBoxStayInView()
+	{
+		var text = Spawn(new("H") { FontSize = 60 }, Transform.FromXY(0, 34)).Set(new TextBounds { Height = 1 }).Set(Anchor.TopCenter);
+		Frame();
+		Assert.True(Reds().Count(red => red > 200) > 100);
+		text.Get<Transform>().Translation.Y = 100;
+		Frame();
+		Assert.False(text.Get<ViewVisibility>().Value);
+	}
+
+	[GpuFact]
+	public void AtlasShrinksWhileNoTextIsSeen()
+	{
+		_h.Render.App.GetResource<Text2dDrawer>().LargestPage = 64;
+		var text = Spawn(new("ABCDEFGHKL\nMNOPQRSTUV") { FontSize = 30 }, new() { Scale = new(0.2f) });
+		_h.App.GetWorld().Entity(_h.Camera).Set(new Projection { Scale = 0.2f });
+		Frame();
+		Frame();
+		Assert.True(Atlas.Pages.Count > 1);
+		text.Set(Visibility.Hidden);
+		for (var i = 0; i < 70; i++)
+			Frame();
+		Assert.Single(Atlas.Pages);
+	}
+
+	// Both halves are one letter, and one alone is the font's missing glyph.
+	[GpuFact]
+	public void HalvesOfCharactersAreNoError()
+	{
+		// The first half of a character that ends a text is left out. Not as data of a theory: xunit would replace the halves.
+		var text = Spawn(new("a"));
+		foreach (var (value, letters) in new[] { ("\U0001F600", 1), ("a\uD83D", 1), ("\uDE00a", 2) })
+		{
+			text.Get<Text2d>().Value = value;
+			Frame();
+			Assert.Equal(letters, _h.Render.App.GetResource<RenderPhases>()[0].Transparent.Count);
+		}
+	}
+
+	[GpuFact]
+	public void TurnedCameraTurnsIt()
+	{
+		Spawn(new("IIIII"));
+		Frame();
+		_h.Get<Transform>(_h.Camera).Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
+		Frame();
+		var (left, top, right, bottom) = Ink();
+		Assert.True(bottom - top > right - left);
 	}
 
 	[GpuFact]

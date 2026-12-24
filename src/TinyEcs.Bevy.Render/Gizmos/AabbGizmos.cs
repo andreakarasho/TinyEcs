@@ -23,7 +23,7 @@ public struct AabbGizmoConfigGroup
 		foreach (var (entity, box, global, seen) in boxes)
 		{
 			if (seen.Ref.Value && !box.Ref.IsEverywhere)
-				gizmos.Cuboid(Matrix4x4.CreateScale(box.Ref.HalfExtents * 2) * Matrix4x4.CreateTranslation(box.Ref.Center) * global.Ref.Value, group.DefaultColor ?? ColorOf(entity.Ref));
+				gizmos.Cube(Matrix4x4.CreateScale(box.Ref.HalfExtents * 2) * Matrix4x4.CreateTranslation(box.Ref.Center) * global.Ref.Value, group.DefaultColor ?? ColorOf(entity.Ref));
 		}
 		gizmos2d.Lines.Cameras = GizmoCameras.Only2d;
 		foreach (var (entity, bounds, global, seen) in rectangles)

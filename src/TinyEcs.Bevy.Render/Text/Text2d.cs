@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -39,6 +40,12 @@ public enum Justify : byte
 	Right,
 }
 
+internal static class JustifyExtensions
+{
+	/// <summary>Where a line begins that leaves so much room in the width; below 0 it is wider.</summary>
+	public static float Shift(this Justify justify, float room) => room * justify switch { Justify.Center => 0.5f, Justify.Right => 1, _ => 0 };
+}
+
 /// <summary>
 /// Component: the size of the box that a <see cref="Text2d"/> is laid out in, in its own space. Its <see cref="Anchor"/> and
 /// <see cref="Justify"/> refer to this box; on a side without a size it is as large as the text.
@@ -61,14 +68,17 @@ public struct TextLayoutInfo
 	internal Font? Font;
 	internal string Text;
 	internal float FontSize;
-	/// <summary>Its lines in <see cref="TextLines"/>.</summary>
+	/// <summary>Its lines in <see cref="TextLines"/>, as long as that has the same <see cref="Frame"/>.</summary>
 	internal int First, Count;
+	internal int Frame;
 }
 
 /// <summary>Resource: the lines of every <see cref="Text2d"/> of the frame.</summary>
 internal sealed class TextLines
 {
 	public readonly List<TextLine> All = [];
+	/// <summary>Another one after each <see cref="LayOut"/>. A text that this did not reach, as it lost a component or got one back later, has an older one.</summary>
+	public int Frame { get; private set; }
 	private readonly List<TextLine> _own = [];
 	private bool _reported;
 
@@ -76,6 +86,7 @@ internal sealed class TextLines
 	public void LayOut(App app, Query<Data<Read<Text2d>, Read<Anchor>, Read<TextBounds>, TextLayoutInfo, Bounds2d>, Optional<TextBounds>> texts, Assets<Font> fonts)
 	{
 		All.Clear();
+		Frame++;
 		foreach (var (textPtr, anchor, bounds, info, box) in texts)
 		{
 			ref readonly var text = ref textPtr.Ref.Value;
@@ -99,17 +110,26 @@ internal sealed class TextLines
 			LineBreaker.Break(font, text.Value, text.FontSize, 0, width is { } limit ? MathF.Max(limit, float.Epsilon) : 0, _own);
 			var lineHeight = font.LineHeight(text.FontSize);
 			var count = _own.Count;
-			var widest = 0f;
-			foreach (var line in _own)
-				widest = MathF.Max(widest, line.Width);
 			while (count > 0 && (count - 1) * lineHeight >= height)
 				count--;
+			var lines = CollectionsMarshal.AsSpan(_own)[..count];
+			var widest = 0f;
+			foreach (ref readonly var line in lines)
+				widest = MathF.Max(widest, line.Width);
 
 			var size = Vector2.Max(new(width ?? widest, height ?? count * lineHeight), Vector2.Zero);
-			info.Ref = new() { Size = size, Font = font, Text = text.Value, FontSize = text.FontSize, First = All.Count, Count = count };
+			info.Ref = new() { Size = size, Font = font, Text = text.Value, FontSize = text.FontSize, First = All.Count, Count = count, Frame = Frame };
 			box.Ref = SpriteSlices.Bounds(size, anchor.Ref.Value.Value);
-			for (var i = 0; i < count; i++)
-				All.Add(_own[i]);
+			var corner = new Vector2(box.Ref.Min.X, box.Ref.Max.Y);
+			// And around what reaches out of its box, or that is gone while it is still in view.
+			foreach (ref readonly var line in lines)
+			{
+				var left = text.Justify.Shift(size.X - line.Width);
+				box.Ref.Min.X = MathF.Min(box.Ref.Min.X, corner.X + left);
+				box.Ref.Max.X = MathF.Max(box.Ref.Max.X, corner.X + left + line.Width);
+			}
+			box.Ref.Min.Y = MathF.Min(box.Ref.Min.Y, corner.Y - count * lineHeight);
+			All.AddRange(lines);
 		}
 
 		static float? Finite(float? size) => size is { } value && float.IsFinite(value) ? size : null;

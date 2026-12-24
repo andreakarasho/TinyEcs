@@ -99,7 +99,8 @@ internal sealed unsafe class GizmoDrawer : IDrawer, IDisposable
 			if (before_a < 0 && before_b < 0) {
 				return Varyings(vec4f(0, 0, 0, 1), vec4f(0));
 			}
-			let cut = mix(a, b, before_a / (before_a - before_b));
+			var cut = mix(a, b, before_a / (before_a - before_b));
+			cut.w = cut.z; // as it is there: of a very long line the mix is far off
 			a = select(a, cut, before_a < 0);
 			b = select(b, cut, before_b < 0);
 
