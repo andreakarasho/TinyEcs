@@ -13,8 +13,10 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 ## Repository Layout
 - `src/TinyEcs/` — Core ECS runtime (world, entity views, archetype storage, queries, entity-tied observers)
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
-- `samples/` — Example programs (TinyEcsGame with Raylib, MyBattleground)
-- `tests/` — xUnit test suites (115+ tests covering all features)
+- `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
+- `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
+- `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
+- `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios
 
 ## Core ECS (src/TinyEcs/)
@@ -129,7 +131,11 @@ app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system 
 ```csharp
 Query<Data<Position, Velocity>> query
 Query<Data<Sprite>, Filter<Changed<Position>>> filtered
+Query<View<Position, Velocity>> onlyReads              // PtrRO: the refs are read-only
+Query<Data<Read<Velocity>, Position>> readsAndWrites   // Bevy's (&Velocity, &mut Position)
 ```
+- `Data<...>` declares that the system writes every component it names, `View<...>` that it writes none, and `Read<T>` inside `Data` that it only reads `T`. This decides what may run in parallel and what `app.FindAmbiguities()` reports: declare no write that is none.
+- The value of a `Read<T>` is at `.Ref.Value`. It is a marker and no component (`src/TinyEcs/Read.cs`): `Set`, `Changed<T>`, `Optional<T>` and the other filters name `T` itself, and the world throws otherwise.
 
 **Resource Access**:
 ```csharp
@@ -246,19 +252,18 @@ commands.Entity(id).InsertBundle(bundle);
 ```
 
 ### Observers
-Global observers are registered on `App` (they fan out to all entities). Entity-tied observers are registered through `commands.Spawn().Observe<T>()` / `commands.Entity(id).Observe<T>()` and stored as components on the entity in `World`.
+Global observers are registered on `App` (they fan out to all entities). Entity-tied observers are registered through `commands.Spawn().Observe<T>()` / `commands.Entity(id).Observe<T>()` and kept beside the `World`, by entity.
 
 ```csharp
 // Global observers - react to events on any entity
-// app.AddObserver<T>(...) is the public entry point; internally it calls
-// app.RegisterGlobalObserver<T>(...).
-app.AddObserver<OnSpawn>((world, trigger) =>
+// AddObserver<T> takes an Action<T>: the trigger alone. What else it needs are system parameters.
+app.AddObserver<OnSpawn>(trigger =>
     Console.WriteLine($"Entity {trigger.EntityId} spawned"));
 
-app.AddObserver<OnInsert<Health>>((world, trigger) =>
+app.AddObserver<OnInsert<Health>>(trigger =>
     Console.WriteLine($"Health added: {trigger.Component.Value}"));
 
-app.AddObserver<OnRemove<Player>>((world, trigger) =>
+app.AddObserver<OnRemove<Player>>(trigger =>
     Console.WriteLine($"Player removed from {trigger.EntityId}"));
 
 // Observers with system parameters
@@ -269,7 +274,7 @@ app.AddObserver<OnDespawn, Res<EntityTracker>, ResMut<Stats>>((trigger, tracker,
 });
 
 // Filter by entity ID in the observer callback if needed
-app.AddObserver<OnInsert<Health>>((world, trigger) =>
+app.AddObserver<OnInsert<Health>>(trigger =>
 {
     if (trigger.EntityId == mySpecificEntityId)
     {
@@ -291,30 +296,25 @@ All triggers implement `IEntityTrigger` interface providing reflection-free acce
 
 **Entity-Specific Observers** (`commands.Spawn().Observe()`):
 ```csharp
-// Attach observer during entity spawn (WORKS)
+// Attach observer during entity spawn
 commands.Spawn()
-    .Observe<OnInsert<Health>>((w, trigger) =>
+    .Observe<OnInsert<Health>>(trigger =>
         Console.WriteLine($"Health: {trigger.Component.Value}"))
     .Insert(new Health { Value = 100 });
 
-// Attach to existing entity (WORKS for initial events)
+// Attach to existing entity
 commands.Entity(entityId)
-    .Observe<OnInsert<Health>>((w, trigger) => { ... })
+    .Observe<OnInsert<Health>>(trigger => { /* ... */ })
     .Insert(new Health { Value = 99 });
 ```
 
 **Implementation**:
-- Observers stored as `EntityObservers` component on entities
-- Automatically cleaned up when entity despawns
+- Observers are kept by entity in `ObserverState.EntityObservers`, not as a component
+- Removed when the entity is gone (`World.OnEntityRemoved`): at a despawn they still get `OnDespawn`, then `OnRemove<T>` of each component
 - Completely reflection-free using `IEntityTrigger` interface
 - Observers inserted before Insert/Remove commands in queue
 
-**Known Limitations** (edge cases, 3/125 tests fail):
-- Observers may not fire on direct `entity.Set()` calls made after `app.Run()` completes
-- OnDespawn observers may not fire (timing issue with component removal)
-- For these cases, use global observers with entity ID filtering instead
-
-**Status**: Production-ready for primary use case (observers during entity spawn). Edge cases can use global observers as workaround.
+**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once.
 
 ### State Management
 ```csharp
@@ -360,6 +360,96 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
   if (!app.IsPluginAdded<PhysicsPlugin>())
       app.AddPlugin(new PhysicsPlugin());
   ```
+
+## Rendering (`docs/render.md`)
+
+Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
+
+- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
+- `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
+- `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are at `@group(3)`, written before the passes (`LightRender.cs`): suns, shadow matrices and fog in one uniform, point and spot lights in three storage buffers (lights, clusters, indices). In each cluster those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Prepass.cs` draws depth, normal and motion before the lit pass, for `AmbientOcclusion.cs`, `TemporalAntiAliasing.cs`, `MotionBlur.cs` and `DepthOfField.cs`: a camera without one of these has none. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
+- `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
+- `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
+- `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `Font`, `UiZoom`, `UiImageDraw`, `IUiPainter`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
+app.AddPlugin(new WgpuPlugin());                            // before entities are spawned
+app.AddPlugin(new PbrPlugin());                             // 3D; a MaterialPlugin<T> comes after it
+app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEditPlugin
+// ... at the end: RenderApp.Dispose(), then SdlWindow.Dispose()
+```
+
+**Two apps**: `RenderApp.App` has its own world without entities, only resources.
+- `RenderStages.Extract` (game app, after `Stage.Last`) is the only place that touches both: a system copies into `RenderRes<T>`, a resource of the render app. No allocation per frame.
+- `RenderStages.Render` runs the render app: `RenderSteps.PrepareAssets` → `PrepareViews` → `Queue` → `PhaseSort` → `Prepare`, then the schedule `Core2d` or `Core3d` once per camera, then `Finish` (`FinishSets.Ui`, `FinishSets.Present`).
+- A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs`, `MeshRender.cs` and `Mesh3dRender.cs` are the examples.
+- Meshes, 2D and 3D, lie in a few shared buffers (`Mesh2d/MeshBuffers.cs`): draw with a first index and base vertex, which `vertex_index` includes.
+- `MeshList.cs` keeps every 3D mesh of a material type, seen or not, in drawing order (`MeshGroups` finds the places, as a stable sort would). Each frame compares all of them with the world, as a write through `.Ref` leaves no mark; moves, hiding, layers and boxes change the `MeshTable` in place and only marked blocks are sent (`TakeChanges`). It is made anew (`Remakes`) when the entity, mesh, material, mirroring or `NotShadowReceiver` at a place of the walk differs (spawn, despawn, archetype move), the count differs, `ListVersion` of `GpuMeshes` or `GpuMaterials` went on, or a prepass begins.
+- One `PhaseItem` per batch (same material and buffers; mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are batches of their own) and view in `Opaque` and `AlphaMask`, a draw per group (mesh) in it; what blends is one item per mesh.
+- Culling (`MeshCulling.cs`): the same five steps in C# and in WGSL, line by line in one file: change both. `GpuCulling.cs` chooses: the GPU from 5,000 things and 25 per indirect call (`CullingSettings`; `TINYECS_GPU_CULLING` 0 never, 1 always). `ViewVisibility` is not read for 3D. Tests set `CullingSettings.Mode`, `FewThings`, `ThingsPerCall`, or take `[BothWays]`; `Mesh3dDrawer<T>.IsOnGpu` says who culled.
+- Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
+- The prepass draws the lists `Opaque` and `AlphaMask` a second time, with the drawers that are an `IPrepassDrawer`: only that of `Mesh3d`. The lit pass goes on with its depth. `Prepasses` keeps the `CameraRecord` of each camera: its matrix of the last frame and the history of TAA.
+- An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
+- Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
+
+**Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
+- A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
+- `ClusterGrid.ClusterOf` in C# and `tinyecs_cluster_of` in `PbrShader.cs` are the same formula, line by line: change both.
+- Neighbours with the same lights share a list. The limit `ClusterLists.MaxIndices` counts as if they did not: clusters times lamps.
+
+**Work in parts** (`App.PartsFor`, `App.RunParts`, both internal; `QueryRows`, `HierarchyWalk`): transforms, visibility, extraction, listing and CPU culling of 3D meshes.
+- A part only reads the world and writes components in place. No `Commands`, no `SetChanged`, no filter that asks for ticks, no iterator or lookup of a `Query`: those write into the query. The caller matches with `QueryRows.Match`; a part takes its rows with `Of`, which may be none, and finds a single entity with `World.TryGetRow`.
+- Nor may a part be the first to ask for a component type: register it in `Build`.
+- The result must not depend on the number of threads: `ThreadTests`, `HierarchyParts`. A row has one writer.
+- Keep the delegate in a field, or each call allocates one. Lists that parts write to must not share cache lines: that made extraction up to three times slower.
+- Below `App.FewThings` (2000) the caller works alone, as when another system has the threads. Tests set it to 1. `ThreadingMode.Single` starts no thread: `SingleStartsNoThread`.
+- `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
+
+**DXC**: `WgpuDevice.Create` uses `dxcompiler.dll` beside the program on DX12, and opens the device anew without it when it does not work. It is not in the repository. DXC refuses labels with `::`, so wgpu gets them with a space.
+
+**Rules**:
+- Errors while drawing never throw into the game: `RenderDevice.Errors` → `App.ReportError`, each message once. One invalid draw drops the frame.
+- Cameras draw into their own premultiplied texture, which is put over the output; the UI is blended on top in sRGB bytes.
+- With `Hdr` that texture is `Rgba16Float`, `view.tonemapping` is 0, and materials return light, limited to 65504: infinity ends as black. `FinalPass.cs` then mixes in the bloom, applies the tone curve and, with `Fxaa`, smooths. Without `Hdr`
+  materials apply the curve themselves. A camera without effects records the same passes as before: `CameraWithoutHdrRecordsWhatItDid`.
+- New names in `tinyecs::pbr` and `tinyecs::tonemapping` begin with `tinyecs_`: a user's shader may have any other. `View` keeps its fields and its 160 bytes.
+- A lit shader takes 1.3 seconds to compile on DX12 with FXC. Each place that calls a function compiles it anew there: call `fetch_directional_shadow`, `fetch_spot_shadow` and `fetch_point_shadow` in one place only.
+- `Support/WholeScene.cs` and the scene of `BlankDeviceTests` have one of everything: add what is new to both. That is what checks 0 bytes per frame, any order of systems, and that everything is released.
+- Two targets, depth that is loaded, and textures with samples in shaders need `RenderDevice.CanPrepass`; compute shaders need `CanCompute`, and write four textures at most; culling on the GPU needs `CanDrawIndirect` too (ask `DrawsIndirectly`). All are false unless a device overrides them. Without `CanPrepass` or `CanCompute` the effects are left out, which is reported; without `CanDrawIndirect` the CPU culls.
+- A buffer or texture is written before the first command of the frame that uses it: `BlankDeviceTests` finds what breaks this and the other rules of `RenderDevice`, without a GPU. Another device: `docs/render.md`, "Another implementation".
+- `Changed<GlobalTransform>` is not maintained. Handles are not counted: `Assets<T>.Remove` frees.
+- Every example of `docs/render.md` is a test in `tests/TinyEcs.Bevy.Render.Tests/DocExamples.cs`: change both.
+- GPU tests use `[GpuFact]` and `RenderHarness`. They are skipped without a GPU, as in the GitHub workflow: run them locally, for both frameworks.
+
+```bash
+dotnet test tests/TinyEcs.Bevy.Render.Tests
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still
+```
+With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
+`WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
+
+## Audio (`docs/audio.md`)
+
+Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only. `Assets<T>` / `Handle<T>` are in `TinyEcs.Bevy` (`Assets.cs`).
+
+- `TinyEcs.Bevy.Audio` — `AudioPlayer`, `PlaybackSettings`, `AudioSink`, `SpatialAudioSink`, `Volume`, `SpatialListener`, and the abstract `AudioDevice`. Knows no sound library: `AgnosticTests` holds this.
+- `TinyEcs.Bevy.Audio.Sdl` — `SdlAudioPlugin` opens an `SdlAudioDevice` and adds `AudioPlugin` with it. It sees no internals of `Audio`.
+- `AudioOutput`, a resource, has a table of voices; a sink names a slot of it. One system, `AudioPlaybackSystems.Set` in `Stage.PostUpdate` after `TransformSystems.Propagate`, ends, places and starts sounds.
+  Each frame it releases the voices whose entity is gone or has another sink: that is the only way a voice is given back.
+- What a device promises and is promised is in the comment of `AudioDevice`. A loop over nothing must end: SDL_mixer hangs in one, see `SdlAudioDevice.ShortestLoop`.
+- Tests make no noise: `FakeAudioDevice` has a clock that the test moves, and finds broken promises; `SdlAudioDevice.InMemory` mixes into an array. Never open the real output in a test.
+- Every example of `docs/audio.md` is a test in `tests/TinyEcs.Bevy.Audio.Tests/DocExamples.cs`: change both.
+
+```bash
+dotnet test tests/TinyEcs.Bevy.Audio.Tests
+dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    # without it, it is heard
+```
 
 ## Important Implementation Details
 
@@ -444,7 +534,7 @@ foreach (var health in query)
 ## Testing Strategy
 
 ### Test Organization (tests/)
-- `BevyApp.cs` - App, stages, system ordering, observers, events, bundles (18 tests)
+- `BevyApp.cs` - App, stages, system ordering, observers, events, bundles
 - `ChangeDetection.cs` - Changed/Added filters, tick management
 - `Query.cs` - Query iteration, filters, multi-component access
 - `Entity.cs` - Entity creation, component add/remove, deletion
@@ -469,7 +559,7 @@ public void SystemsRunInDeclarationOrder()
 
 ### Running Tests
 ```bash
-dotnet test tests/TinyEcs.Tests.csproj                    # All tests (115+)
+dotnet test tests/TinyEcs.Tests.csproj                    # All tests
 dotnet test --filter "FullyQualifiedName~BevyApp"        # BevyApp tests only
 dotnet test --filter "FullyQualifiedName~SystemsRun"     # Specific test name
 ```
@@ -541,7 +631,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 
 ### Project Structure
 - `TinyEcs.slnx` - Solution file
-- Target: .NET 9.0 (preview) or .NET 8.0
+- Targets: `TinyEcs` .NET 8.0 to 11.0, `TinyEcs.Bevy` .NET 9.0 to 11.0, the renderer .NET 10.0 and 11.0
 - NativeAOT compatible
 - No reflection usage
 
@@ -619,7 +709,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 - Added `app.IsPluginAdded<T>()` — public check enabling conditional plugin installs (`BevyApp.cs`).
 - Added `UiMove` and `UiScroll` pointer events to `TinyEcs.Bevy.UI` (`Events.cs`, `InteractionSystem.cs`).
   - `UiMove` fires on cursor displacement over the hovered entity (carries `Delta`); skips the Over frame and stationary frames.
-  - `UiScroll` dispatches host-fed `UiClayContext.ScrollDelta` to the hovered entity (Bevy Y-up convention).
+  - `UiScroll` dispatches host-fed `UiLayoutContext.ScrollDelta` to the hovered entity (Bevy Y-up convention).
   - Both bubble via `propagate: true`. `UiPointer.LastPosition` latches per frame for move delta.
 - See `docs/ui.md` Pointer events table. Tests in `tests/UiBevy.cs`.
 

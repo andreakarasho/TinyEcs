@@ -1,0 +1,94 @@
+using System.Numerics;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Render;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>
+/// One picture of 128x128 with everything of 3D in it, sprites and a UI: a sky, its light, fog, bloom and FXAA, materials of each kind, a light of each kind that casts shadows, a camera into an image that a
+/// mesh shows, two cameras beside each other and one for the sprites over them.
+/// </summary>
+internal static class WholeScene
+{
+	public const int Size = 128;
+
+	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
+	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
+	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4)
+	{
+		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
+		var (app, world) = (h.App, h.App.GetWorld());
+		app.FewThings = 1;
+		var (images, shaders) = (h.Images, h.Shaders);
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
+		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
+
+		var screen = images.Add(Image.NewRenderTarget(32, 32));
+		Handle<Image> Paint(Func<int, (int R, int G, int B)> of, ImageFormat format) => images.Add(new Image
+		{
+			Width = 8, Height = 8, Format = format, Mipmaps = true,
+			Data = [.. Enumerable.Range(0, 64).SelectMany(i => (byte[])[(byte)of(i).R, (byte)of(i).G, (byte)of(i).B, (byte)(i % 3 == 0 ? 60 : 255)])],
+		});
+		var photo = Paint(i => (i * 4, 255 - i * 4, i % 8 * 32), ImageFormat.Rgba8UnormSrgb);
+		var surface = Paint(i => (255 - i, 100 + i * 2, i % 2 * 255), ImageFormat.Rgba8Unorm);
+		var bumps = Paint(i => (128 + i % 8 * 8, 128 - i / 8 * 8, 230), ImageFormat.Rgba8Unorm);
+
+		ulong Add<T>(Mesh mesh, T material, Vector3 at, Vector3? scale = null) where T : struct, IMaterial<T>
+			=> world.Entity().Set(new Transform { Translation = at, Rotation = Quaternion.CreateFromYawPitchRoll(at.X, 0, 0), Scale = scale ?? Vector3.One })
+				.Set(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(mesh) })
+				.Set(new MeshMaterial3d<T> { Material = app.GetResource<Assets<T>>().Add(material) }).ID;
+		Add<StandardMaterial>(Mesh.Plane3d(12, 12), Color.Srgb(0.7f, 0.7f, 0.7f), Vector3.Zero);
+		var crate = Mesh.Cuboid();
+		crate.GenerateTangents();
+		StandardMaterial all = new()
+		{
+			BaseColorTexture = photo, MetallicRoughnessTexture = surface, OcclusionTexture = surface, EmissiveTexture = photo, Emissive = new(0.1f), NormalMapTexture = bumps,
+		};
+		Add(crate, all, new(-1.2f, 0.6f, 0));
+		Add(crate, all, new(-2.4f, 0.6f, -1), new(-1, 1, 1));
+		Add(Mesh.Sphere(0.5f), new DocExamples.Stripes3d(), new(0.2f, 0.5f, 0.3f));
+		var mask = Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));
+		Add<StandardMaterial>(Mesh.UvSphere(0.6f), Color.Srgb(0.2f, 0.4f, 1, 0.5f), new(0.9f, 1, 1.4f));
+		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
+		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
+
+		// Behind the cameras: its shadow is in view.
+		Add<StandardMaterial>(Mesh.Cuboid(), Color.Green, new(-2, 5, 5.5f));
+
+		world.Entity().Set(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true });
+		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true });
+		world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true });
+		// More than the 64 that there was room for once.
+		for (var i = 0; i < 100; i++)
+			world.Entity().Set(Transform.FromXYZ(i % 10 - 4.5f, 0.3f, i / 10 - 4.5f)).Set(new PointLight { Intensity = 1000, Range = 1.5f, Color = Color.Srgb(i % 3 / 2f, i % 4 / 3f, 1) });
+
+		EntityView Camera<T>(T marker, int order, Transform at, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null) where T : struct
+			=> world.Entity().Set(at).Set(marker).Set(new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? h.Target } });
+		Camera(new Camera3d(), -1, Transform.FromXYZ(3, 2, 3).LookingAt(Vector3.Zero, Vector3.UnitY), ClearColorConfig.Custom(Color.Blue), target: screen);
+		var sky = images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Srgb(0.3f, 0.2f, 0.1f)));
+		var main = Camera(new Camera3d(), 0, Transform.FromXYZ(0.5f, 2.5f, 5.5f).LookingAt(new(0, 0.7f, 0), Vector3.UnitY), ClearColorConfig.Default)
+			.Set(new Skybox { Image = sky }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky, Intensity = 300 })
+			.Set(new DistanceFog { Color = Color.Srgb(0.6f, 0.7f, 0.8f), DirectionalLightColor = Color.White with { A = 0.5f }, Falloff = FogFalloff.FromVisibility(40) });
+		var above = Camera(new Camera3d(), 1, Transform.FromXYZ(0, 7, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ), ClearColorConfig.Default, new() { X = 84, Y = 4, Width = 40, Height = 40 }).Set(ClusterConfig.XYZ(12, 12, 2));
+		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
+		if (hasEffects)
+		{
+			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
+			sprites.Set(new Bloom());
+			// Where all else moves, the cameras move along, and nothing moves across the picture.
+			var frame = 0;
+			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();
+		}
+
+		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
+		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));
+		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
+			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+		return h;
+	}
+}

@@ -1,0 +1,187 @@
+using System.Numerics;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcsRender3d;
+
+/// <summary>Component: turns around the vertical. See <see cref="SpinPlugin"/>.</summary>
+struct Spin
+{
+	/// <summary>Radians per second.</summary>
+	public float Speed;
+}
+
+/// <summary>Turns what has a <see cref="Spin"/>.</summary>
+struct SpinPlugin : IPlugin
+{
+	public readonly void Build(App app) => app.AddSystem((Query<Data<Transform, Spin>> spinning, Res<Time> time) =>
+	{
+		foreach (var (_, transform, spin) in spinning)
+			transform.Ref.Rotation = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.UnitY, spin.Ref.Speed * time.Value.Frame) * transform.Ref.Rotation);
+	}).InStage(Stage.Update).Build();
+}
+
+/// <summary>Component: flies around the shapes, once in 2 seconds.</summary>
+struct Racer;
+
+/// <summary>
+/// The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, one that races around all, a light of each kind, and a camera to fly
+/// around them.
+/// </summary>
+sealed class ScenePlugin : IPlugin
+{
+	private static readonly Vector3 s_middle = new(0, 0.8f, 0.6f);
+
+	public RenderTarget Target;
+
+	public void Build(App app)
+	{
+		app.AddPlugin(new SpinPlugin());
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new Camera { Target = Target })
+				.Insert(new FlyCamera())
+				.Insert(Transform.FromXYZ(0, 3, 8.5f).LookingAt(new(0, 1.1f, 0), Vector3.UnitY));
+
+			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
+			SpawnBalls(commands, meshes.Value, materials.Value);
+			SpawnLights(commands, meshes.Value, materials.Value);
+			commands.Spawn()
+				.Insert(new Racer())
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(0.25f)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(Color.FromHex(0xFF7020FF)) })
+				.Insert(new Transform());
+		}).InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<Transform>, With<Racer>> racers, Res<Time> time) =>
+		{
+			var (sin, cos) = MathF.SinCos(time.Value.Total / 1000 % 2 * MathF.PI);
+			foreach (var (_, transform) in racers)
+				transform.Ref.Translation = new(6.5f * sin, 2.2f, -1 - 3 * cos);
+		}).InStage(Stage.Update).Build();
+
+		// A lens that is wide open, and follows what is in the middle wherever the camera flies.
+		app.AddSystem((Query<Data<Transform, DepthOfField>> cameras) =>
+		{
+			foreach (var (_, transform, lens) in cameras)
+				(lens.Ref.FocalDistance, lens.Ref.ApertureFStops) = (Vector3.Distance(transform.Ref.Translation, s_middle), 1 / 8f);
+		}).InStage(Stage.PostUpdate).Build();
+	}
+
+	private static void SpawnShapes(Commands commands, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
+		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()); // to where the fog hides it
+
+		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
+
+		var (bricks, bumps) = Bricks();
+		var column = Mesh.Cylinder(0.5f, 1.4f);
+		column.GenerateTangents(); // for the bumps
+		Show(column, new() { BaseColorTexture = images.Add(bricks), NormalMapTexture = images.Add(bumps), PerceptualRoughness = 0.8f, UvTransform = Matrix3x2.CreateScale(3, 1.5f) },
+			Transform.FromXYZ(-3.2f, 0.7f, 0.6f)).Insert(new Spin { Speed = -0.4f });
+
+		// Holes, through which its inside shows, and light falls.
+		var holes = Paint(64, (x, y) => Color.FromHex(0x4FA36BFF) with { A = Vector2.Distance(new(x, y), new(31.5f)) < 18 ? 0 : 1 });
+		Show(Mesh.Cone(0.65f, 1.4f),
+			new() { BaseColorTexture = images.Add(holes), UvTransform = Matrix3x2.CreateScale(8), AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true },
+			Transform.FromXYZ(-1.6f, 0.7f, 0.6f)).Insert(new Spin { Speed = 0.4f });
+
+		Show(Mesh.Sphere(0.6f), new() { BaseColor = Color.FromHex(0xF0F0F0FF), PerceptualRoughness = 0.9f }, Transform.FromXYZ(0, 0.6f, 0.6f));
+		Show(Mesh.UvSphere(0.6f), new() { BaseColor = Color.FromHex(0x60B0FF60), AlphaMode = AlphaMode.Blend, PerceptualRoughness = 0.1f }, Transform.FromXYZ(1.6f, 0.6f, 0.6f))
+			.Insert(new NotShadowCaster()); // it would be as dark as that of the others
+		Show(Mesh.Capsule3d(0.4f, 0.7f), new() { BaseColor = Color.FromHex(0xD03030FF), PerceptualRoughness = 0.25f }, Transform.FromXYZ(3.2f, 0.75f, 0.6f));
+		Show(Mesh.Torus(0.35f, 0.7f), new() { BaseColor = Color.FromHex(0xD8B060FF), Metallic = 1, PerceptualRoughness = 0.35f },
+			Transform.FromXYZ(4.8f, 0.7f, 0.6f) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2) }).Insert(new Spin { Speed = 0.6f });
+
+		EntityCommands Show(Mesh mesh, StandardMaterial material, Transform at) => commands.Spawn()
+			.Insert(new Mesh3d { Mesh = meshes.Add(mesh) })
+			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(material) })
+			.Insert(at);
+	}
+
+	// Rougher to the right: copper, gold and silver, which show little but what is around them.
+	private static void SpawnBalls(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		var ball = meshes.Add(Mesh.Sphere(0.3f));
+		Color[] metals = [Color.FromHex(0xF4A48AFF), Color.FromHex(0xFFDC9DFF), Color.FromHex(0xFAF9F5FF)];
+		for (var metal = 0; metal < metals.Length; metal++)
+		{
+			for (var roughness = 0; roughness < 6; roughness++)
+			{
+				commands.Spawn()
+					.Insert(new Mesh3d { Mesh = ball })
+					.Insert(new MeshMaterial3d<StandardMaterial>
+					{
+						Material = materials.Add(new() { BaseColor = metals[metal], Metallic = 1, PerceptualRoughness = roughness / 5f }),
+					})
+					.Insert(Transform.FromXYZ(-2 + roughness * 0.8f, 0.3f + metal * 0.8f, -2.5f));
+			}
+		}
+	}
+
+	private static void SpawnLights(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		commands.Spawn()
+			.Insert(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true })
+			.Insert(Transform.FromXYZ(-3, 5, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+
+		var bulb = meshes.Add(Mesh.Sphere(0.07f));
+		var (warm, cold) = (Color.FromHex(0xFFD0A0FF), Color.FromHex(0x80B0FFFF));
+		Bulb(warm, Transform.FromXYZ(-0.8f, 2.8f, 2.4f))
+			.Insert(new PointLight { Color = warm, Intensity = 250_000, Radius = 0.07f, ShadowMapsEnabled = true });
+		Bulb(cold, Transform.FromXYZ(5.5f, 3.5f, 3.5f).LookingAt(new(4, 0, 0.3f), Vector3.UnitY))
+			.Insert(new SpotLight { Color = cold, Intensity = 700_000, InnerAngle = 0.3f, OuterAngle = 0.4f, ShadowMapsEnabled = true });
+
+		// So that one sees where the light comes from: much brighter than white, for the bloom.
+		EntityCommands Bulb(Color color, Transform at) => commands.Spawn()
+			.Insert(new Mesh3d { Mesh = bulb })
+			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { Emissive = color.ToLinear().AsVector3() * 200 }) })
+			.Insert(new NotShadowCaster())
+			.Insert(at);
+	}
+
+	/// <summary>Planks in a frame, with a board across.</summary>
+	private static Image Crate() => Paint(64, (x, y) =>
+	{
+		var isFrame = Math.Min(Math.Min(x, y), Math.Min(63 - x, 63 - y)) < 8 || Math.Abs(x - y) < 6;
+		var isGap = isFrame ? x is 0 or 63 || y is 0 or 63 : y % 12 == 0;
+		return isGap ? Color.FromHex(0x4A2F1AFF) : isFrame ? Color.FromHex(0xB98A56FF) : Color.FromHex(0x8F6238FF);
+	});
+
+	/// <summary>The colours and the normals of a wall of bricks.</summary>
+	private static (Image Colors, Image Normals) Bricks()
+	{
+		// Four rows, every other one moved by half a brick. The joints are 3 pixels wide, and the edges round.
+		static float HeightOf(int x, int y)
+		{
+			var (row, across) = (y & 63, (x + (y / 16 % 2) * 16) & 31);
+			return Math.Clamp(Math.Min(Math.Min(across, 31 - across), Math.Min(row % 16, 15 - row % 16)) - 0.5f, 0, 2) / 2;
+		}
+		var colors = Paint(64, (x, y) => HeightOf(x, y) == 0 ? Color.FromHex(0xB0A898FF) : Color.FromHex(0xA0543CFF));
+		var normals = Paint(64, (x, y) =>
+		{
+			// Red to the right, green up.
+			var normal = Vector3.Normalize(new(HeightOf(x + 63, y + 64) - HeightOf(x + 1, y + 64), HeightOf(x + 64, y + 1) - HeightOf(x + 64, y + 63), 1));
+			return Color.Srgb(normal.X / 2 + 0.5f, normal.Y / 2 + 0.5f, normal.Z / 2 + 0.5f);
+		});
+		normals.Format = ImageFormat.Rgba8Unorm;
+		return (colors, normals);
+	}
+
+	private static Image Paint(int size, Func<int, int, Color> colorAt)
+	{
+		var pixels = new byte[size * size * 4];
+		for (var i = 0; i < size * size; i++)
+		{
+			var color = colorAt(i % size, i / size);
+			(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) = ((byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255), (byte)(color.A * 255));
+		}
+		var image = Image.FromPixels(size, size, pixels);
+		(image.Mipmaps, image.AddressMode) = (true, ImageAddressMode.Repeat);
+		return image;
+	}
+}

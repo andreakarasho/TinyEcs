@@ -1,0 +1,206 @@
+using System.Numerics;
+using TinyEcs.Bevy.Pbr;
+
+namespace TinyEcs.Bevy.Render.Tests;
+
+/// <summary>The lighting of Bevy 0.20 once more, on the CPU: what the shader has to show, linear and before the tone curve.</summary>
+internal static class LightMath
+{
+	/// <summary>Of a camera that says nothing of it.</summary>
+	public static readonly float Exposure = MathF.Pow(2, -9.7f) / 1.2f;
+
+	public static float Falloff(float distance, float range)
+	{
+		var squared = distance * distance;
+		var factor = squared / (range * range);
+		var smooth = Saturate(1 - factor * factor);
+		return smooth * smooth / MathF.Max(squared, 0.0001f);
+	}
+
+	/// <param name="m">Its textures do not count.</param>
+	/// <param name="n">The normal.</param>
+	/// <param name="v">Towards the camera.</param>
+	/// <param name="p">The point that is lit.</param>
+	/// <param name="light">The light.</param>
+	/// <param name="at">Where the light is.</param>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in PointLight light, in Transform at)
+		=> Ball(m, n, v, at.Translation - p, light.Radius, light.Range) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
+
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform)"/>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in SpotLight light, in Transform at)
+	{
+		var outer = MathF.Cos(light.OuterAngle);
+		var cone = Saturate((Vector3.Dot(at.Forward, Vector3.Normalize(p - at.Translation)) - outer) / MathF.Max(MathF.Cos(light.InnerAngle) - outer, 1e-4f));
+		return Ball(m, n, v, at.Translation - p, light.Radius, light.Range) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * cone * cone * Exposure;
+	}
+
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform)"/>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in DirectionalLight light, in Transform at)
+	{
+		var alpha = Alpha(m);
+		return (Diffuse(m, n, v, -at.Forward) + Specular(m, n, v, -at.Forward, alpha, 1)) * Linear(light.Color) * light.Illuminance * Exposure;
+	}
+
+	public static Vector3 Ambient(in StandardMaterial m, Vector3 n, Vector3 v, Color color, float brightness, float occlusion = 1)
+	{
+		var toView = ToView(n, v);
+		var (diffuse, specular) = (Fab(1, toView), Fab(m.PerceptualRoughness, toView));
+		var f0 = F0(m);
+		var light = DiffuseColor(m) * diffuse.X + new Vector3(diffuse.Y) + (f0 * specular.X + new Vector3(specular.Y)) * F90(f0);
+		return light * Linear(color) * brightness * occlusion * Exposure;
+	}
+
+	/// <summary>Light from a map of the surroundings, not times the exposure.</summary>
+	/// <param name="m">Its textures do not count.</param>
+	/// <param name="n">The normal.</param>
+	/// <param name="v">Towards the camera.</param>
+	/// <param name="irradiance">What the map has for diffuse light.</param>
+	/// <param name="radiance">What it has for mirrored light.</param>
+	/// <param name="occlusion">Of the diffuse part.</param>
+	public static Vector3 Environment(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 irradiance, Vector3 radiance, float occlusion = 1)
+	{
+		var ab = Fab(m.PerceptualRoughness, ToView(n, v));
+		var again = 1 - (ab.X + ab.Y);
+		var occluded = F90(F0(m));
+		var (once, more) = Scattered(F0(m with { Metallic = 0 }));
+		var (onceByMetal, moreByMetal) = Scattered(F0(m with { Metallic = 1 }));
+		var diffuse = DiffuseColor(m) * (Vector3.One - once - more);
+		return (Vector3.Lerp(more, moreByMetal, m.Metallic) + diffuse) * irradiance * occlusion + Vector3.Lerp(once, onceByMetal, m.Metallic) * radiance;
+
+		(Vector3 Once, Vector3 More) Scattered(Vector3 f0)
+		{
+			var once = (f0 * ab.X + new Vector3(ab.Y)) * occluded;
+			var mean = Vector3.Min(f0 + (Vector3.One - f0) / 21, Vector3.One);
+			return (once, once * mean / (Vector3.One - again * mean) * again);
+		}
+	}
+
+	/// <summary>What is left of light on its way through a fog, and what the fog adds.</summary>
+	/// <param name="fog">The fog.</param>
+	/// <param name="light">At the far end.</param>
+	/// <param name="way">From the camera to there.</param>
+	/// <param name="suns">The sum of <see cref="SunInFog"/>.</param>
+	public static Vector3 Fog(in DistanceFog fog, Vector3 light, Vector3 way, Vector3 suns = default)
+	{
+		var (kind, a, b, distance) = (fog.Falloff.Kind, fog.Falloff.A, fog.Falloff.B, way.Length());
+		var color = Linear(fog.Color) + suns;
+		if (kind == FogFalloffKind.Atmospheric)
+			return light * (Vector3.One - Share(a) * fog.Color.A) + color * Share(b) * fog.Color.A;
+		var share = kind switch
+		{
+			FogFalloffKind.Linear => 1 - Saturate((a.Y - distance) / (a.Y - a.X)),
+			FogFalloffKind.Exponential => 1 - MathF.Exp(-distance * a.X),
+			_ => 1 - MathF.Exp(-MathF.Pow(distance * a.X, 2)),
+		};
+		return Vector3.Lerp(light, color, share * fog.Color.A);
+
+		Vector3 Share(Vector3 density) => Vector3.One - Vector3.Exp(-distance * density);
+	}
+
+	/// <summary>The light of a sun in a fog that nothing shadows.</summary>
+	public static Vector3 SunInFog(in DistanceFog fog, Vector3 way, in DirectionalLight light, in Transform at)
+		=> MathF.Pow(MathF.Max(Vector3.Dot(Vector3.Normalize(way), -at.Forward), 0), fog.DirectionalLightExponent) * light.Illuminance * Exposure
+			* Linear(light.Color) * Linear(fog.DirectionalLightColor) * fog.DirectionalLightColor.A;
+
+	private static readonly Lazy<Vector3[]> s_table = new(() => ToneTable.Decode(ToneTable.Open()));
+
+	// The mean of the eight pixels of the table around a colour, by how near they are.
+	private static Vector3 OfTable(Vector3 c)
+	{
+		var at = c / (Vector3.One + c) * 47;
+		var sum = Vector3.Zero;
+		for (var i = 0; i < 8; i++)
+		{
+			var (share, index, stride) = (1f, 0, 1);
+			for (var axis = 0; axis < 3; axis++, stride *= 48)
+			{
+				var low = Math.Min((int)at[axis], 46);
+				var isHigh = (i >> axis & 1) == 1;
+				share *= isHigh ? at[axis] - low : 1 - (at[axis] - low);
+				index += (isHigh ? low + 1 : low) * stride;
+			}
+			sum += s_table.Value[index] * share;
+		}
+		return sum;
+	}
+
+	public static Vector3 Tone(Tonemapping curve, Vector3 c)
+	{
+		switch (curve)
+		{
+			case Tonemapping.Reinhard:
+				return c / (Vector3.One + c);
+			case Tonemapping.ReinhardLuminance:
+				var l = Vector3.Dot(c, new(0.2126f, 0.7152f, 0.0722f));
+				return c * (l / (1 + l) / l);
+			case Tonemapping.AcesFitted:
+				c = new(Vector3.Dot(c, new(0.59719f, 0.35458f, 0.04823f)), Vector3.Dot(c, new(0.07600f, 0.90834f, 0.01566f)), Vector3.Dot(c, new(0.02840f, 0.13383f, 0.83777f)));
+				c = (c * (c + new Vector3(0.0245786f)) - new Vector3(0.000090537f)) / (c * (0.983729f * c + new Vector3(0.4329510f)) + new Vector3(0.238081f));
+				return new(Vector3.Dot(c, new(1.60475f, -0.53108f, -0.07367f)), Vector3.Dot(c, new(-0.10208f, 1.10813f, -0.00605f)), Vector3.Dot(c, new(-0.00327f, -0.07276f, 1.07602f)));
+			case Tonemapping.TonyMcMapface:
+				return OfTable(c);
+			default:
+				return c;
+		}
+	}
+
+	private static Vector3 Ball(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 toLight, float radius, float range)
+	{
+		var distance = toLight.Length();
+		var (alpha, mirrored) = (Alpha(m), Vector3.Reflect(-v, n));
+		// The point of the ball that is nearest to the reflected ray.
+		var beside = mirrored * MathF.Max(Vector3.Dot(toLight, mirrored), 0.0001f) - toLight;
+		var l = Vector3.Normalize(toLight + beside * Saturate(radius / MathF.Max(beside.Length(), 1e-6f)));
+		var wide = Saturate(alpha + radius / (2 * distance));
+		var sharp = MathF.Pow(1 - alpha, 4);
+		var specular = Specular(m, n, v, l, float.Lerp(alpha, wide, 1 - sharp), alpha / wide * (alpha / wide));
+		if (radius > 0)
+		{
+			var toL = Saturate(Vector3.Dot(n, l));
+			specular *= Saturate(toL / MathF.Max(toL + radius * radius / (distance * distance), 1e-4f));
+		}
+		return (Diffuse(m, n, v, toLight / distance) + specular) * Falloff(distance, range);
+	}
+
+	// Both times the cosine.
+	private static Vector3 Diffuse(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l)
+	{
+		var h = Vector3.Normalize(l + v);
+		var f90 = 0.5f + 2 * Alpha(m) * MathF.Pow(Saturate(Vector3.Dot(l, h)), 2);
+		var toL = Saturate(Vector3.Dot(n, l));
+		return DiffuseColor(m) * (Schlick(1, f90, toL) * Schlick(1, f90, ToView(n, v)) / MathF.PI * toL);
+	}
+
+	private static Vector3 Specular(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l, float alpha, float intensity)
+	{
+		var h = Vector3.Normalize(l + v);
+		float toL = Saturate(Vector3.Dot(n, l)), toV = ToView(n, v), toH = Saturate(Vector3.Dot(n, h)), a2 = alpha * alpha;
+		var d = a2 / (MathF.PI * MathF.Pow(1 - toH * toH + toH * toH * a2, 2));
+		var g = 0.5f / (toL * MathF.Sqrt(toV * toV * (1 - a2) + a2) + toV * MathF.Sqrt(toL * toL * (1 - a2) + a2));
+		var f0 = F0(m);
+		var power = MathF.Pow(1 - Saturate(Vector3.Dot(l, h)), 5);
+		var f = f0 + (new Vector3(F90(f0)) - f0) * power;
+		var ab = Fab(m.PerceptualRoughness, toV);
+		return f * (Vector3.One + f0 * (1 / (ab.X + ab.Y) - 1)) * (d * g * intensity * toL);
+	}
+
+	private static Vector2 Fab(float roughness, float toView)
+	{
+		var r = roughness * new Vector4(-1, -0.0275f, -0.572f, 0.022f) + new Vector4(1, 0.0425f, 1.04f, -0.04f);
+		var a = MathF.Min(r.X * r.X, MathF.Pow(2, -9.28f * toView)) * r.X + r.Y;
+		return new(MathF.Max(-1.04f * a + r.Z, 0.00005f), MathF.Max(1.04f * a + r.W, 0.00005f));
+	}
+
+	private static float Alpha(in StandardMaterial m) => MathF.Pow(Math.Clamp(m.PerceptualRoughness, 0.089f, 1), 2);
+	private static Vector3 DiffuseColor(in StandardMaterial m) => Linear(m.BaseColor) * (1 - m.Metallic);
+	private static Vector3 F0(in StandardMaterial m)
+	{
+		var reflectance = Linear(m.SpecularTint) * m.Reflectance;
+		return Vector3.Lerp(0.16f * reflectance * reflectance, Linear(m.BaseColor), m.Metallic);
+	}
+	private static float F90(Vector3 f0) => Saturate(Vector3.Dot(f0, new(50 * 0.33f)));
+	private static float ToView(Vector3 n, Vector3 v) => Math.Clamp(Vector3.Dot(n, v), 0.0001f, 1);
+	private static float Schlick(float f0, float f90, float cos) => f0 + (f90 - f0) * MathF.Pow(1 - cos, 5);
+	private static float Saturate(float x) => Math.Clamp(x, 0, 1);
+	private static Vector3 Linear(Color color) => color.ToLinear().AsVector3();
+}

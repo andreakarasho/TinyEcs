@@ -66,6 +66,11 @@ public struct TextRenderData
     /// Where each wrapped line sits in the bounding box.
     /// </summary>
     public TextAlignment Alignment;
+
+    /// <summary>
+    /// How the text was wrapped when it was measured: a renderer must break its lines the same way.
+    /// </summary>
+    public TextWrapMode WrapMode;
 }
 
 /// <summary>

@@ -380,11 +380,20 @@ public sealed class Archetype : IComparable<Archetype>
 			if (edge.Archetype.Count == 0 && edge.Archetype._add.Count == 0)
 			{
 				cache.Remove(edge.Archetype.Id);
-				_remove.Clear();
 				_add.RemoveAt(i);
 
 				removed += 1;
 			}
+		}
+	}
+
+	// The edges that lead from the archetypes that are left to removed ones.
+	internal void ForgetRemoved(Dictionary<EcsID, Archetype> cache)
+	{
+		for (var i = _remove.Count - 1; i >= 0; --i)
+		{
+			if (!cache.ContainsKey(_remove[i].Archetype.Id))
+				_remove.RemoveAt(i);
 		}
 	}
 
@@ -465,7 +474,8 @@ public sealed class Archetype : IComparable<Archetype>
 
 		if (addParent == null)
 		{
-			AddEdgeOnly(this, newNode, all[^1].ID);
+			// Several components more than the root: for the queries, no single component leads there.
+			AddEdgeOnly(this, newNode, 0);
 		}
 	}
 
@@ -544,7 +554,7 @@ public sealed class Archetype : IComparable<Archetype>
 					{
 						var newStack = ArrayPool<Archetype>.Shared.Rent(stack.Length << 1);
 						Array.Copy(stack, 0, newStack, 0, top);
-						ArrayPool<Archetype>.Shared.Return(stack, clearArray: false);
+						ArrayPool<Archetype>.Shared.Return(stack, clearArray: true);
 						stack = newStack;
 					}
 
@@ -554,7 +564,8 @@ public sealed class Archetype : IComparable<Archetype>
 		}
 		finally
 		{
-			ArrayPool<Archetype>.Shared.Return(stack, clearArray: false);
+			// The pool caches the array for this thread: an archetype left in it keeps its world alive.
+			ArrayPool<Archetype>.Shared.Return(stack, clearArray: true);
 		}
 	}
 

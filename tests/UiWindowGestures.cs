@@ -22,7 +22,7 @@ internal sealed class GestureRig
 		App = new App(ThreadingMode.Single);
 		Mouse = new MouseInput();
 		App.AddResource(Mouse);
-		App.AddResource(new UiClayContext());
+		App.AddResource(new UiLayoutContext());
 		App.AddPlugin(new UiWindowPlugin());
 		foreach (var p in plugins) App.AddPlugin(p);
 	}
@@ -66,6 +66,50 @@ internal sealed class GestureRig
 
 public class UiWindowGestureTests
 {
+	// What needs a layout is reported, here the window drag and the bars' geometry; the rest goes on.
+	[Fact]
+	public void Gestures_that_need_no_layout_work_without_one()
+	{
+		var app = new App(ThreadingMode.Single);
+		var errors = new HashSet<string>();
+		app.SetErrorHandler((source, _) => errors.Add(source));
+		var mouse = new MouseInput();
+		app.AddResource(mouse);
+		app.AddResource(new UiPointer());
+		app.AddResource(new UiScale());
+		app.AddPlugin(new UiWindowPlugin());
+		app.AddPlugin(new UiResizablePlugin());
+		app.AddPlugin(new UiScrollbarPlugin());
+		var world = app.GetWorld();
+		EntityView Box(float x) => world.Entity()
+			.Set(new UiNode { PositionType = PositionType.Absolute, Left = Val.Px(x), Width = Val.Px(100), Height = Val.Px(100) })
+			.Set(new UiCustom { Data = null })
+			.Set(new ComputedNode { Position = new(x, 0), Size = new(100), PaintOrder = 1 });
+		var resized = Box(0).Set<UiMovable>().Set(new GlobalZIndex(0)).Set(new UiResizable()).ID;
+		var closed = Box(200).Set<UiMovable>().Set(new GlobalZIndex(0)).ID;
+		var popup = Box(400).Set<UiPopup>().ID;
+
+		var time = 0f;
+		void Step(float x, float y, MouseButtons down)
+		{
+			mouse.SetSnapshot(new Vector2(x, y), down);
+			mouse.Update(time += 16f);
+			app.Update();
+		}
+		Step(95, 95, MouseButtons.None);
+		Step(95, 95, MouseButtons.Left);
+		Step(125, 115, MouseButtons.Left);
+		Assert.Equal((130f, 120f), (world.Get<UiNode>(resized).Width.Value, world.Get<UiNode>(resized).Height.Value));
+		Assert.False(world.Exists(popup));
+
+		Step(250, 50, MouseButtons.None);
+		Step(250, 50, MouseButtons.Right);
+		Step(250, 50, MouseButtons.None);
+		Step(250, 50, MouseButtons.None);
+		Assert.False(world.Exists(closed));
+		Assert.Equal(new[] { "UiScrollbarPlugin.BuildOverlays", UiWindowPlugin.DragLabel }, errors.Order(StringComparer.Ordinal));
+	}
+
 	[Fact]
 	public void Held_left_drag_moves_the_window_by_the_cursor_delta()
 	{
@@ -82,6 +126,58 @@ public class UiWindowGestureTests
 		rig.Step(160, 110);
 		rig.Step(300, 300);
 		Assert.Equal(120f, rig.World.Get<UiNode>(win).Left.Value);
+	}
+
+	// The host feeds the mouse in its own space, half as large as the layout's.
+	[Fact]
+	public void Drag_follows_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 50, 80, 80);
+
+		rig.Press(70, 45);
+		rig.Step(80, 50, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(120f, node.Left.Value);
+		Assert.Equal(60f, node.Top.Value);
+	}
+
+	[Fact]
+	public void A_window_spawned_under_the_cursor_is_centred_on_it_in_the_layout()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(500, 500, 80, 80);
+		rig.App.GetResource<ForcedWindowDrag>().Owner = win;
+
+		rig.Step(70, 45, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(100f, node.Left.Value);
+		Assert.Equal(50f, node.Top.Value);
+	}
+
+	[Fact]
+	public void Close_and_popup_dismissal_follow_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig();
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 50, 80, 80);
+		var popup = rig.Element(300, 300, 50, 50, paintOrder: 5);
+		rig.World.Set<UiPopup>(popup);
+
+		rig.Press(160, 160); // inside the popup
+		Assert.True(rig.Alive(popup));
+
+		rig.Press(70, 45, MouseButtons.Right);
+		rig.Step(200, 200); // dragged off: no close
+		Assert.True(rig.Alive(win));
+		rig.Press(70, 45, MouseButtons.Right);
+		rig.Step(70, 45);
+		rig.Step(70, 45);
+		Assert.False(rig.Alive(win));
 	}
 
 	[Fact]
@@ -436,6 +532,24 @@ public class UiResizableTests
 
 		rig.Step(395, 225);
 		Assert.True(rig.App.GetResource<UiGestureGate>().IsFree);
+	}
+
+	// The host feeds the mouse in its own space, half as large as the layout's.
+	[Fact]
+	public void The_grip_follows_a_mouse_fed_in_another_space()
+	{
+		var rig = new GestureRig(new UiResizablePlugin());
+		rig.App.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(2f);
+		var win = rig.Window(100, 100, 200, 150);
+		rig.World.Set(win, new UiResizable());
+
+		rig.Press(147.5f, 122.5f); // the grip, at (295, 245)
+		rig.Step(157.5f, 117.5f, MouseButtons.Left);
+
+		var node = rig.World.Get<UiNode>(win);
+		Assert.Equal(220f, node.Width.Value);
+		Assert.Equal(140f, node.Height.Value);
+		Assert.Equal(100f, node.Left.Value);
 	}
 
 	[Fact]

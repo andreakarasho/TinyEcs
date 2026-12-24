@@ -12,7 +12,7 @@ namespace TinyEcs.Bevy.UI;
 /// and clip of an absolute element in <c>Floating</c>; its <c>Layout</c> is only read for
 /// <c>ClipContent</c>).
 ///
-/// On top of CSS flexbox the engine keeps the two rules the UI was built on (Clay's): a percent
+/// On top of CSS flexbox the engine keeps the two rules the UI was built on: a percent
 /// along a flex parent's main axis is a share of what the gaps and the non-growing siblings leave,
 /// and a text run in a flex row wraps to the whole row, not to what its siblings leave. A text run
 /// wraps only under an element whose width doesn't come from its content. An absolute element is
@@ -87,7 +87,7 @@ public sealed partial class TaffyLayout
 
 	public ReadOnlySpan<RenderCommand> RenderCommands => _commands.AsSpan(0, _commandCount);
 
-	private static readonly uint RootId = ElementId.Hash("Clay__RootContainer").Id;
+	private static readonly uint RootId = ElementId.Hash("Ui__Root").Id;
 
 	public void BeginLayout()
 	{

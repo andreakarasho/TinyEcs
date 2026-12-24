@@ -13,8 +13,8 @@ namespace TinyEcs.Tests;
 // The one hit-test (UiPick): topmost painted element by PaintOrder, overlap /
 // walk-to-window-root / clip / hidden-ancestor rules. UiCustom.Data == null and
 // no pixel hook make every surface a solid box, so the ranking logic is
-// exercised in pure ECS; the layout-driven cases run the real Clay pass.
-[Collection("ClayUi")]
+// exercised in pure ECS; the layout-driven cases run the real layout pass.
+[Collection("Ui")]
 public class UiPickTests
 {
 	private static ulong Element(World w, float x, float y, float width, float height, int paintOrder)
@@ -99,7 +99,7 @@ public class UiPickTests
 		var app = new App(ThreadingMode.Single);
 		var w = app.GetWorld();
 		// Spawn the FRONT one first so entity-id order does NOT match paint
-		// order — guards against the ClayId/entity-id tiebreak bug.
+		// order — guards against the ElementId/entity-id tiebreak bug.
 		var front = Element(w, 0, 0, 100, 100, 9);
 		Element(w, 0, 0, 100, 100, 4);
 		var hit = UiPick.Topmost(new Vector2(50, 50), Rendered(app));
@@ -280,7 +280,7 @@ public class UiPickTests
 		Assert.Equal(inner, inside.Entity);
 	}
 
-	// Integration test through the REAL Clay layout: a window with a bare
+	// Integration test through the REAL layout: a window with a bare
 	// Overflow.Scroll container holding tall content. A click well below the
 	// window must NOT grab it via the content that overflows the viewport.
 	// (Unit test above hand-builds ComputedNode; this one exercises the actual
@@ -307,7 +307,7 @@ public class UiPickTests
 		w.AddChild(root, outer);
 		w.AddChild(outer, inner);
 
-		app.Update();   // Clay layout + ComputedNode write
+		app.Update();   // layout + ComputedNode write
 
 		// Below the window (root bottom = 150) but within the inner's overflow.
 		var below = UiPick.Topmost(new Vector2(120, 250), Rendered(app), Parents(app));

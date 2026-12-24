@@ -30,6 +30,9 @@ internal sealed class EntitySparseSet<T>
 	public ref ulong MaxID => ref _maxID;
 
 
+	// World.TryGetRow reads on other threads, without a lock, while this runs. So nothing here may write to the entries of
+	// a living id, and arrays only grow by a full copy that is published last, with the old one left as it is. A store of
+	// a reference is a release in .NET, on ARM too: who sees the longer array sees what was copied into it.
 	public ref T CreateNew(out ulong id)
 	{
 		var count = _count++;
@@ -357,7 +360,7 @@ internal sealed class Vec<T> where T : unmanaged
 		if (newCapacity <= Capacity)
 			return;
 
-		Array.Resize(ref _data, newCapacity);
+		Array.Resize(ref _data, newCapacity); // others may be reading the old one: see EntitySparseSet.CreateNew
 		Capacity = newCapacity;
 	}
 }

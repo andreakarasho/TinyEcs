@@ -28,7 +28,7 @@ public sealed class UiWindowPlugin : IPlugin
 	public void Build(App app)
 	{
 		app.AddPlugin(new UiZOrderPlugin());
-		if (!app.HasResource<MouseInput>()) app.AddResource(new MouseInput());
+		app.AddPlugin(new InputPlugin());
 		if (!app.HasResource<UiGestureGate>()) app.AddResource(new UiGestureGate());
 		app.AddResource(new ForcedWindowDrag());
 		app.AddResource(new ActiveWindowDrag());
@@ -83,7 +83,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ulong hitEntity = 0;
 		if (left)
 		{
-			var hit = pick.Topmost(mouse.Value.Position);
+			var hit = pick.Topmost(mouse.Value.Position * pick.MouseToLayout);
 			hitEntity = hit.Found ? hit.Entity : 0UL;
 		}
 
@@ -137,6 +137,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		if (!once && !held && !released && pressTarget.Value == 0)
 			return;
+		var pos = mouse.Value.Position * pick.MouseToLayout;
 
 		// Press: latch the window under the cursor (don't close yet) and consume so
 		// world systems don't see the right press — EXCEPT for windows that own a
@@ -144,7 +145,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// this same press: consuming their edge would starve it.
 		if (once)
 		{
-			pressTarget.Value = pick.Topmost(mouse.Value.Position).ModalBlock ? 0 : pick.TopmostMovable(mouse.Value.Position);
+			pressTarget.Value = pick.Topmost(pos).ModalBlock ? 0 : pick.TopmostMovable(pos);
 			if (pressTarget.Value != 0 && !noCloseQ.Contains(pressTarget.Value))
 				mouse.Value.Consume(MouseButton.Right);
 			return;
@@ -173,7 +174,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		mouse.Value.Consume(MouseButton.Right);
 
-		if (pick.TopmostMovable(mouse.Value.Position) != target)
+		if (pick.TopmostMovable(pos) != target)
 			return; // dragged off: cancel, like UiClick
 
 		if (anchorQ.TryGet(target, out var anchorRow))
@@ -198,6 +199,7 @@ public sealed class UiWindowPlugin : IPlugin
 	{
 		public bool Active;
 		public ulong Owner;
+		// In px of a Node, like the origin.
 		public Vector2 Mouse;
 		public float OriginX;
 		public float OriginY;
@@ -210,7 +212,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ResMut<ForcedWindowDrag> forced,
 		ResMut<ActiveWindowDrag> activeDrag,
 		Res<UiWindowModifiers> mods,
-		Res<UiClayContext> clay,
+		Res<UiLayoutContext> layout,
 		Local<DragAnchor> anchor,
 		UiGesturePick pick,
 		Query<Data<UiDragYield>> yieldQ,
@@ -247,6 +249,8 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
+		var pos = mouse.Value.Position * pick.MouseToNode;
+
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is
 		// deferred), re-centered under the cursor. Exempt from the modifier rule.
@@ -254,7 +258,6 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			var ownerF = forced.Value.Owner;
 			var (_, nodeF, _) = forcedRow;
-			var pos = mouse.Value.Position;
 			float wF = nodeF.Ref.Width.Type == ValType.Px ? nodeF.Ref.Width.Value : 0f;
 			float hF = nodeF.Ref.Height.Type == ValType.Px ? nodeF.Ref.Height.Value : 0f;
 			anchor.Value = new DragAnchor
@@ -272,7 +275,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position, gate.Value, zCounter.Value, mods.Value, clay.Value,
+			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, gate.Value, zCounter.Value, mods.Value, layout.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -285,7 +288,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var delta = mouse.Value.Position - anchor.Value.Mouse;
+		var delta = pos - anchor.Value.Mouse;
 		var (_, ownerNode, _) = anchorRow;
 		// Snap to integer: descendants floor their own absolute box independently
 		// at render. A fractional window origin makes each child cross the integer
@@ -315,10 +318,11 @@ public sealed class UiWindowPlugin : IPlugin
 
 	private static void TryLatch(
 		Vector2 pos,
+		Vector2 nodePos,
 		UiGestureGate gate,
 		UiZCounter zCounter,
 		UiWindowModifiers mods,
-		UiClayContext clay,
+		UiLayoutContext layout,
 		ref DragAnchor anchor,
 		UiGesturePick pick,
 		Query<Data<UiDragYield>> yieldQ,
@@ -344,17 +348,17 @@ public sealed class UiWindowPlugin : IPlugin
 		// Interactive in-window controls opt out by BOUNDS: when a window root
 		// paints an opaque background its paint order (inflated by the root's
 		// GlobalZIndex) can outrank its own flow children, so the pick may return
-		// the ROOT for a press on a control. The box comes from Clay's layout, not
+		// the ROOT for a press on a control. The box comes from the layout, not
 		// ComputedNode: a control that paints only through a text child has no
-		// ComputedNode of its own; Clay's map covers every laid-out element and is
+		// ComputedNode of its own; the layout's map covers every laid-out element and is
 		// rebuilt per layout, so hidden subtrees drop out instead of lingering.
 		foreach (var (e, nd) in noWindowDragBoundsQ)
 		{
 			if (nd.Ref.Display == Display.None) continue;
-			if (!clay.TryGetElementBoundingBox(e.Ref, out var b)) continue;
+			if (!layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
 			if (pos.X < b.X || pos.X >= b.X + b.Width
 				|| pos.Y < b.Y || pos.Y >= b.Y + b.Height) continue;
-			// A control taller than its scroll viewport keeps its FULL box in Clay
+			// A control taller than its scroll viewport keeps its FULL box in the layout
 			// while only the visible slice can be pressed.
 			if (UiPick.HiddenOrClippedOut(e.Ref, pos, pick.Rendered, pick.Parents, pick.Nodes))
 				continue;
@@ -370,7 +374,7 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			Active = true,
 			Owner = owner,
-			Mouse = pos,
+			Mouse = nodePos,
 			OriginX = node.Ref.Left.Type == ValType.Px ? node.Ref.Left.Value : 0f,
 			OriginY = node.Ref.Top.Type == ValType.Px ? node.Ref.Top.Value : 0f,
 		};

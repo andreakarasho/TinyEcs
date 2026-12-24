@@ -99,7 +99,7 @@ internal sealed class WidgetRig
 	public static EntityCommands Hit(EntityCommands e) => e.Insert(new BackgroundColor(UiColor.White)).Insert(new Interaction());
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiButtonWidgetTests
 {
 	[Fact]
@@ -224,7 +224,7 @@ public class UiButtonWidgetTests
 	}
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiCheckboxRadioWidgetTests
 {
 	[Fact]
@@ -325,7 +325,7 @@ public class UiCheckboxRadioWidgetTests
 	}
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiSliderWidgetTests
 {
 	private static (ulong Track, ulong Thumb) Slider(WidgetRig rig, float value, bool selfUpdate)
@@ -439,7 +439,7 @@ public class UiSliderWidgetTests
 	}
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiPopoverMenuWidgetTests
 {
 	[Fact]
@@ -598,7 +598,7 @@ public class UiPopoverMenuWidgetTests
 	}
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiListTabsWidgetTests
 {
 	private static ulong[] List(WidgetRig rig, int count, bool selfUpdate)
@@ -712,7 +712,7 @@ public class UiListTabsWidgetTests
 	}
 }
 
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiPickableControlTests
 {
 	[Fact]

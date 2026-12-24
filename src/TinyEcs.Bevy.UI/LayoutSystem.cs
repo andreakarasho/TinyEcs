@@ -81,7 +81,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 /// <c>query.SetChanged&lt;T&gt;(entityId)</c> after a real change. Structural
 /// edits ticks cannot see (component/entity removal, (re)parenting) go through
 /// the observers UiPlugin registers, which mark the entity in
-/// <see cref="UiClayContext.DirtyEntities"/> so only its root is re-walked.
+/// <see cref="UiLayoutContext.DirtyEntities"/> so only its root is re-walked.
 public sealed class UiLayoutChanged : CompositeSystemParam
 {
 	// Bit index in SystemProfiler.LayoutDirtyMask of the surface-size/UiScale
@@ -180,8 +180,8 @@ public sealed class UiLayoutChanged : CompositeSystemParam
 // only when no live element needs the freed index that same frame.
 //
 // Every element-id site MUST go through this so the forward id and the reverse
-// ClayToEntity map agree.
-internal static class UiClayId
+// ElementToEntity map agree.
+internal static class UiElementId
 {
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 	public static ElementId Of(ulong entityId)
@@ -245,11 +245,13 @@ internal record struct GridSpec(GridTemplate Template, GridPlacement? Place, Gri
 
 internal static class LayoutSystem
 {
+	/// UiSpace.Usable in the renderer is the same: what is painted must be what was laid out.
+	public static float Usable(UiScale scale) => scale.Value is > 0.01f and < float.PositiveInfinity ? scale.Value : 0.01f;
 
 	public static void Run(
 		Res<UiSurface> surface,
 		Res<UiScale> scale,
-		ResMut<UiClayContext> ctx,
+		ResMut<UiLayoutContext> ctx,
 		Res<Time> time,
 		Res<UiPointer> pointer,
 		Query<Data<Node>, Without<TinyEcs.Parent>> roots,
@@ -264,7 +266,7 @@ internal static class LayoutSystem
 	{
 		var cache = cacheLocal.Value;
 		ref var c = ref ctx.Value;
-		var s = MathF.Max(0.01f, scale.Value.Value);
+		var s = Usable(scale.Value);
 
 		// Relayout gate: the tree only needs
 		// re-solving when a layout INPUT changed. `changed` carries one
@@ -326,22 +328,22 @@ internal static class LayoutSystem
 
 		var engine = c.Engine;
 		engine.LayoutDimensions = new Dimensions(surface.Value.LogicalSize.X * s, surface.Value.LogicalSize.Y * s);
-		engine.UpdateScrollContainers(c.ScrollDelta);
+		engine.UpdateScrollContainers(c.ScrollDelta * s);
 
 		foreach (var (eid, sp) in scrollPositions)
 		{
 			var current = new Vector2(sp.Ref.OffsetX, sp.Ref.OffsetY);
 			if (c.LastSyncedScroll.TryGetValue(eid.Ref, out var last) && last == current)
 				continue;
-			var clayId = UiClayId.Of(eid.Ref);
-			engine.SetScrollPosition(clayId, current);
+			var elementId = UiElementId.Of(eid.Ref);
+			engine.SetScrollPosition(elementId, current);
 		}
 
 		engine.BeginLayout();
 
-		c.ClayToEntity.Clear();
-		c.ScrollClayToEntity.Clear();
-		c.TextClayToEntity.Clear();
+		c.ElementToEntity.Clear();
+		c.ScrollElementToEntity.Clear();
+		c.TextElementToEntity.Clear();
 
 		if (profiler.Enabled)
 		{
@@ -426,8 +428,8 @@ internal static class LayoutSystem
 		foreach (var (eid, sp) in scrollPositions)
 		{
 			live.Add(eid.Ref);
-			var clayId = UiClayId.Of(eid.Ref).Id;
-			var data = c.GetScrollContainerData(clayId);
+			var elementId = UiElementId.Of(eid.Ref).Id;
+			var data = c.GetScrollContainerData(elementId);
 			if (!data.Found)
 				continue;
 			if (sp.Ref.OffsetX != data.ScrollPosition.X || sp.Ref.OffsetY != data.ScrollPosition.Y)
@@ -488,7 +490,7 @@ internal static class LayoutSystem
 	// added before any child element, so it is always child 0.
 	private static uint TextId(uint elementId) => ElementId.HashNumber(0, elementId).Id;
 
-	private static void Replay(List<LayoutCache.Op> ops, UiClayContext c)
+	private static void Replay(List<LayoutCache.Op> ops, UiLayoutContext c)
 	{
 		var ctx = c.Engine;
 		LayoutCache.Op open = default;
@@ -498,15 +500,15 @@ internal static class LayoutSystem
 			{
 				case LayoutCache.OpKind.Open:
 					ctx.OpenElement(op.Decl, op.Style);
-					c.ClayToEntity[op.Decl.Id.Id] = op.Entity;
+					c.ElementToEntity[op.Decl.Id.Id] = op.Entity;
 					if (op.Scroll)
-						c.ScrollClayToEntity[op.Decl.Id.Id] = op.Entity;
+						c.ScrollElementToEntity[op.Decl.Id.Id] = op.Entity;
 					open = op;
 					break;
 				case LayoutCache.OpKind.Text:
 					// A Text op always directly follows its element's Open.
 					ctx.AddText(op.Text!, op.TextConfig);
-					c.TextClayToEntity[TextId(open.Decl.Id.Id)] = open.Entity;
+					c.TextElementToEntity[TextId(open.Decl.Id.Id)] = open.Entity;
 					break;
 				default:
 					ctx.CloseElement();
@@ -515,7 +517,7 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiClayContext c, UiLayoutQueries q, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
 		if (node.Display == Display.None)
@@ -548,10 +550,10 @@ internal static class LayoutSystem
 		ctx.OpenElement(decl, style);
 		if (profiler.Enabled)
 			profiler.LayoutConfigTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tConfig;
-		c.ClayToEntity[decl.Id.Id] = entityId;
+		c.ElementToEntity[decl.Id.Id] = entityId;
 		var scrolls = node.ScrollsX || node.ScrollsY;
 		if (scrolls)
-			c.ScrollClayToEntity[decl.Id.Id] = entityId;
+			c.ScrollElementToEntity[decl.Id.Id] = entityId;
 		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Open, Entity = entityId, Scroll = scrolls, Decl = decl, Style = style });
 
 		if (q.Texts.TryGet(entityId, out var textData))
@@ -588,7 +590,7 @@ internal static class LayoutSystem
 			}
 			var text = textPtr.Ref.Value ?? string.Empty;
 			ctx.AddText(text, tcfg);
-			c.TextClayToEntity[TextId(decl.Id.Id)] = entityId;
+			c.TextElementToEntity[TextId(decl.Id.Id)] = entityId;
 			rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Text, Text = text, TextConfig = tcfg });
 		}
 
@@ -680,7 +682,7 @@ internal static class LayoutSystem
 	private static readonly Node s_viewport = Node.Default;
 
 	/// The element's box as a Taffy style, scaled to layout pixels. The defaults are the ones the UI
-	/// was built on (Clay's): a Px size is exact unless the node flexes, a Grow along its parent's row or
+	/// was built on: a Px size is exact unless the node flexes, a Grow along its parent's row or
 	/// column takes an equal share of what is left (flex-grow from its min), across it fills the parent
 	/// (stretch), nothing shrinks unless FlexShrink says so, padding and gap are whole pixels, and the
 	/// border paints over the box instead of taking room in it unless BorderInLayout. A percent along a
@@ -873,7 +875,7 @@ internal static class LayoutSystem
 	{
 		var decl = new ElementDeclaration
 		{
-			Id = UiClayId.Of(entityId),
+			Id = UiElementId.Of(entityId),
 			// The box is the style's (NodeStyle); the declaration only paints.
 			Layout = new LayoutConfig { ClipContent = node.Clips },
 		};
@@ -896,7 +898,7 @@ internal static class LayoutSystem
 		if (q.BorderRadii.TryGet(entityId, out var br))
 		{
 			var (_, p) = br;
-			decl.CornerRadius = ClayMap.ToCornerRadius(p.Ref, scale);
+			decl.CornerRadius = LayoutMap.ToCornerRadius(p.Ref, scale);
 		}
 
 		if (q.BorderColors.TryGet(entityId, out var bc))
@@ -905,7 +907,7 @@ internal static class LayoutSystem
 			decl.Border = new BorderConfig
 			{
 				Color = p.Ref.Value,
-				Width = ClayMap.ToBorderWidth(node.Border, scale),
+				Width = LayoutMap.ToBorderWidth(node.Border, scale),
 			};
 		}
 

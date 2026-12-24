@@ -167,6 +167,8 @@ internal class AppState
 	public ConcurrentDictionary<Type, object> States { get; } = new();
 	public ConcurrentDictionary<Type, object> PreviousStates { get; } = new();
 	public HashSet<Type> StatesProcessedThisFrame { get; } = new();
+	// Set since the last frame's end, where Previous catches up with Current.
+	public List<Type> StatesSet { get; } = new();
 	public List<IStateChangeDetector> StateChangeDetectors { get; } = new();
 	public Dictionary<Type, IQueuedStateTransition> PendingStateChanges { get; } = new();
 }
@@ -289,8 +291,9 @@ internal sealed class EventChannel<T> : IEventChannel
 	/// <summary>The end of a frame.</summary>
 	public void Flush()
 	{
-		using var toNotify = new PooledList<T>(8);
-		using var observersSnapshot = new PooledList<Action<T>>(4);
+		// Rented only once something is added: the runtime empties the pool when memory is scarce, and then a frame without events would allocate.
+		using var toNotify = default(PooledList<T>);
+		using var observersSnapshot = default(PooledList<Action<T>>);
 		bool haveWork = false;
 
 		lock (_lock)
@@ -557,7 +560,7 @@ public partial class App
 
 	internal readonly TinyEcs.World _world;
 	private readonly AppState _appState = new();
-	private readonly SystemExecutor _executor;
+	internal readonly SystemExecutor _executor;
 	// Stage.Startup always runs sequentially regardless of the chosen executor,
 	// for deterministic initialization. Stateless, so one shared instance.
 	private static readonly SequentialSystemExecutor StartupExecutor = new();
@@ -630,6 +633,26 @@ public partial class App
 			? new ThreadedSystemExecutor()
 			: new SequentialSystemExecutor(),
 	};
+
+	/// <summary>With less than that many things a system does its work alone.</summary>
+	// To cull boxes and write their instances, two calls of RunParts with 4 workers, took on 28 threads, alone / in
+	// parts, in microseconds: 500 things 14 / 15, 1000 29 / 19, 2000 57 / 28, 5000 144 / 47, 100,000 2905 / 601. An
+	// empty call takes 8, and 14 go by until all are awake. Below 2000 there are 30 to win at most, for four cores woken.
+	internal int FewThings = 2000;
+
+	/// <summary>In how many parts to go through so many things: 1 for less than <see cref="FewThings"/>, or without threads.</summary>
+	// Two for each thread: with 100,000 even things 1, 2 and 4 took the same (611, 601, 594 microseconds), but
+	// with only the first half of them in view 593, 373 and 370. For the workers, 1 / 2 / 3 / 4 / 7 of them took
+	// 1458 / 1028 / 736 / 601 / 554, and 7 are slower than 4 up to 5000 things: they keep the number of the systems.
+	internal int PartsFor(int things) => things < FewThings || _executor.Threads == 1 ? 1 : _executor.Threads * 2;
+
+	/// <summary>
+	/// Runs <c>work(part, parts)</c> once for each part from 0, on several threads where the app has them, and comes back
+	/// when all have ended. If some threw, it then throws one of those exceptions. Systems may call it at the same time,
+	/// and a part may as well: who finds the threads taken runs its parts alone. A part only reads the world and writes
+	/// to components in place: no <see cref="Commands"/>, no <see cref="Query{TQueryData}"/>, no filter that asks for ticks.
+	/// </summary>
+	internal void RunParts(Action<int, int> work, int parts) => _executor.RunParts(work, parts);
 
 	// Call this after all systems and stages are added (before first Run())
 	private void BuildExecutionOrder()
@@ -751,10 +774,13 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return ((ResourceBox<T>)boxed).Value;
 	}
+
+	private static InvalidOperationException NoResource<T>()
+		=> new($"Resource {SystemAmbiguity.Name(typeof(T))} not found. Did you forget to call AddResource, or to add the plugin that does?");
 
 	/// <summary>
 	/// Returns true if a resource of type <typeparamref name="T"/> has been registered.
@@ -772,7 +798,7 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return ref ((ResourceBox<T>)boxed).Value;
 	}
@@ -786,7 +812,7 @@ public partial class App
 	{
 		// ConcurrentDictionary.TryGetValue is lock-free.
 		if (!_appState.Resources.TryGetValue(typeof(T), out var boxed))
-			throw new InvalidOperationException($"Resource {typeof(T).Name} not found. Did you forget to call AddResource?");
+			throw NoResource<T>();
 
 		return (ResourceBox<T>)boxed;
 	}
@@ -861,6 +887,18 @@ public partial class App
 	}
 
 	/// <summary>
+	/// Reports an error that must not end the frame, as an exception of a system is: to the handler of
+	/// <see cref="SetErrorHandler"/>, or to standard error when there is none.
+	/// </summary>
+	/// <param name="source">The name of what failed.</param>
+	/// <param name="error">What went wrong.</param>
+	public void ReportError(string source, Exception error)
+	{
+		if (!_world.HandleError(source, error))
+			Console.Error.WriteLine($"{source}: {error}");
+	}
+
+	/// <summary>
 	/// Lazily fetch (or create) the event channel for <typeparamref name="T"/>.
 	/// Used by both App-level event send/observer registration and by App-aware
 	/// system parameters (EventReader/EventWriter).
@@ -891,6 +929,7 @@ public partial class App
 				_appState.PreviousStates[type] = current;
 			}
 			_appState.States[type] = state;
+			_appState.StatesSet.Add(type);
 			_appState.PendingStateChanges.Remove(type);
 			_appState.StatesProcessedThisFrame.Remove(type);
 		}
@@ -1055,7 +1094,9 @@ public partial class App
 		if (_stageDescriptorByStage.TryGetValue(stage, out var existing))
 			return existing;
 
-		_stageRuntimes[stage] = new StageRuntime();
+		if (!_stageRuntimes.TryAdd(stage, new StageRuntime()))
+			throw new InvalidOperationException($"{stage} is a schedule: it has no place among the stages of the frame.");
+
 		var descriptor = new StageDescriptor(stage);
 		_stageDescriptors.Add(descriptor);
 		_stageDescriptorByStage[stage] = descriptor;
@@ -1068,6 +1109,69 @@ public partial class App
 		return new StageConfigurator(this, descriptor);
 	}
 
+	/// <summary>
+	/// Adds a schedule: a stage that is not part of the frame and runs when <see cref="RunSchedule"/> asks
+	/// (bevy_app's <c>Schedule</c>). Its systems are added with <c>InStage(schedule)</c>, and ordered,
+	/// grouped in sets and conditioned like those of a stage. Add it before its systems; adding it again
+	/// does nothing.
+	/// </summary>
+	public App AddSchedule(Stage schedule)
+	{
+		if (_stageDescriptorByStage.ContainsKey(schedule))
+			throw new InvalidOperationException($"{schedule} is already a stage of the frame. Call AddSchedule before adding systems to it.");
+
+		_stageRuntimes.TryAdd(schedule, new StageRuntime());
+		return this;
+	}
+
+	/// <summary>
+	/// Runs the systems of a schedule once, applies their commands and runs the observers these trigger
+	/// (bevy_ecs's <c>run_schedule</c>). Call it between two updates of this app: from inside one of its own
+	/// systems or observers it throws. From a system of another app it is fine.
+	/// <para>
+	/// State transitions queued in it, and the observers of the events it sends
+	/// (<see cref="RegisterGlobalObserver{T}"/>), wait for the end of the next <see cref="Update"/>.
+	/// </para>
+	/// </summary>
+	public void RunSchedule(Stage schedule)
+	{
+		if (_runsInProgress > 0 || _world.IsDeferred || _world.IsMerging)
+			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update, schedules or observers.");
+		if (_stageDescriptorByStage.ContainsKey(schedule) || !_stageRuntimes.ContainsKey(schedule))
+			throw new InvalidOperationException($"{schedule} is not a schedule. Did you call AddSchedule?");
+
+		BuildExecutionOrder();
+
+		var outerTick = BeginRun();
+		try
+		{
+			RunStage(schedule);
+		}
+		finally
+		{
+			EndRun(outerTick);
+		}
+	}
+
+	// Frames and schedules of this app being run.
+	private int _runsInProgress;
+
+	private uint BeginRun()
+	{
+		_runsInProgress++;
+		return SystemTicks.BeginRun();
+	}
+
+	private void EndRun(uint outerTick)
+	{
+		SystemTicks.EndRun(outerTick);
+		_runsInProgress--;
+	}
+
+	/// <summary>
+	/// Builds a plugin into the app; one of a type that was added before is skipped. When its <c>Build</c> throws it
+	/// does not count as added, so it can be added again. What it had added until then stays, other plugins included.
+	/// </summary>
 	public App AddPlugin(IPlugin plugin)
 	{
 		var pluginType = plugin.GetType();
@@ -1079,7 +1183,15 @@ public partial class App
 		}
 
 		_installedPlugins.Add(pluginType);
-		plugin.Build(this);
+		try
+		{
+			plugin.Build(this);
+		}
+		catch
+		{
+			_installedPlugins.Remove(pluginType);
+			throw;
+		}
 		return this;
 	}
 
@@ -1346,6 +1458,8 @@ public partial class App
 		}
 
 		ProfFrameId++;
+		// Not after the frame: schedules run between two of them, and frames run while the profiler is off.
+		ProfDeferredTicks = ProfObserverTicks = ProfEventTicks = 0;
 		var gc0 = GC.CollectionCount(0); var gc1 = GC.CollectionCount(1); var gc2 = GC.CollectionCount(2);
 		var pause = GC.GetTotalPauseDuration();
 		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1356,7 +1470,7 @@ public partial class App
 
 	internal long ProfFrameId;
 	// Frame time spent OUTSIDE systems: deferred-command merge (EndDeferred), observer
-	// flush, state/event processing. Reset per frame by RecordFrame.
+	// flush, state/event processing. Reset before each profiled frame.
 	internal long ProfDeferredTicks, ProfObserverTicks, ProfEventTicks;
 
 	private void RecordFrame(SystemProfiler profiler, double ms, int gc0, int gc1, int gc2, double gcPauseMs)
@@ -1371,7 +1485,6 @@ public partial class App
 		var deferredMs = ProfDeferredTicks * msPerTick;
 		var observerMs = ProfObserverTicks * msPerTick;
 		var eventMs = ProfEventTicks * msPerTick;
-		ProfDeferredTicks = ProfObserverTicks = ProfEventTicks = 0;
 
 		if (profiler.SpikeThresholdMs <= 0 || ms <= profiler.SpikeThresholdMs)
 			return;
@@ -1432,6 +1545,19 @@ public partial class App
 	/// </param>
 	private void RunFrame(bool startup)
 	{
+		var outerTick = BeginRun();
+		try
+		{
+			RunFrameStages(startup);
+		}
+		finally
+		{
+			EndRun(outerTick);
+		}
+	}
+
+	private void RunFrameStages(bool startup)
+	{
 		// Increment world tick for change detection
 		// This marks all modifications in this frame with the new tick
 		_world.Update();
@@ -1451,14 +1577,7 @@ public partial class App
 				if (stageDesc.Stage == Stage.Startup)
 					continue;
 
-				foreach (var channel in EventChannels())
-					channel.Publish();
-				ExecuteSystemsParallel(stageDesc.Stage);
-
-				// Auto-flush observers after each stage (like Bevy's apply_deferred)
-				var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
-				_world.FlushObservers();
-				ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+				RunStage(stageDesc.Stage);
 			}
 		}
 
@@ -1479,6 +1598,18 @@ public partial class App
 			if (profiler is { Enabled: true })
 				ReportSystemProfileIfDue(profiler);
 		}
+	}
+
+	private void RunStage(Stage stage)
+	{
+		foreach (var channel in EventChannels())
+			channel.Publish();
+		ExecuteSystemsParallel(stage);
+
+		// Auto-flush observers after each stage (like Bevy's apply_deferred)
+		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
+		_world.FlushObservers();
+		ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
 	}
 
 	private long _profNextReportTs;
@@ -1751,10 +1882,11 @@ public partial class App
 		// update PreviousStates to match current States so StateChanged returns false next frame
 		lock (_appState.SyncRoot)
 		{
-			foreach (var kvp in _appState.States)
+			foreach (var type in _appState.StatesSet)
 			{
-				_appState.PreviousStates[kvp.Key] = kvp.Value;
+				_appState.PreviousStates[type] = _appState.States[type];
 			}
+			_appState.StatesSet.Clear();
 		}
 	}
 

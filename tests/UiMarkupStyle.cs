@@ -101,7 +101,7 @@ internal sealed class PageRig
 
 	public (float X, float Y, float W, float H) Box(ulong e)
 	{
-		Assert.True(App.GetResource<UiClayContext>().TryGetElementBoundingBox(e, out var b));
+		Assert.True(App.GetResource<UiLayoutContext>().TryGetElementBoundingBox(e, out var b));
 		return (b.X, b.Y, b.Width, b.Height);
 	}
 
@@ -113,7 +113,7 @@ internal sealed class PageRig
 }
 
 // What a page's CSS becomes on its entities.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiMarkupStyleTests
 {
 	private static readonly UiColor Red = new(255, 0, 0), Blue = new(0, 0, 255), Green = new(0, 128, 0);
@@ -135,13 +135,13 @@ public class UiMarkupStyleTests
 	{
 		// The test measurer: a letter is 0.6 of the font wide, a line 1.2 tall.
 		var p = new PageRig("<style>div { font-size: 10px; align-self: flex-start } body { display: flex; flex-direction: column }</style><div id=a>ab cd</div>"
-			+ "<div id=b style='line-height: 2; letter-spacing: 0.1em; text-transform: uppercase'>ab cd<span id=in style='font-size: 20px'>x</span></div>"
+			+ "<div id=b style='line-height: 2; letter-spacing: 0.1em; text-transform: uppercase'>ab cd<span id=in style='font-size: 20px'>xy</span></div>"
 			+ "<div id=c style='line-height: 150%; text-transform: capitalize'><span id=d style='font-size: 20px'>ab cd</span></div>");
 		p.Update(2);
 		Assert.Equal((30f, 12f), (p.Box(p.Run(p.E("a"))).W, p.Box(p.Run(p.E("a"))).H));
-		Assert.Equal((35f, 20f, "AB CD"), (p.Box(p.Run(p.E("b"))).W, p.Box(p.Run(p.E("b"))).H, p.Text(p.E("b"))));
+		Assert.Equal((34f, 20f, "AB CD"), (p.Box(p.Run(p.E("b"))).W, p.Box(p.Run(p.E("b"))).H, p.Text(p.E("b"))));
 		// A number is times the font it lands on, an em or a percent the px where it was written.
-		Assert.Equal((13f, 40f), (p.Box(p.Run(p.E("in"))).W, p.Box(p.Run(p.E("in"))).H));
+		Assert.Equal((25f, 40f), (p.Box(p.Run(p.E("in"))).W, p.Box(p.Run(p.E("in"))).H));
 		Assert.Equal((15f, "Ab Cd"), (p.Box(p.Run(p.E("d"))).H, p.Text(p.E("d"))));
 		p.Docs.SetStyle(p["b"], "text-transform", "none");
 		p.Docs.SetStyle(p["b"], "line-height", "normal");
@@ -438,7 +438,7 @@ public class UiMarkupStyleTests
 		var p = new PageRig("<style>#g { display: grid; grid-template-columns: repeat(5, 50px); grid-auto-rows: 50px; align-content: start; width: 258px; height: 200px; overflow-y: scroll } .s { width: 46px; height: 46px; margin: 2px }</style><div id=g>"
 			+ string.Concat(Enumerable.Repeat("<div class=s></div>", 40)) + "</div>");
 		p.Update(4);
-		var data = p.App.GetResource<UiClayContext>().GetScrollContainerData(UiClayId.Of(p.E("g")).Id);
+		var data = p.App.GetResource<UiLayoutContext>().GetScrollContainerData(UiElementId.Of(p.E("g")).Id);
 		Assert.Equal(398, data.ContentDimensions.Height);
 	}
 

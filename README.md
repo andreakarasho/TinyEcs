@@ -12,6 +12,8 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 -   **Component bundles**: Group related components for cleaner entity spawning
 -   **Observer system**: React to entity lifecycle events (spawn, despawn, component changes)
 -   **State management**: Enum-based state transitions with OnEnter/OnExit systems
+-   **Rendering**: Sprites, 2D meshes, 3D with light, shadows, a sky and fog, glTF models, bloom, TAA, ambient occlusion, motion blur, depth of field, your own materials and the UI through wgpu, in an SDL 3 window (`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.Pbr`, `TinyEcs.Bevy.Gltf`)
+-   **Audio**: Sounds that entities play, also with a place in the world, on any sound library; one on SDL_mixer 3 is included (`TinyEcs.Bevy.Audio`, `TinyEcs.Bevy.Audio.Sdl`)
 -   **WASM modding**: Load sandboxed WebAssembly component mods at runtime (`TinyEcs.Bevy.Modding`)
 
 ## Requirements
@@ -20,7 +22,7 @@ TinyEcs: a high-performance, reflection-free entity component system (ECS) frame
 
 ## Getting Started
 
-Clone with submodules (the UI and WASM-modding layers depend on `external/`):
+Clone with submodules. Only the WASM-modding layer needs them, and with it `TinyEcs.slnx`; for the other projects a plain clone is enough.
 
 ```bash
 # either clone recursively...
@@ -284,7 +286,7 @@ app.AddSystem((Query<Data<Position, Velocity>> query) =>
 ```
 
 
-Use `View<T0...TN>` in place of `Data<T0...TN>` when the system only reads: such systems can run in parallel.
+Use `View<T0...TN>` in place of `Data<T0...TN>` when the system only reads: such systems can run in parallel. When it reads some and writes others, mark those that it reads: `Data<Read<Velocity>, Position>`, with the value at `vel.Ref.Value`.
 
 #### `Query<TData, TFilter>`
 Filters help you to express a more granular search.
@@ -516,27 +518,27 @@ React to entity lifecycle events:
 
 ```csharp
 // OnSpawn - fired when entity is created
-app.AddObserver<OnSpawn>((world, trigger) => {
+app.AddObserver<OnSpawn>(trigger => {
     Console.WriteLine($"Entity {trigger.EntityId} spawned");
 });
 
 // OnDespawn - fired when entity is deleted
-app.AddObserver<OnDespawn>((world, trigger) => {
+app.AddObserver<OnDespawn>(trigger => {
     Console.WriteLine($"Entity {trigger.EntityId} despawned");
 });
 
 // OnAdd<T> - fired when component is added for the FIRST time
-app.AddObserver<OnAdd<Health>>((world, trigger) => {
+app.AddObserver<OnAdd<Health>>(trigger => {
     Console.WriteLine($"Health added first time: {trigger.Component.Value}");
 });
 
 // OnInsert<T> - fired when component is added OR updated
-app.AddObserver<OnInsert<Health>>((world, trigger) => {
+app.AddObserver<OnInsert<Health>>(trigger => {
     Console.WriteLine($"Health set to: {trigger.Component.Value}");
 });
 
 // OnRemove<T> - fired when component is removed
-app.AddObserver<OnRemove<Health>>((world, trigger) => {
+app.AddObserver<OnRemove<Health>>(trigger => {
     Console.WriteLine($"Health removed: {trigger.Component.Value}");
 });
 
@@ -556,7 +558,7 @@ commands.Spawn()
     .Insert(new Health { Value = 100 });
 
 // Custom events with On<T>
-app.AddObserver<On<CustomEvent>>((world, trigger) =>
+app.AddObserver<On<CustomEvent>>(trigger =>
 {
     Console.WriteLine($"Custom event: {trigger.Event.Message}");
 });
@@ -698,6 +700,32 @@ native host, which runs the component mods.
 > Requires `net10.0` or `net11.0` and the `external/wasmtime-dotnet` submodule
 > (`git submodule update --init --recursive`).
 
+## Rendering
+
+`TinyEcs.Bevy.Render`, `TinyEcs.Bevy.UI.Render` and `TinyEcs.Bevy.Sdl` open a window and draw sprites, 2D
+meshes with your own WGSL materials, and the UI, with the names and defaults of Bevy. `TinyEcs.Bevy.Pbr` adds 3D meshes, lights and
+shadows, and `TinyEcs.Bevy.Gltf` loads glTF models. The graphics library, wgpu, is only in
+`TinyEcs.Bevy.Render.Wgpu`. Start with
+[docs/render.md](docs/render.md), or run the samples:
+
+```bash
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender      # 2D
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d    # 3D
+```
+
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
+## Audio
+
+`TinyEcs.Bevy.Audio` plays files, samples and tones, with the names and defaults of Bevy. The sound library, SDL_mixer, is only in `TinyEcs.Bevy.Audio.Sdl`.
+Start with [docs/audio.md](docs/audio.md), or run the sample, which is heard:
+
+```bash
+dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio    # -- music.ogg
+```
+
+> Requires `net10.0` or `net11.0`. Checked on Windows only so far.
+
 ## Run the pepe game!
 
 ```bash
@@ -712,6 +740,13 @@ Inspired by:
 -   [entity-component-system](https://github.com/jasonliang-dev/entity-component-system)
 -   [flecs](https://github.com/SanderMertens/flecs)
 -   [bevy](https://github.com/bevyengine/bevy)
+
+Contains:
+
+-   The tone curve [TonyMcMapface](https://github.com/h3r2tic/tony-mc-mapface) by Tomasz Stachowiak, a table in `TinyEcs.Bevy.Render`, under the
+    [MIT licence](src/TinyEcs.Bevy.Render/Assets/Luts/tony_mc_mapface.LICENSE-MIT.txt)
+-   Formulas and shaders in `TinyEcs.Bevy.Pbr` after those of [Bevy](https://github.com/bevyengine/bevy), under the MIT or the Apache 2.0 licence. Its ambient occlusion is after
+    [XeGTAO](https://github.com/GameTechDev/XeGTAO) by Intel, under the MIT licence
 
 ## Cool Design Reference
 

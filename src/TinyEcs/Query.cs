@@ -16,7 +16,12 @@ public sealed class QueryBuilder
 	public World World => _world;
 
 	public QueryBuilder With<T>() where T : struct
-		=> With(_world.Component<T>().ID);
+	{
+		if (ColumnAccess<T>.Read is not { } read)
+			return With(_world.Component<T>().ID);
+		read.With(this);
+		return this;
+	}
 
 #if USE_PAIR
 	public QueryBuilder With<TAction, TTarget>()
@@ -105,12 +110,11 @@ public sealed class Query
 	private readonly bool _fastPath;
 	private readonly List<Archetype> _matchedArchetypes;
 	private readonly HashSet<EcsID> _archetypesIdSet;
-	private EcsID _lastArchetypeIdMatched;
 	// The last archetype a single-entity Iter asked about and whether it matched: lookups in a
 	// loop mostly land in the same archetype, and the id set probe was a hashed lookup each.
 	private Archetype? _probeArchetype;
 	private bool _probeMatched;
-	private ulong _lastStructuralVersion;
+	private ulong _lastStructuralVersion = ulong.MaxValue; // never matched
 	private readonly int[] _indices;
 	private readonly ulong[] _termIdsAccess;
 	private readonly bool _hasOptional;
@@ -193,11 +197,9 @@ public sealed class Query
 	private void Match()
 	{
 		// Only archetypes made or removed change the list; an entity moving between them doesn't.
-		if (_lastArchetypeIdMatched == World.LastArchetypeId &&
-			_lastStructuralVersion == World.StructuralChangeVersion)
+		if (_lastStructuralVersion == World.StructuralChangeVersion)
 			return;
 
-		_lastArchetypeIdMatched = World.LastArchetypeId;
 		_lastStructuralVersion = World.StructuralChangeVersion;
 
 		_matchedArchetypes.Clear();
@@ -340,6 +342,8 @@ public ref struct QueryIterator
 			return DataRow<T>.CreateAbsent();
 
 		var arch = _archetypeIterator.Current;
+		if (ColumnAccess<T>.Read is { } read)
+			return DataRow<T>.CreateFrom(ref Unsafe.Add(ref Unsafe.As<byte, T>(ref read.First(arch.Columns![i])), _start));
 		var column = (Column<T>)arch.Columns![i];
 		return DataRow<T>.CreateFrom(ref Unsafe.Add(ref column.GetFirstRef(), _start));
 	}

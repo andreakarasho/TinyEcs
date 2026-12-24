@@ -1,18 +1,18 @@
-// Keep the caret line of a focused MULTI-LINE self-editable field inside its
-// scroll viewport.
+// Keep the caret line of a focused MULTI-LINE field, self-editable or a wrapped
+// UiTextField, inside its scroll viewport.
 //
 // A code editor is typically a tall Text node inside an Overflow.Scroll container
-// (a scroll body). Clay owns the glyph draw, so the field itself cannot scroll
+// (a scroll body). The renderer owns the glyph draw, so the field itself cannot scroll
 // its text — the ancestor container does. Typing past the bottom of the viewport
 // therefore moves the caret out of the visible band and the operator types
 // blind; the same on Up/PageUp/Ctrl+Home.
 //
 // SelfEditOverlay already publishes the caret band in layout space (unclipped:
-// where the caret WANTS to be), so this only has to find the nearest scrolling
-// ancestor and nudge its ScrollPosition until the band is inside. Writing
-// ScrollPosition in place is enough — LayoutSystem diffs it against
-// LastSyncedScroll and pushes the change into Clay before the next layout, and
-// Clay clamps the far end to the content size (writing the clamped value back
+// where the caret WANTS to be), and a UiTextField's band is where its glyph's box
+// is, so this only has to nudge the ScrollPosition of the scrolling ancestors, the
+// nearest first, until the band is inside. Writing ScrollPosition in place is enough — LayoutSystem diffs it against
+// LastSyncedScroll and pushes the change into the engine before the next layout, and
+// the engine clamps the far end to the content size (writing the clamped value back
 // into the component).
 //
 // It follows the caret only on the frames the caret MOVED. Adjusting every frame
@@ -55,24 +55,39 @@ public static class SelfEditCaretScroll
     public static void Run(
         Res<SelfEditOverlay> overlay,
         Res<ActiveTextEdit> edit,
-        Res<UiClayContext> ctx,
+        Res<UiLayoutContext> ctx,
         Local<FollowState> follow,
         Query<Data<TinyEcs.Parent>> parents,
         Query<Data<Node, ScrollPosition>> scrollers)
     {
         ref var st = ref follow.Value;
         var o = overlay.Value;
-        // Cleared, not kept: the next bind of a field must scroll its caret into
-        // view once (focus gain), which the entity compare below only sees if the
-        // remembered identity died with the focus.
-        if (!o.Active || !o.Multiline || o.CaretH <= 0) { st = default; return; }
-
         var a = edit.Value;
+        ulong entity;
+        float caretX, caretY, caretH;
+        if (a.CustomMultiline && ctx.Value.TryGetElementBoundingBox(a.Entity, out var glyph))
+        {
+            var (x, y) = a.CaretXY(a.State.Cursor);
+            var (inkTop, inkHeight, _) = a.CaretMetrics();
+            (entity, caretX, caretY, caretH) = (a.Entity, glyph.X + x, glyph.Y + y + inkTop, inkHeight);
+        }
+        else if (o.Active && o.Multiline && o.CaretH > 0)
+            (entity, caretX, caretY, caretH) = (o.Entity, o.CaretWantX, o.CaretY, o.CaretH);
+        else
+        {
+            // Cleared, not kept: the next bind of a field must scroll its caret into
+            // view once (focus gain), which the entity compare below only sees if the
+            // remembered identity died with the focus.
+            st = default;
+            return;
+        }
+
         // The press that focused this field is turned into a caret index later
         // this frame (UiTextEditPlugin.RouteMouse, Stage.Update) — right now the
         // cursor is still at the buffer end where the bind parked it. Following
         // that would jump the container to the bottom for a frame and back.
-        if (a.PendingClickEntity == o.Entity) return;
+        if (a.PendingClickEntity == entity) return;
+        if (a.RowMoves) return;
         // The SEED twin of the gate above: a press on the coloured view spawned
         // this field (the owner opens it focused, cursor parked at the buffer end)
         // and will be turned into a caret index as soon as the geometry binds.
@@ -85,19 +100,24 @@ public static class SelfEditCaretScroll
         // mouse is up), after which the follow chases the parked cursor as usual.
         if (a.SeedClickFrames > 0) { st.Pending = false; return; }
 
-        if (st.Entity != o.Entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
+        if (a.Followed == null || st.Entity != entity || st.Cursor != a.State.Cursor || st.Length != a.Buffer.Length
             || st.SelStart != a.State.SelectStart || st.SelEnd != a.State.SelectEnd)
             st.Pending = true;
-        st.Entity = o.Entity;
+        st.Entity = entity;
         st.Cursor = a.State.Cursor;
         st.Length = a.Buffer.Length;
         st.SelStart = a.State.SelectStart;
         st.SelEnd = a.State.SelectEnd;
+        a.Followed = a.Caret;
+        // A text of the program scrolls nothing around a UiTextField, and around a
+        // self-editable node, a log that shows its end, only the nearest container.
+        var held = a.Held == a.Caret;
+        if (held && a.CustomMultiline) st.Pending = false;
         if (!st.Pending) return;
 
-        // Nearest scrolling ancestor. The field is a child of its owner's own
-        // padding/row nodes, so the container is never the parent itself.
-        var walk = o.Entity;
+        // The scrolling ancestors, from the nearest. The field is a child of its owner's
+        // own padding/row nodes, so the container is never the parent itself.
+        var walk = entity;
         for (var depth = 0; depth < 64; depth++)
         {
             if (!parents.TryGet(walk, out var parentRow)) break;
@@ -109,16 +129,20 @@ public static class SelfEditCaretScroll
             if (!node.Ref.ScrollsX && !node.Ref.ScrollsY) continue;
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
-            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeClayId(walk));
-            var pad = node.Ref.Padding;
+            var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeElementId(walk));
+            var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
             // A bar in the layout covers the box's far edge.
-            var strip = node.Ref.ScrollbarWidth;
-            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, o.CaretY, o.CaretH, box.Y + Px(pad.Top),
-                box.Y + box.Height - Px(pad.Bottom) - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
+            var strip = node.Ref.ScrollbarWidth * a.Scale;
+            var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, ref caretY, caretH, box.Y + inset.Top,
+                box.Y + box.Height - inset.Bottom - (node.Ref.ScrollsX ? strip : 0f), data.Found ? data.MaxScrollY : float.MaxValue);
             if (node.Ref.ScrollsX)
-                moved |= Follow(ref scroll.Ref.OffsetX, o.CaretWantX, SelfEditGeometry.CaretWidth, box.X + Px(pad.Left),
-                    box.X + box.Width - Px(pad.Right) - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
-            if (!moved) break;
+                moved |= Follow(ref scroll.Ref.OffsetX, ref caretX, SelfEditGeometry.CaretWidth * a.Scale, box.X + inset.Left,
+                    box.X + box.Width - inset.Right - (node.Ref.ScrollsY ? strip : 0f), data.Found ? data.MaxScrollX : float.MaxValue);
+            if (!moved)
+            {
+                if (held) break;
+                continue;
+            }
             scrollers.SetChanged<ScrollPosition>(walk);
             return;
         }
@@ -127,12 +151,15 @@ public static class SelfEditCaretScroll
     }
 
     // Moves a scroll offset (a POSITIVE scrolled amount) so the caret's span lies in [from, to]; true when it moved.
-    private static bool Follow(ref float offset, float caret, float length, float from, float to, float max)
+    // When not, the caret is put where the container shows it, for the containers around that.
+    private static bool Follow(ref float offset, ref float caret, float length, float from, float to, float max)
     {
+        var at = caret;
+        caret = Math.Clamp(caret, from, MathF.Max(from, to - length));
         if (to - from < length) return false;
         float want;
-        if (caret < from) want = offset - (from - caret + Margin);
-        else if (caret + length > to) want = offset + caret + length - to + Margin;
+        if (at < from) want = offset - (from - at + Margin);
+        else if (at + length > to) want = offset + at + length - to + Margin;
         else return false;
         // Clamp here rather than letting the layout do it: an offset the
         // container cannot reach (caret on the last row, Margin past the
@@ -143,6 +170,4 @@ public static class SelfEditCaretScroll
         offset = want;
         return true;
     }
-
-    private static float Px(in Val v) => v.Type == ValType.Px ? v.Value : 0f;
 }

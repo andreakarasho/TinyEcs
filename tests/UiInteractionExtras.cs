@@ -12,8 +12,7 @@ using BevyStage = TinyEcs.Bevy.Stage;
 
 namespace TinyEcs.Tests;
 
-// See UiBevyTests: Clay's process-global context forbids parallel UI tests.
-[Collection("ClayUi")]
+[Collection("Ui")]
 public class UiInteractionExtrasTests
 {
 	private static App MakeApp()
@@ -112,7 +111,7 @@ public class UiInteractionExtrasTests
 
 		// Host hook rejects EVERYTHING — only UiContainsByBounds elements
 		// should still register hover/clicks.
-		app.GetResource<UiClayContext>().PixelHitTest = (ulong _, object? _, Vector2 _, in ComputedNode _) => false;
+		app.GetResource<UiLayoutContext>().PixelHitTest = (ulong _, object? _, Vector2 _, in ComputedNode _) => false;
 
 		var clicks = 0;
 		ulong clicked = 0;

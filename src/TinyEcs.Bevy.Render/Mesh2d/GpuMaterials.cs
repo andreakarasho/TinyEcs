@@ -1,0 +1,221 @@
+namespace TinyEcs.Bevy.Render;
+
+/// <summary>What a material does with alpha. The last two are of 3D alone.</summary>
+internal enum AlphaKind : byte { Opaque, Mask, Blend, Premultiplied, Add }
+
+/// <summary>What the renderer has to know of a material.</summary>
+internal struct MaterialTraits
+{
+	public AlphaKind Alpha;
+	/// <summary>Of a mask.</summary>
+	public float Threshold;
+	public CullMode Cull;
+	/// <summary>Higher is nearer to the camera.</summary>
+	public float DepthBias;
+	/// <summary>Whether something of it is left out on a mesh without tangents.</summary>
+	public bool NeedsTangents;
+
+	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
+	{
+		AlphaKind.Opaque => phases.Opaque,
+		AlphaKind.Mask => phases.AlphaMask,
+		_ => phases.Transparent,
+	};
+}
+
+/// <summary>What 2D and 3D materials do each in their own way.</summary>
+internal interface IMaterialKind<T>
+{
+	static abstract MaterialTraits Traits(in T material);
+	static abstract void Bind(in T material, ref BindGroupBuilder builder);
+}
+
+/// <summary>Holds, binds and reports the materials of one type, for what draws with them.</summary>
+internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct where TKind : IMaterialKind<T>
+{
+	public sealed class Material
+	{
+		internal uint Generation;
+		internal T Value;
+		internal bool Changed;
+		public MaterialTraits Traits;
+		/// <summary>Only for a mask.</summary>
+		internal BoundGroup Threshold = new();
+		internal BoundGroup Bindings = new();
+
+		internal void Dispose()
+		{
+			Threshold.Dispose();
+			Bindings.Dispose();
+		}
+	}
+
+	private readonly RenderDevice _device;
+	private readonly PipelineCache _pipelines;
+	private readonly BindGroups _bindGroups;
+	private readonly GpuImages _images;
+	private readonly BindGroupLayoutId _viewLayout;
+	private readonly BindGroupLayoutId[] _more;
+	private readonly VertexBuffer[] _buffers;
+	private readonly int[] _defines;
+	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
+	// Of all that is no mask, so that a pass sets it once.
+	private readonly BoundGroup _noThreshold = new();
+	private readonly Dictionary<uint, Material> _materials = [];
+
+	/// <param name="render">The render app.</param>
+	/// <param name="fragment">What the plugin was given; that there is none is reported.</param>
+	/// <param name="more">The layouts of the bind groups after the material's, which whoever draws sets.</param>
+	/// <param name="buffers">The vertex buffers it is drawn with.</param>
+	public GpuMaterials(App render, Handle<Shader> fragment, BindGroupLayoutId[] more, params VertexBuffer[] buffers)
+	{
+		_device = render.GetResource<RenderDevice>();
+		_pipelines = render.GetResource<PipelineCache>();
+		_bindGroups = render.GetResource<BindGroups>();
+		_images = render.GetResource<GpuImages>();
+		_viewLayout = render.GetResource<ViewUniforms>().Layout;
+		_more = more;
+		_buffers = buffers;
+		_defines = AddDefines();
+		if (fragment == default)
+			_device.Errors.Add(typeof(T).Name, "The plugin of this material has no FragmentShader: nothing with it is drawn.");
+	}
+
+	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>
+	public int[] AddDefines(params string[] more) =>
+	[
+		_pipelines.AddDefines([MeshShader.Opaque, .. more]), _pipelines.AddDefines([MeshShader.Mask, .. more]), more.Length == 0 ? 0 : _pipelines.AddDefines(more),
+		_pipelines.AddDefines(["PREMULTIPLIED", .. more]), _pipelines.AddDefines(["ADD", .. more]),
+	];
+
+	/// <summary>For <see cref="PipelineKey.VertexLayout"/>; known once a material is ready.</summary>
+	public int Layout { get; private set; } = -1;
+
+	/// <summary>The same without the bind groups after the material's.</summary>
+	public int DepthLayout { get; private set; } = -1;
+
+	/// <summary>One more, with other bind groups after the material's and other vertex buffers, once a material is ready.</summary>
+	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers) => _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. more], buffers);
+
+	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
+	public uint ListVersion { get; private set; }
+
+	/// <summary>By the index of its handle, for one that is there.</summary>
+	public Material this[uint index] => _materials[index];
+
+	/// <summary>False when the material was removed or was not added yet.</summary>
+	public bool TryGetAny(Handle<T> handle, out Material material) => _materials.TryGetValue(handle.Index, out material!) && material.Generation == handle.Generation;
+
+	/// <summary>False also while it cannot be drawn.</summary>
+	public bool TryGet(Handle<T> handle, out Material material) => TryGetAny(handle, out material) && IsReady(material);
+
+	/// <summary>For <see cref="PipelineKey.Defines"/>.</summary>
+	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
+
+	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
+	/// <param name="consequence">What becomes of the material then.</param>
+	public bool TryGetPipeline(in PipelineKey key, out PipelineId pipeline, string consequence = "Its pipeline could not be made: nothing with this material is drawn.")
+	{
+		var errors = _device.Errors.Count;
+		if (_pipelines.TryGet(key, out pipeline))
+			return true;
+		NameErrorsSince(errors, consequence);
+		return false;
+	}
+
+	/// <summary>Sets <c>@group(1)</c> and <c>@group(2)</c>.</summary>
+	public void Set(PassState pass, Material material)
+	{
+		pass.SetBindGroup(1, ThresholdOf(material).Group);
+		pass.SetBindGroup(2, material.Bindings.Group);
+	}
+
+	public void Prepare(ExtractedAssets<T> extracted)
+	{
+		foreach (var handle in extracted.Removed)
+		{
+			if (!_materials.Remove(handle.Index, out var material))
+				continue;
+			material.Dispose();
+			ListVersion++;
+		}
+		for (var i = 0; i < extracted.Changed.Count; i++)
+		{
+			var handle = extracted.Changed[i];
+			if (!_materials.TryGetValue(handle.Index, out var material))
+				_materials.Add(handle.Index, material = new());
+			if (material.Generation != handle.Generation)
+				ListVersion++;
+			(material.Generation, material.Value, material.Changed) = (handle.Generation, extracted.Values[i], true);
+		}
+
+		// The others too: what is bound for an image keeps its old texture alive, and one that was missing may be there now.
+		foreach (var material in _materials.Values)
+		{
+			if (material.Changed || !material.Bindings.IsCurrent(_images))
+				Bind(material);
+		}
+	}
+
+	public void Dispose()
+	{
+		foreach (var material in _materials.Values)
+			material.Dispose();
+		_materials.Clear();
+		_noThreshold.Dispose();
+		_thresholdShape.Dispose();
+		_shape.Dispose();
+	}
+
+	private BoundGroup ThresholdOf(Material material) => material.Traits.Alpha == AlphaKind.Mask ? material.Threshold : _noThreshold;
+
+	/// <summary>Whether it can be drawn: not while an image of it is missing.</summary>
+	public bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;
+
+	// Once a frame at most for each: a second write would change what the first one is used for too.
+	private void Bind(Material material)
+	{
+		material.Changed = false;
+		var (errors, misuses) = (_device.Errors.Count, _images.Misuses);
+		try
+		{
+			var before = material.Traits;
+			material.Traits = TKind.Traits(material.Value);
+			if ((before.Alpha, before.NeedsTangents) != (material.Traits.Alpha, material.Traits.NeedsTangents))
+				ListVersion++;
+			var threshold = ThresholdOf(material);
+			if (threshold != _noThreshold || threshold.Group.IsNull)
+			{
+				var builder = _bindGroups.Begin();
+				builder.Uniform(0, material.Traits.Threshold);
+				_bindGroups.End(_thresholdShape, threshold);
+			}
+
+			var bindings = _bindGroups.Begin();
+			TKind.Bind(material.Value, ref bindings);
+			_bindGroups.End(_shape, material.Bindings);
+		}
+		catch (Exception e)
+		{
+			_device.Errors.Add(typeof(T).Name, e);
+			// A new one, with no images: it is not tried again before the material changes.
+			material.Bindings.Dispose();
+			material.Bindings = new();
+			return;
+		}
+		// A cube as its texture is no refusal, and was reported with the name of the image.
+		NameErrorsSince(errors + _images.Misuses - misuses, "The GPU refused what it binds: it is not drawn.");
+
+		if (Layout >= 0 || !IsReady(material))
+			return;
+		DepthLayout = AddLayout([], _buffers);
+		Layout = AddLayout(_more, _buffers);
+	}
+
+	// What the GPU refuses is reported under the label of the object. This adds which material it was for.
+	private void NameErrorsSince(int count, string message)
+	{
+		if (_device.Errors.Count != count)
+			_device.Errors.Add(typeof(T).Name, message);
+	}
+}
