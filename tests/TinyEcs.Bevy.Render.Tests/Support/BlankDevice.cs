@@ -91,6 +91,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of the pipelines that clamp depth.</summary>
 	public readonly List<string> Clamping = [];
 
+	/// <summary>What was defined for the shaders of its pipelines.</summary>
+	public readonly HashSet<string> Defines = [];
+
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
 
@@ -363,6 +366,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		if (pipeline.ClampsDepth)
 			Clamping.Add(label);
+		Defines.UnionWith(pipeline.Vertex.Defines);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));
 		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, SecondFormat = pipeline.SecondFormat, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}

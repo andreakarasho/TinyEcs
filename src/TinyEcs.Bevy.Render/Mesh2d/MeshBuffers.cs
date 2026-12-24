@@ -60,16 +60,22 @@ internal readonly record struct MeshPlace(int Buffer, int First, int Count);
 /// </summary>
 /// <param name="device">Makes them.</param>
 /// <param name="usage">What they are for.</param>
-/// <param name="parts">What there is of each vertex, and its bytes. Each part has a buffer of its own, and is at the same place in it, so one base vertex does for all.</param>
+/// <param name="parts">
+/// What there is of each vertex, and its bytes. Each part has a buffer of its own, and is at the same place in it, so one base vertex does for all. The third is that of the joints,
+/// which only those have that are asked for with it.
+/// </param>
 internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params (string Label, int Stride)[] parts) : IDisposable
 {
 	// Bytes of the part that takes the most.
 	private const int First = 1 << 20, Most = 256 << 20;
+	// Of the parts.
+	private const int Joints = 2;
 
 	/// <param name="Parts">One for each part.</param>
 	/// <param name="IsUsual">Whether it has the room that was its turn, not that of the one mesh it was made for.</param>
 	private sealed record Shared(BufferId[] Parts, int Room, bool IsUsual)
 	{
+		public bool HasJoints => Parts.Length > Joints;
 		public readonly FreeRanges Free = new(Room);
 	}
 
@@ -81,25 +87,29 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 	/// <param name="part">Of the vertex.</param>
 	public BufferId this[int buffer, int part] => _buffers[buffer]!.Parts[part];
 
-	/// <summary>Finds room for <paramref name="count"/> vertices or indices. A place that has it stays; else it is given back, what was in it is lost, and the new one has twice its room if that can be had.</summary>
+	/// <summary>Whether a place, or default, has room for <paramref name="count"/> vertices or indices, more than 0, and the joints of them or none.</summary>
+	public bool Fits(int count, bool hasJoints, in MeshPlace place) => count <= place.Count && _buffers[place.Buffer]!.HasJoints == hasJoints;
+
+	/// <summary>Finds room for <paramref name="count"/> vertices or indices. A place that <see cref="Fits"/> stays; else it is given back, what was in it is lost, and the new one has twice its room if it was too small and that can be had.</summary>
 	/// <param name="count">How many, more than 0.</param>
 	/// <param name="name">Names the mesh in errors.</param>
+	/// <param name="hasJoints">Whether each vertex has the third part.</param>
 	/// <param name="place">Its place, or default.</param>
 	/// <returns>False when they are too large or the GPU refused a buffer for them, which was reported.</returns>
-	public bool TryPlace(int count, string name, ref MeshPlace place)
+	public bool TryPlace(int count, string name, bool hasJoints, ref MeshPlace place)
 	{
 		if (!device.CanWrite(count, _stride))
 		{
 			device.Errors.Add(name, RenderDevice.TooLarge);
 			return false;
 		}
-		if (count <= place.Count)
+		if (Fits(count, hasJoints, place))
 			return true;
 		// One that grew once may do so in each frame, and should not move each time.
-		var wanted = Math.Max(count, place.Count * 2);
+		var wanted = count > place.Count ? Math.Max(count, place.Count * 2) : count;
 		// First, as it may grow into the gap beside it.
 		Give(place);
-		var isPlaced = TryTake(wanted, out place) || TryTake(count, out place) || TryMake(count, wanted, name, out place);
+		var isPlaced = TryTake(wanted, hasJoints, out place) || TryTake(count, hasJoints, out place) || TryMake(count, wanted, name, hasJoints, out place);
 		ReleaseEmpty();
 		return isPlaced;
 	}
@@ -131,11 +141,11 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 			_buffers[place.Buffer]!.Free.Give(place.First, place.Count);
 	}
 
-	private bool TryTake(int count, out MeshPlace place)
+	private bool TryTake(int count, bool hasJoints, out MeshPlace place)
 	{
 		for (var i = 0; i < _buffers.Count; i++)
 		{
-			if (_buffers[i] is { } buffer && buffer.Free.TryTake(count, out var first))
+			if (_buffers[i] is { } buffer && buffer.HasJoints == hasJoints && buffer.Free.TryTake(count, out var first))
 			{
 				place = new(i, first, count);
 				return true;
@@ -145,20 +155,20 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		return false;
 	}
 
-	// Makes another buffer. One mesh that is larger than that would be gets one of its own size, or of twice what it had when it grew, and so does one for which the GPU refused more.
-	private bool TryMake(int count, int wanted, string name, out MeshPlace place)
+	// Makes another buffer, twice as large as those of its kind: with joints or without. One mesh that is larger than that would be gets one of its own size, or of twice what it had when it grew, and so does one for which the GPU refused more.
+	private bool TryMake(int count, int wanted, string name, bool hasJoints, out MeshPlace place)
 	{
 		place = default;
 		var most = (int)(Math.Min(Most, device.MaxBufferSize) / (ulong)_stride);
 		var usual = Math.Min(First / _stride, most);
 		foreach (var buffer in _buffers)
 		{
-			if (buffer is { IsUsual: true })
+			if (buffer is { IsUsual: true } && buffer.HasJoints == hasJoints)
 				usual = Math.Max(usual, Math.Min(buffer.Room * 2, most));
 		}
 
 		var room = Math.Max(usual, (ulong)wanted * (ulong)_stride <= device.MaxBufferSize ? wanted : count);
-		var made = new BufferId[parts.Length];
+		var made = new BufferId[hasJoints ? parts.Length : Math.Min(parts.Length, Joints)];
 		for (var i = 0; i < made.Length; i++)
 		{
 			var began = device.Errors.Count;
@@ -185,19 +195,20 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		return true;
 	}
 
-	// All but the last one there is, so that a mesh that comes and goes does not make one each time. One that was made for a single mesh may be very large, and goes too.
+	// All but the last one there is with joints, and the last without, so that a mesh that comes and goes does not make one each time. One that was made for a single mesh may be very large, and goes too.
 	private void ReleaseEmpty()
 	{
-		var live = 0;
-		foreach (var buffer in _buffers)
-			live += buffer is null ? 0 : 1;
 		for (var i = 0; i < _buffers.Count; i++)
 		{
-			if (_buffers[i] is not { Free.IsEmpty: true } empty || live == 1 && empty.IsUsual)
+			if (_buffers[i] is not { Free.IsEmpty: true } empty)
+				continue;
+			var live = 0;
+			foreach (var buffer in _buffers)
+				live += buffer is not null && buffer.HasJoints == empty.HasJoints ? 1 : 0;
+			if (live == 1 && empty.IsUsual)
 				continue;
 			Release(empty.Parts);
 			_buffers[i] = null;
-			live--;
 		}
 	}
 
