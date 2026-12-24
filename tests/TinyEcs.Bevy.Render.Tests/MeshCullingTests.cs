@@ -18,7 +18,7 @@ public class MeshCullingTests
 	private Quaternion Turn() => Quaternion.Normalize(new(Vector(1), Between(0.01f, 1)));
 
 	/// <summary>A view as the renderer has it, and what it is made from.</summary>
-	private readonly record struct Eye(CullView View, Frustum Frustum, RenderLayers Layers, bool IsCamera, Vector3 Position, float? Range)
+	internal readonly record struct Eye(CullView View, Frustum Frustum, RenderLayers Layers, bool IsCamera, Vector3 Position, float? Range)
 	{
 		public static Eye Of(in ExtractedView camera) => new(CullView.Of(camera), camera.Frustum, camera.Layers, true, camera.WorldPosition, null);
 
@@ -42,7 +42,7 @@ public class MeshCullingTests
 
 	private RenderLayers Layers() => new() { Mask = _random.Next(4) == 0 ? (uint)_random.Next(8) : 1 };
 
-	private Eye AnyEye()
+	internal Eye AnyEye()
 	{
 		var at = Vector(_random.Next(8) == 0 ? 10_000 : 30);
 		// Mirrored and stretched in some.
@@ -62,12 +62,12 @@ public class MeshCullingTests
 		}
 	}
 
-	private readonly record struct Thing(Matrix4x4 World, Aabb Box, bool Culled, bool Casts, bool Blends, RenderLayers Layers)
+	internal readonly record struct Thing(Matrix4x4 World, Aabb Box, bool Culled, bool Casts, bool Blends, RenderLayers Layers)
 	{
 		public CullBounds Bounds(int group = 0) => CullBounds.Of(new(World), Box, Culled, Casts, Blends, Layers, group);
 	}
 
-	private Thing AnyThing(in Eye eye)
+	internal Thing AnyThing(in Eye eye)
 	{
 		float Scale() => _random.Next(10) switch { 0 => 0, < 4 => Between(-3, 0), _ => Between(0.1f, 3) };
 		var world = Matrix4x4.CreateScale(Scale(), Scale(), Scale()) * Matrix4x4.CreateFromQuaternion(Turn());
@@ -108,7 +108,7 @@ public class MeshCullingTests
 	}
 
 	// How far the middle of a box is on the inner side of a plane, and how far the box reaches, in metres.
-	private static (double Distance, double Reach) Distance(Vector4 plane, in Aabb box, in Matrix4x4 m)
+	internal static (double Distance, double Reach) Distance(Vector4 plane, in Aabb box, in Matrix4x4 m)
 	{
 		double x = plane.X, y = plane.Y, z = plane.Z, length = Math.Sqrt(x * x + y * y + z * z);
 		double Along(double a, double b, double c) => x * a + y * b + z * c;
@@ -286,7 +286,7 @@ public class MeshCullingTests
 	}
 
 	// Things in groups that follow each other, some of them without anything.
-	private MeshTable Table(int things, int groups)
+	internal MeshTable Table(int things, int groups)
 	{
 		MeshTable table = new() { Count = things, Worlds = new MeshInstance[things + 3], Before = new MeshInstance[things + 3], Bounds = new CullBounds[things + 3] };
 		int[] ends = [.. Enumerable.Range(1, groups).Select(i => i == groups ? things : _random.Next(things + 1)).Order()];

@@ -7,7 +7,7 @@ namespace TinyEcs.Bevy.Render.Tests;
 /// A device that needs no GPU and draws nothing. It keeps a table of what was made, and notes in <see cref="Mistakes"/> where its callers break
 /// their promises to a <see cref="RenderDevice"/>, but for what that sees itself and adds to <see cref="RenderDevice.Errors"/>. It does not look at
 /// sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and what buffers and textures were made for, except textures
-/// that are copied, or that a shader reads or writes. It uses what every other project
+/// that are copied, or that a shader reads or writes, storage buffers, and buffers of indirect draws, whose size it knows too. It uses what every other project
 /// can use too, so it is also the example for another implementation: see docs/render.md.
 /// </summary>
 public sealed class BlankDevice : RenderDevice
@@ -34,6 +34,8 @@ public sealed class BlankDevice : RenderDevice
 		public Item?[] Layouts = [];
 		/// <summary>Of a bind group: those that shaders read, and those that they write.</summary>
 		public Item[] Views = [], Written = [];
+		/// <summary>Of a bind group: the buffers that shaders write.</summary>
+		public Item[] WrittenBuffers = [];
 		/// <summary>The vertex buffers of a pipeline.</summary>
 		public int Buffers;
 		/// <summary>The buffers and textures that the GPU reads or writes through it. None for a buffer or texture, which is that itself.</summary>
@@ -42,6 +44,8 @@ public sealed class BlankDevice : RenderDevice
 		public BufferUsage BufferUsage;
 		/// <summary>Of a buffer, in bytes.</summary>
 		public ulong Size;
+		/// <summary>Of a buffer: whether the CPU wrote it, and no dispatch after that.</summary>
+		public bool IsOfCpu;
 		/// <summary>Of a buffer, while <see cref="KeepsData"/>: what was written, up to the last byte that ever was.</summary>
 		public byte[]? Data;
 	}
@@ -49,6 +53,8 @@ public sealed class BlankDevice : RenderDevice
 	private readonly Dictionary<nint, Item> _items = [];
 	// Buffers and textures that a command of this frame uses.
 	private readonly HashSet<Item> _used = [];
+	// Buffers that a dispatch of this frame wrote.
+	private readonly HashSet<Item> _dispatched = [];
 	// The layers of depth textures that a pass of this frame drew, and whether the last one kept it.
 	private readonly Dictionary<(Item Texture, int Layer), bool> _depths = [];
 	private readonly Pass _pass;
@@ -90,17 +96,26 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanCompute"/>.</summary>
 	public bool HasCompute = true;
 
+	/// <summary>What it says of <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
+	public bool HasIndirect = true;
+
 	/// <summary>What it says of <see cref="RenderDevice.MaxBufferSize"/>. It makes larger ones all the same.</summary>
 	public ulong LargestBuffer = 256 << 20;
 
-	/// <summary>The draws of the last frame.</summary>
+	/// <summary>The draws of the last frame. An indirect call is one, whatever its count is.</summary>
 	public int Draws { get; private set; }
 
 	/// <summary>Whether it fills <see cref="Drawn"/> and <see cref="Data"/>.</summary>
 	public bool KeepsData;
 
-	/// <summary>A draw: its pass by the index in <see cref="Passes"/>, the instances, and what the vertex buffers of its pipeline hold, by their slots.</summary>
-	public readonly record struct DrawCall(int Pass, int First, int Instances, IReadOnlyDictionary<int, byte[]> Buffers);
+	/// <summary>Where a call of <see cref="PassEncoder.DrawIndexedIndirect"/> has its numbers.</summary>
+	public readonly record struct IndirectCall(BufferId Buffer, ulong Offset, int Count);
+
+	/// <summary>
+	/// A draw: its pass by the index in <see cref="Passes"/>, the instances, and what the vertex buffers of its pipeline hold, by their slots: of these what the CPU wrote, as no shader runs here.
+	/// An indirect call is one, whatever its count is, with <paramref name="Indirect"/>, and 0 as its instances: nobody knows how many there are.
+	/// </summary>
+	public readonly record struct DrawCall(int Pass, int First, int Instances, IReadOnlyDictionary<int, byte[]> Buffers, IndirectCall? Indirect = null);
 
 	/// <summary>The draws of the last frame, one by one.</summary>
 	public readonly List<DrawCall> Drawn = [];
@@ -137,6 +152,8 @@ public sealed class BlankDevice : RenderDevice
 	public override bool CanPrepass => HasPrepass;
 
 	public override bool CanCompute => HasCompute;
+
+	public override bool CanDrawIndirect => HasIndirect;
 
 	protected override void Close()
 	{
@@ -185,6 +202,9 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{label}: a bind group with an offset that its layout does not have");
 	}
 
+	// Whether what is in a buffer is known to be there: a dispatch of an earlier frame may have been dropped with it.
+	private bool IsWritten(Item buffer) => buffer.IsOfCpu || _dispatched.Contains(buffer);
+
 	private bool IsLostDepth(Item view) => view.Format == TextureFormat.Depth32Float && !IsKept(view);
 
 	/// <summary>Uses those that the pipeline has, and gives them.</summary>
@@ -208,12 +228,15 @@ public sealed class BlankDevice : RenderDevice
 	private void EndFrame()
 	{
 		_used.Clear();
+		_dispatched.Clear();
 		_depths.Clear();
 	}
 
 	protected override BufferId MakeBuffer(string label, BufferUsage usage, ulong size)
 	{
 		Called();
+		if (usage.HasFlag(BufferUsage.Indirect) && !(HasCompute && HasIndirect))
+			Mistakes.Add($"{label}: a buffer for {usage}, without CanDrawIndirect");
 		return new(Add(new(label) { BufferUsage = usage, Size = size }));
 	}
 
@@ -270,6 +293,10 @@ public sealed class BlankDevice : RenderDevice
 				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanCompute");
 			else if (isStorage && (binding.Stages != ShaderStages.Compute || binding.Format is not (TextureFormat.R32Float or TextureFormat.R32Uint)))
 				Mistakes.Add($"{label}: a layout with a {binding.Kind} in {binding.Format} for {binding.Stages}, which CanCompute does not promise");
+			else if (binding.Kind == BindingKind.StorageWrite && !HasIndirect)
+				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanDrawIndirect");
+			else if (binding.Kind == BindingKind.StorageWrite && binding.Stages != ShaderStages.Compute)
+				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, which CanDrawIndirect does not promise");
 		}
 		return new(Add(new(label) { Bindings = [.. bindings.ToArray().OrderBy(binding => binding.Slot)] }));
 	}
@@ -279,7 +306,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		var isGood = true;
 		var of = Find(layout.Value, $"{label}: a bind group with a layout");
-		List<Item> memory = [], views = [], written = [];
+		List<Item> memory = [], views = [], written = [], writtenBuffers = [];
 		foreach (ref readonly var binding in bindings)
 		{
 			if (binding.Offset % 256 != 0)
@@ -307,12 +334,21 @@ public sealed class BlankDevice : RenderDevice
 				if (!item.Memory[0].Usage.HasFlag(usage))
 					Mistakes.Add($"{label}: a bind group with a texture without {usage} at binding {slot}");
 			}
+			if (wanted.Kind is BindingKind.Storage or BindingKind.StorageWrite && binding.Buffer.IsNotNull)
+			{
+				if (!item.BufferUsage.HasFlag(BufferUsage.Storage))
+					Mistakes.Add($"{label}: a bind group with a buffer without Storage at binding {slot}");
+				if ((binding.Size ?? item.Size - binding.Offset) is var bytes && bytes % 4 != 0)
+					Mistakes.Add($"{label}: a bind group with {bytes} bytes of a storage buffer at binding {slot}, not a multiple of 4");
+				if (wanted.Kind == BindingKind.StorageWrite)
+					writtenBuffers.Add(item);
+			}
 			if (binding.Buffer.IsNotNull)
 				memory.Add(item);
 			else
 				memory.AddRange(item.Memory); // of a sampler there is none
 		}
-		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory], Views = [.. views], Written = [.. written] })) : default;
+		return of is not null && isGood ? new(Add(new(label) { Layouts = [of], Memory = [.. memory], Views = [.. views], Written = [.. written], WrittenBuffers = [.. writtenBuffers] })) : default;
 	}
 
 	protected override PipelineId MakePipeline(string label, in PipelineDescriptor pipeline)
@@ -330,6 +366,8 @@ public sealed class BlankDevice : RenderDevice
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a compute pipeline with a layout"));
 		if (layouts.Sum(layout => layout?.Bindings.Count(binding => binding.Kind == BindingKind.StorageTexture) ?? 0) is > 4 and var count)
 			Mistakes.Add($"{label}: a compute pipeline that writes {count} textures at once, which CanCompute does not promise");
+		if (layouts.Sum(layout => layout?.Bindings.Count(binding => binding.Kind is BindingKind.Storage or BindingKind.StorageWrite && binding.Stages.HasFlag(ShaderStages.Compute)) ?? 0) is > 8 and var buffers)
+			Mistakes.Add($"{label}: a compute pipeline with {buffers} storage buffers, which CanDrawIndirect does not promise");
 		return layouts.Contains(null) ? default : new(Add(new(label) { Layouts = layouts }));
 	}
 
@@ -360,6 +398,7 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{item.Label}: a buffer was written at {offset}, not at a multiple of 4");
 		if (data.Length % 4 != 0)
 			Mistakes.Add($"{item.Label}: a buffer was written with {data.Length} bytes, not a multiple of 4");
+		item.IsOfCpu = true;
 		if (KeepsData)
 		{
 			// A new one, as draws of the last frame may be looked at that had the old.
@@ -575,14 +614,36 @@ public sealed class BlankDevice : RenderDevice
 
 		protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex)
 		{
+			UseIndices();
+			Draw(instances, firstInstance);
+		}
+
+		protected override void RecordDrawIndexedIndirect(BufferId draws, ulong offset, int count)
+		{
+			UseIndices();
+			if (Take(draws.Value, "a buffer of draws") is { } item)
+			{
+				device.Use(item);
+				var bytes = (ulong)count * 20;
+				if (!item.BufferUsage.HasFlag(BufferUsage.Indirect))
+					Mistake("an indirect draw from a buffer without Indirect");
+				else if (bytes > item.Size || offset > item.Size - bytes)
+					Mistake("an indirect draw beyond the end of its buffer");
+				else if (!device.IsWritten(item))
+					Mistake("an indirect draw with numbers that neither the CPU nor a dispatch of the frame wrote");
+			}
+			Draw(0, 0, new(draws, offset, count));
+		}
+
+		private void UseIndices()
+		{
 			if (_indices is null)
 				Mistake("a draw without an index buffer");
 			else
 				device.Use(_indices);
-			Draw(instances, firstInstance);
 		}
 
-		private void Draw(int instances, int firstInstance)
+		private void Draw(int instances, int firstInstance, IndirectCall? indirect = null)
 		{
 			device.Draws++;
 			if (_pipeline is null)
@@ -591,14 +652,18 @@ public sealed class BlankDevice : RenderDevice
 				return;
 			}
 			if (device.KeepsData)
-				device.Drawn.Add(new(device.Passes.Count - 1, firstInstance, instances, _buffers.Where(buffer => buffer.Key < _pipeline.Buffers).ToDictionary(buffer => buffer.Key, buffer => buffer.Value.Data ?? [])));
+				device.Drawn.Add(new(device.Passes.Count - 1, firstInstance, instances, _buffers.Where(buffer => buffer.Key < _pipeline.Buffers).ToDictionary(buffer => buffer.Key, buffer => buffer.Value.Data ?? []), indirect));
 			device.UseGroups(_label, "draw", _pipeline, _groups);
 			for (var i = 0; i < _pipeline.Buffers; i++)
 			{
-				if (_buffers.TryGetValue(i, out var buffer))
-					device.Use(buffer);
-				else
+				if (!_buffers.TryGetValue(i, out var buffer))
+				{
 					Mistake($"a draw without vertex buffer {i} of its pipeline");
+					continue;
+				}
+				device.Use(buffer);
+				if (indirect is not null && !device.IsWritten(buffer))
+					Mistake($"an indirect draw with a vertex buffer {i} that neither the CPU nor a dispatch of the frame wrote");
 			}
 		}
 
@@ -659,6 +724,13 @@ public sealed class BlankDevice : RenderDevice
 				Mistake("a dispatch that reads a texture that it writes");
 			if (written.DistinctBy(view => (view.Memory[0], view.Layer, view.Level ?? 0)).Count() < written.Length)
 				Mistake("a dispatch that writes the same level of a texture twice");
+			foreach (var buffer in groups.SelectMany(group => group.WrittenBuffers).Distinct())
+			{
+				if (groups.SelectMany(group => group.Memory).Count(bound => bound == buffer) > 1)
+					Mistake("a dispatch that has a buffer that it writes at two bindings");
+				buffer.IsOfCpu = false;
+				device._dispatched.Add(buffer);
+			}
 		}
 
 		protected override void RecordEnd()
