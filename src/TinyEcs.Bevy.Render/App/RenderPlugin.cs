@@ -94,7 +94,8 @@ public struct RenderPlugin : IPlugin
 	{
 		app.AddPlugin(new TransformPlugin());
 		app.AddPlugin(new CameraPlugin());
-		AddAssets<Shader>(app);
+		app.RegisterAssetLoader(Image.FromFile, "png", "jpg", "jpeg", "bmp", "tga", "hdr");
+		app.RegisterAssetLoader(path => new Shader { Source = File.ReadAllText(path) }, "wgsl");
 		AddAssets<Mesh>(app);
 		AddAssets<TextureAtlasLayout>(app);
 
