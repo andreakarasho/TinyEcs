@@ -43,7 +43,10 @@ internal struct MeshRow<T> where T : struct, IMaterial<T>
 /// Resource of the render app: every 3D mesh with a material of one type, seen or not, kept from frame to frame. Each frame compares it with the world, thing by thing, as a write through a
 /// <c>.Ref</c> leaves no mark. What moved or was hidden is changed in the <see cref="Table"/>; when anything else is different, the table is made anew.
 /// </summary>
-/// <param name="errors">Gets what is wrong with the meshes.</param>
+/// <remarks>
+/// One is of the meshes that a <see cref="SkinnedMesh"/> bends, and only of them. In it <see cref="MeshTable.Before"/> has the <see cref="SkinPlace"/> of each instead of where it was, whether or not a
+/// camera has a prepass, so that each view finds it beside what it sees.
+/// </remarks>
 internal sealed class MeshList<T> where T : struct, IMaterial<T>
 {
 	/// <summary>In <see cref="MeshGroup.Key"/>, between the index of the material and the <see cref="GpuMeshes.NumberOf"/> the mesh, which is never as high.</summary>
@@ -53,6 +56,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private const int BlockSize = 64, MostChanges = 16;
 
 	private readonly RenderErrors _errors;
+	private readonly bool _isBent;
 	private readonly QueryRows _walk = new();
 	private readonly MeshGroups _groups = new();
 	private readonly Action<int, int> _compare, _countGroups, _write;
@@ -76,7 +80,9 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	// Meshes without tangents that were reported.
 	private readonly HashSet<Handle<Mesh>> _bare = [];
 
-	public MeshList(RenderErrors errors) => (_errors, _compare, _countGroups, _write) = (errors, Compare, CountGroups, Write);
+	/// <param name="errors">Gets what is wrong with the meshes.</param>
+	/// <param name="isBent">Whether it is of those with a <see cref="SkinnedMesh"/>.</param>
+	public MeshList(RenderErrors errors, bool isBent = false) => (_errors, _isBent, _compare, _countGroups, _write) = (errors, isBent, Compare, CountGroups, Write);
 
 	/// <summary>What is drawn, in order. Of this frame from <see cref="Settle"/> on.</summary>
 	public readonly MeshTable Table = new();
@@ -98,14 +104,26 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	/// <summary>The index of the mesh of a group.</summary>
 	public uint MeshOf(int group) => _meshOf[group];
 
-	/// <summary>Compares what is kept with the world.</summary>
+	/// <summary>Where the matrices of the skin of a place begin, in a list of bent meshes.</summary>
+	public uint SkinOf(int place) => Unsafe.As<MeshInstance, uint>(ref Table.Before[place]);
+
+	// First and Before, as the shader takes them, and nothing else.
+	private static MeshInstance NumbersOf(in SkinPlace skin)
+	{
+		MeshInstance numbers = default;
+		ref var first = ref Unsafe.As<MeshInstance, uint>(ref numbers);
+		(first, Unsafe.Add(ref first, 1)) = (skin.First, skin.Before);
+		return numbers;
+	}
+
+	/// <summary>Compares what is kept with the world. Of bent meshes after <see cref="SkinMatrices.Extracted"/>.</summary>
 	// Two queries, as a query has no column for a tag; an entity is in one of them.
 	public void Extract(App app, TinyEcs.Query culled, TinyEcs.Query unculled, bool hasShadows, Prepasses prepasses)
 	{
 		(_hasShadows, _prepasses) = (hasShadows, prepasses);
-		if (_hasBefore != prepasses.IsWanted)
+		if (_hasBefore != (_isBent || prepasses.IsWanted))
 		{
-			_hasBefore = prepasses.IsWanted;
+			_hasBefore = !_hasBefore;
 			(_before, Table.Before) = ([], []);
 			_isStale |= _hasBefore;
 		}
@@ -143,6 +161,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			var worlds = QueryRows.Column<GlobalTransform>(archetype).Slice(first, count);
 			var shown = QueryRows.Column<InheritedVisibility>(archetype).Slice(first, count);
 			var previous = QueryRows.Column<PreviousTransform>(archetype).Slice(first, count);
+			var skins = _isBent ? QueryRows.Column<SkinPlace>(archetype).Slice(first, count) : default;
 			OptionalColumn<Aabb> boxes = new(archetype, first);
 			OptionalColumn<RenderLayers> layersOf = new(archetype, first);
 			var isCulled = Without<NoFrustumCulling>.Matches(archetype) && boxes[0].IsValid();
@@ -171,15 +190,21 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 					if (hasPlace)
 						Mark(TableBuffer.Worlds, row.Place);
 					// Not written again when it is the same: the memory would have to take all rows back.
-					if (row.IsMirrored != world.IsMirrored)
+					if (!_isBent && row.IsMirrored != world.IsMirrored)
 					{
 						row.IsMirrored = !row.IsMirrored;
 						isStale = true;
 					}
 				}
+				// Its joints say it, which move without it.
+				if (_isBent && row.IsMirrored != skins[i].IsMirrored)
+				{
+					row.IsMirrored = !row.IsMirrored;
+					isStale = true;
+				}
 
 				var box = boxes[i].IsValid() ? boxes[i].Ref : default;
-				RenderLayers layers = !shown[i].Value ? default : layersOf[i].IsValid() ? layersOf[i].Ref : new();
+				RenderLayers layers = !shown[i].Value || _isBent && !skins[i].Fits ? default : layersOf[i].IsValid() ? layersOf[i].Ref : new();
 				if (!isSame || row.Layers.Mask != layers.Mask || row.IsCulled != isCulled || row.Casts != casts || !AreSame(box, row.Box)
 					|| isMoved && isCulled && row.IsTooFar | CullBounds.IsTooFar(keptWorld, box))
 				{
@@ -189,7 +214,12 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				}
 				if (!_hasBefore)
 					continue;
-				var before = new MeshInstance(_prepasses.Before(previous[i], worlds[i].Value));
+				// Not with `?:`, which copies it once more: that took a twentieth longer.
+				MeshInstance before;
+				if (_isBent)
+					before = NumbersOf(skins[i]);
+				else
+					before = new(_prepasses.Before(previous[i], worlds[i].Value));
 				ref var keptBefore = ref hasPlace && hasBefore ? ref Table.Before[row.Place] : ref _before[at];
 				if (AreSame(before, keptBefore))
 					continue;
@@ -295,7 +325,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			}
 			row.Place = -1;
 			var mesh = _meshes.NumberOf(row.Mesh);
-			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material))
+			// Without joints it is in buffers that have none to read. That is reported where its skin is.
+			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material) || _isBent && !_meshes[row.Mesh.Index].HasJoints)
 				continue;
 			row.Blends = material.Traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
 			if (row.Blends)

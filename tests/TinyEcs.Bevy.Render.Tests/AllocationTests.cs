@@ -111,13 +111,13 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes and the screen.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 6 : 5, 1, 3), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 7 : 6, 1, 4), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
-		Assert.Equal(isOnGpu, render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu);
+		Assert.Equal((isOnGpu, isOnGpu), (render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu, render.GetResource<BentMeshes<StandardMaterial>>().Drawer.IsOnGpu));
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
 		var prepasses = render.GetResource<Prepasses>();

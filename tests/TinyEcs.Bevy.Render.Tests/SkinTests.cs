@@ -437,6 +437,76 @@ public sealed class SkinTests
 		Assert.False(bar.Get<ViewVisibility>().Value);
 	}
 
+	/// <summary>How far a point is outside of a box in the world, as the planes of a frustum find it: along each of some directions.</summary>
+	private static float Outside(in Aabb box, in Matrix4x4 world, Vector3 point)
+	{
+		var most = 0f;
+		for (var i = 0; i < 26; i++)
+		{
+			var number = i < 13 ? i : i + 1; // all but (0, 0, 0)
+			var way = Vector3.Normalize(new(number % 3 - 1, number / 3 % 3 - 1, number / 9 - 1));
+			var reach = MathF.Abs(Vector3.Dot(way, new(world.M11, world.M12, world.M13))) * box.HalfExtents.X + MathF.Abs(Vector3.Dot(way, new(world.M21, world.M22, world.M23))) * box.HalfExtents.Y
+				+ MathF.Abs(Vector3.Dot(way, new(world.M31, world.M32, world.M33))) * box.HalfExtents.Z;
+			most = MathF.Max(most, Vector3.Dot(way, point - Vector3.Transform(box.Center, world)) - reach);
+		}
+		return most;
+	}
+
+	// The bar and its joints are below a parent that is flat, and all are turned: rounding then leaves a matrix that is not quite flat.
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1e-9f)]
+	[InlineData(1e-7f)]
+	[InlineData(1e-6f)]
+	[InlineData(1e-5f)]
+	[InlineData(1e-4f)]
+	[InlineData(1e-2f)]
+	public void BoxBelowAFlatParent(float height)
+	{
+		using var scene = new SkinScene();
+		var random = new Random(7);
+		float Any() => random.NextSingle() * 2 - 1;
+		Quaternion Turn() => Quaternion.Normalize(new(Any(), Any(), Any(), Any()));
+		List<(EntityView Bar, SkinnedMesh Skin)> bars = [];
+		for (var i = 0; i < 500; i++)
+		{
+			var parent = scene.World.Entity().Set(new Transform { Translation = new Vector3(Any(), Any(), Any()) * 100, Rotation = Turn(), Scale = new(1, height, 1) });
+			var skin = scene.Skin(new() { Translation = new(Any(), Any(), Any()), Rotation = Turn() });
+			scene.Joint(skin, 1).Rotation = Turn();
+			var bar = scene.Spawn(skin).Set(new Transform { Translation = new(Any(), Any(), Any()), Rotation = Turn() });
+			parent.AddChild(skin.Joints[0]);
+			parent.AddChild(bar.ID);
+			bars.Add((bar, skin));
+		}
+		scene.Frame();
+		var mesh = SkinScene.Bar();
+		var known = bars.Where(bar => !bar.Bar.Get<Aabb>().IsEverywhere).ToArray();
+		var missed = known.Select(bar => SkinMath.Bend(mesh, bar.Skin, scene.Worlds(bar.Skin)).Max(point => Outside(bar.Bar.Get<Aabb>(), bar.Bar.Get<GlobalTransform>().Value, point))).Append(0).ToArray();
+		Assert.True(missed.Max() < 0.005f, $"{missed.Count(by => by >= 0.005f)} of {known.Length} boxes miss a vertex, by {missed.Max()} at most");
+		// Where it can be known it is.
+		if (height is 0 or 1e-2f)
+			Assert.Equal(height == 0 ? 0 : bars.Count, known.Length);
+	}
+
+	// A scale of its own is no reason to know nothing, nor is one whose volume is more or less than a float holds.
+	[Theory]
+	[InlineData(1e-9f, 1, 1)]
+	[InlineData(1, 1e-9f, 1e-9f)]
+	[InlineData(1e-13f, 1e-13f, 1e-13f)]
+	[InlineData(1e13f, 1e13f, 1e13f)]
+	public void BoxOfAnEntityWithAScaleOfItsOwn(float x, float y, float z)
+	{
+		using var scene = new SkinScene();
+		var skin = scene.Skin(new() { Rotation = About(Vector3.UnitX, 0.4f) });
+		var bar = scene.Spawn(skin).Set(new Transform { Translation = new(1, 2, 3), Rotation = Quaternion.CreateFromYawPitchRoll(1, 2, 3), Scale = new(x, y, z) });
+		scene.Frame();
+		var (box, world) = (bar.Get<Aabb>(), bar.Get<GlobalTransform>().Value);
+		Assert.False(box.IsEverywhere);
+		Assert.All(SkinMath.Bend(SkinScene.Bar(), skin, scene.Worlds(skin)), point => Assert.InRange(Outside(box, world, point), 0, 1e-4f));
+		// Nor does it hold all there is.
+		Assert.True(Outside(box, world, new(20, 0, 0)) > 5);
+	}
+
 	[Fact]
 	public void Mirrored()
 	{
@@ -483,6 +553,36 @@ public sealed class SkinTests
 		Assert.Empty(scene.H.Errors);
 		// The game goes on.
 		scene.H.Frame();
+	}
+
+	[Fact]
+	public void RefusedBufferIsReportedOnce()
+	{
+		using var scene = new SkinScene(hasPrepass: true);
+		var skin = scene.Skin();
+		var bar = scene.Spawn(skin);
+		scene.Frame();
+		var version = scene.Matrices.Version;
+		Assert.True(scene.Matrices.Buffer.IsNotNull);
+
+		// More than it has room for.
+		scene.Device.Refuses = label => label == "joint matrices";
+		for (var i = 0; i < 50; i++)
+			scene.Spawn(scene.Skin());
+		for (var i = 0; i < 3; i++)
+		{
+			scene.Joint(skin, 0).Translation.X += 1;
+			scene.Frame();
+			Assert.Equal((true, version + 1), (scene.Matrices.Buffer.IsNull, scene.Matrices.Version));
+			Assert.DoesNotContain("joint matrices", scene.Device.Live);
+		}
+		Assert.Equal("joint matrices", Assert.Single(scene.H.Errors).Source);
+
+		scene.Device.Refuses = null;
+		scene.Frame();
+		Assert.Equal((true, version + 2), (scene.Matrices.Buffer.IsNotNull, scene.Matrices.Version));
+		Assert.Equal(scene.Expected(skin), Of(scene, bar.Get<SkinPlace>().First));
+		Assert.Single(scene.H.Errors);
 	}
 
 	private static List<string> Play(int? workers)

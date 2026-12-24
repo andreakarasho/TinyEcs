@@ -25,4 +25,30 @@ internal static class SkinMath
 		}
 		return bent;
 	}
+
+	/// <summary>A mesh without joints that has the shape of a bent one where it is, with its normals and tangents if it has them.</summary>
+	/// <param name="mesh">As for <see cref="Bend"/>.</param>
+	/// <param name="skin">As for <see cref="Bend"/>. What moves a vertex has an inverse.</param>
+	/// <param name="worlds">Where each joint is.</param>
+	public static Mesh Shape(Mesh mesh, SkinnedMesh skin, ReadOnlySpan<Matrix4x4> worlds)
+	{
+		var (normals, tangents) = ((Vector3[]?)mesh.Normals?.Clone(), (Vector4[]?)mesh.Tangents?.Clone());
+		for (var i = 0; i < mesh.Positions.Length; i++)
+		{
+			var (joints, weights) = (mesh.Joints![i], mesh.JointWeights![i]);
+			Matrix4x4 sum = default;
+			foreach (var (joint, weight) in new[] { (joints.A, weights.X), (joints.B, weights.Y), (joints.C, weights.Z), (joints.D, weights.W) })
+			{
+				if (weight > 0)
+					sum += skin.InverseBindposes[joint] * worlds[joint] * weight;
+			}
+			sum *= 1 / (weights.X + weights.Y + weights.Z + weights.W);
+			Assert.True(Matrix4x4.Invert(sum, out var inverse));
+			if (normals is not null)
+				normals[i] = Vector3.Normalize(Vector3.TransformNormal(normals[i], Matrix4x4.Transpose(inverse)));
+			if (tangents is not null)
+				tangents[i] = new(Vector3.Normalize(Vector3.TransformNormal(tangents[i].AsVector3(), sum)), tangents[i].W * MathF.Sign(sum.GetDeterminant()));
+		}
+		return new() { Positions = Bend(mesh, skin, worlds), Normals = normals, Tangents = tangents, Uvs = mesh.Uvs, Colors = mesh.Colors, Indices = mesh.Indices };
+	}
 }

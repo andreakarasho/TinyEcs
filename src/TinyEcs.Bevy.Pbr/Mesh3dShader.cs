@@ -30,12 +30,20 @@ internal static class Mesh3dShader
 			@location(6) origin: vec3f,
 			@location(7) normal: vec3f,
 			@location(8) tangent: vec4f,
+		#ifdef SKINNED
+			// Where its matrices begin among those of all skins: of this frame, and of the last.
+			@location(9) tinyecs_skin: u32,
+			@location(10) tinyecs_skin_before: u32,
+			@location(11) joints: vec4u,
+			@location(12) weights: vec4f,
+		#else
 		#ifdef PREPASS
 			// Where it was in the last frame.
 			@location(9) previous_x_axis: vec3f,
 			@location(10) previous_y_axis: vec3f,
 			@location(11) previous_z_axis: vec3f,
 			@location(12) previous_origin: vec3f,
+		#endif
 		#endif
 		}
 
@@ -62,14 +70,46 @@ internal static class Mesh3dShader
 			return select(v, normalize(v), dot(v, v) > 0);
 		}
 
+		#ifdef SKINNED
+		// MeshInstance: four times three numbers without gaps, which vec3f would have.
+		@group(1) @binding(1) var<storage, read> tinyecs_joints: array<array<vec4f, 3>>;
+
+		// Where the joints of a vertex take it, by their weights: three axes and an origin.
+		fn tinyecs_bend(first: u32, joints: vec4u, weights: vec4f) -> mat4x3f {
+			var sum = mat4x3f();
+			for (var i = 0u; i < 4; i++) {
+				// One without weight may be no number.
+				if (weights[i] > 0) {
+					let joint = tinyecs_joints[first + joints[i]];
+					sum += weights[i] * mat4x3f(joint[0].xyz, vec3f(joint[0].w, joint[1].xy), vec3f(joint[1].zw, joint[2].x), joint[2].yzw);
+				}
+			}
+			return sum;
+		}
+
+		fn mesh3d_vertex(unbent: VertexInput) -> VertexOutput {
+			var in = unbent;
+			// Not of its entity: the joints alone say where a mesh is that they bend.
+			let bent = tinyecs_bend(in.tinyecs_skin, in.joints, in.weights);
+			in.x_axis = bent[0];
+			in.y_axis = bent[1];
+			in.z_axis = bent[2];
+			in.origin = bent[3];
+		#else
 		fn mesh3d_vertex(in: VertexInput) -> VertexOutput {
+		#endif
 			let axes = mat3x3f(in.x_axis, in.y_axis, in.z_axis);
 			let world = vec4f(axes * in.position + in.origin, 1);
 			// What the inverse, transposed, would give, times the determinant: also for a flat one, which has no inverse.
 			let normals = mat3x3f(cross(in.y_axis, in.z_axis), cross(in.z_axis, in.x_axis), cross(in.x_axis, in.y_axis));
 			let side = select(1.0, -1.0, dot(normals[2], in.z_axis) < 0);
 		#ifdef PREPASS
+		#ifdef SKINNED
+			let last = tinyecs_bend(in.tinyecs_skin_before, in.joints, in.weights);
+			let previous = vec4f(mat3x3f(last[0], last[1], last[2]) * in.position + last[3], 1);
+		#else
 			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
+		#endif
 		#endif
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
 				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,

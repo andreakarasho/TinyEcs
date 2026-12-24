@@ -984,6 +984,7 @@ public sealed class BlankDeviceTests
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
 			Meshes(photo, picture);
+			Bars();
 			Cubes(photo, picture);
 			Lights(hasPointShadows);
 			_h.Spawn(new Quad());
@@ -1037,6 +1038,16 @@ public sealed class BlankDeviceTests
 				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
 		}
 
+		private void Bars()
+		{
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			{
+				var skin = SkinScene.Skin(World, new());
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Bar()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).Set(skin).ID);
+				_things.Add(skin.Joints[1]);
+			}
+		}
+
 		private void Lights(bool hasPointShadows)
 		{
 			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
@@ -1086,8 +1097,13 @@ public sealed class BlankDeviceTests
 			}
 			var ball = Mesh.Sphere(2, 10);
 			ball.GenerateTangents();
+			var bent = Mesh.Sphere(2, 10);
+			(bent.Joints, bent.JointWeights) = (new VertexJoints[bent.Positions.Length], new Vector4[bent.Positions.Length]);
 			foreach (var handle in All<Mesh>())
-				Assets<Mesh>().GetMut(handle) = ball;
+			{
+				ref var mesh = ref Assets<Mesh>().GetMut(handle);
+				mesh = mesh.Joints is null ? ball : bent;
+			}
 			foreach (var handle in All<Shader>())
 				Assets<Shader>().GetMut(handle).Source += "\n// changed";
 			foreach (var handle in All<ColorMaterial>())
@@ -1108,6 +1124,8 @@ public sealed class BlankDeviceTests
 			}
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
+			for (var i = 0; i < 10; i++)
+				Bars();
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
@@ -1218,7 +1236,7 @@ public sealed class BlankDeviceTests
 	public void WithoutJointsNothingOfThem(bool isOnGpu)
 	{
 		var device = new BlankDevice();
-		using var h = WholeScene.Create(device);
+		using var h = WholeScene.Create(device, hasJoints: false);
 		h.CullsOnGpu(isOnGpu);
 		for (var i = 0; i < 3; i++)
 			h.Frame();
