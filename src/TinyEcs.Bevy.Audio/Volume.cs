@@ -3,8 +3,8 @@ namespace TinyEcs.Bevy.Audio;
 /// <summary>How loud a sound is, as a factor or in decibels. The default value is silent.</summary>
 public readonly struct Volume : IEquatable<Volume>, IComparable<Volume>
 {
-	private readonly float _value;
-	private readonly bool _decibels;
+	internal readonly float _value;
+	internal readonly bool _decibels;
 
 	private Volume(float value, bool decibels) => (_value, _decibels) = (value, decibels);
 
