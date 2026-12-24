@@ -109,7 +109,7 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 - `Repeat()`, or `SetRepeat(RepeatAnimation.Count(3))`. Without it an animation is played once, and holds its last pose until you stop it.
 - `SetSpeed(2)` is twice as fast. Below 0 it runs backwards: go to its end first, with `SeekTo`.
 - `SetWeight(0.3f)`, for [several at once](#several-at-once). The transitions set it for what they play.
-- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek: `Replay` and `Start` play it again from the beginning, and keep speed, weight, repetition and pause. `Repeat()`, or a `SetRepeat` with more times than it was played, makes it go on.
+- `SeekTo(seconds)`, `Pause()`, `Resume()`, and `Replay()`, which goes to time 0. What is finished stays so when you seek. `Repeat()` makes it go on; `Replay` and `Start` play it again from time 0, and keep speed, weight, repetition and pause. When it runs backwards, go to its end after them, as in `Replay().SeekTo(2)`: one that is played once is over at once otherwise.
 - `SeekTime`, `Completions`, `IsFinished`, `IsPaused`, `Speed` and `Weight` tell how it stands. `Completions` stops at the number of times that it was to be played.
 
 **A player is a small value, and each entity has a state of its own.** Give the same value to a hundred foxes that you spawn together, and each goes its own way from the first frame on. The first of them keeps the state behind the value, though:
@@ -300,8 +300,8 @@ app.AddSystem((
 .InStage(Stage.Update).Build();
 ```
 
-`Parent` needs `using TinyEcs;`. The second system sees each node once, right after it was spawned. The names have to be the same from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. Neither do nodes without a name, nor all but the first of sisters with the same one, nor what is
-below them: their ids are made [from their places](#gltf-files).
+`Parent` needs `using TinyEcs;`. The second system sees each node once, right after it was spawned. The names have to be the same from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. Neither do nodes without a name, nor what is
+below them: their ids are made [from their places](#gltf-files). Of sisters with the same name in the character all get the id of the first one of the other file, and move as that one does.
 
 ## It does not move
 

@@ -239,6 +239,34 @@ public sealed class AnimationPlayerTests
 		Assert.Equal((0, false), (active.Completions, active.IsFinished));
 	}
 
+	[Theory]
+	[InlineData("SeekTo", 1, 1, true)]
+	[InlineData("Repeat", 1, 0.25f, false)]
+	[InlineData("Replay", 1, 0.25f, false)]
+	[InlineData("Repeat", -1, 0.75f, false)]
+	[InlineData("Replay", -1, 0, true)] // from time 0 it is at its end at once
+	[InlineData("Replay, SeekTo", -1, 0.75f, false)]
+	public void WhatIsFinishedGoesOn(string how, float speed, float x, bool isFinished)
+	{
+		var (player, target, nodes) = Scene(Ramp());
+		var end = speed < 0 ? 1 : 0;
+		var active = player.Get<AnimationPlayer>().Play(nodes[0]).SetSpeed(speed).SeekTo(end);
+		Frame(2);
+		Assert.True(active.IsFinished);
+
+		_ = how switch
+		{
+			"SeekTo" => active.SeekTo(1),
+			"Repeat" => active.Repeat(),
+			"Replay" => active.Replay(),
+			_ => active.Replay().SeekTo(end),
+		};
+		Frame(0.25f);
+
+		Close(x, X(target));
+		Assert.Equal(isFinished, active.IsFinished);
+	}
+
 	[Fact]
 	public void PauseHoldsAndResumeGoesOn()
 	{

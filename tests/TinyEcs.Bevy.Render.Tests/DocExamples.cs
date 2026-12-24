@@ -912,8 +912,10 @@ public class DocExamples
 		{
 			using var file = new GltfBuilder();
 			// In another order, as the names count and not the places.
-			file.Nodes.Add(isCharacter ? """{"name":"Spine"}""" : """{"name":"Hips","children":[1]}""");
-			file.Nodes.Add(isCharacter ? """{"name":"Hips","children":[0]}""" : """{"name":"Spine"}""");
+			file.Nodes.Add(isCharacter ? """{"name":"Spine"}""" : """{"name":"Hips","children":[1,2]}""");
+			file.Nodes.Add(isCharacter ? """{"name":"Hips","children":[0,2]}""" : """{"name":"Spine"}""");
+			// A sister of the same name, which the file with the animations does not move.
+			file.Nodes.Add("""{"name":"Spine"}""");
 			var (times, turns) = (file.Floats(0f, 1f), file.Floats(Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1)));
 			if (!isCharacter)
 				file.Animations.Add($"{{\"name\":\"Walk\",\"samplers\":[{{\"input\":{times},\"output\":{file.Floats<Vector3>(new(0, 0, 0), new(4, 0, 0))}}},{{\"input\":{times},\"output\":{turns}}}],"
@@ -966,9 +968,17 @@ public class DocExamples
 		foreach (var time in new[] { 0.25f, 0.5f, 0.75f })
 		{
 			Assert.Equal(4 * time, XOfHips(app, 0.25f), 1e-4f);
-			// The spine is where the hips are, and turned by its own curve.
-			var spine = h.Get<GlobalTransform>(Named(app, "Spine")).Value;
-			Assert.Equal((4 * time, time), (MathF.Round(spine.Translation.X, 3), MathF.Round(MathF.Atan2(spine.M12, spine.M11), 3)));
+			// Both spines are where the hips are, and turned by the curve of the first.
+			var spines = 0;
+			foreach (var (name, place) in app.GetWorld().Query<Data<GltfName, GlobalTransform>>())
+			{
+				if (name.Ref.Value != "Spine")
+					continue;
+				spines++;
+				var spine = place.Ref.Value;
+				Assert.Equal((4 * time, time), (MathF.Round(spine.Translation.X, 3), MathF.Round(MathF.Atan2(spine.M12, spine.M11), 3)));
+			}
+			Assert.Equal(2, spines);
 		}
 		File.Delete("Content/knight.glb");
 		File.Delete("Content/moves.glb");
