@@ -170,6 +170,7 @@ public sealed class AllocationTests : UiScene
 			{
 				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
 				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
+				clip.AddCurve(id, AnimationCurve.Weights([0, 1], [.. new float[70], .. Enumerable.Repeat(x, 70)], 70));
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
@@ -193,15 +194,16 @@ public sealed class AllocationTests : UiScene
 		{
 			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
 			foreach (var id in ids)
-				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID });
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID }).Set(new MorphWeights(new float[70]));
 		}
 		app.GetResource<Time>().Frame = 1f / 64;
 		Assert.Equal(10, app.PartsFor(characters * targets));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
-		var before = last.Get<Transform>().Translation.X;
+		var before = (last.Get<Transform>().Translation.X, last.Get<MorphWeights>()[69]);
 		app.Update();
-		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
+		Assert.NotEqual(before.X, last.Get<Transform>().Translation.X);
+		Assert.NotEqual(before.Item2, last.Get<MorphWeights>()[69]);
 
 		// Nor when what plays is started anew in each frame, and fades there and back.
 		var frame = 0;
