@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace TinyEcs.Bevy.Animation;
 
 /// <summary>

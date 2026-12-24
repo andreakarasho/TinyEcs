@@ -58,6 +58,26 @@ public sealed class AnimationClipTests
 		Close(V(v1), curve.Sample(3));
 	}
 
+	[Theory]
+	[InlineData(Interpolation.Linear, float.MaxValue, 0)]
+	[InlineData(Interpolation.CubicSpline, 4, 1e38f)]
+	[InlineData(Interpolation.CubicSpline, float.MaxValue, 0)]
+	public void WhatIsTooLargeIsFinite(Interpolation interpolation, float value, float tangent)
+	{
+		Vector3 v = new(value), t = new(tangent);
+		foreach (var make in new[] { AnimationCurve.Translation, AnimationCurve.Scale })
+		{
+			var curve = make([0, 100], interpolation == Interpolation.CubicSpline ? [t, v, t, t, v, t] : [v, v], interpolation);
+			for (var i = 1; i < 100; i++)
+			{
+				var got = curve.Sample(i);
+				Assert.True(float.IsFinite(got.X) && float.IsFinite(got.Y) && float.IsFinite(got.Z), $"{got} at {i}");
+			}
+			// There the spline is infinite, so the key before holds.
+			Assert.InRange(curve.Sample(25).X, value * 0.9999f, value);
+		}
+	}
+
 	[Fact]
 	public void SplinesOfRotationsAreNormalised()
 	{
@@ -142,7 +162,10 @@ public sealed class AnimationClipTests
 		{ "3 value", () => AnimationCurve.Translation([0], [default, default, default]) },
 		{ "key 1", () => AnimationCurve.Translation([0, 1], [default, new(0, float.NaN, 0)]) },
 		{ "key 0", () => AnimationCurve.Scale([0], [new(float.PositiveInfinity)]) },
-		{ "key 0", () => AnimationCurve.Translation([0], [default, default, new(float.NaN)], Interpolation.CubicSpline) },
+		{ "The in-tangent of key 0", () => AnimationCurve.Translation([0], [new(float.NaN), default, default], Interpolation.CubicSpline) },
+		{ "The value of key 0", () => AnimationCurve.Translation([0], [default, new(float.NaN), default], Interpolation.CubicSpline) },
+		{ "The out-tangent of key 0", () => AnimationCurve.Translation([0], [default, default, new(float.NaN)], Interpolation.CubicSpline) },
+		{ $"not finite: {new Vector3(0, float.NaN, 0)}.", () => AnimationCurve.Translation([0], [new(0, float.NaN, 0)]) },
 		{ "key 1", () => AnimationCurve.Rotation([0, 1], [Quaternion.Identity, default]) },
 		{ "key 0", () => AnimationCurve.Rotation([0], [new(float.NaN, 0, 0, 1)]) },
 		{ "key 0", () => AnimationCurve.Rotation([0], [new(1e30f, 0, 0, 1)]) },

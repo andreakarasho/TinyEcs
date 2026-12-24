@@ -95,21 +95,28 @@ public sealed class AnimationCurve
 
 		var duration = _times[key + 1] - _times[key];
 		var t = (time - _times[key]) / duration;
+		Vector4 value;
 		if (_interpolation == Interpolation.Linear)
 		{
-			if (_rotations is null)
-				return Vector4.Lerp(Key(key), Key(key + 1), t);
-			return AsVector(Quaternion.Normalize(Quaternion.Slerp(
-				Quaternion.Normalize(_rotations[key]), Quaternion.Normalize(_rotations[key + 1]), t)));
+			if (_rotations is not null)
+			{
+				return AsVector(Quaternion.Normalize(Quaternion.Slerp(
+					Quaternion.Normalize(_rotations[key]), Quaternion.Normalize(_rotations[key + 1]), t)));
+			}
+			value = Vector4.Lerp(Key(key), Key(key + 1), t);
+		}
+		else
+		{
+			float t2 = t * t, t3 = t2 * t;
+			value = (2 * t3 - 3 * t2 + 1) * Raw(key * 3 + 1)
+				+ duration * (t3 - 2 * t2 + t) * Raw(key * 3 + 2)
+				+ (-2 * t3 + 3 * t2) * Raw(key * 3 + 4)
+				+ duration * (t3 - t2) * Raw(key * 3 + 3);
 		}
 
-		float t2 = t * t, t3 = t2 * t;
-		var value = (2 * t3 - 3 * t2 + 1) * Raw(key * 3 + 1)
-			+ duration * (t3 - 2 * t2 + t) * Raw(key * 3 + 2)
-			+ (-2 * t3 + 3 * t2) * Raw(key * 3 + 4)
-			+ duration * (t3 - t2) * Raw(key * 3 + 3);
+		// Keys and tangents are finite, but what is computed of very large ones may not be.
 		if (_rotations is null)
-			return value;
+			return IsFinite(value) ? value : Key(key);
 		// A spline may pass through 0, which is no rotation.
 		var length = value.LengthSquared();
 		return float.IsNormal(length) ? value / MathF.Sqrt(length) : Key(key);
@@ -125,6 +132,8 @@ public sealed class AnimationCurve
 		=> _rotations is null ? new(_vectors![index], 0) : AsVector(_rotations[index]);
 
 	private static Vector4 AsVector(Quaternion q) => new(q.X, q.Y, q.Z, q.W);
+
+	private static bool IsFinite(Vector4 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) && float.IsFinite(v.W);
 
 	// Files fill curves, so all of one is checked here and Sample trusts it.
 	private void Check()
@@ -150,9 +159,12 @@ public sealed class AnimationCurve
 
 			for (var i = 0; i < each; i++)
 			{
-				var value = Raw(key * each + i);
-				if (!float.IsFinite(value.X) || !float.IsFinite(value.Y) || !float.IsFinite(value.Z) || !float.IsFinite(value.W))
-					throw new ArgumentException($"A value of key {key} of a {Property} curve is not finite: {value}.");
+				var index = key * each + i;
+				if (IsFinite(Raw(index)))
+					continue;
+				var what = each == 1 || i == 1 ? "value" : i == 0 ? "in-tangent" : "out-tangent";
+				var value = _rotations is null ? _vectors![index].ToString() : _rotations[index].ToString();
+				throw new ArgumentException($"The {what} of key {key} of a {Property} curve is not finite: {value}.");
 			}
 
 			// Too long counts as well: its square is infinite, so it cannot be normalised.
