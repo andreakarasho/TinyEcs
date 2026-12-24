@@ -47,7 +47,8 @@ namespace TinyEcs.Bevy
         var fieldSign = GenerateSequence(i + 1, ", ", j => $"out {(isView ? "PtrRO" : "Ptr")}<T{j}> ptr{j}");
         var fieldAssignments = GenerateSequence(i + 1, "\n\t\t\t", j => isView ? $"ptr{j} = new (in _current{j}.Value.Ref);" : $"ptr{j} = _current{j}.Value;");
         var queryBuilderCalls = GenerateSequence(i + 1, "\n\t\t\t", j => $"builder.With<T{j}>();");
-		var typeOfs = GenerateSequence(i + 1, ", ", j => $"typeof(T{j})");
+		var components = GenerateSequence(i + 1, ", ", j => $"ColumnAccess<T{j}>.Component");
+		var written = GenerateSequence(i + 1, ", ", j => $".. ColumnAccess<T{j}>.Written");
 #>
 <#
         if (isView)
@@ -65,9 +66,17 @@ namespace TinyEcs.Bevy
     {
         private const uint ALL_PRESENT_MASK = 0x<#= allPresentMask #>;
 
-		private static readonly System.Type[] s_componentTypes = new[] { <#= typeOfs #> };
+		private static readonly System.Type[] s_componentTypes = new[] { <#= components #> };
+<#
+        if (!isView)
+        {
+#>
+		private static readonly System.Type[] s_writtenTypes = [<#= written #>];
+<#
+        }
+#>
 		public static System.ReadOnlySpan<System.Type> ReadComponents => s_componentTypes;
-        public static System.ReadOnlySpan<System.Type> WriteComponents => <#= isView ? "default" : "s_componentTypes" #>;
+        public static System.ReadOnlySpan<System.Type> WriteComponents => <#= isView ? "default" : "s_writtenTypes" #>;
 
         internal int _index, _count;
         internal uint _presentMask;

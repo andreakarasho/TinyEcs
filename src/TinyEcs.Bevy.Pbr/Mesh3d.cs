@@ -24,11 +24,11 @@ internal static class Mesh3dBounds
 		app.RequireComponent<Mesh3d, Aabb>();
 		app.RequireComponent<Mesh3d, PreviousTransform>();
 
-		app.AddSystem((QueryWriting<Aabb, Data<Mesh3d, Aabb>, Empty> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
+		app.AddSystem((Query<Data<Read<Mesh3d>, Aabb>, Empty> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
 		{
-			foreach (var (mesh, box) in entities.Query)
+			foreach (var (mesh, box) in entities)
 			{
-				var (min, max) = computed.Value.Of(mesh.Ref.Mesh, meshes.Value);
+				var (min, max) = computed.Value.Of(mesh.Ref.Value.Mesh, meshes.Value);
 				box.Ref = new() { Center = (min + max) / 2, HalfExtents = (max - min) / 2 };
 			}
 		}).InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds).Before(VisibilitySystems.Check).Build();

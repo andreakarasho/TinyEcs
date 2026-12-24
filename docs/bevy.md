@@ -130,7 +130,7 @@ foreach (var ambiguity in app.FindAmbiguities())
     Console.WriteLine(ambiguity);   // Update: Move and Collide, on Position
 ```
 
-Order the pair, or read with `View<...>` what both only read. A pair can be harmless,
+Order the pair, or read with `View<...>` or `Data<Read<T>, ...>` what both only read. A pair can be harmless,
 as two queries that no entity can both match: the check does not look at the filters.
 
 ### Errors
@@ -219,6 +219,22 @@ app.AddSystem((Query<View<Position, Velocity>> q) =>
 })
 .InStage(Stage.Update).Build();
 ```
+
+A system that writes some of the components and only reads the others marks those with
+`Read<T>`, as Bevy's `(&Velocity, &mut Position)`:
+
+```csharp
+app.AddSystem((Query<Data<Read<Velocity>, Position>> q) =>
+{
+    foreach (var (vel, pos) in q)
+        pos.Ref.X += vel.Ref.Value.X;   // vel.Ref.Value.X = 1 does not compile
+})
+.InStage(Stage.Update).Build();
+```
+
+This one writes `Position` only: it may run beside a system that reads `Velocity`, and
+`FindAmbiguities` does not name the two. `Read<T>` belongs in `Data` alone; filters,
+`SetChanged` and `Set` name `T` itself.
 
 Add a `Filter<...>` for matching constraints:
 

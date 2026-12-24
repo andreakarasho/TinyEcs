@@ -48,17 +48,17 @@ public struct CameraPlugin : IPlugin
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
-			QueryWriting<InheritedVisibility, Data<Visibility, InheritedVisibility, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
-			Local<VisibilityWalk> walk) => walk.Value.Run(app, visibilities.Query.Inner))
+			Query<Data<Read<Visibility>, InheritedVisibility, Read<Parent>, Read<Children>>, Filter<Optional<Parent>, Optional<Children>>> visibilities,
+			Local<VisibilityWalk> walk) => walk.Value.Run(app, visibilities.Inner))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Propagate).Build();
 
 		app.AddSystem((
 			Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, GlobalTransform, Bounds2d, Aabb>,
+			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<GlobalTransform>, Read<Bounds2d>, Read<Aabb>>,
 				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
-			QueryWriting<ViewVisibility, Data<ViewVisibility, InheritedVisibility, RenderLayers, Bounds2d, Aabb>,
+			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<Bounds2d>, Read<Aabb>>,
 				Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
-			Local<ViewCheck> check) => check.Value.Run(app, cameras, culled.Query.Inner, unculled.Query.Inner))
+			Local<ViewCheck> check) => check.Value.Run(app, cameras, culled.Inner, unculled.Inner))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Check).Build();
 	}
 

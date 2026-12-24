@@ -127,8 +127,8 @@ public struct TransformPlugin : IPlugin
 	{
 		app.RequireComponent<Transform, GlobalTransform>(() => new GlobalTransform());
 		app.AddSystem((
-			QueryWriting<GlobalTransform, Data<Transform, GlobalTransform, Parent, Children>, Filter<Optional<Parent>, Optional<Children>>> transforms,
-			Local<TransformWalk> walk) => walk.Value.Run(app, transforms.Query.Inner))
+			Query<Data<Read<Transform>, GlobalTransform, Read<Parent>, Read<Children>>, Filter<Optional<Parent>, Optional<Children>>> transforms,
+			Local<TransformWalk> walk) => walk.Value.Run(app, transforms.Inner))
 			.InStage(Stage.PostUpdate).InSet(TransformSystems.Propagate).Build();
 	}
 

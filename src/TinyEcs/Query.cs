@@ -16,7 +16,12 @@ public sealed class QueryBuilder
 	public World World => _world;
 
 	public QueryBuilder With<T>() where T : struct
-		=> With(_world.Component<T>().ID);
+	{
+		if (ColumnAccess<T>.Read is not { } read)
+			return With(_world.Component<T>().ID);
+		read.With(this);
+		return this;
+	}
 
 #if USE_PAIR
 	public QueryBuilder With<TAction, TTarget>()
@@ -337,6 +342,8 @@ public ref struct QueryIterator
 			return DataRow<T>.CreateAbsent();
 
 		var arch = _archetypeIterator.Current;
+		if (ColumnAccess<T>.Read is { } read)
+			return DataRow<T>.CreateFrom(ref Unsafe.Add(ref Unsafe.As<byte, T>(ref read.First(arch.Columns![i])), _start));
 		var column = (Column<T>)arch.Columns![i];
 		return DataRow<T>.CreateFrom(ref Unsafe.Add(ref column.GetFirstRef(), _start));
 	}

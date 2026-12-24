@@ -199,6 +199,8 @@ public sealed partial class World : IDisposable
 
 			if (!_slotRegistered[slot])
 			{
+				if (ColumnAccess<T>.Read is { } read)
+					throw new InvalidOperationException($"Read<{read.Component.Name}> is no component: it says in the Data of a query what is only read. Name {read.Component.Name} itself.");
 				var id = ++_componentCounter;
 				EcsAssert.Panic(id < _maxCmpId,
 					"Increase the minimum number for components when initializing the world [ex: new World(1024)]");
