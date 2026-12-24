@@ -641,11 +641,9 @@ public sealed class GltfDamageTests : IDisposable
 		_gltf.Meshes[0] = $$$"""{"primitives":[{"attributes":{"POSITION":{{{three}}}},"targets":{}}]}""";
 		RefusedAsModel("meshes[0].primitives[0].targets");
 
-		foreach (var (first, second) in new[] { ("{},{}", "{}"), ("", "{}"), ("{}", "") })
-		{
-			_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive(first)},{Primitive(second)}]}}";
-			RefusedAsModel($"meshes[0].primitives[1]: has {(second == "" ? 0 : 1)} morph targets, and the ones before it {(first == "" ? 0 : first.Length / 2)}");
-		}
+		// One without any is allowed, and does not hide that two others differ.
+		_gltf.Meshes[0] = $"{{\"primitives\":[{Primitive("{},{}")},{Primitive("")},{Primitive("{}")}]}}";
+		RefusedAsModel("meshes[0].primitives[2]: has 1 morph targets, and one before it has 2");
 
 		foreach (var (weights, count) in new[] { ("[1]", 2), ("[1,1,1]", 2), ("[]", 2), ("[1]", 0) })
 		{
@@ -690,12 +688,12 @@ public sealed class GltfDamageTests : IDisposable
 	}
 
 	/// <summary>What the file asks for must be refused before it is made.</summary>
-	private void RefusedInLittleMemory(string place)
+	private void RefusedInLittleMemory(string place, long most = 200_000_000)
 	{
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		RefusedAsModel(place);
 		var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-		Assert.True(bytes < 200_000_000, $"{bytes}");
+		Assert.True(bytes < most, $"{bytes}");
 	}
 
 	[Fact]
@@ -713,6 +711,22 @@ public sealed class GltfDamageTests : IDisposable
 			_gltf.Meshes[0] = $$"""{"primitives":[{"attributes":{"POSITION":{{zeros}}{{more}}},"targets":[{{targets}}]}]}""";
 			RefusedInLittleMemory("meshes[0]: the meshes of the file would take too much memory");
 		}
+	}
+
+	[Fact]
+	public void SparseTargetsBeyondTheRoom()
+	{
+		// 200 MB each, from a few bytes, 12 in each of two meshes: 4.8 GB together, also with normals that would not be used.
+		var (at, values) = (_gltf.View([1]), _gltf.View(new byte[12]));
+		string Target(string name) => $"{{\"{name}\":{_gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":16777215,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""")}}}";
+		foreach (var name in new[] { "POSITION", "NORMAL" })
+		{
+			var position = _gltf.AccessorOf("\"componentType\":5126,\"type\":\"VEC3\",\"count\":16777215");
+			_gltf.Meshes.Add($$"""{"primitives":[{"attributes":{"POSITION":{{position}}},"targets":[{{string.Join(',', Enumerable.Range(0, 12).Select(_ => Target(name)))}}]}]}""");
+		}
+		var time = Stopwatch.StartNew();
+		RefusedInLittleMemory("meshes[1].primitives[0].targets[9]: the morph targets of the file would take too much memory", 1_000_000);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(2), $"{time.Elapsed}");
 	}
 
 	[Fact]

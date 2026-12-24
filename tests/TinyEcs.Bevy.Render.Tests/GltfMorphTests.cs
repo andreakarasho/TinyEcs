@@ -98,6 +98,58 @@ public sealed class GltfMorphTests : GltfModelTests
 		Assert.Equal([.5f], WeightsOf(ChildrenOf(Spawn(gltf))[0]));
 	}
 
+	/// <summary>As a head with expressions and a collar without: the collar has nothing to show, and is drawn as any other mesh.</summary>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PrimitiveWithoutTargetsStaysAtRest(bool hasSkin)
+	{
+		var (attributes, indices) = Bar();
+		attributes += $",\"NORMAL\":{_gltf.Floats([.. SkinScene.Bar().Positions.Select(_ => Vector3.UnitZ)])}";
+		AddMesh($",\"weights\":[0.5]{Names("smile")}", Primitive(attributes, indices), Primitive(attributes, indices, $"{{\"POSITION\":{_gltf.Floats(Some(1, SkinScene.Bar().Positions.Length))}}}"));
+		AddBones();
+		AddSkin(Bound(Bindposes));
+		if (!hasSkin)
+			_gltf.Nodes[2] = _gltf.Nodes[2].Replace(",\"skin\":0", "");
+		_gltf.Animations.Add($$$"""{"samplers":[{"input":{{{_gltf.Floats(0f, 1f)}}},"output":{{{_gltf.Floats(0f, 1f)}}}}],"channels":[{"sampler":0,"target":{"node":2,"path":"weights"}}]}""");
+		var gltf = Load();
+		Assert.Empty(gltf.Warnings);
+		Assert.Equal(["smile"], gltf.Meshes[0].MorphTargetNames);
+		Assert.Equal(0, gltf.MorphTarget("Body", "smile"));
+		Assert.Null(MeshOf(gltf.Meshes[0].Primitives[0]).MorphTargets);
+		Assert.Single(MeshOf(gltf.Meshes[0].Primitives[1]).MorphTargets!);
+
+		var root = Spawn(gltf);
+		var node = ChildrenOf(root)[1];
+		var shapes = ChildrenOf(node);
+		Assert.Equal([false, true], shapes.Select(shape => World.Has<MeshMorphWeights>(shape)));
+		Assert.Equal([hasSkin, hasSkin], shapes.Select(shape => World.Has<SkinnedMesh>(shape)));
+		Assert.Equal([.5f], WeightsOf(node));
+		World.Get<AnimationPlayer>(root).Play(gltf.Animation(0));
+		Frame(.25f);
+		Close([.25f], WeightsOf(node));
+	}
+
+	[Fact]
+	public void ManySparseTargets()
+	{
+		// 360 MB of differences, of which the file has 1.8: each target moves 150 vertices of 30,000.
+		const int Vertices = 30_000, Targets = 1000, Moved = 150, Every = Vertices / Moved;
+		var at = _gltf.View(MemoryMarshal.AsBytes<ushort>([.. Enumerable.Range(0, Moved).Select(i => (ushort)(i * Every))]));
+		string Sparse(int seed) => $$$""" "componentType":5126,"type":"VEC3","count":{{{Vertices}}},"sparse":{"count":{{{Moved}}},"indices":{"bufferView":{{{at}}},"componentType":5123},"values":{"bufferView":{{{_gltf.View(MemoryMarshal.AsBytes<Vector3>(Some(seed, Moved)))}}}}}""";
+		var positions = _gltf.Floats(Some(0, Vertices));
+		AddMesh("", Primitive($"\"POSITION\":{positions},\"NORMAL\":{positions}", "", [.. Enumerable.Range(0, Targets).Select(i => $"{{\"POSITION\":{_gltf.AccessorOf(Sparse(i))}}}")]));
+		var targets = MeshOf(Load().Meshes[0].Primitives[0]).MorphTargets!;
+		Assert.Equal(Targets, targets.Length);
+		foreach (var seed in new[] { 1, Targets - 1 })
+		{
+			var expected = new Vector3[Vertices];
+			for (var i = 0; i < Moved; i++)
+				expected[i * Every] = Some(seed, Moved)[i];
+			Assert.True(expected.AsSpan().SequenceEqual(targets[seed].Positions));
+		}
+	}
+
 	/// <summary>A face with bones: both are spawned on the same primitive.</summary>
 	[Fact]
 	public void FaceOnASkeleton()
@@ -219,6 +271,15 @@ public sealed class GltfMorphTests : GltfModelTests
 	}
 
 	[Fact]
+	public void NamesWithoutTargets()
+	{
+		AddMesh(Names("a"), Primitive($"\"POSITION\":{_gltf.Floats(Corners)}", ""));
+		var gltf = Load();
+		Assert.Empty(gltf.Warnings);
+		Assert.Empty(gltf.Meshes[0].MorphTargetNames);
+	}
+
+	[Fact]
 	public void WithoutNormals()
 	{
 		// Two sides of a tent that share an edge, and a target that lifts one foot and pulls the other.
@@ -271,9 +332,11 @@ public sealed class GltfMorphTests : GltfModelTests
 		AddMesh(Names("y", "x"), a);
 		AddMesh("", a);
 		AddMesh("", Primitive(attributes, ""));
+		// Names say nothing of one without targets.
+		AddMesh(Names("x", "y"), a, Primitive(attributes, ""));
 		var made = Load().Meshes.SelectMany(mesh => mesh.Primitives).Select(primitive => primitive.Mesh).ToArray();
 		// The names belong to the mesh too.
-		Assert.Equal([0, 0, 2, 0, 4, 5, 6], made.Select(mesh => Array.IndexOf(made, mesh)));
+		Assert.Equal([0, 0, 2, 0, 4, 5, 6, 0, 6], made.Select(mesh => Array.IndexOf(made, mesh)));
 		Assert.Equal(5, Meshes.Count);
 	}
 
@@ -326,14 +389,25 @@ public sealed class GltfMorphTests : GltfModelTests
 	{
 		AddMesh("", Primitive($"\"POSITION\":{_gltf.Floats(Corners)}", $",\"indices\":{_gltf.Indices(0, 1, 2)}", Target(1), "{}"));
 		_gltf.Nodes.AddRange(["""{"mesh":0}""", """{"mesh":0}"""]);
-		// Three corners and their indices, as MeshesTogetherHaveALimit has them, 20 bytes for the joints and the number of each, 24 for each target, and two weights for each node.
-		const int Needed = 3 * 4 + 3 * (64 + 20 + 2 * 24) + 2 * 2 * 4;
+		// Three corners and their indices, as MeshesTogetherHaveALimit has them, 20 bytes for the joints and the number of each, 24 for each target, 200 for the objects of a target, and two weights for each node.
+		const int Needed = 3 * 4 + 3 * (64 + 20 + 2 * 24) + 2 * 200 + 2 * 2 * 4;
 		var before = Counts;
 		Gltf Load(long room) => Gltf.From(GltfFile.Read(_gltf.WriteGlb()), "model.glb", _h.Images, Meshes, Materials, room);
 		Assert.Contains("nodes[1]: ", Assert.Throws<InvalidDataException>(() => Load(Needed - 1)).Message);
 		Assert.Contains("meshes[0]: ", Assert.Throws<InvalidDataException>(() => Load(Needed - 17)).Message);
 		Assert.Equal(before, Counts);
 		Assert.Single(Load(Needed).Meshes);
+	}
+
+	[Fact]
+	public void EmptyTargetsTakeRoom()
+	{
+		// They move nothing, but there are objects for each.
+		const int Count = 100_000, Needed = 3 * (64 + 20 + Count * 24) + Count * 200;
+		AddMesh("", Primitive($"\"POSITION\":{_gltf.Floats(Corners)}", "", [.. Enumerable.Repeat("{}", Count)]));
+		Gltf Load(long room) => Gltf.From(GltfFile.Read(_gltf.WriteGlb()), "model.glb", _h.Images, Meshes, Materials, room);
+		Assert.Contains("too much memory", Assert.Throws<InvalidDataException>(() => Load(Needed - 1)).Message);
+		Assert.Equal(Count, MeshOf(Load(Needed).Meshes[0].Primitives[0]).MorphTargets!.Length);
 	}
 
 	[Fact]

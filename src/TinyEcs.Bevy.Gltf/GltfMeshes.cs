@@ -10,8 +10,10 @@ internal sealed class GltfMeshes
 	private const int VertexBytes = 36 + 28;
 	/// <summary>Of a vertex, when the mesh has joints or morph targets.</summary>
 	private const int JointBytes = 20;
-	/// <summary>Of a vertex for each morph target.</summary>
+	/// <summary>Of a vertex for each morph target, on the GPU. In main memory it has up to 36: three vectors.</summary>
 	private const int TargetBytes = 24;
+	/// <summary>Of a morph target without any vertex, about: its objects and the heads of its arrays, as a file may have millions of empty ones.</summary>
+	private const int TargetObjectBytes = 200;
 
 	/// <summary>The targets of a mesh, as a part of a key. The names are compared as one array.</summary>
 	private readonly struct TargetsKey(TargetData[] targets, string[] names) : IEquatable<TargetsKey>
@@ -75,7 +77,7 @@ internal sealed class GltfMeshes
 				// The format: without normals, tangents do not count.
 				var tangents = from.Normals is null ? null : from.Tangents;
 				var makeTangents = tangents is null && from.Material is { } material && file.Materials[material].NormalTexture is not null;
-				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights, new TargetsKey(from.Targets, names)), from.Indices, makeTangents);
+				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights, new TargetsKey(from.Targets, from.Targets.Length > 0 ? names : [])), from.Indices, makeTangents);
 				if (!known.TryGetValue(key, out made[j]))
 				{
 					var mesh = new Mesh { Positions = from.Positions, Normals = from.Normals, Tangents = tangents, Colors = from.Colors, Uvs = from.Uvs, Joints = from.Joints, JointWeights = from.JointWeights, Indices = from.Indices };
@@ -115,7 +117,7 @@ internal sealed class GltfMeshes
 			var from = _file.Meshes[i];
 			var primitives = new GltfPrimitive[_primitives[i].Length];
 			for (var j = 0; j < primitives.Length; j++)
-				primitives[j] = new(handles[_primitives[i][j]], materials[from.Primitives[j].Material ?? ^1].Material) { HasJoints = _needed[_primitives[i][j]] > 0 };
+				primitives[j] = new(handles[_primitives[i][j]], materials[from.Primitives[j].Material ?? ^1].Material) { HasJoints = _needed[_primitives[i][j]] > 0, HasTargets = from.Primitives[j].Targets.Length > 0 };
 			result.Add(new(from.Name, primitives) { MorphTargetNames = from.TargetNames });
 		}
 		return result;
@@ -140,7 +142,7 @@ internal sealed class GltfMeshes
 		var targets = mesh.MorphTargets?.Length ?? 0;
 		var vertexBytes = VertexBytes + (mesh.Joints is null && targets == 0 ? 0 : JointBytes) + (long)TargetBytes * targets;
 		// First, as many primitives may ask for the work below on the same data.
-		if ((room -= (mesh.Indices?.Length ?? 0) * 4L) < 0)
+		if ((room -= (mesh.Indices?.Length ?? 0) * 4L + (long)TargetObjectBytes * targets) < 0)
 			return false;
 		if (mesh.Indices is { } indices)
 		{

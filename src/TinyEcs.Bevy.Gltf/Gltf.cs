@@ -48,6 +48,7 @@ public sealed record GltfMesh(string? Name, IReadOnlyList<GltfPrimitive> Primiti
 public readonly record struct GltfPrimitive(Handle<Mesh> Mesh, Handle<StandardMaterial> Material)
 {
 	internal bool HasJoints { get; init; }
+	internal bool HasTargets { get; init; }
 }
 
 /// <summary>A material of a <see cref="Gltf"/>.</summary>
@@ -337,7 +338,7 @@ public sealed class Gltf
 	/// <remarks>
 	/// When there are <see cref="Animations"/> the returned entity has an <see cref="AnimationPlayer"/> of its own, which plays nothing yet, and the <see cref="AnimationGraphHandle"/>:
 	/// insert another player to replace it. The primitives of a node with a skin have a <see cref="SkinnedMesh"/>, unless a joint is not in the scene. A node whose mesh has morph targets
-	/// has the <see cref="MorphWeights"/>, which begin as the file says, and its primitives a <see cref="MeshMorphWeights"/> that names it.
+	/// has the <see cref="MorphWeights"/>, which begin as the file says, and those of its primitives that have targets a <see cref="MeshMorphWeights"/> that names it.
 	/// </remarks>
 	/// <param name="commands">Of the system.</param>
 	/// <param name="scene">The place in <see cref="Scenes"/>; null for the <see cref="DefaultScene"/>.</param>
@@ -397,7 +398,7 @@ public sealed class Gltf
 					.Insert(new Mesh3d { Mesh = primitive.Mesh })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = primitive.Material });
 				entity.AddChild(shape);
-				if (node.Weights is not null)
+				if (primitive.HasTargets)
 					shape.Insert(new MeshMorphWeights { Reference = entity.Id });
 				if (primitive.HasJoints && node.Skin is { } skin)
 					skinned.Add((shape.Id, skin));

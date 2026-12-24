@@ -114,7 +114,7 @@ internal sealed class MeshData
 	public string? Name;
 	/// <summary>Only those of triangles: empty when the mesh is all lines or points.</summary>
 	public List<PrimitiveData> Primitives = [];
-	/// <summary>One for each morph target. Each primitive has as many targets.</summary>
+	/// <summary>One for each morph target. Each primitive has as many targets, or none.</summary>
 	public float[] Weights = [];
 	/// <summary>One for each morph target, or none at all.</summary>
 	public string[] TargetNames = [];

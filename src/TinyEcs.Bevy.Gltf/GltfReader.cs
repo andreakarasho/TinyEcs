@@ -14,6 +14,8 @@ internal sealed class GltfReader(GltfResources resources)
 	// Of one scene. Many nodes can name one mesh of many parts: 46 KB of file could ask for a million.
 	private const int MaxEntities = 200_000;
 
+	private static readonly string[] s_targetNames = ["POSITION", "NORMAL", "TANGENT"];
+
 	private readonly GltfFile _file = new();
 	private readonly HashSet<string> _warned = [];
 	/// <summary>Whether what is warned of is about the animations.</summary>
@@ -103,6 +105,7 @@ internal sealed class GltfReader(GltfResources resources)
 		ReadTextures(root);
 		foreach (var item in root.Items("materials"))
 			_file.Materials.Add(ReadMaterial(item));
+		AllowTargets(root, accessors);
 		foreach (var item in root.Items("meshes"))
 			_file.Meshes.Add(ReadMesh(item, accessors));
 		foreach (var item in root.Items("cameras"))
@@ -230,16 +233,28 @@ internal sealed class GltfReader(GltfResources resources)
 	private static bool Fill<T>(GltfJson owner, string name, ref T value) where T : unmanaged =>
 		owner.Floats(name, MemoryMarshal.Cast<T, float>(new Span<T>(ref value)));
 
+	/// <summary>For the targets that <see cref="ReadMesh"/> reads.</summary>
+	private static void AllowTargets(GltfJson root, GltfAccessors accessors)
+	{
+		foreach (var mesh in root.Items("meshes"))
+			foreach (var primitive in mesh.Items("primitives"))
+				if (primitive.Int("mode", 0, 6) is null or >= 4)
+					foreach (var target in primitive.Items("targets"))
+						foreach (var name in s_targetNames)
+							accessors.AllowTarget(target, name);
+	}
+
 	private MeshData ReadMesh(GltfJson item, GltfAccessors accessors)
 	{
 		var mesh = new MeshData { Name = item.Text("name") };
-		int? targets = null;
+		var targets = 0;
 		foreach (var primitive in item.Items("primitives"))
 		{
-			// Also of those that are left out below, as the weights are for all.
+			// One without any is not moved by the weights. Those that are left out below count, as the weights are for them too.
 			var own = primitive.Count("targets");
-			if (own != (targets ??= own))
-				throw primitive.Fail($"has {own} morph targets, and the ones before it {targets}");
+			if (own > 0 && targets > 0 && own != targets)
+				throw primitive.Fail($"has {own} morph targets, and one before it has {targets}");
+			targets = Math.Max(targets, own);
 			var mode = primitive.Int("mode", 0, 6) ?? 4;
 			if (mode < 4)
 			{
@@ -277,10 +292,10 @@ internal sealed class GltfReader(GltfResources resources)
 				Material = primitive.Index("material", _file.Materials.Count),
 			});
 		}
-		mesh.Weights = new float[targets ?? 0];
+		mesh.Weights = new float[targets];
 		item.Floats("weights", mesh.Weights);
-		if (!item.TryExtraTexts("targetNames", mesh.Weights.Length, out mesh.TargetNames))
-			Warn($"{item.Place}.extras.targetNames: is left out, as it is no list of {mesh.Weights.Length} names");
+		if (targets > 0 && !item.TryExtraTexts("targetNames", targets, out mesh.TargetNames))
+			Warn($"{item.Place}.extras.targetNames: is left out, as it is no list of {targets} names");
 		return mesh;
 	}
 

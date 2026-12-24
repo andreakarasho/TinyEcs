@@ -104,12 +104,16 @@ internal sealed class GltfAccessors
 		public uint Largest;
 		/// <summary>Whether some of its values were no numbers.</summary>
 		public bool IsDamaged;
+		/// <summary>Whether its vectors have their part of the room for morph targets.</summary>
+		public bool IsTarget;
 	}
 
 	private readonly List<View> _views = [];
 	private readonly List<Accessor> _accessors = [];
 	private readonly Action<string> _warn;
 	private long _allowance;
+	/// <summary>The bytes that morph targets may still take.</summary>
+	private long _targetRoom = Gltf.Room;
 
 	/// <param name="root">The root of the JSON.</param>
 	/// <param name="buffers">The buffers of the file.</param>
@@ -130,7 +134,8 @@ internal sealed class GltfAccessors
 			_accessors.Add(new(item));
 
 		// Many accessors of the same bytes, or of none, could ask for any amount. Honest data grows most in a strip with
-		// indices of one byte: to 4 bytes as an index, and to 12 as a triangle.
+		// indices of one byte: to 4 bytes as an index, and to 12 as a triangle. Only morph targets grow more, as a sparse one
+		// may move a few of many vertices: for them see AllowTarget.
 		_allowance = (MaxZeros + size) * 16;
 	}
 
@@ -197,6 +202,20 @@ internal sealed class GltfAccessors
 			throw owner.Fail("asks for more memory than the data of the file explains");
 	}
 
+	/// <summary>
+	/// Sets room aside for what a morph target has under <paramref name="name"/>, once for each accessor. To be called for all targets of a file before the
+	/// first is read, so that those that are too large together take nothing.
+	/// </summary>
+	public void AllowTarget(GltfJson target, string name)
+	{
+		if (target.Index(name, _accessors.Count) is not { } index || _accessors[index] is not { IsTarget: false } accessor)
+			return;
+		accessor.IsTarget = true;
+		_targetRoom -= accessor.Json.RequiredInt("count", 1) * (long)Unsafe.SizeOf<Vector3>();
+		if (_targetRoom < 0)
+			throw target.Fail("the morph targets of the file would take too much memory");
+	}
+
 	private T[] Read<T>(Accessor source, string type, string? otherType) where T : unmanaged
 	{
 		var accessor = source.Json;
@@ -223,7 +242,9 @@ internal sealed class GltfAccessors
 			throw accessor.Fail($"has {count} elements without data, and {MaxZeros} are the most");
 
 		var width = Unsafe.SizeOf<T>() / 4;
-		Allow(accessor, (long)count * width * 4);
+		// Its vectors are read once. As anything else, it asks as the others do.
+		if (!source.IsTarget || typeof(T) != typeof(Vector3))
+			Allow(accessor, (long)count * width * 4);
 		var result = new T[count];
 		// Floats and indices both have four bytes.
 		var parts = MemoryMarshal.Cast<T, uint>(result.AsSpan());
