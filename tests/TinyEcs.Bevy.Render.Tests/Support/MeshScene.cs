@@ -156,7 +156,8 @@ internal sealed class MeshScene : IDisposable
 		H.Frame();
 		if (Drops)
 			H.Errors.RemoveAll(error => error.Source == "test");
-		Assert.DoesNotContain(H.Errors, error => error.Source != Refused);
+		// After a refused buffer it also says who culls from then on.
+		Assert.DoesNotContain(H.Errors, error => error.Source != Refused && (Refused is null || error.Source != "mesh culling"));
 		Assert.Empty(Device.Mistakes);
 		(_last, _now) = (_now, []);
 		if (Drops || !H.Render.App.GetResource<Prepasses>().IsWanted)

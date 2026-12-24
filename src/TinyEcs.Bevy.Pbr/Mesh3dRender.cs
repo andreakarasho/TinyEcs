@@ -124,10 +124,12 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_culled.Clear();
 		_numbers.Clear();
 		_eyes.Clear();
-		var has3d = false;
+		var (has3d, prepasses) = (false, 0);
 		foreach (ref readonly var view in CollectionsMarshal.AsSpan(views))
 		{
 			has3d |= view.Is3d;
+			if (_prepasses[_eyes.Count].Exists)
+				prepasses++;
 			_eyes.Add(view.Is3d ? CullView.Of(view) : default);
 			_numbers.Add(view.Is3d && solid > 0 ? _culled.Count : -1);
 			if (_numbers[^1] >= 0)
@@ -142,7 +144,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			_culled.Add(CullView.Of(map));
 		}
 		// A prepass draws all once more.
-		var calls = (long)solid * (cameras + _withBefore) + (long)ready * (_culled.Count - cameras);
+		var calls = (long)solid * (cameras + prepasses) + (long)ready * (_culled.Count - cameras);
 		IsOnGpu = _gpuCulling.TryBegin(_culledOnGpu, list.Table, _culled.Count, _withBefore, calls);
 		if (!IsOnGpu)
 			_culling.Run(_game, list.Table, _culled, _withBefore, _instances, _before);

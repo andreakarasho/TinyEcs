@@ -323,7 +323,8 @@ public sealed class GpuCullingTests : IDisposable
 			Assert.False(Culling.TryBegin(other, table, 1, 0));
 			_h!.Frame();
 		}
-		Assert.Equal(label, Assert.Single(_h!.Errors).Source);
+		Assert.Equal([label, "mesh culling"], _h!.Errors.Select(error => error.Source));
+		Assert.Equal("The GPU refused a buffer: the CPU culls from now on.", _h.Errors[1].Error.Message);
 		Assert.Empty(device.Mistakes);
 		Assert.DoesNotContain(device.Live, live => live.StartsWith("cull") || live == "mesh culling group");
 	}
@@ -969,6 +970,13 @@ public sealed class GpuCullingTests : IDisposable
 		Expect(false);
 		h.CullsOnGpu(true);
 		Expect(true, blended: 1);
+
+		// A prepass is once more for the camera that has it, not for the other: 33 calls, not 44.
+		world.Entity().Set(Transform.FromXYZ(0, 0, 14)).Set(new Camera3d()).Set(new MotionBlur()).Set(new Camera { Order = 1, Target = new() { Image = h.Target } });
+		(settings.Mode, settings.ThingsPerCall) = (CullingMode.Auto, 1199 / 33);
+		Expect(true, blended: 2);
+		settings.ThingsPerCall++;
+		Expect(false);
 	}
 
 	// What a view costs that comes and goes, when it is the one too many: nothing is sent anew.
@@ -1027,7 +1035,8 @@ public sealed class GpuCullingTests : IDisposable
 			Assert.Equal(sent + 1, scene.H.GpuImages.FramesSent);
 			Assert.Equal(scene.Expected(), scene.Actual());
 			Assert.DoesNotContain("mesh culling", scene.Device.Passes);
-			Assert.Equal(label, Assert.Single(scene.H.Errors).Source);
+			// A shader may come again, a buffer is not asked for again.
+			Assert.Equal(label.StartsWith("shader ") ? [label] : [label, "mesh culling"], scene.H.Errors.Select(error => error.Source));
 			// It is not asked again, also when it could now.
 			if (i == 2)
 				scene.Device.Refuses = null;

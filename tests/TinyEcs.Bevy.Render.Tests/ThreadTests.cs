@@ -204,6 +204,9 @@ public class ThreadTests
 			Assert.Empty(h.Errors);
 			return h.Render.ReadImage(h.Target);
 		}
-		Assert.Equal(Picture(0), Picture(4));
+		var (alone, together) = (Picture(0), Picture(4));
+		Assert.Equal(alone.Length, together.Length);
+		// With multisampling DX12 gives now and then another picture from run to run, by one step of 255.
+		Assert.InRange(alone.Zip(together, (a, b) => Math.Abs(a - b)).Max(), 0, 1);
 	}
 }

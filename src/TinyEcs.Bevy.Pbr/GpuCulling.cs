@@ -334,6 +334,7 @@ internal sealed class GpuCulling : IDisposable
 		if (!buffers.TryReserve(table, views, cameras, _settings.MostResults, _layouts))
 		{
 			_isRefused = true;
+			_device.Errors.Add("mesh culling", "The GPU refused a buffer: the CPU culls from now on.");
 			buffers.Dispose();
 			return false;
 		}
