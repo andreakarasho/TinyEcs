@@ -531,6 +531,7 @@ public class FixedTimeTests
 		var read = new List<string>();
 		app.AddSystem((EventReader<int> events, EventWriter<string> writer) => writer.Send("")).InStage(Stage.FixedUpdate).Build();
 		app.AddSystem((EventReader<string> events) => read.AddRange(events.Read())).InStage(Stage.Update).RunIf(_ => frame == 5).Build();
+		app.AddSystem((EventReader<string> events) => { }).InStage(Stage.PostUpdate).Build(); // reads after a step, not in it
 		Frame(app, Step); // what comes after a step is not read in it
 		app.GetResource<Time.Virtual>().Pause();
 		for (; frame < 6; frame++)
