@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using SDL;
@@ -14,84 +13,40 @@ public sealed unsafe class SdlWindow : IDisposable
 {
 	private const int KeyCount = 256; // KeyCode ends at 254
 
-	private SDL_Window* _window;
-	private readonly nint _metalView;
-	private readonly WindowHandle _handle;
+	private readonly SdlNativeWindow _window;
 	private readonly World _world;
 	private readonly ulong _entity;
 
-	// What the real window has: a Window component that differs is a request.
-	private string _title;
+	// Of all windows of the program: SDL has one cursor.
+	private readonly SDL_Cursor*[] _cursors = new SDL_Cursor*[(int)SDL_SystemCursor.SDL_SYSTEM_CURSOR_COUNT];
+	private SystemCursorIcon _cursor;
 	private bool _cursorVisible = true;
-	private Vector2 _size;
-	private float _scale;
-	// Window coordinates per logical pixel: the scale on Windows and X11, 1 where SDL counts in points (macOS, Wayland).
-	private float _coordinates;
 
-	private bool _focused;
 	// Pressed this frame counts as down even when released in it: a touchpad tap is both at once.
 	private readonly bool[] _keysDown = new bool[KeyCount], _keysPressed = new bool[KeyCount];
 	private MouseButtons _buttonsDown, _buttonsPressed;
-	private Vector2 _mouse;
 	private long _firstPump, _lastPump;
 
 	internal SdlWindow(World world, Window window, bool hidden)
 	{
 		if (!SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO))
 			throw new InvalidOperationException($"SDL could not start video: {SDL_GetError()}");
-
-		var driver = SDL_GetCurrentVideoDriver();
-		_title = window.Title;
-		_coordinates = OrOne(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
-		var (width, height) = ToCoordinates(window.LogicalSize);
-		_window = SDL_CreateWindow(_title, width, height,
-			SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY
-			| (driver == "cocoa" ? SDL_WindowFlags.SDL_WINDOW_METAL : 0) | (hidden ? SDL_WindowFlags.SDL_WINDOW_HIDDEN : 0));
-		if (_window == null)
-			throw Failed("SDL could not open a window");
-
-		var props = SDL_GetWindowProperties(_window);
-		switch (driver)
+		try
 		{
-			case "windows":
-				_handle = new(WindowSystem.Win32, SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0),
-					SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, 0));
-				break;
-			case "x11":
-				_handle = new(WindowSystem.Xlib, (nint)SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0),
-					SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, 0));
-				break;
-			case "wayland":
-				_handle = new(WindowSystem.Wayland, SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, 0),
-					SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, 0));
-				break;
-			case "cocoa":
-				_metalView = SDL_Metal_CreateView(_window);
-				if (_metalView == 0)
-					throw Failed("SDL could not create a Metal view");
-				_handle = new(WindowSystem.Metal, SDL_Metal_GetLayer(_metalView), 0);
-				break;
+			_window = new(window, hidden);
 		}
-
-		SDL_StartTextInput(_window);
-		_focused = (SDL_GetWindowFlags(_window) & SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS) != 0;
-		Measure();
+		catch
+		{
+			SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
+			throw;
+		}
+		_window.WriteTo(ref window);
 		_world = world;
-		_entity = world.Entity().Set(window with { LogicalSize = _size, ScaleFactor = _scale, Focused = _focused, Handle = _handle }).Set<PrimaryWindow>().ID;
-	}
-
-	// Undoes what the constructor opened.
-	private InvalidOperationException Failed(string what)
-	{
-		var message = $"{what}: {SDL_GetError()}";
-		if (_window != null)
-			SDL_DestroyWindow(_window);
-		SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
-		return new(message);
+		_entity = world.Entity().Set(window).Set<PrimaryWindow>().ID;
 	}
 
 	/// <summary>Null once disposed.</summary>
-	internal SDL_Window* Native => _window;
+	internal SDL_Window* Native => _window.Native;
 
 	/// <summary>Null unless <see cref="SdlWindowPlugin.Gamepads"/> asked for them and SDL could start them.</summary>
 	internal SdlGamepads? Gamepads { get; set; }
@@ -99,28 +54,31 @@ public sealed unsafe class SdlWindow : IDisposable
 	/// <summary>Closes the window and quits SDL video. What draws to the window goes first.</summary>
 	public void Dispose()
 	{
-		if (_window == null)
+		if (Native == null)
 			return;
 		if (_world.Exists(_entity) && _world.Has<Window>(_entity))
 			_world.Get<Window>(_entity).Handle = default; // nothing may present to it any more
-		if (_metalView != 0)
-			SDL_Metal_DestroyView(_metalView);
 		Gamepads?.Dispose();
-		SDL_DestroyWindow(_window);
-		_window = null;
+		_window.Dispose();
+		foreach (var cursor in _cursors)
+		{
+			if (cursor != null)
+				SDL_DestroyCursor(cursor);
+		}
 		SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
 	}
 
 	internal void Pump(Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
 		ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events)
 	{
-		if (_window == null)
+		if (Native == null)
 			return;
 
 		if (windows.TryGet(_entity, out var requested))
 		{
 			requested.Deconstruct(out var window);
-			Apply(in window.Ref);
+			_window.Apply(in window.Ref);
+			ShowCursor(in window.Ref);
 		}
 
 		var wheel = 0f;
@@ -143,7 +101,7 @@ public sealed unsafe class SdlWindow : IDisposable
 					SendText(e.text.text, text);
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
-					_mouse = new(e.motion.x, e.motion.y);
+					_window.Moved(in e.motion);
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN:
 					var button = ((MouseButton)e.button.button).ToFlag(); // SDL numbers them the same way
@@ -156,11 +114,14 @@ public sealed unsafe class SdlWindow : IDisposable
 				case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:
 					wheel += e.wheel.y;
 					break;
+				case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE:
+					_window.Left();
+					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED:
-					_focused = true;
+					_window.IsFocused = true;
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
-					_focused = false;
+					_window.IsFocused = false;
 					lostFocus = true;
 					Array.Clear(_keysDown);
 					Array.Clear(_keysPressed);
@@ -176,23 +137,15 @@ public sealed unsafe class SdlWindow : IDisposable
 			}
 		}
 
-		var oldSize = _size;
-		Measure();
-		if (_size != oldSize)
-			events.Value.Resized = _size;
+		var oldSize = _window.LogicalSize;
+		_window.Measure();
+		if (_window.LogicalSize != oldSize)
+			events.Value.Resized = _window.LogicalSize;
 		if (windows.TryGet(_entity, out var current))
 		{
 			current.Deconstruct(out var window);
-			ref var w = ref window.Ref;
-			// Also puts back what a whole new Window, inserted over the old one, has lost.
-			if (w.LogicalSize != _size || w.ScaleFactor != _scale || w.Focused != _focused || w.Handle != _handle)
-			{
-				w.LogicalSize = _size;
-				w.ScaleFactor = _scale;
-				w.Focused = _focused;
-				w.Handle = _handle;
+			if (_window.WriteTo(ref window.Ref))
 				windows.SetChanged<Window>(_entity);
-			}
 		}
 
 		var now = Stopwatch.GetTimestamp();
@@ -202,7 +155,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		time.Value.Total = (float)Stopwatch.GetElapsedTime(_firstPump, now).TotalMilliseconds;
 		_lastPump = now;
 
-		mouse.Value.SetSnapshot(_mouse / _coordinates, _buttonsDown | _buttonsPressed, wheel, _focused);
+		mouse.Value.SetSnapshot(_window.Mouse, _buttonsDown | _buttonsPressed, wheel, _window.IsFocused, _window.HasMouse, _window.TakeMotion());
 		mouse.Value.Update(time.Value.Total);
 		_buttonsPressed = MouseButtons.None;
 
@@ -211,20 +164,24 @@ public sealed unsafe class SdlWindow : IDisposable
 		for (var i = 1; i < KeyCount; i++)
 			if (_keysDown[i] || _keysPressed[i])
 				pressed[count++] = (KeyCode)i;
-		keyboard.Value.SetSnapshot(pressed[..count], _focused);
+		keyboard.Value.SetSnapshot(pressed[..count], _window.IsFocused);
 		keyboard.Value.Update(time.Value.Total);
 		Array.Clear(_keysPressed);
 
 		Gamepads?.ReadFirstAxes(gamepads.Value);
-		gamepads.Value.Update(time.Value.Total, _focused && !lostFocus);
+		gamepads.Value.Update(time.Value.Total, _window.IsFocused && !lostFocus);
 	}
 
-	private void Apply(in Window window)
+	private void ShowCursor(in Window window)
 	{
-		if (window.Title != _title)
+		if (window.CursorIcon != _cursor)
 		{
-			_title = window.Title;
-			SDL_SetWindowTitle(_window, _title ?? "");
+			_cursor = window.CursorIcon;
+			var kind = Nearest(_cursor);
+			ref var cursor = ref _cursors[(int)kind];
+			if (cursor == null)
+				cursor = SDL_CreateSystemCursor(kind);
+			SDL_SetCursor(cursor);
 		}
 		if (window.CursorVisible != _cursorVisible)
 		{
@@ -234,29 +191,32 @@ public sealed unsafe class SdlWindow : IDisposable
 			else
 				SDL_HideCursor();
 		}
-		if (window.LogicalSize != _size)
-		{
-			var (width, height) = ToCoordinates(window.LogicalSize);
-			SDL_SetWindowSize(_window, width, height);
-			SDL_SyncWindow(_window); // X11 and Wayland resize later: measuring before that would undo the request
-		}
 	}
 
-	// From the pixels, so that LogicalSize * ScaleFactor rounds back to them.
-	private void Measure()
+	// SDL has only these.
+	internal static SDL_SystemCursor Nearest(SystemCursorIcon icon) => icon switch
 	{
-		int width, height;
-		SDL_GetWindowSizeInPixels(_window, &width, &height);
-		_scale = OrOne(SDL_GetWindowDisplayScale(_window));
-		_coordinates = _scale / OrOne(SDL_GetWindowPixelDensity(_window));
-		_size = new Vector2(width, height) / _scale;
-	}
-
-	private (int Width, int Height) ToCoordinates(Vector2 logical)
-		=> ((int)MathF.Round(logical.X * _coordinates), (int)MathF.Round(logical.Y * _coordinates));
-
-	// SDL answers 0 when it does not know a scale.
-	private static float OrOne(float scale) => scale > 0 ? scale : 1;
+		SystemCursorIcon.Pointer => SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER,
+		SystemCursorIcon.Progress => SDL_SystemCursor.SDL_SYSTEM_CURSOR_PROGRESS,
+		SystemCursorIcon.Wait => SDL_SystemCursor.SDL_SYSTEM_CURSOR_WAIT,
+		SystemCursorIcon.Crosshair or SystemCursorIcon.Cell => SDL_SystemCursor.SDL_SYSTEM_CURSOR_CROSSHAIR,
+		SystemCursorIcon.Text or SystemCursorIcon.VerticalText => SDL_SystemCursor.SDL_SYSTEM_CURSOR_TEXT,
+		SystemCursorIcon.Move or SystemCursorIcon.Grab or SystemCursorIcon.Grabbing or SystemCursorIcon.AllScroll => SDL_SystemCursor.SDL_SYSTEM_CURSOR_MOVE,
+		SystemCursorIcon.NoDrop or SystemCursorIcon.NotAllowed => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NOT_ALLOWED,
+		SystemCursorIcon.EResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_E_RESIZE,
+		SystemCursorIcon.NResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_N_RESIZE,
+		SystemCursorIcon.NeResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NE_RESIZE,
+		SystemCursorIcon.NwResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NW_RESIZE,
+		SystemCursorIcon.SResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_S_RESIZE,
+		SystemCursorIcon.SeResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_SE_RESIZE,
+		SystemCursorIcon.SwResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_SW_RESIZE,
+		SystemCursorIcon.WResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_W_RESIZE,
+		SystemCursorIcon.EwResize or SystemCursorIcon.ColResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_EW_RESIZE,
+		SystemCursorIcon.NsResize or SystemCursorIcon.RowResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NS_RESIZE,
+		SystemCursorIcon.NeswResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NESW_RESIZE,
+		SystemCursorIcon.NwseResize => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NWSE_RESIZE,
+		_ => SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT,
+	};
 
 	private static void SendText(byte* text, EventWriter<CharInput> writer)
 	{

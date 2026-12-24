@@ -147,7 +147,7 @@ public struct PickingPlugin : IPlugin
 		app.AddSystem((
 			Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
 			Res<MouseInput> mouse, Res<ClearColor> clear, Res<PickingSettings> settings, ResMut<PointerRays> rays) =>
-			rays.Value.Find(cameras, settings.Value.IsEnabled ? mouse.Value.Position : null, clear.Value.Value))
+			rays.Value.Find(cameras, settings.Value.IsEnabled && mouse.Value.IsInside ? mouse.Value.Position : null, clear.Value.Value))
 			.InStage(PickingStage).InSet(PickingSystems.Rays).Build();
 
 		var world = app.GetWorld();

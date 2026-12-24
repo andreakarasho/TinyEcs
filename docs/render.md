@@ -1464,15 +1464,15 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`, a `PointerOut` when the mouse leaves the window,
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`,
 an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
 
 The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window
 library. `SdlWindowPlugin` opens the window as you add it, and throws when it cannot. The window
-is an entity with a `Window` and a `PrimaryWindow`; write `Title`, `LogicalSize` or
-`CursorVisible` in place and the real window follows at the start of the next frame:
+is an entity with a `Window` and a `PrimaryWindow`; write a field in place and the real window
+follows at the start of the next frame:
 
 ```csharp
 app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time> time) =>
@@ -1481,15 +1481,17 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
     {
         window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
         if (keyboard.Value.IsPressedOnce(KeyCode.F11))
-            window.Ref.LogicalSize = new Vector2(1920, 1080);
-        window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+            window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+        window.Ref.CursorGrabMode = mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+        window.Ref.CursorIcon = mouse.Value.IsPressed(MouseButton.Left) ? SystemCursorIcon.Grabbing : SystemCursorIcon.Default;
     }
 })
 .InStage(Stage.Update).Build();
 ```
 
 - Sizes are in logical pixels; `PhysicalSize` is that times `ScaleFactor`. The plugin
-  keeps `LogicalSize`, `ScaleFactor` and `Handle` as the real window has them.
+  keeps `LogicalSize`, `ScaleFactor`, `Position`, `Mode`, `Maximized`, `CursorGrabMode`, `Focused` and `Handle` as the
+  real window has them, and puts back what the system refused.
 - `WindowEvents` says what happened: `CloseRequested`, and `Resized` with the last new
   size. Both stay until you reset them. Closing is up to you: the plugin only tells.
 - `PresentMode` is `AutoVsync` unless you set `AutoNoVsync`, on the plugin or in place. Where a display
@@ -1498,6 +1500,37 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
 - Add the plugin on the thread that calls `App.Update`, and dispose `SdlWindow` on it
   after the last one, once the `RenderApp` is disposed.
 
+| Field | Default | |
+|---|---|---|
+| `Title`, `LogicalSize`, `PresentMode`, `CursorVisible` | "App", 1280x720, with vertical sync, visible | |
+| `Mode` | `Windowed` | `BorderlessFullscreen` fills the display that the window is on. Back in `Windowed` it has the size and place from before. |
+| `Position` | where the system puts it | `WindowPosition.At(x, y)` is the top left corner, with the title bar, in physical pixels of the desktop; `Centered` the middle of the display. Read it with `Position.Corner`. Wayland tells and takes no position. |
+| `Maximized` | false | Needs `Resizable`. |
+| `Decorations`, `Resizable` | true | A title bar and a border; whether the user can change the size. |
+| `ResizeConstraints` | none | `MinWidth`, `MinHeight`, `MaxWidth`, `MaxHeight` in logical pixels; 0 is no limit. |
+| `Icon` | that of the system | `new WindowIcon(width, height, rgba)`. From an `Image` with 8 bits a colour: `new WindowIcon(image.Width, image.Height, image.Data!)`. |
+| `CursorIcon` | `Default` | The names of Bevy, as `Pointer`, `Text`, `Crosshair` or `EwResize`. SDL has 20 pictures for the 34 names: the others show the nearest. |
+| `CursorGrabMode` | `None` | `Confined` keeps the mouse in the window. `Locked` holds it still and hides it, to look around with. |
+
+To open the window that way, rather than change it in the first frame, give the plugin a `Window`:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin
+{
+    Title = "Game",
+    Window = new Window { Mode = WindowMode.BorderlessFullscreen, ResizeConstraints = new() { MinWidth = 640, MinHeight = 360 } },
+});
+```
+
+- **A locked mouse** keeps its `MouseInput.Position`, and `PositionOffset` still says how far it moved, as the mouse counts, without the
+  acceleration of the system. When you let go of it, the cursor is back where it was. A mouse that was not over the window is locked in its middle. Without the focus the
+  mouse is free, and it is held again when the focus is back.
+- **When the mouse leaves the window**, `MouseInput.IsInside` is false: nothing is under it any more, for the [picking](#picking) and for the UI. `Position` stays where it
+  left. While a button is held that went down in the window, the mouse still belongs to it.
+- **What differs from Bevy.** There is no exclusive full screen, which changes the resolution of the display, and no choice of the display: put the window there first. `CursorVisible`
+  and `CursorGrabMode` are fields of `Window`, not of `CursorOptions`, and `CursorIcon` is one too, not a component. Without `ResizeConstraints` there is no least size, where Bevy has 180x120. Not there: a cursor from a
+  picture, minimizing from code, transparent windows, and windows above all others.
+
 ### Input, text and time
 
 The plugin feeds these before `Stage.First`, so every stage of the frame sees them:
@@ -1505,7 +1538,7 @@ The plugin feeds these before `Stage.First`, so every stage of the frame sees th
 | | |
 |---|---|
 | `Res<KeyboardInput>` | `IsPressedOnce` in the frame a key goes down, `IsPressed` in the frames after, `IsReleased` in the one it goes up. Keys are places on a US keyboard. |
-| `Res<MouseInput>` | The same for buttons, `Position` in logical pixels from the top left, `Wheel`. |
+| `Res<MouseInput>` | The same for buttons, `Position` in logical pixels from the top left, `PositionOffset`, `IsInside`, `Wheel`. |
 | `EventReader<CharInput>` | Typed text, one UTF-16 `char` at a time; an emoji is two. Backspace comes as `'\b'`, repeats included. |
 | `Res<Time>` | `Frame`, the seconds since the last frame, and `Total`, milliseconds since the first. |
 
@@ -1634,12 +1667,13 @@ and does what `SdlWindowPlugin` does:
   that can present to that window.
 - Each frame, do what follows in one `.SingleThreaded()` system in `InputPlugin.FeedStage`, in
   `InputPlugin.FeedSet`, added on the thread that calls `App.Update`.
-- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize` or
-  `CursorVisible` to the real window. Do it before you write the real size back, or a resize the
-  game asked for is lost.
+- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize`, `Mode` and so on
+  to the real window. Do it before you write the real size back, or a resize the
+  game asked for is lost. For what your library cannot do, write back what the window has.
 - Feed input: add `InputPlugin`, call `SetSnapshot` and then `Update` on `MouseInput` and
   `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
-  pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
+  pixels; pass `active: false` to `SetSnapshot` while the window has no focus, `inside: false` while the
+  mouse is not over it, and, while it is locked, the same position with the way it moved as `motion`. Write `Time` too
   (`TimePlugin`).
 - Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
   happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the

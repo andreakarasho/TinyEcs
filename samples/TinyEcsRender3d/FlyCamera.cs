@@ -1,6 +1,7 @@
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcsRender3d;
 
@@ -13,7 +14,7 @@ struct FlyCamera
 	public FlyCamera() => Speed = 5;
 }
 
-/// <summary>W A S D fly, Q and E go down and up, Shift is faster, the right mouse button looks around.</summary>
+/// <summary>W A S D fly, Q and E go down and up, Shift is faster, the right mouse button looks around and holds the mouse meanwhile, F11 fills the screen.</summary>
 struct FlyCameraPlugin : IPlugin
 {
 	private const float Faster = 4, RadiansPerPixel = 0.003f;
@@ -29,6 +30,16 @@ struct FlyCameraPlugin : IPlugin
 				Fly(ref transform.Ref, direction * (camera.Ref.Speed * faster * time.Value.Frame), look);
 
 			int Held(KeyCode key) => keyboard.Value.IsPressed(key) ? 1 : 0;
+		}).InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse) =>
+		{
+			foreach (var (_, window) in windows)
+			{
+				window.Ref.CursorGrabMode = mouse.Value.IsPressedOnce(MouseButton.Right) || mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
+					window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+			}
 		}).InStage(Stage.Update).Build();
 	}
 

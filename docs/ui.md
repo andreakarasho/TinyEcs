@@ -442,6 +442,7 @@ one to the other, when it feeds the pointer; it is `(1, 1)` by default:
 ```csharp
 ctx.MouseToLayout = new Vector2(uiScale.Value);
 pointer.Position  = mouse.Position * ctx.MouseToLayout;
+ctx.IsMouseOutside = !mouse.IsInside;   // nothing is under the mouse then, and hover ends
 ```
 
 `UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it

@@ -59,6 +59,46 @@ public class PickingBackendTests
 	private Handle<Image> Picture(int width, int height, params byte[] alphas)
 		=> _app.GetResource<Assets<Image>>().Add(Image.FromPixels(width, height, [.. alphas.SelectMany(alpha => new byte[] { 255, 255, 255, alpha })]));
 
+	/// <summary>The mouse goes away, and leaves its place as it was.</summary>
+	private int CountWithoutTheMouse(float x, float y)
+	{
+		var mouse = _app.GetResource<MouseInput>();
+		mouse.SetSnapshot(new(x, y), default, inside: false);
+		mouse.Update(_now += 16);
+		_app.Update();
+		return _app.GetResource<HoverMap>().Hovered.Length;
+	}
+
+	[Fact]
+	public void NothingIsUnderAMouseThatLeft()
+	{
+		Camera2();
+		var sprite = Sprite(Transform.FromXY(90, 0), new(20, 20));
+		var outs = 0;
+		_app.AddObserver<On<PointerOut>>(_ => outs++);
+		Assert.Equal(sprite.ID, Front(199, 50));
+		Assert.Equal((0, 1), (CountWithoutTheMouse(199, 50), outs));
+		Assert.Equal((0, 1), (CountWithoutTheMouse(199, 50), outs));
+		Assert.Equal(sprite.ID, Front(199, 50));
+	}
+
+	[Fact]
+	public void HoverOfTheUiEndsWhenTheMouseLeaves()
+	{
+		var button = World.Entity().Set(UI.Node.Default with { Width = Val.Px(200), Height = Val.Px(100) }).Set(new BackgroundColor(UI.Paint.Color.Red)).Set(new Interaction());
+		var log = new List<string>();
+		_app.AddObserver<On<UiOver>>(_ => log.Add("over"));
+		_app.AddObserver<On<UiOut>>(_ => log.Add("out"));
+		Front(199, 50);
+		Assert.Equal(button.ID, Front(199, 50));
+		Assert.Equal(Interaction.Hovered, Of<Interaction>(button));
+		Assert.Equal(0, CountWithoutTheMouse(199, 50));
+		Assert.Equal(Interaction.None, Of<Interaction>(button));
+		Assert.Equal(["over", "out"], log);
+		Front(199, 50);
+		Assert.Equal(["over", "out", "over"], log);
+	}
+
 	[Fact]
 	public void SpritesWhereTheyAre()
 	{

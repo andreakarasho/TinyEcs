@@ -39,6 +39,48 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
+		public void Mouse_LockedStandsStillAndMoves()
+		{
+			var m = Mouse();
+			m.SetSnapshot(new(5, 5), MouseButtons.None);
+			m.Update(0);
+			m.Update(1);
+			m.SetSnapshot(new(5, 5), MouseButtons.None, motion: new(3, -2));
+			m.Update(2);
+			Assert.Equal((new Vector2(5, 5), new Vector2(3, -2)), (m.Position, m.PositionOffset));
+			m.Update(3);
+			Assert.Equal(Vector2.Zero, m.PositionOffset);
+
+			// Not without the focus, nor all at once when it is back.
+			m.SetSnapshot(new(5, 5), MouseButtons.None, active: false, motion: new(9, 9));
+			m.Update(4);
+			Assert.Equal(Vector2.Zero, m.PositionOffset);
+			m.SetSnapshot(new(5, 5), MouseButtons.None, motion: new(1, 1));
+			m.Update(5);
+			Assert.Equal(Vector2.Zero, m.PositionOffset);
+		}
+
+		[Fact]
+		public void Mouse_IsInside()
+		{
+			var m = Mouse();
+			Assert.True(m.IsInside); // a host that does not tell
+			m.SetSnapshot(new(5, 5), MouseButtons.None, active: false);
+			m.Update(0);
+			Assert.True(m.IsInside); // where it was when the focus went
+			m.SetSnapshot(new(5, 5), MouseButtons.None, active: false, inside: false);
+			m.Update(1);
+			Assert.False(m.IsInside);
+			// Back, but Position does not follow it yet.
+			m.SetSnapshot(new(50, 5), MouseButtons.None, active: false);
+			m.Update(2);
+			Assert.False(m.IsInside);
+			m.SetSnapshot(new(50, 5), MouseButtons.None);
+			m.Update(3);
+			Assert.Equal((true, new Vector2(50, 5)), (m.IsInside, m.Position));
+		}
+
+		[Fact]
 		public void Mouse_SnapshotPersistsWithoutRefeed()
 		{
 			var m = Mouse();

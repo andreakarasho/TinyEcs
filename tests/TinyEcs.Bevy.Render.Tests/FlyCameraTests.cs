@@ -1,4 +1,6 @@
 using System.Numerics;
+using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Windowing;
 using TinyEcsRender3d;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -7,6 +9,29 @@ namespace TinyEcs.Bevy.Render.Tests;
 public class FlyCameraTests
 {
 	private static void AssertNear(Vector3 expected, Vector3 actual) => Assert.True(Vector3.Distance(expected, actual) < 1e-3f, $"expected {expected}, got {actual}");
+
+	[Fact]
+	public void HoldsTheMouseAndFillsTheScreen()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		app.AddPlugin(new FlyCameraPlugin());
+		var entity = app.GetWorld().Entity().Set(new Window()).Set<PrimaryWindow>().ID;
+		(CursorGrabMode, WindowMode) Frame(MouseButtons down, params KeyCode[] keys)
+		{
+			app.GetResource<MouseInput>().SetSnapshot(default, down);
+			app.GetResource<MouseInput>().Update(0);
+			app.GetResource<KeyboardInput>().SetSnapshot(keys, true);
+			app.GetResource<KeyboardInput>().Update(0);
+			app.Update();
+			ref var window = ref app.GetWorld().Get<Window>(entity);
+			return (window.CursorGrabMode, window.Mode);
+		}
+		Assert.Equal((CursorGrabMode.None, WindowMode.Windowed), Frame(default));
+		Assert.Equal((CursorGrabMode.Locked, WindowMode.BorderlessFullscreen), Frame(MouseButtons.Right, KeyCode.F11));
+		Assert.Equal((CursorGrabMode.Locked, WindowMode.BorderlessFullscreen), Frame(MouseButtons.Right, KeyCode.F11));
+		Assert.Equal((CursorGrabMode.None, WindowMode.BorderlessFullscreen), Frame(default));
+		Assert.Equal((CursorGrabMode.None, WindowMode.Windowed), Frame(default, KeyCode.F11));
+	}
 
 	[Fact]
 	public void MovesWhereItLooks()

@@ -2139,8 +2139,9 @@ public class DocExamples
 			{
 				window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
 				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
-					window.Ref.LogicalSize = new Vector2(1920, 1080);
-				window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+					window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+				window.Ref.CursorGrabMode = mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+				window.Ref.CursorIcon = mouse.Value.IsPressed(MouseButton.Left) ? SystemCursorIcon.Grabbing : SystemCursorIcon.Default;
 			}
 		})
 		.InStage(Stage.Update).Build();
@@ -2161,8 +2162,28 @@ public class DocExamples
 		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
 		{
 			Assert.StartsWith("0 s, cursor", window.Ref.Title);
-			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+			Assert.Equal(WindowMode.BorderlessFullscreen, window.Ref.Mode);
 		}
+	}
+
+	[Fact]
+	public void WindowFromTheStart()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin
+		{
+			Title = "Game",
+			Window = new Window { Mode = WindowMode.BorderlessFullscreen, ResizeConstraints = new() { MinWidth = 640, MinHeight = 360 } },
+		});
+		using var sdl = app.GetResource<SdlWindow>();
+		var image = Image.FromPixels(2, 2, new byte[16]);
+		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
+		{
+			Assert.Equal(("Game", WindowMode.BorderlessFullscreen), (window.Ref.Title, window.Ref.Mode));
+			window.Ref.Icon = new WindowIcon(image.Width, image.Height, image.Data!);
+		}
+		app.Update();
 	}
 
 	private struct Player { public ulong Pad; }

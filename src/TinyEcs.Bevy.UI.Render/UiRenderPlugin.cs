@@ -89,6 +89,7 @@ public sealed class UiRenderPlugin : IPlugin
 			if (TargetSize(target, windows, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
 			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
+			context.Value.IsMouseOutside = !mouse.Value.IsInside;
 			Feed(mouse.Value, context.Value.MouseToLayout, pointer.Value);
 			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();

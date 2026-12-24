@@ -11,6 +11,8 @@ namespace TinyEcs.Bevy.Sdl;
 /// </summary>
 public struct SdlWindowPlugin : IPlugin
 {
+	/// <summary>What the window is like from the start, as when it is to open in full screen. The three below go over it when they are set.</summary>
+	public Window? Window;
 	/// <summary>Title bar text.</summary>
 	public string Title;
 	/// <summary>Size in logical pixels.</summary>
@@ -28,7 +30,9 @@ public struct SdlWindowPlugin : IPlugin
 	/// <inheritdoc/>
 	public readonly void Build(App app)
 	{
-		var window = new Window { PresentMode = PresentMode };
+		var window = Window ?? new Window();
+		if (PresentMode != default)
+			window.PresentMode = PresentMode;
 		if (Title is not null)
 			window.Title = Title;
 		if (Size != default)
