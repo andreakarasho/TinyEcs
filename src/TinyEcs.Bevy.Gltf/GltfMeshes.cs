@@ -33,7 +33,8 @@ internal sealed class GltfMeshes
 	public GltfMeshes(GltfFile file, string name, ref long room)
 	{
 		_file = file;
-		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, Vector2[]?, VertexJoints[]?, Vector4[]?, uint[]?, bool), int> known = [];
+		// Joints and weights are a pair in it, as a tuple of more than eight leaves the first out of its hash code.
+		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, Vector2[]?, (VertexJoints[]?, Vector4[]?), uint[]?, bool), int> known = [];
 		for (var i = 0; i < file.Meshes.Count; i++)
 		{
 			var primitives = file.Meshes[i].Primitives;
@@ -46,7 +47,7 @@ internal sealed class GltfMeshes
 				// The format: without normals, tangents do not count.
 				var tangents = from.Normals is null ? null : from.Tangents;
 				var makeTangents = tangents is null && from.Material is { } material && file.Materials[material].NormalTexture is not null;
-				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, from.Joints, from.JointWeights, from.Indices, makeTangents);
+				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights), from.Indices, makeTangents);
 				if (!known.TryGetValue(key, out made[j]))
 				{
 					var mesh = new Mesh { Positions = from.Positions, Normals = from.Normals, Tangents = tangents, Colors = from.Colors, Uvs = from.Uvs, Joints = from.Joints, JointWeights = from.JointWeights, Indices = from.Indices };

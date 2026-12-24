@@ -145,7 +145,7 @@ public sealed class Gltf
 		=> From(GltfFile.Read(path), Path.GetFileName(path), images, meshes, materials, clips: clips, graphs: graphs);
 
 	internal static Gltf From(GltfFile file, string name, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials, long room = Room,
-		Assets<AnimationClip>? clips = null, Assets<AnimationGraph>? graphs = null)
+		Assets<AnimationClip>? clips = null, Assets<AnimationGraph>? graphs = null, string toAnimate = "give FromFile the clips and the graphs")
 	{
 		var shapes = new GltfMeshes(file, name, ref room);
 		var paints = new GltfMaterials(file, ref room);
@@ -154,7 +154,7 @@ public sealed class Gltf
 		var skins = GltfSkins.Read(file, name, shapes.JointsNeeded);
 		var moves = file.Animations.Count > 0 && clips is not null && graphs is not null ? new GltfAnimations(file, name) : null;
 		if (file.Animations.Count > 0 && moves is null)
-			file.Warnings.Add($"animations are left out: add {nameof(AnimationPlugin)}");
+			file.Warnings.Add($"animations are left out: {toAnimate}");
 
 		// Nothing below can fail.
 		var gltf = new Gltf(file)

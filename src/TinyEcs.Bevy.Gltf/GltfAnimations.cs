@@ -13,7 +13,7 @@ internal sealed class GltfAnimations
 
 	/// <param name="file">The file.</param>
 	/// <param name="name">Its name, for errors.</param>
-	/// <exception cref="InvalidDataException">Two nodes cannot be told apart.</exception>
+	/// <exception cref="InvalidDataException">One clip moves the same property of two nodes that have the same id.</exception>
 	public GltfAnimations(GltfFile file, string name)
 	{
 		_file = file;
@@ -31,7 +31,7 @@ internal sealed class GltfAnimations
 				}
 				catch (ArgumentException e)
 				{
-					// The names are all different, but not their hashes, when a file is made for that.
+					// The names are all different, but not their hashes, when a file is made for that. Only found here: otherwise such nodes move by the curves of each other.
 					throw new InvalidDataException($"{name}: animations[{i}]: nodes[{node}] has the same id as another node: {e.Message}", e);
 				}
 			}

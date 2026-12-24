@@ -43,7 +43,8 @@ public sealed class GltfLoader : CompositeSystemParam
 	}
 
 	/// <inheritdoc cref="Gltf.FromFile(string, Assets{Image}, Assets{Mesh}, Assets{StandardMaterial}, Assets{AnimationClip}, Assets{AnimationGraph})"/>
-	public Gltf Load(string path) => Gltf.FromFile(path, _images.Value, _meshes.Value, _materials.Value, _clips, _graphs);
+	public Gltf Load(string path) => Gltf.From(GltfFile.Read(path), Path.GetFileName(path), _images.Value, _meshes.Value, _materials.Value,
+		clips: _clips, graphs: _graphs, toAnimate: $"add {nameof(AnimationPlugin)}");
 
 	/// <summary>Removes the assets of a model, as handles are not counted. What was spawned of it stays, and draws nothing.</summary>
 	public void Unload(Gltf gltf) => gltf.Unload(_images.Value, _meshes.Value, _materials.Value, _clips, _graphs);

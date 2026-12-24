@@ -222,6 +222,47 @@ public sealed class GltfAnimationTests : IDisposable
 		Assert.Equal(new(2), World.Get<Transform>(ChildrenOf(root)[0]).Scale);
 	}
 
+	[Theory]
+	[InlineData(GltfBuilder.Byte)]
+	[InlineData(GltfBuilder.Short)]
+	public void RotationsAreReadFromWholeNumbers(int type)
+	{
+		_gltf.Nodes.Add("""{"name":"box"}""");
+		// None, and a quarter about Z.
+		const string Normalized = ",\"normalized\":true";
+		var values = type == GltfBuilder.Byte ? _gltf.Accessor<sbyte>([0, 0, 0, 127, 0, 0, -90, -90], type, "VEC4", 2, Normalized)
+			: _gltf.Accessor<short>([0, 0, 0, 32767, 0, 0, -23170, -23170], type, "VEC4", 2, Normalized);
+		_gltf.Animations.Add($$"""{"samplers":[{"input":{{_gltf.Floats(0f, 1f)}},"output":{{values}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"} }]}""");
+		Assert.True(ClipOf(Load(), 0).TryGetCurves(AnimationTargetId.FromNames("box"), out var curves));
+		foreach (var time in new[] { 0, .5f, 1 })
+			Close(Matrix4x4.CreateRotationZ(time * MathF.PI / 2), Matrix4x4.CreateFromQuaternion(curves.Rotation!.Sample(time).AsQuaternion()));
+	}
+
+	[Fact]
+	public void SparseValuesAreRead()
+	{
+		_gltf.Nodes.Add("""{"name":"box"}""");
+		var (at, values) = (_gltf.View([1]), _gltf.View(MemoryMarshal.AsBytes<Vector3>([new(1, 2, 3)])));
+		var output = _gltf.AccessorOf($$$""" "componentType":5126,"type":"VEC3","count":3,"sparse":{"count":1,"indices":{"bufferView":{{{at}}},"componentType":5121},"values":{"bufferView":{{{values}}}}}""");
+		_gltf.Animations.Add($$"""{"samplers":[{"input":{{_gltf.Floats(0f, 1f, 2f)}},"output":{{output}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"} }]}""");
+		Assert.True(ClipOf(Load(), 0).TryGetCurves(AnimationTargetId.FromNames("box"), out var curves));
+		Assert.Equal([default, new(.5f, 1, 1.5f), new(1, 2, 3), default], new[] { 0, .5f, 1, 2 }.Select(t => curves.Translation!.Sample(t).AsVector3()));
+	}
+
+	// The format forbids it, but files have it.
+	[Fact]
+	public void NodeWithAMatrixMoves()
+	{
+		_gltf.Nodes.Add("""{"matrix":[2,0,0,0,0,2,0,0,0,0,2,0,0,3,0,1]}""");
+		_gltf.Animations.Add($$"""{"samplers":[{"input":{{_gltf.Floats(0f, 1f)}},"output":{{_gltf.Floats(Quaternion.Identity, Turned)}}}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"} }]}""");
+		var gltf = Load();
+		var root = Spawn(gltf);
+		World.Get<AnimationPlayer>(root).Play(gltf.Animation(0));
+		Frame(.5f);
+		// What no channel moves is that of the matrix.
+		Close(Matrix4x4.CreateScale(2) * Matrix4x4.CreateRotationZ(MathF.PI / 4) * Matrix4x4.CreateTranslation(0, 3, 0), World.Get<GlobalTransform>(ChildrenOf(root)[0]).Value);
+	}
+
 	[Fact]
 	public void SpawnedModelMoves()
 	{
@@ -367,6 +408,32 @@ public sealed class GltfAnimationTests : IDisposable
 	}
 
 	[Fact]
+	public void NodesOfOneSkinShareItsJoints()
+	{
+		AddCharacter();
+		_gltf.Nodes.Add("""{"mesh":0,"skin":0}""");
+		var nodes = ChildrenOf(Spawn(Load()));
+		SkinnedMesh[] skins = [.. nodes[1..].Select(node => World.Get<SkinnedMesh>(Assert.Single(ChildrenOf(node))))];
+		Assert.Equal(2, skins.Length);
+		Assert.Same(skins[0].Joints, skins[1].Joints);
+		Assert.Same(skins[0].InverseBindposes, skins[1].InverseBindposes);
+	}
+
+	[Fact]
+	public void PrimitivesThatDifferInTheirPositionsAloneTakeNoTimeForEachOther()
+	{
+		var file = new GltfFile();
+		var mesh = new MeshData();
+		for (var i = 0; i < 80_000; i++)
+			mesh.Primitives.Add(new() { Positions = new Vector3[3] });
+		file.Meshes.Add(mesh);
+		var room = Gltf.Room;
+		var time = Stopwatch.StartNew();
+		_ = new GltfMeshes(file, "model.glb", ref room);
+		Assert.True(time.Elapsed < TimeSpan.FromSeconds(5), $"{time.Elapsed}");
+	}
+
+	[Fact]
 	public void PrimitivesAreOneMeshOnlyWithTheSameJoints()
 	{
 		var positions = _gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), new(5, 5, 5), new(6, 6, 6), new(7, 7, 7));
@@ -479,7 +546,7 @@ public sealed class GltfAnimationTests : IDisposable
 				loader.Unload(gltf);
 		}).InStage(Stage.Update).Build();
 		h.Frame();
-		CheckWithoutAnimations(gltf!);
+		CheckWithoutAnimations(gltf!, "animations are left out: add AnimationPlugin");
 		var world = h.App.GetWorld();
 		Assert.False(world.Has<AnimationPlayer>(root) || world.Has<AnimationGraphHandle>(root));
 		var skins = 0;
@@ -496,18 +563,19 @@ public sealed class GltfAnimationTests : IDisposable
 	{
 		AddCharacter();
 		var path = _gltf.WriteGlb();
-		CheckWithoutAnimations(Gltf.FromFile(path, _h.Images, Meshes, Materials));
-		CheckWithoutAnimations(Gltf.FromFile(path, _h.Images, Meshes, Materials, Clips));
+		const string Warning = "animations are left out: give FromFile the clips and the graphs";
+		CheckWithoutAnimations(Gltf.FromFile(path, _h.Images, Meshes, Materials), Warning);
+		CheckWithoutAnimations(Gltf.FromFile(path, _h.Images, Meshes, Materials, Clips), Warning);
 		var gltf = Gltf.FromFile(path, _h.Images, Meshes, Materials, graphs: Graphs);
-		CheckWithoutAnimations(gltf);
+		CheckWithoutAnimations(gltf, Warning);
 		Assert.Equal((0, 0), (Clips.Count, Graphs.Count));
 		var root = Spawn(gltf);
 		Assert.False(World.Has<AnimationPlayer>(root) || World.Has<AnimatedBy>(PartsOf(root).Hips));
 	}
 
-	private static void CheckWithoutAnimations(Gltf gltf)
+	private static void CheckWithoutAnimations(Gltf gltf, string warning)
 	{
-		Assert.Equal("animations are left out: add AnimationPlugin", Assert.Single(gltf.Warnings));
+		Assert.Equal(warning, Assert.Single(gltf.Warnings));
 		Assert.Empty(gltf.Animations);
 		Assert.Null(gltf.AnimationGraph);
 		Assert.Single(gltf.Skins);
