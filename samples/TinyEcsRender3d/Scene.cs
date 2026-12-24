@@ -22,6 +22,25 @@ struct SpinPlugin : IPlugin
 	}).InStage(Stage.Update).Build();
 }
 
+/// <summary>Lights up what is under the mouse, with all that has the same material.</summary>
+struct HighlightPlugin : IPlugin
+{
+	public readonly void Build(App app)
+	{
+		app.AddPlugin(new MeshPickingPlugin());
+		app.AddObserver<On<PointerOver>, Query<View<MeshMaterial3d<StandardMaterial>>>, ResMut<Assets<StandardMaterial>>>((over, meshes, materials) => Glow(over.EntityId, 0.15f, meshes, materials.Value));
+		app.AddObserver<On<PointerOut>, Query<View<MeshMaterial3d<StandardMaterial>>>, ResMut<Assets<StandardMaterial>>>((left, meshes, materials) => Glow(left.EntityId, -0.15f, meshes, materials.Value));
+	}
+
+	private static void Glow(ulong entity, float more, Query<View<MeshMaterial3d<StandardMaterial>>> meshes, Assets<StandardMaterial> materials)
+	{
+		if (!meshes.TryGet(entity, out var row))
+			return;
+		var (_, mesh) = row;
+		materials.GetMut(mesh.Ref.Material).Emissive += new Vector3(more);
+	}
+}
+
 /// <summary>Component: flies around the shapes, once in 2 seconds.</summary>
 struct Racer;
 
@@ -75,7 +94,8 @@ sealed class ScenePlugin : IPlugin
 	private static void SpawnShapes(Commands commands, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
 	{
 		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
-		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()); // to where the fog hides it
+		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()) // to where the fog hides it
+			.Insert(new Pickable { IsHoverable = false }); // the mouse is nearly always over it
 
 		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
 

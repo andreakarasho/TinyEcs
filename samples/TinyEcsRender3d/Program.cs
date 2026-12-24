@@ -88,6 +88,7 @@ else
 	{
 		app.AddPlugin(new FlyCameraPlugin());
 		app.AddPlugin(new EffectKeysPlugin());
+		app.AddPlugin(new HighlightPlugin());
 	}
 }
 

@@ -1234,6 +1234,120 @@ painter with a buffer of its own.
 - Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
   between letters. There is no shaping for complex scripts and no right-to-left text.
 
+## Picking
+
+Events for what is under the mouse: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
+needed:
+
+```csharp
+app.AddPlugin(new SpritePickingPlugin());   // Sprite and Mesh2d, after RenderPlugin or WgpuPlugin
+app.AddPlugin(new MeshPickingPlugin());     // Mesh3d, after PbrPlugin; in TinyEcs.Bevy.Pbr
+```
+
+Then observe an entity. An event goes up to the parents, so a model hears of a click on any part of it:
+
+```csharp
+gltf.Load("Content/car.glb").Spawn(commands)
+    .Observe<On<PointerClick>>(click =>
+    {
+        if (click.Event.Button == PointerButton.Primary && click.Event.Hit.Position is { } point)
+            Console.WriteLine($"{click.EntityId} was hit at {point}, {click.Event.Hit.Depth} away");
+    });
+```
+
+`EntityId` is the part that was hit. `click.Propagate(false)` keeps an event from the parents. With `app.AddObserver<On<PointerClick>>(...)` you hear of all entities, once for each event, and can ask for
+system parameters.
+
+| Event | When |
+|---|---|
+| `PointerOver`, `PointerOut` | The pointer came over an entity, or is not over it any more: also when the entity moves, or another one gets in front |
+| `PointerEnter`, `PointerLeave` | The same for an entity with all that is below it: not when the pointer goes from one part of a model to another. They do not go up: each entity hears its own |
+| `PointerMove` | The pointer moved, and is over it |
+| `PointerPress`, `PointerRelease` | A button went down or up over it. `Count` is 2 for a double click |
+| `PointerClick` | It went down and up over the same entity, also after a drag |
+| `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
+| `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
+| `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
+
+Each has the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
+So this moves a sprite with the mouse, where a unit is a pixel:
+
+```csharp
+app.AddObserver<On<PointerDrag>, Query<Data<Transform>, With<Sprite>>>((drag, sprites) =>
+{
+    if (sprites.TryGet(drag.EntityId, out var row))
+    {
+        var (_, transform) = row;
+        transform.Ref.Translation += new Vector3(drag.Event.Delta.X, -drag.Event.Delta.Y, 0);
+    }
+});
+```
+
+Without events, `Res<HoverMap>` says what the pointer is over, the one in front first.
+
+- **When.** In a stage of its own, after `Stage.PostUpdate` and the layout of the UI: what is hit is where it is drawn in this frame, also when it moves and the mouse rests. Observers run at its end,
+  and what they move is drawn in the next frame. An entity that is gone hears nothing; what it was dragged over gets its `PointerDragLeave`.
+- **Meshes** are hit by their triangles, from the sides that the `CullMode` of their material shows, and characters as their joints and faces bend them. What an alpha mask cuts out is hit too.
+  `Mesh2d` is hit from both sides.
+- **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
+- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node that paints is hit. A node with
+  `UiPointerEventsNone`, or that paints nothing, lets the pointer through. Its own events, such as `UiClick`, stay as they are.
+- **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
+  `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
+
+### What can be picked
+
+Everything, and what is hit hides what is behind it. A `Pickable` on the entity itself, not on its parents, changes that:
+
+```csharp
+commands.Entity(glass).Insert(new Pickable { ShouldBlockLower = false });   // hears, and so does what is behind it
+commands.Entity(wall).Insert(new Pickable { IsHoverable = false });         // hides what is behind it, and hears nothing
+commands.Entity(smoke).Insert(Pickable.Ignore);                             // as if it were not there
+```
+
+With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
+`PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
+
+Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`.
+
+### Casting a ray
+
+`MeshRayCast` is a system parameter, and needs `PbrPlugin` but no picking. It finds every `Mesh3d` on a ray, the nearest first:
+
+```csharp
+app.AddSystem((MeshRayCast rays, Query<View<GlobalTransform>, With<Turret>> turrets, Query<Empty, With<Turret>> own) =>
+{
+    foreach (var (_, turret) in turrets)
+    {
+        var ray = new Ray3d { Origin = turret.Ref.Translation, Direction = -Vector3.UnitZ };
+        foreach (var (entity, hit) in rays.CastRay(ray, new MeshRayCastSettings { Visibility = RayCastVisibility.Any, Filter = other => !own.Contains(other) }))
+            Console.WriteLine($"{entity} is {hit.Distance} away, at {hit.Point}");
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- By default you get the nearest hit alone, of what some camera sees. `Visibility` widens that. `EarlyExitTest` says whether the ray ends at an entity: `_ => false` gives all.
+- A hit also has the normal, the texture coordinates, and which triangle it is and where in it.
+- Entities are where they were last drawn: in `Stage.Update` that is the last frame.
+- For the ray of the cursor see [From the cursor to the world](#from-the-cursor-to-the-world).
+
+What it costs each frame on one core of the machine under [How fast](#the-render-app), with .NET 10, the shortest frames of three runs:
+
+| Under the pointer | Time |
+|---|---|
+| 100,000 cubes in view | 0.8 ms |
+| 100,000 sprites | 1.9 ms |
+| 100,000 `Mesh2d` | 1.0 to 1.9 ms |
+| A mesh of 1,000,000 triangles | 0.13 ms, and 9 ms when it is first hit or was changed |
+| A character of 51,000 vertices, bent by two joints each | 2.3 ms |
+
+Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
+Frames without an event allocate nothing.
+
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer,
+an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
+
 ## The window
 
 The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window

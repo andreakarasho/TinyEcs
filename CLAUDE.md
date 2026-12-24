@@ -408,6 +408,11 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - Below `App.FewThings` (2000) the caller works alone, as when another system has the threads. Tests set it to 1. `ThreadingMode.Single` starts no thread: `SingleStartsNoThread`.
 - `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
 
+**Picking** (`Render/Picking`, `Pbr/MeshPicking.cs`, `Pbr/MeshRayCast.cs`, `docs/render.md` "Picking"):
+- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `PickingSystems.Backend` fills `PointerHits` → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events. The UI's backend is in `UiRenderPlugin`, and runs when there are `PointerHits`.
+- `RayMesh` tests triangles with one number per edge, the same from both sides of it but for its sign: no `Vector3.Cross`, no fused multiplications there, or rays fall between triangles (`NoRayFallsBetweenTwoTriangles`).
+- `MeshCaster` bends as the shader does, joints and faces: when `SkinRender.cs`, `MorphRender.cs` or `mesh3d_vertex` change, change it too (`BentByJointsAndWithAFace`).
+
 **DXC**: `WgpuDevice.Create` uses `dxcompiler.dll` beside the program on DX12, and opens the device anew without it when it does not work. It is not in the repository. DXC refuses labels with `::`, so wgpu gets them with a space.
 
 **Rules**:

@@ -480,6 +480,7 @@ sealed class CharacterPlugin : IPlugin
 				var ahead = Vector3.TransformNormal(Vector3.UnitZ, place.Ref.Value);
 				commands.Spawn()
 					.Insert(new Footprint())
+					.Insert(Pickable.Ignore)
 					.Insert(new Mesh3d { Mesh = print })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = dark })
 					.Insert(new NotShadowCaster())

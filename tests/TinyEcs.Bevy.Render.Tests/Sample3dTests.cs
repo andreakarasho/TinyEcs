@@ -36,6 +36,33 @@ public class Sample3dTests
 	}
 
 	[Fact]
+	public void WhatIsUnderTheMouseLightsUp()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var world = h.App.GetWorld();
+		h.App.AddPlugin(new AnimationPlugin()).AddPlugin(new ScenePlugin()).AddPlugin(new HighlightPlugin());
+		world.Entity().Set(new Windowing.Window { LogicalSize = new(1280, 720) }).Set(new Windowing.PrimaryWindow());
+
+		// The white ball in the middle, then the floor in front of it.
+		Vector3 ball = new(0, 0.6f, 0.6f);
+		var glow = new List<Vector3>();
+		foreach (var y in new[] { 10, 393, 700 })
+		{
+			h.App.GetResource<MouseInput>().SetSnapshot(new(640, y), MouseButtons.None);
+			h.App.GetResource<MouseInput>().Update(0);
+			h.Frame();
+			h.Frame();
+			foreach (var (at, mesh) in world.Query<Data<Transform, MeshMaterial3d<StandardMaterial>>>())
+			{
+				if (at.Ref.Translation == ball && h.App.GetResource<Assets<StandardMaterial>>().TryGet(mesh.Ref.Material, out var material))
+					glow.Add(material.Emissive);
+			}
+		}
+		Assert.Equal([Vector3.Zero, new(0.15f), Vector3.Zero], glow);
+		Assert.Empty(h.App.GetResource<HoverMap>().Hovered.ToArray());
+	}
+
+	[Fact]
 	public void SizeAndSkyOfTheArguments()
 	{
 		var options = Options.Parse(["--size", "1920x1080", "--sky", "a.hdr"], out _)!.Value;

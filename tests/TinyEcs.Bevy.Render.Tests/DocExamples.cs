@@ -1858,6 +1858,123 @@ public class DocExamples
 	}
 
 	[Fact]
+	public void PickingAModel()
+	{
+		var app = NewPicking(out var click);
+		ulong wheel = 0;
+		List<(ulong, Vector3, float)> heard = [];
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes) =>
+		{
+			var root = commands.Spawn()
+				.Insert(new Transform()).Insert(new Visibility())
+				.Observe<On<PointerClick>>(click =>
+				{
+					if (click.Event.Button == PointerButton.Primary && click.Event.Hit.Position is { } point)
+						heard.Add((click.EntityId, point, click.Event.Hit.Depth));
+				});
+			var part = commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Cuboid(2, 2, 2)) });
+			commands.AddChild(root, part);
+			wheel = part.Id;
+		}).InStage(Stage.Startup).Build();
+		app.GetWorld().Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 5));
+
+		click(new(640, 360));
+		var (entity, point, depth) = Assert.Single(heard);
+		Assert.Equal(wheel, entity);
+		Assert.True(Vector3.Distance(new(0, 0, 1), point) < 1e-3f && MathF.Abs(depth - 3.9f) < 1e-3f, $"{point} {depth}");
+	}
+
+	[Fact]
+	public void DraggingASprite()
+	{
+		var app = NewPicking(out _);
+		app.GetWorld().Entity().Set(new Camera2d());
+		var sprite = app.GetWorld().Entity().Set(Sprite.FromColor(Color.Red, new(50, 50))).ID;
+		app.AddObserver<On<PointerDrag>, Query<Data<Transform>, With<Sprite>>>((drag, sprites) =>
+		{
+			if (sprites.TryGet(drag.EntityId, out var row))
+			{
+				var (_, transform) = row;
+				transform.Ref.Translation += new Vector3(drag.Event.Delta.X, -drag.Event.Delta.Y, 0);
+			}
+		});
+
+		foreach (var (at, down) in new[] { (new Vector2(640, 360), MouseButtons.None), (new(640, 360), MouseButtons.Left), (new(650, 340), MouseButtons.Left), (new(700, 300), MouseButtons.Left), (new(700, 300), MouseButtons.None) })
+			Point(app, at, down);
+		Assert.Equal(new Vector3(60, 60, 0), app.GetWorld().Get<Transform>(sprite).Translation);
+	}
+
+	[Fact]
+	public void WhatCanBePicked()
+	{
+		var app = NewPicking(out _);
+		app.GetWorld().Entity().Set(new Camera2d());
+		var things = Enumerable.Range(0, 4).Select(i => app.GetWorld().Entity().Set(Sprite.FromColor(Color.Red, new(50, 50))).Set(Transform.FromXYZ(0, 0, -i)).ID).ToArray();
+		var (smoke, glass, wall) = (things[0], things[1], things[2]);
+		app.AddSystem((Commands commands) =>
+		{
+			commands.Entity(glass).Insert(new Pickable { ShouldBlockLower = false });   // hears, and so does what is behind it
+			commands.Entity(wall).Insert(new Pickable { IsHoverable = false });         // hides what is behind it, and hears nothing
+			commands.Entity(smoke).Insert(Pickable.Ignore);                             // as if it were not there
+		}).InStage(Stage.Startup).Build();
+		Point(app, new(640, 360), MouseButtons.None);
+		Assert.Equal([glass], app.GetResource<HoverMap>().Hovered.ToArray().Select(hit => hit.Entity));
+	}
+
+	[Fact]
+	public void CastingARay()
+	{
+		var app = NewPicking(out _);
+		var meshes = app.GetResource<Assets<Mesh>>();
+		var cube = new Mesh3d { Mesh = meshes.Add(Mesh.Cuboid()) };
+		app.GetWorld().Entity().Set(cube).Set(new Turret());
+		var target = app.GetWorld().Entity().Set(cube).Set(Transform.FromXYZ(0, 0, -7)).ID;
+		app.GetWorld().Entity().Set(cube).Set(Transform.FromXYZ(0, 0, -9));
+		List<(ulong, float, Vector3)> found = [];
+		app.AddSystem((MeshRayCast rays, Query<View<GlobalTransform>, With<Turret>> turrets, Query<Empty, With<Turret>> own) =>
+		{
+			foreach (var (_, turret) in turrets)
+			{
+				var ray = new Ray3d { Origin = turret.Ref.Translation, Direction = -Vector3.UnitZ };
+				foreach (var (entity, hit) in rays.CastRay(ray, new MeshRayCastSettings { Visibility = RayCastVisibility.Any, Filter = other => !own.Contains(other) }))
+					found.Add((entity, hit.Distance, hit.Point));
+			}
+		})
+		.InStage(Stage.Update).Build();
+		app.Update();
+		found.Clear();
+		app.Update();
+		Assert.Equal((target, 6.5f, new Vector3(0, 0, -6.5f)), Assert.Single(found));
+	}
+
+	/// <summary>With a window of 1280 by 720, and all that picking needs but a GPU.</summary>
+	private static App NewPicking(out Action<Vector2> click)
+	{
+		var app = NewApp();
+		OpenWindow(app);
+		app.AddResource(new Assets<Image>());
+		SpritePlugin.AddBounds(app);
+		Mesh2dPlugin.AddBounds(app);
+		Mesh3dBounds.AddTo(app, new JointBoxes());
+		app.AddPlugin(new SpritePickingPlugin());
+		app.AddPlugin(new MeshPickingPlugin());
+		click = at =>
+		{
+			foreach (var down in new[] { MouseButtons.None, MouseButtons.Left, MouseButtons.None })
+				Point(app, at, down);
+		};
+		return app;
+	}
+
+	private static void Point(App app, Vector2 at, MouseButtons down)
+	{
+		var mouse = app.GetResource<MouseInput>();
+		mouse.SetSnapshot(at, down);
+		mouse.Update(0);
+		app.Update();
+	}
+
+	[Fact]
 	public void VisibilityLayersAndCulling()
 	{
 		var app = NewApp();
