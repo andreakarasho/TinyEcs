@@ -177,7 +177,7 @@ public static class SelfEditOverlaySystem
     public static void Build(
         Res<InputFocus> focused,
         Res<ActiveTextEdit> edit,
-        Res<Time> time,
+        Res<Time.Real> time,
         Res<UiLayoutContext> ctx,
         ResMut<SelfEditOverlay> overlay,
         Query<Data<Node>, Filter<With<EditableText>, Without<TextFieldGeom>>> fieldsQ,

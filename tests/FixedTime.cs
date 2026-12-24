@@ -1,4 +1,6 @@
+using System.Numerics;
 using TinyEcs.Bevy;
+using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Render.Tests;
 using Xunit;
 
@@ -403,6 +405,126 @@ public class FixedTimeTests
 		Assert.Equal(3, asked);
 	}
 
+	// Four frames per step: without holding them, only the events of every fourth frame and the one before would be read.
+	[Theory]
+	[InlineData("before")]
+	[InlineData("after")]
+	[InlineData("step")]
+	public void AFixedSystemReadsEveryEventOnce(string sent)
+	{
+		var app = NewApp();
+		var frame = 0;
+		List<int> read = [], updated = [], observed = [];
+		app.RegisterGlobalObserver<int>(observed.Add);
+		var stage = sent == "before" ? Stage.PreUpdate : sent == "after" ? Stage.PostUpdate : Stage.FixedFirst;
+		app.AddSystem((EventWriter<int> events) => events.Send(frame)).InStage(stage).Build();
+		app.AddSystem((EventReader<int> events) => read.AddRange(events.Read())).InStage(Stage.FixedUpdate).Build();
+		app.AddSystem((EventReader<int> events) => updated.AddRange(events.Read())).InStage(Stage.Update).Build();
+		for (; frame < 20; frame++)
+			Frame(app, Step / 4);
+
+		var all = Enumerable.Range(0, 20).Where(f => sent != "step" || f % 4 == 3).ToArray();
+		Assert.Equal(sent == "after" ? all[..^1] : all, read);
+		Assert.Equal(sent == "after" ? all[..^1] : all, updated);
+		Assert.Equal(all, observed);
+	}
+
+	[Fact]
+	public void AnEventSentBeforeTheFirstFrameWaitsForTheFirstStep()
+	{
+		var app = NewApp();
+		var read = new List<int>();
+		app.AddSystem((EventReader<int> events) => read.AddRange(events.Read())).InStage(Stage.FixedUpdate).Build();
+		app.SendEvent(1);
+		for (var i = 0; i < 10; i++)
+			Frame(app, 0);
+		Assert.Empty(read);
+		Frame(app, 3 * Step);
+		Assert.Equal([1], read);
+	}
+
+	[Fact]
+	public void EventsWaitWhileTheGameIsPaused()
+	{
+		var app = NewApp();
+		var read = new List<int>();
+		app.AddSystem((EventReader<int> events) => read.AddRange(events.Read())).InStage(Stage.FixedUpdate).Build();
+		app.GetResource<Time.Virtual>().Pause();
+		for (var i = 0; i < 5; i++)
+		{
+			app.SendEvent(i);
+			Frame(app, Step);
+		}
+		Assert.Empty(read);
+		app.GetResource<Time.Virtual>().Unpause();
+		Frame(app, Step);
+		Assert.Equal([0, 1, 2, 3, 4], read);
+	}
+
+	// A reader in a condition is known from its first run in a step on.
+	[Fact]
+	public void AConditionOfAFixedSystemReadsEveryEvent()
+	{
+		var app = NewApp();
+		int sum = 0, ran = 0;
+		app.AddSystem(() => ran++).InStage(Stage.FixedUpdate).RunIf((EventReader<int> events) =>
+		{
+			foreach (var e in events)
+				sum += e;
+			return events.HasEvents;
+		}).Build();
+		Frame(app, Step);
+		for (var i = 0; i < 8; i++)
+		{
+			app.SendEvent(1);
+			Frame(app, Step / 4);
+		}
+		Assert.Equal((8, 2), (sum, ran));
+	}
+
+	// What no fixed system reads is gone after the frame that follows it, as ever, and does not grow while the game is paused.
+	[Fact]
+	public void OtherEventsAreNotHeld()
+	{
+		var app = NewApp();
+		var frame = 0;
+		var read = new List<string>();
+		app.AddSystem((EventReader<int> events, EventWriter<string> writer) => writer.Send("")).InStage(Stage.FixedUpdate).Build();
+		app.AddSystem((EventReader<string> events) => read.AddRange(events.Read())).InStage(Stage.Update).RunIf(_ => frame == 5).Build();
+		app.GetResource<Time.Virtual>().Pause();
+		for (; frame < 6; frame++)
+		{
+			app.SendEvent(frame.ToString());
+			Frame(app, Step);
+		}
+		Assert.Equal(["4", "5"], read);
+	}
+
+	[Fact]
+	public void SendingAnEventFromOutsideAllocatesNothing()
+	{
+		var app = NewApp();
+		app.AddSystem((EventReader<int> events) => { }).InStage(Stage.FixedUpdate).Build();
+		app.AddSystem(_ => app.SendEvent(1)).InStage(Stage.Update).Build();
+		app.GetResource<Time>().Frame = Step / 4;
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+	}
+
+	// Many frames without a step for an event that is read: the list keeps the size of one step.
+	[Fact]
+	public void HeldEventsAreDroppedAfterTheStep()
+	{
+		var app = NewApp();
+		app.AddSystem((EventReader<int> events) => { }).InStage(Stage.FixedUpdate).Build();
+		app.AddSystem((EventWriter<int> events) => events.Send(1)).InStage(Stage.Update).Build();
+		for (var i = 0; i < 400; i++)
+			Frame(app, Step / 4);
+		var late = 0;
+		app.AddSystem((EventReader<int> events) => late = events.Count).InStage(Stage.PostUpdate).Build();
+		Frame(app, 0);
+		Assert.InRange(late, 1, 9);
+	}
+
 	[Fact]
 	public void FramesAreCountedNotSteps()
 	{
@@ -482,6 +604,100 @@ public class FixedTimeTests
 	{
 		var app = NewApp();
 		Assert.Throws<InvalidOperationException>(() => app.AddStage(Stage.Custom("Mine")).After(Stage.FixedUpdate));
+	}
+
+	private struct FallingBody { public Vector3 Position, Last, Velocity; }
+	private struct Jump;
+	private struct Bomb { public Time.Timer Fuse; }
+
+	// docs/bevy.md, "Time": change both.
+	[Fact]
+	public void TheExamplesOfTheDocsWork()
+	{
+		var app = NewApp();
+		app.AddResource(new KeyboardInput());
+		int jumps = 0, waves = 0, saves = 0;
+		void SpawnWave() => waves++;
+		void Save() => saves++;
+
+		app.AddSystem((Res<KeyboardInput> keys, ResMut<Time.Virtual> game) =>
+		{
+			if (keys.Value.IsPressedOnce(KeyCode.P))
+				game.Value.Toggle();             // or Pause(), Unpause()
+			if (keys.Value.IsPressedOnce(KeyCode.Space))
+				game.Value.RelativeSpeed = 0.5f; // slow motion
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<FallingBody>> bodies, Res<Time> time) =>
+		{
+			foreach (var (_, body) in bodies)
+			{
+				body.Ref.Last = body.Ref.Position;
+				body.Ref.Velocity.Y -= 9.81f * time.Value.Frame;            // 1/64 in every step
+				body.Ref.Position += body.Ref.Velocity * time.Value.Frame;
+			}
+		})
+		.InStage(Stage.FixedUpdate).Build();
+
+		app.AddSystem((Query<Data<Transform, Read<FallingBody>>> bodies, Res<Time.Fixed> steps) =>
+		{
+			foreach (var (transform, body) in bodies)
+				transform.Ref.Translation = Vector3.Lerp(body.Ref.Value.Last, body.Ref.Value.Position, steps.Value.OverstepFraction);
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Res<KeyboardInput> keys, EventWriter<Jump> jumps) =>
+		{
+			if (keys.Value.IsPressedOnce(KeyCode.Space))
+				jumps.Send(new Jump());
+		})
+		.InStage(Stage.PreUpdate).Build();
+		app.AddSystem((EventReader<Jump> reader) => jumps += reader.Count).InStage(Stage.FixedUpdate).Build();
+
+		app.AddSystem((Commands commands, Query<Data<Bomb>> bombs, Res<Time> time) =>
+		{
+			foreach (var (entity, bomb) in bombs)
+			{
+				if (bomb.Ref.Fuse.Tick(time.Value.Delta).JustFinished)
+					commands.Entity(entity.Ref).Despawn();
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem(SpawnWave).InStage(Stage.Update).RunIf(app.OnTimer(TimeSpan.FromSeconds(10))).Build();
+		app.AddSystem(Save).InStage(Stage.Last).RunIf(app.OnRealTimer(TimeSpan.FromMinutes(5))).Build();
+
+		var world = app.GetWorld();
+		var falling = world.Entity().Set(new FallingBody()).Set(new Transform()).ID;
+		var bomb = world.Entity().Set(new Bomb { Fuse = Time.Timer.FromSeconds(3, TimerMode.Once) }).ID;
+
+		Frame(app, 2.5f * Step);
+		var body = world.Get<FallingBody>(falling);
+		Assert.Equal((body.Last.Y + body.Position.Y) / 2, world.Get<Transform>(falling).Translation.Y, 1e-6f);
+		Assert.True(body.Position.Y < body.Last.Y);
+
+		// A key of a frame without a step.
+		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.Space]);
+		Frame(app, Step / 8);
+		app.GetResource<KeyboardInput>().SetSnapshot([]);
+		Frame(app, Step / 8);
+		Assert.Equal(0, jumps);
+		Frame(app, 3 * Step);
+		Assert.Equal(1, jumps);
+		Assert.Equal(0.5f, app.GetResource<Time.Virtual>().RelativeSpeed);
+
+		Frame(app, 5);
+		Assert.True(world.Exists(bomb));
+		Frame(app, 5);
+		Assert.False(world.Exists(bomb));
+		Frame(app, 20);
+		Assert.Equal((1, 0), (waves, saves));
+		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.P]);
+		Frame(app, 300);
+		Frame(app, 300);
+		Assert.True(app.GetResource<Time.Virtual>().IsPaused);
+		Assert.Equal(2, saves);
 	}
 
 	[Theory]

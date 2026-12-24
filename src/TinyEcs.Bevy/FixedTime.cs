@@ -13,6 +13,25 @@ public partial class App
 	/// <summary>A system of a fixed stage may be running.</summary>
 	internal bool InFixedStep { get; private set; }
 
+	// The access of the systems in the fixed stages: which events they read (IEventChannel.ReadInSteps).
+	private HashSet<Type> _readInSteps = [];
+
+	private void FindEventsReadInSteps()
+	{
+		var read = new HashSet<Type>();
+		foreach (var stage in s_fixedStages)
+		{
+			foreach (var system in _stageRuntimes[stage].Systems)
+			{
+				if (system.System is ParameterizedSystem parameterized)
+					read.UnionWith(parameterized.GetAccess().ReadResources);
+			}
+		}
+		_readInSteps = read;
+		foreach (var channel in EventChannels())
+			channel.ReadInSteps |= read.Contains(channel.Access);
+	}
+
 	private bool TryGetResource<T>([NotNullWhen(true)] out T? resource) where T : class
 	{
 		resource = _appState.Resources.TryGetValue(typeof(T), out var box) ? ((ResourceBox<T>)box).Value : null;

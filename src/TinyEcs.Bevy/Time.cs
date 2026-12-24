@@ -43,7 +43,7 @@ public sealed partial class Time
 		}
 	}
 
-	/// <summary><see cref="Frame"/> for a timer: never negative, and exact in a fixed step.</summary>
+	/// <summary><see cref="Frame"/> for <see cref="Timer.Tick"/>: never negative, and exact in a fixed step.</summary>
 	public TimeSpan Delta => _delta;
 
 	internal (float Frame, float Total, TimeSpan Delta) Shown

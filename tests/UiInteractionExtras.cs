@@ -47,10 +47,15 @@ public class UiInteractionExtrasTests
 		return id;
 	}
 
-	[Fact]
-	public void HoverIntent_fires_after_delay_and_ends_on_leave()
+	// The interface goes on while the game is paused.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void HoverIntent_fires_after_delay_and_ends_on_leave(bool paused)
 	{
 		var app = MakeApp();
+		if (paused)
+			app.GetResource<Time.Virtual>().Pause();
 		var box = SpawnBox(app, 100, 100, e => e.Insert(new UiHoverIntent { DelayMs = 100 }));
 
 		var started = 0; var ended = 0;

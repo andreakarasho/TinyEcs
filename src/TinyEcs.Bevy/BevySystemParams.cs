@@ -274,7 +274,8 @@ public class Local<T> : ISystemParam where T : new()
 /// <summary>
 /// Reads the events of type T this reader has not read yet. An event is readable from the stage after
 /// the one it is sent in, as what a system queues on <see cref="Commands"/>, to the end of the next
-/// frame: a reader that does not run in between misses it.
+/// frame: a reader that does not run in between misses it. One in a fixed stage misses none: what it reads
+/// lasts until a fixed step has run, also while the game is paused.
 /// <para>
 /// A reader in a run condition reads too: in <c>RunIf</c>, put what else must hold in a <c>RunIf</c> of its
 /// own before it, or an event seen while that does not hold is gone for the condition.
@@ -296,6 +297,8 @@ public class EventReader<T> : ISystemParam where T : notnull
 		_events.Clear();
 		if (_channel is null)
 			_channel = app.GetOrCreateEventChannel<T>();
+		if (app.InFixedStep)
+			_channel.ReadInSteps = true; // for one in a run condition, which the access of its system does not name
 		_channel.CopyEvents(ref _next, _events);
 	}
 

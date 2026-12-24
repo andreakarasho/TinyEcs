@@ -71,6 +71,13 @@ var stage = Stage.Custom("MyStage");
 app.AddStage(stage).After(Stage.Update).Before(Stage.PostUpdate);
 ```
 
+### Time (`Time.cs`, `FixedTime.cs`, `Timer.cs`; `docs/bevy.md` "Time")
+- The host writes `Time` up to `Stage.First`; after it `App.AdvanceClocks` makes it show the game's time (pause, speed of `Time.Virtual`), in a fixed step the step's, and at the end of the frame the host's again. Without pause and speed it is bit for bit what the host wrote.
+- `Stage.FixedFirst` ... `FixedLast` are schedules that `App.RunFixedSteps` runs 0 to n times right before `Stage.Update`. `Time.Virtual.MaxDelta` (250 ms) bounds how many.
+- An interface that must go on while the game is paused reads `Time.Real`, as all of `TinyEcs.Bevy.UI` does.
+- Events that a fixed system reads are not dropped in a frame without a step (`IEventChannel.ReadInSteps`).
+- `Time.Timer` and `Time.Stopwatch` are inside `Time`, as beside it they would be ambiguous with those of .NET.
+
 ### System Registration
 ```csharp
 // Fluent API with system parameters

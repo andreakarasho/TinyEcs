@@ -250,8 +250,12 @@ internal readonly struct QueuedStateTransition<TState> : IQueuedStateTransition 
 
 internal interface IEventChannel
 {
+	/// <summary>How a system parameter names the channel in <see cref="ISystemParam.GetAccess"/>.</summary>
+	Type Access { get; }
+	/// <summary>A system of a fixed stage reads it, which does not run in every frame.</summary>
+	bool ReadInSteps { get; set; }
 	void Publish();
-	void Flush();
+	void Flush(bool stepped);
 }
 
 internal sealed class EventChannel<T> : IEventChannel
@@ -259,11 +263,16 @@ internal sealed class EventChannel<T> : IEventChannel
 	private readonly object _lock = new();
 	private readonly List<Action<T>> _observers = new();
 	// An event lasts two flushes (bevy_ecs's double buffer), so a system that runs before its writer
-	// still reads it in the next frame. Only the first _published are readable.
+	// still reads it in the next frame. Only the first _published are readable. The first _old have seen a
+	// flush, the first _observed went to the observers.
 	private readonly List<T> _events = new();
 	private ulong _dropped;
 	private int _published;
-	private int _flushed;
+	private int _old;
+	private int _observed;
+
+	public Type Access => typeof(EventChannel<T>);
+	public bool ReadInSteps { get; set; }
 
 	internal void Enqueue(T evt)
 	{
@@ -304,8 +313,11 @@ internal sealed class EventChannel<T> : IEventChannel
 		}
 	}
 
-	/// <summary>The end of a frame.</summary>
-	public void Flush()
+	/// <summary>
+	/// The end of a frame. One without a fixed step drops nothing that a fixed system reads (bevy_ecs waits in the same
+	/// way), or with four frames per step it would miss half of it.
+	/// </summary>
+	public void Flush(bool stepped)
 	{
 		// Rented only once something is added: the runtime empties the pool when memory is scarce, and then a frame without events would allocate.
 		using var toNotify = default(PooledList<T>);
@@ -315,9 +327,9 @@ internal sealed class EventChannel<T> : IEventChannel
 		lock (_lock)
 		{
 			// Snapshot un-notified events for observers (each event delivered exactly once).
-			if (_observers.Count > 0 && _flushed < _events.Count)
+			if (_observers.Count > 0 && _observed < _events.Count)
 			{
-				for (var i = _flushed; i < _events.Count; i++)
+				for (var i = _observed; i < _events.Count; i++)
 				{
 					toNotify.Add(_events[i]);
 				}
@@ -328,9 +340,13 @@ internal sealed class EventChannel<T> : IEventChannel
 				haveWork = true;
 			}
 
-			_events.RemoveRange(0, _flushed);
-			_dropped += (ulong)_flushed;
-			_flushed = _published = _events.Count;
+			if (stepped || !ReadInSteps)
+			{
+				_events.RemoveRange(0, _old);
+				_dropped += (ulong)_old;
+				_old = _events.Count;
+			}
+			_observed = _published = _events.Count;
 		}
 
 		if (!haveWork)
@@ -712,6 +728,8 @@ public partial class App
 				runtime.Batches = BuildParallelBatches(sortedSystems);
 			}
 		}
+
+		FindEventsReadInSteps();
 	}
 
 	private int? _shuffleSeed = int.TryParse(Environment.GetEnvironmentVariable("TINYECS_SHUFFLE"), out var seed) ? seed : null;
@@ -926,7 +944,8 @@ public partial class App
 		// ConcurrentDictionary.GetOrAdd is lock-free. Under heavy contention the factory
 		// may run more than once (one unused instance becomes garbage), but the returned
 		// reference is always the single canonical channel in the dictionary.
-		var channelObj = _appState.EventChannels.GetOrAdd(typeof(T), _ => new EventChannel<T>());
+		var channelObj = _appState.EventChannels.GetOrAdd(typeof(T),
+			static (_, app) => new EventChannel<T> { ReadInSteps = app._readInSteps.Contains(typeof(EventChannel<T>)) }, this);
 		return (EventChannel<T>)channelObj;
 	}
 
@@ -1060,7 +1079,7 @@ public partial class App
 	internal void ProcessEvents()
 	{
 		foreach (var channel in EventChannels())
-			channel.Flush();
+			channel.Flush(_stepped);
 	}
 
 	// Channels are only ever added (at plugin-build time / first EventReader fetch),

@@ -31,8 +31,7 @@ public struct SdlWindowPlugin : IPlugin
 		var sdl = new SdlWindow(app.GetWorld(), window, Hidden);
 
 		app.AddPlugin(new InputPlugin());
-		if (!app.HasResource<Time>())
-			app.AddPlugin(new TimePlugin());
+		app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<WindowEvents>())
 			app.AddResource(new WindowEvents());
 		app.AddResource(sdl);
