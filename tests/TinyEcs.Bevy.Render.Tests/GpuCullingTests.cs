@@ -230,7 +230,7 @@ public sealed class GpuCullingTests : IDisposable
 	{
 		var device = new BlankDevice();
 		Start(device, CullingMode.Auto);
-		Assert.Equal((5000, 75, 256ul << 20), (Settings.FewThings, Settings.ThingsPerCall, Settings.MostResults));
+		Assert.Equal((5000, 25, 256ul << 20), (Settings.FewThings, Settings.ThingsPerCall, Settings.MostResults));
 		void Expect(bool gpu, int things, int views = 1, int cameras = 0)
 		{
 			device.Passes.Clear();

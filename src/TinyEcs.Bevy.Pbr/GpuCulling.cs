@@ -22,10 +22,10 @@ internal sealed class CullingSettings
 	/// <summary>With <see cref="CullingMode.Auto"/> the CPU does a table with fewer. Measured with few meshes: the GPU wins from some 5,000 things on Vulkan and 10,000 on DX12; with many meshes earlier.</summary>
 	public int FewThings = 5000;
 	/// <summary>
-	/// With <see cref="CullingMode.Auto"/> the CPU does a table with fewer things for each call that the GPU needs, one for each material in each view: also where nothing of it is seen, which only
-	/// the CPU can leave out. Measured: with 20 the CPU wins mostly, from 40 to 60 it is even, from 80 on the GPU wins mostly.
+	/// With <see cref="CullingMode.Auto"/> the CPU does a table with fewer things for each call that the GPU needs, one for each batch in each view: also where nothing of it is seen, which only
+	/// the CPU can leave out. Of 20 to 40, over many scenes and both APIs, each loses about as little.
 	/// </summary>
-	public int ThingsPerCall = 75;
+	public int ThingsPerCall = 25;
 	/// <summary>Of one table, in bytes: more than that for <see cref="CullBuffers.Results"/> and <see cref="CullBuffers.Before"/> together, and the CPU does it.</summary>
 	public ulong MostResults = 256 << 20;
 }
