@@ -164,7 +164,10 @@ public static class WorldExtensions
 
 internal interface IStateChangeDetector
 {
+	/// <summary>Finds what changed since the last frame, for the two others.</summary>
 	void Detect();
+	void Exit();
+	void Enter();
 }
 
 internal class AppState
@@ -210,7 +213,12 @@ public sealed class State<TState> where TState : struct, Enum
 		_app = app;
 	}
 
+	/// <summary>Its value. It throws when <see cref="Exists"/> is false.</summary>
 	public TState Current => _app.GetState<TState>();
+
+	/// <summary>False only for a computed state or a sub-state while it is not there.</summary>
+	public bool Exists => _app.HasState<TState>();
+
 	public TState Previous => _app.GetPreviousState<TState>() ?? _app.GetState<TState>();
 	public bool IsChanged => _app.StateChanged<TState>();
 	public bool IsQueued => _app.HasQueuedState<TState>();
@@ -238,14 +246,14 @@ internal interface IQueuedStateTransition
 
 internal readonly struct QueuedStateTransition<TState> : IQueuedStateTransition where TState : struct, Enum
 {
-	private readonly TState _next;
+	public readonly TState Next;
 
 	public QueuedStateTransition(TState next)
 	{
-		_next = next;
+		Next = next;
 	}
 
-	public void Apply(App app) => app.SetState(_next);
+	public void Apply(App app) => app.StoreState(Next);
 }
 
 internal interface IEventChannel
@@ -954,6 +962,18 @@ public partial class App
 	/// </summary>
 	public void SetState<TState>(TState state) where TState : struct, Enum
 	{
+		lock (_appState.SyncRoot)
+		{
+			if (DerivedStateOf<TState>() is { } derived)
+				derived.Set(state);
+			else
+				StoreState(state);
+			UpdateDerivedStates();
+		}
+	}
+
+	internal void StoreState<TState>(TState state) where TState : struct, Enum
+	{
 		var type = typeof(TState);
 		// Lock kept: the (Previous, Current) pair must be updated atomically so
 		// readers never observe a new Current with a stale Previous. The lock
@@ -1000,6 +1020,7 @@ public partial class App
 	public void QueueState<TState>(TState next) where TState : struct, Enum
 	{
 		var type = typeof(TState);
+		DerivedStateOf<TState>()?.ThrowIfComputed();
 		// Lock kept: this is a multi-step operation that reads the current state and
 		// conditionally writes to PendingStateChanges. It also guards the non-concurrent
 		// PendingStateChanges Dictionary and StatesProcessedThisFrame HashSet.
@@ -1065,7 +1086,7 @@ public partial class App
 		// here we only need the most recent committed values.
 		var type = typeof(TState);
 		if (!_appState.States.TryGetValue(type, out var current))
-			return false;
+			return _appState.PreviousStates.ContainsKey(type);
 
 		if (!_appState.PreviousStates.TryGetValue(type, out var previous))
 			return true;
@@ -1107,6 +1128,8 @@ public partial class App
 
 	public App AddState<TState>(TState initialState) where TState : struct, Enum
 	{
+		if (DerivedStateOf<TState>() != null)
+			throw new InvalidOperationException($"The app has {typeof(TState).Name} already, as a computed state or a sub-state.");
 		SetState(initialState);
 
 		if (!HasResource<State<TState>>())
@@ -1397,6 +1420,7 @@ public partial class App
 		where TState : struct, Enum
 	{
 		private readonly App _app;
+		private TState? _previous, _current;
 
 		public StateChangeDetector(App app)
 		{
@@ -1406,11 +1430,8 @@ public partial class App
 		public void Detect()
 		{
 			var appState = _app._appState;
-			var world = _app._world;
 			var type = typeof(TState);
-
-			TState? previousState;
-			TState? currentState;
+			_previous = _current = null;
 
 			// Lock kept: StatesProcessedThisFrame is a non-concurrent HashSet whose
 			// Contains/Add must be atomic so each state runs OnEnter/OnExit at most
@@ -1423,32 +1444,33 @@ public partial class App
 				if (appState.StatesProcessedThisFrame.Contains(type))
 					return;
 
-				if (!appState.States.TryGetValue(type, out var currentObj))
-					return;
-				if (appState.PreviousStates.TryGetValue(type, out var previousObj) && currentObj.Equals(previousObj))
+				appState.States.TryGetValue(type, out var currentObj);
+				appState.PreviousStates.TryGetValue(type, out var previousObj);
+				if (Equals(currentObj, previousObj))
 					return;
 
 				appState.StatesProcessedThisFrame.Add(type);
 
 				// Unbox while holding the lock. previousObj may be null when no prior state exists.
-				previousState = previousObj is TState p ? p : (TState?)null;
-				currentState = (TState)currentObj;
+				// currentObj is null when a derived state is no longer there.
+				_previous = (TState?)previousObj;
+				_current = (TState?)currentObj;
 			}
+		}
 
-			if (previousState.HasValue)
-			{
-				var exitKey = (type, (object)previousState.Value);
-				if (_app._onExitSystems.TryGetValue(exitKey, out var exitSystems))
-					RunTransitionBatch(_app, world, exitSystems);
-				DespawnOnExit<TState>.Despawn(world, previousState.Value);
-			}
+		public void Exit()
+		{
+			if (_previous is not { } previous)
+				return;
+			if (_app._onExitSystems.TryGetValue((typeof(TState), previous), out var systems))
+				RunTransitionBatch(_app, _app._world, systems);
+			DespawnOnExit<TState>.Despawn(_app._world, previous);
+		}
 
-			if (currentState.HasValue)
-			{
-				var enterKey = (type, (object)currentState.Value);
-				if (_app._onEnterSystems.TryGetValue(enterKey, out var enterSystems))
-					RunTransitionBatch(_app, world, enterSystems);
-			}
+		public void Enter()
+		{
+			if (_current is { } current && _app._onEnterSystems.TryGetValue((typeof(TState), current), out var systems))
+				RunTransitionBatch(_app, _app._world, systems);
 		}
 
 		// One deferred scope per OnExit / OnEnter batch, flushed at its end (Bevy applies
@@ -1913,6 +1935,8 @@ public partial class App
 		using var detectors = new PooledList<IStateChangeDetector>(_appState.StateChangeDetectors.Count);
 		lock (_appState.SyncRoot)
 		{
+			foreach (var state in _derivedStates)
+				state.TakeQueued();
 			foreach (var t in _appState.PendingStateChanges.Values)
 			{
 				transitions.Add(t);
@@ -1928,9 +1952,33 @@ public partial class App
 		{
 			transition.Apply(this);
 		}
-		foreach (var detector in detectors.AsSpan)
+		if (_derivedStates.Count == 0)
 		{
-			detector.Detect();
+			foreach (var detector in detectors.AsSpan)
+			{
+				detector.Detect();
+				detector.Exit();
+				detector.Enter();
+			}
+		}
+		else
+		{
+			// As Bevy: all is left before anything is entered, from the leaves to the root and then back.
+			lock (_appState.SyncRoot)
+				UpdateDerivedStates();
+			foreach (var detector in detectors.AsSpan)
+				detector.Detect();
+			foreach (var state in _derivedStates)
+				state.Detector.Detect();
+
+			for (var i = _derivedStates.Count - 1; i >= 0; i--)
+				_derivedStates[i].Detector.Exit();
+			foreach (var detector in detectors.AsSpan)
+				detector.Exit();
+			foreach (var detector in detectors.AsSpan)
+				detector.Enter();
+			foreach (var state in _derivedStates)
+				state.Detector.Enter();
 		}
 
 		// After processing all state transitions and running OnEnter/OnExit systems,
@@ -1939,7 +1987,10 @@ public partial class App
 		{
 			foreach (var type in _appState.StatesSet)
 			{
-				_appState.PreviousStates[type] = _appState.States[type];
+				if (_appState.States.TryGetValue(type, out var state))
+					_appState.PreviousStates[type] = state;
+				else
+					_appState.PreviousStates.TryRemove(type, out _);
 			}
 			_appState.StatesSet.Clear();
 		}

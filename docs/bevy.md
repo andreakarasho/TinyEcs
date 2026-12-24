@@ -432,6 +432,33 @@ cmd.Spawn().Insert(new DespawnOnExit<GameState>(GameState.Menu));
 It goes with its children when the state is left, after the `OnExit` systems and
 before the next state's `OnEnter` ones.
 
+#### Computed states and sub-states
+
+A **computed state** gives several values one name. A **sub-state** is there only while another state says so, and changes
+freely meanwhile:
+
+```csharp
+enum Screen { Menu, Playing, Paused }
+enum InGame { Yes }
+enum Phase { Setup, Battle, End }
+
+app.AddState(Screen.Menu);
+app.AddComputedState<InGame, Screen>(screen => screen is Screen.Playing or Screen.Paused ? InGame.Yes : null);
+app.AddSubState<Phase, InGame>(inGame => inGame == InGame.Yes ? Phase.Setup : null);
+
+app.AddSystem(SpawnWorld).OnEnter(InGame.Yes).Build();         // not again after a pause
+app.AddSystem(Fight).InStage(Stage.Update).RunIfState(Phase.Battle).Build();
+```
+
+- With null the state is not there: `app.HasState<InGame>()` and `State<InGame>.Exists` are false, `RunIfState` does not hold, `Current` throws.
+- Up to three states to go by, as in `AddComputedState<T, A, B>((a, b) => ...)`. One that is itself not there comes as null. Add them
+  first; it throws otherwise. Let the function go by its arguments alone: when it is called is not promised.
+- `NextState<Phase>` changes a sub-state. Set in the frame in which it begins, it replaces the first value; while it is not there, it does nothing.
+  A computed state cannot be set.
+- All change together, after the frame; with `app.SetState` at once. With such states in the app, everything is left before anything is entered:
+  `OnExit` from the sub-state up to what it depends on, `OnEnter` the other way. Without any, each state is left and entered in turn.
+- A source that changes while the result stays the same is no transition. Bevy runs `OnExit` and `OnEnter` again there.
+
 ### `RunIf`
 Gate a system on any system-parameter-driven condition. Multiple conditions
 must all hold for the system to run.
