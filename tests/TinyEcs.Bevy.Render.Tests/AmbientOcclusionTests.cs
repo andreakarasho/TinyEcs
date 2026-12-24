@@ -505,6 +505,8 @@ public sealed class AmbientOcclusionTests : LitScene
 	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		// Tests count its passes and draws.
+		h.CullsOnGpu(false);
 		var world = h.App.GetWorld();
 		world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) })
 			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new()) });

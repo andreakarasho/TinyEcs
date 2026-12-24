@@ -484,6 +484,7 @@ public sealed class MotionTests : LitScene
 		const string Before = "3D meshes before";
 		var device = new BlankDevice();
 		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		h.CullsOnGpu(false);
 		var world = h.App.GetWorld();
 		var camera = world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		var mesh = world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) })

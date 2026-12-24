@@ -589,6 +589,8 @@ public class PointShadowTests : LitScene
 	[GpuFact]
 	public void CastersAreCulledByFaceAndRange()
 	{
+		// The GPU finds that later: all is queued then.
+		_h.CullsOnGpu(false);
 		var bulb = Light(s_bulb with { Range = 5 }, At(0, 0, 2));
 		int[] Drawn()
 		{

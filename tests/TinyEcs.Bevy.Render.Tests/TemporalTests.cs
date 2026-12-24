@@ -708,6 +708,8 @@ public sealed class TemporalTests : LitScene
 	[GpuFact]
 	public void NoJitterOutside()
 	{
+		// It counts what is queued.
+		_h.CullsOnGpu(false);
 		var probe = new PrepassProbe(_h);
 		Wall(Unlit(Color.White));
 		// A tenth of a pixel beyond the right edge.

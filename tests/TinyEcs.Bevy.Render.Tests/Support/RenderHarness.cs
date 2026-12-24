@@ -1,3 +1,5 @@
+using TinyEcs.Bevy.Pbr;
+
 namespace TinyEcs.Bevy.Render.Tests;
 
 /// <summary>An app that renders to an image, on the device all tests share unless it is given another. It ends the threads of the executor that it is given.</summary>
@@ -34,6 +36,9 @@ public sealed class RenderHarness : IDisposable
 	public Assets<Shader> Shaders => App.GetResource<Assets<Shader>>();
 	public RenderApp Render => App.GetResource<RenderApp>();
 	internal GpuImages GpuImages => Render.App.GetResource<GpuImages>();
+
+	/// <summary>Lets the GPU cull the 3D meshes of every list from now on, or the CPU.</summary>
+	public void CullsOnGpu(bool isOnGpu) => Render.App.GetResource<CullingSettings>().Mode = isOnGpu ? CullingMode.Always : CullingMode.Never;
 
 	public ulong SpawnCamera(int order, ClearColorConfig clear, Viewport? viewport = null, Handle<Image>? target = null)
 		=> Spawn(new Camera2d(), new Camera { Order = order, ClearColor = clear, Viewport = viewport, Target = new() { Image = target ?? Target } });

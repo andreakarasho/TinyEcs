@@ -121,6 +121,8 @@ public class MeshGroupTests
 	private static RenderHarness Cubes(BlankDevice device, int count, int materials, out Handle<Mesh>[] meshes, out Handle<StandardMaterial>[] paint)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		// Tests count the instances of its draws.
+		h.CullsOnGpu(false);
 		var world = h.App.GetWorld();
 		world.Entity().Set(Transform.FromXYZ(0, 0, 40)).Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		meshes = [.. Enumerable.Range(0, 2).Select(_ => h.App.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()))];

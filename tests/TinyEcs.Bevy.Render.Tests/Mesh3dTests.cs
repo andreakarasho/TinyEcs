@@ -314,6 +314,8 @@ public class Mesh3dTests : Scene3d
 	[GpuFact]
 	public void OutOfViewIsNotQueued()
 	{
+		// The GPU finds that later: all is queued then.
+		_h.CullsOnGpu(false);
 		// A material for each: those that share one are one item.
 		Handle<StandardMaterial> Paint() => Standard.Add(Unlit(Color.Red));
 		var cube = Meshes.Add(Mesh.Cuboid());

@@ -507,6 +507,8 @@ public sealed class PrepassTests : LitScene
 	private static (RenderHarness, EntityView Camera) Blank(BlankDevice device, bool hasEffect = true)
 	{
 		var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		// Tests count its passes and draws.
+		h.CullsOnGpu(false);
 		var world = h.App.GetWorld();
 		var camera = world.Entity().Set(At(0, 0, 5)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { Target = new() { Image = h.Target } });
 		if (hasEffect)
