@@ -131,6 +131,7 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
 		ExtractedAssets<T>.AddTo(app);
+		MeshCaster.AddMaterial<T>(app);
 		var list = new MeshList<T>(render.Device.Errors);
 		render.App.AddResource(list);
 		// Threads look for these, and may not be the first to ask for them.

@@ -233,6 +233,11 @@ internal struct MeshInstance
 		new(VertexFormat.Float32x3, 24, 5), new(VertexFormat.Float32x3, 36, 6),
 	]);
 
+	// Of the volume of the axes, each divided by its largest number: with less they are taken to lie in a plane. Below a parent that is flat, rounding leaves some 1e-7 instead of 0, and
+	// the error of an inverse is that divided by the volume. Of 4,000 turned bars, 2 long, none missed its box by more than 0.0015 with this limit, but by 0.02 with 1e-6 and by 2.5 with 1e-7.
+	// That is with both joints below the flat parent; with joints anywhere it was 0.021 at a height of 1e-6.
+	private const float Flattest = 1e-5f;
+
 	public Vector3 XAxis, YAxis, ZAxis, Origin;
 
 	public MeshInstance(in Matrix4x4 world)
@@ -249,6 +254,19 @@ internal struct MeshInstance
 	/// <summary>Where a point of the mesh is in the world. It rounds as the matrix does, so that what is as deep as something else stays so.</summary>
 	public readonly Vector3 Transform(Vector3 point)
 		=> Vector3.Transform(point, new Matrix4x4(XAxis.X, XAxis.Y, XAxis.Z, 0, YAxis.X, YAxis.Y, YAxis.Z, 0, ZAxis.X, ZAxis.Y, ZAxis.Z, 0, Origin.X, Origin.Y, Origin.Z, 1));
+
+	/// <summary>The way back from the world, without the <see cref="Origin"/>. False when the axes lie in a plane, or nearly, or are no numbers.</summary>
+	// Not Matrix4x4.Invert, which only refuses a determinant of 0: one that rounding left gives an inverse of any numbers, and that of small or large axes is none that a float holds.
+	public readonly bool TryInvertAxes(out Matrix4x4 inverse)
+	{
+		static float Largest(Vector3 axis) => MathF.Max(MathF.Abs(axis.X), MathF.Max(MathF.Abs(axis.Y), MathF.Abs(axis.Z)));
+		var (sizeX, sizeY, sizeZ) = (Largest(XAxis), Largest(YAxis), Largest(ZAxis));
+		Vector3 x = XAxis / sizeX, y = YAxis / sizeY, z = ZAxis / sizeZ;
+		var volume = Vector3.Dot(Vector3.Cross(x, y), z);
+		Vector3 toX = Vector3.Cross(y, z) / volume / sizeX, toY = Vector3.Cross(z, x) / volume / sizeY, toZ = Vector3.Cross(x, y) / volume / sizeZ;
+		inverse = new(toX.X, toY.X, toZ.X, 0, toX.Y, toY.Y, toZ.Y, 0, toX.Z, toY.Z, toZ.Z, 0, 0, 0, 0, 1);
+		return MathF.Abs(volume) > Flattest;
+	}
 }
 
 internal struct ExtractedMesh<T> where T : struct, IMaterial2d<T>

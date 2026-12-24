@@ -130,11 +130,6 @@ internal sealed class JointBoxes
 /// </summary>
 internal sealed class SkinBounds
 {
-	// Of the volume of the axes of an entity, each divided by its largest number: with less they are taken to lie in a plane. Below a parent that is flat, rounding leaves some 1e-7 instead of 0, and
-	// the error of an inverse is that divided by the volume. Of 4,000 turned bars, 2 long, none missed its box by more than 0.0015 with this limit, but by 0.02 with 1e-6 and by 2.5 with 1e-7.
-	// That is with both joints below the flat parent; with joints anywhere it was 0.021 at a height of 1e-6.
-	private const float Flattest = 1e-5f;
-
 	private readonly JointBoxes _boxes;
 	private readonly QueryRows _walk = new();
 	private readonly Action<int, int> _place;
@@ -225,7 +220,7 @@ internal sealed class SkinBounds
 	// In the space of the entity. Everywhere when that is not known or too large to be computed with, and for what is not drawn.
 	private static Aabb Around(ReadOnlySpan<Aabb> boxes, in Aabb moves, in SkinnedMesh skin, in Matrix4x4 world, ref JointWorlds joints)
 	{
-		if (skin.InverseBindposes is not { } bindposes || skin.Joints is not { } ids || boxes.Length > Math.Min(bindposes.Length, ids.Length) || !TryInvertAxes(new(world), out var fromWorld))
+		if (skin.InverseBindposes is not { } bindposes || skin.Joints is not { } ids || boxes.Length > Math.Min(bindposes.Length, ids.Length) || !new MeshInstance(world).TryInvertAxes(out var fromWorld))
 			return Aabb.Everywhere;
 
 		Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
@@ -246,18 +241,5 @@ internal sealed class SkinBounds
 			(min, max) = (Vector3.Min(min, center - half), Vector3.Max(max, center + half));
 		}
 		return Checked(new() { Center = (min + max) / 2, HalfExtents = (max - min) / 2 }, world);
-	}
-
-	// Not Matrix4x4.Invert, which only refuses a determinant of 0: one that rounding left gives an inverse of any numbers, and that of small or large axes is none that a float holds.
-	private static bool TryInvertAxes(in MeshInstance world, out Matrix4x4 inverse)
-	{
-		static float Largest(Vector3 axis) => MathF.Max(MathF.Abs(axis.X), MathF.Max(MathF.Abs(axis.Y), MathF.Abs(axis.Z)));
-		var (sizeX, sizeY, sizeZ) = (Largest(world.XAxis), Largest(world.YAxis), Largest(world.ZAxis));
-		Vector3 x = world.XAxis / sizeX, y = world.YAxis / sizeY, z = world.ZAxis / sizeZ;
-		var volume = Vector3.Dot(Vector3.Cross(x, y), z);
-		Vector3 toX = Vector3.Cross(y, z) / volume / sizeX, toY = Vector3.Cross(z, x) / volume / sizeY, toZ = Vector3.Cross(x, y) / volume / sizeZ;
-		inverse = new(toX.X, toY.X, toZ.X, 0, toX.Y, toY.Y, toZ.Y, 0, toX.Z, toY.Z, toZ.Z, 0, 0, 0, 0, 1);
-		// False too when it is no number.
-		return MathF.Abs(volume) > Flattest;
 	}
 }
