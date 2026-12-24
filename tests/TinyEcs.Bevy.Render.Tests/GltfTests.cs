@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Pbr;
 using TinyEcsRender;
@@ -652,7 +653,7 @@ public sealed class GltfTests : IDisposable
 	public void LoaderDeclaresItsAccess()
 	{
 		var access = new GltfLoader().GetAccess();
-		Assert.Equal(new HashSet<Type> { typeof(Assets<Image>), typeof(Assets<Mesh>), typeof(Assets<StandardMaterial>) }, access.WriteResources);
+		Assert.Equal(new HashSet<Type> { typeof(Assets<Image>), typeof(Assets<Mesh>), typeof(Assets<StandardMaterial>), typeof(Assets<AnimationClip>), typeof(Assets<AnimationGraph>) }, access.WriteResources);
 		Assert.Empty(access.ReadResources);
 
 		Assert.False(RunTogether((Res<Assets<Mesh>> _, Barrier both) => both.SignalAndWait(300), new Assets<Mesh>()));

@@ -219,6 +219,10 @@ public enum VertexFormat : byte
 	Uint32,
 	/// <summary>Four bytes, each from 0 to 1 in the shader: a colour.</summary>
 	Unorm8x4,
+	/// <summary>Four numbers of 16 bits: a <c>vec4u</c>.</summary>
+	Uint16x4,
+	/// <summary>Four numbers of 16 bits, each from 0 to 1 in the shader: a <c>vec4f</c>.</summary>
+	Unorm16x4,
 }
 
 /// <summary>How a pipeline blends and uses depth.</summary>

@@ -86,7 +86,8 @@ public struct AlphaMode
 /// mask, nothing of what is opaque, and otherwise what has less than 0.05 of alpha. <c>tinyecs_prepass_output(in: VertexOutput, world_normal: vec3f) -> tinyecs_PrepassOutput</c>
 /// is what such a shader returns.</item>
 /// <item><c>VertexInput { position, uv, color, normal, tangent, .. }</c> and <c>mesh3d_vertex(in: VertexInput) -> VertexOutput</c>:
-/// what the vertex shader gets, and what it returns when none is given.</item>
+/// what the vertex shader gets, and what it returns when none is given. For a mesh with a <see cref="SkinnedMesh"/> both have the define <c>SKINNED</c>, and <c>mesh3d_vertex</c>
+/// bends it: a shader that calls it needs no change, and what it does to <c>x_axis</c> to <c>origin</c> before does not count there. One that places a vertex without it draws the mesh unbent.</item>
 /// </list>
 /// Give no function of your own the name of one that is declared here.
 /// A fragment shader that is to be lit starts with <c>#import tinyecs::pbr</c> instead, which declares all of the above and:
@@ -129,26 +130,47 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
 		ExtractedAssets<T>.AddTo(app);
-		render.App.AddResource(new MeshList<T>(render.Device.Errors));
+		var list = new MeshList<T>(render.Device.Errors);
+		render.App.AddResource(list);
 		// Threads look for these, and may not be the first to ask for them.
 		app.GetWorld().IsTag<NotShadowCaster>();
 		app.GetWorld().IsTag<NotShadowReceiver>();
-		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader, PrepassFragmentShader));
+		var gpuMaterials = render.Own(new GpuMaterials<T, Kind3d<T>>(render.App, FragmentShader, [render.App.GetResource<LightUniforms>().Layout], Mesh3dDrawer<T>.Buffers));
+		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader, PrepassFragmentShader, gpuMaterials, list));
+		var bentList = new MeshList<T>(render.Device.Errors, isBent: true);
+		var bent = render.Own(new BentMeshes<T>(bentList, new(render, VertexShader, FragmentShader, PrepassFragmentShader, gpuMaterials, bentList, render.App.GetResource<SkinMatrices>())));
 		// Both read here, not as parameters: that would count as a write, and keep the materials from being copied at the same time.
 		var lights = render.App.GetResource<ExtractedLights>();
 		var prepasses = render.App.GetResource<Prepasses>();
 
 		app.AddSystem((
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+				Filter<Without<SkinnedMesh>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
-			RenderRes<MeshList<T>> list) => list.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses))
-			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).Before(PrepassSets.Remembered).Build();
+				Filter<Without<SkinnedMesh>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
+				Filter<With<SkinnedMesh>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentCulled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
+				Filter<With<SkinnedMesh>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentUnculled,
+			RenderRes<MeshList<T>> plain, RenderRes<BentMeshes<T>> skinned) =>
+			{
+				// One after the other: each takes all threads.
+				plain.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses);
+				skinned.Value.List.Extract(app, bentCulled.Inner, bentUnculled.Inner, lights.HasShadows, prepasses);
+			})
+			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).After(SkinMatrices.Extracted).Before(PrepassSets.Remembered).Build();
 
-		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<MeshList<T>> list, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases)
-				=> drawer.Queue(materials.Value, list.Value, views.Value.Views, extra.Value.Views, phases.Value))
+		render.App.AddSystem((Res<ExtractedAssets<T>> materials, Res<MeshList<T>> _, Res<SkinMatrices> _, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<RenderPhases> phases) =>
+			{
+				gpuMaterials.Prepare(materials.Value);
+				drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
+				bent.Drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
+			})
 			.InStage(RenderSteps.Queue).Build();
-		render.App.AddSystem(() => drawer.Upload()).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
+		render.App.AddSystem(() =>
+		{
+			drawer.Upload();
+			bent.Drawer.Upload();
+		}).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
 	}
 }

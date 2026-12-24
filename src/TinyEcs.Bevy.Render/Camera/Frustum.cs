@@ -15,12 +15,20 @@ public struct Aabb
 	/// <summary>From the middle to the sides.</summary>
 	public Vector3 HalfExtents;
 
+	/// <summary>Without an end on any side, for what is never to be culled.</summary>
+	internal static readonly Aabb Everywhere = new() { HalfExtents = new(float.PositiveInfinity) };
+
+	/// <summary>Whether it is that. It is seen wherever its entity is, also when that has a scale of 0 or is nowhere.</summary>
+	internal readonly bool IsEverywhere => HalfExtents == new Vector3(float.PositiveInfinity);
+
 	/// <summary>False when all of it is farther from a point than that. True also for some boxes that are turned and barely farther.</summary>
 	/// <param name="world">The entity's <see cref="GlobalTransform"/>.</param>
 	/// <param name="point">In the world.</param>
 	/// <param name="range">The distance.</param>
 	internal readonly bool IsWithin(in Matrix4x4 world, Vector3 point, float range)
 	{
+		if (IsEverywhere)
+			return true;
 		// Of the box around it that is not turned. An infinite side would be multiplied by 0.
 		var half = Vector3.Min(HalfExtents, new(1e30f));
 		half = Vector3.Abs(new Vector3(world.M11, world.M12, world.M13) * half.X) + Vector3.Abs(new Vector3(world.M21, world.M22, world.M23) * half.Y)
@@ -80,6 +88,8 @@ internal struct Frustum
 	/// <param name="world">The entity's <see cref="GlobalTransform"/>.</param>
 	public readonly bool Intersects(in Aabb box, in Matrix4x4 world)
 	{
+		if (box.IsEverywhere)
+			return true;
 		var center = new Vector4(Vector3.Transform(box.Center, world), 1);
 		// An infinite side would be multiplied by 0.
 		var half = Vector3.Min(box.HalfExtents, new(1e30f));

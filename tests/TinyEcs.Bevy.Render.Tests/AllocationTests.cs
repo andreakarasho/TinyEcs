@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
@@ -110,13 +111,13 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes and the screen.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the stripes, the screen and the bar that bends. The other bar blends.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 6 : 5, 1, 3), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 7 : 6, 1, 4), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
-		Assert.Equal(isOnGpu, render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu);
+		Assert.Equal((isOnGpu, isOnGpu), (render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu, render.GetResource<BentMeshes<StandardMaterial>>().Drawer.IsOnGpu));
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
 		var prepasses = render.GetResource<Prepasses>();
@@ -151,6 +152,120 @@ public sealed class AllocationTests : UiScene
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
+	}
+
+	[Fact]
+	public void FadingCharactersAllocateNothing()
+	{
+		const int characters = 100, targets = 20;
+		using var executor = new ThreadedSystemExecutor(4);
+		var app = new App(new World(), executor) { FewThings = 1000 };
+		app.AddPlugin(new AnimationPlugin());
+		var world = app.GetWorld();
+		var ids = Enumerable.Range(0, targets).Select(i => AnimationTargetId.FromNames($"bone {i}")).ToArray();
+		Handle<AnimationClip> Clip(float x)
+		{
+			var clip = new AnimationClip();
+			foreach (var id in ids)
+			{
+				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
+				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
+			}
+			return app.GetResource<Assets<AnimationClip>>().Add(clip);
+		}
+		var tree = new AnimationGraph();
+		var both = tree.AddAdditiveBlend(1, tree.Root);
+		var moves = tree.AddBlend(1, both);
+		AnimationNodeIndex[] nodes = [tree.AddClip(Clip(1), 1, moves), tree.AddClip(Clip(2), 1, moves), tree.AddClip(Clip(3), 1, moves)];
+		var breath = tree.AddClip(Clip(4), 0.5f, both);
+		tree.AddTargetToMaskGroup(ids[0], 5);
+		tree.SetMask(breath, 5);
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(tree);
+
+		// One value for all, and a fade that outlasts the test.
+		AnimationPlayer player = new();
+		AnimationTransitions transitions = new();
+		transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
+		transitions.Play(ref player, nodes[1], TimeSpan.FromDays(1)).Repeat();
+		player.Play(breath).Repeat();
+		var last = default(EntityView);
+		for (var i = 0; i < characters; i++)
+		{
+			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
+			foreach (var id in ids)
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID });
+		}
+		app.GetResource<Time>().Frame = 1f / 64;
+		Assert.Equal(10, app.PartsFor(characters * targets));
+
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var before = last.Get<Transform>().Translation.X;
+		app.Update();
+		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
+
+		// Nor when what plays is started anew in each frame, and fades there and back.
+		var frame = 0;
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>> characters) =>
+		{
+			// Halfway to the second in 32 frames, then 8 back and 8 there: neither is ever at 0, where it would be stopped.
+			var node = ++frame == 1 ? 0 : frame <= 33 ? 1 : frame / 8 % 2;
+			foreach (var (player, transitions) in characters)
+			{
+				player.Ref.Start(nodes[2]);
+				transitions.Ref.Play(ref player.Ref, nodes[node], TimeSpan.FromSeconds(1)).Repeat();
+			}
+		}).InStage(Stage.Update).Build();
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var one = world.Get<AnimationPlayer>(last.Get<AnimatedBy>().Player);
+		Assert.All(nodes[..2], node => Assert.InRange(one.Animation(node)!.Weight, 0.3f, 0.7f));
+	}
+
+	private record struct Step(int Foot);
+
+	/// <summary>The bytes of warm frames of 100 characters, whose clip is as long as a frame when <paramref name="isShort"/>.</summary>
+	private static long BytesOfEvents(bool hasEvents, bool isShort, bool emitsItself)
+	{
+		const float seconds = 1f / 64;
+		var app = new App(ThreadingMode.Single);
+		app.AddPlugin(new AnimationPlugin());
+		var clip = new AnimationClip { Duration = isShort ? seconds : 1000 };
+		if (hasEvents)
+		{
+			clip.AddEvent(0, new Step(1));
+			if (!isShort)
+				clip.AddEvent(1000, new Step(2));
+		}
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node));
+		for (var i = 0; i < 100; i++)
+		{
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+			app.GetWorld().Entity().Set(player).Set(new AnimationGraphHandle { Graph = graph });
+		}
+		if (emitsItself)
+			app.AddSystem((Query<Data<AnimationPlayer>> players, Commands commands) =>
+			{
+				foreach (var (entity, _) in players)
+					commands.Entity(entity.Ref).EmitTrigger(new Step(1));
+			}).InStage(Stage.PostUpdate).Build();
+		var (seen, frames) = (0, 0);
+		app.AddObserver<On<Step>>(step => seen += step.Event.Foot);
+		app.AddSystem((Res<Time> _) => { frames++; }).InStage(Stage.Update).Build();
+		app.GetResource<Time>().Frame = seconds;
+		var bytes = WorkerBytes.OfWarmFrames(app);
+		// The long one passes that at its start only.
+		Assert.Equal(isShort ? 100 * frames : 100, seen);
+		return bytes;
+	}
+
+	[Fact]
+	public void EventsThatAreNotPassedAllocateNothing() => Assert.Equal(0, BytesOfEvents(hasEvents: true, isShort: false, emitsItself: false));
+
+	[Fact]
+	public void EventAllocatesWhatATriggerDoes()
+	{
+		var bytes = BytesOfEvents(hasEvents: false, isShort: true, emitsItself: true);
+		Assert.InRange(BytesOfEvents(hasEvents: true, isShort: true, emitsItself: false), 1, bytes);
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));
