@@ -233,6 +233,72 @@ public class DocExamples
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
 	}
 
+	private struct PhysicsGizmos;
+
+	private struct Speed
+	{
+		public Vector3 Value;
+	}
+
+	[GpuFact]
+	public void GizmosIn3d()
+	{
+		using var h = new RenderHarness(100, 100, camera: false);
+		var app = h.App;
+		app.GetWorld().Entity().Set(Transform.FromXYZ(0, 6, 8).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new Camera3d())
+			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		app.GetWorld().Entity().Set(Transform.FromXYZ(1, 1, 0)).Set(new Speed { Value = new(-3, 0, 0) });
+		app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+		{
+			gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+			foreach (var (_, global, velocity) in movers)
+			{
+				var at = global.Ref.Translation;
+				gizmos.Axes(global.Ref.Value, 1);
+				gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+				gizmos.Sphere(at, 2, Color.Green);
+			}
+		})
+		.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var pixels = Enumerable.Range(0, 10_000).Select(i => h.Pixel(i % 100, i / 100)).ToArray();
+		Assert.Contains(pixels, p => p.R > 200 && p.G < 50);
+		Assert.Contains(pixels, p => p.G > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.B > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.R > 40 && p.R == p.G && p.G == p.B);
+	}
+
+	[GpuFact]
+	public void GizmoSettings()
+	{
+		using var h = new RenderHarness(60, 60);
+		var app = h.App;
+		app.GetWorld().Entity(h.Camera).Set(Msaa.Off);
+		app.AddSystem((ResMut<GizmoConfigStore> store) =>
+		{
+			var config = store.Value.Config<PhysicsGizmos>();
+			config.Line.Width = 4;                        // physical pixels, 2 unless set
+			config.DepthBias = -1;                        // over what is in front of them, in 3D
+			config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+			store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+			store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+		app.AddSystem((Gizmos gizmos) => gizmos.Line2d(new(-10, 10), new(10, 10), Color.Green)).InStage(Stage.Update).Build();
+		h.Spawn(Sprite.FromColor(Color.Black, new(10, 10)), Transform.FromXY(0, -20));
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal(4, Enumerable.Range(0, 40).Count(y => h.Pixel(30, y) != (0, 0, 0, 255)));
+		Assert.Contains(Enumerable.Range(40, 20), y => h.Pixel(30, y) != (0, 0, 0, 255)); // the box of the sprite
+	}
+
 	private struct Score
 	{
 		public int Points;

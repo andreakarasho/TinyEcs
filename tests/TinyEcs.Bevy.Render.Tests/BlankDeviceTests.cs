@@ -984,6 +984,8 @@ public sealed class BlankDeviceTests
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
 			Texts();
+			app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
+			app.AddSystem((Gizmos gizmos) => gizmos.Sphere(default, 1, Color.Red, 32 * _h.App.GetResource<Assets<Mesh>>().Count)).InStage(Stage.Update).Build();
 			Meshes(photo, picture);
 			Bars();
 			Cubes(photo, picture);
@@ -1215,7 +1217,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
@@ -1261,6 +1263,30 @@ public sealed class BlankDeviceTests
 		h.Frame();
 		Assert.Equal(3, device.Draws);
 		Assert.True(OfText().Length > 3);
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Fact]
+	public void WithoutGizmosNothingOfThem()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		h.Spawn(Sprite.FromColor(Color.Red, new(10, 10)));
+		var draws = false;
+		h.App.AddSystem((Gizmos gizmos) =>
+		{
+			if (draws)
+				gizmos.Line2d(default, Vector2.One, Color.Red);
+		}).InStage(Stage.Update).Build();
+		h.Frame();
+		h.Frame();
+		Assert.DoesNotContain(device.Live, label => label.Contains("gizmos"));
+		Assert.Equal(2, device.Draws);
+		draws = true;
+		h.Frame();
+		Assert.Equal(3, device.Draws);
+		Assert.Contains("gizmos", device.Live);
 		Assert.Empty(h.Errors);
 		Assert.Empty(device.Mistakes);
 	}

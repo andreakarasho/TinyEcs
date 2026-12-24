@@ -427,7 +427,7 @@ app.GetResource<SdlWindow>().Dispose();
   a small one, can come out in the wrong order.
 
 The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--screenshot out.png` writes a
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -1202,6 +1202,67 @@ commands.Spawn()
 `CalculateBounds`, `Propagate` and `Check` of `VisibilitySystems`, after
 `TransformSystems.Propagate`. A system that computes `Bounds2d` joins `CalculateBounds`.
 
+## Gizmos
+
+Lines to see what a game does: take `Gizmos` in any system, and what you draw is there for this frame, in 2D and in 3D cameras.
+
+```csharp
+app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+{
+    gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+    foreach (var (_, global, velocity) in movers)
+    {
+        var at = global.Ref.Translation;
+        gizmos.Axes(global.Ref.Value, 1);
+        gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+        gizmos.Sphere(at, 2, Color.Green);
+    }
+})
+.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+```
+
+| Call | Draws |
+|---|---|
+| `Line`, `Line2d` | A line. |
+| `Rect`, `Rect2d`, `Circle`, `Circle2d` | A rectangle or a circle around a point, in the plane of X and Y before its rotation. |
+| `Arc2d`, `Arc3d` | A part of a circle: from the top, or from X around Y, counter-clockwise for an angle above 0. |
+| `Sphere` | Three circles. |
+| `Cuboid` | The unit cube with a `Transform`, or the matrix of a `GlobalTransform`. |
+| `Grid`, `Grid2d` | The lines between cells; with `outerEdges: true` those around them too. |
+| `Arrow`, `Arrow2d` | A line with a tip. |
+| `Axes`, `Axes2d` | The axes of a transform: X red, Y green, Z blue. |
+
+What ends in `2d` takes a `Vector2` and lies at a Z of 0. How the lines look is a setting of their group, in the resource `GizmoConfigStore`. `Gizmos` has one, and a struct of yours names another:
+
+```csharp
+struct PhysicsGizmos;
+
+app.AddSystem((ResMut<GizmoConfigStore> store) =>
+{
+    var config = store.Value.Config<PhysicsGizmos>();
+    config.Line.Width = 4;                        // physical pixels, 2 unless set
+    config.DepthBias = -1;                        // over what is in front of them, in 3D
+    config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+    store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+    store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+})
+.InStage(Stage.Startup).Build();
+app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+```
+
+- **All off:** `store.Value.Enabled = false`.
+- **`DepthBias`** goes from -1 to 1. At 0 what is in front of a line hides it, at -1 nothing does; a little below 0, as -0.1, shows a line that lies on a surface whole. 2D cameras always draw the lines over everything.
+- **Boxes.** `AabbGizmoConfigGroup` shows what an entity is culled by, if some camera sees it: its `Aabb` in 3D cameras, its `Bounds2d` in 2D ones. `DefaultColor` gives all of them one colour.
+- **Which cameras.** Every one that has a layer of the group, 2D and 3D: with one of each, give the group a layer that only one of them has.
+- **Several systems** draw at the same time, without waiting for each other. The lines come in the order in which the systems were added, the last on top. A system that takes `ResMut<GizmoConfigStore>` runs
+  alone among them. Do not share one `Gizmos` between threads of your own.
+- **Effects.** The lines are the last thing in the pass of a camera, as in Bevy. Bloom, TAA, motion blur, depth of field, the tone curve and FXAA come after them, and change them as anything else: a colour
+  is not exactly the one you gave when the camera has `Hdr`. They write no depth, so to an effect that reads it they are as far as what is behind them. The UI is drawn over them.
+- **For this frame** means until it is drawn. What is drawn in a [schedule](#schedules) of yours, as a fixed step, is there only in frames in which it ran.
+- A line with an end that is infinite or not a number is left out. One that begins behind the camera is cut where the view begins.
+- Not there yet, unlike in Bevy: dashed lines, joints between lines, colours that change along a line, a width in metres, gizmos that stay, `ShowAabbGizmo` for a single entity, and those of lights.
+
 ## The UI
 
 `UiRenderPlugin` paints everything of [the UI](ui.md) over the cameras, and feeds it the size
@@ -1398,7 +1459,7 @@ Look in this order. What is marked *silent* is not reported, as it can be meant:
    material. *Silent.*
 6. **Where it is.** Too far or behind: a camera looks along its -Z, from `Near` to `Far`, 0.1 to 1000 metres for a `Camera3d`. One without a `Transform`
    of yours is at the origin, inside of what is there too. In 2D one unit is a pixel, so a mesh of size 1 is a dot. A scale of 0, as in
-   `default(Transform)`, shows nothing. *Silent.*
+   `default(Transform)`, shows nothing. *Silent.* The [boxes of everything](#gizmos) show where things are.
 7. **The side.** The back of a triangle is not drawn: a `Mesh.Plane3d` cannot be seen from below. `CullMode.None` shows both.
 8. **Hidden.** A `Visibility.Hidden` of it or of a parent, or `RenderLayers` that it shares with no camera. *Silent.*
 9. **Covered.** A camera of a higher `Order` clears what those before it drew, unless its `ClearColor` is `ClearColorConfig.None`.

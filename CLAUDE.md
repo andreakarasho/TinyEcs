@@ -366,7 +366,7 @@ app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only (Vulkan, DX12).
 
-- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Font` and `Text2d`, `Mesh2d`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
+- `TinyEcs.Bevy.Render` — cameras, visibility, sprites, `Font` and `Text2d`, `Mesh2d`, `Gizmos`, `IMaterial2d<T>`, the render app. Knows no graphics library, no window library and no UI.
 - `TinyEcs.Bevy.Render.Wgpu` — `WgpuPlugin` opens a `WgpuDevice` and adds `RenderPlugin` with it. The only project that uses wgpu; it sees no internals of `Render`.
 - `TinyEcs.Bevy.Pbr` — `PbrPlugin`: `Mesh3d`, `StandardMaterial`, `IMaterial<T>`, `PointLight`, `SpotLight`, `DirectionalLight`, ambient light; shadows of the first three (`ShadowRender.cs`: maps are views in `ExtraViews`, drawn anew each frame into the layers of a `ShadowTexture`: one for spot and directional lights, one of cubes for point lights; `Cascades.cs` is the maths of directional ones). Shaders import `tinyecs::pbr` to be lit. The lights of a camera are at `@group(3)`, written before the passes (`LightRender.cs`): suns, shadow matrices and fog in one uniform, point and spot lights in three storage buffers (lights, clusters, indices). In each cluster those that cast come first and have a loop of their own in the shader, which DX12 needs to be fast. `GeneratedEnvironmentMapLight` lights from a cube image: `EnvironmentRender.cs` filters it once into two cubes. `DistanceFog` (`Fog.cs`) is a part of the same uniform. `Skybox` is an `IDrawer`, the first of what is transparent. `Prepass.cs` draws depth, normal and motion before the lit pass, for `AmbientOcclusion.cs`, `TemporalAntiAliasing.cs`, `MotionBlur.cs` and `DepthOfField.cs`: a camera without one of these has none. `Support/LightMath.cs` in the tests is the same formulas on the CPU.
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
@@ -394,6 +394,12 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - The prepass draws the lists `Opaque` and `AlphaMask` a second time, with the drawers that are an `IPrepassDrawer`: only that of `Mesh3d`. The lit pass goes on with its depth. `Prepasses` keeps the `CameraRecord` of each camera: its matrix of the last frame and the history of TAA.
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
+
+**Text and gizmos** (`Text/`, `Gizmos/` of `Render`; neither records anything while there is none):
+- Letters of a `Text2d` are made in the size a camera shows them in (`Text2dDrawer.GlyphSize`), for each camera anew, and upright ones begin at whole pixels: `LettersAreAsTheFontMakesThem` compares them with the font.
+- A `Gizmos<T>` has a list of its own that no other thread writes, and tells `GizmoConfigStore` of it at the first line of a frame; `ExtractedGizmos` empties them all. They are drawn in the order the parameters were made.
+- `vertex` in `GizmoRender.cs` cuts a line at the near plane before it divides by w. Gizmos have a Z of infinity in `Transparent`: the last of a pass.
+- `AabbGizmoConfigGroup.DrawAll` shows the boxes things are culled by; in the 3D sample the key G or `--gizmos`.
 
 **Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
 - A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
@@ -429,7 +435,7 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080, --gizmos
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.

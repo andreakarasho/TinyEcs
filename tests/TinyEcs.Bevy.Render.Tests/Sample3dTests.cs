@@ -41,6 +41,8 @@ public class Sample3dTests
 		var options = Options.Parse(["--size", "1920x1080", "--sky", "a.hdr"], out _)!.Value;
 		Assert.Equal((new(1920, 1080), "a.hdr"), (options.Size, options.Sky));
 		Assert.Equal(new(1280, 720), Options.Parse([], out _)!.Value.Size);
+		Assert.False(options.Gizmos);
+		Assert.Equal((true, 3), Options.Parse(["--gizmos", "--frames", "3"], out _) is { } some ? (some.Gizmos, some.Frames) : default);
 		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
 			Assert.Null(Options.Parse(["--size", wrong], out _));
 		Assert.Null(Options.Parse(["--sky"], out _));
