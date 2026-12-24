@@ -86,3 +86,57 @@ internal struct MeshSurface
 		return null;
 	}
 }
+
+/// <summary>What bends a vertex: 16 bytes, no padding.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct MeshJoints
+{
+	/// <summary>How a shader reads them.</summary>
+	public static readonly VertexBuffer Buffer = new(16, PerInstance: false, [new(VertexFormat.Uint16x4, 0, 11), new(VertexFormat.Unorm16x4, 8, 12)]);
+
+	/// <summary>0 for one without weight.</summary>
+	public VertexJoints Joints;
+	/// <summary>Of 65535, which they add up to.</summary>
+	public ushort WeightA, WeightB, WeightC, WeightD;
+
+	/// <summary>
+	/// What moves a vertex, on the CPU as on the GPU: a weight that is below 0 or not finite counts as 0, they are divided by their sum, and when all are 0 the first
+	/// joint has all.
+	/// </summary>
+	internal static MeshJoints Of(VertexJoints joints, Vector4 weights)
+	{
+		// The sum of four floats fits into a double, however large or small they are.
+		static double Clean(float weight) => float.IsFinite(weight) && weight > 0 ? weight : 0;
+		var (a, b, c, d) = (Clean(weights.X), Clean(weights.Y), Clean(weights.Z), Clean(weights.W));
+		var sum = a + b + c + d;
+		if (sum == 0)
+			(a, sum) = (1, 1);
+
+		Span<int> parts = [Part(a), Part(b), Part(c), Part(d)];
+		int Part(double weight) => (int)Math.Round(weight / sum * ushort.MaxValue);
+		// What rounding leaves goes to the largest, where it matters least.
+		var (largest, left) = (0, (int)ushort.MaxValue);
+		for (var i = 0; i < parts.Length; i++)
+		{
+			left -= parts[i];
+			if (parts[i] > parts[largest])
+				largest = i;
+		}
+		parts[largest] += left;
+		return new()
+		{
+			Joints = new(parts[0] > 0 ? joints.A : (ushort)0, parts[1] > 0 ? joints.B : (ushort)0, parts[2] > 0 ? joints.C : (ushort)0, parts[3] > 0 ? joints.D : (ushort)0),
+			WeightA = (ushort)parts[0], WeightB = (ushort)parts[1], WeightC = (ushort)parts[2], WeightD = (ushort)parts[3],
+		};
+	}
+
+	/// <summary>Replaces <paramref name="into"/> by those of a mesh that has them and that <see cref="MeshVertex.Pack"/> found nothing wrong with.</summary>
+	internal static void Pack(Mesh source, List<MeshJoints> into)
+	{
+		var (joints, weights) = (source.Joints!, source.JointWeights!);
+		CollectionsMarshal.SetCount(into, joints.Length);
+		var packed = CollectionsMarshal.AsSpan(into);
+		for (var i = 0; i < packed.Length; i++)
+			packed[i] = Of(joints[i], weights[i]);
+	}
+}

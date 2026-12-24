@@ -36,8 +36,7 @@ internal struct CullBounds
 			isCulled = false;
 			Vector3 c = Vector3.Abs(center), h = Vector3.Abs(half);
 			// What is not a number is outside of everything.
-			if (!(IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin))
-				|| float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z))
+			if (!box.IsEverywhere && (!IsFinite(world) || float.IsNaN(c.X + c.Y + c.Z + h.X + h.Y + h.Z)))
 				layers.Mask = 0;
 		}
 		if (!isCulled)
@@ -62,6 +61,7 @@ internal struct CullBounds
 
 	// Not by their sum, as ExtractedLight.IsFinite: two that are finite may be infinite together.
 	internal static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+	internal static bool IsFinite(in MeshInstance world) => IsFinite(world.XAxis) && IsFinite(world.YAxis) && IsFinite(world.ZAxis) && IsFinite(world.Origin);
 }
 
 /// <summary>What a camera or a shadow map sees, as the shader takes it: 128 bytes. All numbers are finite.</summary>
@@ -334,7 +334,8 @@ internal sealed class CpuCulling
 
 	/// <summary>
 	/// Finds what each view sees, one view after another. The first <paramref name="cameras"/> views get their places in <paramref name="before"/>
-	/// too, the same as in <paramref name="instances"/>: the number of 3D cameras while one of them has a prepass, else 0. What was in the two is gone.
+	/// too, the same as in <paramref name="instances"/>: of plain meshes the 3D cameras while one of them has a prepass, else none; of bent ones, for which it says where their joints are,
+	/// all views. What was in the two is gone.
 	/// </summary>
 	public void Run(App game, MeshTable table, List<CullView> views, int cameras, GpuBuffer<MeshInstance> instances, GpuBuffer<MeshInstance> before)
 	{

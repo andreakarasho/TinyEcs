@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -304,6 +305,42 @@ public class Mesh2dTests
 		// Bounds are computed before anything checks the mesh.
 		Spawn(Meshes.Add(mesh));
 		_app.Update();
+	}
+
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void MeshWithJointsWithoutSkinIsDrawnAsEver(bool with3d)
+	{
+		using var h = new RenderHarness(plugins: app =>
+		{
+			if (with3d)
+				app.AddPlugin(new PbrPlugin());
+		});
+		var meshes = h.App.GetResource<Assets<Mesh>>();
+		var material = h.App.GetResource<Assets<ColorMaterial>>().Add(new());
+		// In front of it in the buffers, so that a wrong place would show.
+		foreach (var (mesh, at) in new[] { (MeshBufferTests.WithJoints(Mesh.Circle(5)), -20), (Mesh.Circle(5), 20) })
+			h.App.GetWorld().Entity().Set(Transform.FromXY(at, 0)).Set(new Mesh2d { Mesh = meshes.Add(mesh) }).Set(new MeshMaterial2d<ColorMaterial> { Material = material });
+
+		static Mesh Coloured()
+		{
+			var mesh = Mesh.Triangle(new(-15, -15), new(15, -15), new(0, 15));
+			mesh.Colors = [new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1)];
+			return mesh;
+		}
+		var triangle = meshes.Add(Coloured());
+		h.Spawn(new Mesh2d { Mesh = triangle }, new MeshMaterial2d<ColorMaterial> { Material = material });
+		h.Frame();
+		var expected = h.Render.ReadImage(h.Target);
+		Assert.NotEqual((0, 0, 0, 255), h.Pixel(32, 32));
+
+		meshes.GetMut(triangle) = MeshBufferTests.WithJoints(Coloured());
+		h.Frame();
+		Assert.Empty(h.Errors);
+		// Nothing in 2D reads them, so without 3D they are not sent.
+		Assert.Equal(with3d, h.Render.App.GetResource<GpuMeshes>()[triangle.Index].HasJoints);
+		Assert.Equal(expected, h.Render.ReadImage(h.Target));
 	}
 
 	[Fact]

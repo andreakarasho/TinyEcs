@@ -1,5 +1,6 @@
 using System.Numerics;
 using TinyEcs.Bevy;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 
@@ -21,7 +22,9 @@ sealed class CubeStress : IPlugin
 	public int Lights;
 	/// <summary>Of each lamp, in metres.</summary>
 	public float Range;
-	/// <summary>The cubes do not turn.</summary>
+	/// <summary>How many figures walk on the spot between the cubes, each at another time of the walk. They need an <see cref="AnimationPlugin"/>.</summary>
+	public int Characters;
+	/// <summary>The cubes do not turn, and the figures stand, without a player.</summary>
 	public bool Still;
 
 	public void Build(App app)
@@ -70,6 +73,23 @@ sealed class CubeStress : IPlugin
 				commands.Spawn()
 					.Insert(new PointLight { Color = Rainbow(i * 5 % 16 / 16f), Intensity = intensity, Range = Range })
 					.Insert(Transform.FromXYZ((i % across + 0.5f) * Side / across - Side / 2, MathF.Min(5, Range / 2), (i / across + 0.5f) * Side / across - Side / 2));
+			}
+		}).InStage(Stage.Startup).Build();
+		if (Characters == 0)
+			return;
+
+		app.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var figure = new Character(meshes.Value, materials.Value, clips.Value, graphs.Value, walksOnly: true);
+			var columns = (int)MathF.Ceiling(MathF.Sqrt(Characters));
+			for (var i = 0; i < Characters; i++)
+			{
+				var root = figure.Spawn(commands).Insert(Transform.FromXYZ((i % columns * Side / columns) - Side / 2, 0, (i / columns * Side / columns) - Side / 2));
+				if (Still)
+					continue;
+				var player = new AnimationPlayer();
+				player.Play(figure.Walk).Repeat().SeekTo(Character.WalkSeconds * i / Characters);
+				root.Insert(player);
 			}
 		}).InStage(Stage.Startup).Build();
 	}

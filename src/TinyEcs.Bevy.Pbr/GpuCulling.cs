@@ -48,7 +48,7 @@ internal struct CullGroup
 
 /// <summary>
 /// What the GPU keeps of one <see cref="MeshTable"/>, and what it finds in it. When <see cref="GpuCulling.TryBegin"/> says yes, all of the Upload methods are called in the same frame before its
-/// first command; without cameras that ask for where things were, <see cref="UploadBefore"/> is not.
+/// first command; when no view is to get what is in <see cref="MeshTable.Before"/>, <see cref="UploadBefore"/> is not.
 /// </summary>
 internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 {
@@ -90,7 +90,7 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	/// <summary>What each view sees, as instances in the order of the table. Those of a view begin at its number times <see cref="MeshTable.Count"/>.</summary>
 	public BufferId Results => _results.Buffer;
 
-	/// <summary>Where these were in the last frame, at the same places: for the first views, as many as <see cref="GpuCulling.TryBegin"/> was given as cameras.</summary>
+	/// <summary>What <see cref="MeshTable.Before"/> has of these, at the same places: for the first views, as many as <see cref="GpuCulling.TryBegin"/> was given as cameras.</summary>
 	public BufferId Before => _resultsBefore.Buffer;
 
 	/// <summary>For <see cref="PassEncoder.DrawIndexedIndirect"/>: a draw for each view and group. Those of a view begin at its number times the number of groups.</summary>

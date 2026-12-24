@@ -51,7 +51,7 @@ struct WaveMaterial : IMaterial2d<WaveMaterial>
 }
 
 /// <summary>Sprites on the left, meshes on the right, a minimap, and a window to type in. The arrow keys move the camera
-/// once Escape has left the text field.</summary>
+/// once Escape has left the text field, and so does the left stick of a gamepad.</summary>
 sealed class ScenePlugin : IPlugin
 {
 	private const int ChompFrames = 6;
@@ -71,7 +71,7 @@ sealed class ScenePlugin : IPlugin
 		var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = WaveMaterial.Shader });
 		app.AddPlugin(new Material2dPlugin<WaveMaterial> { FragmentShader = shader });
 
-		app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<TextureAtlasLayout>> layouts) => SpawnSprites(commands, images.Value, layouts.Value))
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<TextureAtlasLayout>> layouts, ResMut<Assets<Font>> fonts) => SpawnSprites(commands, images.Value, layouts.Value, fonts.Value))
 			.InStage(Stage.Startup).Build();
 		app.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<ColorMaterial>> colors, ResMut<Assets<WaveMaterial>> waves)
 				=> SpawnMeshes(commands, images.Value, meshes.Value, colors.Value, waves.Value))
@@ -100,13 +100,16 @@ sealed class ScenePlugin : IPlugin
 				materials.Value.GetMut(material.Ref.Material).Seconds = time.Value.Total / 1000;
 		}).InStage(Stage.Update).Build();
 
-		app.AddSystem((Query<Data<Transform>, With<MainCamera>> cameras, Res<KeyboardInput> keyboard, Res<Time> time) =>
+		app.AddSystem((Query<Data<Transform>, With<MainCamera>> cameras, Query<View<Gamepad>> pads, Res<KeyboardInput> keyboard, Res<Time> time) =>
 		{
 			var step = 400 * time.Value.Frame;
+			var stick = Vector2.Zero;
+			foreach (var (_, pad) in pads)
+				stick += pad.Ref.LeftStick;
 			foreach (var (_, transform) in cameras)
 			{
-				transform.Ref.Translation.X += step * (Held(KeyCode.Right) - Held(KeyCode.Left));
-				transform.Ref.Translation.Y += step * (Held(KeyCode.Up) - Held(KeyCode.Down));
+				transform.Ref.Translation.X += step * (Held(KeyCode.Right) - Held(KeyCode.Left) + stick.X);
+				transform.Ref.Translation.Y += step * (Held(KeyCode.Up) - Held(KeyCode.Down) + stick.Y);
 			}
 
 			int Held(KeyCode key) => keyboard.Value.IsPressed(key) ? 1 : 0;
@@ -160,7 +163,7 @@ sealed class ScenePlugin : IPlugin
 			.Insert(new RenderLayers { Mask = 0b11 });
 	}
 
-	private static void SpawnSprites(Commands commands, Assets<Image> images, Assets<TextureAtlasLayout> layouts)
+	private static void SpawnSprites(Commands commands, Assets<Image> images, Assets<TextureAtlasLayout> layouts, Assets<Font> fonts)
 	{
 		var pepe = images.Add(Pepe());
 		var random = new Random(1);
@@ -187,6 +190,11 @@ sealed class ScenePlugin : IPlugin
 				.Insert(new Sprite { Image = chomper, Atlas = chomp, CustomSize = new(64, 64), FlipX = i == 1 })
 				.Insert(Transform.FromXY(-370 + 90 * i, 200))
 				.Insert(new Chomp());
+
+		var font = fonts.Add(Font.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf")));
+		commands.Spawn()
+			.Insert(new Text2d("Text in the world,\nalso on the minimap") { Font = font, FontSize = 28, Justify = Justify.Center })
+			.Insert(Transform.FromXYZ(-460, 120, 1));
 	}
 
 	internal static Image Pepe() => Image.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png"));

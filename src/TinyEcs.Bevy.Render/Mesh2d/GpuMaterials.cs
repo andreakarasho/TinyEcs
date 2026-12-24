@@ -41,12 +41,29 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		public MaterialTraits Traits;
 		/// <summary>Only for a mask.</summary>
 		internal BoundGroup Threshold = new();
+		internal JointGroup Joints = new();
 		internal BoundGroup Bindings = new();
 
 		internal void Dispose()
 		{
+			Joints.Release();
 			Threshold.Dispose();
 			Bindings.Dispose();
+		}
+	}
+
+	/// <summary>The bind group that has the matrices of joints beside a threshold.</summary>
+	internal sealed class JointGroup
+	{
+		internal BindGroupId Group;
+		/// <summary>Whether the GPU was asked for it, which may have refused.</summary>
+		internal bool IsAsked;
+		internal RenderDevice? Device;
+
+		internal void Release()
+		{
+			Device?.Release(Group);
+			(Group, IsAsked) = (default, false);
 		}
 	}
 
@@ -57,10 +74,12 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	private readonly BindGroupLayoutId _viewLayout;
 	private readonly BindGroupLayoutId[] _more;
 	private readonly VertexBuffer[] _buffers;
-	private readonly int[] _defines;
 	private readonly BindGroupShape _thresholdShape = new("alpha threshold"), _shape = new("material");
 	// Of all that is no mask, so that a pass sets it once.
 	private readonly BoundGroup _noThreshold = new();
+	private readonly JointGroup _jointsWithoutThreshold = new();
+	private BindGroupLayoutId _jointLayout;
+	private (BufferId Buffer, int Version) _joints;
 	private readonly Dictionary<uint, Material> _materials = [];
 
 	/// <param name="render">The render app.</param>
@@ -76,10 +95,13 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		_viewLayout = render.GetResource<ViewUniforms>().Layout;
 		_more = more;
 		_buffers = buffers;
-		_defines = AddDefines();
+		Defines = AddDefines();
 		if (fragment == default)
 			_device.Errors.Add(typeof(T).Name, "The plugin of this material has no FragmentShader: nothing with it is drawn.");
 	}
+
+	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get.</summary>
+	public int[] Defines { get; }
 
 	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>
 	public int[] AddDefines(params string[] more) =>
@@ -95,7 +117,11 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	public int DepthLayout { get; private set; } = -1;
 
 	/// <summary>One more, with other bind groups after the material's and other vertex buffers, once a material is ready.</summary>
-	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers) => _pipelines.AddLayout([_viewLayout, _thresholdShape.Layout, _shape.Layout, .. more], buffers);
+	/// <param name="more">The bind groups.</param>
+	/// <param name="buffers">The vertex buffers.</param>
+	/// <param name="withJoints">Whether <c>@group(1)</c> has the matrices of joints: then once <see cref="TryBindJoints"/> said yes.</param>
+	public int AddLayout(BindGroupLayoutId[] more, VertexBuffer[] buffers, bool withJoints = false)
+		=> _pipelines.AddLayout([_viewLayout, withJoints ? _jointLayout : _thresholdShape.Layout, _shape.Layout, .. more], buffers);
 
 	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
 	public uint ListVersion { get; private set; }
@@ -109,9 +135,6 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <summary>False also while it cannot be drawn.</summary>
 	public bool TryGet(Handle<T> handle, out Material material) => TryGetAny(handle, out material) && IsReady(material);
 
-	/// <summary>For <see cref="PipelineKey.Defines"/>.</summary>
-	public int DefinesOf(Material material) => _defines[(int)material.Traits.Alpha];
-
 	/// <summary>As <see cref="PipelineCache.TryGet"/>, and names the material in what went wrong.</summary>
 	/// <param name="consequence">What becomes of the material then.</param>
 	public bool TryGetPipeline(in PipelineKey key, out PipelineId pipeline, string consequence = "Its pipeline could not be made: nothing with this material is drawn.")
@@ -124,10 +147,46 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	}
 
 	/// <summary>Sets <c>@group(1)</c> and <c>@group(2)</c>.</summary>
-	public void Set(PassState pass, Material material)
+	public void Set(PassState pass, Material material, bool withJoints = false)
 	{
-		pass.SetBindGroup(1, ThresholdOf(material).Group);
+		pass.SetBindGroup(1, withJoints ? JointsOf(material).Group : ThresholdOf(material).Group);
 		pass.SetBindGroup(2, material.Bindings.Group);
+	}
+
+	/// <summary>In each frame before <see cref="TryBindJoints"/>: lets go of the bind groups with an older buffer.</summary>
+	/// <param name="buffer">The matrices, a <see cref="MeshInstance"/> each. None when there are none.</param>
+	/// <param name="version">Another one when the buffer is.</param>
+	public void UseJoints(BufferId buffer, int version)
+	{
+		if (_joints.Version == version)
+			return;
+		_joints = (buffer, version);
+		_jointsWithoutThreshold.Release();
+		foreach (var material in _materials.Values)
+			material.Joints.Release();
+	}
+
+	/// <summary>
+	/// Whether a material that is ready can be drawn with the matrices of <see cref="UseJoints"/>. Makes the bind group when it is asked first: not on a thread. What the GPU refuses is
+	/// reported, and asked for again with the next buffer.
+	/// </summary>
+	public bool TryBindJoints(Material material)
+	{
+		var joints = JointsOf(material);
+		if (joints.IsAsked || _joints.Buffer.IsNull)
+			return joints.Group.IsNotNull;
+		const string Label = "alpha threshold and joints";
+		(joints.IsAsked, joints.Device) = (true, _device);
+		var (errors, threshold) = (_device.Errors.Count, ThresholdOf(material));
+		if (_jointLayout.IsNull)
+		{
+			_jointLayout = _device.CreateLayout(Label,
+				[new(0, BindingKind.Uniform, ShaderStages.Vertex | ShaderStages.Fragment, threshold.UniformSize), new(1, BindingKind.Storage, ShaderStages.Vertex)]);
+		}
+		if (_jointLayout.IsNotNull)
+			joints.Group = _device.CreateBindGroup(Label, _jointLayout, [new(0, threshold.Page!.Buffer, (ulong)threshold.Offset, (ulong)threshold.UniformSize), new(1, _joints.Buffer)]);
+		NameErrorsSince(errors, "The GPU refused the matrices of joints for it: what has it and is bent is not drawn.");
+		return joints.Group.IsNotNull;
 	}
 
 	public void Prepare(ExtractedAssets<T> extracted)
@@ -162,12 +221,17 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		foreach (var material in _materials.Values)
 			material.Dispose();
 		_materials.Clear();
+		_jointsWithoutThreshold.Release();
+		_device.Release(_jointLayout);
+		_jointLayout = default;
 		_noThreshold.Dispose();
 		_thresholdShape.Dispose();
 		_shape.Dispose();
 	}
 
 	private BoundGroup ThresholdOf(Material material) => material.Traits.Alpha == AlphaKind.Mask ? material.Threshold : _noThreshold;
+
+	private JointGroup JointsOf(Material material) => material.Traits.Alpha == AlphaKind.Mask ? material.Joints : _jointsWithoutThreshold;
 
 	/// <summary>Whether it can be drawn: not while an image of it is missing.</summary>
 	public bool IsReady(Material material) => ThresholdOf(material).Group.IsNotNull && material.Bindings.Group.IsNotNull;

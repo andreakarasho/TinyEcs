@@ -1,5 +1,6 @@
 using System.Numerics;
 using SDL;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
@@ -13,14 +14,18 @@ using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary>The examples of docs/render.md, run. Change them there too.</summary>
+/// <summary>The examples of docs/render.md and docs/animation.md, run. Change them there too.</summary>
 public class DocExamples
 {
 	private struct Tank;
 	private struct Turret;
 	private struct Enemy;
+	private struct Fox;
 	private struct Health { public int Value; }
 	private struct Walking;
+	private struct Waving { public bool IsOn; public float Share; }
+	private struct Footstep { public bool IsLeft; }
+	private struct Dust;
 	private sealed class Sound;
 
 	private sealed class OsClipboard : IClipboardBackend
@@ -226,6 +231,116 @@ public class DocExamples
 		Assert.Equal((0, 0, 0, 255), h.Pixel(60, 40));      // fitted: 60 wide
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 110));
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
+	}
+
+	private struct PhysicsGizmos;
+
+	private struct Speed
+	{
+		public Vector3 Value;
+	}
+
+	[GpuFact]
+	public void GizmosIn3d()
+	{
+		using var h = new RenderHarness(100, 100, camera: false);
+		var app = h.App;
+		app.GetWorld().Entity().Set(Transform.FromXYZ(0, 6, 8).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new Camera3d())
+			.Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		app.GetWorld().Entity().Set(Transform.FromXYZ(1, 1, 0)).Set(new Speed { Value = new(-3, 0, 0) });
+		app.AddSystem((Gizmos gizmos, Query<View<GlobalTransform, Speed>> movers) =>
+		{
+			gizmos.Grid(Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), 10, 10, Vector2.One, Color.White with { A = 0.3f });
+			foreach (var (_, global, velocity) in movers)
+			{
+				var at = global.Ref.Translation;
+				gizmos.Axes(global.Ref.Value, 1);
+				gizmos.Arrow(at, at + velocity.Ref.Value, Color.Red);
+				gizmos.Sphere(at, 2, Color.Green);
+			}
+		})
+		.InStage(Stage.PostUpdate).After(TransformSystems.Propagate).Build();
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		var pixels = Enumerable.Range(0, 10_000).Select(i => h.Pixel(i % 100, i / 100)).ToArray();
+		Assert.Contains(pixels, p => p.R > 200 && p.G < 50);
+		Assert.Contains(pixels, p => p.G > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.B > 200 && p.R < 50);
+		Assert.Contains(pixels, p => p.R > 40 && p.R == p.G && p.G == p.B);
+	}
+
+	[GpuFact]
+	public void GizmoSettings()
+	{
+		using var h = new RenderHarness(60, 60);
+		var app = h.App;
+		app.GetWorld().Entity(h.Camera).Set(Msaa.Off);
+		app.AddSystem((ResMut<GizmoConfigStore> store) =>
+		{
+			var config = store.Value.Config<PhysicsGizmos>();
+			config.Line.Width = 4;                        // physical pixels, 2 unless set
+			config.DepthBias = -1;                        // over what is in front of them, in 3D
+			config.RenderLayers = RenderLayers.Layer(0);  // the cameras that show them
+
+			store.Value.Config<DefaultGizmoConfigGroup>().Enabled = false;   // none of the plain Gizmos
+			store.Value.Group<AabbGizmoConfigGroup>().DrawAll = true;        // the boxes of everything
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Gizmos<PhysicsGizmos> gizmos) => gizmos.Line2d(new Vector2(-10, 0), new Vector2(10, 0), Color.Red)).InStage(Stage.Update).Build();
+		app.AddSystem((Gizmos gizmos) => gizmos.Line2d(new(-10, 10), new(10, 10), Color.Green)).InStage(Stage.Update).Build();
+		h.Spawn(Sprite.FromColor(Color.Black, new(10, 10)), Transform.FromXY(0, -20));
+		h.Frame();
+		h.Frame();
+
+		Assert.Empty(h.Errors);
+		Assert.Equal(4, Enumerable.Range(0, 40).Count(y => h.Pixel(30, y) != (0, 0, 0, 255)));
+		Assert.Contains(Enumerable.Range(40, 20), y => h.Pixel(30, y) != (0, 0, 0, 255)); // the box of the sprite
+	}
+
+	private struct Score
+	{
+		public int Points;
+	}
+
+	[GpuFact]
+	public void TextInTheWorld()
+	{
+		using var h = new RenderHarness(200, 200);
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
+		{
+			var roboto = fonts.Value.Add(Font.FromFile("Content/fonts/Roboto-Regular.ttf"));
+			commands.Spawn()
+				.Insert(new Text2d("Pepe") { Font = roboto, FontSize = 24, Color = Color.Green })
+				.Insert(Transform.FromXYZ(0, 40, 1));
+
+			commands.Spawn()
+				.Insert(new Text2d("Three lines at most, each in the middle, that wrap where the box ends.") { Font = roboto, Justify = Justify.Center })
+				.Insert(new TextBounds { Width = 150, Height = 60 })
+				.Insert(Anchor.TopCenter)
+				.Insert(Transform.FromXY(0, -20));
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
+		{
+			foreach (var (text, score) in texts)
+				text.Ref.Value = $"{score.Ref.Value.Points} points";
+		})
+		.InStage(Stage.Update).Build();
+		var counts = app.GetWorld().Entity().Set(new Text2d("none")).Set(new Score { Points = 3 });
+		h.Frame();
+		h.Frame();
+
+		Assert.Equal("3 points", counts.Get<Text2d>().Value);
+		Assert.Contains("no Font", Assert.Single(h.Errors).Error.Message); // that of the score
+		bool Has(int x0, int y0, int x1, int y1, Func<(int R, int G, int B, int A), bool> of)
+			=> Enumerable.Range(x0, x1 - x0).Any(x => Enumerable.Range(y0, y1 - y0).Any(y => of(h.Pixel(x, y))));
+		Assert.True(Has(70, 48, 130, 72, p => p is { G: > 200, R: 0 }));
+		foreach (var top in new[] { 120, 140, 160 })
+			Assert.True(Has(25, top, 175, top + 20, p => p.R > 200));
+		Assert.False(Has(0, 180, 200, 200, p => p.R > 0) || Has(0, 120, 25, 200, p => p.R > 0) || Has(176, 120, 200, 200, p => p.R > 0));
 	}
 
 	[GpuFact]
@@ -796,6 +911,551 @@ public class DocExamples
 		Assert.Empty(h.Errors);
 	}
 
+	/// <summary>A fox whose hips are at an X of their own in each animation: 1 in "Walk", 3 in "Run", 7 in "Limp" and 5 in "Jump", which takes half a second. "Walk" holds its head too.</summary>
+	private static void WriteFox()
+	{
+		using var file = new GltfBuilder();
+		file.Nodes.Add("""{"name":"Hips","children":[1]}""");
+		file.Nodes.Add("""{"name":"Head"}""");
+		foreach (var (name, x, seconds) in new[] { ("Walk", 1f, 1f), ("Run", 3, 1), ("Limp", 7, 1), ("Jump", 5, 0.5f) })
+		{
+			var times = file.Floats(0, seconds);
+			var head = name != "Walk" ? ("", "") : ($",{{\"input\":{times},\"output\":{file.Floats(Quaternion.Identity, Quaternion.Identity)}}}", ",{\"sampler\":1,\"target\":{\"node\":1,\"path\":\"rotation\"}}");
+			file.Animations.Add($"{{\"name\":\"{name}\",\"samplers\":[{{\"input\":{times},\"output\":{file.Floats<Vector3>(new(x, 0, 0), new(x, 0, 0))}}}{head.Item1}],"
+				+ $"\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":0,\"path\":\"translation\"}}}}{head.Item2}]}}");
+		}
+		File.Move(file.WriteGlb(), "Content/fox.glb", true);
+	}
+
+	private static RenderHarness NewAnimated() => new(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()).AddPlugin(new AnimationPlugin()), device: new BlankDevice());
+
+	private static ulong Named(App app, string name)
+	{
+		foreach (var (entity, given) in app.GetWorld().Query<Data<GltfName>>())
+			if (given.Ref.Value == name)
+				return entity.Ref;
+		throw new InvalidOperationException(name);
+	}
+
+	/// <summary>Where its hips are after a frame of so many seconds.</summary>
+	private static float XOfHips(App app, float seconds)
+	{
+		app.GetResource<Time>().Frame = seconds;
+		app.Update();
+		return app.GetWorld().Get<Transform>(Named(app, "Hips")).Translation.X;
+	}
+
+	[Fact]
+	public void FoxThatWalksRunsAndJumps()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		var keyboard = new KeyboardInput();
+		app.AddResource(keyboard);
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			AnimationTransitions transitions = new();
+			transitions.Play(ref player, fox.Animation("Walk"), TimeSpan.Zero).Repeat();
+			fox.Spawn(commands).Insert(player).Insert(transitions).Insert(new Fox());
+			commands.InsertResource(fox);
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			foreach (var (player, transitions) in foxes)
+				transitions.Ref.Play(ref player.Ref, fox.Value.Animation("Run"), TimeSpan.FromSeconds(0.25)).Repeat();
+		})
+		.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.R)).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			foreach (var (player, transitions) in foxes)
+				if (player.Ref.AllFinished)
+					transitions.Ref.Play(ref player.Ref, fox.Value.Animation("Walk"), TimeSpan.FromSeconds(0.2)).Repeat();
+		})
+		.InStage(Stage.Update).Build();
+
+		Assert.Equal(1, XOfHips(app, 0));
+		File.Delete("Content/fox.glb");
+		var gltf = app.GetResource<Gltf.Gltf>();
+		Assert.Empty(gltf.Warnings);
+		Assert.Equal(gltf.Animation("Walk"), gltf.Animation(0));
+
+		// Halfway through the fade, and at its end.
+		keyboard.SetSnapshot([KeyCode.R]);
+		keyboard.Update(0);
+		Assert.Equal(2, XOfHips(app, 0.125f), 1e-4f);
+		keyboard.SetSnapshot([]);
+		keyboard.Update(0);
+		Assert.Equal(3, XOfHips(app, 0.125f), 1e-4f);
+
+		var root = Only<Fox>(app);
+		h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation("Jump"), TimeSpan.Zero);
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Jump")));
+
+		// Run is pressed while it jumps, which ends while it fades out.
+		h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation("Jump"), TimeSpan.Zero);
+		Assert.Equal(5, XOfHips(app, 0.4f), 1e-4f);
+		keyboard.SetSnapshot([KeyCode.R]);
+		keyboard.Update(0);
+		Assert.Equal(5 * 0.2f + 3 * 0.8f, XOfHips(app, 0.2f), 1e-4f);
+		keyboard.SetSnapshot([]);
+		keyboard.Update(0);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Walk")));
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void FoxThatJumpsBesideWhatRepeats()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			AnimationTransitions transitions = new();
+			transitions.Play(ref player, fox.Animation("Jump"), TimeSpan.Zero);
+			// It never ends, and moves nothing here.
+			player.Play(fox.Animation("Limp")).Repeat().SetWeight(0);
+			fox.Spawn(commands).Insert(player).Insert(transitions).Insert(new Fox());
+			commands.InsertResource(fox);
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			var (walk, run, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Run"), fox.Value.Animation("Jump"));
+			foreach (var (player, transitions) in foxes)
+				if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk) && !player.Ref.IsPlaying(run))
+					transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+		})
+		.InStage(Stage.Update).Build();
+
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		File.Delete("Content/fox.glb");
+		Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+		// It was started once: it does not stand at its beginning while the jump fades out.
+		var root = Only<Fox>(app);
+		Assert.Equal(0.2f, h.Get<AnimationPlayer>(root).Animation(app.GetResource<Gltf.Gltf>().Animation("Walk"))!.SeekTime, 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).AllFinished);
+
+		// A run that is started shortly before the jump ends goes on, though that ends while it fades out.
+		var gltf = app.GetResource<Gltf.Gltf>();
+		ActiveAnimation Start(string name, double fade) =>
+			h.Get<AnimationTransitions>(root).Play(ref h.Get<AnimationPlayer>(root), gltf.Animation(name), TimeSpan.FromSeconds(fade));
+		Start("Jump", 0);
+		Assert.Equal(5, XOfHips(app, 0.4f), 1e-4f);
+		Start("Run", 0.25).Repeat();
+		Assert.Equal(5 * 0.6f + 3 * 0.4f, XOfHips(app, 0.1f), 1e-4f);
+		Assert.True(h.Get<AnimationPlayer>(root).Animation(gltf.Animation("Jump"))!.IsFinished);
+		Assert.Equal(5 * 0.2f + 3 * 0.8f, XOfHips(app, 0.1f), 1e-4f);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+
+		// So does one that is started a frame after the walk: that is gone before the jump is.
+		Start("Jump", 0);
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		Assert.Equal(5 * 0.95f + 1 * 0.05f, XOfHips(app, 0.01f), 1e-4f);
+		Start("Run", 0.25).Repeat();
+		Assert.Equal(5 * 0.85f + 3 * 0.15f, XOfHips(app, 0.02f), 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).IsPlaying(gltf.Animation("Walk")));
+		Assert.True(h.Get<AnimationPlayer>(root).Animation(gltf.Animation("Jump"))!.IsFinished);
+		Assert.Equal(5 * 0.35f + 3 * 0.65f, XOfHips(app, 0.1f), 1e-4f);
+		for (var i = 0; i < 5; i++)
+			Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+	}
+
+	/// <summary>Writes a knight whose hips, right arm and right hand, each below the one before, go from one X to another in each animation, in a second.</summary>
+	private static void WriteKnight(string path, params (string Name, (int Node, float From, float To)[] Moves)[] animations)
+	{
+		using var file = new GltfBuilder();
+		file.Nodes.AddRange(["""{"name":"Hips","children":[1]}""", """{"name":"RightArm","children":[2]}""", """{"name":"RightHand"}"""]);
+		foreach (var (name, moves) in animations)
+			file.AddMoves(name, moves);
+		File.Move(file.WriteGlb(), path, true);
+	}
+
+	/// <summary>Where its hips, its right arm and its right hand are after a frame of so many seconds.</summary>
+	private static void KnightIsAt(App app, float seconds, float hips, float arm, float hand)
+	{
+		Assert.Equal(hips, XOfHips(app, seconds), 1e-4f);
+		Assert.Equal(arm, app.GetWorld().Get<Transform>(Named(app, "RightArm")).Translation.X, 1e-4f);
+		Assert.Equal(hand, app.GetWorld().Get<Transform>(Named(app, "RightHand")).Translation.X, 1e-4f);
+	}
+
+	// The knight has no animations of its own, or one of its arm alone.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AnimationsFromAnotherFile(bool nods)
+	{
+		WriteKnight("Content/knight.glb", nods ? [("Nod", [(1, 3, 3)])] : []);
+		WriteKnight("Content/walk.glb", ("mixamo.com", [(0, 0, 4), (1, 0, 8), (2, 0, 2)]));
+		WriteKnight("Content/moves.glb", ("Jump", [(0, 5, 5)]), ("Climb", [(2, 6, 6)]));
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+			gltf.LoadAnimations("Content/walk.glb", knight, "Walk");   // one animation, and what to call it
+			gltf.LoadAnimations("Content/moves.glb", knight);          // several, with the names of the file
+			foreach (var warning in knight.Warnings)
+				Console.WriteLine(warning);
+
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Walk")).Repeat();
+			knight.Spawn(commands).Insert(player);
+			commands.InsertResource(knight);
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var time in new[] { 0.25f, 0.5f, 0.75f })
+			KnightIsAt(app, 0.25f, 4 * time, 8 * time, 2 * time);
+		foreach (var file in new[] { "knight", "walk", "moves" })
+			File.Delete($"Content/{file}.glb");
+		var knight = app.GetResource<Gltf.Gltf>();
+		Assert.Empty(knight.Warnings);
+		Assert.Equal([.. nods ? ["Nod"] : (string[])[], "Walk", "Jump", "Climb"], knight.Animations.Select(animation => animation.Name));
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void KnightThatWavesWithItsArm()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 1, 1), (1, 2, 2), (2, 3, 3)]), ("Wave", [(0, 10, 10), (1, 20, 20), (2, 30, 30)]));
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+
+			const int Arm = 0, Rest = 1;
+			var graph = graphs.Value.GetMut(knight.AnimationGraph!.Value);
+			var arm = knight.Targets("RightArm");   // the node with this name, and all below it
+			foreach (var target in knight.Targets())
+				graph.AddTargetToMaskGroup(target, arm.Contains(target) ? Arm : Rest);
+			graph.SetMask(knight.Animation("Walk"), Arm);    // walks with all but the arm
+			graph.SetMask(knight.Animation("Wave"), Rest);   // waves with the arm alone
+
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Walk")).Repeat();
+			player.Play(knight.Animation("Wave")).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(new Waving { IsOn = true });
+			commands.InsertResource(knight);
+		})
+		.InStage(Stage.Startup).Build();
+		KnightIsAt(app, 0.1f, 1, 20, 30);
+		File.Delete("Content/knight.glb");
+
+		// The other way: the walk has the arm too.
+		var knight = app.GetResource<Gltf.Gltf>();
+		app.GetResource<Assets<AnimationGraph>>().GetMut(knight.AnimationGraph!.Value).SetMask(knight.Animation("Walk"));
+		app.AddSystem((Query<Data<AnimationPlayer, Waving>> knights, Res<Gltf.Gltf> knight, Res<Time> time) =>
+		{
+			foreach (var (player, waving) in knights)
+			{
+				// The share of the wave: from 0 to 1 in 0.4 seconds, or back.
+				var step = time.Value.Frame / 0.4f;
+				waving.Ref.Share = Math.Clamp(waving.Ref.Share + (waving.Ref.IsOn ? step : -step), 0, 0.99f);
+				player.Ref.Animation(knight.Value.Animation("Wave"))?.SetWeight(waving.Ref.Share / (1 - waving.Ref.Share));
+			}
+		})
+		.InStage(Stage.Update).Build();
+		// The share after each frame.
+		foreach (var share in new[] { 0.25f, 0.5f, 0.75f, 0.99f, 0.99f })
+			KnightIsAt(app, 0.1f, 1, 2 + share * 18, 3 + share * 27);
+		h.Get<Waving>(Only<Waving>(app)).IsOn = false;
+		foreach (var share in new[] { 0.74f, 0.49f, 0.24f, 0, 0 })
+			KnightIsAt(app, 0.1f, 1, 2 + share * 18, 3 + share * 27);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void KnightThatBreathesAndLeans()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 4), (1, 2, 2)]), ("Run", [(0, 0, 8), (1, 2, 2)]), ("Breathe", [(1, 5, 7)]), ("Stand", [(1, 6, 6)]), ("Lean", [(1, 9, 9)]));
+		using var h = NewAnimated();
+		var app = h.App;
+
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+
+			var graph = new AnimationGraph();
+			var body = graph.AddAdditiveBlend(1, graph.Root);
+			var moves = graph.AddBlend(1, body);                             // the first child is what is added to
+			var walk = graph.AddClip(knight.Clip("Walk"), 1, moves);
+			var run = graph.AddClip(knight.Clip("Run"), 1, moves);
+			var breathe = graph.AddClip(knight.Clip("Breathe"), 0.5f, body); // half as deep
+
+			var lean = clips.Value.GetMut(knight.Clip("Lean")).RelativeTo(clips.Value.GetMut(knight.Clip("Stand")));
+			var leaning = graph.AddClip(clips.Value.Add(lean), 1, body);
+
+			AnimationPlayer player = new();
+			foreach (var node in new[] { walk, run, breathe, leaning })
+				player.Play(node).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
+		})
+		.InStage(Stage.Startup).Build();
+		// Nothing moves the hand. Breathing goes 2 up in a second, and leaning is 3 from standing.
+		KnightIsAt(app, 0.25f, (1 + 2) / 2f, 2 + 0.5f * 0.5f + 3, 0);
+		KnightIsAt(app, 0.25f, (2 + 4) / 2f, 2 + 0.5f * 1 + 3, 0);
+		File.Delete("Content/knight.glb");
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void StepsThatRaiseDust()
+	{
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0)]));
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips) =>
+		{
+			var knight = gltf.Load("Content/knight.glb");
+
+			var walk = clips.Value.GetMut(knight.Clip("Walk"));
+			walk.AddEvent(0.1f, new Footstep { IsLeft = true });
+			walk.AddEvent(0.6f, new Footstep());
+
+			AnimationPlayer player = new();
+			player.Play(knight.Animation("Walk")).Repeat();
+			knight.Spawn(commands).Insert(player).Insert(Transform.FromXYZ(7, 0, 0));
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddObserver<On<Footstep>, Commands, Query<View<GlobalTransform>>>((step, commands, places) =>
+		{
+			var (_, place) = places.Get(step.EntityId);
+			var side = step.Event.IsLeft ? 0.1f : -0.1f;
+			commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
+		});
+
+		foreach (var expected in new[] { "7.1", "7.1", "7.1 6.9", "7.1 6.9", "7.1 6.9 7.1" })
+		{
+			app.GetResource<Time>().Frame = 0.25f;
+			app.Update();
+			List<float> places = [];
+			foreach (var (at, _) in app.GetWorld().Query<Data<Transform, Dust>>())
+				places.Add(at.Ref.Translation.X);
+			Assert.Equal(expected.Split(' ').Order(), places.Select(x => x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Order());
+		}
+		File.Delete("Content/knight.glb");
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void SeveralAnimationsAtOnce()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var fox = Gltf.Gltf.FromFile("Content/fox.glb", h.Images, h.App.GetResource<Assets<Mesh>>(), h.App.GetResource<Assets<StandardMaterial>>(), h.App.GetResource<Assets<AnimationClip>>(), h.App.GetResource<Assets<AnimationGraph>>());
+		File.Delete("Content/fox.glb");
+		h.App.AddSystem((Commands commands) =>
+		{
+			AnimationPlayer player = new();
+			player.Play(fox.Animation("Walk")).Repeat().SetWeight(0.7f);
+			player.Play(fox.Animation("Limp")).Repeat().SetWeight(0.3f);
+			fox.Spawn(commands).Insert(player).Insert(new Fox());
+		})
+		.InStage(Stage.Startup).Build();
+		Assert.Equal(1 * 0.7f + 7 * 0.3f, XOfHips(h.App, 0.1f), 1e-4f);
+		h.App.GetWorld().Delete(Only<Fox>(h.App));
+
+		var isSpawned = false;
+		h.App.AddSystem((Commands commands, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			isSpawned = true;
+			var graph = new AnimationGraph();
+			var moving = graph.AddBlend(1, graph.Root);
+			var walk = graph.AddClip(fox.Clip("Walk"), 1, moving);
+			var run = graph.AddClip(fox.Clip("Run"), 1, moving);
+			var look = graph.AddClip(fox.Clip("Limp"), 3, graph.Root);   // three times as strong as walk and run together
+
+			AnimationPlayer player = new();
+			foreach (var node in new[] { walk, run, look })
+				player.Play(node).Repeat();
+			fox.Spawn(commands).Insert(player).Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) });
+		})
+		.InStage(Stage.Update).RunIf(_ => !isSpawned).Build();
+		Assert.Equal(((1 + 3) / 2f + 3 * 7) / 4, XOfHips(h.App, 0.1f), 1e-4f);
+	}
+
+	[Fact]
+	public void SpriteThatMoves()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			var id = AnimationTargetId.FromNames("Coin");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Translation([0, 0.5f, 1], [new(0, 0, 0), new(0, 12, 0), new(0, 0, 0)]));
+			clip.AddCurve(id, AnimationCurve.Rotation([0, 0.5f], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.4f)], Interpolation.Step));
+
+			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat().SetSpeed(2);
+
+			var coin = commands.Spawn()
+				.Insert(Sprite.FromColor(Color.Srgb(1, 0.8f, 0.2f), new Vector2(16, 16)))
+				.Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+				.Insert(player)
+				.Insert(id);
+			coin.Insert(new AnimatedBy { Player = coin.Id });
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var (y, angle) in new[] { (6f, 0f), (12, 0.4f), (6, 0.4f), (0, 0) })
+		{
+			app.GetResource<Time>().Frame = 0.125f;
+			app.Update();
+			var at = h.Get<Transform>(Only<Sprite>(app));
+			Assert.Equal((y, 1f), (MathF.Round(at.Translation.Y, 3), MathF.Round(MathF.Abs(Quaternion.Dot(at.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle))), 5)));
+		}
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void HeadThatIsTurnedAfterTheAnimation()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			player.Play(fox.Animation("Walk")).Repeat();
+			fox.Spawn(commands).Insert(player);
+		})
+		.InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<Transform, GltfName>> nodes) =>
+		{
+			foreach (var (_, transform, name) in nodes)
+				if (name.Ref.Value == "Head")
+					transform.Ref.Rotation *= Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f);
+		})
+		.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Before(TransformSystems.Propagate).Build();
+		for (var i = 0; i < 3; i++)
+		{
+			Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+			var sideways = Vector3.TransformNormal(Vector3.UnitZ, h.Get<GlobalTransform>(Named(app, "Head")).Value);
+			Assert.Equal(0.5f, MathF.Atan2(sideways.X, sideways.Z), 1e-4f);
+		}
+		File.Delete("Content/fox.glb");
+	}
+
+	[GpuFact]
+	public void StripWithJoints()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0.5f, 1, 4));
+
+			var strip = meshes.Value.Add(new Mesh
+			{
+				Positions = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), new(1, 1, 0), new(0, 2, 0), new(1, 2, 0)],
+				Joints = [new(0, 0, 0, 0), new(0, 0, 0, 0), new(0, 1, 0, 0), new(0, 1, 0, 0), new(1, 0, 0, 0), new(1, 0, 0, 0)],
+				JointWeights = [new(1, 0, 0, 0), new(1, 0, 0, 0), new(1, 1, 0, 0), new(1, 1, 0, 0), new(1, 0, 0, 0), new(1, 0, 0, 0)],
+				Indices = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4],
+			});
+			var lower = commands.Spawn().Insert(new Transform());
+			var upper = commands.Spawn().Insert(Transform.FromXYZ(0, 1, 0) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.8f) });
+			commands.AddChild(lower, upper);
+
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = strip })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { CullMode = CullMode.None, DoubleSided = true }) })
+				.Insert(new SkinnedMesh
+				{
+					Joints = [lower.Id, upper.Id],
+					InverseBindposes = [Matrix4x4.Identity, Matrix4x4.CreateTranslation(0, -1, 0)],
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 1000;
+		TwoFrames(h);
+
+		Assert.Empty(h.Errors);
+		var box = h.Get<Aabb>(Only<SkinnedMesh>(h.App));
+		var top = box.Center + box.HalfExtents;
+		Assert.Equal(1 + MathF.Cos(0.8f), top.Y, 1e-4f);
+		Assert.Equal(MathF.Sin(0.8f), top.Z, 1e-4f);
+		// Its upper edge is 0.70 above the middle of the view and 3.28 away, which is row 15.6. Straight it would be 1 above and 4 away: row 12.7.
+		var clear = h.Pixel(2, 2);
+		Assert.Equal(clear, h.Pixel(32, 14));
+		Assert.All([17, 31, 40, 50], y => Assert.NotEqual(clear, h.Pixel(32, y)));
+	}
+
+	[GpuFact]
+	public void VertexShaderOfABentMesh()
+	{
+		using var h = New3d();
+		var app = h.App;
+		var (shaders, meshes) = (app.GetResource<Assets<Shader>>(), app.GetResource<Assets<Mesh>>());
+		var fat = shaders.Add(new Shader
+		{
+			Source = """
+				#import tinyecs::mesh3d
+
+				@vertex fn vertex(in: VertexInput) -> VertexOutput {
+				    var moved = in;
+				    moved.position += in.normal * 0.05;
+				    return mesh3d_vertex(moved);
+				}
+				""",
+		});
+		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = Stripes3d.Shader }), VertexShader = fat });
+		var world = app.GetWorld();
+		world.Entity().Set(Transform.FromXYZ(0, 1, 3)).Set(new Camera3d()).Set(Msaa.Off).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		app.GetResource<GlobalAmbientLight>().Brightness = 1000;
+
+		var bar = SkinScene.Bar();
+		bar.Normals = [.. bar.Positions.Select(p => Vector3.Normalize(new(p.X, 0, p.Z)))];
+		// In the green of a stripe.
+		bar.Uvs = [.. bar.Positions.Select(_ => new Vector2(0.07f, 0))];
+		var mesh = meshes.Add(bar);
+		var material = app.GetResource<Assets<Stripes3d>>().Add(new());
+		var skin = SkinScene.Skin(world, Transform.FromXYZ(0, 0, 0));
+		h.Get<Transform>(skin.Joints[1]).Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.6f);
+		int Covered() => Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).G > 20);
+
+		// What the shader makes of it is the mesh that is fatter to begin with, bent by the material that is built in, which has no such shader.
+		var bent = world.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = mesh }).Set(new MeshMaterial3d<Stripes3d> { Material = material }).Set(skin);
+		h.Frame();
+		var made = Covered();
+		bent.Unset<MeshMaterial3d<Stripes3d>>();
+		bent.Set(new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColor = Color.Green }) });
+		h.Frame();
+		var thin = Covered();
+		bar = SkinScene.Bar();
+		var normals = bar.Positions.Select(p => Vector3.Normalize(new(p.X, 0, p.Z))).ToArray();
+		bar.Positions = [.. bar.Positions.Zip(normals, (p, normal) => p + normal * 0.05f)];
+		bar.Normals = normals;
+		h.Get<Mesh3d>(bent.ID).Mesh = meshes.Add(bar);
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.True(thin > 200 && made > thin + 40, $"{thin}, {made}");
+		Assert.InRange(made, Covered() - 2, Covered() + 2);
+	}
+
 	[Fact]
 	public void Transforms()
 	{
@@ -1259,6 +1919,89 @@ public class DocExamples
 		{
 			Assert.StartsWith("0 s, cursor", window.Ref.Title);
 			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+		}
+	}
+
+	private struct Player { public ulong Pad; }
+
+	[Fact]
+	public void Gamepads()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		var known = new HashSet<ulong>();
+		app.AddSystem((EventReader<GamepadConnectionEvent> events, Commands commands) =>
+		{
+			foreach (var e in events)
+				if (e.Connected && known.Add(e.Gamepad)) // a pad that comes back is the same entity
+					commands.Spawn().Insert(new Player { Pad = e.Gamepad }).Insert(Transform.FromXY(0, 0));
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads, EventWriter<GamepadRumbleRequest> rumble, Res<Time> time) =>
+		{
+			foreach (var (_, player, transform) in players)
+			{
+				if (!pads.TryGet(player.Ref.Pad, out var row))
+					continue; // unplugged
+				row.Deconstruct(out var pad);
+				var speed = 200 + 300 * pad.Ref.Get(GamepadButton.RightTrigger2);
+				transform.Ref.Translation += new Vector3(pad.Ref.LeftStick, 0) * speed * time.Value.Frame;
+				if (pad.Ref.JustPressed(GamepadButton.South))
+					rumble.Send(GamepadRumbleRequest.Add(player.Ref.Pad, TimeSpan.FromSeconds(0.2), new(StrongMotor: 0.8f, WeakMotor: 0.3f)));
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		app.AddSystem((Query<Data<GamepadSettings>> pads) =>
+		{
+			foreach (var (_, settings) in pads)
+			{
+				settings.Ref.DefaultAxisSettings = new() { DeadzoneLowerbound = -0.15f, DeadzoneUpperbound = 0.15f };
+				settings.Ref.ButtonSettings = new() { [GamepadButton.RightTrigger2] = new() { PressThreshold = 0.3f, ReleaseThreshold = 0.2f } };
+			}
+		})
+		.InStage(Stage.Update).RunIf((Res<KeyboardInput> keys) => keys.Value.IsPressedOnce(KeyCode.F1)).Build();
+
+		var (input, keyboard) = (app.GetResource<GamepadInput>(), app.GetResource<KeyboardInput>());
+		app.GetResource<Time>().Frame = 0.1f;
+		var pad = input.Connect("Pad");
+		input.Set(pad, GamepadAxis.LeftStickX, 1);
+		input.Set(pad, GamepadButton.RightTrigger2, 1);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update(); // spawns the player
+		Assert.Equal(new Vector3(0, 0, 0), Player());
+
+		input.Set(pad, GamepadButton.South, 0);
+		app.Update();
+		Assert.Equal(50, Player().X, 1e-3f);
+		input.Set(pad, GamepadButton.South, 1);
+		app.Update();
+		app.Update();
+		Assert.Equal(new(0.8f, 0.3f), input.Rumble(pad));
+
+		keyboard.SetSnapshot([KeyCode.F1]);
+		keyboard.Update(0);
+		input.Set(pad, GamepadAxis.LeftStickX, 0.12f);
+		app.Update();
+		input.Set(pad, GamepadButton.RightTrigger2, 0.25f);
+		app.Update();
+		foreach (var (_, state) in app.GetWorld().Query<Data<Gamepad>>())
+			Assert.Equal((0f, true), (state.Ref.LeftStick.X, state.Ref.Pressed(GamepadButton.RightTrigger2)));
+
+		input.Disconnect(pad);
+		app.Update();
+		app.Update();
+		input.Connect("Pad");
+		app.Update();
+		app.Update();
+		Player(); // still one
+
+		Vector3 Player()
+		{
+			var places = new List<Vector3>();
+			foreach (var (_, _, transform) in app.GetWorld().Query<Data<Player, Transform>>())
+				places.Add(transform.Ref.Translation);
+			return Assert.Single(places);
 		}
 	}
 

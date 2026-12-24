@@ -748,6 +748,120 @@ struct PhysicsPlugin : IPlugin
 app.AddPlugin(new PhysicsPlugin { Gravity = 9.81f });
 ```
 
+## Loading files — `AssetServer`
+
+An `AssetServer` loads files in the background, as Bevy's does. `Load` gives a handle at once. The file is
+read and decoded on another thread, and the asset is there in a later frame:
+
+```csharp
+app.AddPlugin(new AssetPlugin { FilePath = "Content" });   // a folder beside the program; "assets" without this
+
+app.AddSystem((Commands commands, Res<AssetServer> server) =>
+{
+    Handle<Image> tree = server.Value.Load<Image>("tree.png");
+    commands.Spawn().Insert(new Sprite { Image = tree });
+})
+.InStage(Stage.Startup).Build();
+```
+
+Until then the sprite draws nothing, without an error. So do meshes, materials, skies and the UI; text takes no
+space, and a sound starts from its beginning once it is there.
+
+| | files | from |
+|---|---|---|
+| `Image` | `.png` `.jpg` `.jpeg` `.bmp` `.tga` `.hdr` | the renderer |
+| `Shader` | `.wgsl` | the renderer |
+| `Font` | `.ttf` `.otf` | `UiRenderPlugin` |
+| `AudioSource` | `.wav` `.mp3` `.ogg` `.oga` `.opus` `.flac` | the audio plugin |
+| `Gltf` | `.gltf` `.glb` | `GltfPlugin`, which you add |
+
+- Ask for `Res<AssetServer>`: several systems may load at the same time. Outside of systems it is `app.GetResource<AssetServer>()`.
+- The same path gives the same handle, and the file is read once. Write a path as the file is called, also in upper and lower case.
+- A path that leaves the folder is not loaded, whether with `..` or as a full path. Links in the folder are followed.
+- Handles are not counted: `server.Value.Unload(tree)` frees the image, also while it is loading. What shows it draws nothing then. `Load` reads it anew, and gives another handle.
+
+A second argument changes the asset before it is there, on the thread that has read it. It may also return another one:
+
+```csharp
+var brick = server.Value.Load<Image>("brick.png", image =>
+{
+    image.AddressMode = ImageAddressMode.Repeat;
+    image.Mipmaps = true;
+});
+var sky = server.Value.Load<Image>("meadow.hdr", image => image.PanoramaToCube());
+```
+
+Only that of the first `Load` counts for a path. For a `Gltf` it runs on the thread of the app, where the model is put together.
+
+### How far it is
+
+```csharp
+var state = server.Value.GetLoadState(tree);   // NotLoaded, Loading, Loaded or Failed
+var why = server.Value.GetLoadError(tree);     // an exception when it has failed
+
+app.AddSystem((EventReader<AssetLoadedEvent<Image>> loaded, EventReader<AssetLoadFailedEvent<Image>> failed) =>
+{
+    foreach (var file in loaded)
+        Console.WriteLine($"{file.Path} is there");
+    foreach (var file in failed)
+        Console.WriteLine($"{file.Path}: {file.Error.Message}");
+})
+.InStage(Stage.Update).Build();
+```
+
+`Load` does not throw for a file that is missing or damaged. That goes to `App.ReportError` once, beside the event and the state. The file stays
+failed: `Unload` it to try again. `Load` throws only for a type that has no loader at all.
+
+For a loading screen, give an `AssetGroup` to each `Load`:
+
+```csharp
+app.AddState(Screen.Loading);
+app.AddResource(new AssetGroup());
+
+app.AddSystem((Res<AssetServer> server, ResMut<AssetGroup> level) =>
+{
+    server.Value.Load<Image>("tree.png", level.Value);
+    server.Value.Load<AudioSource>("music.ogg", level.Value);
+})
+.OnEnter(Screen.Loading).Build();
+
+app.AddSystem((Res<AssetGroup> level, ResMut<NextState<Screen>> next) =>
+{
+    Console.WriteLine($"{level.Value.Loaded} of {level.Value.Count}, {level.Value.Failed} failed");
+    if (level.Value.IsDone)            // each is there, or has failed
+        next.Value.Set(Screen.Playing);
+})
+.InStage(Stage.Update).RunIfState(Screen.Loading).Build();
+```
+
+### A loader of your own
+
+It gets the full path, runs on any thread, and throws when it cannot read the file:
+
+```csharp
+app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "level");
+// later: server.Value.Load<Level>("first.level"), and Res<Assets<Level>> has it
+```
+
+- It may call `Load` of the server for files that its own names. The group of the level does not wait for those: give them the group too.
+- A loader for an extension that has one takes its place, as for a font with a gap between its lines: `app.RegisterAssetLoader(path => Font.FromFile(path, lineGap: 2), "ttf")`, after the plugin that
+  brings the other.
+- When an asset brings others of several types, return a function instead: it runs alone on the thread of the app and may add to every `Assets<T>`. A second function takes them away for `Unload`.
+
+### When it happens
+
+- What was read is put into `Assets<T>` in `Stage.PreUpdate`, by one system that runs alone. `Stage.Update` of the same frame sees the assets and the events.
+- Up to 4 threads read, a quarter of the cores at most. They end when nothing is left to read. A game that ends waits for none of them.
+- With `ThreadingMode.Single` there is no thread. The files are read in `Stage.PreUpdate`, in the order of the `Load` calls, and are all there after it: that is what tests want.
+  Only files above `MaxPerFrame`, and those that a loader asks for, come later. `ThreadingMode.Auto` does the same on a computer with one core.
+- The handles do not depend on the threads, as long as nothing is unloaded and no loader asks for other files.
+- All that is ready comes in one frame, as in Bevy, and goes to the GPU in it. Fifty images of 2048x2048 at once took 0.2 to 0.35 seconds of that frame. With `new AssetPlugin { MaxPerFrame = 1 }`
+  one file comes in each frame, and none took longer than 5 milliseconds. A model counts as one file, with all its pictures.
+- A frame in which nothing arrives allocates nothing, also when it asks for the same path again without a second argument.
+
+**Not there:** loading again when a file changes, processed assets and `.meta` files, files from the web or from archives, a part of a file by its label (`#Scene0`), whole folders, assets that wait for others,
+and Bevy's `AssetEvent`, which also tells of assets that you add or change yourself.
+
 ## Troubleshooting
 
 | Symptom                                  | Fix                                                  |

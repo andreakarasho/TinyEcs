@@ -983,7 +983,11 @@ public sealed class BlankDeviceTests
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
+			Texts();
+			app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
+			app.AddSystem((Gizmos gizmos) => gizmos.Sphere(default, 1, Color.Red, 32 * _h.App.GetResource<Assets<Mesh>>().Count)).InStage(Stage.Update).Build();
 			Meshes(photo, picture);
+			Bars();
 			Cubes(photo, picture);
 			Lights(hasPointShadows);
 			_h.Spawn(new Quad());
@@ -1004,6 +1008,12 @@ public sealed class BlankDeviceTests
 			Add(new() { Image = small, Atlas = new() { Layout = layout, Index = 1 } });
 			Add(new() { Image = picture });
 			Add(new() { Image = page });
+		}
+
+		private void Texts()
+		{
+			foreach (var text in (string[])["Text in the world", "Another\nfont"])
+				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 }).ID);
 		}
 
 		private void Meshes(Handle<Image> photo, Handle<Image> picture)
@@ -1035,6 +1045,16 @@ public sealed class BlankDeviceTests
 			withTangents.GenerateTangents();
 			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) })
 				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
+		}
+
+		private void Bars()
+		{
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			{
+				var skin = SkinScene.Skin(World, new());
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Bar()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).Set(skin).ID);
+				_things.Add(skin.Joints[1]);
+			}
 		}
 
 		private void Lights(bool hasPointShadows)
@@ -1086,8 +1106,13 @@ public sealed class BlankDeviceTests
 			}
 			var ball = Mesh.Sphere(2, 10);
 			ball.GenerateTangents();
+			var bent = Mesh.Sphere(2, 10);
+			(bent.Joints, bent.JointWeights) = (new VertexJoints[bent.Positions.Length], new Vector4[bent.Positions.Length]);
 			foreach (var handle in All<Mesh>())
-				Assets<Mesh>().GetMut(handle) = ball;
+			{
+				ref var mesh = ref Assets<Mesh>().GetMut(handle);
+				mesh = mesh.Joints is null ? ball : bent;
+			}
 			foreach (var handle in All<Shader>())
 				Assets<Shader>().GetMut(handle).Source += "\n// changed";
 			foreach (var handle in All<ColorMaterial>())
@@ -1101,6 +1126,11 @@ public sealed class BlankDeviceTests
 				World.Get<TextFont>(thing).Size = 60;
 				World.Get<Text>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
 			}
+			foreach (var thing in _things.Where(World.Has<Text2d>).ToArray())
+			{
+				World.Get<Text2d>(thing).FontSize = 80;
+				World.Get<Text2d>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
+			}
 			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
 			{
 				World.Get<UiNode>(thing).Width = Val.Px(100);
@@ -1108,6 +1138,8 @@ public sealed class BlankDeviceTests
 			}
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
+			for (var i = 0; i < 10; i++)
+				Bars();
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
@@ -1128,6 +1160,8 @@ public sealed class BlankDeviceTests
 				Assets<ColorMaterial>().Remove(handle);
 			foreach (var handle in Half(All<StandardMaterial>()))
 				Assets<StandardMaterial>().Remove(handle);
+			foreach (var handle in Half(All<Font>()))
+				Assets<Font>().Remove(handle);
 		}
 
 		public void Frame()
@@ -1183,7 +1217,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too
@@ -1211,6 +1245,64 @@ public sealed class BlankDeviceTests
 			.. sun, "camera pass", "blit pass",
 			"camera pass", "blit pass", "ui",
 		], device.PassesBut(isOnGpu));
+	}
+
+	[Fact]
+	public void WithoutTextNothingOfIt()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		h.Spawn(Sprite.FromColor(Color.Red, new(10, 10)));
+		h.Frame();
+		h.Frame();
+		string[] OfText() => [.. device.Live.Where(label => label.Contains("text2d") || label.Contains("glyph") || label == "text")];
+		Assert.Equal(["text"], OfText()); // the layout
+		Assert.Equal(2, device.Draws);
+
+		h.Spawn(new Text2d("a") { Font = h.App.GetResource<Assets<Font>>().Add(FontTests.Roboto) });
+		h.Frame();
+		Assert.Equal(3, device.Draws);
+		Assert.True(OfText().Length > 3);
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Fact]
+	public void WithoutGizmosNothingOfThem()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		h.Spawn(Sprite.FromColor(Color.Red, new(10, 10)));
+		var draws = false;
+		h.App.AddSystem((Gizmos gizmos) =>
+		{
+			if (draws)
+				gizmos.Line2d(default, Vector2.One, Color.Red);
+		}).InStage(Stage.Update).Build();
+		h.Frame();
+		h.Frame();
+		Assert.DoesNotContain(device.Live, label => label.Contains("gizmos"));
+		Assert.Equal(2, device.Draws);
+		draws = true;
+		h.Frame();
+		Assert.Equal(3, device.Draws);
+		Assert.Contains("gizmos", device.Live);
+		Assert.Empty(h.Errors);
+		Assert.Empty(device.Mistakes);
+	}
+
+	[Theory]
+	[BothWays]
+	public void WithoutJointsNothingOfThem(bool isOnGpu)
+	{
+		var device = new BlankDevice();
+		using var h = WholeScene.Create(device, hasJoints: false);
+		h.CullsOnGpu(isOnGpu);
+		for (var i = 0; i < 3; i++)
+			h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.Contains("OPAQUE", device.Defines);
+		Assert.DoesNotContain(device.Live.Concat(device.Defines), name => name.Contains("joint", StringComparison.OrdinalIgnoreCase) || name.Contains("skin", StringComparison.OrdinalIgnoreCase));
 	}
 
 	[Fact]

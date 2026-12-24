@@ -2,6 +2,13 @@ using System.Numerics;
 
 namespace TinyEcs.Bevy.Render;
 
+/// <summary>The four joints that move a vertex, by their places in the list of joints of a skin.</summary>
+/// <param name="A">The first one, which moves a vertex without weights alone.</param>
+/// <param name="B">The second one.</param>
+/// <param name="C">The third one.</param>
+/// <param name="D">The fourth one.</param>
+public readonly record struct VertexJoints(ushort A, ushort B, ushort C, ushort D);
+
 /// <summary>A triangle mesh asset. Front faces are counter-clockwise with Y up; UV (0,0) is the top left.</summary>
 public sealed partial class Mesh
 {
@@ -18,6 +25,13 @@ public sealed partial class Mesh
 	public Vector4[]? Tangents;
 	/// <summary>Vertex colours, linear.</summary>
 	public Vector4[]? Colors;
+	/// <summary>The joints that bend the mesh, for an entity with a skin; without one it is drawn as it is. They need <see cref="JointWeights"/>.</summary>
+	public VertexJoints[]? Joints;
+	/// <summary>
+	/// How much each of the <see cref="Joints"/> of a vertex moves it. They are made to add up to 1, and one that is below 0 or not finite counts as 0. When all are 0,
+	/// the first joint alone moves the vertex.
+	/// </summary>
+	public Vector4[]? JointWeights;
 	/// <summary>Three per triangle; null when the positions are already in triangle order.</summary>
 	public uint[]? Indices;
 
@@ -84,6 +98,12 @@ public sealed partial class Mesh
 			return $"The mesh has {count} positions but {uvs.Length} UVs.";
 		if (Colors is { } colors && colors.Length != count)
 			return $"The mesh has {count} positions but {colors.Length} colours.";
+		if (Joints is { } joints && joints.Length != count)
+			return $"The mesh has {count} positions but {joints.Length} joints.";
+		if (JointWeights is { } weights && weights.Length != count)
+			return $"The mesh has {count} positions but {weights.Length} joint weights.";
+		if (Joints is null != JointWeights is null)
+			return Joints is null ? "The mesh has joint weights but no joints." : "The mesh has joints but no joint weights.";
 		return CheckTriangles();
 	}
 

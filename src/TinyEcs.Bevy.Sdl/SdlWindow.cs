@@ -93,6 +93,9 @@ public sealed unsafe class SdlWindow : IDisposable
 	/// <summary>Null once disposed.</summary>
 	internal SDL_Window* Native => _window;
 
+	/// <summary>Null unless <see cref="SdlWindowPlugin.Gamepads"/> asked for them and SDL could start them.</summary>
+	internal SdlGamepads? Gamepads { get; set; }
+
 	/// <summary>Closes the window and quits SDL video. What draws to the window goes first.</summary>
 	public void Dispose()
 	{
@@ -102,13 +105,14 @@ public sealed unsafe class SdlWindow : IDisposable
 			_world.Get<Window>(_entity).Handle = default; // nothing may present to it any more
 		if (_metalView != 0)
 			SDL_Metal_DestroyView(_metalView);
+		Gamepads?.Dispose();
 		SDL_DestroyWindow(_window);
 		_window = null;
 		SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
 	}
 
 	internal void Pump(Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
-		EventWriter<CharInput> text, ResMut<WindowEvents> events)
+		ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events)
 	{
 		if (_window == null)
 			return;
@@ -120,6 +124,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		}
 
 		var wheel = 0f;
+		var lostFocus = false; // even when it is back by now
 		SDL_Event e;
 		while (SDL_PollEvent(&e))
 		{
@@ -156,6 +161,7 @@ public sealed unsafe class SdlWindow : IDisposable
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
 					_focused = false;
+					lostFocus = true;
 					Array.Clear(_keysDown);
 					Array.Clear(_keysPressed);
 					_buttonsDown = _buttonsPressed = MouseButtons.None;
@@ -163,6 +169,9 @@ public sealed unsafe class SdlWindow : IDisposable
 				case SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 				case SDL_EventType.SDL_EVENT_QUIT:
 					events.Value.CloseRequested = true;
+					break;
+				default:
+					Gamepads?.Handle(in e, gamepads.Value);
 					break;
 			}
 		}
@@ -205,6 +214,9 @@ public sealed unsafe class SdlWindow : IDisposable
 		keyboard.Value.SetSnapshot(pressed[..count], _focused);
 		keyboard.Value.Update(time.Value.Total);
 		Array.Clear(_keysPressed);
+
+		Gamepads?.ReadFirstAxes(gamepads.Value);
+		gamepads.Value.Update(time.Value.Total, _focused && !lostFocus);
 	}
 
 	private void Apply(in Window window)

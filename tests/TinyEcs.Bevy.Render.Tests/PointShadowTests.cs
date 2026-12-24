@@ -679,6 +679,9 @@ public class PointShadowTests : LitScene
 		{ false, new() { HalfExtents = new(float.PositiveInfinity, 1, 1) }, At(500, 5, 0), 1 },
 		{ true, new() { HalfExtents = new(1) }, At(1e6f, 0, 0), float.PositiveInfinity },
 		{ false, new() { HalfExtents = new(1) }, At(float.NaN, 0, 0), 5 },
+		// One without an end on any side is everywhere.
+		{ true, new() { HalfExtents = new(float.PositiveInfinity) }, At(500, 0, 0) with { Scale = Vector3.Zero }, 1 },
+		{ true, new() { HalfExtents = new(float.PositiveInfinity) }, At(float.NaN, 0, 0), 1 },
 	};
 
 	[Theory]

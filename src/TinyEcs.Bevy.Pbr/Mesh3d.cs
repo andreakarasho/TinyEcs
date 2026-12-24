@@ -17,14 +17,16 @@ public struct Mesh3d
 internal static class Mesh3dBounds
 {
 	/// <summary>Gives each <see cref="Mesh3d"/> what it needs, and keeps its <see cref="Aabb"/>.</summary>
-	public static void AddTo(App app)
+	/// <param name="app">The game.</param>
+	/// <param name="boxes">For those that a <see cref="SkinnedMesh"/> bends.</param>
+	public static void AddTo(App app, JointBoxes boxes)
 	{
 		app.RequireComponent<Mesh3d, Transform>(() => new Transform());
 		app.RequireComponent<Mesh3d, Visibility>();
 		app.RequireComponent<Mesh3d, Aabb>();
 		app.RequireComponent<Mesh3d, PreviousTransform>();
 
-		app.AddSystem((Query<Data<Read<Mesh3d>, Aabb>, Empty> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
+		app.AddSystem((Query<Data<Read<Mesh3d>, Aabb>, Without<SkinnedMesh>> entities, Res<Assets<Mesh>> meshes, Local<MeshBounds> computed) =>
 		{
 			foreach (var (mesh, box) in entities)
 			{
@@ -32,5 +34,6 @@ internal static class Mesh3dBounds
 				box.Ref = new() { Center = (min + max) / 2, HalfExtents = (max - min) / 2 };
 			}
 		}).InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds).Before(VisibilitySystems.Check).Build();
+		SkinBounds.AddTo(app, boxes);
 	}
 }
