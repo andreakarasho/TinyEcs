@@ -662,4 +662,12 @@ public sealed class SkinTests
 		using var scene = new SkinScene();
 		Assert.DoesNotContain(scene.H.App.FindAmbiguities(), ambiguity => ambiguity.ToString()!.Contains("Skin") || ambiguity.ToString()!.Contains(nameof(Aabb)));
 	}
+
+	[Fact]
+	public void SystemsAreOrderedInTheWholeScene()
+	{
+		using var h = WholeScene.Create(new BlankDevice());
+		// A name does not say whose system it is, but what the two share does: nothing of the skins or of the animation touches these.
+		Assert.Empty(h.App.FindAmbiguities().Where(found => found.Conflicts.Except([typeof(Assets<Image>), typeof(UI.UiLayoutContext)]).Any()).Select(found => found.ToString()));
+	}
 }

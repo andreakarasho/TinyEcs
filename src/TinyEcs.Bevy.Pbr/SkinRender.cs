@@ -81,7 +81,8 @@ internal sealed class SkinMatrices : IDisposable
 			// Of the joints.
 			Query<View<GlobalTransform>> _,
 			Res<Assets<Mesh>> meshes, RenderRes<SkinMatrices> matrices) => matrices.Value.Extract(app, skinned.Inner, meshes.Value))
-			.InStage(RenderStages.Extract).InSet(Extracted).After(PrepassSets.Wanted).Build();
+			// After the meshes, so that a mesh that is sent is one that this knows, also when it was added in this frame.
+			.InStage(RenderStages.Extract).InSet(Extracted).After(PrepassSets.Wanted).After(ExtractedAssets<Mesh>.Extracted).Build();
 		render.App.AddSystem((Res<SkinMatrices> matrices) => matrices.Value.Upload()).InStage(RenderSteps.PrepareViews).Build();
 	}
 
