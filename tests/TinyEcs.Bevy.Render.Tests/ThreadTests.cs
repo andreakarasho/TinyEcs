@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -191,6 +193,72 @@ public class ThreadTests
 		h.Frame();
 		Assert.Equal(meshes.Select(GpuMeshes.NameOf), h.Errors.Select(error => error.Source));
 		Assert.All(h.Errors, error => Assert.StartsWith("It has no tangents", error.Error.Message));
+	}
+
+	[Theory]
+	[InlineData(1)]
+	[InlineData(2)]
+	[InlineData(8)]
+	public void AnimationIsThatOfOneThread(int workers)
+	{
+		var alone = Animated(new SequentialSystemExecutor());
+		using var executor = new ThreadedSystemExecutor(workers);
+		var together = Animated(executor);
+		// To the bit.
+		Assert.Equal(MemoryMarshal.AsBytes<Transform>(alone).ToArray(), MemoryMarshal.AsBytes<Transform>(together).ToArray());
+		Assert.Equal(alone.Length, alone.Select(transform => transform.Translation).Distinct().Count());
+	}
+
+	/// <summary>Where the 20 targets of each of 300 characters are after some frames of two clips and a fade.</summary>
+	private static Transform[] Animated(SystemExecutor executor)
+	{
+		const int characters = 300, targets = 20;
+		var app = new App(new World(), executor) { FewThings = 1 };
+		app.AddPlugin(new AnimationPlugin());
+		var world = app.GetWorld();
+		var random = new Random(5);
+		Vector3 Any() => new(random.NextSingle(), random.NextSingle(), random.NextSingle());
+		var clips = Enumerable.Range(0, 2).Select(_ =>
+		{
+			var clip = new AnimationClip();
+			for (var i = 0; i < targets; i++)
+			{
+				var id = AnimationTargetId.FromNames($"bone {i}");
+				clip.AddCurve(id, AnimationCurve.Translation([0, 0.5f, 1.1f], [Any(), Any(), Any()]));
+				clip.AddCurve(id, AnimationCurve.Rotation([0, 0.7f], [new(Any(), 1), new(Any(), -1)]));
+				if (i % 3 == 0)
+					clip.AddCurve(id, AnimationCurve.Scale([0, 0.3f], [Any(), Any()]));
+			}
+			return app.GetResource<Assets<AnimationClip>>().Add(clip);
+		}).ToArray();
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips(clips, out var nodes));
+
+		var players = new ulong[characters];
+		for (var i = 0; i < characters; i++)
+		{
+			AnimationPlayer player = new();
+			AnimationTransitions transitions = new();
+			transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat().SeekTo(random.NextSingle());
+			transitions.Play(ref player, nodes[1], TimeSpan.FromSeconds(1)).Repeat().SetSpeed(0.5f + random.NextSingle());
+			players[i] = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph }).ID;
+		}
+		// Those of one character are far from each other.
+		var entities = new List<EntityView>();
+		for (var i = 0; i < targets; i++)
+		{
+			foreach (var player in players)
+			{
+				var entity = world.Entity().Set(new Transform()).Set(AnimationTargetId.FromNames($"bone {i}")).Set(new AnimatedBy { Player = player });
+				if (random.Next(4) == 0)
+					entity.Set(new Extra());
+				entities.Add(entity);
+			}
+		}
+
+		app.GetResource<Time>().Frame = 0.1f;
+		for (var frame = 0; frame < 5; frame++)
+			app.Update();
+		return [.. entities.Select(entity => entity.Get<Transform>())];
 	}
 
 	[GpuFact]

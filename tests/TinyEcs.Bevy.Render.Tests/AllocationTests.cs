@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
@@ -151,6 +152,48 @@ public sealed class AllocationTests : UiScene
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
+	}
+
+	[Fact]
+	public void FadingCharactersAllocateNothing()
+	{
+		const int characters = 100, targets = 20;
+		using var executor = new ThreadedSystemExecutor(4);
+		var app = new App(new World(), executor) { FewThings = 1000 };
+		app.AddPlugin(new AnimationPlugin());
+		var world = app.GetWorld();
+		var ids = Enumerable.Range(0, targets).Select(i => AnimationTargetId.FromNames($"bone {i}")).ToArray();
+		Handle<AnimationClip> Clip(float x)
+		{
+			var clip = new AnimationClip();
+			foreach (var id in ids)
+			{
+				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
+				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
+			}
+			return app.GetResource<Assets<AnimationClip>>().Add(clip);
+		}
+		var graph = app.GetResource<Assets<AnimationGraph>>().Add(AnimationGraph.FromClips([Clip(1), Clip(2)], out var nodes));
+
+		// One value for all, and a fade that outlasts the test.
+		AnimationPlayer player = new();
+		AnimationTransitions transitions = new();
+		transitions.Play(ref player, nodes[0], TimeSpan.Zero).Repeat();
+		transitions.Play(ref player, nodes[1], TimeSpan.FromDays(1)).Repeat();
+		var last = default(EntityView);
+		for (var i = 0; i < characters; i++)
+		{
+			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
+			foreach (var id in ids)
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID });
+		}
+		app.GetResource<Time>().Frame = 1f / 64;
+		Assert.Equal(10, app.PartsFor(characters * targets));
+
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
+		var before = last.Get<Transform>().Translation.X;
+		app.Update();
+		Assert.NotEqual(before, last.Get<Transform>().Translation.X);
 	}
 
 	private Handle<Image> Picture(byte r, byte g, byte b) => _h.Images.Add(Image.FromPixels(1, 1, [r, g, b, 255]));
