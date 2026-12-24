@@ -91,7 +91,18 @@ app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> fox
 .InStage(Stage.Update).Build();
 ```
 
-`AllFinished` is true too when nothing plays.
+`AllFinished` is true too when nothing plays. It is never true while something that repeats plays beside the jump, as breathing or an arm that waves: ask the jump itself then. It still plays while it fades out, so ask for the walk too, or that starts anew in each frame of the fade:
+
+```csharp
+app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf> fox) =>
+{
+    var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
+    foreach (var (player, transitions) in foxes)
+        if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk))
+            transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+})
+.InStage(Stage.Update).Build();
+```
 
 ## The player
 
@@ -262,13 +273,16 @@ app.AddObserver<On<Footstep>, Commands, Query<View<GlobalTransform>>>((step, com
     var side = step.Event.IsLeft ? 0.1f : -0.1f;
     commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
 });
+
+struct Footstep { public bool IsLeft; }
+struct Dust;
 ```
 
-`Footstep` is any struct, `struct Footstep { public bool IsLeft; }`. For one character alone there is `Observe<On<Footstep>>` of its entity. An event does not go up to the parents.
+The event may be any struct. `Dust` is a component of yours, here with nothing to see yet. For one character alone there is `Observe<On<Footstep>>` of its entity. An event does not go up to the parents.
 
-- **They run in `Stage.PostUpdate` after `TransformSystems.Propagate`**, beside no other system, and see the `GlobalTransform`s of the pose of this frame. What they spawn, insert or despawn is there at the end of the stage. So a new entity is first drawn in the next frame, and a character that is despawned still gets the
+- **They run in `Stage.PostUpdate` after `TransformSystems.Propagate`**, beside no other system and on the thread that calls `app.Update()`, and see the `GlobalTransform`s of the pose of this frame. What they spawn, insert or despawn is there at the end of the stage. So a new entity is first drawn in the next frame, and a character that is despawned still gets the
   other events of this frame.
-- **Each event comes once in a frame at most**, also when the frame is longer than the clip: a pause of the program is not followed by a volley of steps.
+- **Each event comes once in a frame at most for each node that plays its clip**, also when the frame is longer than the clip: a pause of the program is not followed by a volley of steps. Two nodes of one clip both trigger it, and of a walk that is mixed with a run each triggers its own steps.
 - In the order in which the animation passes them, also backwards; those of the same time in the order in which they were added. What lies at the end comes when it gets there, and what lies at 0 when it begins and each time it goes round.
 - What ended has given what lies at its end. When it goes on from there by `Repeat()`, forwards or backwards, that does not come again; after `SeekTo`, `Replay` and `Start` it does.
 - Nothing comes from what is paused, finished or stopped, for times that `SeekTo` jumps over, or without a part, when its weight or that of a blend above is 0. What fades out triggers until the fade is over, and what is masked triggers too.
@@ -304,7 +318,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
 - The times are seconds, not below 0, and grow. `Interpolation.Linear` is the default, and turns the short way round. `Step` holds each value until the next. `CubicSpline` takes three values for each key, as in glTF: in-tangent, value, out-tangent. What is no curve throws an
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
-- `Duration` is the last key of all curves. Set it for a pause before it repeats.
+- `Duration` is the last key of all curves, or the last [event](#events) when that is later. Set it for a pause before it repeats.
 - Of several parts, as the turret and the barrel of a tank, each has an id and the `AnimatedBy` of the tank. `AnimationTargetId.FromNames("Turret", "Barrel")` is made of the names on the way from the player to the entity, and is the same in every program. So a clip fits every skeleton that has the same names on the way, once its entities have their ids: those of a glTF model get them when an animation of the model moves them, one of its own or [from another file](#animations-from-another-file).
 
 A system that adds something to an animation, such as a head that looks at something, comes after it:
@@ -410,7 +424,7 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 .InStage(Stage.Startup).Build();
 ```
 
-They are in `knight.Animations` and in the graph of the knight then, beside its own, and `Unload` removes them too. Nothing else of those files is added, so they may have a mesh in them. Outside of systems it is `knight.AddAnimations(path, clips, graphs, "Walk")`.
+They are in `knight.Animations` and in the graph of the knight then, beside its own, and `Unload` removes them too. Nothing else of those files is added, so they may have a mesh in them. Outside of systems it is `knight.AddAnimations(path, clips, graphs, "Walk")`. Both change the `Gltf`: a system that has it as a resource asks for `ResMut<Gltf>`, not for `Res<Gltf>`.
 
 - **The names have to be the same** from the top of the file on: "Hips" below an "Armature" in one file and at the top of the other do not fit. `Warnings` says how many of the nodes that the animations move the character does not have, and names the first. Nodes without a name, all but the first of sisters with
   one name, and what is below them are known by [places in the file](#gltf-files), and fit only when those are the same.

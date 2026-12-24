@@ -35,6 +35,18 @@ public struct AnimationPlugin : IPlugin
 
 		app.ConfigureSets(AnimationSystems.Animate).Before(TransformSystems.Propagate);
 
+		app.AddResource(new PassedEvents());
+		// A trigger runs its observers as soon as its system ends. Those of the players' system would see the pose of the last frame.
+		// Added first, so that a system that the game chains to this plugin comes after the one that moves the targets, and may come before the propagation.
+		// It runs beside no other system, as the scheduler does not know what the observers touch.
+		app.AddSystem((ResMut<PassedEvents> events, Commands commands) =>
+		{
+			foreach (var (player, passed) in events.Value.Found)
+				passed.Trigger(commands, player);
+			// The system that finds them may have a condition, and not run in the next frame.
+			events.Value.Found.Clear();
+		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).SingleThreaded().Build();
+
 		app.AddSystem((Query<Data<AnimationPlayer>> players, Query<Data<AnimationTransitions>> transitions, Query<Data<AnimationTransitions, AnimationPlayer>> fading, Res<Time> time) =>
 		{
 			// No observer sees a value that was written in place. All of them before the first goes on: a copy of one that went on would be a frame ahead.
@@ -46,7 +58,6 @@ public struct AnimationPlugin : IPlugin
 				transition.Ref.Advance(player.Ref, time.Value.Frame);
 		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Build();
 
-		app.AddResource(new PassedEvents());
 		app.AddSystem((
 			Query<Data<AnimationPlayer, Read<AnimationGraphHandle>>, Optional<AnimationGraphHandle>> players,
 			Res<Assets<AnimationGraph>> graphs,
@@ -54,16 +65,17 @@ public struct AnimationPlugin : IPlugin
 			ResMut<PassedEvents> events,
 			Res<Time> time) =>
 		{
+			var (allGraphs, allClips, seconds, found) = (graphs.Value, clips.Value, time.Value.Frame, events.Value.Found);
 			// Those of a frame that threw before they were triggered.
-			events.Value.Found.Clear();
+			found.Clear();
 			foreach (var (player, handle) in players)
 			{
 				if (player.Ref.State is not { } state)
 					continue;
 				state.Steps.Clear();
 				state.Groups = null;
-				if (state.Active.Count > 0 && handle.IsValid() && graphs.Value.TryGet(handle.Ref.Value.Graph, out var graph))
-					state.Advance(graph, clips.Value, time.Value.Frame, events.Value.Found);
+				if (state.Active.Count > 0 && handle.IsValid() && allGraphs.TryGet(handle.Ref.Value.Graph, out var graph))
+					state.Advance(graph, allClips, seconds, found);
 			}
 		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
 
@@ -75,16 +87,6 @@ public struct AnimationPlugin : IPlugin
 			Res<Assets<AnimationGraph>> _,
 			Local<TargetWork> work) => work.Value.Run(app, targets.Inner))
 			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
-
-		// A trigger runs its observers as soon as its system ends. Those of the players' system would see the pose of the last frame.
-		// It runs beside no other system, as the scheduler does not know what the observers touch.
-		app.AddSystem((ResMut<PassedEvents> events, Commands commands) =>
-		{
-			foreach (var (player, passed) in events.Value.Found)
-				passed.Trigger(commands, player);
-			// The system that finds them may have a condition, and not run in the next frame.
-			events.Value.Found.Clear();
-		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).SingleThreaded().Build();
 	}
 
 	/// <summary>The events of the frame, from the system that finds them to the one that triggers them.</summary>

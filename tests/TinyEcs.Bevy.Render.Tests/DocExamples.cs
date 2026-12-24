@@ -905,6 +905,44 @@ public class DocExamples
 		Assert.Empty(h.Errors);
 	}
 
+	[Fact]
+	public void FoxThatJumpsBesideWhatRepeats()
+	{
+		WriteFox();
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddSystem((Commands commands, GltfLoader gltf) =>
+		{
+			var fox = gltf.Load("Content/fox.glb");
+			AnimationPlayer player = new();
+			AnimationTransitions transitions = new();
+			transitions.Play(ref player, fox.Animation("Jump"), TimeSpan.Zero);
+			// It never ends, and moves nothing here.
+			player.Play(fox.Animation("Limp")).Repeat().SetWeight(0);
+			fox.Spawn(commands).Insert(player).Insert(transitions).Insert(new Fox());
+			commands.InsertResource(fox);
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Query<Data<AnimationPlayer, AnimationTransitions>, With<Fox>> foxes, Res<Gltf.Gltf> fox) =>
+		{
+			var (walk, jump) = (fox.Value.Animation("Walk"), fox.Value.Animation("Jump"));
+			foreach (var (player, transitions) in foxes)
+				if (player.Ref.Animation(jump)?.IsFinished == true && !player.Ref.IsPlaying(walk))
+					transitions.Ref.Play(ref player.Ref, walk, TimeSpan.FromSeconds(0.2)).Repeat();
+		})
+		.InStage(Stage.Update).Build();
+
+		Assert.Equal(5, XOfHips(app, 0.5f), 1e-4f);
+		File.Delete("Content/fox.glb");
+		Assert.Equal(3, XOfHips(app, 0.1f), 1e-4f);
+		Assert.Equal(1, XOfHips(app, 0.1f), 1e-4f);
+		// It was started once: it does not stand at its beginning while the jump fades out.
+		var root = Only<Fox>(app);
+		Assert.Equal(0.2f, h.Get<AnimationPlayer>(root).Animation(app.GetResource<Gltf.Gltf>().Animation("Walk"))!.SeekTime, 1e-4f);
+		Assert.False(h.Get<AnimationPlayer>(root).AllFinished);
+	}
+
 	/// <summary>Writes a knight whose hips, right arm and right hand, each below the one before, go from one X to another in each animation, in a second.</summary>
 	private static void WriteKnight(string path, params (string Name, (int Node, float From, float To)[] Moves)[] animations)
 	{

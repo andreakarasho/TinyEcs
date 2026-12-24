@@ -190,6 +190,8 @@ public class Sample3dTests
 			var hand = JointOf(h, "Hips", "Belly", "Chest", "Right shoulder", "Right arm", "Right forearm", "Right hand");
 			if (player.Animation(figure.Walk)?.Weight == 1 && hand.Translation.Y > JointOf(h, "Hips", "Belly", "Chest", "Neck", "Head").Translation.Y)
 				both++;
+			// A sum that grows without end becomes too coarse for a step.
+			Assert.InRange(h.Get<Walker>(root).Turned, 0, MathF.Tau);
 			// It goes where it looks.
 			var now = h.Get<Transform>(root);
 			var step = now.Translation - last.Translation;
@@ -247,20 +249,31 @@ public class Sample3dTests
 		using var h = Animated(app => app.AddPlugin(new CharacterPlugin()));
 		Frame(h, 0);
 		var (body, root) = (Assert.Single(BentIn(h)), Assert.Single(PlayersOf(h)));
-		var born = new Dictionary<ulong, int>();
+		var prints = new Dictionary<ulong, (int Born, Vector3 Scale)>();
 		for (var i = 1; i <= 60 * 14; i++)
 		{
 			Frame(h, 1 / 60f);
 			// A round of the walk takes a second, and it does not stop in the first six.
 			if (i == 60 * 6)
-				Assert.Equal(2 * 6, born.Count);
+				Assert.Equal(2 * 6, prints.Count);
 			foreach (var (entity, place, _) in h.App.GetWorld().Query<Data<Transform, Footprint>>())
 			{
-				if (!born.TryAdd(entity.Ref, i))
+				var at = place.Ref;
+				if (!prints.TryAdd(entity.Ref, (i, at.Scale)))
 				{
-					Assert.InRange(i - born[entity.Ref], 0, 60 * 5);
+					var (born, scale) = prints[entity.Ref];
+					Assert.InRange(i - born, 0, 60 * 5);
+					Assert.True(at.Scale.X < scale.X && at.Scale.Z < scale.Z, $"frame {i}: {scale}, then {at.Scale}");
+					prints[entity.Ref] = (born, at.Scale);
 					continue;
 				}
+				// The middle of a sole is 0.0675 in front of its ankle. That holds while it fades too, when no foot may be on the floor.
+				var fromAnkle = new[] { "Left", "Right" }.Min(side =>
+				{
+					var ankle = JointOf(h, "Hips", $"{side} thigh", $"{side} shin", $"{side} foot").Translation;
+					return Vector2.Distance(new(ankle.X, ankle.Z), new(at.Translation.X, at.Translation.Z));
+				});
+				Assert.InRange(fromAnkle, 0, 0.09f);
 				if (i > 60 * 6)
 					continue;
 				// Of the feet the one that lies flat, not that on its toes: what is on the floor of it is as long as a sole.
@@ -269,15 +282,23 @@ public class Sample3dTests
 					.Where(sole => sole.Max(vertex => vertex.Z) - sole.Min(vertex => vertex.Z) > 0.2f);
 				var stands = Assert.Single(soles);
 				// The left one first.
-				Assert.Equal(born.Count % 2 == 1, stands.Key);
+				Assert.Equal(prints.Count % 2 == 1, stands.Key);
 				float Middle(Func<Vector3, float> of) => (stands.Min(of) + stands.Max(of)) / 2;
-				var print = Vector3.Transform(place.Ref.Translation, toFigure);
+				var print = Vector3.Transform(at.Translation, toFigure);
 				// Above the floor, or it would not be seen.
 				Assert.InRange(print.Y, 0.0001f, 0.05f);
 				Assert.InRange(Vector3.Distance(print, new(Middle(vertex => vertex.X), print.Y, Middle(vertex => vertex.Z))), 0, 0.05f);
+				// It is seen, and lies as the sole does, which is longer than it is wide.
+				Assert.True(h.App.GetResource<Assets<Mesh>>().TryGet(h.Get<Mesh3d>(entity.Ref).Mesh, out var mesh));
+				Assert.True(h.App.GetResource<Assets<StandardMaterial>>().TryGet(h.Get<MeshMaterial3d<StandardMaterial>>(entity.Ref).Material, out _));
+				Assert.InRange(mesh.Positions.Max(vertex => vertex.Z) - mesh.Positions.Min(vertex => vertex.Z), 0.2f, 0.3f);
+				Vector3 End(float z) => stands.Where(vertex => MathF.Abs(vertex.Z - z) < 0.01f).Aggregate((a, b) => a + b) / stands.Count(vertex => MathF.Abs(vertex.Z - z) < 0.01f);
+				var along = End(stands.Max(vertex => vertex.Z)) - End(stands.Min(vertex => vertex.Z));
+				var ahead = Vector3.TransformNormal(Vector3.Transform(Vector3.UnitZ, at.Rotation), toFigure);
+				Assert.InRange(MathF.Atan2(ahead.X, ahead.Z) - MathF.Atan2(along.X, along.Z), -0.1f, 0.1f);
 			}
 		}
-		Assert.True(born.Count > 14, $"{born.Count}");
+		Assert.True(prints.Count > 14, $"{prints.Count}");
 	}
 
 	// The foot that carries stays where it is while the figure walks by.

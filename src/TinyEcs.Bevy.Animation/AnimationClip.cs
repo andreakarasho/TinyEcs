@@ -142,7 +142,8 @@ public sealed class AnimationClip
 	/// </summary>
 	/// <remarks>
 	/// They run in <see cref="Stage.PostUpdate"/> after <see cref="TransformSystems.Propagate"/>, so they see the pose of the frame. In one frame each
-	/// event is triggered once at most, however often it is passed. An animation without a part, as its weight or that of a blend above it is 0,
+	/// event is triggered once at most for each node that plays the clip, however often it is passed: two nodes of one clip both trigger it, and so do two
+	/// clips that are mixed, each its own. An animation without a part, as its weight or that of a blend above it is 0,
 	/// triggers nothing; a mask does not count.
 	/// </remarks>
 	/// <param name="seconds">At the same time as another event, this one comes after it, also backwards.</param>

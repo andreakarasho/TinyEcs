@@ -21,6 +21,28 @@ public sealed class AnimationPlayerTests : AnimationScene
 		}
 	}
 
+	// The plugin is what was added last, so the system is chained to its last one: that has to be the one that moves the targets.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SystemThatIsChainedToThePlugin(bool isInSet)
+	{
+		var lookAt = _app.AddSystem((Query<Data<Transform>, With<AnimatedBy>> targets) =>
+		{
+			foreach (var (_, transform) in targets)
+				transform.Ref.Translation.Y = transform.Ref.Translation.X;
+		}).InStage(Stage.PostUpdate);
+		if (isInSet)
+			lookAt = lookAt.InSet(AnimationSystems.Animate);
+		lookAt.Chain().Before(TransformSystems.Propagate).Build();
+		var (player, target, nodes) = Scene(Ramp());
+		player.Get<AnimationPlayer>().Play(nodes[0]);
+
+		Frame(0.25f);
+
+		Close(new Vector3(0.25f, 0.25f, 0), target.Get<GlobalTransform>().Translation);
+	}
+
 	[Fact]
 	public void AnimatesAnyTransform()
 	{

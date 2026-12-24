@@ -313,7 +313,7 @@ sealed class Character
 struct Walker
 {
 	public Vector3 Middle;
-	/// <summary>How far it went, in radians.</summary>
+	/// <summary>How far it went in this round, in radians.</summary>
 	public float Turned;
 	/// <summary>How long it goes on standing and waving, in seconds.</summary>
 	public float Waves;
@@ -351,7 +351,8 @@ sealed class CharacterPlugin : IPlugin
 				// As fast as its feet go, also while it fades.
 				var step = Character.Speed * (player.Ref.Animation(figure.Value.Walk)?.Weight ?? 0) * time.Value.Frame / Radius;
 				var (from, to) = (walker.Ref.Turned / MathF.Tau, (walker.Ref.Turned + step) / MathF.Tau);
-				walker.Ref.Turned += step;
+				// Without the rounds that are over: a sum that only grows becomes too coarse for a step.
+				walker.Ref.Turned = MathF.Max(walker.Ref.Turned + step - MathF.Floor(to) * MathF.Tau, 0);
 				if (MathF.Floor(to) > MathF.Floor(from))
 				{
 					walker.Ref.Waves = 3;

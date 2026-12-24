@@ -47,6 +47,7 @@ public sealed class GltfLoader : CompositeSystemParam
 		clips: _clips, graphs: _graphs, toAnimate: $"add {nameof(AnimationPlugin)}");
 
 	/// <summary>Adds the animations of another file to a model, before it is spawned.</summary>
+	/// <remarks>This changes the model: a system that has it as a resource asks for <c>ResMut&lt;Gltf&gt;</c>, not for <c>Res</c>.</remarks>
 	/// <param name="path">A .gltf or .glb file, as for <see cref="Load"/>.</param>
 	/// <param name="into">Gets them, as <see cref="Gltf.AddAnimations"/> says.</param>
 	/// <param name="name">What to call the animation, for a file with one; null for the names of the file.</param>
