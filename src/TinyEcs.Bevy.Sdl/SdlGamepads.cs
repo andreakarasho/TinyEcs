@@ -17,6 +17,8 @@ internal sealed unsafe class SdlGamepads : IDisposable
 		public SDL_JoystickID Id;
 		/// <summary>Its number in <see cref="GamepadInput"/>.</summary>
 		public int Input;
+		/// <summary>Where its sticks and triggers were at the start has been read.</summary>
+		public bool AxesRead;
 		public GamepadRumbleIntensity Rumble;
 		public long RumbleSentAt;
 	}
@@ -26,13 +28,20 @@ internal sealed unsafe class SdlGamepads : IDisposable
 
 	private SdlGamepads(App app) => _app = app;
 
-	/// <summary>Null when SDL cannot, which is reported.</summary>
+	/// <summary>Null when SDL cannot, which is reported. The app has its <see cref="GamepadInput"/> already.</summary>
 	public static SdlGamepads? Start(App app)
 	{
 		// SDL would hold back what is pressed without the focus and send it as new once the focus is back: GamepadInput has to know.
 		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"u8);
 		if (SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_GAMEPAD))
-			return new(app);
+		{
+			// SDL sends no event for them when something else in the process had started its gamepads.
+			var pads = new SdlGamepads(app);
+			using var there = SDL_GetGamepads();
+			for (var i = 0; i < (there?.Count ?? 0); i++)
+				pads.Open(there![i], app.GetResource<GamepadInput>());
+			return pads;
+		}
 		app.ReportError("gamepads", new InvalidOperationException($"SDL could not start gamepads: {SDL_GetError()}"));
 		return null;
 	}
@@ -41,7 +50,6 @@ internal sealed unsafe class SdlGamepads : IDisposable
 	{
 		switch (e.Type)
 		{
-			// Comes for those that were there before the start, too.
 			case SDL_EventType.SDL_EVENT_GAMEPAD_ADDED:
 				Open(e.gdevice.which, input);
 				break;
@@ -75,16 +83,58 @@ internal sealed unsafe class SdlGamepads : IDisposable
 		var pad = SDL_OpenGamepad(id);
 		if (pad == null)
 		{
-			_app.ReportError("gamepads", new InvalidOperationException($"SDL could not open a gamepad: {SDL_GetError()}"));
+			var message = $"SDL could not open a gamepad: {SDL_GetError()}";
+			if (IsThere(id))
+				_app.ReportError("gamepads", new InvalidOperationException(message));
 			return;
 		}
-		_pads.Add(new()
+		var number = input.Connect(SDL_GetGamepadName(pad) ?? "", KindOf(SDL_GetGamepadType(pad)),
+			SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), SDL_GetGamepadSerial(pad));
+		_pads.Add(new() { Native = pad, Id = id, Input = number });
+
+		// SDL sends no event for what was held before it was open. The axes: ReadFirstAxes.
+		for (var i = 0; i < (int)SDL_GamepadButton.SDL_GAMEPAD_BUTTON_COUNT; i++)
+			if (SDL_GetGamepadButton(pad, (SDL_GamepadButton)i) && ButtonOf((SDL_GamepadButton)i) is { } button)
+				input.Set(number, button, 1);
+	}
+
+	// SDL_IsGamepad still says yes for one that is gone.
+	private static bool IsThere(SDL_JoystickID id)
+	{
+		using var there = SDL_GetGamepads();
+		for (var i = 0; i < (there?.Count ?? 0); i++)
+			if (there![i] == id)
+				return true;
+		return false;
+	}
+
+	/// <summary>
+	/// Call after the events of a frame: SDL sends none for where an axis was when it first heard of it. Before that,
+	/// it would say that a trigger at rest is pressed half way.
+	/// </summary>
+	public void ReadFirstAxes(GamepadInput input)
+	{
+		for (var i = 0; i < _pads.Count; i++)
 		{
-			Native = pad,
-			Id = id,
-			Input = input.Connect(SDL_GetGamepadName(pad) ?? "", KindOf(SDL_GetGamepadType(pad)),
-				SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), SDL_GetGamepadSerial(pad)),
-		});
+			var pad = _pads[i];
+			if (pad.AxesRead || !KnowsAxes(SDL_GetGamepadJoystick(pad.Native)))
+				continue;
+			pad.AxesRead = true;
+			_pads[i] = pad;
+			for (var axis = 0; axis < (int)SDL_GamepadAxis.SDL_GAMEPAD_AXIS_COUNT; axis++)
+				Move(input, pad.Input, (SDL_GamepadAxis)axis, SDL_GetGamepadAxis(pad.Native, (SDL_GamepadAxis)axis) / 32767f);
+		}
+	}
+
+	private static bool KnowsAxes(SDL_Joystick* joystick)
+	{
+		for (var i = SDL_GetNumJoystickAxes(joystick) - 1; i >= 0; i--)
+		{
+			short state;
+			if (!SDL_GetJoystickAxisInitialState(joystick, i, &state))
+				return false;
+		}
+		return true;
 	}
 
 	private static void Move(GamepadInput input, int pad, SDL_GamepadAxis axis, float value)

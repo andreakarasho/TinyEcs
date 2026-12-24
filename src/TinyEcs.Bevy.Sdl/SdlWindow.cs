@@ -94,7 +94,7 @@ public sealed unsafe class SdlWindow : IDisposable
 	internal SDL_Window* Native => _window;
 
 	/// <summary>Null unless <see cref="SdlWindowPlugin.Gamepads"/> asked for them and SDL could start them.</summary>
-	internal SdlGamepads? Gamepads { get; init; }
+	internal SdlGamepads? Gamepads { get; set; }
 
 	/// <summary>Closes the window and quits SDL video. What draws to the window goes first.</summary>
 	public void Dispose()
@@ -124,6 +124,7 @@ public sealed unsafe class SdlWindow : IDisposable
 		}
 
 		var wheel = 0f;
+		var lostFocus = false; // even when it is back by now
 		SDL_Event e;
 		while (SDL_PollEvent(&e))
 		{
@@ -160,6 +161,7 @@ public sealed unsafe class SdlWindow : IDisposable
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
 					_focused = false;
+					lostFocus = true;
 					Array.Clear(_keysDown);
 					Array.Clear(_keysPressed);
 					_buttonsDown = _buttonsPressed = MouseButtons.None;
@@ -213,7 +215,8 @@ public sealed unsafe class SdlWindow : IDisposable
 		keyboard.Value.Update(time.Value.Total);
 		Array.Clear(_keysPressed);
 
-		gamepads.Value.Update(time.Value.Total, _focused);
+		Gamepads?.ReadFirstAxes(gamepads.Value);
+		gamepads.Value.Update(time.Value.Total, _focused && !lostFocus);
 	}
 
 	private void Apply(in Window window)

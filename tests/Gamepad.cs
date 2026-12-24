@@ -393,6 +393,71 @@ public class GamepadTest
 	}
 
 	[Fact]
+	public void AReturningPadIsPressedInTheFrameItConnects()
+	{
+		var pad = Connected();
+		Input.Disconnect(pad);
+		Frame();
+		Frame(active: false); // the focus was away while it was unplugged
+		Frame();
+		Frame();
+		Input.Connect("Pad");
+		Input.Set(pad, GamepadButton.South, 1);
+		Frame();
+		Assert.Equal((true, true, false), Of(Pad, GamepadButton.South));
+	}
+
+	[Fact]
+	public void ATapBetweenTwoFramesHasTheThresholdsOfThePad()
+	{
+		var pad = Connected();
+		Settings.DefaultButtonSettings = new() { PressThreshold = 0.2f, ReleaseThreshold = 0.1f };
+		Input.Set(pad, GamepadButton.LeftTrigger2, 0.4f);
+		Input.Set(pad, GamepadButton.LeftTrigger2, 0);
+		Frame();
+		Assert.Equal((false, true, true), Of(Pad, GamepadButton.LeftTrigger2));
+	}
+
+	[Theory]
+	[InlineData(0.65f)] // the default, which is above
+	[InlineData(float.NaN)]
+	[InlineData(-1)]
+	public void PressThresholdHoldsWhateverTheOtherIs(float release)
+	{
+		var pad = Connected();
+		Settings.DefaultButtonSettings = new() { PressThreshold = 0.3f, ReleaseThreshold = release };
+		foreach (var (value, pressed) in new[] { (0.29f, false), (0.3f, true), (0.5f, true), (1f, true), (0f, false) })
+		{
+			Input.Set(pad, GamepadButton.LeftTrigger2, value);
+			Frame();
+			Assert.Equal(pressed, Pad.Pressed(GamepadButton.LeftTrigger2));
+		}
+	}
+
+	[Fact]
+	public void AnotherModelOfTheSameNameIsAnotherPad()
+	{
+		var pad = Input.Connect("Pad", GamepadKind.Xbox, 1, 2);
+		Input.Disconnect(pad);
+		Assert.NotEqual(pad, Input.Connect("Pad", GamepadKind.Xbox, 1, 3));
+		Assert.NotEqual(pad, Input.Connect("Pad", GamepadKind.Xbox, 3, 2));
+		Assert.Equal(pad, Input.Connect("Pad", GamepadKind.Xbox, 1, 2));
+	}
+
+	[Fact]
+	public void AClockThatGoesBackDoesNotProlongARumble()
+	{
+		_ms = 100_000;
+		var pad = Connected();
+		Send(GamepadRumbleRequest.Add(Pads()[0].Entity, TimeSpan.FromMilliseconds(100), GamepadRumbleIntensity.Max));
+		Frame();
+		_ms = 0;
+		Frame(ms: 0);
+		Frame(ms: 101);
+		Assert.Equal(default, Input.Rumble(pad));
+	}
+
+	[Fact]
 	public void RumbleAddsUpAndEnds()
 	{
 		var pad = Connected();

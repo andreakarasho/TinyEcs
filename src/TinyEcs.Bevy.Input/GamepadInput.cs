@@ -129,6 +129,8 @@ public sealed class GamepadInput
 			{
 				pad.Connected = true;
 				pad.Shown = false;
+				if (_active && _wasActive)
+					pad.Stale = 0; // nothing of it was held while the focus was away
 				if (!commands.TryEntity(pad.Entity, out _))
 					pad.Entity = commands.Spawn().Id;
 				connections.Send(new(pad.Entity, true));
@@ -164,7 +166,8 @@ public sealed class GamepadInput
 	private static void Step(Pad pad, GamepadButton button, in GamepadSettings settings)
 	{
 		var (raw, bit, bounds) = (pad.Raw[(int)button], Gamepad.Bit(button), settings.Of(button));
-		if (raw <= bounds.ReleaseThreshold)
+		// Never between the two when they are the wrong way round, and at 0 it is up whatever they are.
+		if (raw <= 0 || (raw < bounds.PressThreshold && !(raw > bounds.ReleaseThreshold)))
 		{
 			pad.Stale &= ~bit;
 			pad.State.JustUp |= pad.State.Down & bit;
@@ -228,7 +231,7 @@ public sealed class GamepadInput
 
 	private void Mix(EventReader<GamepadRumbleRequest> requests)
 	{
-		var passed = _now - _lastNow;
+		var passed = Math.Max(_now - _lastNow, 0);
 		_lastNow = _now;
 		foreach (var pad in _pads)
 			for (var i = pad.Rumbles.Count - 1; i >= 0; i--)

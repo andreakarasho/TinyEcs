@@ -1323,7 +1323,8 @@ app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads
 - **Between two frames.** A button tapped in that time is `JustPressed` and `JustReleased` in one frame, and not `Pressed`. Of a stick only the last place counts.
 - **Unplugged.** In the frame of the event the pad is still there, with everything released; in the next one the entity has no `Gamepad`. It keeps its
   `GamepadSettings` and whatever you gave it, and gets the `Gamepad` back when the same pad is plugged in again. Two pads of one model are told apart by their serial
-  number; those without one take the entities in the order they come back.
+  number; those without one take the entities in the order they come back. If you despawn the entity, the pad is gone for the game until it is plugged in again: when you
+  clear a level, leave out what has a `GamepadSettings`.
 - **Without the focus** nothing is held and no motor turns, as for keys. When the focus comes back, a button that is still held counts once it was let go; sticks and
   triggers are where they are.
 - **Rumble.** Rumbles at the same time add up, to 1 at most. `GamepadRumbleRequest.Stop(pad)` ends all of them. A pad without motors ignores them.

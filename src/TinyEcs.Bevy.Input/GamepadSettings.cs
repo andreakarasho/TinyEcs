@@ -41,7 +41,7 @@ public struct ButtonSettings
 {
 	/// <summary>Pressed from this value on.</summary>
 	public float PressThreshold = 0.75f;
-	/// <summary>Released at this value and below.</summary>
+	/// <summary>Released at this value and below, if that is below <see cref="PressThreshold"/>.</summary>
 	public float ReleaseThreshold = 0.65f;
 
 	/// <summary>The defaults of Bevy.</summary>

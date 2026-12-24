@@ -100,6 +100,9 @@ public sealed unsafe class SdlGamepadTests : IDisposable
 		var (entity, pad) = Assert.Single(Pads());
 		Assert.Equal((GamepadKind.PlayStation, 0x054c, 0x0ce6), (pad.Kind, pad.VendorId, pad.ProductId));
 		Assert.Equal([(entity, true)], _events);
+		for (var i = 0; i < 3; i++, _app.Update())
+			Assert.Equal((Vector2.Zero, Vector2.Zero, 0f, 0f),
+				(Pad.LeftStick, Pad.RightStick, Pad.Get(GamepadButton.LeftTrigger2), Pad.Get(GamepadButton.RightTrigger2)));
 
 		Assert.True(SDL_DetachVirtualJoystick(id));
 		_app.Update();
@@ -160,6 +163,68 @@ public sealed unsafe class SdlGamepadTests : IDisposable
 		Assert.Equal((new Vector2(1, 1), new Vector2(-1, -1)), (Pad.LeftStick, Pad.RightStick));
 		Assert.Equal((0f, false), (Pad.Get(GamepadButton.LeftTrigger2), Pad.Pressed(GamepadButton.LeftTrigger2)));
 		Assert.Equal((1f, true), (Pad.Get(GamepadButton.RightTrigger2), Pad.Pressed(GamepadButton.RightTrigger2)));
+	}
+
+	[Fact]
+	public void WhatIsHeldAsThePadIsOpenedCounts()
+	{
+		var (_, joystick) = Plug();
+		Press(joystick, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_SOUTH, true);
+		Move(joystick, SDL_GamepadAxis.SDL_GAMEPAD_AXIS_LEFTY, short.MinValue);
+		_app.Update();
+		Assert.Equal((true, 1f), (Pad.Pressed(GamepadButton.South), Pad.LeftStick.Y));
+	}
+
+	[Fact]
+	public void PluggedInAndOutBetweenTwoFramesIsNoError()
+	{
+		var (id, _) = Plug();
+		Assert.True(SDL_DetachVirtualJoystick(id));
+		_app.Update();
+		Assert.Empty(Pads());
+		Assert.Empty(_errors);
+	}
+
+	// SDL tells of them only once, at its first start in the process.
+	[Fact]
+	public void PadsThatSdlHadBeforeThePluginAreThere()
+	{
+		Plug();
+		_app.Update();
+		var second = new App(new World(), ThreadingMode.Single).AddPlugin(new SdlWindowPlugin { Gamepads = true });
+		using var window = second.GetResource<SdlWindow>();
+		second.Update();
+		var names = new List<string>();
+		foreach (var (_, pad) in second.GetWorld().Query<Data<Gamepad>>())
+			names.Add(pad.Ref.Name);
+		Assert.Single(names, Name);
+	}
+
+	[Theory]
+	[InlineData(0x045e, 0x028e, GamepadKind.Xbox)]
+	[InlineData(0x054c, 0x09cc, GamepadKind.PlayStation)]
+	[InlineData(0x057e, 0x2009, GamepadKind.Nintendo)]
+	[InlineData(0x1234, 0x5678, GamepadKind.Unknown)]
+	public void KindIsThatOfTheMaker(ushort vendor, ushort product, GamepadKind kind)
+	{
+		Plug(vendor, product);
+		_app.Update();
+		Assert.Equal(kind, Pad.Kind);
+	}
+
+	[Fact]
+	public void FocusLostAndBackBetweenTwoFramesReleasesAsForKeys()
+	{
+		var (_, joystick) = Plug();
+		_app.Update();
+		Press(joystick, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_SOUTH, true);
+		_app.Update();
+		Assert.True(Pad.Pressed(GamepadButton.South));
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST);
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+		_app.Update();
+		_app.Update();
+		Assert.False(Pad.Pressed(GamepadButton.South));
 	}
 
 	[Fact]

@@ -33,9 +33,11 @@ public struct SdlWindowPlugin : IPlugin
 			window.Title = Title;
 		if (Size != default)
 			window.LogicalSize = Size;
-		var sdl = new SdlWindow(app.GetWorld(), window, Hidden) { Gamepads = Gamepads ? SdlGamepads.Start(app) : null };
+		var sdl = new SdlWindow(app.GetWorld(), window, Hidden);
 
 		app.AddPlugin(new InputPlugin());
+		if (Gamepads)
+			sdl.Gamepads = SdlGamepads.Start(app);
 		if (!app.HasResource<Time>())
 			app.AddPlugin(new TimePlugin());
 		if (!app.HasResource<WindowEvents>())
