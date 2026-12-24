@@ -52,8 +52,8 @@ internal sealed class JointBoxes
 	private readonly List<(ulong Version, Aabb[]? Boxes)> _computed = [];
 
 	/// <summary>
-	/// By the number of the joint, up to the last one that the mesh needs; one that moves nothing has half extents below 0. Null when the mesh is not there or has no joints, or not as
-	/// many as positions. Any thread may ask again for what one has asked for since the mesh changed.
+	/// By the number of the joint, up to the last one that the mesh needs; one that moves nothing has half extents below 0. A mesh that has morph targets and no joints hangs on the first one, as
+	/// it does on the GPU. Null when the mesh is not there or has neither, or not as many joints as positions. Any thread may ask again for what one has asked for since the mesh changed.
 	/// </summary>
 	public Aabb[]? Of(Handle<Mesh> handle, Assets<Mesh> meshes)
 	{
@@ -71,10 +71,18 @@ internal sealed class JointBoxes
 
 	private static Aabb[]? Around(Mesh mesh)
 	{
-		if (mesh.Positions is not { } positions || mesh.Joints is not { } joints || mesh.JointWeights is not { } weights || joints.Length != positions.Length || weights.Length != positions.Length)
+		if (mesh.Positions is not { } positions)
+			return null;
+		List<(Vector3 Min, Vector3 Max)> corners = [];
+		if (mesh is { Joints: null, JointWeights: null, MorphTargets.Length: > 0 })
+		{
+			foreach (var position in positions)
+				Add(0, ushort.MaxValue, position);
+			return Boxes();
+		}
+		if (mesh.Joints is not { } joints || mesh.JointWeights is not { } weights || joints.Length != positions.Length || weights.Length != positions.Length)
 			return null;
 
-		List<(Vector3 Min, Vector3 Max)> corners = [];
 		for (var i = 0; i < positions.Length; i++)
 		{
 			var moved = MeshJoints.Of(joints[i], weights[i]);
@@ -83,8 +91,10 @@ internal sealed class JointBoxes
 			Add(moved.Joints.C, moved.WeightC, positions[i]);
 			Add(moved.Joints.D, moved.WeightD, positions[i]);
 		}
+		return Boxes();
+
 		// Halved first: the size of a box may be more than a float holds.
-		return [.. corners.Select(box => box.Min.X <= box.Max.X ? new Aabb { Center = box.Min / 2 + box.Max / 2, HalfExtents = box.Max / 2 - box.Min / 2 } : new() { HalfExtents = new(-1) })];
+		Aabb[] Boxes() => [.. corners.Select(box => box.Min.X <= box.Max.X ? new Aabb { Center = box.Min / 2 + box.Max / 2, HalfExtents = box.Max / 2 - box.Min / 2 } : new() { HalfExtents = new(-1) })];
 
 		void Add(ushort joint, ushort weight, Vector3 position)
 		{

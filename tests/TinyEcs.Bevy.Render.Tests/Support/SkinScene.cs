@@ -68,6 +68,21 @@ internal sealed class SkinScene : IDisposable
 		return new() { Positions = [.. positions], Joints = [.. joints], JointWeights = [.. weights], Indices = [.. indices] };
 	}
 
+	/// <summary>Gives a bar three targets that move positions, normals and tangents, each in its own way.</summary>
+	public static Mesh Face(Mesh mesh, bool hasJoints = true)
+	{
+		if (!hasJoints)
+			(mesh.Joints, mesh.JointWeights) = (null, null);
+		Vector3[] Each(Func<Vector3, Vector3> difference) => [.. mesh.Positions.Select(difference)];
+		mesh.MorphTargets =
+		[
+			new() { Name = "wide", Positions = Each(at => new(at.X * 1.2f, 0, 0)), Normals = Each(at => new(-at.X, at.Y * 0.2f, 0.1f)) },
+			new() { Positions = Each(at => new(0.1f, at.Y * 0.2f, at.Z * 0.5f)), Normals = Each(at => new(0.2f, at.X, -at.Z)), Tangents = Each(at => new(0, 0.5f, at.X)) },
+			new() { Positions = Each(at => new Vector3(-at.Z, 0, at.X) * at.Y * 0.5f), Tangents = Each(at => new(0, -0.3f, 0.4f)) },
+		];
+		return mesh;
+	}
+
 	public SkinnedMesh Skin(Transform at) => Skin(World, at);
 
 	/// <summary>Two joints for a <see cref="Bar"/>, the second one a child of the first, 1 above it.</summary>
