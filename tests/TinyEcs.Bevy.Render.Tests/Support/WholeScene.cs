@@ -115,7 +115,7 @@ internal static class WholeScene
 		{
 			gizmos.Axes(Transform.FromXYZ(-1.2f, 1.2f, 0), 1);
 			gizmos.Line(new(0, 0, 20), new(0, 0.5f, -5), Color.Red); // from behind the camera
-		}).InStage(Stage.Update).Build();
+		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
 			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
 		return h;

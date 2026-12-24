@@ -19,7 +19,7 @@ internal struct Text2dPlugin : IPlugin
 			Query<View<Text2d, TextLayoutInfo, Anchor, GlobalTransform, ViewVisibility, RenderLayers>, Optional<RenderLayers>> texts,
 			Res<TextLines> lines, Res<Assets<Font>> fonts,
 			RenderRes<ExtractedTexts> extracted) => extracted.Value.Extract(texts, lines.Value, fonts.Value))
-			.InStage(RenderStages.Extract).Build();
+			.InStage(RenderStages.Extract).After(ExtractedAssets<Font>.Extracted).Build();
 		render.App.AddSystem((Res<Text2dDrawer> drawer, Res<ExtractedTexts> texts, Res<ExtractedAssets<Font>> fonts, Res<ExtractedViews> views, Res<RenderPhases> phases)
 				=> drawer.Value.Queue(texts.Value, fonts.Value.Removed.Count + fonts.Value.Changed.Count > 0, views.Value.Views, phases.Value))
 			.InStage(RenderSteps.Queue).Build();
