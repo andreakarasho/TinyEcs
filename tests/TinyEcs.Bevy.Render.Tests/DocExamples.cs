@@ -646,6 +646,35 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void Rooms()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var room = images.Value.Add(Image.HemisphericalGradient(Color.Green, Color.Green, Color.Green));
+			var baked = images.Value.Add(new() { Width = 1, Height = 2, ArrayLayers = 3, Data = [.. Enumerable.Repeat<byte[]>([255, 0, 0, 255], 6).SelectMany(p => p)] });
+			commands.Spawn().Insert(new Camera3d()).Insert(new Transform { Translation = new(0, 1.5f, 3) });
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });
+
+			commands.Spawn()
+				.Insert(new LightProbe { Falloff = new(0.1f) })
+				.Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = room })
+				.Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });    // 6 metres wide, 3 high and 8 deep
+
+			commands.Spawn()
+				.Insert(new IrradianceVolume { Voxels = baked })       // brings a LightProbe
+				.Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 4), new() { Metallic = 1, PerceptualRoughness = 0.1f }, Transform.FromXYZ(-1, 1.5f, 0));
+		Add3d(h, Mesh.Rectangle(2, 4), new() { Reflectance = 0 }, Transform.FromXYZ(1, 1.5f, 0));
+		TwoFrames(h);
+		// The metal mirrors the room, the other one is lit by the volume.
+		Assert.True(h.Pixel(16, 32).G > 100 && h.Pixel(16, 32).G > h.Pixel(16, 32).R + 50, $"{h.Pixel(16, 32)}");
+		Assert.True(h.Pixel(48, 32).R > 100 && h.Pixel(48, 32).R > h.Pixel(48, 32).G + 50, $"{h.Pixel(48, 32)}");
+	}
+
+	[GpuFact]
 	public void Fog()
 	{
 		using var h = New3d();

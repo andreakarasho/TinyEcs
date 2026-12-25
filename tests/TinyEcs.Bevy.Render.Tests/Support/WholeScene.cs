@@ -134,6 +134,10 @@ internal static class WholeScene
 			StandardMaterial glass = new() { SpecularTransmission = 0.9f, DiffuseTransmission = 0.5f, Thickness = 0.3f, AttenuationDistance = 0.5f, AttenuationColor = Color.Green, PerceptualRoughness = 0.2f };
 			Add(Mesh.UvSphere(0.4f), glass, new(0.2f, 0.9f, 2.2f));
 			Add(crate, glass with { SpecularTransmissionTexture = surface, DiffuseTransmissionTexture = surface, ThicknessTexture = surface, NormalMapTexture = bumps }, new(-0.4f, 0.4f, 1.2f), new(0.6f));
+			foreach (var (at, scale) in new[] { (new Vector3(-1, 1, 0), new Vector3(3, 2, 4)), (new(1, 1, 0), new(3)) })
+				world.Entity().Set(new Transform { Translation = at, Scale = scale }).Set(new LightProbe { Falloff = new(0.2f) }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+			world.Entity().Set(new Transform { Translation = new(0, 0.5f, 1), Scale = new(4) }).Set(new LightProbe { Falloff = new(0.5f) })
+				.Set(new IrradianceVolume { Voxels = images.Add(new() { Width = 4, Height = 4, ArrayLayers = 6, Data = [.. Enumerable.Range(0, 384).Select(i => (byte)(i * 7))] }) });
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
 			app.AddSystem((Query<Data<Transform>> all) =>

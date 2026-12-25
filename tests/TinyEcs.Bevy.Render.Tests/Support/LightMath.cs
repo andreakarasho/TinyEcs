@@ -82,6 +82,39 @@ internal static class LightMath
 		}
 	}
 
+	/// <summary>The light of an irradiance volume that a surface gets.</summary>
+	/// <param name="size">How many points its grid has.</param>
+	/// <param name="voxel">What lights at a point from a side: 0 to 5 for +x, +y, +z, -x, -y and -z.</param>
+	/// <param name="at">In its box, whose sides are at -0.5 and 0.5.</param>
+	/// <param name="n">The normal, in the space of the box.</param>
+	public static Vector3 Volume((int X, int Y, int Z) size, Func<int, int, int, int, Vector3> voxel, Vector3 at, Vector3 n)
+	{
+		// The points are in the middle of as many equal parts.
+		var (x, dx) = Between(at.X, size.X);
+		var (y, dy) = Between(at.Y, size.Y);
+		var (z, dz) = Between(at.Z, size.Z);
+		var sum = Vector3.Zero;
+		for (var axis = 0; axis < 3; axis++)
+		{
+			var side = axis + (n[axis] < 0 ? 3 : 0);
+			for (var i = 0; i < 8; i++)
+			{
+				var (right, up, back) = (i & 1, i >> 1 & 1, i >> 2);
+				var share = (right == 1 ? dx : 1 - dx) * (up == 1 ? dy : 1 - dy) * (back == 1 ? dz : 1 - dz);
+				if (share > 0)
+					sum += n[axis] * n[axis] * share * voxel(x + right, y + up, z + back, side);
+			}
+		}
+		return sum;
+
+		static (int Index, float Share) Between(float at, int count)
+		{
+			var place = Math.Clamp((at + 0.5f) * count - 0.5f, 0, count - 1);
+			var index = (int)place;
+			return (index, place - index);
+		}
+	}
+
 	/// <summary>What goes straight through a surface, of light that comes from behind it.</summary>
 	public static Vector3 Glass(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 behind)
 	{

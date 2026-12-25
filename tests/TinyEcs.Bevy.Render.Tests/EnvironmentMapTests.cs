@@ -16,14 +16,14 @@ public sealed class EnvironmentMapTests : LitScene
 	/// <summary>It mirrors nothing.</summary>
 	private static StandardMaterial Chalk(float color = 1) => new() { BaseColor = OfLight(color, color, color), PerceptualRoughness = 1, Reflectance = 0 };
 
-	private static Color OfLight(float r, float g, float b)
+	internal static Color OfLight(float r, float g, float b)
 	{
 		static float Encoded(float c) => c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(c, 1 / 2.4f) - 0.055f;
 		return Color.Srgb(Encoded(r), Encoded(g), Encoded(b));
 	}
 
 	/// <summary>Light by its direction in the world, of length 1.</summary>
-	private static Image CubeBy(int size, Func<Vector3, Vector3> light)
+	internal static Image CubeBy(int size, Func<Vector3, Vector3> light)
 	{
 		var pixels = new Half[6 * size * size * 4];
 		for (var i = 0; i < pixels.Length / 4; i++)

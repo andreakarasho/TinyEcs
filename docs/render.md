@@ -623,11 +623,49 @@ var sky = images.Value.Add(Image.HemisphericalGradient(Color.Srgb(0.1f, 0.3f, 0.
   the sky, but not what is mirrored.
 - The GPU filters the image when it is first used, and again when it changes: that takes a few milliseconds of one frame, and up to a tenth of a second the first time on DirectX 12.
   Cameras with the same image share the result.
-- `.ktx2` and `.exr` files are not read, and there is no `EnvironmentMapLight` for maps that were filtered before, as Bevy has it: the GPU filters here.
-- One picture lights the whole scene, a room in it too: what is inside mirrors the sky.
+- `.ktx2` and `.exr` files are not read. `EnvironmentMapLight` takes a diffuse map of your own beside the picture; what rough surfaces mirror the GPU makes itself, where in Bevy it is in the smaller levels of the image.
+- One picture lights the whole scene, a room in it too: what is inside mirrors the sky, unless it has a [light probe](#light-probes).
 - An orthographic camera looks the same way everywhere, so its sky is one colour.
 - **A small, bright sun in the picture.** Near a corner of the cube it gives what is dull up to about 17% too much light. A very small, very bright lamp
   straight below can leave a small star in smooth metals: a larger, softer one does not.
+
+### Light probes
+
+In a room one sees other surroundings than under the sky. A `LightProbe` is a box in the world with surroundings of its own, for what is inside:
+
+```csharp
+commands.Spawn()
+    .Insert(new LightProbe { Falloff = new(0.1f) })
+    .Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = room })
+    .Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });    // 6 metres wide, 3 high and 8 deep
+```
+
+- The `Transform` is the box: a cube of 1 around the origin, moved, turned and scaled. `Falloff` is the part of it, from each side inwards, over which it fades, 0.5 for all the way to the middle. Where boxes overlap they are mixed, and where there is less
+  than one probe the map of the camera fills the rest.
+- **Mirrors look right only from the middle?** They need to know where the walls are: by default they are the sides of the box. `ParallaxCorrection.Custom(bounds)` says where else, for a box that is larger than its room, and `ParallaxCorrection.None` is for a view into
+  the distance. The picture is taken from the middle of the box, and turns with it.
+- The picture is a cube, as [the sky](#a-sky-and-the-light-from-it) has: made from a panorama, or by a program. The engine does not take it by itself, and neither does Bevy.
+- Of all probes the 8 nearest that a camera sees count, and each costs a little in every pixel that is lit. On a GPU that cannot read arrays of cubes they mirror nothing, which is reported.
+- All of them share maps of 256 pixels a side, about 4 MB for each picture, and there can be 42 different pictures: the others are left out, which is reported.
+- What the first probe adds to the shaders is compiled when it comes, for each kind of material: on DirectX 12 that takes about a second again. A probe that is there from the start, however small or far away, avoids it later. Without one nothing is added.
+- Other than in Bevy, a probe without a camera's map fades to nothing at its side, and it does not bend what it mirrors where the box is longer than wide.
+
+### Irradiance volumes
+
+An `IrradianceVolume` is light that was baked for the air: at each point of a grid in a box, what comes from six directions. What moves through the box is lit as the place is, a figure under a red lamp from that side in red.
+
+```csharp
+commands.Spawn()
+    .Insert(new IrradianceVolume { Voxels = baked })       // brings a LightProbe
+    .Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });
+```
+
+- `Voxels` is an `Image` with `ArrayLayers`. For a grid of X by Y by Z points it is X pixels wide and 2 Y high and has 3 Z layers, best in `Rgba16Float`. Layer `z` has the light along the x axis, `Z + z` that along y and `2 Z + z` that along z; in
+  each, row `y` is what faces the positive way, and row `Y + y` what faces the negative. That is the layout of Bevy, whose three-dimensional texture has the same bytes in the same order.
+- **Where to get one?** Users of Bevy bake them in Blender, in Eevee, and write them with the tool `export-blender-gi` of the project `bevy-baked-gi`. It writes `.ktx2`, which this engine does not read: take the pixels out with a program of yours, or compute the
+  light yourself, with a [ray](#casting-a-ray) for each direction, and give the numbers to an `Image`.
+- It takes the place of the diffuse light of the surroundings, by its share where the `Falloff` leaves some; what is mirrored stays that of the probe or the camera. Ambient light and lamps are added. What has a [lightmap](#lightmaps) keeps that.
+- The 8 nearest in view count, as with other probes.
 
 ### Fog
 
@@ -2332,7 +2370,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - Good to have, for what `CanDrawIndirect` promises, so that the GPU culls 3D meshes: compute shaders that write storage buffers, with eight storage buffers in one shader and workgroups of 64 along one axis, and
   indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
-- Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
+- Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows, and light probes mirror nothing.
 - Good to have, for `CanDrawLines`: a pipeline that draws the edges of its triangles instead of filling them, with a depth bias by the slope of the triangle. Without it there are no wireframes.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
   of the camera's view casts none.
@@ -2368,7 +2406,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
@@ -2469,6 +2507,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
 | `tinyecs::skybox` | none | both |
 | `tinyecs::environment_filter` | none or `DIFFUSE` | both |
+| `tinyecs::irradiance_volumes` | none | both |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur` or `depth_of_field` when it is the vertex shader of that | both |
@@ -2486,6 +2525,9 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
+
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, and `17` the light of the volumes. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

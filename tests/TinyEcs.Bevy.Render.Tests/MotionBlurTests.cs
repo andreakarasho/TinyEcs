@@ -393,7 +393,7 @@ public sealed class MotionBlurTests : LitScene
 	{
 		_h.App.AddPlugin(new MaterialPlugin<HdrTests.Unlimited> { FragmentShader = _h.Shaders.Add(new() { ImportName = "test::unlimited", Source = HdrTests.Unlimited.Shader }) });
 		Seen.Set<Hdr>().Set(new MotionBlur { Samples = 8 });
-		var probe = new LightProbe(_h);
+		var probe = new ProbedPoints(_h);
 		var square = Square(Unlit(Color.White));
 		Moves(square);
 		var without = probe.Read();

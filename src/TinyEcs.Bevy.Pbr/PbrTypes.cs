@@ -50,6 +50,10 @@ public static class PbrTypes
 			.RegisterType(nameof(WireframeColor), json.WireframeColor)
 			.RegisterType(nameof(Skybox), json.Skybox)
 			.RegisterType(nameof(GeneratedEnvironmentMapLight), json.GeneratedEnvironmentMapLight)
+			.RegisterType(nameof(EnvironmentMapLight), json.EnvironmentMapLight)
+			.RegisterType(nameof(LightProbe), json.LightProbe)
+			.RegisterType(nameof(ParallaxCorrection), json.ParallaxCorrection)
+			.RegisterType(nameof(IrradianceVolume), json.IrradianceVolume)
 			.RegisterType(nameof(DistanceFog), json.DistanceFog)
 			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
 			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
@@ -94,6 +98,10 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(WireframeColor))]
 [JsonSerializable(typeof(Skybox))]
 [JsonSerializable(typeof(GeneratedEnvironmentMapLight))]
+[JsonSerializable(typeof(EnvironmentMapLight))]
+[JsonSerializable(typeof(LightProbe))]
+[JsonSerializable(typeof(ParallaxCorrection))]
+[JsonSerializable(typeof(IrradianceVolume))]
 [JsonSerializable(typeof(DistanceFog))]
 [JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
 [JsonSerializable(typeof(TemporalAntiAliasing))]
