@@ -105,14 +105,8 @@ A pass over flex boxes, absolute elements and texts allocates nothing once it is
 them changed. A `Display.Block` or `Display.Grid` element in which something changed does, each time: with 20 children
 about 20 KB a block and 70 KB a grid. So does a surface in each frame in which its size changes, about 55 KB. These are of a debug build.
 
-What a tree was before does not show in its layout: it is that of a new one, with three exceptions. Two are percents of a parent that
-takes its size from its content. 100% of such a parent is any size, and stays what it was. Of other percents (or `Grow`, or texts that wrap) in several
-such boxes in one another, whose sizes do not settle, the result can depend on what else changed with them. The third are heights in
-percent in or beside a `Float`. In numbers: of 40,000 frames of random trees that are full of such percents, in a window that changes
-its size, 110 differ with flex boxes only, 20 with all kinds and 84 when those float too. Give one of the boxes a size where that matters.
-
-Percents in boxes sized by their content are the dear part of a layout. When something changes, only those begin anew that are in the
-same such box, up to the highest one: a changed row costs that row in a list with a width, and all rows in a list that is as wide as its rows.
+What a tree was before does not show in its layout: it is that of a new one. `A_tree_that_changed_lays_out_as_a_new_one` holds this for
+random trees of all kinds. Percents and texts that wrap cost no more than other nodes.
 
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
@@ -187,10 +181,30 @@ public struct Node
 ```csharp
 Val.Auto                // size to content
 Val.Px(16)              // pixels
-Val.Percent(50)         // % of parent
+Val.Percent(50)         // % of the parent inside its padding, whatever else is in it
 Val.Grow                // what the parent has left
 Val.Vw(50)              // % of the surface's width; Vh of its height, VMin and VMax of its smaller and larger side
 ```
+
+### Percents, shrinking and texts
+
+As in CSS and Bevy, `Percent` is a part of the whole parent, not of what its siblings and gaps leave. For that there is `Grow`.
+When a row or a column is too small for its children, those with a `FlexShrink` above 0 give way. `FlexShrink` is 0 unless you set it, but
+for a node with a percent along the row or column it is 1 (in Bevy it is 1 for all):
+
+| In a row of 400 px | They get |
+|---|---|
+| four of 25 %, `Gap` 10 | 92.5 px each: 430 px do not fit, all four shrink |
+| 100 px and 100 % | 100 and 300 px |
+| 100 px and 50 % | 100 and 200 px |
+| 100 px, 50 % and `Grow` | 100, 200 and 100 px |
+
+- Rows in percent of the height of a list that scrolls shrink into it too. With `FlexShrink = 0` they keep their height, and the list scrolls.
+- The `Text` of a node wraps to what the other children of the node leave, but gets no narrower than its longest word. Chinese and Japanese break behind each letter.
+- A node of `Auto` width with a `Text` does not shrink by itself: beside a button in a row that is too short the text stays in one line and goes over the edge. Give the node `FlexShrink = 1`,
+  `Width = Val.Grow` or a `MaxWidth`. A column has to stretch it (`AlignItems.Stretch`), or it needs a `MaxWidth` there too. In Bevy it wraps by itself in both.
+- Percents of a parent as wide as its content: the parent is measured as if they were `Auto`, then they are parts of that. 100 % is as wide as the widest, as in a menu; two of 50 % may have to wrap.
+- Roots that are not `Absolute` stand beside each other in a row, the surface: two of 100 % get half of it each.
 
 ### `UiRect`
 
@@ -1097,6 +1111,24 @@ The layout names no longer say which library solves the layout. There are no `[O
 | `ComputedNode.ClayId` | `ComputedNode.ElementId` |
 | `ScrollbarOverlays.ByClayId`, `HorizontalByClayId` | `ByElementId`, `HorizontalByElementId` |
 | `SelfEditGeometry.TextClayId`, `NodeClayId` | `TextElementId`, `NodeElementId` |
+
+## Upgrading: percents and texts
+
+Percents were parts of what gaps and siblings with a size left, and a text in a row wrapped to the whole row. Now both are as in CSS and Bevy
+(see "Percents, shrinking and texts"). What looks different, and how to get the old look:
+
+| Was | Is | For the old look |
+|---|---|---|
+| 50 % beside a side bar: half of the rest | half of the whole parent | half of the rest: put the percent in a box with `Width = Val.Grow` |
+| two of 30 % with a gap: 30 % of what the gap leaves | 30 % of the parent | the same |
+| rows of 50 % in a list that scrolls: 50 % each, the list scrolls | they shrink into the list | `FlexShrink = 0` |
+| a node's own text beside its button: as wide as the row, the button over the edge | wraps, the button is inside | a `Width` in px for the text |
+| a wrapped text, as in a tooltip with `MaxWidth` 200: as wide as its widest line, 192 | as wide as what it wraps to, 200 | a `Width` in px |
+| 20 % of a row as wide as its content: nothing | 20 % of that row | the same |
+| 100 % of a parent with no size: could keep a size from before, or that of the surface | the size of the content | give the parent a size |
+| a root of 100 % beside another: the second off the surface | half each | `PositionType.Absolute` for one that lies over the other |
+
+100 % beside a side bar, percents that add up to 100 % with gaps, and a page that fills a window with a size stay as they were.
 
 ## Sample
 
