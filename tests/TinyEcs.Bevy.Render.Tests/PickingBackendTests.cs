@@ -1,8 +1,12 @@
+using System.Globalization;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
+using TinyEcs.Bevy.UI.Widgets;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -508,6 +512,95 @@ public class PickingBackendTests
 		var (hit, click) = Assert.Single(heard);
 		Assert.Equal((part.ID, PointerButton.Primary, 1, new Vector2(100, 50)), (hit, click.Button, click.Count, click.Position));
 		IsNear(new(0, 0, 1), click.Hit.Position);
+	}
+
+	/// <summary>Recorded before there was more than one pointer: what the UI and the world hear of a mouse, all of it in order.</summary>
+	[Fact]
+	public void AMouseAloneIsHeardAsItAlwaysWas()
+	{
+		_app.AddPlugin(new UiWindowPlugin());
+		_app.AddPlugin(new UiWheelRoutingPlugin());
+		_app.AddPlugin(new UiScrollbarPlugin());
+		_app.AddPlugin(new UiTextEditPlugin());
+		_app.AddPlugin(new UiWidgetsPlugin());
+		Camera2();
+		Dictionary<ulong, string> names = [];
+		void Name(string name, EntityView entity) => names[entity.ID] = name;
+		Name("sprite", Sprite(new(), new(150, 80)));
+		var window = Node(20, 10, 90, 80).Set(new UiMovable()).Set(new GlobalZIndex(1)).Set(new Interaction());
+		Name("window", window);
+		var button = Node(5, 5, 30, 20).Set(new Interaction()).Set(new Button()).Set(new Focusable()).Set(new UiNoWindowDrag());
+		Name("button", button);
+		window.AddChild(button.ID);
+		var list = Node(5, 30, 60, 30).Set(new Interaction()).Set(new ScrollPosition()).Set(new UiScrollbar());
+		(Of<Node>(list).Overflow, Of<Node>(list).FlexDirection) = (Overflow.Scroll, FlexDirection.Column);
+		Name("list", list);
+		window.AddChild(list.ID);
+		for (var i = 0; i < 4; i++)
+		{
+			var row = World.Entity().Set(new Node { Width = Val.Px(50), Height = Val.Px(20), FlexShrink = 0 }).Set(new BackgroundColor(new(1, 1, 1, 1))).Set(new Interaction());
+			Name($"row{i}", row);
+			list.AddChild(row.ID);
+		}
+		var field = Node(130, 40, 50, 20).Set(new Interaction()).Set(new Text("some text")).Set(new TextInput()).Set(new EditableText());
+		Name("field", field);
+
+		var heard = new StringBuilder();
+		var events = 0;
+		void Log<T>() where T : struct => _app.AddObserver<On<T>>(trigger =>
+		{
+			events++;
+			heard.Append(names.GetValueOrDefault(trigger.EntityId, "?")).Append(' ').Append(typeof(T).Name).Append(';');
+		});
+		Log<UiOver>();
+		Log<UiOut>();
+		Log<UiPointerDown>();
+		Log<UiPointerUp>();
+		Log<UiClick>();
+		Log<UiDoubleClick>();
+		Log<UiMove>();
+		Log<UiScroll>();
+		Log<UiRightClick>();
+		Log<Activate>();
+		Log<FocusGained>();
+		Log<FocusLost>();
+		Log<PointerOver>();
+		Log<PointerOut>();
+		Log<PointerEnter>();
+		Log<PointerLeave>();
+		Log<PointerMove>();
+		Log<PointerPress>();
+		Log<PointerRelease>();
+		Log<PointerClick>();
+		Log<PointerDragStart>();
+		Log<PointerDrag>();
+		Log<PointerDragEnd>();
+
+		var random = new Random(6);
+		var mouse = _app.GetResource<MouseInput>();
+		var (at, down) = (new Vector2(100, 50), MouseButtons.None);
+		for (var frame = 0; frame < 3000; frame++)
+		{
+			if (random.Next(20) == 0)
+				at = new(random.Next(200), random.Next(100));
+			else if (random.Next(2) == 0)
+				at += new Vector2(random.Next(-4, 5), random.Next(-4, 5));
+			if (random.Next(5) == 0)
+				down ^= MouseButtons.Left;
+			mouse.SetSnapshot(at, down, random.Next(20) == 0 ? random.Next(-1, 2) : 0, inside: at.X is >= 0 and < 200 && at.Y is >= 0 and < 100);
+			mouse.Update(_now += 16);
+			_app.GetResource<Time>().Total = _now;
+			_app.Update();
+			ref var place = ref Of<Node>(window);
+			heard.Append(CultureInfo.InvariantCulture, $"{place.Left.Value:F2} {place.Top.Value:F2} {Of<ScrollPosition>(list).OffsetY:F2}\n");
+			// Back where it can be hit.
+			if (frame % 100 == 0)
+			{
+				(place.Left, place.Top) = (Val.Px(20), Val.Px(10));
+				_app.GetResource<UiLayoutContext>().MarkLayoutDirty();
+			}
+		}
+		Assert.Equal((4457, "D87DBB3AC1205600"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString())))[..16]));
 	}
 
 	[Fact]
