@@ -94,6 +94,7 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 - Another handle in the component replaces what was spawned, as soon as its file is there. Inserting the component again, also with the same handle, spawns it anew. Despawning the root despawns all of it. When only the component is removed, the entities stay.
 - The resources of the file take the place of those of the game, each time it is spawned. A prefab has none.
 - A file may have a `DynamicWorldRoot` too, and so other files in it. One inside of itself is reported and not spawned, and so is one that is in 16 others, one in the other.
+  Only what files name counts there: the game may put any root below any other.
 - From code, `scene.WriteToWorld(commands)` spawns it without a root, and gives the new entities.
 
 ## The file
