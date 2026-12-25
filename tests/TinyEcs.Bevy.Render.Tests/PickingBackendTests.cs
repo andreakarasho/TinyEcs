@@ -19,6 +19,7 @@ public class PickingBackendTests
 		_app.AddResource(new Assets<Image>());
 		SpritePlugin.AddBounds(_app);
 		TilemapPlugin.AddBounds(_app);
+		Text2dPlugin.AddBounds(_app);
 		Mesh2dPlugin.AddBounds(_app);
 		Mesh3dBounds.AddTo(_app, new JointBoxes());
 		_app.AddResource(new Assets<StandardMaterial>());
@@ -59,6 +60,61 @@ public class PickingBackendTests
 
 	private Handle<Image> Picture(int width, int height, params byte[] alphas)
 		=> _app.GetResource<Assets<Image>>().Add(Image.FromPixels(width, height, [.. alphas.SelectMany(alpha => new byte[] { 255, 255, 255, alpha })]));
+
+	private EntityView Text(string value, Transform at)
+		=> World.Entity().Set(at).Set(new Text2d(value) { Font = _app.GetResource<Assets<Font>>().Add(FontTests.Roboto) });
+
+	[Fact]
+	public void TextsByTheirBox()
+	{
+		Camera2();
+		var text = Text("wide\nI", Transform.FromXYZ(20, 10, 2)).Set(Anchor.TopLeft);
+		var (entity, hit) = Assert.Single(Under(125, 45));
+		Assert.Equal(text.ID, entity);
+		IsNear(new(25, 5, 2), hit.Position);
+		IsNear(Vector3.UnitZ, hit.Normal);
+		// Also between the letters and beside a short line, and nowhere else.
+		Assert.Equal(text.ID, Front(150, 75));
+		Assert.Equal((0ul, 0ul, 0ul), (Front(118, 45), Front(125, 38), Front(125, 82)));
+		// What reaches out of the bounds is hit too.
+		text.Set(new TextBounds { Width = 0 });
+		Assert.Equal(text.ID, Front(125, 45));
+		text.Unset<TextBounds>();
+
+		// A span is a part of it, and widens the box.
+		Assert.Equal(0ul, Front(190, 65));
+		var span = World.Entity().Set(new Text2dSpan(" and more")).ID;
+		text.AddChild(span);
+		Assert.Equal(text.ID, Front(190, 65));
+		text.Get<Text2d>().Value = "";
+		text.Get<Transform>().Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2);
+		Assert.Equal((text.ID, 0ul), (Front(110, 80), Front(150, 45)));
+
+		World.Get<Text2dSpan>(span).Value = "";
+		Assert.Empty(Under(120, 40));
+	}
+
+	[Fact]
+	public void TextsAmongSprites()
+	{
+		Camera2();
+		var text = Text("wide", Transform.FromXYZ(0, 0, 1)).ID;
+		var sprite = Sprite(Transform.FromXYZ(0, 0, 1), new(100, 100));
+		// At the same Z it is on it, as a name on a card.
+		Assert.Equal(text, Front(100, 50));
+		sprite.Get<Transform>().Translation.Z = 2;
+		Assert.Equal(sprite.ID, Front(100, 50));
+		sprite.Get<Transform>().Translation.Z = 0;
+		World.Set(text, Pickable.Ignore);
+		Assert.Equal(sprite.ID, Front(100, 50));
+		World.Set(text, new Pickable());
+		World.Set(text, RenderLayers.Layer(1));
+		Assert.Equal(sprite.ID, Front(100, 50));
+		World.Set(text, RenderLayers.Layer(0));
+		Assert.Equal(text, Front(100, 50));
+		World.Set(text, Visibility.Hidden);
+		Assert.Equal(sprite.ID, Front(100, 50));
+	}
 
 	// Three by two tiles of 20 a side, whose corner at the bottom left is in the middle of the window.
 	private EntityView Chunk(AlphaMode2d alpha, params TileData[] tiles)

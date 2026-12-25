@@ -32,8 +32,8 @@ public sealed class SpritePickingSettings
 }
 
 /// <summary>
-/// Lets the pointer hit every <see cref="Sprite"/>, <see cref="TilemapChunk"/> and <see cref="Mesh2d"/> that a 2D camera of the window shows, where they are drawn: a mesh by its triangles, from
-/// both sides, and a chunk where it has a tile; <see cref="TilemapChunk.TryGetTilePos"/> says which. Adds
+/// Lets the pointer hit every <see cref="Sprite"/>, <see cref="Text2d"/>, <see cref="TilemapChunk"/> and <see cref="Mesh2d"/> that a 2D camera of the window shows, where they are drawn: a mesh by its triangles, from
+/// both sides, and a chunk where it has a tile; <see cref="TilemapChunk.TryGetTilePos"/> says which. A text is hit in all of its box, with its spans as one. Adds
 /// <see cref="PickingPlugin"/>. Add it after <see cref="RenderPlugin"/>.
 /// </summary>
 public struct SpritePickingPlugin : IPlugin
@@ -49,6 +49,7 @@ public struct SpritePickingPlugin : IPlugin
 			Query<View<Sprite, Anchor, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> sprites,
 			Query<View<TilemapChunk, TilemapChunkTileData, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> chunks,
 			Query<View<Mesh2d, GlobalTransform, ViewVisibility, Bounds2d, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> meshes2d,
+			Query<View<TextLayoutInfo, Bounds2d, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<With<Text2d>, Optional<RenderLayers>, Optional<Pickable>>> texts,
 			Query<Empty, With<SpritePickingCamera>> cameras,
 			Res<Assets<Image>> images, Res<Assets<TextureAtlasLayout>> layouts, Res<Assets<Mesh>> meshes,
 			Res<PointerRays> rays, Res<SpritePickingSettings> settings, ResMut<PointerHits> hits, Local<SpritePicker> picker) =>
@@ -62,6 +63,8 @@ public struct SpritePickingPlugin : IPlugin
 				picker.Value.Chunks(chunks, ray, settings.Value, images.Value);
 				picker.Value.Meshes(meshes2d, ray, settings.Value, meshes.Value);
 				picker.Value.Sprites(sprites, ray, settings.Value, images.Value, layouts.Value);
+				// Last, as a name lies on a card.
+				picker.Value.Texts(texts, ray, settings.Value);
 				picker.Value.AddTo(hits.Value, ray);
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).Build();
@@ -133,6 +136,18 @@ internal sealed class SpritePicker
 
 	private void AddFlat(ulong entity, in PointerRays.Entry through, double depth)
 		=> _hits.Add((entity, new() { Camera = through.Camera, Depth = (float)depth, Position = through.Ray.At((float)depth), Normal = new(0, 0, through.Ray.Direction.Z > 0 ? -1 : 1) }, depth));
+
+	public void Texts(
+		Query<View<TextLayoutInfo, Bounds2d, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<With<Text2d>, Optional<RenderLayers>, Optional<Pickable>>> texts,
+		in PointerRays.Entry through, SpritePickingSettings settings)
+	{
+		foreach (var (entity, info, bounds, global, seen, layers, pickable) in texts)
+		{
+			if (seen.Ref.Value && info.Ref.Count > 0 && IsPicked(pickable, settings.RequireMarkers) && through.Layers.Intersects(layers.IsValid() ? layers.Ref : new())
+				&& TryMeet(global.Ref.Value, through, out var at, out var depth) && Contains(bounds.Ref, at))
+				AddFlat(entity.Ref, through, depth);
+		}
+	}
 
 	/// <summary>A chunk is hit where it has a tile that is drawn, by its box or its alpha as a sprite is.</summary>
 	public void Chunks(

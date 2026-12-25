@@ -1420,7 +1420,7 @@ Events for what is under the mouse: a mesh, a sprite or a node of the UI hears w
 needed:
 
 ```csharp
-app.AddPlugin(new SpritePickingPlugin());   // Sprite, Mesh2d and TilemapChunk, after RenderPlugin or WgpuPlugin
+app.AddPlugin(new SpritePickingPlugin());   // Sprite, Text2d, Mesh2d and TilemapChunk, after RenderPlugin or WgpuPlugin
 app.AddPlugin(new MeshPickingPlugin());     // Mesh3d, after PbrPlugin; in TinyEcs.Bevy.Pbr
 ```
 
@@ -1471,6 +1471,8 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
   At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
+- **Texts** are hit in all of their box, also between the letters, and with their spans as one: the `Text2d` hears. At the same Z a text counts as in front of a sprite. Give a label `Pickable.Ignore` if a click is
+  to go through it to what it names, or make it a child of that, to which the click goes up.
 - **Tile maps** are hit where they have a tile, by its alpha as a sprite. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
 - **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
@@ -1528,7 +1530,7 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`, a `PointerOut` when the mouse leaves the window,
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `PointerOut` when the mouse leaves the window,
 an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
