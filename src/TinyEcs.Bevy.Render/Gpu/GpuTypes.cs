@@ -188,6 +188,8 @@ public enum BindingKind : byte
 	StorageWrite,
 	/// <summary>A <c>texture_2d_array&lt;f32&gt;</c>.</summary>
 	TextureArray,
+	/// <summary>A <c>texture_cube_array&lt;f32&gt;</c>. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
+	CubeTextureArray,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -198,7 +200,7 @@ public enum ViewKind : byte
 	/// <summary>All of them: a <c>texture_depth_2d_array</c> or, of colours, a <c>texture_2d_array&lt;f32&gt;</c>.</summary>
 	Array,
 	/// <summary>
-	/// All of them, six for each cube: a <c>texture_depth_cube_array</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has
+	/// All of them, six for each cube: a <c>texture_depth_cube_array</c> or, of colours, a <c>texture_cube_array&lt;f32&gt;</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has
 	/// them: in a left-handed space, where +X is on the right and +Y up for who looks along +Z. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.
 	/// </summary>
 	CubeArray,

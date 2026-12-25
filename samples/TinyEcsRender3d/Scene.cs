@@ -46,13 +46,15 @@ struct Racer;
 
 /// <summary>
 /// The shapes in a row on a tiled floor, each of another material, balls of metal from smooth to rough behind them, one that races around all, a figure that walks, waves, blinks, smiles and leaves footprints, a light of each kind,
-/// and a camera to fly around them.
+/// and a camera to fly around them. What is <see cref="OfEffect"/> comes with those.
 /// </summary>
 sealed class ScenePlugin : IPlugin
 {
 	private static readonly Vector3 s_middle = new(0, 0.8f, 0.6f);
 
 	public RenderTarget Target;
+	/// <summary>How high it stands behind the scene, in degrees. None: beside it.</summary>
+	public float? Sun;
 
 	public void Build(App app)
 	{
@@ -68,7 +70,8 @@ sealed class ScenePlugin : IPlugin
 
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
 			SpawnBalls(commands, meshes.Value, materials.Value);
-			SpawnLights(commands, meshes.Value, materials.Value);
+			SpawnLights(commands, meshes.Value, materials.Value, Sun);
+			SpawnSurroundings(commands, images.Value);
 			commands.Spawn()
 				.Insert(new Racer())
 				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Sphere(0.25f)) })
@@ -94,7 +97,7 @@ sealed class ScenePlugin : IPlugin
 	private static void SpawnShapes(Commands commands, Assets<Image> images, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
 	{
 		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
-		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()) // to where the fog hides it
+		Show(Mesh.Plane3d(1600, 1600), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(800) }, new()) // to where the fog or the air hides it
 			.Insert(new Pickable { IsHoverable = false }); // the mouse is nearly always over it
 
 		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
@@ -144,11 +147,40 @@ sealed class ScenePlugin : IPlugin
 		}
 	}
 
-	private static void SpawnLights(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	private static void SpawnLights(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials, float? height)
 	{
+		var (up, ahead) = MathF.SinCos((height ?? 0) * MathF.PI / 180);
+		var toSun = height is null ? Vector3.Normalize(new(-3, 5, 1)) : new(-0.35f * ahead, up, -0.94f * ahead);
+		var sun = new Transform().LookingAt(-toSun, MathF.Abs(toSun.Y) > 0.99f ? Vector3.UnitZ : Vector3.UnitY);
 		commands.Spawn()
 			.Insert(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true })
-			.Insert(Transform.FromXYZ(-3, 5, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+			.Insert(new VolumetricLight())
+			.Insert(sun);
+
+		// Planks along and across before the sun, and haze for what comes through the holes between them.
+		var (along, across, wood) = (meshes.Add(Mesh.Cuboid(1.3f, 13, 0.05f)), meshes.Add(Mesh.Cuboid(13, 1.3f, 0.05f)), materials.Add(Color.FromHex(0x6E4A2CFF)));
+		for (var i = -3; i <= 3; i++)
+		{
+			Panel(along, wood, Effects.Shafts, sun with { Translation = new Vector3(0, 1.5f, 0.6f) + 4.5f * toSun + Vector3.Transform(new(i * 1.8f, 0, 0), sun.Rotation) });
+			Panel(across, wood, Effects.Shafts, sun with { Translation = new Vector3(0, 1.5f, 0.6f) + 4.6f * toSun + Vector3.Transform(new(0, i * 1.8f, 0), sun.Rotation) });
+		}
+		commands.Spawn()
+			.Insert(new FogVolume { DensityFactor = 0.1f, LightIntensity = 40 })
+			.Insert(new Transform { Translation = new(0, 3, 0), Scale = new(16, 6, 13) });
+
+		// It casts no shadows, so nothing says that it hangs in the air.
+		var lamp = Transform.FromXYZ(2.5f, 3.2f, 2.9f).LookingAt(new(2.5f, 0, 3.9f), Vector3.UnitY);
+		commands.Spawn()
+			.Insert(new RectLight { Color = Color.FromHex(0xFFC890FF), Width = 2.4f, Height = 0.8f, Intensity = 120_000, Range = 12 })
+			.Insert(lamp).Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Rect });
+		// A rectangle is seen from where its +Z is, and this shines to its -Z. Behind it, or it would light itself.
+		var glows = lamp with { Translation = lamp.Translation - 0.02f * lamp.Forward, Rotation = lamp.Rotation * Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) };
+		Panel(meshes.Add(Mesh.Rectangle(2.4f, 0.8f)), materials.Add(new() { Emissive = Color.FromHex(0xFFC890FF).ToLinear().AsVector3() * 6 }), Effects.Rect, glows);
+
+		void Panel(Handle<Mesh> mesh, Handle<StandardMaterial> material, Effects effect, Transform at) => commands.Spawn()
+			.Insert(new Mesh3d { Mesh = mesh })
+			.Insert(new MeshMaterial3d<StandardMaterial> { Material = material })
+			.Insert(at).Insert(Visibility.Hidden).Insert(new OfEffect { Effect = effect });
 
 		var bulb = meshes.Add(Mesh.Sphere(0.07f));
 		var (warm, cold) = (Color.FromHex(0xFFD0A0FF), Color.FromHex(0x80B0FFFF));
@@ -163,6 +195,24 @@ sealed class ScenePlugin : IPlugin
 			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { Emissive = color.ToLinear().AsVector3() * 200 }) })
 			.Insert(new NotShadowCaster())
 			.Insert(at);
+	}
+
+	// A room of warm walls for the metal balls to mirror, and light that is red from the left and blue from the right for what stands on the left.
+	private static void SpawnSurroundings(Commands commands, Assets<Image> images)
+	{
+		Spawn(new() { Translation = new(0, 1.1f, -2.5f), Scale = new(5.6f, 2.6f, 2) })
+			.Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = images.Add(Image.HemisphericalGradient(Color.FromHex(0xFFF0D0FF), Color.FromHex(0xB04020FF), Color.FromHex(0x302018FF))) });
+
+		// One point: +X, +Y and +Z are layers, and what faces the other way is in the second row.
+		Color[] sides = [Color.FromHex(0x3050FFFF), Color.FromHex(0xFF4020FF), Color.FromHex(0x808080FF), Color.FromHex(0x202020FF), Color.FromHex(0x606060FF), Color.FromHex(0x606060FF)];
+		Spawn(new() { Translation = new(-3.4f, 0.9f, 0.6f), Scale = new(4.6f, 2, 2) })
+			.Insert(new IrradianceVolume
+			{
+				Voxels = images.Add(new() { Width = 1, Height = 2, ArrayLayers = 3, Data = [.. sides.SelectMany(side => new[] { (byte)(side.R * 255), (byte)(side.G * 255), (byte)(side.B * 255), (byte)255 })] }),
+				Intensity = 1000,
+			});
+
+		EntityCommands Spawn(Transform box) => commands.Spawn().Insert(new LightProbe { Falloff = new(0.1f) }).Insert(box).Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Probes });
 	}
 
 	/// <summary>Planks in a frame, with a board across.</summary>

@@ -16,7 +16,7 @@ public static class PbrTypes
 	public static App RegisterPbrTypes(this App app)
 	{
 		var json = PbrJson.Default;
-		app.RegisterRenderTypes().RegisterAssetType<StandardMaterial>();
+		app.RegisterRenderTypes().RegisterAssetType<StandardMaterial>().RegisterAssetType<ScatteringMedium>();
 		app.RegisterConverter(json.FogFalloffData, (FogFalloff v) => new(v.Kind, v.A, v.B), v => new()
 		{
 			Kind = v.Kind,
@@ -37,6 +37,7 @@ public static class PbrTypes
 			.RegisterType(nameof(PointLight), json.PointLight)
 			.RegisterType(nameof(SpotLight), json.SpotLight)
 			.RegisterType(nameof(DirectionalLight), json.DirectionalLight)
+			.RegisterType(nameof(RectLight), json.RectLight)
 			.RegisterType(nameof(AmbientLight), json.AmbientLight)
 			.RegisterType(nameof(CascadeShadowConfig), json.CascadeShadowConfig)
 			.RegisterType(nameof(NotShadowCaster), json.NotShadowCaster)
@@ -50,7 +51,18 @@ public static class PbrTypes
 			.RegisterType(nameof(WireframeColor), json.WireframeColor)
 			.RegisterType(nameof(Skybox), json.Skybox)
 			.RegisterType(nameof(GeneratedEnvironmentMapLight), json.GeneratedEnvironmentMapLight)
+			.RegisterType(nameof(EnvironmentMapLight), json.EnvironmentMapLight)
+			.RegisterType(nameof(LightProbe), json.LightProbe)
+			.RegisterType(nameof(ParallaxCorrection), json.ParallaxCorrection)
+			.RegisterType(nameof(IrradianceVolume), json.IrradianceVolume)
 			.RegisterType(nameof(DistanceFog), json.DistanceFog)
+			.RegisterType(nameof(VolumetricFog), json.VolumetricFog)
+			.RegisterType(nameof(VolumetricLight), json.VolumetricLight)
+			.RegisterType(nameof(FogVolume), json.FogVolume)
+			.RegisterType(nameof(Atmosphere), json.Atmosphere)
+			.RegisterType(nameof(AtmosphereSettings), json.AtmosphereSettings)
+			.RegisterType(nameof(AtmosphereEnvironmentMapLight), json.AtmosphereEnvironmentMapLight)
+			.RegisterType(nameof(SunDisk), json.SunDisk)
 			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
 			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
@@ -81,6 +93,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(PointLight))]
 [JsonSerializable(typeof(SpotLight))]
 [JsonSerializable(typeof(DirectionalLight))]
+[JsonSerializable(typeof(RectLight))]
 [JsonSerializable(typeof(AmbientLight))]
 [JsonSerializable(typeof(CascadeShadowConfig))]
 [JsonSerializable(typeof(NotShadowCaster))]
@@ -94,7 +107,18 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(WireframeColor))]
 [JsonSerializable(typeof(Skybox))]
 [JsonSerializable(typeof(GeneratedEnvironmentMapLight))]
+[JsonSerializable(typeof(EnvironmentMapLight))]
+[JsonSerializable(typeof(LightProbe))]
+[JsonSerializable(typeof(ParallaxCorrection))]
+[JsonSerializable(typeof(IrradianceVolume))]
 [JsonSerializable(typeof(DistanceFog))]
+[JsonSerializable(typeof(VolumetricFog))]
+[JsonSerializable(typeof(VolumetricLight))]
+[JsonSerializable(typeof(FogVolume))]
+[JsonSerializable(typeof(Atmosphere))]
+[JsonSerializable(typeof(AtmosphereSettings))]
+[JsonSerializable(typeof(AtmosphereEnvironmentMapLight))]
+[JsonSerializable(typeof(SunDisk))]
 [JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
 [JsonSerializable(typeof(TemporalAntiAliasing))]
 [JsonSerializable(typeof(MotionBlur))]

@@ -1,3 +1,5 @@
+using System.Numerics;
+using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
@@ -5,7 +7,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys 1 to 9 in this order.</summary>
+/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by <see cref="EffectKeysPlugin.Keys"/> in this order.</summary>
 [Flags]
 enum Effects
 {
@@ -19,7 +21,17 @@ enum Effects
 	Taa = 64,
 	MotionBlur = 128,
 	Dof = 256,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof,
+	Air = 512,
+	Shafts = 1024,
+	Rect = 2048,
+	Probes = 4096,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Air | Shafts | Rect | Probes,
+}
+
+/// <summary>Component: is seen while an effect is on. Spawn it hidden.</summary>
+struct OfEffect
+{
+	public Effects Effect;
 }
 
 /// <summary>Resource: the effects that are on.</summary>
@@ -28,7 +40,7 @@ sealed class ActiveEffects
 	public Effects Value;
 }
 
-/// <summary>Gives every 3D camera the effects that are on, and takes those that are not.</summary>
+/// <summary>Gives every 3D camera the effects that are on, and takes those that are not. With <see cref="Effects.Air"/> the sky and its light are those of an <see cref="Atmosphere"/>, and the suns as bright as that needs.</summary>
 sealed class EffectsPlugin : IPlugin
 {
 	public Effects On;
@@ -43,6 +55,31 @@ sealed class EffectsPlugin : IPlugin
 		var horizon = Color.FromHex(0x9DB6D2FF);
 		var sky = app.GetResource<Assets<Image>>().Add(Sky ?? Image.HemisphericalGradient(Color.FromHex(0x1C4A94FF), horizon, Color.FromHex(0x2C2824FF)));
 		var ambient = app.GetResource<GlobalAmbientLight>().Brightness;
+		// A unit is 50 metres of its air, so that there is haze before the floor ends.
+		const float Scale = 0.02f;
+		app.AddSystem((Commands commands) => commands.Spawn().Insert(new Atmosphere()).Insert(new Transform { Translation = new(0, -new Atmosphere().InnerRadius * Scale, 0), Scale = new(Scale) })).InStage(Stage.Startup).Build();
+		app.AddSystem((Query<Data<DirectionalLight, Read<Transform>>> suns, Query<Data<Visibility, Read<OfEffect>>> things, Res<ActiveEffects> active, Local<Effects> shown) =>
+		{
+			var (on, changed) = (active.Value.Value, active.Value.Value ^ shown.Value);
+			shown.Value = on;
+			if (changed.HasFlag(Effects.Air))
+			{
+				foreach (var (_, sun, at) in suns)
+				{
+					// Of a day that a camera with this exposure shows well. The lower the sun, the longer one would expose.
+					var height = Vector3.Transform(Vector3.UnitZ, at.Ref.Value.Rotation).Y;
+					var brighter = 4 * MathF.Pow(2, 3 * (1 - Math.Clamp(2 * height, 0, 1)));
+					sun.Ref.Illuminance *= on.HasFlag(Effects.Air) ? brighter : 1 / brighter;
+				}
+			}
+			foreach (var (thing, visibility, of) in things)
+			{
+				if (!changed.HasFlag(of.Ref.Value.Effect))
+					continue;
+				visibility.Ref = on.HasFlag(of.Ref.Value.Effect) ? TinyEcs.Bevy.Render.Visibility.Inherited : TinyEcs.Bevy.Render.Visibility.Hidden;
+				things.SetChanged<Visibility>(thing.Ref);
+			}
+		}).InStage(Stage.Update).Build();
 		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
 		{
 			var on = active.Value.Value;
@@ -54,8 +91,12 @@ sealed class EffectsPlugin : IPlugin
 			foreach (var (id, _) in cameras)
 			{
 				var camera = commands.Entity(id.Ref);
-				Switch(camera, on.HasFlag(Effects.Sky), new Skybox { Image = sky });
-				Switch(camera, on.HasFlag(Effects.Light), new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+				var hasAir = on.HasFlag(Effects.Air);
+				Switch(camera, on.HasFlag(Effects.Sky) && !hasAir, new Skybox { Image = sky });
+				Switch(camera, on.HasFlag(Effects.Light) && !hasAir, new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+				Switch(camera, hasAir, new AtmosphereSettings());
+				Switch(camera, on.HasFlag(Effects.Light) && hasAir, new AtmosphereEnvironmentMapLight());
+				Switch(camera, on.HasFlag(Effects.Shafts), new VolumetricFog { AmbientIntensity = 0.02f, StepCount = 128 });
 				Switch(camera, on.HasFlag(Effects.Fog), new DistanceFog { Color = horizon, Falloff = FogFalloff.FromVisibilitySquared(Visibility) });
 				Switch(camera, on.HasFlag(Effects.Bloom), new Bloom());
 				if (!on.HasFlag(Effects.Bloom))
@@ -79,13 +120,18 @@ sealed class EffectsPlugin : IPlugin
 	}
 }
 
-/// <summary>The keys 1 to 9 turn each effect on and off.</summary>
+/// <summary>A key for each effect turns it on and off.</summary>
 struct EffectKeysPlugin : IPlugin
 {
+	/// <summary>In the order of <see cref="Effects"/>.</summary>
+	public static readonly (KeyCode Code, char Name)[] Keys = [
+		(KeyCode.D1, '1'), (KeyCode.D2, '2'), (KeyCode.D3, '3'), (KeyCode.D4, '4'), (KeyCode.D5, '5'), (KeyCode.D6, '6'), (KeyCode.D7, '7'), (KeyCode.D8, '8'), (KeyCode.D9, '9'), (KeyCode.D0, '0'),
+		(KeyCode.T, 'T'), (KeyCode.R, 'R'), (KeyCode.P, 'P')];
+
 	public readonly void Build(App app) => app.AddSystem((Res<KeyboardInput> keyboard, ResMut<ActiveEffects> active) =>
 	{
-		for (var i = 0; i < 9; i++)
-			if (keyboard.Value.IsPressedOnce(KeyCode.D1 + i))
+		for (var i = 0; i < Keys.Length; i++)
+			if (keyboard.Value.IsPressedOnce(Keys[i].Code))
 				active.Value.Value ^= (Effects)(1 << i);
 	}).InStage(Stage.PreUpdate).Build();
 }

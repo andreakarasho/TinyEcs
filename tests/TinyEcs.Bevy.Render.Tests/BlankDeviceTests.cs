@@ -975,7 +975,7 @@ public sealed class BlankDeviceTests
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
 			{
-				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur())
+				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur()).Set(new VolumetricFog()).Set(new AtmosphereSettings())
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
 					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
@@ -998,6 +998,7 @@ public sealed class BlankDeviceTests
 			Faces();
 			Cubes(photo, picture);
 			Lights(hasPointShadows);
+			Probes(sky.Image, hasMaps: hasPointShadows);
 			_h.Spawn(Screenshot.PrimaryWindow());
 			_h.Spawn(Screenshot.Image(_page));
 			_h.Spawn(new Quad());
@@ -1129,6 +1130,28 @@ public sealed class BlankDeviceTests
 			Add(new DirectionalLight { ShadowMapsEnabled = true });
 			World.Entity(_things[^4]).Set<NotShadowReceiver>();
 			World.Entity(_things[^5]).Set<NotShadowCaster>();
+			for (var i = 1; i < 4; i++)
+				World.Entity(_things[^i]).Set<VolumetricLight>();
+			Add(new RectLight());
+			Add(new FogVolume());
+			Add(new Atmosphere { Medium = _h.App.GetResource<Assets<ScatteringMedium>>().Add(ScatteringMedium.Earth) });
+			Add(new FogVolume { DensityTexture = _h.Images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3, Data = new byte[48] }) });
+		}
+
+		private void Probes(Handle<Image> sky, bool hasMaps)
+		{
+			for (var i = 0; i < 3; i++)
+			{
+				var probe = World.Entity().Set(new Transform { Scale = new(3) }).Set(new LightProbe());
+				if (hasMaps && i == 0)
+					probe.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+				else if (hasMaps && i == 1)
+					probe.Set(new EnvironmentMapLight { DiffuseMap = sky, SpecularMap = sky });
+				else if (hasMaps)
+					probe.Set(new AtmosphereEnvironmentMapLight());
+				probe.Set(new IrradianceVolume { Voxels = _h.Images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3 * (i + 1), Data = new byte[48 * (i + 1)] }) });
+				_things.Add(probe.ID);
+			}
 		}
 
 		private void Ui(Handle<Image> photo, Handle<Image> picture)
@@ -1301,9 +1324,9 @@ public sealed class BlankDeviceTests
 		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
-		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
+		Assert.Equal(["atmosphere", "blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "irradiance volumes", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter", "volumetric fog"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::wireframe2d", "tinyecs::wireframe", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Labels); // in the last frame too
 		// Only where there is a near plane that is in the way.

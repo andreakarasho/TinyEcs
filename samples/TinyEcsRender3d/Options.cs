@@ -5,13 +5,13 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, float? Sun)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--sun DEGREES] [--gizmos]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
@@ -27,18 +27,20 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres, and plays its first animation; the key N goes to the next
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
-		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
-		                     there is no MSAA. A --sky needs sky or light
+		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
+		                     there is no MSAA. A --sky needs sky or light. air is an atmosphere in place of the picture of the sky, shafts are of light through planks in haze, rect is a panel that
+		                     shines on the figure, and probes give the metal balls and what is left of them a room of their own; --stress has nothing of the last three to show
+		  --sun DEGREES      how high the sun stands, 0 to 90, behind the scene instead of beside it: 2 with air is a sunset. Not with --stress
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		  --gizmos           the box of everything, and the axes of what turns, as with the key G
-		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9 to turn each effect on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
+		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9, 0, T, R and P to turn each effect on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
 		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null;
-		float? range = null;
+		float? range = null, sun = null;
 		var (still, faces, gizmos) = (false, false, false);
 		string? screenshot = null, model = null, sky = null;
 		float? scale = null;
@@ -93,6 +95,12 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					else
 						needs = "a number above 0";
 					break;
+				case "--sun":
+					if (float.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var degrees) && degrees is >= 0 and <= 90)
+						sun = degrees;
+					else
+						needs = "a number from 0 to 90";
+					break;
 				case "--still":
 					still = true;
 					i--; // It takes no value.
@@ -128,7 +136,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value.Replace("-", ""), ignoreCase: true, out Effects some))
 						effects = some;
 					else
-						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof, or all or none";
+						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes, or all or none";
 					break;
 				case "--size":
 					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0
@@ -163,6 +171,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		var on = effects ?? (stress is null ? OfTheScene : sky is null ? Effects.None : Effects.Sky | Effects.Light);
 		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
+			: stress is not null && sun is not null ? "--stress has a --sun of its own"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"
 			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress"
 			: characters is not null && stress is null ? "--characters needs --stress" : faces && characters is null ? "--faces needs --characters"
@@ -170,6 +179,6 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, sun) : null;
 	}
 }
