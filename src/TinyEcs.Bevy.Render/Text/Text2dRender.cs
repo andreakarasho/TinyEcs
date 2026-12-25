@@ -42,11 +42,12 @@ internal struct Text2dPlugin : IPlugin
 		app.RequireComponent<Text2d, TextLayoutInfo>();
 
 		app.AddSystem((
-			Query<Data<Read<Text2d>, Read<Anchor>, Read<TextBounds>, TextLayoutInfo, Bounds2d>, Optional<TextBounds>> texts,
+			Query<Data<Read<Text2d>, Read<Anchor>, Read<TextBounds>, Read<Children>, TextLayoutInfo, Bounds2d>, Filter<Optional<TextBounds>, Optional<Children>>> texts,
+			Query<View<Text2dSpan, Children>, Filter<Optional<Children>, Without<Text2d>>> spans,
 			Res<Assets<Font>> fonts,
-			ResMut<TextLines> lines) => lines.Value.LayOut(app, texts, fonts.Value))
+			ResMut<TextLines> lines) => lines.Value.LayOut(app, texts, spans, fonts.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.CalculateBounds)
-			.After(SpritePlugin.Bounds).After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
+			.After(SpritePlugin.Bounds).After(TilemapPlugin.Bounds).After(TransformSystems.Propagate).Before(VisibilitySystems.Check).Build();
 	}
 }
 
@@ -55,10 +56,9 @@ internal struct ExtractedText
 	public Matrix4x4 World;
 	/// <summary>Of its box, in its own space.</summary>
 	public Vector2 TopLeft;
-	/// <summary>Its lines are those of <see cref="ExtractedTexts.Lines"/>.</summary>
+	/// <summary>Its lines, letters and runs are those of <see cref="ExtractedTexts"/>.</summary>
 	public TextLayoutInfo Layout;
-	/// <summary>Linear.</summary>
-	public Vector4 Color;
+	public Color Color;
 	public Justify Justify;
 	public RenderLayers Layers;
 }
@@ -68,26 +68,45 @@ internal sealed class ExtractedTexts
 {
 	public readonly List<ExtractedText> Texts = [];
 	public readonly List<TextLine> Lines = [];
+	public readonly List<char> Letters = [];
+	public readonly List<TextRun> Runs = [];
 
 	public void Extract(Query<View<Text2d, TextLayoutInfo, Anchor, GlobalTransform, ViewVisibility, RenderLayers>, Optional<RenderLayers>> texts, TextLines lines, Assets<Font> fonts)
 	{
 		Texts.Clear();
 		Lines.Clear();
+		Letters.Clear();
+		Runs.Clear();
 		foreach (var (text, info, anchor, global, seen, layers) in texts)
 		{
-			// After it was laid out the text may have been put there, or its font replaced: then it comes in the next frame.
-			if (!seen.Ref.Value || info.Ref.Count == 0 || info.Ref.Frame != lines.Frame || !fonts.TryGet(text.Ref.Font, out var font) || font != info.Ref.Font)
+			// After it was laid out the text may have been put there, or a font of it replaced: then it comes in the next frame.
+			if (!seen.Ref.Value || info.Ref.Count == 0 || info.Ref.Frame != lines.Frame)
+				continue;
+			var runs = CollectionsMarshal.AsSpan(lines.Runs).Slice(info.Ref.FirstRun, info.Ref.Runs);
+			if (!AreThere(runs, fonts))
 				continue;
 			Texts.Add(new()
 			{
 				World = global.Ref.Value,
 				TopLeft = (new Vector2(-0.5f, 0.5f) - anchor.Ref.Value) * info.Ref.Size,
-				Layout = info.Ref with { First = Lines.Count },
-				Color = text.Ref.Color.ToLinear(),
+				Layout = info.Ref with { First = Lines.Count, FirstLetter = Letters.Count, FirstRun = Runs.Count },
+				Color = text.Ref.Color,
 				Justify = text.Ref.Justify,
 				Layers = layers.IsValid() ? layers.Ref : new(),
 			});
 			Lines.AddRange(CollectionsMarshal.AsSpan(lines.All).Slice(info.Ref.First, info.Ref.Count));
+			Letters.AddRange(CollectionsMarshal.AsSpan(lines.Letters).Slice(info.Ref.FirstLetter, info.Ref.Letters));
+			Runs.AddRange(runs);
+		}
+
+		static bool AreThere(ReadOnlySpan<TextRun> runs, Assets<Font> fonts)
+		{
+			foreach (ref readonly var run in runs)
+			{
+				if (!fonts.TryGet(run.Handle, out var font) || font != run.Font)
+					return false;
+			}
+			return true;
 		}
 	}
 }
@@ -172,7 +191,6 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 			return;
 		_atlas ??= new(Math.Min(LargestPage, _device.MaxTextureSize));
 		_atlas.BeginFrame(forgets);
-		var lines = CollectionsMarshal.AsSpan(extracted.Lines);
 		for (var view = 0; view < views.Count; view++)
 		{
 			ref readonly var camera = ref CollectionsMarshal.AsSpan(views)[view];
@@ -181,13 +199,13 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 			foreach (ref readonly var text in CollectionsMarshal.AsSpan(extracted.Texts))
 			{
 				if (float.IsFinite(text.World.M43) && camera.Layers.Intersects(text.Layers))
-					Place(text, lines.Slice(text.Layout.First, text.Layout.Count), camera, phases[view].Transparent, _atlas);
+					Place(text, extracted, camera, phases[view].Transparent, _atlas);
 			}
 		}
 	}
 
 	/// <summary>Adds the letters that a camera sees, each made as large as that camera shows it.</summary>
-	private void Place(in ExtractedText text, ReadOnlySpan<TextLine> lines, in ExtractedView view, List<PhaseItem> items, GlyphAtlas atlas)
+	private void Place(in ExtractedText text, ExtractedTexts extracted, in ExtractedView view, List<PhaseItem> items, GlyphAtlas atlas)
 	{
 		// Of its own space, Y down from the top left of the box, in the world: Z is that of the entity, as for a sprite.
 		var axisX = new Vector2(text.World.M11, text.World.M12);
@@ -200,32 +218,45 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 		var start = new Vector2(1 + clip.X / clip.W, 1 - clip.Y / clip.W) * half;
 		var (right, down) = (Pixels(axisX, view), Pixels(axisY, view));
 
-		var fontSize = text.Layout.FontSize;
-		var size = GlyphSize(fontSize * MathF.Sqrt(MathF.Max(right.LengthSquared(), down.LengthSquared())));
-		var perPixel = fontSize / size;
+		var pixelsPerUnit = MathF.Sqrt(MathF.Max(right.LengthSquared(), down.LengthSquared()));
 		// An upright text begins at a whole pixel, and its letters are whole pixels from there: they are sharp, and keep their distances when it moves.
 		var isUpright = right.X > 0 && down.Y > 0 && MathF.Abs(right.Y) < 1e-3f * right.X && MathF.Abs(down.X) < 1e-3f * down.Y;
 		var scale = new Vector2(right.X, down.Y);
 		var shift = isUpright ? (Whole(start) - start) / scale : Vector2.Zero;
 
+		var letters = CollectionsMarshal.AsSpan(extracted.Letters).Slice(text.Layout.FirstLetter, text.Layout.Letters);
+		var runs = CollectionsMarshal.AsSpan(extracted.Runs).Slice(text.Layout.FirstRun, text.Layout.Runs);
 		// Ink is taken to stay within two heights of the pen: a letter with accents reaches over the ascender.
-		var reach = 2 * fontSize;
-		var font = text.Layout.Font!;
-		var baseline = font.Ascent(fontSize);
-		foreach (ref readonly var line in lines)
+		var largest = 0f;
+		foreach (ref readonly var run in runs)
+			largest = MathF.Max(largest, run.FontSize);
+		var (top, baseline, at) = (0f, 0f, 0);
+		foreach (ref readonly var line in CollectionsMarshal.AsSpan(extracted.Lines).Slice(text.Layout.First, text.Layout.Count))
 		{
+			baseline = top + line.Ascent;
+			top += line.Height;
 			var room = text.Justify.Shift(text.Layout.Size.X - line.Width);
-			if (Shows(new(room - reach, baseline - reach), new(room + line.Width + reach, baseline + reach), view.WorldArea))
-				PlaceLine(line, room, view.WorldArea, text);
-			baseline += font.LineHeight(fontSize);
+			var isWide = text.Justify == Justify.Justified && line.IsWrapped;
+			if (line.Length > 0 && Shows(new(room - 2 * largest, baseline - 2 * largest), new(room + (isWide ? text.Layout.Size.X : line.Width) + 2 * largest, baseline + 2 * largest), view.WorldArea))
+				PlaceLine(line, room, view.WorldArea, text, letters, runs, isWide ? Widening(line, letters, text.Layout.Size.X) : 0);
 		}
 
-		void PlaceLine(in TextLine line, float x, in Rect area, in ExtractedText text)
+		void PlaceLine(in TextLine line, float x, in Rect area, in ExtractedText text, ReadOnlySpan<char> letters, ReadOnlySpan<TextRun> runs, float widening)
 		{
-			var letters = text.Layout.Text.AsSpan(line.Start, line.Length);
+			while (line.Start >= runs[at].End)
+				at++;
+			var (font, fontSize) = (runs[at].Font, runs[at].FontSize);
+			var (size, color) = (GlyphSize(fontSize * pixelsPerUnit), (runs[at].Color ?? text.Color).ToLinear());
+			var (perPixel, reach) = (fontSize / size, 2 * fontSize);
 			// The advances are those of LineBreaker.
-			for (int i = 0, previous = -1; i < letters.Length;)
+			for (int i = line.Start, previous = -1; i < line.Start + line.Length;)
 			{
+				if (i >= runs[at].End)
+				{
+					LineBreaker.Next(runs, i, ref at, ref font, ref fontSize, ref previous);
+					(size, color) = (GlyphSize(fontSize * pixelsPerUnit), (runs[at].Color ?? text.Color).ToLinear());
+					(perPixel, reach) = (fontSize / size, 2 * fontSize);
+				}
 				Rune.DecodeFromUtf16(letters[i..], out var rune, out var count);
 				i += count;
 				var glyph = font.Glyph(rune.Value);
@@ -233,7 +264,7 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 					x += font.Kerning(previous, glyph, fontSize);
 				previous = glyph;
 				var pen = new Vector2(x, baseline);
-				x += font.Advance(glyph, fontSize);
+				x += font.Advance(glyph, fontSize) + (rune.Value == ' ' ? widening : 0);
 				if (!Shows(pen - new Vector2(reach), pen + new Vector2(reach), area) || !atlas.TryGet(font, glyph, size, out var slot))
 					continue;
 
@@ -250,10 +281,14 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 					AxisY = axisY * extent.Y,
 					Origin = new(origin + axisX * corner.X + axisY * corner.Y, z),
 					Texels = new() { Min = new(slot.X - 0.5f, slot.Y - 0.5f), Max = new(slot.X + slot.Width + 0.5f, slot.Y + slot.Height + 0.5f) },
-					Color = text.Color,
+					Color = color,
 				});
 			}
 		}
+
+		// What each space of a line gets, so that it is as wide as the box.
+		static float Widening(in TextLine line, ReadOnlySpan<char> letters, float width)
+			=> letters.Slice(line.Start, line.Length).Count(' ') is > 0 and var spaces ? MathF.Max(0, width - line.Width) / spaces : 0;
 
 		// Whether some of the rectangle may be in view.
 		bool Shows(Vector2 min, Vector2 max, in Rect area)

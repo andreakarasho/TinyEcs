@@ -280,7 +280,7 @@ public sealed class BlankDevice : RenderDevice
 			Mistakes.Add($"{label}: a view of a cube of a texture that has {of.Layers} layers, not six");
 		var kind = view.Kind switch
 		{
-			ViewKind.Array => BindingKind.DepthTextureArray,
+			ViewKind.Array => view.Format == TextureFormat.Depth32Float ? BindingKind.DepthTextureArray : BindingKind.TextureArray,
 			ViewKind.CubeArray => BindingKind.DepthCubeArray,
 			ViewKind.Cube => BindingKind.CubeTexture,
 			_ when view.Format == TextureFormat.Depth32Float => of.Samples > 1 ? BindingKind.MultisampledDepthTexture : BindingKind.DepthTexture,
@@ -577,7 +577,7 @@ public sealed class BlankDevice : RenderDevice
 			foreach (var target in _targets)
 			{
 				device.Use(target);
-				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.DepthCubeArray or BindingKind.CubeTexture)
+				if (target.Kind is BindingKind.DepthTextureArray or BindingKind.TextureArray or BindingKind.DepthCubeArray or BindingKind.CubeTexture)
 					Mistake("it draws into all layers of a texture at once");
 			}
 		}

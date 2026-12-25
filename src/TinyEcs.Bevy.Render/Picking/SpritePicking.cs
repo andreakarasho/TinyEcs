@@ -32,7 +32,8 @@ public sealed class SpritePickingSettings
 }
 
 /// <summary>
-/// Lets the pointer hit every <see cref="Sprite"/> and <see cref="Mesh2d"/> that a 2D camera of the window shows, where they are drawn: a mesh by its triangles, from both sides. Adds
+/// Lets the pointer hit every <see cref="Sprite"/>, <see cref="Text2d"/>, <see cref="TilemapChunk"/> and <see cref="Mesh2d"/> that a 2D camera of the window shows, where they are drawn: a mesh by its triangles, from
+/// both sides, and a chunk where it has a tile; <see cref="TilemapChunk.TryGetTilePos"/> says which. A text is hit in the box of its lines, with its spans as one. Adds
 /// <see cref="PickingPlugin"/>. Add it after <see cref="RenderPlugin"/>.
 /// </summary>
 public struct SpritePickingPlugin : IPlugin
@@ -46,7 +47,9 @@ public struct SpritePickingPlugin : IPlugin
 
 		app.AddSystem((
 			Query<View<Sprite, Anchor, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> sprites,
+			Query<View<TilemapChunk, TilemapChunkTileData, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> chunks,
 			Query<View<Mesh2d, GlobalTransform, ViewVisibility, Bounds2d, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> meshes2d,
+			Query<View<TextLayoutInfo, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<With<Text2d>, Optional<RenderLayers>, Optional<Pickable>>> texts,
 			Query<Empty, With<SpritePickingCamera>> cameras,
 			Res<Assets<Image>> images, Res<Assets<TextureAtlasLayout>> layouts, Res<Assets<Mesh>> meshes,
 			Res<PointerRays> rays, Res<SpritePickingSettings> settings, ResMut<PointerHits> hits, Local<SpritePicker> picker) =>
@@ -57,8 +60,11 @@ public struct SpritePickingPlugin : IPlugin
 				if (ray.Is3d || settings.Value.RequireMarkers && !cameras.Contains(ray.Camera))
 					continue;
 				// At the same depth sprites are in front: they blend unless told otherwise, and what blends is drawn last.
+				picker.Value.Chunks(chunks, ray, settings.Value, images.Value);
 				picker.Value.Meshes(meshes2d, ray, settings.Value, meshes.Value);
 				picker.Value.Sprites(sprites, ray, settings.Value, images.Value, layouts.Value);
+				// Last, as a name lies on a card.
+				picker.Value.Texts(texts, ray, settings.Value);
 				picker.Value.AddTo(hits.Value, ray);
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).Build();
@@ -98,20 +104,8 @@ internal sealed class SpritePicker
 		{
 			if (!seen.Ref.Value || !IsPicked(pickable, settings.RequireMarkers) || !through.Layers.Intersects(layers.IsValid() ? layers.Ref : new()))
 				continue;
-			ref readonly var world = ref global.Ref.Value;
-			// It lies flat at its Z, whatever turns it.
-			var depth = DepthOf(world.M43, ray);
-			var distance = (float)depth;
-			if (!(distance >= 0 && distance <= through.Length))
+			if (!TryMeet(global.Ref.Value, through, out var at, out var depth))
 				continue;
-			var point = ray.At(distance);
-			var (x, y) = (point.X - world.M41, point.Y - world.M42);
-			var area = world.M11 * world.M22 - world.M12 * world.M21;
-			var at = new Vector2(x * world.M22 - y * world.M21, y * world.M11 - x * world.M12) / area;
-			// Without an area there is nothing to see of it.
-			if (!float.IsFinite(at.X + at.Y))
-				continue;
-
 			ref readonly var sprite = ref spritePtr.Ref;
 			var imageSize = SpriteSlices.ImageSize(sprite, images);
 			if (SpriteSlices.Size(sprite, imageSize, layouts) is not { } size || !Contains(SpriteSlices.Bounds(size, anchor.Ref.Value), at))
@@ -120,7 +114,68 @@ internal sealed class SpritePicker
 			SpriteSlices.AppendQuads(sprite, anchor.Ref.Value, imageSize, layouts, _quads);
 			if (_quads.Count == 0 || cutoff >= 0 && !IsDrawnAt(sprite, at, images, cutoff))
 				continue;
-			_hits.Add((entity.Ref, new() { Camera = through.Camera, Depth = distance, Position = point, Normal = new(0, 0, ray.Direction.Z > 0 ? -1 : 1) }, depth));
+			AddFlat(entity.Ref, through, depth);
+		}
+	}
+
+	/// <summary>Where a ray meets what lies flat at its Z, whatever turns it, in the space of that.</summary>
+	private static bool TryMeet(in Matrix4x4 world, in PointerRays.Entry through, out Vector2 at, out double depth)
+	{
+		depth = DepthOf(world.M43, through.Ray);
+		var distance = (float)depth;
+		at = default;
+		if (!(distance >= 0 && distance <= through.Length))
+			return false;
+		var point = through.Ray.At(distance);
+		var (x, y) = (point.X - world.M41, point.Y - world.M42);
+		var area = world.M11 * world.M22 - world.M12 * world.M21;
+		at = new Vector2(x * world.M22 - y * world.M21, y * world.M11 - x * world.M12) / area;
+		// Without an area there is nothing to see of it.
+		return float.IsFinite(at.X + at.Y);
+	}
+
+	private void AddFlat(ulong entity, in PointerRays.Entry through, double depth)
+		=> _hits.Add((entity, new() { Camera = through.Camera, Depth = (float)depth, Position = through.Ray.At((float)depth), Normal = new(0, 0, through.Ray.Direction.Z > 0 ? -1 : 1) }, depth));
+
+	public void Texts(
+		Query<View<TextLayoutInfo, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<With<Text2d>, Optional<RenderLayers>, Optional<Pickable>>> texts,
+		in PointerRays.Entry through, SpritePickingSettings settings)
+	{
+		foreach (var (entity, info, global, seen, layers, pickable) in texts)
+		{
+			if (seen.Ref.Value && info.Ref.Count > 0 && IsPicked(pickable, settings.RequireMarkers) && through.Layers.Intersects(layers.IsValid() ? layers.Ref : new())
+				&& TryMeet(global.Ref.Value, through, out var at, out var depth) && Contains(info.Ref.Written, at))
+				AddFlat(entity.Ref, through, depth);
+		}
+	}
+
+	/// <summary>A chunk is hit where it has a tile that is drawn, by its box or its alpha as a sprite is.</summary>
+	public void Chunks(
+		Query<View<TilemapChunk, TilemapChunkTileData, GlobalTransform, ViewVisibility, RenderLayers, Pickable>, Filter<Optional<RenderLayers>, Optional<Pickable>>> chunks,
+		in PointerRays.Entry through, SpritePickingSettings settings, Assets<Image> images)
+	{
+		var cutoff = settings.PickingMode.Cutoff;
+		foreach (var (entity, chunkPtr, data, global, seen, layers, pickable) in chunks)
+		{
+			if (!seen.Ref.Value || !IsPicked(pickable, settings.RequireMarkers) || !through.Layers.Intersects(layers.IsValid() ? layers.Ref : new())
+				|| !TryMeet(global.Ref.Value, through, out var at, out var depth))
+				continue;
+			ref readonly var chunk = ref chunkPtr.Ref;
+			if (data.Ref.Tiles?.Length != (long)chunk.ChunkSize.X * chunk.ChunkSize.Y || !chunk.TryGetTilePos(at, out var position))
+				continue;
+			var tile = data.Ref.TileDataFromTilePos(chunk.ChunkSize, position);
+			if (!tile.Visible || !images.TryGet(chunk.Tileset, out var tileset) || !(tile.TilesetIndex < tileset.ArrayLayers))
+				continue;
+			var place = chunk.Place(at) - new Vector2(position.X + 0.5f, position.Y + 0.5f);
+			var uv = tile.Orientation.Turned(new(place.X, -place.Y)) + new Vector2(0.5f);
+			var alpha = AlphaOf(tileset, uv.X, uv.Y, tile.TilesetIndex);
+			if (cutoff < 0 || chunk.AlphaMode.Kind switch
+			{
+				AlphaMode2d.Mode.Opaque => alpha * tile.Color.A >= 0.001f, // as the shader has it
+				AlphaMode2d.Mode.Mask => alpha > cutoff && alpha * tile.Color.A >= chunk.AlphaMode.Threshold,
+				_ => alpha > cutoff,
+			})
+				AddFlat(entity.Ref, through, depth);
 		}
 	}
 
@@ -156,10 +211,10 @@ internal sealed class SpritePicker
 		return from + (to - from) * share;
 	}
 
-	private static float AlphaOf(Image image, float u, float v)
+	private static float AlphaOf(Image image, float u, float v, int layer = 0)
 	{
 		var (x, y) = (Math.Clamp((int)(u * image.Width), 0, image.Width - 1), Math.Clamp((int)(v * image.Height), 0, image.Height - 1));
-		var pixel = (long)y * image.Width + x;
+		var pixel = ((long)layer * image.Height + y) * image.Width + x;
 		var data = image.Data;
 		return image.Format switch
 		{

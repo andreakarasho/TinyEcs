@@ -983,6 +983,7 @@ public sealed class BlankDeviceTests
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
+			Tiles();
 			Texts();
 			app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
 			app.AddSystem((Gizmos gizmos) => gizmos.Sphere(default, 1, Color.Red, 32 * _h.App.GetResource<Assets<Mesh>>().Count)).InStage(Stage.Update).Build();
@@ -1011,10 +1012,24 @@ public sealed class BlankDeviceTests
 			Add(new() { Image = page });
 		}
 
+		private void Tiles()
+		{
+			Handle<Image>[] tilesets = [.. new[] { true, false }.Select(mipmaps => _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[4 * 4 * 4 * 3], ArrayLayers = 3, Mipmaps = mipmaps }))];
+			foreach (var (tileset, alpha) in new[] { (0, AlphaMode2d.Opaque), (0, AlphaMode2d.Blend), (1, AlphaMode2d.Blend), (1, AlphaMode2d.Mask(0.5f)) })
+				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new TilemapChunk { ChunkSize = new(3, 2), TileDisplaySize = new(4), Tileset = tilesets[tileset], AlphaMode = alpha })
+					.Set(new TilemapChunkTileData { Tiles = new TileData[6] }).ID);
+		}
+
 		private void Texts()
 		{
 			foreach (var text in (string[])["Text in the world", "Another\nfont"])
-				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 }).ID);
+			{
+				var entity = World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 });
+				_things.Add(entity.ID);
+				var span = World.Entity().Set(new Text2dSpan(" and more") { Font = Assets<Font>().Add(FontTests.Roboto.Heavier()), FontSize = 30, Color = Color.Red }).ID;
+				entity.AddChild(span);
+				_things.Add(span);
+			}
 		}
 
 		private void Meshes(Handle<Image> photo, Handle<Image> picture)
@@ -1151,10 +1166,20 @@ public sealed class BlankDeviceTests
 				World.Get<Text2d>(thing).FontSize = 80;
 				World.Get<Text2d>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
 			}
+			foreach (var thing in _things.Where(World.Has<Text2dSpan>).ToArray())
+				World.Get<Text2dSpan>(thing).FontSize = 90;
 			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
 			{
 				World.Get<UiNode>(thing).Width = Val.Px(100);
 				World.Get<BackdropBlur>(thing).Radius = 9;
+			}
+			foreach (var thing in _things.Where(World.Has<TilemapChunk>).ToArray())
+			{
+				// One tile, or more than a buffer has room for.
+				if (thing % 2 == 0)
+					World.Get<TilemapChunkTileData>(thing).Tiles[4] = new(2);
+				else
+					(World.Get<TilemapChunk>(thing).ChunkSize, World.Get<TilemapChunkTileData>(thing).Tiles) = (new(600, 500), new TileData[300_000]);
 			}
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
@@ -1240,7 +1265,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Passes); // in the last frame too

@@ -66,6 +66,11 @@ public sealed partial class Image
 	/// 65504, and what is no number as none. It is no picture: what shows pictures reports it, and is not drawn.
 	/// </summary>
 	public bool IsCube;
+	/// <summary>
+	/// How many pictures of <see cref="Width"/> by <see cref="Height"/> it has, one after the other in <see cref="Data"/>: a tileset, as <see cref="GridToArray"/> makes it. Null for a picture, which is
+	/// no array of one. What shows pictures reports an array, and is not drawn.
+	/// </summary>
+	public int? ArrayLayers;
 
 	/// <summary>Decodes a PNG, JPEG, BMP, TGA or Radiance HDR file, as <see cref="FromEncoded"/>.</summary>
 	/// <exception cref="InvalidDataException">The file is not an image that can be decoded.</exception>
@@ -192,6 +197,33 @@ public sealed partial class Image
 		return new() { Width = width, Height = height, Data = data, Format = format };
 	}
 
+	/// <summary>
+	/// The tiles of a picture as an array with one of them in each layer, for a <see cref="TilemapChunk"/>: numbered from the top left, row by row. In a picture, a tile that is scaled
+	/// would show a little of its neighbours. It has the format, the filter and the <see cref="Mipmaps"/> of the picture.
+	/// </summary>
+	/// <param name="tileWidth">In pixels. What is left at the right edge when they do not fill the picture belongs to no tile.</param>
+	/// <param name="tileHeight">The same, for the lower edge.</param>
+	/// <exception cref="InvalidOperationException">It is a cube, an array or a render target, or its <see cref="Data"/> does not fit its size.</exception>
+	/// <exception cref="ArgumentOutOfRangeException">A side of a tile is below 1, or larger than the picture.</exception>
+	public Image GridToArray(int tileWidth, int tileHeight)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tileWidth);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tileHeight);
+		if (IsCube || IsRenderTarget || ArrayLayers is not null || Data?.Length != (long)Width * Height * BytesPerPixel(Format))
+			throw new InvalidOperationException("Only a picture with all of its pixels has tiles, not a cube, an array or a render target.");
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(tileWidth, Width);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(tileHeight, Height);
+		var (columns, rows) = (Width / tileWidth, Height / tileHeight);
+		var (row, stride) = (tileWidth * BytesPerPixel(Format), Width * BytesPerPixel(Format));
+		var data = new byte[(long)columns * rows * tileHeight * row];
+		for (var i = 0; i < columns * rows * tileHeight; i++)
+		{
+			var (tile, y) = (i / tileHeight, i % tileHeight);
+			Data.AsSpan((tile / columns * tileHeight + y) * stride + tile % columns * row, row).CopyTo(data.AsSpan(i * row));
+		}
+		return new() { Width = tileWidth, Height = tileHeight, Data = data, Format = Format, Filter = Filter, Mipmaps = Mipmaps, ArrayLayers = columns * rows };
+	}
+
 	// Written to the texture, in order, at the next upload. The arrays are from the pool, and may be longer.
 	internal readonly List<(RectInt Region, byte[] Pixels)> Writes = [];
 
@@ -203,11 +235,11 @@ public sealed partial class Image
 	/// <param name="region">A part of the image. Nothing is written when it is empty.</param>
 	/// <param name="pixels">Its rows from the top, without gaps. They are copied.</param>
 	/// <exception cref="ArgumentException">The region sticks out of the image, or the pixels do not fit its size and the format.</exception>
-	/// <exception cref="InvalidOperationException">It is a render target or a cube.</exception>
+	/// <exception cref="InvalidOperationException">It is a render target, a cube or an array.</exception>
 	public void Write(RectInt region, ReadOnlySpan<byte> pixels)
 	{
-		if (IsRenderTarget || IsCube)
-			throw new InvalidOperationException("Only a picture can be written to, not a render target or a cube.");
+		if (IsRenderTarget || IsCube || ArrayLayers is not null)
+			throw new InvalidOperationException("Only a picture can be written to, not a render target, a cube or an array.");
 		if (region.IsEmpty)
 			return;
 		if (!Holds(region))
