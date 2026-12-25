@@ -115,6 +115,24 @@ public class Text2dLayoutTests
 		Assert.Equal((new(left * Width("W"), -20), new(right * Width("W"), 0)), Bounds(entity));
 	}
 
+	// Though sums of heights are rounded: a line that begins where the box ends is left out.
+	[Fact]
+	public void BoundsOfWholeLinesHaveNoneTooMany()
+	{
+		var entity = Spawn("a\nb\nc\nd\ne\nf\ng\nh\ni\nj").Set(new TextBounds());
+		var wrong = new List<(float, int, int)>();
+		for (var tenths = 40; tenths <= 640; tenths++)
+		for (var lines = 1; lines <= 9; lines++)
+		{
+			entity.Get<Text2d>().FontSize = tenths * 0.1f;
+			entity.Get<TextBounds>().Height = FontTests.Roboto.LineHeight(tenths * 0.1f) * lines;
+			_app.Update();
+			if (entity.Get<TextLayoutInfo>().Count != lines)
+				wrong.Add((tenths * 0.1f, lines, entity.Get<TextLayoutInfo>().Count));
+		}
+		Assert.Empty(wrong);
+	}
+
 	[Fact]
 	public void LinesLeftOutDoNotWidenIt()
 	{

@@ -104,8 +104,9 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
-		app.AddPlugin(new SpritePlugin());
+		// What blends at one Z is drawn in this order, which picking knows.
 		app.AddPlugin(new TilemapPlugin());
+		app.AddPlugin(new SpritePlugin());
 		app.AddPlugin(new Text2dPlugin());
 		app.AddPlugin(new Mesh2dPlugin());
 		app.AddPlugin(new GizmoPlugin());

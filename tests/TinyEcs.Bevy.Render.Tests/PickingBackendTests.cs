@@ -65,7 +65,7 @@ public class PickingBackendTests
 		=> World.Entity().Set(at).Set(new Text2d(value) { Font = _app.GetResource<Assets<Font>>().Add(FontTests.Roboto) });
 
 	[Fact]
-	public void TextsByTheirBox()
+	public void TextsByTheBoxOfTheirLines()
 	{
 		Camera2();
 		var text = Text("wide\nI", Transform.FromXYZ(20, 10, 2)).Set(Anchor.TopLeft);
@@ -92,6 +92,28 @@ public class PickingBackendTests
 
 		World.Get<Text2dSpan>(span).Value = "";
 		Assert.Empty(Under(120, 40));
+	}
+
+	// Of large bounds only where the lines are, and all of a line that reaches out of small ones.
+	[Fact]
+	public void EmptyBoundsOfATextAreNotHit()
+	{
+		Camera2();
+		var text = Text("I\nI", new()).Set(new TextBounds { Width = 180, Height = 90 });
+		// The box goes from 10 to 190 and from 5 to 95, and two lines are 40 high.
+		foreach (var (justify, x) in new[] { (Justify.Left, 12), (Justify.Center, 100), (Justify.Right, 188), (Justify.Justified, 12) })
+		{
+			text.Get<Text2d>().Justify = justify;
+			foreach (var at in new[] { 12, 100, 188 })
+				Assert.Equal((justify, at, at == x ? text.ID : 0), (justify, at, Front(at, 40)));
+			Assert.Equal(0ul, Front(x, 50));
+		}
+		text.Get<TextBounds>() = new() { Height = 5 };
+		Assert.Equal(text.ID, Front(100, 60));
+		// A line that is widened reaches both sides.
+		text.Get<Text2d>().Value = "I I " + new string('I', 40);
+		text.Get<TextBounds>() = new() { Width = 180, Height = 90 };
+		Assert.Equal(text.ID, Front(188, 10));
 	}
 
 	[Fact]
@@ -158,6 +180,9 @@ public class PickingBackendTests
 		chunk.Get<TilemapChunk>().AlphaMode = AlphaMode2d.Opaque;
 		_app.GetResource<SpritePickingSettings>().PickingMode = SpritePickingMode.AlphaThreshold(0.9f);
 		Assert.Equal((chunk.ID, 0ul), (Front(130, 45), Front(155, 45)));
+		// But for what its colour hides: that is not drawn either.
+		chunk.Get<TilemapChunkTileData>().Tiles[1].Color = Color.White with { A = 0 };
+		Assert.Equal(0ul, Front(130, 45));
 		// Wrong, or without a set, nothing is drawn, and nothing hit.
 		var tiles = chunk.Get<TilemapChunkTileData>().Tiles;
 		chunk.Get<TilemapChunkTileData>().Tiles = tiles[..5];

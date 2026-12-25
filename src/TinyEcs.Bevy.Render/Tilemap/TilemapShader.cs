@@ -62,7 +62,7 @@ internal static class TilemapShader
 				discard;
 			}
 			let orientation = (tile.y >> 16) & 0xff;
-			let from_middle = clamp(in.place - vec2f(column_row) - 0.5, vec2f(-0.5), vec2f(0.5));
+			let from_middle = in.place - vec2f(column_row) - 0.5;
 			let at = 0.5 + turned(vec2f(from_middle.x, -from_middle.y), orientation);
 			let shown = textureSampleGrad(tileset, tileset_sampler, at, index, turned(across, orientation), turned(along, orientation));
 

@@ -93,6 +93,8 @@ public struct TextLayoutInfo
 	internal int First, Count;
 	/// <summary>The same for its letters and runs, as all may be written again before it is drawn. Lines and runs count from its own first letter.</summary>
 	internal int FirstLetter, Letters, FirstRun, Runs;
+	/// <summary>The box of its lines, in its own space: they may fill only a part of <see cref="Size"/>, or reach out of it. Nothing without lines.</summary>
+	internal Bounds2d Written;
 	internal int Frame;
 }
 
@@ -144,7 +146,8 @@ internal sealed class TextLines
 			var lines = CollectionsMarshal.AsSpan(_own);
 			LineBreaker.Measure(runs, lines);
 			var (count, widest, high) = (0, 0f, 0f);
-			for (; count < lines.Length && !(high >= height); count++)
+			// Less a little, as sums are rounded: a line that begins where the box ends is not in it.
+			for (; count < lines.Length && !(high >= height - 1e-3f * lines[count].Height); count++)
 			{
 				widest = MathF.Max(widest, lines[count].Width);
 				high += lines[count].Height;
@@ -152,20 +155,22 @@ internal sealed class TextLines
 			lines = lines[..count];
 
 			var size = Vector2.Max(new(width ?? widest, height ?? high), Vector2.Zero);
+			var corner = new Vector2(-0.5f, 0.5f) * size - anchor.Ref.Value.Value * size;
+			Bounds2d written = new() { Min = new(float.PositiveInfinity, corner.Y - high), Max = new(float.NegativeInfinity, corner.Y) };
+			foreach (ref readonly var line in lines)
+			{
+				var left = corner.X + text.Justify.Shift(size.X - line.Width);
+				written.Min.X = MathF.Min(written.Min.X, left);
+				written.Max.X = MathF.Max(written.Max.X, text.Justify == Justify.Justified && line.IsWrapped ? corner.X + size.X : left + line.Width);
+			}
 			info.Ref = new()
 			{
+				Written = written,
 				Size = size, First = All.Count, Count = count, FirstLetter = firstLetter, Letters = letters.Length, FirstRun = firstRun, Runs = runs.Length, Frame = Frame,
 			};
 			box.Ref = SpriteSlices.Bounds(size, anchor.Ref.Value.Value);
-			var corner = new Vector2(box.Ref.Min.X, box.Ref.Max.Y);
 			// And around what reaches out of its box, or that is gone while it is still in view.
-			foreach (ref readonly var line in lines)
-			{
-				var left = text.Justify.Shift(size.X - line.Width);
-				box.Ref.Min.X = MathF.Min(box.Ref.Min.X, corner.X + left);
-				box.Ref.Max.X = MathF.Max(box.Ref.Max.X, corner.X + left + line.Width);
-			}
-			box.Ref.Min.Y = MathF.Min(box.Ref.Min.Y, corner.Y - high);
+			box.Ref = new() { Min = Vector2.Min(box.Ref.Min, written.Min), Max = Vector2.Max(box.Ref.Max, written.Max) };
 			All.AddRange(lines);
 		}
 

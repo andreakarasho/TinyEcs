@@ -278,6 +278,28 @@ public sealed class TilemapSendTests : IDisposable
 		Assert.Empty(_h.Errors);
 	}
 
+	// A buffer gets the number of one that was released: what was bound for that one is gone.
+	[Fact]
+	public void BuffersThatComeAndGoAreBoundAnew()
+	{
+		Spawn(4, 4);
+		for (var round = 0; round < 3; round++)
+		{
+			_h.Frame();
+			var big = Spawn(600, 600);
+			_h.Frame();
+			Assert.Equal(2, _device.Buffers.Count(buffer => buffer.Label.Contains("tiles")));
+			Assert.Equal(2, _device.HoldsWhatLives("tiles").Count());
+			Assert.All(_device.HoldsWhatLives("tiles"), Assert.True);
+			_h.App.GetWorld().Delete(big);
+			_h.Frame();
+			Assert.Single(_device.Buffers, buffer => buffer.Label.Contains("tiles"));
+			Assert.All(_device.HoldsWhatLives("tiles"), Assert.True);
+			Assert.Empty(_device.Mistakes);
+		}
+		Assert.Empty(_h.Errors);
+	}
+
 	[Fact]
 	public void ChunkOfAnotherSizeAndTileset()
 	{
@@ -425,6 +447,73 @@ public sealed class TilemapDrawTests : IDisposable
 		_h.App.GetWorld().Set(other, RenderLayers.Layer(3));
 		Frame();
 		Assert.Equal((Green, Red, Black), (_h.Pixel(32, 32), _h.Pixel(18, 32), _h.Pixel(32, 8)));
+	}
+
+	// As picking has it, whatever its alpha mode.
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SpritesOfTheSameZAreInFront(bool isFirst)
+	{
+		var sprite = Sprite.FromColor(Color.Red, new(32, 32));
+		if (isFirst)
+			_h.Spawn(sprite);
+		Spawn(new() { ChunkSize = new(3, 3), TileDisplaySize = new(16), Tileset = Quarters(), AlphaMode = AlphaMode2d.Blend }, [.. Enumerable.Repeat(new TileData(1), 9)]);
+		if (!isFirst)
+			_h.Spawn(sprite);
+		Frame();
+		Assert.Equal((Red, Green), (_h.Pixel(32, 32), _h.Pixel(10, 32)));
+	}
+
+	[GpuFact]
+	public void EachCameraShowsItsLayers()
+	{
+		_h.Get<Camera>(_h.Camera).Viewport = new() { Width = 32, Height = 64 };
+		var other = _h.SpawnCamera(1, ClearColorConfig.Custom(Color.Black), new() { X = 32, Width = 32, Height = 64 });
+		_h.App.GetWorld().Set(other, RenderLayers.Layer(1));
+		var chunk = new TilemapChunk { ChunkSize = new(1, 1), TileDisplaySize = new(16), Tileset = Tileset(1, 4, (layer, _, _) => s_four[layer]) };
+		foreach (var (layer, y) in new[] { (0, 16), (1, -16) })
+			_h.App.GetWorld().Set(Spawn(chunk, [new((ushort)layer)], Transform.FromXY(0, y)), RenderLayers.Layer(layer));
+		Frame();
+		Assert.Equal((Red, Black), (_h.Pixel(16, 16), _h.Pixel(16, 48)));
+		Assert.Equal((Black, Green), (_h.Pixel(48, 16), _h.Pixel(48, 48)));
+	}
+
+	private struct Layered : IMaterial2d<Layered>
+	{
+		public const string Shader = """
+			#import tinyecs::mesh2d
+			@group(2) @binding(0) var layers: texture_2d_array<f32>;
+			@group(2) @binding(1) var layers_sampler: sampler;
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f { return textureSample(layers, layers_sampler, in.uv, select(1, 2, in.uv.x > 0.5)); }
+			""";
+
+		public Handle<Image> Layers;
+
+		public readonly AlphaMode2d AlphaMode => AlphaMode2d.Opaque;
+
+		public readonly void Bind(ref BindGroupBuilder builder)
+		{
+			builder.TextureArray(0, Layers);
+			builder.Sampler(1, Layers);
+		}
+	}
+
+	[GpuFact]
+	public void ArrayInAMaterialOfOnesOwn()
+	{
+		_h.App.AddPlugin(new Material2dPlugin<Layered> { FragmentShader = _h.Shaders.Add(new Shader { Source = Layered.Shader }) });
+		var layers = Tileset(1, 4, (layer, _, _) => s_four[layer]);
+		var material = _h.App.GetResource<Assets<Layered>>().Add(new() { Layers = layers });
+		_h.Spawn(new Mesh2d { Mesh = _h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(40, 40)) }, new MeshMaterial2d<Layered> { Material = material });
+		Frame();
+		Assert.Equal((Green, Blue), (_h.Pixel(20, 32), _h.Pixel(44, 32)));
+		// A picture is none.
+		_h.App.GetResource<Assets<Layered>>().GetMut(material).Layers = _h.Images.Add(Image.FromPixels(1, 1, [255, 0, 0, 255]));
+		_h.Frame();
+		_h.Frame();
+		Assert.Contains("where an array belongs", Assert.Single(_h.Errors).Error.Message);
+		Assert.Equal(Black, _h.Pixel(20, 32));
 	}
 
 	[GpuFact]

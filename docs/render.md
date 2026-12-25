@@ -275,7 +275,7 @@ foreach (var (chunk, data, at) in chunks)   // Query<Data<Read<TilemapChunk>, Ti
 
 - **A chunk lies around its `Transform`**, whose Z says what it is in front of. `CalculateTileTransform` is the place of a tile in it, for a child that is to stand there.
 - **No lines between tiles**, at any zoom, angle and filter: a tile never shows a pixel of another one, nor of what is behind the chunk. For chunks beside each other that holds too, if their places
-  are a whole number of tiles apart. Set `Mipmaps` on the tileset if the map is also shown much smaller than it is.
+  are a whole number of tiles apart. Leave the `AddressMode` of the tileset at `ClampToEdge`: with another one, a smooth tile mixes in its own opposite edge. Set `Mipmaps` on the tileset if the map is also shown much smaller than it is.
 - **Large maps** are many chunks, as of 64 by 64 tiles: one out of view costs its culling and nothing else. Those with the same tileset and alpha mode are one draw while nothing lies between them in depth.
 - **What changes cost:** the tiles of the chunks in view are compared with those of the last frame, and only what differs is sent, 8 bytes for a tile. 256 chunks in view, a million tiles, take about 1 ms of the CPU, and 10,000 more out of view another 0.5 ms (.NET 10, the best frames of two runs, on the machine under [How fast](#the-render-app)).
 - A number of tiles other than that of the chunk is reported once, and nothing is drawn. A `TilesetIndex` that the tileset does not have draws nothing.
@@ -1471,9 +1471,9 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
   At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
-- **Texts** are hit in all of their box, also between the letters, and with their spans as one: the `Text2d` hears. At the same Z a text counts as in front of a sprite. Give a label `Pickable.Ignore` if a click is
+- **Texts** are hit in the box of their lines, also between the letters, and with their spans as one: the `Text2d` hears. Where `TextBounds` are empty they are not. Bevy does not pick a `Text2d`. At the same Z a text counts as in front of a sprite, and a sprite as in front of a tile map. Give a label `Pickable.Ignore` if a click is
   to go through it to what it names, or make it a child of that, to which the click goes up.
-- **Tile maps** are hit where they have a tile, by its alpha as a sprite. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
+- **Tile maps** are hit where they have a tile, by its alpha as a sprite; an `Opaque` one all over, but for what has no alpha. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
 - **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
