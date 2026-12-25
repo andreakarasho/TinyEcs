@@ -402,6 +402,12 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
 
+**Effects on the finished picture** (`FinalPass.cs`, `FinalEffects.cs`, `EdgeShaders.cs`) **and what is drawn for them**:
+- Grading, the later curves, dithering, exposure, aberration and vignette are defines of one last pass (`FinalParts`): a camera without them keeps the old shader and layout. FXAA, SMAA and sharpening follow it on 8 bits.
+- What some lit scenes only have is a `LightParts` flag: a define, bindings of `@group(3)` (free from 25 on) and nothing without it. `FinalEffectsTests.WithoutTheEffectsNothingOfThem` lists defines and labels of all: add yours.
+- `ForwardDecal` is a mesh whose `DepthFadeFactor` puts it on the copied depth (`SceneDepths`); `ClusteredDecal` goes by a second set of clusters after that of the lamps.
+- `OrderIndependentTransparency.cs` needs `RenderDevice.CanWriteInFragments`. The GPU runs overlapping fragments in another order each frame: nothing may depend on it.
+
 **Text and gizmos** (`Text/`, `Gizmos/` of `Render`; neither records anything while there is none):
 - Letters of a `Text2d` are made in the size a camera shows them in (`Text2dDrawer.GlyphSize`), for each camera anew, and upright ones begin at whole pixels: `LettersAreAsTheFontMakesThem` compares them with the font.
 - A `Gizmos<T>` has a list of its own that no other thread writes, and tells `GizmoConfigStore` of it at the first line of a frame; `ExtractedGizmos` empties them all. They are drawn in the order the parameters were made.
@@ -460,7 +466,7 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes, --sun 2, --size 1920x1080, --gizmos
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, --sun 2, --size 1920x1080, --gizmos
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.

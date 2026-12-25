@@ -17,7 +17,7 @@ public class Sample3dTests
 		static Effects? Of(params string[] args) => Options.Parse(args, out _)?.Effects;
 		const Effects Scene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 		Assert.Equal((Scene, Effects.None), (Of(), Of("--stress", "10")));
-		Assert.Equal(Enum.GetValues<Effects>().Where(effect => effect != Effects.All).Aggregate((all, one) => all | one), Effects.All);
+		Assert.Equal(Effects.All, Enum.GetValues<Effects>().Where(effect => effect != Effects.All).Aggregate((all, one) => all | one));
 		Assert.Equal(Effects.Ssr | Effects.Grading | Effects.AutoExposure, Of("--effects", "ssr,grading,auto-exposure"));
 		Assert.Equal(Effects.Ssao | Effects.Taa | Effects.MotionBlur | Effects.Dof, Of("--effects", "ssao,taa,motion-blur,dof"));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));

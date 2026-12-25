@@ -1483,6 +1483,7 @@ commands.Spawn()
 - `AlphaThreshold`, 0, leaves out what has less alpha.
 - It is for what is lit: `StandardMaterial`, and a [material of your own](#a-3d-material-of-your-own) with these lines last in its fragment shader, for a colour multiplied by its alpha: `#ifdef ORDER_INDEPENDENT_TRANSPARENCY`,
   `color = tinyecs_keep_fragment(in.position, color);`, `#endif`. Sprites, gizmos, a `ForwardDecal` and other materials are drawn as always, below all that is kept.
+- **It is dear where much blends**: four panes over a picture of 5120x2880 took 13 ms more on Vulkan, and 15 ms on DirectX 12, on an RTX 4080. Also what is hidden behind something solid is kept until the end, and takes room.
 - It needs a GPU whose fragment shaders write buffers. Without that it is left out, and that is reported once.
 
 ### Motion blur
@@ -2569,6 +2570,27 @@ shadows, `Hdr`, the median of five runs of 300 frames. In a run alone the times 
 | all of these, with 4 rectangles | 16.3 ms | 21.0 ms |
 
 The first of each kind compiles the lit materials that are in view anew: 1.1 to 1.6 seconds for each on DirectX 12 with FXC, less than a tenth of one on Vulkan. The first camera that sees an atmosphere takes about 1.2 seconds more there, the first volume of fog 0.2.
+
+The other effects, in the same way and the same scene, on another day: compare the rows of one table.
+
+| What the camera has | Vulkan | DirectX 12 |
+|---|---|---|
+| none of it | 1.13 ms | 2.18 ms |
+| [`ColorGrading`](#colour-grading) | 1.22 ms | 2.24 ms |
+| `DebandDither` | 1.19 ms | 2.18 ms |
+| `Tonemapping.AgX` | 1.24 ms | 2.16 ms |
+| [`AutoExposure`](#auto-exposure) | 1.43 ms | 2.40 ms |
+| [`ChromaticAberration`](#faults-of-a-lens) | 1.34 ms | 2.36 ms |
+| `Vignette` | 1.16 ms | 2.19 ms |
+| [`Fxaa`](#fxaa) | 1.35 ms | 2.38 ms |
+| [`Smaa`](#smaa-and-a-sharper-picture): `Low`, `High`, `Ultra` | 1.48, 1.59, 1.68 ms | 2.56, 2.67, 2.71 ms |
+| `ContrastAdaptiveSharpening` | 1.27 ms | 2.34 ms |
+| a [prepass](#the-prepass) alone | 1.48 ms | 2.25 ms |
+| [`ScreenSpaceReflections`](#reflections), with a prepass, all of the floor mirrors | 4.53 ms | 4.98 ms |
+| 16 [`ClusteredDecal`s](#decals) that cover the floor | 1.57 ms | 2.57 ms |
+| 16 `ForwardDecal`s that do, with a prepass | 1.86 ms | 3.18 ms |
+| four panes in front of each other, over most of the picture | 2.47 ms | 4.98 ms |
+| the same with [`OrderIndependentTransparencySettings`](#what-is-transparent-in-order) | 15.0 ms | 20.2 ms |
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
