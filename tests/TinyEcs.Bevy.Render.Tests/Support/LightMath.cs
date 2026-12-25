@@ -82,6 +82,71 @@ internal static class LightMath
 		}
 	}
 
+	/// <summary>The light of an irradiance volume that a surface gets.</summary>
+	/// <param name="size">How many points its grid has.</param>
+	/// <param name="voxel">What lights at a point from a side: 0 to 5 for +x, +y, +z, -x, -y and -z.</param>
+	/// <param name="at">In its box, whose sides are at -0.5 and 0.5.</param>
+	/// <param name="n">The normal, in the space of the box.</param>
+	public static Vector3 Volume((int X, int Y, int Z) size, Func<int, int, int, int, Vector3> voxel, Vector3 at, Vector3 n)
+	{
+		// The points are in the middle of as many equal parts.
+		var (x, dx) = Between(at.X, size.X);
+		var (y, dy) = Between(at.Y, size.Y);
+		var (z, dz) = Between(at.Z, size.Z);
+		var sum = Vector3.Zero;
+		for (var axis = 0; axis < 3; axis++)
+		{
+			var side = axis + (n[axis] < 0 ? 3 : 0);
+			for (var i = 0; i < 8; i++)
+			{
+				var (right, up, back) = (i & 1, i >> 1 & 1, i >> 2);
+				var share = (right == 1 ? dx : 1 - dx) * (up == 1 ? dy : 1 - dy) * (back == 1 ? dz : 1 - dz);
+				if (share > 0)
+					sum += n[axis] * n[axis] * share * voxel(x + right, y + up, z + back, side);
+			}
+		}
+		return sum;
+
+		static (int Index, float Share) Between(float at, int count)
+		{
+			var place = Math.Clamp((at + 0.5f) * count - 0.5f, 0, count - 1);
+			var index = (int)place;
+			return (index, place - index);
+		}
+	}
+
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform, Vector3?)"/>
+	/// <remarks>The shader has an approximation: this adds up the light of many small parts.</remarks>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in RectLight light, in Transform at)
+	{
+		var (right, up) = (Vector3.Transform(Vector3.UnitX, at.Rotation) * light.Width * at.Scale.X, Vector3.Transform(Vector3.UnitY, at.Rotation) * light.Height * at.Scale.Y);
+		var area = right.Length() * up.Length();
+		if (Vector3.Dot(at.Forward, p - at.Translation) <= 0)
+			return Vector3.Zero;
+		var bright = Linear(light.Color) * light.Intensity / (area * MathF.PI) * Exposure;
+		// With n as z, and v in the plane of x and z.
+		var x = Vector3.Normalize(Vector3.Cross(Vector3.Cross(n, v + new Vector3(1e-5f)), n));
+		var y = Vector3.Cross(n, x);
+		Vector3 To(Vector3 w) => new(Vector3.Dot(w, x), Vector3.Dot(w, y), Vector3.Dot(w, n));
+		double alpha = Alpha(m), alphaOfCoat = Alpha(m.ClearcoatPerceptualRoughness);
+		var (diffuse, mirrored, coat, toView) = (0.0, 0.0, 0.0, To(v));
+		const int Count = 300;
+		for (var i = 0; i < Count * Count; i++)
+		{
+			var part = at.Translation + right * ((i % Count + 0.5f) / Count - 0.5f) + up * ((i / Count + 0.5f) / Count - 0.5f) - p;
+			var l = To(Vector3.Normalize(part));
+			var size = area / (Count * Count) * Vector3.Dot(at.Forward, -Vector3.Normalize(part)) / part.LengthSquared();
+			diffuse += Saturate(l.Z) / MathF.PI * size;
+			mirrored += LtcFit.Ggx(alpha, toView, l) * size;
+			coat += LtcFit.Ggx(alphaOfCoat, toView, l) * size;
+		}
+		var (f0, ab, abOfCoat) = (F0(m), Fab(m.PerceptualRoughness, ToView(n, v)), Fab(m.ClearcoatPerceptualRoughness, ToView(n, v)));
+		var far = (at.Translation - p).LengthSquared() / (light.Range * light.Range);
+		return bright * MathF.Pow(Saturate(1 - far * far), 2) * Layers(DiffuseColor(m) * (float)diffuse,
+			(f0 * ab.X + new Vector3(ab.Y)) * F90(f0) * (float)(mirrored / LtcFit.MeanOf(alpha, toView).All), 1 - BelowCoat(m, n, v),
+			m.Clearcoat * (0.04f * abOfCoat.X + abOfCoat.Y) * (float)(coat / LtcFit.MeanOf(alphaOfCoat, toView).All));
+	}
+
 	/// <summary>What goes straight through a surface, of light that comes from behind it.</summary>
 	public static Vector3 Glass(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 behind)
 	{
@@ -118,6 +183,23 @@ internal static class LightMath
 
 		Vector3 Share(Vector3 density) => Vector3.One - Vector3.Exp(-distance * density);
 	}
+
+	/// <summary>What is seen through a <see cref="FogVolume"/> as thick everywhere, whose light is the same everywhere.</summary>
+	/// <param name="fog">The volume.</param>
+	/// <param name="camera">What shows it.</param>
+	/// <param name="behind">The light behind it.</param>
+	/// <param name="metres">How long the way through it is.</param>
+	/// <param name="light">What lights it: of lamps times the falloff, and of suns times <see cref="Phase"/>.</param>
+	public static Vector3 FogVolume(in FogVolume fog, in VolumetricFog camera, Vector3 behind, float metres, Vector3 light)
+	{
+		var extinction = fog.Absorption + fog.Scattering;
+		var left = MathF.Exp(-metres * fog.DensityFactor * extinction);
+		var shines = light * Exposure * Linear(fog.LightTint) * fog.LightIntensity * fog.Scattering / extinction + Linear(camera.AmbientColor) * camera.AmbientIntensity;
+		return behind * left + shines * Linear(fog.FogColor) * (1 - left);
+	}
+
+	/// <summary>How much light of a sun a fog sends on, by the cosine of the angle that it turns.</summary>
+	public static float Phase(float asymmetry, float cosine) => (1 - asymmetry * asymmetry) / (4 * MathF.PI * MathF.Pow(1 + asymmetry * asymmetry - 2 * asymmetry * cosine, 1.5f));
 
 	/// <summary>The light of a sun in a fog that nothing shadows.</summary>
 	public static Vector3 SunInFog(in DistanceFog fog, Vector3 way, in DirectionalLight light, in Transform at)

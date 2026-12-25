@@ -646,6 +646,99 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void AnAtmosphere()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Atmosphere());                                  // that of the earth
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 130_000 })                 // the sun, before the air takes its part
+				.Insert(Transform.FromXYZ(3, 4, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn()
+				.Insert(new Camera3d()).Insert<Hdr>().Insert(new Bloom())
+				.Insert(new AtmosphereSettings())                                       // this camera sees it
+				.Insert(new AtmosphereEnvironmentMapLight())                            // and is lit by the sky
+				.Insert(new Exposure { Ev100 = 14 });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		var sky = h.Pixel(32, 4);
+		Assert.True(sky.B > sky.R + 20 && sky.B > 60, $"{sky}");
+	}
+
+	[GpuFact]
+	public void FogInABox()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new VolumetricFog { AmbientIntensity = 0 })
+				.Insert(Transform.FromXYZ(0, 1, 5));
+			commands.Spawn()
+				.Insert(new FogVolume { DensityFactor = 0.3f })
+				.Insert(new Transform { Translation = new(0, 1, 0), Scale = new(6, 3, 6) });     // 6 metres wide and deep, 3 high
+			commands.Spawn()
+				.Insert(new DirectionalLight { ShadowMapsEnabled = true })
+				.Insert(new VolumetricLight())
+				.Insert(Transform.FromXYZ(3, 5, -4).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 60, $"{h.Pixel(32, 32)}");
+	}
+
+	[GpuFact]
+	public void Rectangles()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0, 5, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });
+
+			commands.Spawn()
+				.Insert(new RectLight { Width = 2, Height = 1, Intensity = 200_000, Range = 10 })
+				.Insert(Transform.FromXYZ(0, 3, 0).LookingAt(Vector3.Zero, Vector3.UnitZ));
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(9, 9), new(), new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2) });
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 60 && h.Pixel(32, 32).R > h.Pixel(2, 2).R + 10, $"{h.Pixel(32, 32)}, {h.Pixel(2, 2)}");
+	}
+
+	[GpuFact]
+	public void Rooms()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var room = images.Value.Add(Image.HemisphericalGradient(Color.Green, Color.Green, Color.Green));
+			var baked = images.Value.Add(new() { Width = 1, Height = 2, ArrayLayers = 3, Data = [.. Enumerable.Repeat<byte[]>([255, 0, 0, 255], 6).SelectMany(p => p)] });
+			commands.Spawn().Insert(new Camera3d()).Insert(new Transform { Translation = new(0, 1.5f, 3) });
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });
+
+			commands.Spawn()
+				.Insert(new LightProbe { Falloff = new(0.1f) })
+				.Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = room })
+				.Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });    // 6 metres wide, 3 high and 8 deep
+
+			commands.Spawn()
+				.Insert(new IrradianceVolume { Voxels = baked })       // brings a LightProbe
+				.Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 4), new() { Metallic = 1, PerceptualRoughness = 0.1f }, Transform.FromXYZ(-1, 1.5f, 0));
+		Add3d(h, Mesh.Rectangle(2, 4), new() { Reflectance = 0 }, Transform.FromXYZ(1, 1.5f, 0));
+		TwoFrames(h);
+		// The metal mirrors the room, the other one is lit by the volume.
+		Assert.True(h.Pixel(16, 32).G > 100 && h.Pixel(16, 32).G > h.Pixel(16, 32).R + 50, $"{h.Pixel(16, 32)}");
+		Assert.True(h.Pixel(48, 32).R > 100 && h.Pixel(48, 32).R > h.Pixel(48, 32).G + 50, $"{h.Pixel(48, 32)}");
+	}
+
+	[GpuFact]
 	public void Fog()
 	{
 		using var h = New3d();

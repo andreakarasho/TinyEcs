@@ -83,7 +83,34 @@ internal static class PbrShader
 			// How often the picture behind a surface is looked up, 0 for not at all, and times 256 the number of the frame, 0 without TAA.
 			transmission: u32,
 		#endif
+		#ifdef MORE_LIGHT
+			@align(16) more: tinyecs_MoreLight,
+		#endif
 		}
+		#ifdef MORE_LIGHT
+		struct tinyecs_MoreLight {
+			// Of this camera in tinyecs_probes: first those that mirror something, then the irradiance volumes.
+			first_probe: u32,
+			probe_count: u32,
+			volume_count: u32,
+			// With MORE_SURROUNDINGS of the map of the camera, while lights.environment_intensity is 1.
+			environment_intensity: f32,
+			// In tinyecs_rects.
+			first_rect: u32,
+			rect_count: u32,
+			// In metres, as all that follows: as far as the light between the camera and what it sees is known.
+			air_range: f32,
+			// In tinyecs_air, the pixels above that light.
+			air_row: f32,
+			air_up: vec3f,
+			// Of the camera from the middle of the planet.
+			air_radius: f32,
+			air_ends: vec2f,
+			// Metres in a unit of the world. 0: this camera sees no air.
+			air_scale: f32,
+			sun_sizes: vec4f,
+		}
+		#endif
 		@group(3) @binding(0) var<uniform> lights: Lights;
 		@group(3) @binding(4) var tinyecs_tone_table: texture_2d<f32>;
 		@group(3) @binding(5) var tinyecs_tone_sampler: sampler;
@@ -94,6 +121,102 @@ internal static class PbrShader
 		#ifdef SPECULAR_TRANSMISSION
 		// The picture so far.
 		@group(3) @binding(13) var tinyecs_behind: texture_2d<f32>;
+		#endif
+
+		#ifdef MORE_SURROUNDINGS
+		struct tinyecs_Probe {
+			// From the world into its box, whose sides are at -0.5 and 0.5.
+			x: vec4f,
+			y: vec4f,
+			z: vec4f,
+			// From a side inwards, how fast it gets to count in full.
+			fade: vec3f,
+			intensity: f32,
+			// From the world to its cube.
+			rotation: vec4f,
+			// Where the walls are, below 0 for nowhere. Of an irradiance volume how many points there are.
+			bounds: vec3f,
+			layer: i32,
+			// In the world. Of an irradiance volume the pixel at which it begins.
+			center: vec3f,
+			columns: u32,
+		}
+		@group(3) @binding(14) var<storage, read> tinyecs_probes: array<tinyecs_Probe>;
+		#endif
+		#ifdef LIGHT_PROBES
+		@group(3) @binding(15) var tinyecs_probe_diffuse: texture_cube_array<f32>;
+		@group(3) @binding(16) var tinyecs_probe_specular: texture_cube_array<f32>;
+		#endif
+		#ifdef IRRADIANCE_VOLUMES
+		@group(3) @binding(17) var tinyecs_volumes: texture_2d<f32>;
+		#endif
+
+		#ifdef ATMOSPHERE
+		#import tinyecs::atmosphere
+		// What air lets through, and below it for each camera what it leaves of what is seen, and below that the light it adds: a square for each of 32 distances, beside each other.
+		@group(3) @binding(19) var tinyecs_air: texture_2d<f32>;
+
+		// How much of the light of a sun gets to a place.
+		fn tinyecs_sun_through_air(i: u32, P: vec3f) -> vec3f {
+			if (lights.more.air_scale == 0) {
+				return vec3f(1);
+			}
+			let ends = lights.more.air_ends;
+			let place = lights.more.air_up * lights.more.air_radius + (P - view.world_position) * lights.more.air_scale;
+			let far = length(place);
+			return tinyecs_air_sun(tinyecs_air, tinyecs_map_sampler, ends, clamp(far, ends.x, ends.y), dot(place, lights.directional[i].direction_to_light) / far, lights.more.sun_sizes[i]);
+		}
+
+		fn tinyecs_air_slice(at: vec2f, slice: f32, row: f32) -> vec3f {
+			let pixel = saturate(at) * 31 + 0.5 + vec2f(slice * 32, lights.more.air_row + row);
+			return textureSampleLevel(tinyecs_air, tinyecs_map_sampler, pixel / vec2f(textureDimensions(tinyecs_air)), 0).rgb;
+		}
+
+		// Light on its way through the air. The alpha is that of the surface.
+		fn tinyecs_through_air(in: PbrInput, light: vec3f, alpha: f32) -> vec3f {
+			let way = in.world_position.xyz - view.world_position;
+			let t = length(way) * lights.more.air_scale;
+			let clip = view.clip_from_world * vec4f(in.world_position.xyz, 1);
+			let at = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+			// The first slice is one step away.
+			let slice = t / lights.more.air_range * 32 - 1;
+			let nearer = clamp(floor(slice), 0, 30);
+			let part = saturate(slice - nearer);
+			let begun = saturate(slice + 1);
+			let lets = exp(mix(tinyecs_air_slice(at, nearer, 0), tinyecs_air_slice(at, nearer + 1, 0), part) * begun);
+			let left = light * lets;
+		#ifdef SPECULAR_TRANSMISSION
+			tinyecs_seen_through *= lets;
+		#endif
+			// Only as much as there is surface, as in tinyecs_fog.
+		#ifdef ADD
+			return left;
+		#else
+			let between = exp(mix(tinyecs_air_slice(at, nearer, 32), tinyecs_air_slice(at, nearer + 1, 32), part)) * begun * view.exposure;
+		#ifdef PREMULTIPLIED
+			return left + between * saturate(alpha);
+		#else
+			return left + between;
+		#endif
+		#endif
+		}
+		#endif
+
+		#ifdef RECT_LIGHTS
+		struct tinyecs_RectLight {
+			position: vec3f,
+			inverse_square_range: f32,
+			// From the middle to its sides. It shines to where their cross product does not point.
+			right: vec3f,
+			up: vec3f,
+			color: vec3f,
+		}
+		struct tinyecs_Rects {
+			// 8 by 8, by the perceptual roughness and by the square root of 1 less NdotV: RectLights in RectLight.cs says of what.
+			fit: array<vec4f, 64>,
+			lights: array<tinyecs_RectLight>,
+		}
+		@group(3) @binding(18) var<storage, read> tinyecs_rects: tinyecs_Rects;
 		#endif
 
 		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
@@ -450,6 +573,97 @@ internal static class PbrShader
 		#endif
 		}
 
+		#ifdef RECT_LIGHTS
+		// ltc.wesl and rect_light of pbr_lighting.wesl in bevy_pbr/src/render of Bevy 0.20 (MIT or Apache-2.0, bevy.org), after "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" by Heitz, Dupuy, Hill and
+		// Neubelt. Written anew. (own) The transform is kept as widths and angles, of which 64 do.
+		fn tinyecs_rect_fit(perceptual_roughness: f32, NdotV: f32) -> vec4f {
+			let at = vec2f(saturate((perceptual_roughness - 0.089) / 0.911), sqrt(1 - saturate(NdotV))) * 7;
+			let first = min(vec2u(at), vec2u(6));
+			let part = at - vec2f(first);
+			let i = first.y * 8 + first.x;
+			return mix(mix(tinyecs_rects.fit[i], tinyecs_rects.fit[i + 1], part.x), mix(tinyecs_rects.fit[i + 8], tinyecs_rects.fit[i + 9], part.x), part.y);
+		}
+
+		// What an edge of a polygon adds to the light from it, by a cosine around z: both ends on the ball around the surface.
+		fn tinyecs_rect_edge(a: vec3f, b: vec3f) -> f32 {
+			let x = dot(a, b);
+			let y = abs(x);
+			// The angle between them over its sine, and over 2 pi.
+			let v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+			return cross(a, b).z * select(0.5 * inverseSqrt(max(1 - x * x, 1e-7)) - v, v, x > 0);
+		}
+
+		// The share of what a surface sends to V that comes from where the light is, 0 to 1: by a cosine that is bent as `fit` has it.
+		fn tinyecs_rect_seen(light: tinyecs_RectLight, input: LightingInput, N: vec3f, fit: vec4f, roughness: f32) -> f32 {
+			var T = input.V - N * dot(N, input.V);
+			// Straight from above any will do.
+			T = select(cross(N, select(vec3f(1, 0, 0), vec3f(0, 1, 0), abs(N.x) > 0.7)), T, dot(T, T) > 1e-6);
+			T = normalize(T);
+			let B = cross(N, T);
+			let lean = vec2f(cos(fit.w), sin(fit.w));
+			let center = light.position - input.P;
+			var corners = array<vec3f, 4>(center - light.right - light.up, center + light.right - light.up, center + light.right + light.up, center - light.right + light.up);
+			for (var i = 0u; i < 4; i++) {
+				let L = vec3f(dot(corners[i], T), dot(corners[i], B), dot(corners[i], N));
+				let z = lean.y * L.x + lean.x * L.z;
+				corners[i] = vec3f((lean.x * L.x - lean.y * L.z - fit.z * z) / max(fit.x * roughness, 1e-6), L.y / max(fit.y * roughness, 1e-6), z);
+			}
+			// Only what is above the horizon counts: at most one edge goes below it, and one comes up again.
+			var sum = 0.0;
+			var down = vec3f(0);
+			var up = vec3f(0);
+			for (var i = 0u; i < 4; i++) {
+				var a = corners[i];
+				var b = corners[(i + 1) % 4];
+				if (a.z <= 0 && b.z <= 0) {
+					continue;
+				}
+				if (a.z <= 0) {
+					a = mix(a, b, a.z / (a.z - b.z));
+					up = normalize(a);
+				} else if (b.z <= 0) {
+					b = mix(a, b, a.z / (a.z - b.z));
+					down = normalize(b);
+				}
+				sum += tinyecs_rect_edge(normalize(a), normalize(b));
+			}
+			if (any(down != vec3f(0)) && any(up != vec3f(0))) {
+				sum += tinyecs_rect_edge(down, up);
+			}
+			return saturate(abs(sum));
+		}
+
+		fn tinyecs_rect_lights(input: LightingInput, perceptual_roughness: f32) -> vec3f {
+			var light = vec3f(0);
+			let fit = tinyecs_rect_fit(perceptual_roughness, input.NdotV);
+		#ifdef CLEARCOAT
+			let coat_roughness = sqrt(input.clearcoat_roughness);
+			let coat_fit = tinyecs_rect_fit(coat_roughness, input.clearcoat_NdotV);
+			let coat = input.clearcoat * EnvBRDFApprox(vec3f(0.04), F_AB(coat_roughness, input.clearcoat_NdotV)).x;
+		#endif
+			// (own) F_AB is what Bevy has in a second table.
+			let mirrored = EnvBRDFApprox(input.F0, input.F_ab) * F90(input.F0);
+			for (var i = 0u; i < lights.more.rect_count; i++) {
+				let rect = tinyecs_rects.lights[lights.more.first_rect + i];
+				let way = rect.position - input.P;
+				let far = dot(way, way) * rect.inverse_square_range;
+				if (far >= 1 || dot(cross(rect.right, rect.up), way) <= 0) {
+					continue;
+				}
+				var seen = input.diffuse_color * tinyecs_rect_seen(rect, input, input.N, vec4f(1, 1, 0, 0), 1);
+				let glance = mirrored * tinyecs_rect_seen(rect, input, input.N, fit, input.roughness);
+		#ifdef CLEARCOAT
+				seen = (seen + glance * input.below_clearcoat) * input.below_clearcoat + coat * tinyecs_rect_seen(rect, input, input.clearcoat_N, coat_fit, input.clearcoat_roughness);
+		#else
+				seen += glance;
+		#endif
+				let fade = 1 - far * far;
+				light += seen * rect.color * fade * fade;
+			}
+			return light;
+		}
+		#endif
+
 		fn ambient_light(input: LightingInput, occlusion: vec3f) -> vec3f {
 			let diffuse = EnvBRDFApprox(input.diffuse_color, F_AB(1, input.NdotV));
 			return (diffuse + EnvBRDFApprox(input.F0, input.F_ab) * F90(input.F0)) * lights.ambient_color * occlusion;
@@ -460,6 +674,131 @@ internal static class PbrShader
 			let turn = lights.environment_rotation;
 			return (direction + 2 * cross(turn.xyz, cross(turn.xyz, direction) + turn.w * direction)) * vec3f(1, 1, -1);
 		}
+
+		#ifdef MORE_SURROUNDINGS
+		// light_probe.wesl, environment_map.wesl and irradiance_volume.wesl of bevy_pbr/src and bevy_pbr/src/light_probe of Bevy 0.20 (MIT or Apache-2.0, bevy.org). Written anew.
+		fn tinyecs_turned(turn: vec4f, direction: vec3f) -> vec3f {
+			return direction + 2 * cross(turn.xyz, cross(turn.xyz, direction) + turn.w * direction);
+		}
+
+		fn tinyecs_in_probe(probe: tinyecs_Probe, P: vec3f) -> vec3f {
+			let at = vec4f(P, 1);
+			return vec3f(dot(probe.x, at), dot(probe.y, at), dot(probe.z, at));
+		}
+
+		// How much a probe counts at a place in its box: 0 outside.
+		fn tinyecs_share_of_probe(probe: tinyecs_Probe, at: vec3f) -> f32 {
+			let shares = saturate((0.5 - abs(at)) * probe.fade);
+			return min(shares.x, min(shares.y, shares.z));
+		}
+
+		#ifdef LIGHT_PROBES
+		// Where the cubes of a probe are looked up for what is seen from P in a direction: at the wall there, as seen from the middle of the probe.
+		// (own) In the world, but for the rotation. Bevy looks it up in the space of the box, which bends it where that is longer than wide.
+		fn tinyecs_to_probe(probe: tinyecs_Probe, P: vec3f, at: vec3f, direction: vec3f) -> vec3f {
+			var way = direction;
+			if (all(probe.bounds >= vec3f(0))) {
+				var along = vec3f(dot(probe.x.xyz, direction), dot(probe.y.xyz, direction), dot(probe.z.xyz, direction));
+				along = select(along, vec3f(1e-9), abs(along) < vec3f(1e-9));
+				let near = (-probe.bounds - at) / along;
+				let far = (probe.bounds - at) / along;
+				// What is behind does not count.
+				let ahead = min(select(near, vec3f(1e30), near < vec3f(0)), select(far, vec3f(1e30), far < vec3f(0)));
+				let distance = min(ahead.x, min(ahead.y, ahead.z));
+				if (distance < 1e29) {
+					way = P + direction * distance - probe.center;
+				}
+			}
+			return tinyecs_turned(probe.rotation, way) * vec3f(1, 1, -1);
+		}
+		#endif
+
+		// What comes from a direction, as rough a surface as this mirrors it: by the probes around P, and where those add up to less than one by the map of the camera.
+		// (own) Without that map a probe fades to nothing at its edge. In Bevy it ends there at once.
+		fn tinyecs_radiance(P: vec3f, towards: vec3f, perceptual_roughness: f32) -> vec3f {
+			var light = vec3f(0);
+			var weight = 0.0;
+		#ifdef LIGHT_PROBES
+			let level = saturate(perceptual_roughness) * f32(textureNumLevels(tinyecs_probe_specular) - 1);
+			for (var i = 0u; i < lights.more.probe_count; i++) {
+				let probe = tinyecs_probes[lights.more.first_probe + i];
+				let at = tinyecs_in_probe(probe, P);
+				let share = tinyecs_share_of_probe(probe, at);
+				if (share > 0) {
+					let direction = tinyecs_to_probe(probe, P, at, towards);
+					let sharp = textureSampleLevel(tinyecs_probe_specular, tinyecs_map_sampler, direction, probe.layer, floor(level)).rgb;
+					let blurred = textureSampleLevel(tinyecs_probe_specular, tinyecs_map_sampler, direction, probe.layer, floor(level) + 1).rgb;
+					light += share * probe.intensity * mix(sharp, blurred, fract(level));
+					weight += share;
+				}
+			}
+			light /= max(weight, 1);
+		#endif
+			let camera_level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
+			let direction = tinyecs_to_environment(towards);
+			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, direction, floor(camera_level)).rgb;
+			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, direction, floor(camera_level) + 1).rgb;
+			return light + max(1 - weight, 0) * lights.more.environment_intensity * mix(sharp, blurred, fract(camera_level));
+		}
+
+		#ifdef IRRADIANCE_VOLUMES
+		// Between four points of a layer of a volume.
+		fn tinyecs_volume_layer(volume: tinyecs_Probe, at: vec2f, layer: u32) -> vec3f {
+			let tile = vec2f(vec2u(layer % volume.columns, layer / volume.columns)) * volume.bounds.xy * vec2f(1, 2);
+			return textureSampleLevel(tinyecs_volumes, tinyecs_map_sampler, (volume.center.xy + tile + at) / vec2f(textureDimensions(tinyecs_volumes)), 0).rgb;
+		}
+		#endif
+
+		// The light that a surface gets which faces N: by the irradiance volumes around P, and as tinyecs_radiance where those add up to less than one.
+		// (own) In Bevy one that counts at all takes the place of all the rest.
+		fn tinyecs_irradiance(P: vec3f, N: vec3f) -> vec3f {
+			var light = vec3f(0);
+			var weight = 0.0;
+		#ifdef IRRADIANCE_VOLUMES
+			for (var i = 0u; i < lights.more.volume_count; i++) {
+				let volume = tinyecs_probes[lights.more.first_probe + lights.more.probe_count + i];
+				let place = tinyecs_in_probe(volume, P);
+				let share = tinyecs_share_of_probe(volume, place);
+				if (share > 0) {
+					let size = volume.bounds;
+					let at = clamp((place + 0.5) * size, vec3f(0.5), size - 0.5);
+					let z = at.z - 0.5;
+					let normal = tinyecs_turned(volume.rotation, N);
+					// Of each axis the side that it faces, by the square of the cosine: together they are 1. The next layer of the last one is of something else, and has no share.
+					let rows = at.y + select(vec3f(0), vec3f(size.y), normal < vec3f(0));
+					let layers = vec3u(0, 1, 2) * u32(size.z) + u32(z);
+					var sum = vec3f(0);
+					for (var axis = 0u; axis < 3; axis++) {
+						let spot = vec2f(at.x, rows[axis]);
+						sum += normal[axis] * normal[axis] * mix(tinyecs_volume_layer(volume, spot, layers[axis]), tinyecs_volume_layer(volume, spot, layers[axis] + 1), fract(z));
+					}
+					light += share * volume.intensity * sum;
+					weight += share;
+				}
+			}
+			light /= max(weight, 1);
+			if (weight >= 1) {
+				return light;
+			}
+		#endif
+			var around = vec3f(0);
+			var share_around = 0.0;
+		#ifdef LIGHT_PROBES
+			for (var i = 0u; i < lights.more.probe_count; i++) {
+				let probe = tinyecs_probes[lights.more.first_probe + i];
+				let at = tinyecs_in_probe(probe, P);
+				let share = tinyecs_share_of_probe(probe, at);
+				if (share > 0) {
+					around += share * probe.intensity * textureSampleLevel(tinyecs_probe_diffuse, tinyecs_map_sampler, tinyecs_to_probe(probe, P, at, N), probe.layer, 0).rgb;
+					share_around += share;
+				}
+			}
+			around /= max(share_around, 1);
+		#endif
+			around += max(1 - share_around, 0) * lights.more.environment_intensity * textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(N), 0).rgb;
+			return light + (1 - weight) * around;
+		}
+		#endif
 
 		// The share of light that comes back only after it was reflected more than once in the rough of the surface.
 		// FssEss is what comes back at once, and Ems what a white surface would lose then.
@@ -496,16 +835,24 @@ internal static class PbrShader
 			// A rough surface mirrors more of what is ahead of it.
 			let smoothness = saturate(1 - input.roughness);
 			let towards = mix(input.N, input.R, smoothness * (sqrt(smoothness) + input.roughness));
+		#ifdef MORE_SURROUNDINGS
+			let radiance = tinyecs_radiance(input.P, towards, perceptual_roughness);
+		#else
 			let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
 			// Not between the levels by the sampler: one that does it is anisotropic, and what that makes of a given level is another thing on each graphics API.
 			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level)).rgb;
 			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level) + 1).rgb;
 			let radiance = mix(sharp, blurred, fract(level));
+		#endif
 		#ifdef LIGHTMAP
 			// That is in the lightmap already.
 			let irradiance = vec3f(0);
 		#else
+		#ifdef MORE_SURROUNDINGS
+			let irradiance = tinyecs_irradiance(input.P, input.N);
+		#else
 			let irradiance = textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(input.N), 0).rgb;
+		#endif
 		#endif
 
 			// Of each by itself, as the formula is not linear in F0.
@@ -531,11 +878,16 @@ internal static class PbrShader
 			}
 			let smoothness = saturate(1 - input.clearcoat_roughness);
 			let R = reflect(-input.V, input.clearcoat_N);
+		#ifdef MORE_SURROUNDINGS
+			let towards = mix(input.clearcoat_N, R, smoothness * (sqrt(smoothness) + input.clearcoat_roughness));
+			return tinyecs_radiance(input.P, towards, perceptual_roughness) * (1 - input.below_clearcoat);
+		#else
 			let towards = tinyecs_to_environment(mix(input.clearcoat_N, R, smoothness * (sqrt(smoothness) + input.clearcoat_roughness)));
 			let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
 			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level)).rgb;
 			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level) + 1).rgb;
 			return mix(sharp, blurred, fract(level)) * (1 - input.below_clearcoat) * lights.environment_intensity;
+		#endif
 		}
 		#endif
 
@@ -560,11 +912,19 @@ internal static class PbrShader
 				light += tinyecs_diffuse_through(input, L) * point.color * getDistanceAttenuation(distance_square, point.inverse_square_range) * cone * cone;
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
+		#ifdef ATMOSPHERE
+				light += tinyecs_diffuse_through(input, lights.directional[i].direction_to_light) * lights.directional[i].color * tinyecs_sun_through_air(i, input.P);
+		#else
 				light += tinyecs_diffuse_through(input, lights.directional[i].direction_to_light) * lights.directional[i].color;
+		#endif
 			}
 			if (lights.environment_levels != 0) {
 				// What tinyecs_environment_map_light gives with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
+		#ifdef MORE_SURROUNDINGS
+				light += 0.8 * tinyecs_irradiance(input.P, -input.N);
+		#else
 				light += 0.8 * textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(-input.N), 0).rgb * lights.environment_intensity;
+		#endif
 			}
 			return light;
 		}
@@ -612,11 +972,15 @@ internal static class PbrShader
 				// As tinyecs_environment_map_light with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
 				let smoothness = saturate(1 - input.roughness);
 				let R = -normalize(input.V - T * thickness);
+		#ifdef MORE_SURROUNDINGS
+				light = 0.2 * tinyecs_radiance(input.P, mix(-input.N, R, smoothness * (sqrt(smoothness) + input.roughness)), perceptual_roughness);
+		#else
 				let towards = tinyecs_to_environment(mix(-input.N, R, smoothness * (sqrt(smoothness) + input.roughness)));
 				let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
 				let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level)).rgb;
 				let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level) + 1).rgb;
 				light = 0.2 * mix(sharp, blurred, fract(level)) * lights.environment_intensity;
+		#endif
 			}
 			let taps = lights.transmission & 255;
 			if (taps != 0) {
@@ -803,8 +1167,14 @@ internal static class PbrShader
 		#else
 				shone *= tinyecs_sun_shadows[i];
 		#endif
+		#ifdef ATMOSPHERE
+				shone *= tinyecs_sun_through_air(i, input.P);
+		#endif
 				light += shone;
 			}
+		#ifdef RECT_LIGHTS
+			light += tinyecs_rect_lights(input, in.material.perceptual_roughness);
+		#endif
 		#ifdef CLEARCOAT
 			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a) * input.below_clearcoat;
 		#else
@@ -832,7 +1202,11 @@ internal static class PbrShader
 			for (var i = 0u; i < lights.directional_count; i++) {
 				let ahead = dot(direction, lights.directional[i].direction_to_light);
 				if (ahead > 0) {
+		#ifdef ATMOSPHERE
+					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color * tinyecs_sun_through_air(i, in.world_position.xyz);
+		#else
 					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color;
+		#endif
 				}
 			}
 			// Only for here: the next call may be for another place.
@@ -877,6 +1251,11 @@ internal static class PbrShader
 			if (lights.fog_mode != 0 && in.fog && in.world_position.w != 0) {
 				light = tinyecs_limited(tinyecs_fog(in, light, color.a), view.tonemapping);
 			}
+		#ifdef ATMOSPHERE
+			if (lights.more.air_scale != 0 && in.fog && in.world_position.w != 0) {
+				light = tinyecs_limited(tinyecs_through_air(in, light, color.a), view.tonemapping);
+			}
+		#endif
 		#ifdef SPECULAR_TRANSMISSION
 			var shown = apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
 			// Of what blends, what is behind it is there already.

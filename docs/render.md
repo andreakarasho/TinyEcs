@@ -488,8 +488,9 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9, 0, T, R and P turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes` with those you name, or `all`: `air` is an [atmosphere](#atmosphere), `shafts` are of [light in haze](#fog-in-a-box-and-shafts-of-light), `rect` is a [panel that shines](#light-from-rectangles)
+and `probes` are [surroundings of a place](#light-probes). `--effects air,light,bloom --sun 3` is a sunset, with the sun 3 degrees high. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -499,6 +500,7 @@ picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many 
 | `DirectionalLight` | Along its -Z, everywhere the same: the sun | `Illuminance`, in lux: 10,000 |
 | `PointLight` | From its place in every direction | `Intensity`, in lumens: 1,000,000 |
 | `SpotLight` | From its place along its -Z, in a cone | The same. `OuterAngle` is from the middle to the edge, 45 degrees; the light fades from `InnerAngle` on |
+| [`RectLight`](#light-from-rectangles) | From a rectangle, to where its -Z points | `Intensity`, in lumens: 1,000,000 |
 | `AmbientLight`, on a camera | From everywhere | `Brightness`: 80 |
 
 - Without an `AmbientLight` a camera takes the resource `GlobalAmbientLight`, white with a brightness of 80. Set that to 0 for none.
@@ -510,6 +512,22 @@ picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many 
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture: see [tone curves](#tone-curves).
+
+### Light from rectangles
+
+A `RectLight` is a window, a screen or a panel in the ceiling. The larger it is, the softer its light, and what is smooth mirrors its shape.
+
+```csharp
+commands.Spawn()
+    .Insert(new RectLight { Width = 2, Height = 1, Intensity = 200_000, Range = 10 })
+    .Insert(Transform.FromXYZ(0, 3, 0).LookingAt(Vector3.Zero, Vector3.UnitZ));
+```
+
+- It is `Width` by `Height` metres, 1 by 1, times the scale of its `Transform`. `Intensity` is all that leaves it: a larger one is not brighter.
+- It is not seen itself, and casts no shadow. Put a `Rectangle` with an `Emissive` material there, a little behind it.
+- The 16 that are nearest to a camera and reach into its view shine for it; more are reported once. Unlike lamps, each of them costs something in every pixel that is lit, however short its `Range` is.
+- As in Bevy, anisotropy does not bend what they mirror, and they do not shine through leaves and other thin things. The reflection is an approximation: seen from aside, in what is neither smooth nor rough, it is a few hundredths off.
+  Rough metal is darker under them than under a lamp of the same light: the part that is mirrored more than once, which lamps, probes and the sky have, is missing, as in Bevy.
 
 ### Many lamps
 
@@ -623,11 +641,49 @@ var sky = images.Value.Add(Image.HemisphericalGradient(Color.Srgb(0.1f, 0.3f, 0.
   the sky, but not what is mirrored.
 - The GPU filters the image when it is first used, and again when it changes: that takes a few milliseconds of one frame, and up to a tenth of a second the first time on DirectX 12.
   Cameras with the same image share the result.
-- `.ktx2` and `.exr` files are not read, and there is no `EnvironmentMapLight` for maps that were filtered before, as Bevy has it: the GPU filters here.
-- One picture lights the whole scene, a room in it too: what is inside mirrors the sky.
+- `.ktx2` and `.exr` files are not read. `EnvironmentMapLight` takes a diffuse map of your own beside the picture; what rough surfaces mirror the GPU makes itself, where in Bevy it is in the smaller levels of the image.
+- One picture lights the whole scene, a room in it too: what is inside mirrors the sky, unless it has a [light probe](#light-probes).
 - An orthographic camera looks the same way everywhere, so its sky is one colour.
 - **A small, bright sun in the picture.** Near a corner of the cube it gives what is dull up to about 17% too much light. A very small, very bright lamp
   straight below can leave a small star in smooth metals: a larger, softer one does not.
+
+### Light probes
+
+In a room one sees other surroundings than under the sky. A `LightProbe` is a box in the world with surroundings of its own, for what is inside:
+
+```csharp
+commands.Spawn()
+    .Insert(new LightProbe { Falloff = new(0.1f) })
+    .Insert(new GeneratedEnvironmentMapLight { EnvironmentMap = room })
+    .Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });    // 6 metres wide, 3 high and 8 deep
+```
+
+- The `Transform` is the box: a cube of 1 around the origin, moved, turned and scaled. `Falloff` is the part of it, from each side inwards, over which it fades, 0.5 for all the way to the middle. Where boxes overlap they are mixed, and where there is less
+  than one probe the map of the camera fills the rest.
+- **Mirrors look right only from the middle?** They need to know where the walls are: by default they are the sides of the box. `ParallaxCorrection.Custom(bounds)` says where else, for a box that is larger than its room, and `ParallaxCorrection.None` is for a view into
+  the distance. The picture is taken from the middle of the box, and turns with it.
+- The picture is a cube, as [the sky](#a-sky-and-the-light-from-it) has: made from a panorama, or by a program. The engine does not take it by itself, and neither does Bevy.
+- Of all probes the 8 nearest that a camera sees count, and each costs a little in every pixel that is lit. On a GPU that cannot read arrays of cubes they mirror nothing, which is reported.
+- All of them share maps of 256 pixels a side, about 4 MB for each picture, and there can be 42 different pictures: the others are left out, which is reported. A GPU without the memory for them reports that too, and then none of the probes shines.
+- What the first probe adds to the shaders is compiled when it comes, for each kind of material: on DirectX 12 that takes about a second again. A probe that is there from the start, however small or far away, avoids it later. Without one nothing is added.
+- Other than in Bevy, a probe without a camera's map fades to nothing at its side, and it does not bend what it mirrors where the box is longer than wide.
+
+### Irradiance volumes
+
+An `IrradianceVolume` is light that was baked for the air: at each point of a grid in a box, what comes from six directions. What moves through the box is lit as the place is, a figure under a red lamp from that side in red.
+
+```csharp
+commands.Spawn()
+    .Insert(new IrradianceVolume { Voxels = baked })       // brings a LightProbe
+    .Insert(new Transform { Translation = new(0, 1.5f, 0), Scale = new(6, 3, 8) });
+```
+
+- `Voxels` is an `Image` with `ArrayLayers`. For a grid of X by Y by Z points it is X pixels wide and 2 Y high and has 3 Z layers, best in `Rgba16Float`. Layer `z` has the light along the x axis, `Z + z` that along y and `2 Z + z` that along z; in
+  each, row `y` is what faces the positive way, and row `Y + y` what faces the negative. That is the layout of Bevy, whose three-dimensional texture has the same bytes in the same order.
+- **Where to get one?** Users of Bevy bake them in Blender, in Eevee, and write them with the tool `export-blender-gi` of the project `bevy-baked-gi`. It writes `.ktx2`, which this engine does not read: take the pixels out with a program of yours, or compute the
+  light yourself, with a [ray](#casting-a-ray) for each direction, and give the numbers to an `Image`.
+- It takes the place of the diffuse light of the surroundings, by its share where the `Falloff` leaves some; what is mirrored stays that of the probe or the camera. Ambient light and lamps are added. What has a [lightmap](#lightmaps) keeps that.
+- The 8 nearest in view count, as with other probes.
 
 ### Fog
 
@@ -647,6 +703,67 @@ commands.Spawn()
 - `DirectionalLightColor` makes it glow towards each `DirectionalLight`, but not where that light is in shadow. A higher `DirectionalLightExponent` makes the glow narrower.
 - `FogEnabled = false` on a `StandardMaterial` takes the fog off it. An `Unlit` one has fog too.
 - An `Add` material fades to nothing in the fog, and a `Premultiplied` one takes as much fog as its alpha says. In Bevy both glow.
+
+### Fog in a box, and shafts of light
+
+A `FogVolume` is a box of fog: the unit cube of its `Transform`. What has a `VolumetricLight` shines in it, and with shadow maps what stands in the light leaves shafts of it. Only cameras with `VolumetricFog` show any.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new VolumetricFog { AmbientIntensity = 0 })
+    .Insert(Transform.FromXYZ(0, 1, 5));
+commands.Spawn()
+    .Insert(new FogVolume { DensityFactor = 0.3f })
+    .Insert(new Transform { Translation = new(0, 1, 0), Scale = new(6, 3, 6) });     // 6 metres wide and deep, 3 high
+commands.Spawn()
+    .Insert(new DirectionalLight { ShadowMapsEnabled = true })
+    .Insert(new VolumetricLight())
+    .Insert(Transform.FromXYZ(3, 5, -4).LookingAt(Vector3.Zero, Vector3.UnitY));
+```
+
+- `DensityFactor`, 0.1, is how thick it is, `Absorption` and `Scattering` say what becomes of light in it. `ScatteringAsymmetry`, 0.5, sends the light of the sun on: the fog is brightest where a camera looks towards it.
+- `DensityTexture` makes clouds of it: an image with a layer for each step from back to front, of which red counts. Move `DensityTextureOffset` for wind, with an image that repeats.
+- `StepCount`, 64, is how often the light is looked up on the way through a volume. With few steps shafts have stripes: a `Jitter` of 1 makes noise of them, which `TemporalAntiAliasing` smooths.
+- Volumes lie over all else that is in front of them, by how far away their middles are. What blends does not end them, as it writes no depth: smoke in fog looks as if it were behind it. Glass does.
+- Of point and spot lights the 16 that are nearest to the camera shine in a volume; more are reported once.
+- **It costs**: a prepass, as `DepthOfField` does, and for each pixel of a volume `StepCount` looks into the shadow map of each light. Make the boxes as small as they may be.
+- With `Hdr` the light adds up as it should. Without it each volume has the tone curve by itself.
+- Bevy differs in three things: its `AmbientIntensity` is added at full strength also where there is hardly any fog, few steps are darker there, and only lights with shadow maps shine in a volume.
+
+### Atmosphere
+
+An `Atmosphere` is the air of a planet. The sky is computed from it and from where the `DirectionalLight`s are: blue by day, red where a sun sets, black at night. What is far away gets pale and blue, and a low sun is weaker and redder on all it lights.
+
+```csharp
+commands.Spawn().Insert(new Atmosphere());                                  // that of the earth
+commands.Spawn()
+    .Insert(new DirectionalLight { Illuminance = 130_000 })                 // the sun, before the air takes its part
+    .Insert(Transform.FromXYZ(3, 4, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+commands.Spawn()
+    .Insert(new Camera3d()).Insert<Hdr>().Insert(new Bloom())
+    .Insert(new AtmosphereSettings())                                       // this camera sees it
+    .Insert(new AtmosphereEnvironmentMapLight())                            // and is lit by the sky
+    .Insert(new Exposure { Ev100 = 14 });
+```
+
+- The ground of the planet is at a height of 0, and a unit is a metre. With a `Transform` the middle of the planet is where that is, and its scale says how many units a metre has: 0.001 for a world in kilometres.
+- **Daylight is bright**: give the sun 130,000 lux and the camera an `Exposure` of 12 to 15 by day and 6 to 9 at dusk. With the default of both the sky is nearly black.
+- `SunDisk`, beside a `DirectionalLight`, says how large the sun is in the sky, and how bright. Without one it is as the earth sees it; `SunDisk.Off` leaves it out.
+- `AtmosphereEnvironmentMapLight` lights from the sky, where [an image](#a-sky-and-the-light-from-it) does otherwise, on a camera or a [light probe](#light-probes). All of them have the sky at the place of the first camera with `AtmosphereSettings`. It is made
+  anew as soon as its light is about 2% another one: when a high sun has moved by a quarter of a degree, and down to a hundredth of one while it is low or has just set, so that dusk has no steps. Each time costs a filter of 60 small passes, 1 to 2
+  milliseconds. A day of 20 minutes pays that in every third frame of dusk, and every 50 frames at noon; a sun that stands still pays nothing.
+- On a light probe the sky stays above however its box is turned. In Bevy it turns with the box.
+- Where the ground ends the view and no mesh is, it has the `GroundAlbedo`. A [`Skybox`](#a-sky-and-the-light-from-it) of the camera is seen through the air: stars at night.
+- **Another air**: a `ScatteringMedium` is an asset with up to 8 terms, each with how much it swallows and sends elsewhere per metre, a `Falloff` by height and a `PhaseFunction`. `ScatteringMedium.Earth.WithDensityMultiplier(3)` is that of the earth, but thicker.
+  Give it to `Atmosphere.Earth(medium)` or `Atmosphere.Mars(medium)`. For a change add another one: that is noticed. One that makes no sense, as with less than nothing of something or a `Falloff.Exponential(0)`, leaves out the
+  whole air, which is reported once.
+- `FogEnabled = false` on a `StandardMaterial` takes the air before it away too. [Volumes of fog](#fog-in-a-box-and-shafts-of-light) lie over the air, and what is drawn in 2D and gizmos have none.
+- Mountains cast no shadows into the air. From above the end of the air it looks as from there. An orthographic camera sees none of it.
+- What lies between the camera and a thing is known up to `AerialViewLutMaxDistance`, 32 kilometres; what is farther away has no more of it.
+- What it adds to the lit shaders is compiled when a camera first sees it, as with light probes. A camera without `AtmosphereSettings` sees none of it, and its suns are as bright as they say.
+- Bevy differs in this: `Hdr` is not needed here, but a sky without it has little to tell between bright and white. There is one `Atmosphere` in a world, that of the lowest entity, where Bevy takes the nearest. The sizes of the tables are fixed, that of the sky that lights
+  too: 128 pixels a side, which Bevy's `AtmosphereEnvironmentMapLight.Size` says. That sky never lights what has a lightmap, as with `AffectsLightmappedMeshDiffuse` off in Bevy. `AtmosphereMode.Raymarched`, and terms that take their numbers from a curve or a texture, are not there.
 
 ### StandardMaterial
 
@@ -822,7 +939,9 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
 - **A mesh that joints bend**, or that has a [face](animation.md#faces), needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
-- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
+- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1 and an atmosphere 1:
+  with all of them 6 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
+  desktops take far more than 16, and the engine asks for all there are.
 
 ### Many things
 
@@ -2369,12 +2488,29 @@ The four effects with a [prepass](#the-prepass), on the same machine with .NET 1
 | `ssao,taa` | 6.01 ms | 6.19 ms |
 | `ssao,dof` | 5.70 ms | 5.93 ms |
 | `ssao,taa,motion-blur,dof` | 6.75 ms | 7.02 ms |
-| `all`, the nine | 8.05 ms | 8.54 ms |
+| `sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` | 8.05 ms | 8.54 ms |
 
 In earlier runs `fxaa` took 4.43 and 4.53 ms, and `fxaa,motion-blur` 3.69 and 3.87 ms. `taa` and `fxaa,motion-blur` are faster than `fxaa` alone because the prepass spares the light on what is hidden, about 1.1 ms here. With 10,000 cubes in 2400x1350,
 where the CPU sets the pace, a prepass made no difference that could be told from chance.
 
 Depth of field costs more, the wider the blur. With every pixel at the widest, beside `ssao`, in one run each: `Bokeh` of 64 pixels 11.8 and 12.0 ms, `Bokeh` of 256 pixels 29.2 and 30.5 ms, `Gaussian` of 256 pixels 13.7 and 14.3 ms.
+
+[Probes, volumes, rectangles](#light-probes), [fog in a box](#fog-in-a-box-and-shafts-of-light) and the [atmosphere](#atmosphere), on the same machine with .NET 10, in 5120x2880 pixels: 400 balls on a floor, a sun with
+shadows, `Hdr`, the median of five runs of 300 frames. In a run alone the times differ by up to a millisecond.
+
+| What is there | Vulkan | DirectX 12 |
+|---|---|---|
+| none of it | 1.4 ms | 2.6 ms |
+| 8 light probes over each other | 3.1 ms | 5.2 ms |
+| 8 irradiance volumes over each other | 2.4 ms | 3.7 ms |
+| 1 rectangle | 1.5 ms | 2.8 ms |
+| 16 rectangles | 7.9 ms | 10.8 ms |
+| a `FogVolume` around all, 64 steps, one sun with shadows | 8.6 ms | 10.8 ms |
+| an atmosphere | 1.4 ms | 2.6 ms |
+| with its light from all around too | 1.5 ms | 2.8 ms |
+| all of these, with 4 rectangles | 16.3 ms | 21.0 ms |
+
+The first of each kind compiles the lit materials that are in view anew: 1.1 to 1.6 seconds for each on DirectX 12 with FXC, less than a tenth of one on Vulkan. The first camera that sees an atmosphere takes about 1.2 seconds more there, the first volume of fog 0.2.
 
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
@@ -2415,7 +2551,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend or that have a face, and the fragment shader of a lit 3D material, each of which has three at once. WebGPU promises eight for each stage.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend or that have a face, and the fragment shader of a lit 3D material, each of which has three at once, and five with [light probes](#light-probes) and [rectangles](#light-from-rectangles). WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
 - Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints or morph targets.
 - Bind groups, one buffer of which gets its offset when the group is set.
@@ -2433,7 +2569,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 - Good to have, for what `CanDrawIndirect` promises, so that the GPU culls 3D meshes: compute shaders that write storage buffers, with eight storage buffers in one shader and workgroups of 64 along one axis, and
   indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
-- Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
+- Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows, and light probes mirror nothing.
 - Good to have, for `CanDrawLines`: a pipeline that draws the edges of its triangles instead of filling them, with a depth bias by the slope of the triangle. Without it there are no wireframes.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
   of the camera's view casts none.
@@ -2469,7 +2605,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
@@ -2570,9 +2706,12 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
 | `tinyecs::skybox` | none | both |
 | `tinyecs::environment_filter` | none or `DIFFUSE` | both |
+| `tinyecs::irradiance_volumes` | none | both |
+| `tinyecs::atmosphere_tables` | one of `THROUGH`, `BOUNCES`, `SKY_VIEW`, `BETWEEN` and `AROUND`; `SKY`, also with `BEHIND` | both |
+| `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED`, `ATMOSPHERE` with `MORE_LIGHT` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur` or `depth_of_field` when it is the vertex shader of that | both |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
@@ -2587,6 +2726,9 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
+
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, and `19` a texture of the air. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

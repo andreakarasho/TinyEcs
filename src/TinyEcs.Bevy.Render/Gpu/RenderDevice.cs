@@ -77,7 +77,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
 	public virtual bool CanClampDepth => false;
 
-	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows.</summary>
+	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows, and there are no reflection probes.</summary>
 	public virtual bool CanReadCubeArrays => false;
 
 	/// <summary>
@@ -189,7 +189,7 @@ public abstract class RenderDevice : IDisposable
 		foreach (ref readonly var binding in bindings)
 		{
 			var mistake = binding.Size < 0 ? $"has the size {binding.Size}"
-				: binding.Kind == BindingKind.DepthCubeArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
+				: binding.Kind is BindingKind.DepthCubeArray or BindingKind.CubeTextureArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
 				: binding.Kind == BindingKind.StorageTexture && binding.Format == TextureFormat.None ? "is a storage texture without a format"
 				: null;
 			if (mistake is null)
