@@ -323,7 +323,7 @@ internal sealed unsafe class ReflectionRender : IDisposable
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).After(PrepassSets.Drawn).Build();
 		render.App.AddSystem((Res<ReflectionRender> reflections, Res<CurrentView> current, Res<ExtractedViews> views, Res<Prepasses> prepasses, Res<CameraTextures> textures)
 				=> reflections.Value.Keep(current.Value.Index, views.Value.Views, prepasses.Value, textures.Value))
-			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess).Before(EffectSets.Fog).Build();
+			.InStage(RenderSteps.Core3d).InSet(Core3dSets.PostProcess).After(EffectSets.Transparency).Before(EffectSets.Fog).Build();
 	}
 
 	private void Prepare(List<ExtractedView> views, Prepasses prepasses)

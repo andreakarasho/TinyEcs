@@ -22,6 +22,8 @@ internal enum LightParts : byte
 	SceneDepth = 32,
 	/// <summary>There is a <see cref="ClusteredDecal"/>.</summary>
 	Decals = 64,
+	/// <summary>A camera has <see cref="OrderIndependentTransparencySettings"/>.</summary>
+	Fragments = 128,
 }
 
 internal static class LightPartsExtensions

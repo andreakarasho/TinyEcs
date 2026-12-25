@@ -441,11 +441,12 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly ReflectionRender _reflections;
 	private readonly SceneDepths _depths;
 	private readonly ClusteredDecals _decals;
+	private readonly TransparencyLists _transparency;
 	private readonly ClusterLists _decalLists = new();
 	private readonly List<int> _seenDecals = [];
 	private (BufferId Uniforms, BufferId Points, BufferId Clusters, BufferId Indices, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
 	// The same of the LightParts.
-	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air, uint Reflections, uint Depths, BufferId Decals, uint DecalImages) _boundMore;
+	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air, uint Reflections, uint Depths, BufferId Decals, uint DecalImages, uint Fragments) _boundMore;
 	private readonly BindingLayout[] _bindings = [];
 	private readonly Dictionary<(LightParts Parts, bool WithBehind), BindGroupLayoutId> _layouts = [];
 	// One for each map of the surroundings that is in use, by its version, and what each view has of its own, and that of each view: none when it is not 3D.
@@ -456,8 +457,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly List<(int First, int Count)> _pointsOf = [];
 	private bool _reportedDevice;
 
-	/// <summary>The textures that were drawn for one view.</summary>
-	private readonly record struct OfView(TextureViewId Occlusion, TextureViewId Reflected, TextureViewId Depth);
+	/// <summary>What only one view has.</summary>
+	private readonly record struct OfView(TextureViewId Occlusion, TextureViewId Reflected, TextureViewId Depth, BufferId Fragments);
 
 	/// <summary>How many indices each camera has at most. Less for tests.</summary>
 	internal int MaxIndices = ClusterLists.MaxIndices;
@@ -475,6 +476,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_reflections = render.App.GetResource<ReflectionRender>();
 		_depths = render.App.GetResource<SceneDepths>();
 		_decals = render.App.GetResource<ClusteredDecals>();
+		_transparency = render.App.GetResource<TransparencyLists>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -537,6 +539,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings.Add(new(21, BindingKind.UnfilteredTexture, ShaderStages.Fragment));
 		if (Parts.Has(LightParts.Decals))
 			bindings.AddRange([new(22, BindingKind.Storage, ShaderStages.Fragment, ClusteredDecals.DecalSize), new(23, BindingKind.TextureArray, ShaderStages.Fragment)]);
+		if (Parts.Has(LightParts.Fragments))
+			bindings.Add(new(24, BindingKind.StorageWrite, ShaderStages.Fragment, TransparencyLists.LeastSize));
 		_layouts.Add((Parts, withBehind), layout = _device.CreateLayout($"lights with {Parts}", CollectionsMarshal.AsSpan(bindings)));
 		return layout;
 	}
@@ -561,6 +565,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			names.Add("SCENE_DEPTH");
 		if (parts.Has(LightParts.Decals))
 			names.Add("CLUSTERED_DECALS");
+		if (parts.Has(LightParts.Fragments))
+			names.Add("ORDER_INDEPENDENT_TRANSPARENCY");
 		return [.. names];
 	}
 
@@ -573,7 +579,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_indices.Clear();
 		_pointsOf.Clear();
 		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0) | (_air.IsSeen ? LightParts.Air : 0) | (_reflections.IsSeen ? LightParts.Reflections : 0) | (_depths.IsSeen ? LightParts.SceneDepth : 0)
-			| (_decals.IsSeen ? LightParts.Decals : 0);
+			| (_decals.IsSeen ? LightParts.Decals : 0) | (_transparency.IsSeen ? LightParts.Fragments : 0);
 		if (Parts.Has(LightParts.Rects))
 			_rects.Begin();
 		for (var i = 0; i < views.Count; i++)
@@ -608,7 +614,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_ofView.Clear();
 		ReleaseWithBehind();
 		var current = (_uniforms.Buffer, _points.Buffer, _clusters.Buffer, _indices.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
-		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version, _reflections.Version, _depths.Version, _decals.Buffer, _decals.Version);
+		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version, _reflections.Version, _depths.Version, _decals.Buffer, _decals.Version, _transparency.Version);
 		if (current != _bound || more != _boundMore)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -628,7 +634,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		}
 	}
 
-	private OfView OwnOf(int view) => new(_occlusion.Of(view), _reflections.Of(view).Reflected, _depths.Of(view));
+	private OfView OwnOf(int view) => new(_occlusion.Of(view), _reflections.Of(view).Reflected, _depths.Of(view), _transparency.IsSeen ? _transparency.Of(view) : default);
 
 	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.
 	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, in OfView own)
@@ -647,7 +653,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 	{
 		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: (ulong)(Parts == 0 ? LightsSize : sizeof(Uniform))), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
 			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(10, _points.Buffer), new(11, _clusters.Buffer), new(12, _indices.Buffer),
-			default, default, default, default, default, default, default, default, default, default, default, default, default];
+			default, default, default, default, default, default, default, default, default, default, default, default, default, default];
 		var count = 11;
 		if (_maps.Cubes is { } cubes)
 			bindings[count++] = new(3, cubes.All);
@@ -672,6 +678,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings[count++] = new(21, own.Depth.IsNull ? _table.View : own.Depth);
 		if (Parts.Has(LightParts.Decals))
 			(bindings[count++], bindings[count++]) = (new(22, _decals.Buffer), new(23, _decals.Images));
+		if (Parts.Has(LightParts.Fragments))
+			bindings[count++] = new(24, own.Fragments);
 		return _device.CreateBindGroup(label, layout, bindings[..count]);
 	}
 

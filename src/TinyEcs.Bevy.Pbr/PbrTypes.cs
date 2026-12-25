@@ -65,6 +65,7 @@ public static class PbrTypes
 			.RegisterType(nameof(SunDisk), json.SunDisk)
 			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
 			.RegisterType(nameof(ScreenSpaceReflections), json.ScreenSpaceReflections)
+			.RegisterType(nameof(OrderIndependentTransparencySettings), json.OrderIndependentTransparencySettings)
 			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
 			.RegisterType(nameof(DepthOfField), json.DepthOfField)
@@ -124,6 +125,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(SunDisk))]
 [JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
 [JsonSerializable(typeof(ScreenSpaceReflections))]
+[JsonSerializable(typeof(OrderIndependentTransparencySettings))]
 [JsonSerializable(typeof(TemporalAntiAliasing))]
 [JsonSerializable(typeof(MotionBlur))]
 [JsonSerializable(typeof(DepthOfField))]

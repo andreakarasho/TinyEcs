@@ -77,6 +77,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	public override bool CanDrawIndirect { get; }
 
+	/// <inheritdoc/>
+	public override bool CanWriteInFragments { get; }
+
 	/// <summary>Whether DXC compiles the shaders. Only on DirectX 12; there FXC, which is part of Windows, does it otherwise.</summary>
 	internal bool HasDxc { get; }
 
@@ -195,6 +198,17 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		Device = device;
 		Queue = wgpuDeviceGetQueue(device);
 		CanReadCubeArrays = Compiles("@group(0) @binding(0) var cubes: texture_depth_cube_array;"u8);
+		CanWriteInFragments = limits.maxStorageBuffersPerShaderStage >= 8 && LetsFragmentsWrite();
+	}
+
+	// As Compiles: it refuses the layout.
+	private bool LetsFragmentsWrite()
+	{
+		wgpuDevicePushErrorScope(Device, WGPUErrorFilter.Validation);
+		WGPUBindGroupLayoutEntry entry = new() { visibility = WGPUShaderStage.Fragment, buffer = new() { type = WGPUBufferBindingType.Storage } };
+		WGPUBindGroupLayoutDescriptor descriptor = new() { entries = &entry, entryCount = 1 };
+		wgpuBindGroupLayoutRelease(wgpuDeviceCreateBindGroupLayout(Device, &descriptor));
+		return IsScopeClean();
 	}
 
 	// wgpu-native does not tell what a GPU lacks of WebGPU, but it refuses a shader with that.
@@ -207,6 +221,11 @@ public sealed unsafe class WgpuDevice : RenderDevice
 			WGPUShaderModuleDescriptor descriptor = new() { nextInChain = &wgsl.chain };
 			wgpuShaderModuleRelease(wgpuDeviceCreateShaderModule(Device, &descriptor));
 		}
+		return IsScopeClean();
+	}
+
+	private bool IsScopeClean()
+	{
 		var isGood = false;
 		wgpuDevicePopErrorScope(Device, new WGPUPopErrorScopeCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnScope, userdata1 = &isGood });
 		wgpuInstanceProcessEvents(Instance);

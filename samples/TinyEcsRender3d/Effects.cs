@@ -1,3 +1,4 @@
+using TinyEcs;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
@@ -23,14 +24,18 @@ enum Effects
 	Grading = 1024,
 	AutoExposure = 2048,
 	Decals = 4096,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals,
+	Oit = 8192,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals | Oit,
 }
 
 /// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
 struct Ground;
 
-/// <summary>What is hidden without <see cref="Effects.Decals"/>.</summary>
-struct Paint;
+/// <summary>What is hidden without this effect.</summary>
+struct ShownWith
+{
+	public Effects Effect;
+}
 
 /// <summary>Resource: the effects that are on.</summary>
 sealed class ActiveEffects
@@ -56,7 +61,7 @@ sealed class EffectsPlugin : IPlugin
 		var sky = app.GetResource<Assets<Image>>().Add(Sky ?? Image.HemisphericalGradient(Color.FromHex(0x1C4A94FF), horizon, Color.FromHex(0x2C2824FF)));
 		var keepsDark = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -4), new(-2, -1), new(4, -1)));
 		var ambient = app.GetResource<GlobalAmbientLight>().Brightness;
-		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Query<View<MeshMaterial3d<StandardMaterial>>, With<Ground>> grounds, Query<Data<Visibility>, With<Paint>> paints, ResMut<Assets<StandardMaterial>> materials, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
+		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Query<View<MeshMaterial3d<StandardMaterial>>, With<Ground>> grounds, Query<Data<Read<ShownWith>, Visibility>> examples, ResMut<Assets<StandardMaterial>> materials, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
 		{
 			var on = active.Value.Value;
 			if (shown.Value == on)
@@ -69,8 +74,8 @@ sealed class EffectsPlugin : IPlugin
 				ref var material = ref materials.Value.GetMut(ground.Ref.Material);
 				(material.PerceptualRoughness, material.Metallic) = on.HasFlag(Effects.Ssr) ? (0.15f, 0.7f) : (0.5f, 0);
 			}
-			foreach (var (_, visibility) in paints)
-				visibility.Ref = on.HasFlag(Effects.Decals) ? TinyEcs.Bevy.Render.Visibility.Inherited : TinyEcs.Bevy.Render.Visibility.Hidden; // not the field
+			foreach (var (_, with, visibility) in examples)
+				visibility.Ref = on.HasFlag(with.Ref.Value.Effect) ? TinyEcs.Bevy.Render.Visibility.Inherited : TinyEcs.Bevy.Render.Visibility.Hidden; // not the field
 			foreach (var (id, _) in cameras)
 			{
 				var camera = commands.Entity(id.Ref);
@@ -82,6 +87,7 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Grading), new ColorGrading { Global = new() { Temperature = 0.01f, PostSaturation = 1.1f }, Shadows = new() { Saturation = 0.8f }, Highlights = new() { Contrast = 1.05f } });
 				Switch(camera, on.HasFlag(Effects.Grading), DebandDither.Enabled);
 				Switch(camera, on.HasFlag(Effects.AutoExposure), new AutoExposure { CompensationCurve = keepsDark });
+				Switch(camera, on.HasFlag(Effects.Oit), new OrderIndependentTransparencySettings());
 				if ((on & NeedHdr) == 0)
 					camera.Remove<Hdr>(); // which one of them brought
 				Switch(camera, on.HasFlag(Effects.Fxaa), new Fxaa());
@@ -89,7 +95,7 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
 				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
 				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
-				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa | Effects.Ssr)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
+				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa | Effects.Ssr | Effects.Oit)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();
 	}

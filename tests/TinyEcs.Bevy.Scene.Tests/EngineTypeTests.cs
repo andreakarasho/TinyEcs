@@ -123,6 +123,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new TemporalAntiAliasing { Reset = false });
 		ComesBack(new MotionBlur { Samples = 4 });
 		ComesBack(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+		ComesBack(new OrderIndependentTransparencySettings { FragmentsPerPixelAverage = 2.5f, AlphaThreshold = 0.1f });
 		ComesBack(new ForwardDecal());
 		ComesBack(new ClusteredDecal { Tag = 3 });
 		ComesBack(new Lightmap(), new Lightmap { UvRect = new Rect { Min = new(0.5f, 0), Max = new(1, 0.25f) }, BicubicSampling = true });

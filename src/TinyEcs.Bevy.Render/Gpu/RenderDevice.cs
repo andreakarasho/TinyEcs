@@ -103,6 +103,12 @@ public abstract class RenderDevice : IDisposable
 	/// </summary>
 	public virtual bool CanDrawIndirect => false;
 
+	/// <summary>
+	/// Whether fragment shaders can write buffers too (<see cref="BindingKind.StorageWrite"/>), with atomics, up to eight storage buffers in one shader, and what one pass wrote there for the next. False
+	/// unless the implementation says otherwise; it stays the same. Without it nothing puts what is transparent in order.
+	/// </summary>
+	public virtual bool CanWriteInFragments => false;
+
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.Lines"/>. False unless the implementation says otherwise; it stays the same. Without it there are no wireframes.</summary>
 	public virtual bool CanDrawLines => false;
 

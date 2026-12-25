@@ -1426,6 +1426,25 @@ commands.Spawn()
 - Rough things get a blur by their roughness alone, however far away what they mirror is. In Bevy each pixel asks a few rays, which needs TAA to be smooth.
 - Each camera with it keeps two more pictures in its size, at 8 bytes a pixel, one with its smaller levels.
 
+### What is transparent in order
+
+What blends is drawn mesh by mesh, from the farthest to the nearest. Where two of them go through each other, or a mesh has several layers, that is wrong somewhere. `OrderIndependentTransparencySettings`, on a
+`Camera3d`, puts it in order pixel by pixel:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)                                  // with several samples it is left out
+    .Insert(new OrderIndependentTransparencySettings());
+```
+
+- `SortedFragmentMaxCount`, 8, is how many layers of a pixel are in order, the nearest ones, and 32 at most. Those behind them hide as much as they should, and have their mean colour.
+- `FragmentsPerPixelAverage`, 4, is for how many layers there is room, on average over the picture. Each takes 16 bytes: 133 MB in 1920x1080 for each such camera, where Bevy takes 12. What finds no room is drawn as without it.
+- `AlphaThreshold`, 0, leaves out what has less alpha.
+- It is for what is lit: `StandardMaterial`, and a [material of your own](#a-3d-material-of-your-own) with these lines last in its fragment shader, for a colour multiplied by its alpha: `#ifdef ORDER_INDEPENDENT_TRANSPARENCY`,
+  `color = tinyecs_keep_fragment(in.position, color);`, `#endif`. Sprites, gizmos, a `ForwardDecal` and other materials are drawn as always, below all that is kept.
+- It needs a GPU whose fragment shaders write buffers. Without that it is left out, and that is reported once.
+
 ### Motion blur
 
 `MotionBlur`, on a `Camera3d`, smears what moves across the picture, as a film does: things that move, and all of it when the camera turns.
@@ -2567,6 +2586,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   which later dispatches and passes of the frame read. The GPU has to take four such textures in one shader.
 - Good to have, for what `CanDrawIndirect` promises, so that the GPU culls 3D meshes: compute shaders that write storage buffers, with eight storage buffers in one shader and workgroups of 64 along one axis, and
   indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
+- Good to have, for `CanWriteInFragments`: fragment shaders that write a storage buffer with atomics, with eight storage buffers in one shader, which the next pass reads and writes. Without it nothing puts
+  [what is transparent in order](#what-is-transparent-in-order).
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows, and light probes mirror nothing.
 - Good to have, for `CanDrawLines`: a pipeline that draws the edges of its triangles instead of filling them, with a depth bias by the slope of the triangle. Without it there are no wireframes.
@@ -2575,7 +2596,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; only Vulkan and Direct3D 12 were tried. Lines for `CanDrawLines` are not in the standard of WebGPU: wgpu adds them on the other three. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; and `CanWriteInFragments` with eight storage buffers in a shader, if the device takes such a layout; only Vulkan and Direct3D 12 were tried. Lines for `CanDrawLines` are not in the standard of WebGPU: wgpu adds them on the other three. |
 | Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. Indirect draws are one at a time or partly there: say false for `CanDrawIndirect` if in doubt, and the CPU culls. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
@@ -2604,7 +2625,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanWriteInFragments`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last eight are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` for compute shaders and no indirect draw. Without `CanWriteInFragments` you get none for fragment shaders. Without `CanDrawLines` you get no pipeline with `Lines`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
@@ -2645,6 +2666,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.
 - **With `CanDrawIndirect`** what a dispatch wrote into a buffer is read by later passes of the frame as the numbers of indirect draws and as vertex buffers, and what the CPU wrote before is there for the
   dispatch. A library that does not keep track of who writes puts the barriers itself.
+- **With `CanWriteInFragments`** what the fragment shaders of a pass wrote into a buffer is there for the next pass, which reads and writes it, and for the next frame.
 - **A pipeline with a `CustomBlend`** blends by its factors and uses depth as its `DepthUse` says: its `BlendMode` then says nothing.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
@@ -2703,6 +2725,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::screen_space_reflections` | none | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::scene_depth` | none or `MULTISAMPLED` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::decal_images` | none | the same |
+| `tinyecs::order_independent_transparency` | none | the same, only with `CanWriteInFragments` |
 | `tinyecs::taa` | none, `RESET`, `HDR` or both | fragment |
 | `tinyecs::motion_blur` | none or `MULTISAMPLED` | fragment |
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
@@ -2731,8 +2754,8 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, `SCENE_DEPTH`, `CLUSTERED_DECALS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, `20` what is mirrored, `21` the depth that a `ForwardDecal` lies on, `22` the `ClusteredDecal`s in a storage buffer, and `23` their images. The clusters of those follow the ones with the lamps of the same camera. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, `SCENE_DEPTH`, `CLUSTERED_DECALS`, `ORDER_INDEPENDENT_TRANSPARENCY`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, `20` what is mirrored, `21` the depth that a `ForwardDecal` lies on, `22` the `ClusteredDecal`s in a storage buffer, `23` their images, and `24` the buffer that keeps what blends. The clusters of those follow the ones with the lamps of the same camera. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

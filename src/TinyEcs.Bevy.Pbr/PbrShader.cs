@@ -228,6 +228,9 @@ internal static class PbrShader
 		#ifdef CLUSTERED_DECALS
 		#import tinyecs::decals
 		#endif
+		#ifdef ORDER_INDEPENDENT_TRANSPARENCY
+		#import tinyecs::fragments
+		#endif
 		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
 		struct tinyecs_Cluster {
 			first: u32,
@@ -1648,7 +1651,11 @@ internal static class PbrShader
 			if (is_lit) {
 				color = tinyecs_lighting(pbr_input);
 			}
+		#ifdef ORDER_INDEPENDENT_TRANSPARENCY
+			return tinyecs_keep_fragment(in.position, main_pass_post_lighting_processing(pbr_input, color));
+		#else
 			return main_pass_post_lighting_processing(pbr_input, color);
+		#endif
 		}
 		""";
 }

@@ -69,6 +69,7 @@ sealed class ScenePlugin : IPlugin
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
 			SpawnBalls(commands, meshes.Value, materials.Value);
 			SpawnPaint(commands, images.Value, materials.Value);
+			SpawnPanes(commands, meshes.Value, materials.Value);
 			SpawnLights(commands, meshes.Value, materials.Value);
 			commands.Spawn()
 				.Insert(new Racer())
@@ -133,9 +134,19 @@ sealed class ScenePlugin : IPlugin
 		var crack = images.Add(Paint(128, (x, y) => Color.FromHex(0x101010FF) with { A = MathF.Abs(y - 64 - 14 * MathF.Sin(x * 0.11f) - 6 * MathF.Sin(x * 0.37f)) < 5 - MathF.Abs(x - 64) * 0.075f ? 1 : 0 }));
 		var down = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
 		foreach (var (x, z, size) in new[] { (-4.1f, 1.1f, 2f), (0.5f, 1.2f, 1.6f), (4f, 1.8f, 1.2f) })
-			commands.Spawn().Insert(new ClusteredDecal { BaseColorTexture = rings }).Insert(new Transform { Translation = new(x, 0.4f, z), Rotation = down, Scale = new(size) }).Insert(Visibility.Hidden).Insert<Paint>();
+			commands.Spawn().Insert(new ClusteredDecal { BaseColorTexture = rings }).Insert(new Transform { Translation = new(x, 0.4f, z), Rotation = down, Scale = new(size) }).Insert(Visibility.Hidden).Insert(new ShownWith { Effect = Effects.Decals });
 		commands.Spawn().Insert(new ForwardDecal()).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 0.3f }) })
-			.Insert(new Transform { Translation = new(-1.5f, 0.05f, 3), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f), Scale = new(3) }).Insert(Visibility.Hidden).Insert<Paint>();
+			.Insert(new Transform { Translation = new(-1.5f, 0.05f, 3), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f), Scale = new(3) }).Insert(Visibility.Hidden).Insert(new ShownWith { Effect = Effects.Decals });
+	}
+
+	// Two panes that go through each other: only in order pixel by pixel each is in front on one side.
+	private static void SpawnPanes(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		var pane = meshes.Add(Mesh.Rectangle(1.6f, 1));
+		foreach (var (color, turned) in new[] { (Color.FromHex(0xE0503080), 0.7f), (Color.FromHex(0x3070E080), -0.7f) })
+			commands.Spawn().Insert(new Mesh3d { Mesh = pane }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColor = color, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None, DoubleSided = true }) })
+				.Insert(new Transform { Translation = new(2.4f, 0.5f, 2.6f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turned), Scale = Vector3.One })
+				.Insert<NotShadowCaster>().Insert(Visibility.Hidden).Insert(new ShownWith { Effect = Effects.Oit });
 	}
 
 	// Rougher to the right: copper, gold and silver, which show little but what is around them.

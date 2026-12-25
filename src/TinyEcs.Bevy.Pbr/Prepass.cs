@@ -116,6 +116,8 @@ internal static class PrepassSets
 	public static readonly SystemSet Wanted = new("extract:prepass");
 	/// <summary>Writes each <see cref="PreviousTransform"/>, for the next frame.</summary>
 	public static readonly SystemSet Remembered = new("extract:previous transforms");
+	/// <summary>Within <see cref="ViewSets.Cameras"/>: settles <see cref="ExtractedView.HasPrepass"/>.</summary>
+	public static readonly SystemSet Prepared = new("views:prepass");
 	/// <summary>Not there, but within <see cref="Core3dSets.Prepass"/>: draws the prepass. What is made from it comes after.</summary>
 	public static readonly SystemSet Drawn = new("prepass:drawn");
 }
@@ -123,6 +125,8 @@ internal static class PrepassSets
 /// <summary>The effects that read the prepass and change the picture of a camera, within <see cref="Core3dSets.PostProcess"/> and in this order, before the bloom.</summary>
 internal static class EffectSets
 {
+	/// <summary>What was drawn last into the picture itself.</summary>
+	public static readonly SystemSet Transparency = new("core3d:transparency");
 	public static readonly SystemSet Fog = new("effects:fog"), Temporal = new("effects:temporal"), MotionBlur = new("effects:motion blur"), DepthOfField = new("effects:depth of field");
 }
 
@@ -289,12 +293,12 @@ internal sealed unsafe class Prepasses : IDisposable
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<TemporalRender> temporal)
 				=> prepasses.Value.Prepare(views.Value.Views, textures.Value, temporal.Value))
-			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).Build();
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).InSet(PrepassSets.Prepared).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<ViewUniforms> uniforms,
 				Res<RenderPhases> phases, Res<PassState> state)
 				=> prepasses.Value.Draw(current.Value.Index, views.Value.Views, textures.Value, uniforms.Value, phases.Value, state.Value))
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).InSet(PrepassSets.Drawn).Build();
-		render.App.ConfigureSets(EffectSets.Fog, EffectSets.Temporal, EffectSets.MotionBlur, EffectSets.DepthOfField).Chain().InSet(Core3dSets.PostProcess).Before(BloomSets.Bloom);
+		render.App.ConfigureSets(EffectSets.Transparency, EffectSets.Fog, EffectSets.Temporal, EffectSets.MotionBlur, EffectSets.DepthOfField).Chain().InSet(Core3dSets.PostProcess).Before(BloomSets.Bloom);
 	}
 
 	private void Extract(

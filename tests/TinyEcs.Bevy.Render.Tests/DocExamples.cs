@@ -952,6 +952,25 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void PutsWhatIsTransparentInOrder()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)                                  // with several samples it is left out
+				.Insert(new OrderIndependentTransparencySettings());
+		})
+		.InStage(Stage.Startup).Build();
+		foreach (var (color, turned) in new[] { (Color.Red, 0.6f), (Color.Green, -0.6f) })
+			Add3d(h, Mesh.Rectangle(3, 3), new() { BaseColor = color with { A = 0.5f }, Unlit = true, AlphaMode = AlphaMode.Blend }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turned) });
+		TwoFrames(h);
+		var ((r, g, _, _), (r2, g2, _, _)) = (h.Pixel(26, 32), h.Pixel(38, 32));
+		Assert.True(r > g + 15 && g2 > r2 + 15, $"{(r, g)} {(r2, g2)}");
+	}
+
+	[GpuFact]
 	public void SmoothOverTime()
 	{
 		using var h = New3d();

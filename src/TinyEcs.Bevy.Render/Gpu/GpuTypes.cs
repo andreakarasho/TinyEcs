@@ -184,7 +184,10 @@ public enum BindingKind : byte
 	UnfilteredTexture,
 	/// <summary>A <c>texture_2d&lt;u32&gt;</c>, read with <c>textureLoad</c> only. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
 	UintTexture,
-	/// <summary>A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone. Only when <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
+	/// <summary>
+	/// A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone, only when <see cref="RenderDevice.CanDrawIndirect"/>, or by the fragment shader alone, only when
+	/// <see cref="RenderDevice.CanWriteInFragments"/>.
+	/// </summary>
 	StorageWrite,
 	/// <summary>A <c>texture_2d_array&lt;f32&gt;</c>.</summary>
 	TextureArray,
