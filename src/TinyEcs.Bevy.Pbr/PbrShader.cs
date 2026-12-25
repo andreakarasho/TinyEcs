@@ -707,6 +707,9 @@ internal static class PbrShader
 			// The cosine and the sine of its rotation.
 			anisotropy_direction: vec2f,
 			anisotropy_strength: f32,
+			parallax_depth_scale: f32,
+			max_parallax_layer_count: f32,
+			max_relief_mapping_search_steps: u32,
 		}
 		@group(2) @binding(11) var<uniform> more: MoreOfIt;
 		#endif
@@ -731,6 +734,69 @@ internal static class PbrShader
 			return normal;
 		}
 
+		#ifdef DEPTH_MAP
+		// parallax_mapping.wesl of Bevy 0.20 (MIT or Apache-2.0, bevy.org), after https://web.archive.org/web/20150419215321/http://sunandblackcat.com/tipFullView.php?l=eng&topicid=28. Written anew.
+		@group(2) @binding(20) var depth_map_texture: texture_2d<f32>;
+		@group(2) @binding(21) var depth_map_sampler: sampler;
+
+		// 0 is the surface of the mesh, 1 as deep as it gets. Of a loop, so without the levels that need the neighbours of a pixel.
+		fn sample_depth_map(uv: vec2f) -> f32 {
+			return textureSampleLevel(depth_map_texture, depth_map_sampler, uv, 0).r;
+		}
+
+		// Where the ray from the camera through a point of the mesh meets the surface that lies as deep under it as the depth map says.
+		fn parallaxed_uv(in: VertexOutput, original_uv: vec2f) -> vec2f {
+			let N = normalize_or_zero(in.world_normal);
+			let T = normalize_or_zero(in.world_tangent.xyz);
+			// From the camera, in the space of the texture.
+			let V = -tinyecs_to_camera(in.world_position.xyz);
+			let Vt = vec3f(dot(V, T), dot(V, in.world_tangent.w * cross(N, T)), dot(V, N));
+			let steepness = max(abs(Vt.z), 0.0001);
+			// Without tangents there is no such space.
+			if (more.max_parallax_layer_count < 1 || all(T == vec3f(0))) {
+				return original_uv;
+			}
+			// The flatter the ray, the more of them it goes through.
+			let layer_count = mix(more.max_parallax_layer_count, 1, steepness);
+			let layer_depth = 1 / layer_count;
+			var delta_uv = more.parallax_depth_scale * layer_depth * Vt.xy * vec2f(1, -1) / steepness;
+			var uv = original_uv;
+			var current_layer_depth = 0.0;
+			var texture_depth = sample_depth_map(uv);
+			for (var i = 0; texture_depth > current_layer_depth && i <= i32(layer_count); i++) {
+				current_layer_depth += layer_depth;
+				uv += delta_uv;
+				texture_depth = sample_depth_map(uv);
+			}
+		#ifdef RELIEF_MAPPING
+			// By halves, from the middle of the last layer.
+			delta_uv *= 0.5;
+			var delta_depth = 0.5 * layer_depth;
+			uv -= delta_uv;
+			current_layer_depth -= delta_depth;
+			for (var i = 0u; i < more.max_relief_mapping_search_steps; i++) {
+				texture_depth = sample_depth_map(uv);
+				delta_uv *= 0.5;
+				delta_depth *= 0.5;
+				let side = select(-1.0, 1.0, texture_depth > current_layer_depth);
+				uv += side * delta_uv;
+				current_layer_depth += side * delta_depth;
+			}
+		#else
+			// As if the surface were straight between the two last places.
+			let previous_uv = uv - delta_uv;
+			let next_depth = texture_depth - current_layer_depth;
+			let previous_depth = sample_depth_map(previous_uv) - current_layer_depth + layer_depth;
+			// 0 only where both are on the surface.
+			let between = next_depth - previous_depth;
+			if (between != 0) {
+				uv = mix(uv, previous_uv, next_depth / between);
+			}
+		#endif
+			return uv;
+		}
+		#endif
+
 		""";
 
 	/// <summary>Of a <see cref="StandardMaterial"/>: its shadow when it is not opaque, and its prepass.</summary>
@@ -744,7 +810,15 @@ internal static class PbrShader
 		}
 
 		@fragment fn fragment(in: VertexOutput) -> tinyecs_PrepassOutput {
+		#ifdef DEPTH_MAP
+			var uv = material.uv_transform * vec3f(in.uv, 1);
+		#ifdef PREPASS
+			// The same holes as in the picture. A light looks from elsewhere.
+			uv = parallaxed_uv(in, uv);
+		#endif
+		#else
 			let uv = material.uv_transform * vec3f(in.uv, 1);
+		#endif
 			prepass_alpha_discard(material.base_color * in.color * textureSampleBias(base_color_texture, base_color_sampler, uv, mip_bias()));
 		#ifdef PREPASS
 			return tinyecs_prepass_output(in, surface_normal(in, uv));
@@ -785,7 +859,11 @@ internal static class PbrShader
 		}
 
 		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+		#ifdef DEPTH_MAP
+			let uv = parallaxed_uv(in, material.uv_transform * vec3f(in.uv, 1));
+		#else
 			let uv = material.uv_transform * vec3f(in.uv, 1);
+		#endif
 			let base_color = material.base_color * in.color * textureSampleBias(base_color_texture, base_color_sampler, uv, mip_bias());
 			var pbr_input = pbr_input_new();
 			pbr_input.world_position = in.world_position;

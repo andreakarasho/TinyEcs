@@ -393,7 +393,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private void ReportBare(Handle<Mesh> mesh)
 	{
 		if (_bare.Add(mesh))
-			_errors.Add(GpuMeshes.NameOf(mesh), "It has no tangents, so what follows its surface is left out of its material, as normal maps and anisotropy. Mesh.GenerateTangents makes them.");
+			_errors.Add(GpuMeshes.NameOf(mesh), "It has no tangents, so what its material needs them for is left out, as normal maps, depth maps and anisotropy. Mesh.GenerateTangents makes them.");
 	}
 
 	/// <summary>

@@ -54,7 +54,7 @@ internal static class WholeScene
 		Add(crate, all, new(-2.4f, 0.6f, -1), new(-1, 1, 1));
 		Add(crate, all with
 		{
-			Clearcoat = 1, ClearcoatTexture = surface, ClearcoatRoughnessTexture = surface, ClearcoatNormalTexture = bumps, AnisotropyStrength = 0.6f, AnisotropyTexture = surface,
+			Clearcoat = 1, ClearcoatTexture = surface, ClearcoatRoughnessTexture = surface, ClearcoatNormalTexture = bumps, AnisotropyStrength = 0.6f, AnisotropyTexture = surface, DepthMap = surface,
 		}, new(2.5f, 0.6f, -1.2f));
 		Add(Mesh.Sphere(0.5f), new DocExamples.Stripes3d(), new(0.2f, 0.5f, 0.3f));
 		var mask = Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));

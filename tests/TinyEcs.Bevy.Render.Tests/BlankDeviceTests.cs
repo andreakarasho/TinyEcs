@@ -1051,6 +1051,7 @@ public sealed class BlankDeviceTests
 			{
 				new() { Clearcoat = 1 }, new() { Clearcoat = 1, ClearcoatTexture = photo, ClearcoatRoughnessTexture = photo, ClearcoatNormalTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
 				new() { AnisotropyStrength = 1 }, new() { AnisotropyStrength = 1, AnisotropyTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { DepthMap = photo, AlphaMode = AlphaMode.Mask(0.5f) }, new() { DepthMap = photo, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), Unlit = true },
 			})
 			{
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);

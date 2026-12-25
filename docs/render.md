@@ -629,6 +629,25 @@ var pan = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.4f, 
   Unlike in Bevy a strength near 0 is the same as 0: Bevy squares the roughness once more, which makes the highlight smaller at once.
 - All of these textures are linear: `ImageFormat.Rgba8Unorm`.
 
+### Relief from a depth map
+
+```csharp
+var bricks = materials.Value.Add(new()
+{
+    BaseColorTexture = colors, NormalMapTexture = normals,
+    DepthMap = depths,                             // black is the front, white 0.05 deep
+    ParallaxDepthScale = 0.05f,
+});
+```
+
+A `DepthMap` moves what all textures show, by how deep its red says that the surface lies: a flat wall seems to have a relief, and its bricks hide the joints behind them. The mesh needs tangents, as for a normal map.
+
+- `ParallaxDepthScale` is how deep white is, where 1 is as deep as the texture is wide. 0.1 is the default, and much more looks wrong.
+- **You see layers?** Raise `MaxParallaxLayerCount`, 16, or set `ParallaxMappingMethod = ParallaxMappingMethod.Relief()`, which looks closer between two layers. Each costs lookups of the texture for each pixel.
+  Above 256 layers and 32 steps of `Relief` nothing more is done.
+- The edge of the mesh stays straight, and shadow maps know nothing of the relief.
+- Unlike in Bevy the holes of a `Mask` are moved in the [prepass](#the-prepass) too, so they are the same in the picture and in the effects.
+
 ### A 3D material of your own
 
 It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or

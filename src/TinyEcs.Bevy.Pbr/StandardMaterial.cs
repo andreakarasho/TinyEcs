@@ -43,6 +43,9 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		public float ClearcoatPerceptualRoughness;
 		public Vector2 AnisotropyDirection;
 		public float AnisotropyStrength;
+		public float ParallaxDepthScale;
+		public float MaxParallaxLayerCount;
+		public uint MaxReliefMappingSearchSteps;
 	}
 
 	// The bits of IMaterial.Features. Each defines its name in s_features.
@@ -55,9 +58,11 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		ClearcoatNormalMap = 8,
 		Anisotropy = 16,
 		AnisotropyTexture = 32,
+		DepthMap = 64,
+		ReliefMapping = 128,
 	}
 
-	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE"];
+	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING"];
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
@@ -108,6 +113,17 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public float AnisotropyRotation;
 	/// <summary>Its red and green are that direction, from -1 to 1, which <see cref="AnisotropyRotation"/> turns, and its blue multiplies <see cref="AnisotropyStrength"/>. A linear image.</summary>
 	public Handle<Image> AnisotropyTexture;
+	/// <summary>
+	/// How deep the surface lies under that of the mesh, in its red: black is on it, white as deep as <see cref="ParallaxDepthScale"/> says. All other textures are moved by it, so that a flat wall seems to
+	/// have a relief. A linear image, for a mesh with <see cref="Mesh.Tangents"/>.
+	/// </summary>
+	public Handle<Image> DepthMap;
+	/// <summary>How deep white is in <see cref="DepthMap"/>, where 1 is as deep as the texture is wide. 0.1, more than that looks wrong.</summary>
+	public float ParallaxDepthScale;
+	/// <summary>How the surface is found in <see cref="DepthMap"/>. <see cref="ParallaxMappingMethod.Occlusion"/>.</summary>
+	public ParallaxMappingMethod ParallaxMappingMethod;
+	/// <summary>Through how many layers of <see cref="DepthMap"/> a ray that runs along the surface goes at most: with too few for its depth they show. Below 1 there is no relief, and more than 256 are 256. 16.</summary>
+	public float MaxParallaxLayerCount;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -119,6 +135,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	{
 		BaseColor = SpecularTint = Color.White;
 		PerceptualRoughness = Reflectance = ClearcoatPerceptualRoughness = 0.5f;
+		ParallaxDepthScale = 0.1f;
+		MaxParallaxLayerCount = 16;
 		CullMode = CullMode.Back;
 		FogEnabled = true;
 		UvTransform = Matrix3x2.Identity;
@@ -139,7 +157,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	/// <summary>One of this image.</summary>
 	public static implicit operator StandardMaterial(Handle<Image> image) => new() { BaseColorTexture = image };
 
-	readonly bool IMaterial<StandardMaterial>.NeedsTangents => !Unlit && NormalMapTexture != default || (Used & (Features.ClearcoatNormalMap | Features.Anisotropy)) != 0;
+	readonly bool IMaterial<StandardMaterial>.NeedsTangents => !Unlit && NormalMapTexture != default || (Used & (Features.ClearcoatNormalMap | Features.Anisotropy | Features.DepthMap)) != 0;
 
 	readonly uint IMaterial<StandardMaterial>.Features => (uint)Used;
 
@@ -149,7 +167,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	{
 		get
 		{
-			Features used = 0;
+			// As in Bevy the base colour is moved without light too.
+			var used = DepthMap == default ? 0 : ParallaxMappingMethod.IsRelief ? Features.DepthMap | Features.ReliefMapping : Features.DepthMap;
 			if (Unlit)
 				return used;
 			if (Clearcoat > 0)
@@ -192,11 +211,16 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			ClearcoatPerceptualRoughness = ClearcoatPerceptualRoughness,
 			AnisotropyDirection = new(MathF.Cos(AnisotropyRotation), MathF.Sin(AnisotropyRotation)),
 			AnisotropyStrength = AnisotropyStrength,
+			ParallaxDepthScale = ParallaxDepthScale,
+			// A shader that never ends would hang the GPU. What is no number is none.
+			MaxParallaxLayerCount = MaxParallaxLayerCount >= 1 ? MathF.Min(MaxParallaxLayerCount, 256) : 0,
+			MaxReliefMappingSearchSteps = Math.Min(ParallaxMappingMethod.MaxSteps, 32),
 		});
 		BindIf(ref builder, used, Features.ClearcoatTexture, 12, ClearcoatTexture);
 		BindIf(ref builder, used, Features.ClearcoatRoughnessTexture, 14, ClearcoatRoughnessTexture);
 		BindIf(ref builder, used, Features.ClearcoatNormalMap, 16, ClearcoatNormalTexture);
 		BindIf(ref builder, used, Features.AnisotropyTexture, 18, AnisotropyTexture);
+		BindIf(ref builder, used, Features.DepthMap, 20, DepthMap);
 	}
 
 	private readonly void BindIf(ref BindGroupBuilder builder, Features used, Features feature, uint binding, Handle<Image> image)
@@ -211,4 +235,18 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		builder.Texture(binding, texture);
 		builder.Sampler(binding + 1, texture);
 	}
+}
+
+/// <summary>How a <see cref="StandardMaterial.DepthMap"/> is searched for the surface. The default is <see cref="Occlusion"/>.</summary>
+public readonly record struct ParallaxMappingMethod
+{
+	internal bool IsRelief { get; init; }
+	internal uint MaxSteps { get; init; }
+
+	/// <summary>As if the surface were straight between the two layers around it: fast, and smooth.</summary>
+	public static ParallaxMappingMethod Occlusion => default;
+
+	/// <summary>Halves the last layer again and again: slower, and right for deep reliefs with few layers.</summary>
+	/// <param name="maxSteps">How often. 5 is the default of Bevy, and more than 32 are 32.</param>
+	public static ParallaxMappingMethod Relief(uint maxSteps = 5) => new() { IsRelief = true, MaxSteps = maxSteps };
 }

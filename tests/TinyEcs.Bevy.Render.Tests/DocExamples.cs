@@ -818,6 +818,36 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void Bricks()
+	{
+		using var h = New3d();
+		Handle<Image> Pixels(params byte[] pixels) => h.Images.Add(Image.FromPixels(pixels.Length / 4, 1, pixels, ImageFormat.Rgba8Unorm));
+		var (colors, normals, depths) = (Pixels(255, 0, 0, 255, 0, 255, 0, 255), Pixels(128, 128, 255, 255), Pixels(255, 0, 0, 255));
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var bricks = materials.Value.Add(new()
+			{
+				BaseColorTexture = colors, NormalMapTexture = normals,
+				DepthMap = depths,                             // black is the front, white 0.05 deep
+				ParallaxDepthScale = 0.05f,
+			});
+			var wall = Mesh.Rectangle(4, 4);
+			wall.GenerateTangents();
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(wall) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bricks });
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(3, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn().Insert(new DirectionalLight { Illuminance = 3000 }).Insert(Transform.FromXYZ(3, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// Red and green meet in the middle, 0.2 farther behind than the wall: seen from the right that is to the right.
+		int Edge() => Enumerable.Range(0, 64).First(x => h.Pixel(x, 32) is var (r, g, _, _) && g > r && g > 60);
+		var deep = Edge();
+		h.App.GetResource<Assets<StandardMaterial>>().GetMut(new(0, 1)).ParallaxDepthScale = 0;
+		h.Frame();
+		Assert.InRange(deep - Edge(), 1, 5);
+	}
+
+	[GpuFact]
 	public void LampsSeenFromAbove()
 	{
 		using var h = New3d();
