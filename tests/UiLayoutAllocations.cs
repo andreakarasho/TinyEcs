@@ -111,21 +111,31 @@ public class UiLayoutAllocationTests
 	}
 
 	/// Styles and lists are used again: what one frame left in them must not show in the next.
-	[Fact]
-	public void A_tree_that_changed_lays_out_as_a_new_one()
+	[Theory]
+	[InlineData(5, 300, false)]
+	[InlineData(1, 60, true)]
+	[InlineData(2, 60, true)]
+	[InlineData(3, 60, true)]
+	[InlineData(4, 60, true)]
+	public void A_tree_that_changed_lays_out_as_a_new_one(int seed, int frames, bool isFlex)
 	{
-		var random = new Random(5);
+		var random = new Random(seed);
 		const int count = 25;
 		var nodes = new UiNode[count];
+		var texts = new string?[count];
 		var grid = new GridTemplate { Columns = [GridTrack.Fr(1), GridTrack.Px(60)] };
 		var kept = Spawn();
-		for (var frame = 0; frame < 300; frame++)
+		for (var frame = 0; frame < frames; frame++)
 		{
 			for (var change = random.Next(1, 4); change > 0; change--)
 			{
 				var i = random.Next(count);
 				nodes[i] = Random();
 				kept.World.Entity(kept.Ids[i]).Set(nodes[i]);
+				i = random.Next(count);
+				texts[i] = random.Next(2) == 0 ? string.Join(' ', Enumerable.Repeat("word", random.Next(1, 20))) : null;
+				if (texts[i] is { } text) kept.World.Set(kept.Ids[i], new Text(text));
+				else kept.World.Unset<Text>(kept.Ids[i]);
 			}
 			// Twice more: Right and Bottom are from the parent's box of the frame before.
 			for (var i = 0; i < 3; i++)
@@ -133,8 +143,17 @@ public class UiLayoutAllocationTests
 			var fresh = Spawn();
 			for (var i = 0; i < 3; i++)
 				fresh.App.Update();
-			for (var i = 0; i < count; i++)
-				Assert.Equal((frame, i, BoxOf(fresh, i)), (frame, i, BoxOf(kept, i)));
+			AssertSame(fresh);
+			// Nor does a layout anew move what did not change.
+			kept.App.GetResource<UiLayoutContext>().MarkLayoutDirty();
+			kept.App.Update();
+			AssertSame(fresh);
+
+			void AssertSame((App App, World World, ulong[] Ids) fresh)
+			{
+				for (var i = 0; i < count; i++)
+					Assert.Equal((frame, i, BoxOf(fresh, i)), (frame, i, BoxOf(kept, i)));
+			}
 		}
 
 		(App App, World World, ulong[] Ids) Spawn()
@@ -145,6 +164,8 @@ public class UiLayoutAllocationTests
 			for (var i = 0; i < count; i++)
 			{
 				ids[i] = world.Entity().Set(nodes[i]).Set(new BackgroundColor(UiColor.White)).Set(grid).ID;
+				if (texts[i] is { } text)
+					world.Set(ids[i], new Text(text));
 				if (i > 0)
 					world.AddChild(ids[(i - 1) / 3], ids[i]);
 			}
@@ -156,7 +177,7 @@ public class UiLayoutAllocationTests
 
 		UiNode Random() => new()
 		{
-			Display = (Display)random.Next(4),
+			Display = isFlex ? Display.Flex : (Display)random.Next(4),
 			PositionType = (PositionType)(random.Next(4) / 3),
 			FlexDirection = (FlexDirection)random.Next(4),
 			JustifyContent = (JustifyContent)random.Next(6),

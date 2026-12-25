@@ -362,7 +362,18 @@ public struct OofCandidates : IEquatable<OofCandidates>
     }
 
     /// <summary>A copy with its own list.</summary>
-    public readonly OofCandidates Clone() => _inner is null ? default : new(new List<OofCandidate>(_inner));
+    public readonly OofCandidates Clone()
+    {
+        if (IsEmpty)
+        {
+            return default;
+        }
+
+        // Rented, as Recycle gives it back: else the pool grows by a list with every layout.
+        List<OofCandidate> list = ListPool<OofCandidate>.Rent();
+        list.AddRange(_inner!);
+        return new(list);
+    }
 
     public readonly List<OofCandidate>.Enumerator GetEnumerator() => (_inner ?? EmptyList).GetEnumerator();
 

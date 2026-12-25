@@ -36,6 +36,8 @@ public sealed partial class TaffyLayout
 		public TextConfig TextConfig;
 		/// Its node, once the tree is synced.
 		public Retained Kept = null!;
+		/// Whether its size surely does not come from its content.
+		public bool IsWidthGiven, IsHeightGiven;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
 		/// Where the transforms put it, its own and those above; null without any.
