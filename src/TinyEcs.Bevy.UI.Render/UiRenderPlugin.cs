@@ -110,7 +110,7 @@ public sealed class UiRenderPlugin : IPlugin
 
 		if (target.Image == default)
 			AddPicking(app, target);
-		ViewportNode.AddTo(app, () => RenderAppOf(app)?.Device.MaxTextureSize ?? int.MaxValue);
+		ViewportNode.AddTo(app, RenderAppOf(app)?.Device.MaxTextureSize ?? int.MaxValue);
 
 		// Each frame, as pages and hooks may come later than this plugin.
 		MarkupImages? markup = null;

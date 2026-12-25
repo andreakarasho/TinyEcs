@@ -13,7 +13,7 @@ public struct ViewportNode
 	/// <summary>The entity of the camera.</summary>
 	public ulong Camera;
 
-	internal static void AddTo(App app, Func<int> maxSize)
+	internal static void AddTo(App app, int maxSize)
 		=> app.AddSystem((
 			Query<View<ViewportNode, ComputedNode, UiImage>, Filter<Optional<ComputedNode>, Optional<UiImage>>> nodes,
 			Query<View<Camera>> cameras,
@@ -40,11 +40,7 @@ public struct ViewportNode
 				// Without a window to be shown in.
 				if (!(size is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
 					continue;
-				var (width, height) = (Math.Max(1, (int)MathF.Round(size.X)), Math.Max(1, (int)MathF.Round(size.Y)));
-				if ((image.Width, image.Height) == (width, height))
-					continue;
-				var most = maxSize();
-				(width, height) = (Math.Min(width, most), Math.Min(height, most));
+				var (width, height) = ((int)Math.Clamp(MathF.Round(size.X), 1, maxSize), (int)Math.Clamp(MathF.Round(size.Y), 1, maxSize));
 				if ((image.Width, image.Height) == (width, height))
 					continue;
 				var changed = images.Value.GetMut(target);
