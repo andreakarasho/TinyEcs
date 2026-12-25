@@ -147,7 +147,7 @@ public sealed class VisibilityRangeTests : Scene3d
 	[InlineData(Kind.Lightmapped)]
 	public void ThePrepassLeavesOutTheSame(Kind kind)
 	{
-		using var probe = new PrepassProbe(_h);
+		var probe = new PrepassProbe(_h);
 		World.Entity(_camera).Set(new DepthOfField { ApertureFStops = 1e6f });
 		Wall(Color.Red, Fading(0, 20, 30, 30), kind);
 		Look(5);
