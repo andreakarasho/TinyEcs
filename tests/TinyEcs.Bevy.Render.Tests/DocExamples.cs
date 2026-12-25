@@ -646,6 +646,28 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void AnAtmosphere()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Atmosphere());                                  // that of the earth
+			commands.Spawn()
+				.Insert(new DirectionalLight { Illuminance = 130_000 })                 // the sun, before the air takes its part
+				.Insert(Transform.FromXYZ(3, 4, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn()
+				.Insert(new Camera3d()).Insert<Hdr>().Insert(new Bloom())
+				.Insert(new AtmosphereSettings())                                       // this camera sees it
+				.Insert(new AtmosphereEnvironmentMapLight())                            // and is lit by the sky
+				.Insert(new Exposure { Ev100 = 14 });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		var sky = h.Pixel(32, 4);
+		Assert.True(sky.B > sky.R + 20 && sky.B > 60, $"{sky}");
+	}
+
+	[GpuFact]
 	public void FogInABox()
 	{
 		using var h = New3d();

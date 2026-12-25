@@ -190,6 +190,23 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	/// <summary>The maps of all probes, as arrays of cubes. None without any.</summary>
 	public EnvironmentMap Probes { get; private set; }
 
+	/// <summary>Of <see cref="ViewSets.Extra"/>: filters what is new.</summary>
+	public static readonly SystemSet Filtering = new("views:environment maps");
+
+	/// <summary>Gives the surroundings of an <see cref="AtmosphereEnvironmentMapLight"/>.</summary>
+	public AtmosphereRender? Air { get; set; }
+
+	/// <summary>Whether something is lit by an image.</summary>
+	public bool Uses(Handle<Image> source)
+	{
+		foreach (ref readonly var entry in CollectionsMarshal.AsSpan(_lights))
+		{
+			if (entry.Light.Source == source)
+				return true;
+		}
+		return false;
+	}
+
 	/// <summary>Whether a camera or a probe has a light from all around.</summary>
 	public bool HasLight(ulong entity) => TryGetLight(entity, out _);
 
@@ -198,10 +215,10 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	{
 		var render = app.GetResource<RenderApp>();
 		render.Own(new EnvironmentMaps(render, app.GetResource<Assets<Shader>>().Add(new() { ImportName = "tinyecs::environment_filter", Source = ShaderSource })));
-		app.AddSystem((Query<View<GeneratedEnvironmentMapLight>> lights, Query<View<EnvironmentMapLight>> ready, RenderRes<EnvironmentMaps> maps) => maps.Value.Extract(lights, ready))
+		app.AddSystem((Query<View<GeneratedEnvironmentMapLight>> lights, Query<View<EnvironmentMapLight>> ready, Query<View<AtmosphereEnvironmentMapLight>> airs, RenderRes<EnvironmentMaps> maps) => maps.Value.Extract(lights, ready, airs))
 			.InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<EnvironmentMaps> maps, Res<LightProbes> probes, Res<ExtractedViews> views) => maps.Value.Prepare(views.Value.Views, probes.Value))
-			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Extra).Build();
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Extra).InSet(Filtering).Build();
 	}
 
 	/// <summary>False until it is made, and when the GPU refused it.</summary>
@@ -262,7 +279,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 		(Black, _black, _layout, Sampler) = (default, default, default, default);
 	}
 
-	private void Extract(Query<View<GeneratedEnvironmentMapLight>> lights, Query<View<EnvironmentMapLight>> ready)
+	private void Extract(Query<View<GeneratedEnvironmentMapLight>> lights, Query<View<EnvironmentMapLight>> ready, Query<View<AtmosphereEnvironmentMapLight>> airs)
 	{
 		_lights.Clear();
 		// First, so that they win where something has both.
@@ -270,6 +287,8 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 			Add(entity.Ref, new(light.Ref.EnvironmentMap, default, light.Ref.Intensity, light.Ref.Rotation));
 		foreach (var (entity, light) in ready)
 			Add(entity.Ref, new(light.Ref.SpecularMap, light.Ref.DiffuseMap, light.Ref.Intensity, light.Ref.Rotation));
+		foreach (var (entity, light) in airs)
+			Add(entity.Ref, new(AtmosphereRender.Around, default, light.Ref.Intensity, Quaternion.Identity));
 
 		void Add(ulong entity, in Surroundings light)
 		{
@@ -327,7 +346,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	private bool TryGetImages(ulong entity, out Surroundings light, out GpuImage source, out GpuImage diffuse)
 	{
 		(source, diffuse) = (default, default);
-		return TryGetLight(entity, out light) && _images.TryGetCube(light.Source, out source) && (light.Diffuse == default || _images.TryGetCube(light.Diffuse, out diffuse));
+		return TryGetLight(entity, out light) && (light.Source == AtmosphereRender.Around ? Air is not null && Air.TryGetAround(out source) : _images.TryGetCube(light.Source, out source)) && (light.Diffuse == default || _images.TryGetCube(light.Diffuse, out diffuse));
 	}
 
 	// Of all probes, seen or not: they are made once, not when the camera turns to one.
@@ -414,7 +433,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	private static int WidthOf(in GpuImage source) => Math.Clamp(source.Width, 64, 512);
 
 	/// <summary>What the GPU objects of its map are called.</summary>
-	public static string NameOf(Handle<Image> source) => $"environment map of {GpuImages.NameOf(source)}";
+	public static string NameOf(Handle<Image> source) => $"environment map of {(source == AtmosphereRender.Around ? "the atmosphere" : GpuImages.NameOf(source))}";
 
 	private Made Get(in Surroundings light, in GpuImage image, in GpuImage diffuseImage)
 		=> Find(light, image, diffuseImage, isOfProbe: false) ?? Make(light, image, diffuseImage);

@@ -123,6 +123,10 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new VolumetricFog { StepCount = 9 });
 		ComesBack(new VolumetricLight());
 		ComesBack(new FogVolume { DensityTextureOffset = new(1, 2, 3) });
+		ComesBack(new Atmosphere { GroundAlbedo = new(0.1f, 0.2f, 0.3f) });
+		ComesBack(new AtmosphereSettings { SkyViewLutSamples = 9 });
+		ComesBack(new AtmosphereEnvironmentMapLight { Intensity = 2 });
+		ComesBack(SunDisk.Mars);
 		ComesBack(new LightProbe { Falloff = new(0.1f, 0.2f, 0.3f) });
 		ComesBack(ParallaxCorrection.None, ParallaxCorrection.Custom(new(1, 2, 3)));
 		ComesBack(new ScreenSpaceTransmission { Steps = 3, Quality = ScreenSpaceTransmissionQuality.Ultra });

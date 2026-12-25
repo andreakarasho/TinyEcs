@@ -227,7 +227,11 @@ internal sealed unsafe class VolumetricFogRender : IDisposable
 				var here = vec3f(0);
 				for (var sun = 0u; sun < lights.directional_count; sun++) {
 					if ((volume.suns >> sun & 1) == 1) {
+		#ifdef ATMOSPHERE
+						here += lights.directional[sun].color * suns[sun] * sun_reaches(sun, P) * tinyecs_sun_through_air(sun, P);
+		#else
 						here += lights.directional[sun].color * suns[sun] * sun_reaches(sun, P);
+		#endif
 					}
 				}
 				for (var lamp = 0u; lamp < volume.lamp_count; lamp++) {
@@ -307,7 +311,7 @@ internal sealed unsafe class VolumetricFogRender : IDisposable
 	private readonly HashSet<ulong> _tooMany = [];
 	// By the layout of the lights, and by what the pipeline is defined with.
 	private readonly Dictionary<BindGroupLayoutId, int[]> _pipelineLayouts = [];
-	private readonly int[] _defines = new int[4];
+	private readonly int[] _defines = new int[8];
 	private BindGroupLayoutId _plain, _textured, _depth, _multisampledDepth;
 
 	private VolumetricFogRender(RenderApp render, Handle<Shader> shader)
@@ -328,7 +332,8 @@ internal sealed unsafe class VolumetricFogRender : IDisposable
 		_multisampledDepth = _device.CreateLayout("depth behind fog", [new(0, BindingKind.MultisampledDepthTexture, ShaderStages.Fragment)]);
 		for (var i = 0; i < _defines.Length; i++)
 		{
-			string[] names = [.. (string[])(_device.CanReadCubeArrays ? ["POINT_SHADOWS"] : []), .. (string[])((i & 1) > 0 ? ["DENSITY"] : []), .. (string[])((i & 2) > 0 ? ["MULTISAMPLED"] : [])];
+			string[] names = [.. (string[])(_device.CanReadCubeArrays ? ["POINT_SHADOWS"] : []), .. (string[])((i & 1) > 0 ? ["DENSITY"] : []), .. (string[])((i & 2) > 0 ? ["MULTISAMPLED"] : []),
+				.. (string[])((i & 4) > 0 ? LightUniforms.DefinesOf(LightParts.Air) : [])];
 			_defines[i] = _pipelines.AddDefines(names);
 		}
 	}
@@ -510,7 +515,7 @@ internal sealed unsafe class VolumetricFogRender : IDisposable
 			foreach (var shown in _shown)
 			{
 				var kind = (shown.HasTexture ? 1 : 0) + (prepass.Samples > 1 ? 2 : 0);
-				if (shown.View != index || shown.Group.IsNull || !_pipelines.TryGet(new(_vertex, _shader, _defines[kind], LayoutOf(kind), prepass.Format, 1, BlendMode.Blend), out var pipeline))
+				if (shown.View != index || shown.Group.IsNull || !_pipelines.TryGet(new(_vertex, _shader, _defines[kind + (_lights.Parts.Has(LightParts.Air) ? 4 : 0)], LayoutOf(kind), prepass.Format, 1, BlendMode.Blend), out var pipeline))
 					continue;
 				state.SetPipeline(pipeline);
 				state.SetBindGroup(1, shown.Group, (uint)(shown.Uniform * sizeof(Uniform)));

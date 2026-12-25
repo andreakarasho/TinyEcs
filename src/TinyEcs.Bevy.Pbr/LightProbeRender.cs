@@ -14,6 +14,8 @@ internal enum LightParts : byte
 	/// <summary>Either: what lights from all around is asked by its place.</summary>
 	Surroundings = Probes | Volumes,
 	Rects = 4,
+	/// <summary>A camera sees the <see cref="Pbr.Atmosphere"/>.</summary>
+	Air = 8,
 }
 
 internal static class LightPartsExtensions
@@ -45,6 +47,17 @@ internal struct MoreLight
 	/// <summary>Of the map of the camera, while the one in <c>Lights</c> is 1.</summary>
 	public float EnvironmentIntensity;
 	public int FirstRect, Rects;
+	/// <summary>In metres, but where the shader has it in the world: as far as the light between the camera and what it sees is known. And the pixels above that light in its texture.</summary>
+	public float AirRange, AirRow;
+	public Vector3 AirUp;
+	/// <summary>Of the camera from the middle of the planet.</summary>
+	public float AirRadius;
+	public float AirInner, AirOuter;
+	/// <summary>Metres in a unit of the world. 0: this camera sees no air.</summary>
+	public float AirScale;
+	private readonly float _unused;
+	/// <summary>Radians, of each directional light.</summary>
+	public Vector4 SunSizes;
 }
 
 /// <summary>

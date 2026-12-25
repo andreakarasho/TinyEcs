@@ -729,6 +729,37 @@ commands.Spawn()
 - With `Hdr` the light adds up as it should. Without it each volume has the tone curve by itself.
 - Bevy differs in three things: its `AmbientIntensity` is added at full strength also where there is hardly any fog, few steps are darker there, and only lights with shadow maps shine in a volume.
 
+### Atmosphere
+
+An `Atmosphere` is the air of a planet. The sky is computed from it and from where the `DirectionalLight`s are: blue by day, red where a sun sets, black at night. What is far away gets pale and blue, and a low sun is weaker and redder on all it lights.
+
+```csharp
+commands.Spawn().Insert(new Atmosphere());                                  // that of the earth
+commands.Spawn()
+    .Insert(new DirectionalLight { Illuminance = 130_000 })                 // the sun, before the air takes its part
+    .Insert(Transform.FromXYZ(3, 4, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+commands.Spawn()
+    .Insert(new Camera3d()).Insert<Hdr>().Insert(new Bloom())
+    .Insert(new AtmosphereSettings())                                       // this camera sees it
+    .Insert(new AtmosphereEnvironmentMapLight())                            // and is lit by the sky
+    .Insert(new Exposure { Ev100 = 14 });
+```
+
+- The ground of the planet is at a height of 0, and a unit is a metre. With a `Transform` the middle of the planet is where that is, and its scale says how many units a metre has: 0.001 for a world in kilometres.
+- **Daylight is bright**: give the sun 130,000 lux and the camera an `Exposure` of 12 to 15 by day and 6 to 9 at dusk. With the default of both the sky is nearly black.
+- `SunDisk`, beside a `DirectionalLight`, says how large the sun is in the sky, and how bright. Without one it is as the earth sees it; `SunDisk.Off` leaves it out.
+- `AtmosphereEnvironmentMapLight` lights from the sky, where [an image](#a-sky-and-the-light-from-it) does otherwise, on a camera or a [light probe](#light-probes). All of them have the sky at the place of the first camera with `AtmosphereSettings`. It is made
+  anew when a sun has moved by a quarter of a degree, which costs a filter of 60 small passes; with a sun that stands still, nothing.
+- Where the ground ends the view and no mesh is, it has the `GroundAlbedo`. A [`Skybox`](#a-sky-and-the-light-from-it) of the camera is seen through the air: stars at night.
+- **Another air**: a `ScatteringMedium` is an asset with up to 8 terms, each with how much it swallows and sends elsewhere per metre, a `Falloff` by height and a `PhaseFunction`. `ScatteringMedium.Earth.WithDensityMultiplier(3)` is that of the earth, but thicker.
+  Give it to `Atmosphere.Earth(medium)` or `Atmosphere.Mars(medium)`. For a change add another one: that is noticed.
+- `FogEnabled = false` on a `StandardMaterial` takes the air before it away too. [Volumes of fog](#fog-in-a-box-and-shafts-of-light) lie over the air, and what is drawn in 2D and gizmos have none.
+- Mountains cast no shadows into the air. From above the end of the air it looks as from there. An orthographic camera sees none of it.
+- What lies between the camera and a thing is known up to `AerialViewLutMaxDistance`, 32 kilometres; what is farther away has no more of it.
+- What it adds to the lit shaders is compiled when a camera first sees it, as with light probes. A camera without `AtmosphereSettings` sees none of it, and its suns are as bright as they say.
+- Bevy differs in this: `Hdr` is not needed here, but a sky without it has little to tell between bright and white. There is one `Atmosphere` in a world, that of the lowest entity, where Bevy takes the nearest. The sizes of the tables are fixed, and
+  `AtmosphereMode.Raymarched`, and terms that take their numbers from a curve or a texture, are not there.
+
 ### StandardMaterial
 
 `BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
@@ -903,7 +934,9 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
 - **A mesh that joints bend**, or that has a [face](animation.md#faces), needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
-- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, so a lit material has 10 for itself.
+- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1 and an atmosphere 1:
+  with all of them 6 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
+  desktops take far more than 16, and the engine asks for all there are.
 
 ### Many things
 
@@ -2552,7 +2585,8 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::skybox` | none | both |
 | `tinyecs::environment_filter` | none or `DIFFUSE` | both |
 | `tinyecs::irradiance_volumes` | none | both |
-| `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED` | fragment; the vertex shader is that of `tinyecs::blit` |
+| `tinyecs::atmosphere_tables` | one of `THROUGH`, `BOUNCES`, `SKY_VIEW`, `BETWEEN` and `AROUND`; `SKY`, also with `BEHIND` | both |
+| `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED`, `ATMOSPHERE` with `MORE_LIGHT` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
@@ -2571,8 +2605,8 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, and `18` the rectangles in a storage buffer. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, and `19` a texture of the air. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

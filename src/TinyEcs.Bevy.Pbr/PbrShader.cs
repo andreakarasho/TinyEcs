@@ -98,6 +98,17 @@ internal static class PbrShader
 			// In tinyecs_rects.
 			first_rect: u32,
 			rect_count: u32,
+			// In metres, as all that follows: as far as the light between the camera and what it sees is known.
+			air_range: f32,
+			// In tinyecs_air, the pixels above that light.
+			air_row: f32,
+			air_up: vec3f,
+			// Of the camera from the middle of the planet.
+			air_radius: f32,
+			air_ends: vec2f,
+			// Metres in a unit of the world. 0: this camera sees no air.
+			air_scale: f32,
+			sun_sizes: vec4f,
 		}
 		#endif
 		@group(3) @binding(0) var<uniform> lights: Lights;
@@ -138,6 +149,57 @@ internal static class PbrShader
 		#endif
 		#ifdef IRRADIANCE_VOLUMES
 		@group(3) @binding(17) var tinyecs_volumes: texture_2d<f32>;
+		#endif
+
+		#ifdef ATMOSPHERE
+		#import tinyecs::atmosphere
+		// What air lets through, and below it for each camera what it leaves of what is seen, and below that the light it adds: a square for each of 32 distances, beside each other.
+		@group(3) @binding(19) var tinyecs_air: texture_2d<f32>;
+
+		// How much of the light of a sun gets to a place.
+		fn tinyecs_sun_through_air(i: u32, P: vec3f) -> vec3f {
+			if (lights.more.air_scale == 0) {
+				return vec3f(1);
+			}
+			let ends = lights.more.air_ends;
+			let place = lights.more.air_up * lights.more.air_radius + (P - view.world_position) * lights.more.air_scale;
+			let far = length(place);
+			return tinyecs_air_sun(tinyecs_air, tinyecs_map_sampler, ends, clamp(far, ends.x, ends.y), dot(place, lights.directional[i].direction_to_light) / far, lights.more.sun_sizes[i]);
+		}
+
+		fn tinyecs_air_slice(at: vec2f, slice: f32, row: f32) -> vec3f {
+			let pixel = saturate(at) * 31 + 0.5 + vec2f(slice * 32, lights.more.air_row + row);
+			return textureSampleLevel(tinyecs_air, tinyecs_map_sampler, pixel / vec2f(textureDimensions(tinyecs_air)), 0).rgb;
+		}
+
+		// Light on its way through the air. The alpha is that of the surface.
+		fn tinyecs_through_air(in: PbrInput, light: vec3f, alpha: f32) -> vec3f {
+			let way = in.world_position.xyz - view.world_position;
+			let t = length(way) * lights.more.air_scale;
+			let clip = view.clip_from_world * vec4f(in.world_position.xyz, 1);
+			let at = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+			// The first slice is one step away.
+			let slice = t / lights.more.air_range * 32 - 1;
+			let nearer = clamp(floor(slice), 0, 30);
+			let part = saturate(slice - nearer);
+			let begun = saturate(slice + 1);
+			let lets = exp(mix(tinyecs_air_slice(at, nearer, 0), tinyecs_air_slice(at, nearer + 1, 0), part) * begun);
+			let left = light * lets;
+		#ifdef SPECULAR_TRANSMISSION
+			tinyecs_seen_through *= lets;
+		#endif
+			// Only as much as there is surface, as in tinyecs_fog.
+		#ifdef ADD
+			return left;
+		#else
+			let between = exp(mix(tinyecs_air_slice(at, nearer, 32), tinyecs_air_slice(at, nearer + 1, 32), part)) * begun * view.exposure;
+		#ifdef PREMULTIPLIED
+			return left + between * saturate(alpha);
+		#else
+			return left + between;
+		#endif
+		#endif
+		}
 		#endif
 
 		#ifdef RECT_LIGHTS
@@ -850,7 +912,11 @@ internal static class PbrShader
 				light += tinyecs_diffuse_through(input, L) * point.color * getDistanceAttenuation(distance_square, point.inverse_square_range) * cone * cone;
 			}
 			for (var i = 0u; i < lights.directional_count; i++) {
+		#ifdef ATMOSPHERE
+				light += tinyecs_diffuse_through(input, lights.directional[i].direction_to_light) * lights.directional[i].color * tinyecs_sun_through_air(i, input.P);
+		#else
 				light += tinyecs_diffuse_through(input, lights.directional[i].direction_to_light) * lights.directional[i].color;
+		#endif
 			}
 			if (lights.environment_levels != 0) {
 				// What tinyecs_environment_map_light gives with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
@@ -1101,6 +1167,9 @@ internal static class PbrShader
 		#else
 				shone *= tinyecs_sun_shadows[i];
 		#endif
+		#ifdef ATMOSPHERE
+				shone *= tinyecs_sun_through_air(i, input.P);
+		#endif
 				light += shone;
 			}
 		#ifdef RECT_LIGHTS
@@ -1133,7 +1202,11 @@ internal static class PbrShader
 			for (var i = 0u; i < lights.directional_count; i++) {
 				let ahead = dot(direction, lights.directional[i].direction_to_light);
 				if (ahead > 0) {
+		#ifdef ATMOSPHERE
+					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color * tinyecs_sun_through_air(i, in.world_position.xyz);
+		#else
 					light += pow(ahead, lights.fog_sun_exponent) * tinyecs_sun_shadows[i] * lights.directional[i].color;
+		#endif
 				}
 			}
 			// Only for here: the next call may be for another place.
@@ -1178,6 +1251,11 @@ internal static class PbrShader
 			if (lights.fog_mode != 0 && in.fog && in.world_position.w != 0) {
 				light = tinyecs_limited(tinyecs_fog(in, light, color.a), view.tonemapping);
 			}
+		#ifdef ATMOSPHERE
+			if (lights.more.air_scale != 0 && in.fog && in.world_position.w != 0) {
+				light = tinyecs_limited(tinyecs_through_air(in, light, color.a), view.tonemapping);
+			}
+		#endif
 		#ifdef SPECULAR_TRANSMISSION
 			var shown = apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
 			// Of what blends, what is behind it is there already.

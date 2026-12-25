@@ -20,6 +20,7 @@ public struct PbrPlugin : IPlugin
 		var boxes = new JointBoxes();
 		Mesh3dBounds.AddTo(app, boxes);
 		EnvironmentMaps.AddTo(app);
+		AtmosphereRender.AddTo(app);
 		LightProbes.AddTo(app);
 		RectLights.AddTo(app);
 		AmbientOcclusion.AddTo(app);
