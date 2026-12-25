@@ -488,9 +488,9 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9, 0, T, R and P turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes` with those you name, or `all`: `air` is an [atmosphere](#atmosphere), `shafts` are of [light in haze](#fog-in-a-box-and-shafts-of-light), `rect` is a [panel that shines](#light-from-rectangles)
-and `probes` are [surroundings of a place](#light-probes). `--effects air,light,bloom --sun 3` is a sunset, with the sun 3 degrees high. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. Up and Down choose one of its effects, and Enter turns it on and off. So
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,fade,occlusion` with those you name, or `all`: `air` is an [atmosphere](#atmosphere), `shafts` are of [light in haze](#fog-in-a-box-and-shafts-of-light), `rect` is a [panel that shines](#light-from-rectangles)
+`probes` are [surroundings of a place](#light-probes), `fade` is a row of balls that [are cubes from afar](#coarser-from-afar), and `occlusion` [leaves out what is hidden](#what-is-hidden). `--effects air,light,bloom --sun 3` is a sunset, with the sun 3 degrees high. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -592,6 +592,7 @@ commands.Spawn()
 - The resource `DirectionalLightShadowMap` has the `Size` of every map, those of spot lights too: 2048 pixels. Those of point lights have the one of
   `PointLightShadowMap`: 1024. A point light has six, which take 24 MB together, and four times that with twice the size.
 - `NotShadowCaster` and `NotShadowReceiver` on a mesh: it casts none, or none falls on it. An `Unlit` material casts one too.
+- `ShadowLodOrigin` on one entity: from where point and spot lights look at [what goes by its distance](#coarser-from-afar).
 - What no camera sees casts its shadow all the same. A hidden mesh casts none, and nor does one on other `RenderLayers` than the light.
 - `AlphaMode.Mask` leaves holes in the shadow. With the other modes a pixel casts all of its shadow or, with an alpha below 0.05, none.
 - 8 spot lights and 8 point lights at once: of more, the 8 nearest to a camera cast shadows, and that is reported once for each kind. The shadow of a very
@@ -993,10 +994,10 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
-the first camera gets an effect with a [prepass](#the-prepass). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
+the first camera gets an effect with a [prepass](#the-prepass), or something another [`VisibilityRange`](#coarser-from-afar). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
 
 **Who culls.** The GPU, for a list of at least 5,000 things that has at least 25 things for each indirect call it would need: the batches that are ready, times the views, and once more for each
-camera with a prepass. A batch is what has the same material and buffers (mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are
+camera with a prepass; and always for a camera with [`OcclusionCulling`](#what-is-hidden). A batch is what has the same material and buffers (mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are
 batches of their own). Otherwise the CPU does: it is faster there, and can leave out what no view sees. The environment variable
 `TINYECS_GPU_CULLING`, read when `PbrPlugin` is added, settles it: `0` never the GPU, `1` always. Set it when a driver is at fault, or when your scene is one that the choice gets wrong, see
 [Known limits](#known-limits). The CPU also does it on a GPU without `CanDrawIndirect`, when it refuses one of the culling shaders, for results of more than 256 MiB or than one buffer takes (100,000 things in
@@ -1021,6 +1022,76 @@ The times of a frame, the CPU part of it, measured without a window at 1920x1080
 
 The last three are of a scene with one cube, `--stress 1 --characters 1000 --size 1920x1080 --frames 360 --screenshot out.png` of the [sample](#3d-and-light), with `--still` for those that stand. They are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
 and 0.7 and 0.5 ms without.
+
+### Coarser from afar
+
+`VisibilityRange`, on a `Mesh3d`, says how far away a camera has to be for it to be drawn. Of a tree make two entities in one place, a fine mesh for near and a coarse one for far:
+
+```csharp
+var near = new VisibilityRange { StartMargin = new(0, 0), EndMargin = new(40, 50) };       // whole until 40 metres, gone at 50
+var far = new VisibilityRange { StartMargin = new(40, 50), EndMargin = new(400, 450) };     // the other way round
+commands.Spawn().Insert(new Mesh3d { Mesh = tree }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(near);
+commands.Spawn().Insert(new Mesh3d { Mesh = coarse }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(far);
+```
+
+Between the two distances of a margin some of the pixels are left out, in a pattern of 4 by 4: with the same margin at the end of one and the start of the other, each pixel is of one of them, whole and not see-through. The pattern
+is always at the same pixels, so TAA does not smooth it for a camera that stands still.
+`VisibilityRange.Abrupt(0, 40)` has no margins: it is there at once and gone at once, and costs less.
+
+- It is for each camera by itself, and for the entity alone: its children need their own. The distance is that to the origin of the entity, or with `UseAabb` to the middle of its box. The pixels go by the origin all the same, as in Bevy.
+- `default` is nowhere to be seen, as in Bevy, and so is one with a number that is none.
+- **Shadows** have no pattern: all of what a camera sees something of casts. In the light of a sun that is each camera for itself. The maps of point and spot lights are shared by all cameras, so there the distance is
+  taken from the entity with a `ShadowLodOrigin`, or without one from the first 3D camera that draws to a window, else from the first 3D camera. The first is the one that
+  draws first of those that are active; Bevy takes the one with the lowest entity among those of a window.
+- It holds for whatever is a `Mesh3d` with a material: with joints, a face, a lightmap, see-through, and with its [wireframe](#wireframes). [Rays](#casting-a-ray) that go by what a camera sees find nothing that it does not see. Sprites and 2D meshes have none.
+- **What it costs.** Things with abrupt ranges are still one call. Each margin that is in use is a call of its own for each material, and has shaders of its own, which DirectX 12 compiles for a second. Another range makes the
+  [list](#many-things) anew in that frame, as a thing that appears or goes does. With 100,000 things such a frame takes 1.5 ms longer when all have one range, and 4 ms with 4,000 different ones. The camera may move as it likes. Without any
+  range nothing is asked or sent.
+- A fragment shader of yours leaves nothing out unless you ask it to, at its beginning: until then both meshes are whole within the margin. A [`PrepassFragmentShader`](#a-3d-material-of-your-own) needs nothing, as `tinyecs_prepass_output` does it.
+
+```wgsl
+#ifdef VISIBILITY_RANGE_DITHER
+    tinyecs_visibility_range_dither(in);
+#endif
+```
+
+There are no meshlets, and nothing makes coarser meshes: they come from your modelling program.
+
+### What is hidden
+
+`OcclusionCulling`, on a `Camera3d`, leaves out what is wholly behind other things, as most of a city is for who stands in a street. The picture is the same with and without it, but for a material
+of your own that is opaque and [discards](#a-3d-material-of-your-own): its holes hide what is behind them, as with every prepass.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new OcclusionCulling());
+```
+
+It goes in two steps, as in Bevy. What the depth of the last frame did not hide is drawn into the [prepass](#the-prepass). From the depth of that the GPU finds what is hidden now: the prepass gets what is missing, and the camera draws only what is
+seen. So nothing is missing for a frame when something moves, appears or goes, in the first frame, or when the camera jumps. That frame only takes longer.
+
+- It makes a prepass by itself, unlike in Bevy, where you insert that: without an effect that needs one, this is what it costs. With such an effect there is one anyway.
+- It needs culling on the GPU. A camera with it has the GPU cull all lists, also short ones. Without `CanPrepass` or `CanDrawIndirect` it is left out, which is reported, and with `TINYECS_GPU_CULLING=0` it does nothing.
+  When the GPU refuses something for it, that is reported, and that camera draws all until you take the component off and insert it again.
+- **What is tested** is the box of a `Mesh3d` that is opaque or a mask, also with joints, a face, a lightmap or a range. What it is hidden by is whatever is in the prepass, also what has holes.
+- **What is always drawn**, as long as it is in view: what blends or lets light through, as neither is in the prepass; a material with a `DepthBias` above 0, and [wireframes](#wireframes), as they are nearer than their box is; what has `NoFrustumCulling`; sprites, and
+  what an `IDrawer` of yours draws. If a vertex shader of yours moves things out of their box, or nearer to the camera, give them `NoFrustumCulling`.
+- **Shadow maps** draw all they would without it. In Bevy a part of the first step is there for those of suns, and nothing for those of lamps.
+- Where two surfaces are in the very same place, the prepass may have the normal and the motion of the other one.
+
+**When it pays**: with many triangles behind walls, or with an effect that needs a prepass, which would draw all of them twice. Not with simple boxes, even 100,000 of them: a GPU draws those faster than it finds out that they are hidden, and
+where each was in the last frame costs the CPU more. A city seen from one of its streets, `TinyEcsRender3d --stress 10000 --city --still --size 1920x1080 --frames 360 --screenshot out.png`, with and without `--occlusion`:
+
+| What stands in the city | Vulkan, without | with | DirectX 12, without | with |
+|---|---|---|---|---|
+| 10,000 boxes of 12 triangles | 2.2 to 4.1 ms | 2.0 to 3.9 ms | 1.8 to 7.3 ms | 2.1 to 5.1 ms |
+| 100,000 of them | 3.3 to 4.3 ms | 5.5 to 6.9 ms | 3.8 to 12.4 ms | 7.1 to 16.2 ms |
+| 10,000 of 10,800 triangles, `--detail 30` | 5.8 ms | 2.8 ms | 6.6 ms | 3.1 ms |
+| the same with `--effects ssao` | 9.5 ms | 2.9 ms | 9.9 ms | 3.3 ms |
+| 10,000 boxes in a field, where nothing is hidden (without `--city`) | 1.7 to 2.6 ms | 2.1 to 7.3 ms | 1.7 to 4.7 ms | 2.2 to 13.9 ms |
+
+Each is the time of the CPU until the frame is recorded and that of the GPU after it, each the median of 300 frames, on an RTX 4080 beside other programs, with a sun of four shadow maps: the best and the worst of seven runs. The third and the fourth row have the median of the seven instead, as other programs disturbed single runs: the best were at most 0.4 ms below it, the worst took 6 to 28 ms without and 9 to 18 ms with it.
 
 ### Models
 
@@ -1524,7 +1595,7 @@ commands.Spawn()
 
 ### The prepass
 
-The last five effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
+The last five effects, and [`OcclusionCulling`](#what-is-hidden), work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
 
 - The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
   [How fast](#the-render-app).
@@ -1659,6 +1730,7 @@ For a `Mesh3d`, `ViewVisibility` only says what is seen and does not settle it: 
 **Culling.** `Bounds2d` is the rectangle the entity fills, in its own space. Outside of
 every camera's view the entity is not seen; rotation and scale are counted. Without a
 `Bounds2d`, or with `NoFrustumCulling`, it is never culled. For 3D cameras it is the `Aabb`, a box, which a `Mesh3d` gets by itself.
+Nor is a `Mesh3d` seen by a camera that is not as far away as its [`VisibilityRange`](#coarser-from-afar) says.
 
 **Layers.** A camera sees the entities it shares a layer with. There are 32, and without
 the component both are on layer 0:
@@ -2824,10 +2896,11 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **Depth that is kept** (`PassDescriptor.KeepDepth`) is read by later passes of the same frame. One layer may be drawn, read, and then drawn and read again: each camera draws its
   own shadow maps into the same layers. A pass for a shadow map has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
 - **With `CanPrepass`** a pass with colours keeps its depth too, and a later one begins with it instead of 0 (`PassDescriptor.LoadDepth`), also after shaders have read it. What is drawn again at the
-  same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
+  same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 or loaded, as the first one is, and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
   fragment shader, and is written without blending. **With `KeepSamples`** a target of 4 samples is kept beside what it is resolved into, and a later pass goes on with it.
 - **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
   barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
+- **A `VertexBuffer` with a `Stride` of 0** gives all instances the same, as meshes that [fade](#coarser-from-afar) ask for.
 - **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.
 - **With `CanDrawIndirect`** what a dispatch wrote into a buffer is read by later passes of the frame as the numbers of indirect draws and as vertex buffers, and what the CPU wrote before is there for the
   dispatch. A library that does not keep track of who writes puts the barriers itself.
@@ -2910,7 +2983,9 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::contrast_adaptive_sharpening` | none or `DENOISE` | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
-| `tinyecs::mesh_culling_mark`, `_rank`, `_sum`, `_write`, `_draws` | none | compute, only with `CanDrawIndirect`; without your own version of one the CPU culls, which is reported |
+| `tinyecs::mesh_culling_mark`, `_rank`, `_sum`, `_write`, `_draws` | none; the first also `RANGES`, for lists with a [range](#coarser-from-afar) | compute, only with `CanDrawIndirect`; without your own version of one the CPU culls, which is reported |
+| `tinyecs::occlusion_culling` | none or `LATE` | compute, only with `CanDrawIndirect` and `CanPrepass`; without your own version [what is hidden](#what-is-hidden) is drawn, which is reported |
+| `tinyecs::depth_pyramid` | none, `FIRST`, or `FIRST` and `SAMPLES` | the same |
 
 **With `CanPrepass`, `tinyecs::mesh3d_vertex` must give the same position with `PREPASS` and without, to the last bit**, or lit meshes have holes or flicker. Compute it in the same way in both, and keep the `@invariant` that it
 has in WGSL: `precise` in HLSL, `invariant` in GLSL.
@@ -2927,6 +3002,8 @@ maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
 All three are there for each such mesh: one without a face has an empty list, and one without joints its own matrix. `Mesh3dShader.cs` is what it has to compute.
+
+**Meshes that fade** have `VISIBILITY_RANGE_DITHER` in both shaders, lit and in the prepass, but not in shadow maps, and one more input for the vertex shader, the range at `@location(15)`. The fragment shader leaves pixels out as `tinyecs_visibility_range_dither` in `Mesh3dShader.cs` does.
 
 **What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE`, `LIGHTMAP_EXPOSURE` and `FORWARD_DECAL`,
 and `MORE_OF_IT` with any of them. `StandardMaterial.cs` has the list. With `SPECULAR_TRANSMISSION` there is `@group(3) @binding(13)`, the picture so far. A mesh that shows a [lightmap](#lightmaps) has `LIGHTMAP`, the image and its sampler at `@group(1)`, `@binding(1)` and `2`, and where they
@@ -3073,6 +3150,8 @@ Three things changed when `StandardMaterial` got [clearcoat, relief, glass and l
 - **A device of yours** gets `PassDescriptor.KeepSamples`, only from cameras that see glass and have `Msaa`. One that ignores it draws the edges in front of the glass wrong.
 - **If you bring your own shaders**, `tinyecs::standard_material` has [new defines](#shaders-1). Without one of them it does what it did.
 
+One thing changed with [what is hidden](#what-is-hidden), and only for a device of yours: a pass with the `LoadOp.Load` goes on with what is in its second target too, which was cleared to 0 always. That and the `Stride` of 0 come only from cameras with `OcclusionCulling` and meshes that fade.
+
 One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
 
 `RenderPlugin` without a `Device` throws, and names `WgpuPlugin`. Without a GPU `WgpuPlugin` throws before it adds anything, while
@@ -3106,7 +3185,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   frame: about 1 ms for 10,000 letters. Image files of a page are not watched, a missing one
   is not tried again, and those that were loaded stay in memory until the app ends.
 - **Many 3D meshes.** One thing that comes or goes makes the whole list of its material type anew in that frame, and all of it is sent. A thing outside of all views still costs its comparison, its
-  transform and its visibility: with a tenth of 100,000 in view the CPU does more than it did when only what was seen was extracted. There is no occlusion culling.
+  transform and its visibility: with a tenth of 100,000 in view the CPU does more than it did when only what was seen was extracted. What is hidden is drawn, unless the camera has [`OcclusionCulling`](#what-is-hidden).
 - **Calls.** One for each material and buffer, in each view. Meshes above 1 MiB (29,127 vertices of 3D, or 262,144 indices) may each have a buffer of their own, and share nothing: a game of only such meshes
   has a call for each. With culling on the GPU wgpu checks each indirect draw, one for each mesh and view: with 20,000 different meshes and a sun of four cascades the check alone costs the CPU 1.4 ms. Without the check
   `vertex_index` would be wrong on DirectX 12, so it stays.

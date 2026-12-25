@@ -1552,6 +1552,9 @@ internal static class PbrShader
 		#else
 		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
 		#endif
+		#ifdef VISIBILITY_RANGE_DITHER
+			tinyecs_visibility_range_dither(in);
+		#endif
 		#ifdef DEPTH_MAP
 			let uv = parallaxed_uv(in, material.uv_transform * vec3f(in.uv, 1));
 		#else

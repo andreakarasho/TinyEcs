@@ -12,9 +12,18 @@ internal struct CullBounds
 	/// <summary>In <see cref="Group"/>: whether it is left out where its box is not seen, whether it casts shadows, and whether it blends, which no camera takes from the table.</summary>
 	public const uint Culled = 1u << 31, Casts = 1u << 30, Blends = 1u << 29;
 
+	/// <summary>In <see cref="Group"/> too: whether it has a <see cref="VisibilityRange"/>, and whether that goes by the middle of its box.</summary>
+	public const uint Ranged = 1u << 28, RangedByBox = 1u << 27;
+
+	/// <summary>And whether <see cref="OcclusionCulling"/> leaves it alone, as it is drawn nearer than its box is.</summary>
+	public const uint NeverHidden = 1u << 26;
+
+	/// <summary>The bits of <see cref="Group"/> that are the number.</summary>
+	public const uint Number = (1u << 26) - 1;
+
 	/// <summary>The middle of its <see cref="Aabb"/>.</summary>
 	public Vector3 Center;
-	/// <summary>The number of its group in the low 29 bits, and the three flags.</summary>
+	/// <summary>The <see cref="Number"/> of its group, and the flags.</summary>
 	public uint Group;
 	/// <summary>Of its <see cref="Aabb"/>.</summary>
 	public Vector3 HalfExtents;
@@ -28,7 +37,8 @@ internal struct CullBounds
 	/// <param name="blends">Whether its material blends.</param>
 	/// <param name="layers">None when it is hidden.</param>
 	/// <param name="group">Its number in <see cref="MeshTable.Groups"/>.</param>
-	public static CullBounds Of(in MeshInstance world, in Aabb box, bool isCulled, bool casts, bool blends, RenderLayers layers, int group)
+	/// <param name="more">Those of the other flags that it has.</param>
+	public static CullBounds Of(in MeshInstance world, in Aabb box, bool isCulled, bool casts, bool blends, RenderLayers layers, int group, uint more = 0)
 	{
 		var (center, half) = (box.Center, box.HalfExtents);
 		if (isCulled && IsTooFar(world, box))
@@ -44,7 +54,7 @@ internal struct CullBounds
 		return new()
 		{
 			Center = center,
-			Group = (uint)group | (isCulled ? Culled : 0) | (casts ? Casts : 0) | (blends ? Blends : 0),
+			Group = (uint)group | more | (isCulled ? Culled : 0) | (casts ? Casts : 0) | (blends ? Blends : 0),
 			HalfExtents = half,
 			Layers = layers.Mask,
 		};
@@ -160,11 +170,8 @@ internal struct CullView
 		return (isAsked & (isInside.AsUInt32() | ~isCulled)).ExtractMostSignificantBits();
 	}
 
-	/// <summary>
-	/// <see cref="Sees(in CullBoxes)"/> and <see cref="CullBoxes.Of"/> again, for one thing. The numbers are taken in the same order, and the slack is in the same places: change both.
-	/// Only the last question comes first here, as nothing may be computed of a thing that is not culled: its numbers may be none.
-	/// </summary>
-	public const string SeesShader = """
+	/// <summary>The things as the shaders of culling read them.</summary>
+	public const string ThingsShader = """
 		// CullBounds.
 		struct Bounds {
 			center: vec3f,
@@ -176,6 +183,14 @@ internal struct CullView
 		// MeshInstance: four times three numbers without gaps, which vec3f would have.
 		@group(0) @binding(1) var<storage, read> worlds: array<array<vec4f, 3>>;
 		@group(0) @binding(2) var<storage, read> bounds: array<Bounds>;
+		""";
+
+	/// <summary>
+	/// <see cref="Sees(in CullBoxes)"/> and <see cref="CullBoxes.Of"/> again, for one thing. The numbers are taken in the same order, and the slack is in the same places: change both.
+	/// Only the last question comes first here, as nothing may be computed of a thing that is not culled: its numbers may be none.
+	/// </summary>
+	public const string SeesShader = ThingsShader + """
+
 
 		const culled = 1u << 31u;
 		const rounding = 4e-6;
@@ -220,6 +235,48 @@ internal struct CullView
 				return dot(beyond, beyond) <= range * range;
 			}
 			return true;
+		}
+		""";
+
+	/// <summary>Whether a view is as far from a thing as the range of that says. The squares are compared, so that of two things in one place, one with a range that ends where that of the other begins, each view sees one.</summary>
+	/// <param name="eye">Where the view is that the distance goes by, and 1, or 0 when there is none: that sees nothing with a range.</param>
+	/// <param name="range">Of <see cref="MeshTable.Ranges"/>.</param>
+	/// <param name="world">Where the thing is.</param>
+	/// <param name="bounds">Of the same thing.</param>
+	public static bool IsInRange(Vector4 eye, Vector4 range, in MeshInstance world, in CullBounds bounds)
+	{
+		if ((bounds.Group & CullBounds.Ranged) == 0)
+			return true;
+		var way = ((bounds.Group & CullBounds.RangedByBox) != 0 ? world.Transform(bounds.Center) : world.Origin) - eye.AsVector3();
+		var distance = Vector3.Dot(way, way);
+		return eye.W != 0 && distance >= range.X * range.X && distance < range.W * range.W;
+	}
+
+	/// <summary><see cref="IsInRange"/> again: change both. After <see cref="SeesShader"/>.</summary>
+	public const string InRangeShader = """
+		const ranged = 1u << 28u;
+		const ranged_by_box = 1u << 27u;
+		const group_number = (1u << 26u) - 1u;
+
+		// MeshTable.Ranges, and behind them the eye of each view.
+		@group(0) @binding(4) var<storage, read> ranges: array<vec4f>;
+
+		fn is_in_range(view: u32, place: u32) -> bool {
+			let group = bounds[place].group;
+			if ((group & ranged) == 0) {
+				return true;
+			}
+			let eye = ranges[tinyecs_culling.groups + view];
+			let range = ranges[group & group_number];
+			let world = worlds[place];
+			var at = world[2].yzw;
+			if ((group & ranged_by_box) != 0) {
+				let c = bounds[place].center;
+				at += world[0].xyz * c.x + vec3f(world[0].w, world[1].xy) * c.y + vec3f(world[1].zw, world[2].x) * c.z;
+			}
+			let way = at - eye.xyz;
+			let distance = dot(way, way);
+			return eye.w != 0 && distance >= range.x * range.x && distance < range.w * range.w;
 		}
 		""";
 
@@ -320,6 +377,7 @@ internal sealed class CpuCulling
 	private readonly Action<int, int> _mark, _rank, _write, _drawParts;
 	private MeshTable _table = new();
 	private List<CullView> _views = [];
+	private List<Vector4> _eyes = [];
 	private GpuBuffer<MeshInstance> _instances = null!, _before = null!;
 	private int _cameras, _words, _blocks;
 	// By view and word: a bit for each thing that is seen; and how many are set before the word in its block.
@@ -330,16 +388,18 @@ internal sealed class CpuCulling
 	// By view and group.
 	private (int First, int Count)[] _draws = [];
 
+	private static readonly List<Vector4> s_noEyes = [];
+
 	public CpuCulling() => (_mark, _rank, _write, _drawParts) = (Mark, Rank, Write, Draws);
 
 	/// <summary>
 	/// Finds what each view sees, one view after another. The first <paramref name="cameras"/> views get their places in <paramref name="before"/>
 	/// too, the same as in <paramref name="instances"/>: of plain meshes the 3D cameras while one of them has a prepass, else none; of bent ones, for which it says where their joints are,
-	/// all views. What was in the two is gone.
+	/// all views. What was in the two is gone. The <paramref name="eyes"/> of the views, as <see cref="CullView.IsInRange"/> has them, are for what has a range: without any there need be none.
 	/// </summary>
-	public void Run(App game, MeshTable table, List<CullView> views, int cameras, GpuBuffer<MeshInstance> instances, GpuBuffer<MeshInstance> before)
+	public void Run(App game, MeshTable table, List<CullView> views, int cameras, GpuBuffer<MeshInstance> instances, GpuBuffer<MeshInstance> before, List<Vector4>? eyes = null)
 	{
-		(_table, _views, _cameras, _instances, _before) = (table, views, cameras, instances, before);
+		(_table, _views, _eyes, _cameras, _instances, _before) = (table, views, eyes ?? s_noEyes, cameras, instances, before);
 		_words = (table.Count + WordSize - 1) / WordSize;
 		_blocks = (_words + BlockSize - 1) / BlockSize;
 		Reserve(ref _bits, views.Count * _words);
@@ -384,12 +444,29 @@ internal sealed class CpuCulling
 				var bits = 0u;
 				for (var i = 0; i < eights; i++)
 					bits |= views[view].Sees(boxes[i]) << i * 8;
+				if (_table.Ranges.Count > 0)
+					bits &= InRange(view, first, bits);
 				_bits[view * _words + word] = bits;
 			}
 		}
 	}
 
-	public const string MarkShader = "#import tinyecs::mesh_culling\n" + CullView.SeesShader + """
+	// Which of some things from a place on are in their range.
+	private uint InRange(int view, int first, uint bits)
+	{
+		var seen = 0u;
+		for (var left = bits; left != 0; left &= left - 1)
+		{
+			var i = BitOperations.TrailingZeroCount(left);
+			ref readonly var bounds = ref _table.Bounds[first + i];
+			if (CullView.IsInRange(_eyes[view], _table.Ranges[(int)(bounds.Group & CullBounds.Number)], _table.Worlds[first + i], bounds))
+				seen |= 1u << i;
+		}
+		return seen;
+	}
+
+	// RANGES is defined for a table that has some.
+	public const string MarkShader = "#import tinyecs::mesh_culling\n" + CullView.SeesShader + "\n#ifdef RANGES\n" + CullView.InRangeShader + "\n#endif" + """
 
 		@group(0) @binding(3) var<storage, read_write> bits: array<u32>;
 
@@ -406,6 +483,14 @@ internal sealed class CpuCulling
 					marked |= 1u << i;
 				}
 			}
+		#ifdef RANGES
+			for (var left = marked; left != 0; left &= left - 1) {
+				let i = firstTrailingBit(left);
+				if (!is_in_range(id.y, first + i)) {
+					marked &= ~(1u << i);
+				}
+			}
+		#endif
 			bits[tinyecs_culling_at(id.y, word)] = marked;
 		}
 		""";

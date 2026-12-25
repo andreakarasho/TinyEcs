@@ -29,6 +29,7 @@ public struct PbrPlugin : IPlugin
 		ClusteredDecals.AddTo(app);
 		TransparencyLists.AddTo(app);
 		LightPlugin.AddTo(app);
+		ShadowEye.AddTo(app);
 		GpuCulling.AddTo(app);
 		Prepasses.AddTo(app);
 		SkinMatrices.AddTo(app, boxes);

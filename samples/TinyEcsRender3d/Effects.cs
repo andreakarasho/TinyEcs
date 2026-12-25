@@ -33,7 +33,9 @@ enum Effects
 	Lens = 262144,
 	Smaa = 524288,
 	Sharp = 1048576,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Air | Shafts | Rect | Probes | Ssr | Grading | AutoExposure | Decals | Oit | Lens | Smaa | Sharp,
+	Occlusion = 2097152,
+	Fade = 4194304,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Air | Shafts | Rect | Probes | Ssr | Grading | AutoExposure | Decals | Oit | Lens | Smaa | Sharp | Occlusion | Fade,
 }
 
 /// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
@@ -58,7 +60,7 @@ static class EffectGroups
 {
 	public static readonly (string Name, (Effects Effect, string Name)[] Effects)[] All = [
 		("Sky and light", [(Effects.Sky, "Sky"), (Effects.Light, "Light of the sky"), (Effects.Fog, "Fog"), (Effects.Air, "Atmosphere"), (Effects.Shafts, "Shafts of light"), (Effects.Rect, "Rectangle light"), (Effects.Probes, "Light probes")]),
-		("Surfaces", [(Effects.Ssao, "Ambient occlusion"), (Effects.Ssr, "Reflections"), (Effects.Decals, "Decals"), (Effects.Oit, "Transparent in order")]),
+		("Surfaces", [(Effects.Ssao, "Ambient occlusion"), (Effects.Ssr, "Reflections"), (Effects.Decals, "Decals"), (Effects.Oit, "Transparent in order"), (Effects.Fade, "Levels that fade"), (Effects.Occlusion, "Leave out what is hidden")]),
 		("Edges", [(Effects.Fxaa, "FXAA"), (Effects.Smaa, "SMAA"), (Effects.Taa, "TAA"), (Effects.Sharp, "Sharpening")]),
 		("Camera", [(Effects.Bloom, "Bloom"), (Effects.MotionBlur, "Motion blur"), (Effects.Dof, "Depth of field"), (Effects.AutoExposure, "Auto exposure"), (Effects.Grading, "Colour grading"), (Effects.Lens, "Faults of a lens")]),
 	];
@@ -153,6 +155,7 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
 				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
 				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
+				Switch(camera, on.HasFlag(Effects.Occlusion), new OcclusionCulling());
 				camera.Insert((on & WithoutMsaa) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();

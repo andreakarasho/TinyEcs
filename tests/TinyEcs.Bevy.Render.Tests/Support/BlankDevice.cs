@@ -100,6 +100,15 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The finished shaders of its pipelines: those of the vertices, and those of the pixels.</summary>
 	public readonly HashSet<string> Shaders = [];
 
+	/// <summary>The same of its compute pipelines.</summary>
+	public readonly HashSet<string> ComputeShaders = [];
+
+	/// <summary>Whether it fills <see cref="Commands"/>.</summary>
+	public bool KeepsCommands;
+
+	/// <summary>Of the last frame, in order: each pass, and in it each pipeline, bind group, buffer, draw and dispatch, by their labels and numbers.</summary>
+	public readonly List<string> Commands = [];
+
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
 	/// <summary>What it says of <see cref="RenderDevice.CanDrawLines"/>.</summary>
@@ -415,6 +424,7 @@ public sealed class BlankDevice : RenderDevice
 	protected override ComputePipelineId MakeComputePipeline(string label, in ComputePipelineDescriptor pipeline)
 	{
 		Called();
+		ComputeShaders.Add(pipeline.Shader.Source);
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a compute pipeline with a layout"));
 		if (layouts.Sum(layout => layout?.Bindings.Count(binding => binding.Kind == BindingKind.StorageTexture) ?? 0) is > 4 and var count)
 			Mistakes.Add($"{label}: a compute pipeline that writes {count} textures at once, which CanCompute does not promise");
@@ -512,6 +522,7 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		Passes.Clear();
 		DepthLoads.Clear();
+		Commands.Clear();
 		Drawn.Clear();
 		Draws = 0;
 	}
@@ -523,6 +534,8 @@ public sealed class BlankDevice : RenderDevice
 		Labels.Add(label);
 		if (pass.LoadDepth)
 			DepthLoads.Add(label);
+		if (KeepsCommands)
+			Commands.Add($"{label}: {pass.Load} depth {pass.LoadDepth} {pass.KeepDepth}");
 		_pass.Start(label, pass);
 		return _pass;
 	}
@@ -532,6 +545,8 @@ public sealed class BlankDevice : RenderDevice
 		Called();
 		Passes.Add(label);
 		Labels.Add(label);
+		if (KeepsCommands)
+			Commands.Add(label);
 		_compute.Start(label);
 		return _compute;
 	}
@@ -673,6 +688,8 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordPipeline(PipelineId pipeline)
 		{
 			_pipeline = Take(pipeline.Value, "a pipeline");
+			if (device.KeepsCommands)
+				device.Commands.Add($"pipeline {_pipeline?.Label}");
 			if (_pipeline is not null && _pipeline.Format != _format)
 				Mistake($"a pipeline for {_pipeline.Format} in a pass over {_format}");
 			if (_pipeline is not null && _pipeline.SecondFormat != _secondFormat)
@@ -684,6 +701,8 @@ public sealed class BlankDevice : RenderDevice
 			if (Take(group.Value, "a bind group") is not { } item)
 				return;
 			_groups[index] = item;
+			if (device.KeepsCommands)
+				device.Commands.Add($"group {index} {item.Label} {offset}");
 			device.CheckGroup(_label, item, offset);
 			foreach (var view in item.Views)
 			{
@@ -697,7 +716,11 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordVertexBuffer(int slot, BufferId buffer, ulong offset, ulong? size)
 		{
 			if (Take(buffer.Value, "a vertex buffer") is { } item)
+			{
 				_buffers[slot] = item;
+				if (device.KeepsCommands)
+					device.Commands.Add($"buffer {slot} {item.Label} {offset} {size}");
+			}
 		}
 
 		protected override void RecordIndexBuffer(BufferId buffer, ulong offset, ulong? size) => _indices = Take(buffer.Value, "an index buffer");
@@ -710,6 +733,8 @@ public sealed class BlankDevice : RenderDevice
 		protected override void RecordDrawIndexed(int indices, int instances, int firstInstance, int firstIndex, int baseVertex)
 		{
 			UseIndices();
+			if (device.KeepsCommands)
+				device.Commands.Add($"indices {indices} {firstIndex} {baseVertex}");
 			Draw(instances, firstInstance);
 		}
 
@@ -741,6 +766,8 @@ public sealed class BlankDevice : RenderDevice
 		private void Draw(int instances, int firstInstance, IndirectCall? indirect = null)
 		{
 			device.Draws++;
+			if (device.KeepsCommands)
+				device.Commands.Add($"draw {instances} {firstInstance} {indirect?.Offset} {indirect?.Count}");
 			if (_pipeline is null)
 			{
 				Mistake("a draw without a pipeline");
@@ -794,13 +821,20 @@ public sealed class BlankDevice : RenderDevice
 
 		private void Mistake(string mistake) => device.Mistakes.Add($"{_label}: {mistake}");
 
-		protected override void RecordPipeline(ComputePipelineId pipeline) => _pipeline = Take(pipeline.Value, "a pipeline");
+		protected override void RecordPipeline(ComputePipelineId pipeline)
+		{
+			_pipeline = Take(pipeline.Value, "a pipeline");
+			if (device.KeepsCommands)
+				device.Commands.Add($"pipeline {_pipeline?.Label}");
+		}
 
 		protected override void RecordBindGroup(int index, BindGroupId group, uint? offset)
 		{
 			if (Take(group.Value, "a bind group") is not { } item)
 				return;
 			_groups[index] = item;
+			if (device.KeepsCommands)
+				device.Commands.Add($"group {index} {item.Label} {offset}");
 			device.CheckGroup(_label, item, offset);
 			if (item.Views.Any(device.IsLostDepth))
 				Mistake("a bind group with a depth that no pass of the frame kept");
@@ -808,6 +842,8 @@ public sealed class BlankDevice : RenderDevice
 
 		protected override void RecordDispatch(int x, int y, int z)
 		{
+			if (device.KeepsCommands)
+				device.Commands.Add($"dispatch {x} {y} {z}");
 			if (_pipeline is null)
 			{
 				Mistake("a dispatch without a pipeline");

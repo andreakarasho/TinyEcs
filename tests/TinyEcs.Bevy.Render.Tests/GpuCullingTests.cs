@@ -40,7 +40,9 @@ public sealed class GpuCullingTests : IDisposable
 		=> [.. table.Groups.Select((group, i) => new CullGroup { First = group.First, Count = group.Count, Indices = 3 * i + 3, FirstIndex = 7 * i, BaseVertex = 1000 - i })];
 
 	/// <summary>What a frame does with it. False when the CPU has to.</summary>
-	private bool Cull(MeshTable table, List<CullView> views, int cameras, params (int First, int Count)[] changes)
+	private bool Cull(MeshTable table, List<CullView> views, int cameras, params (int First, int Count)[] changes) => Cull(table, views, cameras, [], changes);
+
+	private bool Cull(MeshTable table, List<CullView> views, int cameras, List<Vector4> eyes, params (int First, int Count)[] changes)
 	{
 		if (!Culling.TryBegin(Buffers, table, views.Count, cameras))
 			return false;
@@ -49,6 +51,9 @@ public sealed class GpuCullingTests : IDisposable
 		if (cameras > 0)
 			Buffers.UploadBefore(table, changes);
 		Buffers.UploadViews(views, GroupsOf(table));
+		Assert.Equal(table.Ranges.Count > 0, Buffers.HasRanges);
+		if (Buffers.HasRanges)
+			Buffers.UploadRanges(CollectionsMarshal.AsSpan(table.Ranges), CollectionsMarshal.AsSpan(eyes));
 		Run();
 		return true;
 	}
@@ -190,6 +195,73 @@ public sealed class GpuCullingTests : IDisposable
 	}
 
 	[GpuFact]
+	public void RangesAreThoseOfTheCpu()
+	{
+		Start();
+		var make = new MeshCullingTests();
+		var random = new Random(4);
+		var app = new App(new World(), new SequentialSystemExecutor());
+		var culling = new CpuCulling();
+		var (instances, before) = (new GpuBuffer<MeshInstance>("instances", BufferUsage.Vertex), new GpuBuffer<MeshInstance>("before", BufferUsage.Vertex));
+		var (some, none) = (0, 0);
+		// In the same buffers: with ranges, without any, and with them again.
+		foreach (var (count, groups, views) in new[] { (20_000, 300, 4), (500, 1, 2), (500, 3, 0), (500, 3, 3), (70, 40, 5) })
+		{
+			var table = make.Table(count, groups);
+			List<MeshCullingTests.Eye> eyes = [.. Enumerable.Range(0, Math.Max(views, 1)).Select(_ => make.AnyEye())];
+			List<CullView> all = [.. eyes.Select(eye => eye.View)];
+			// One of them has none.
+			List<Vector4> from = [.. eyes.Select((eye, i) => new Vector4(eye.Position, i == 1 ? 0 : 1))];
+			for (var i = 0; i < groups && views > 0; i++)
+			{
+				var (start, end) = (random.NextSingle() * 40, random.Next(8) == 0 ? 1e18f : random.NextSingle() * 80);
+				table.Ranges.Add(new(start, start + 1, end - 1, end));
+			}
+			for (var i = 0; i < count && views > 0; i++)
+				table.Bounds[i].Group |= random.Next(3) switch { 0 => 0, 1 => CullBounds.Ranged, _ => CullBounds.Ranged | CullBounds.RangedByBox };
+			Assert.True(Cull(table, all, 0, from, (0, count)));
+			culling.Run(app, table, all, 0, instances, before, from);
+			var results = Read<MeshInstance>(Buffers.Results, eyes.Count * count);
+			var draws = Read<Draw>(Buffers.Draws, eyes.Count * groups);
+			for (var view = 0; view < eyes.Count; view++)
+			{
+				List<MeshInstance> expected = [], found = [];
+				for (var group = 0; group < groups; group++)
+				{
+					var (first, number) = culling.Drawn(view, group);
+					var draw = draws[view * groups + group];
+					Assert.Equal(number, draw.Instances);
+					expected.AddRange(instances.Items.Slice(first, number));
+					found.AddRange(results.AsSpan(draw.FirstInstance, draw.Instances));
+				}
+				Assert.True(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(expected)).SequenceEqual(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(found))));
+				some += expected.Count;
+				// And against a plain formula.
+				var at = 0;
+				for (var i = 0; i < count; i++)
+				{
+					var (world, bounds) = (table.Worlds[i], table.Bounds[i]);
+					var isSeen = eyes[view].View.Sees(world, bounds);
+					if (isSeen && (bounds.Group & CullBounds.Ranged) != 0)
+					{
+						var range = table.Ranges[(int)(bounds.Group & CullBounds.Number)];
+						var away = Vector3.Distance(eyes[view].Position, (bounds.Group & CullBounds.RangedByBox) != 0 ? world.Transform(bounds.Center) : world.Origin);
+						isSeen = view != 1 && new VisibilityRange { StartMargin = new(range.X, range.Y), EndMargin = new(range.Z, range.W) }.IsVisibleAtAll(away);
+						none += isSeen ? 0 : 1;
+					}
+					if (isSeen)
+						Assert.True(AreSame(expected[at++], world));
+				}
+				Assert.Equal(expected.Count, at);
+			}
+		}
+		Assert.InRange(some, 3000, int.MaxValue);
+		Assert.InRange(none, 1000, int.MaxValue);
+		_h!.Frame();
+		Assert.Empty(_h.Errors);
+	}
+
+	[GpuFact]
 	public void SeveralTablesInOnePass()
 	{
 		Start();
@@ -301,12 +373,14 @@ public sealed class GpuCullingTests : IDisposable
 	[InlineData("culled meshes")]
 	[InlineData("culled meshes before")]
 	[InlineData("culled draws")]
+	[InlineData("culling ranges")]
 	[InlineData("mesh culling group")]
 	public void RefusedBuffer(string label)
 	{
 		var device = new BlankDevice();
 		Start(device);
 		var (table, other) = (Some(100), new CullBuffers(device));
+		table.Ranges.AddRange(Enumerable.Repeat(new Vector4(0, 0, 9, 9), table.Groups.Count));
 		Assert.True(Culling.TryBegin(other, table, 1, 0));
 		device.Refuses = asked => asked == label;
 		Assert.False(Culling.TryBegin(Buffers, table, 1, 0));
@@ -315,6 +389,7 @@ public sealed class GpuCullingTests : IDisposable
 		other.UploadWorlds(table, []);
 		other.UploadBounds(table, []);
 		other.UploadViews([default], GroupsOf(table));
+		other.UploadRanges(CollectionsMarshal.AsSpan(table.Ranges), [default]);
 		Run();
 		Assert.Equal(["mesh culling"], device.Passes);
 		for (var i = 0; i < 3; i++)

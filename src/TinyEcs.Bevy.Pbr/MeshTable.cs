@@ -1,3 +1,4 @@
+using System.Numerics;
 using TinyEcs.Bevy.Render;
 
 namespace TinyEcs.Bevy.Pbr;
@@ -22,4 +23,6 @@ internal sealed class MeshTable
 	public CullBounds[] Bounds = [];
 	/// <summary>In order. Each place is in one of them.</summary>
 	public readonly List<MeshGroup> Groups = [];
+	/// <summary>By group, the <see cref="VisibilityRange"/>: where it appears, from and to, and where it goes. Empty while nothing has one. What has none lacks <see cref="CullBounds.Ranged"/>.</summary>
+	public readonly List<Vector4> Ranges = [];
 }

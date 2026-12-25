@@ -92,6 +92,14 @@ internal sealed class TransparencyLists : IDisposable
 			return vec4f(unpack2x16float(fragment.x), unpack2x16float(fragment.y));
 		}
 
+		// Two of the same depth come in any order, so their colours settle it: else they would change places from frame to frame.
+		fn is_before(a: vec3u, b: vec3u) -> bool {
+			if (a.z != b.z) {
+				return a.z > b.z;
+			}
+			return a.x > b.x || (a.x == b.x && a.y > b.y);
+		}
+
 		@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
 			let pixel = vec2u(position.xy);
 			var next = atomicExchange(&fragments.words[pixel.y * fragments.width + pixel.x], 0);
@@ -116,7 +124,7 @@ internal sealed class TransparencyLists : IDisposable
 				}
 				if (count == fragments.sorted) {
 					let farthest = sorted[count - 1];
-					let is_nearer = fragment.z > farthest.z;
+					let is_nearer = is_before(fragment, farthest);
 					let color = color_of(select(fragment, farthest, is_nearer));
 					if (color.a > 0) {
 						sum += color;
@@ -130,7 +138,7 @@ internal sealed class TransparencyLists : IDisposable
 					count--;
 				}
 				var place = count;
-				while (place > 0 && sorted[place - 1].z < fragment.z) {
+				while (place > 0 && is_before(fragment, sorted[place - 1])) {
 					sorted[place] = sorted[place - 1];
 					place--;
 				}

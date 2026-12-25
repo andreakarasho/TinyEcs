@@ -173,6 +173,28 @@ public sealed class OrderIndependentTransparencyTests : LitScene
 		ShowsAbout(new(0.5f, green, blue));
 	}
 
+	// The GPU may bring them in another order in each frame: the picture would flicker.
+	[GpuTheory]
+	[InlineData(8)]
+	[InlineData(1)]
+	public void OfTheSameDepthTheOrderIsAlwaysTheSame(int sorted)
+	{
+		Wall(s_white with { BaseColor = Color.Black });
+		Has(new() { SortedFragmentMaxCount = sorted });
+		// Whole things are drawn from the farthest to the nearest, by their middles. Of one the corners lie a quarter behind its middle, where those of the other are.
+		var behind = Mesh.Rectangle(3, 3);
+		behind.Positions = [.. behind.Positions.Select(at => at - new Vector3(0, 0, 0.25f))];
+		var (red, green) = (Sheet(s_red, 0.75f), Sheet(s_green, 0.5f));
+		var usual = green.Get<Mesh3d>();
+		red.Set(new Mesh3d { Mesh = Meshes.Add(behind) });
+		Frame();
+		var first = Pixel(20, 20);
+		green.Set(red.Get<Mesh3d>()).Set(Transform.FromXYZ(0, 0, 0.75f));
+		red.Set(usual).Set(Transform.FromXYZ(0, 0, 0.5f));
+		Frame();
+		Assert.Equal(first, Pixel(20, 20));
+	}
+
 	[GpuFact]
 	public void WhatFindsNoRoomIsDrawnAsWithout()
 	{

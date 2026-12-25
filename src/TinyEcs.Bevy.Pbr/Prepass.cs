@@ -21,6 +21,8 @@ internal struct PrepassView
 	public bool IsReset;
 	public MotionBlur? MotionBlur;
 	public DepthOfField? DepthOfField;
+	/// <summary>Whether it has <see cref="OcclusionCulling"/>, and there is all that takes.</summary>
+	public bool Hides;
 	public VolumetricFog? Fog;
 	public ScreenSpaceReflections? Reflections;
 	/// <summary>Whether something in the world is a <see cref="ForwardDecal"/>.</summary>
@@ -53,6 +55,9 @@ internal sealed class CameraRecord
 	public TextureViewId History, NextHistory;
 	/// <summary>How many pictures without a break, before this one, <see cref="History"/> is of.</summary>
 	public int Mixed;
+
+	/// <summary>For <see cref="OcclusionCulling"/>; null without it.</summary>
+	public DepthPyramid? Pyramid;
 
 	private TextureId _history, _nextHistory;
 	// Tried too: a refused one is not asked for again.
@@ -97,6 +102,19 @@ internal sealed class CameraRecord
 	{
 		ReleaseHistory(device);
 		_isMade = true;
+	}
+
+	/// <summary>Frees all of it.</summary>
+	public void Release(RenderDevice device)
+	{
+		ReleaseHistory(device);
+		ReleasePyramid();
+	}
+
+	public void ReleasePyramid()
+	{
+		Pyramid?.Dispose();
+		Pyramid = null;
 	}
 
 	public void ReleaseHistory(RenderDevice device)
@@ -247,13 +265,15 @@ internal sealed unsafe class Prepasses : IDisposable
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
 	private readonly List<PrepassView> _views = [];
 	private readonly List<Targets> _targets = [];
-	private bool _reportedDevice, _reportedOcclusion, _reportedTaa, _reportedReflections, _reportedCompute;
+	private bool _reportedDevice, _reportedOcclusion, _reportedTaa, _reportedReflections, _reportedCompute, _reportedHiding;
+	private readonly GpuCulling _culling;
 
 	private Prepasses(RenderApp render, Handle<Shader> skyShader)
 	{
 		_device = render.Device;
 		_pipelines = render.App.GetResource<PipelineCache>();
 		_images = render.App.GetResource<GpuImages>();
+		_culling = render.App.GetResource<GpuCulling>();
 		_skyShader = skyShader;
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
@@ -271,6 +291,9 @@ internal sealed unsafe class Prepasses : IDisposable
 	/// <summary>Whether some camera of the frame has an effect that is on.</summary>
 	public bool IsWanted => _wanted.Count > 0;
 
+	/// <summary>Whether a camera with <see cref="OcclusionCulling"/> draws the prepass a second time: what the first did not have though it is not hidden.</summary>
+	public bool IsLate { get; private set; }
+
 	/// <summary>Of a camera, by its index in <see cref="ExtractedViews"/>.</summary>
 	public ref readonly PrepassView this[int view] => ref CollectionsMarshal.AsSpan(_views)[view];
 
@@ -285,7 +308,7 @@ internal sealed unsafe class Prepasses : IDisposable
 		app.AddSystem((
 				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
 					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
-				Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, decals, commands))
+				Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Query<Empty, With<OcclusionCulling>> hiding, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, decals, hiding, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
 				Query<Data<Read<GlobalTransform>, Read<InheritedVisibility>, PreviousTransform>, With<Mesh3d>> meshes,
@@ -304,7 +327,7 @@ internal sealed unsafe class Prepasses : IDisposable
 	private void Extract(
 		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
 			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
-		Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Commands commands)
+		Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Query<Empty, With<OcclusionCulling>> hiding, Commands commands)
 	{
 		var hasDecals = false;
 		foreach (var (_, shown) in decals)
@@ -313,6 +336,7 @@ internal sealed unsafe class Prepasses : IDisposable
 		_sent = _images.FramesSent;
 		_frame += _isLost ? 2u : 1;
 		_wanted.Clear();
+		_culling.ForgetRefused(hiding);
 		foreach (var (entity, camera, msaa, occlusion, taa, motionBlur, depthOfField, fog, reflections) in cameras)
 		{
 			if (!camera.Ref.Is3d || !camera.Ref.Draws)
@@ -324,10 +348,18 @@ internal sealed unsafe class Prepasses : IDisposable
 				MotionBlur = motionBlur.IsValid() && motionBlur.Ref.IsOn ? motionBlur.Ref : null,
 				// An orthographic view has no lens.
 				DepthOfField = depthOfField.IsValid() && depthOfField.Ref.IsOn && camera.Ref.ClipFromView.M34 != 0 ? depthOfField.Ref : null,
+				Hides = hiding.Contains(entity.Ref),
 				Fog = fog.IsValid() && fog.Ref.IsOn ? fog.Ref : null,
 				Reflections = reflections.IsValid() && reflections.Ref.IsOn ? reflections.Ref : null,
 				HasDecals = hasDecals,
 			};
+			if (effects.Hides && !(_device.CanPrepass && _device.DrawsIndirectly))
+			{
+				if (!_reportedHiding)
+					_device.Errors.Add("cameras", $"This GPU cannot find in compute shaders what is drawn, which {nameof(OcclusionCulling)} needs: it is left out, and what is hidden is drawn too.");
+				_reportedHiding = true;
+			}
+			effects.Hides &= _culling.CanHide && !_culling.IsHidingRefused(entity.Ref);
 			if (_device.CanPrepass && (!msaa.IsValid() || msaa.Ref != Msaa.Off))
 			{
 				if (effects.Occlusion is not null)
@@ -344,7 +376,7 @@ internal sealed unsafe class Prepasses : IDisposable
 					_device.Errors.Add("cameras", $"This GPU has no compute shaders, which {nameof(ScreenSpaceAmbientOcclusion)} needs: it is left out.");
 				(_reportedCompute, effects.Occlusion) = (true, null);
 			}
-			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && effects.Reflections is null && !effects.HasDecals)
+			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && effects.Reflections is null && !effects.HasDecals && !effects.Hides)
 				continue;
 			if (_device.CanPrepass)
 			{
@@ -387,12 +419,13 @@ internal sealed unsafe class Prepasses : IDisposable
 
 	private void Prepare(List<ExtractedView> views, CameraTextures cameras, TemporalRender temporal)
 	{
+		_culling.BeginFrame();
 		for (var i = _records.Count - 1; i >= 0; i--)
 		{
 			var record = _records[i];
 			if (_isLost || !record.WasDrawn)
 			{
-				record.ReleaseHistory(_device);
+				record.Release(_device);
 				_records.RemoveAt(i);
 			}
 			record.WasDrawn = false;
@@ -472,6 +505,11 @@ internal sealed unsafe class Prepasses : IDisposable
 		var hasTaa = effects.HasTaa && temporal.CanDraw(picture, effects.Record);
 		if (hasTaa)
 			view.Jitter = TemporalRender.JitterOf(effects.Record);
+		if (!effects.Hides)
+			effects.Record.ReleasePyramid();
+		var pyramid = effects.Record.Pyramid = effects.Hides ? _culling.PyramidOf(view.Camera, effects.Record.Pyramid, targets.Size is var (width, height, _) ? (width, height) : default, picture.Depth, view.Samples) : null;
+		if (pyramid is not null)
+			(pyramid.Before, pyramid.Now) = (pyramid.Now, view.Jittered(view.ClipFromWorld));
 		return effects with
 		{
 			Exists = true,
@@ -481,6 +519,7 @@ internal sealed unsafe class Prepasses : IDisposable
 			Samples = view.Samples,
 			Format = picture.Format,
 			HasTaa = hasTaa,
+			Hides = pyramid is not null,
 		};
 	}
 
@@ -521,11 +560,15 @@ internal sealed unsafe class Prepasses : IDisposable
 		ref readonly var view = ref this[index];
 		if (!view.Exists)
 			return;
-		var pass = _device.BeginPass("prepass", new(view.Normal, LoadOp.Clear, Depth: view.Depth, KeepDepth: true, Second: view.Motion));
-		state.Begin(pass);
-		uniforms.Bind(state, index);
-		var renderPass = new RenderPass(state, NormalFormat, view.Samples, isPrepass: true);
-		phases.DrawPrepass(ref renderPass, index, _device.Errors);
+		var pass = Begin(index, uniforms, phases, state);
+		if (view.Hides && _culling.Hides(index))
+		{
+			pass.End();
+			_culling.HideLate(index, view);
+			IsLate = true;
+			pass = Begin(index, uniforms, phases, state);
+			IsLate = false;
+		}
 		// It blends nothing over the normals, and passes only where the depth is still 0.
 		if (_pipelines.TryGet(new(_skyShader, _skyShader, 0, _skyLayout, NormalFormat, view.Samples, BlendMode.BlendWithDepth, Second: MotionFormat), out var sky))
 		{
@@ -538,13 +581,24 @@ internal sealed unsafe class Prepasses : IDisposable
 		textures.Get(views[index]).HasDepth = true;
 	}
 
+	private PassEncoder Begin(int index, ViewUniforms uniforms, RenderPhases phases, PassState state)
+	{
+		ref readonly var view = ref this[index];
+		var pass = _device.BeginPass("prepass", new(view.Normal, IsLate ? LoadOp.Load : LoadOp.Clear, Depth: view.Depth, KeepDepth: true, LoadDepth: IsLate, Second: view.Motion));
+		state.Begin(pass);
+		uniforms.Bind(state, index);
+		var renderPass = new RenderPass(state, NormalFormat, view.Samples, isPrepass: true);
+		phases.DrawPrepass(ref renderPass, index, _device.Errors);
+		return pass;
+	}
+
 	public void Dispose()
 	{
 		foreach (var targets in _targets)
 			targets.Dispose();
 		_targets.Clear();
 		foreach (var record in _records)
-			record.ReleaseHistory(_device);
+			record.Release(_device);
 		_records.Clear();
 		_device.Release(_group);
 		_group = default;

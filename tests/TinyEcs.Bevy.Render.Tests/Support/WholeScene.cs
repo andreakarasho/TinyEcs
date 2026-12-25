@@ -22,7 +22,8 @@ internal static class WholeScene
 	/// <param name="hasEffects">Glass, bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
 	/// <param name="hasJoints">Whether it has the bars and the faces, and with them the animations: also of a light and a sprite.</param>
-	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true)
+	/// <param name="isLarge">Whether it has what is for very large scenes: some of its meshes appear or go by their distance, one of each kind, and with effects the camera from above does not draw what is hidden.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true, bool isLarge = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
 		var (app, world) = (h.App, h.App.GetWorld());
@@ -107,6 +108,19 @@ internal static class WholeScene
 			world.Entity(Add<StandardMaterial>(SkinScene.Face(SkinScene.Bar(), hasJoints: false), Color.Srgb(0.9f, 0.4f, 0.6f, 0.5f), new(1.9f, 0, 1.6f), new(0.5f))).Set(new MeshMorphWeights { Reference = face.ID });
 		}
 
+		if (isLarge)
+		{
+			// Around the distance of the first camera: some of it is there, and some of what takes its place.
+			VisibilityRange Until(float end) => new() { EndMargin = new(end, end + 4) };
+			var plaster = world.Entity(Add(plastered, new StandardMaterial(), new(-1, 0.3f, 2.2f), new(0.4f))).Set(new Lightmap { Image = photo, UvRect = new() { Max = Vector2.One } });
+			foreach (var entity in new[] { world.Entity(mask), plaster, world.Entity(Add(crate, all, new(0.3f, 0.3f, -0.8f), new(0.5f))), world.Entity(Add<StandardMaterial>(crate, Color.Red with { A = 0.5f }, new(-0.2f, 0.3f, 2.4f), new(0.3f))) })
+				entity.Set(Until(4));
+			world.Entity(Add(Mesh.UvSphere(0.3f), all with { NormalMapTexture = default }, new(0.3f, 0.3f, -0.8f))).Set(new VisibilityRange { StartMargin = new(4, 8), EndMargin = new(50, 50), UseAabb = true });
+			if (hasJoints)
+				world.Entity(Add(SkinScene.Bar(), all with { NormalMapTexture = default }, Vector3.Zero)).Set(SkinScene.Skin(world, new() { Translation = new(1.2f, 0, -0.6f), Scale = new(0.4f) })).Set(Until(5));
+			world.Entity().Set(Transform.FromXYZ(0, 2, 3)).Set<ShadowLodOrigin>();
+		}
+
 		// Behind the cameras: its shadow is in view.
 		Add<StandardMaterial>(Mesh.Cuboid(), Color.Green, new(-2, 5, 5.5f));
 
@@ -132,6 +146,8 @@ internal static class WholeScene
 			app.AddResource(new Time { Frame = 1 / 60f });
 			main.Set(new Bloom()).Set(new AutoExposure { CompensationCurve = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -2), new(8, 1))) }).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new Smaa()).Set(new ContrastAdaptiveSharpening()).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
+			if (isLarge)
+				above.Set<OcclusionCulling>();
 			sprites.Set(new ChromaticAberration { ColorLut = photo }).Set(new LensDistortion()).Set(new Vignette()).Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
 			main.Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings());
 			world.Entity().Set(new Atmosphere());

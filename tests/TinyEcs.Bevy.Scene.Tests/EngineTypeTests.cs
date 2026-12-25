@@ -55,6 +55,7 @@ public class EngineTypeTests : SceneHarness
 			new Sprite { ImageMode = SpriteImageMode.Scale(SpriteScalingMode.FitEnd) });
 		ComesBack(Anchor.TopRight);
 		ComesBack(new NoFrustumCulling());
+		ComesBack(new VisibilityRange { StartMargin = new(1, 2), EndMargin = new(3, 4), UseAabb = true }, VisibilityRange.Abrupt(5, float.PositiveInfinity), default);
 		ComesBack(new SpritePickingCamera());
 		ComesBack(new Text2d("Grüße\n\"x\"") { FontSize = 7, Justify = Justify.Right, Color = Color.Red });
 		ComesBack(new Text2dSpan("part") { FontSize = 7, Color = Color.Red }, new Text2dSpan("as its parent"));
@@ -121,6 +122,8 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new NoWireframe());
 		ComesBack(new WireframeColor { Color = Color.Green });
 		ComesBack(new NotShadowReceiver());
+		ComesBack(new ShadowLodOrigin());
+		ComesBack(new OcclusionCulling());
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });
 		ComesBack(new ScreenSpaceAmbientOcclusion { Radius = 2, QualityLevel = ScreenSpaceAmbientOcclusionQualityLevel.Ultra });

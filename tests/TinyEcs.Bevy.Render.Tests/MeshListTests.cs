@@ -42,7 +42,9 @@ public class MeshListTests
 			var kept = render.GetResource<MeshList<T>>();
 			_new.Settle(_app, kept.Materials, render.GetResource<GpuMeshes>());
 			var (expected, table) = (_new.Table, kept.Table);
-			Assert.Equal(expected.Groups, table.Groups);
+			// With ranges a number in a key is that of a mesh with its range, among some that are gone in the kept one: only the order counts.
+			Assert.Equal(expected.Groups.Select((group, i) => KeyOf(_new, group, i)), table.Groups.Select((group, i) => KeyOf(kept, group, i)));
+			Assert.Equal(expected.Ranges, table.Ranges);
 			Assert.Equal(expected.Count, table.Count);
 			Assert.Equal(expected.Worlds[..table.Count], table.Worlds[..table.Count]);
 			Assert.Equal(expected.Bounds[..table.Count], table.Bounds[..table.Count]);
@@ -57,6 +59,9 @@ public class MeshListTests
 			if (render.GetResource<Mesh3dDrawer<T>>().IsOnGpu)
 				CheckGpu(device, kept, render.GetResource<GpuMeshes>());
 		}
+
+		private static (ulong, int, int, long) KeyOf(MeshList<T> list, MeshGroup group, int i)
+			=> (list.Table.Ranges.Count == 0 ? group.Key : group.Key & ~(ulong)(MeshList<T>.Unshadowed - 1), group.First, group.Count, list.MeshOf(i));
 
 		// What the shaders read is that too, whoever culled in the frames before.
 		private static void CheckGpu(BlankDevice device, MeshList<T> list, GpuMeshes meshes)
@@ -93,7 +98,9 @@ public class MeshListTests
 	[InlineData(3)]
 	[InlineData(4, true)]
 	[InlineData(5, true)]
-	public void KeptListIsThatOfANewOne(int seed, bool changesHands = false)
+	[InlineData(6, false, true)]
+	[InlineData(7, true, true)]
+	public void KeptListIsThatOfANewOne(int seed, bool changesHands = false, bool hasRanges = false)
 	{
 		var random = new Random(seed);
 		using var scene = new MeshScene(seed == 1 ? null : 2, 300, meshes: 12);
@@ -121,7 +128,7 @@ public class MeshListTests
 			ref var at = ref thing.Get<Transform>();
 			var parent = parents[random.Next(3)];
 			var (mesh, material) = (random.Next(scene.Meshes.Length), random.Next(scene.Standard.Length));
-			var what = random.Next(30);
+			var what = random.Next(hasRanges ? 33 : 30);
 			switch (what)
 			{
 				case 0 or 1: at.Translation += new Vector3(random.Next(-9, 10), random.Next(-9, 10), random.Next(-9, 10)) / 4; break;
@@ -195,6 +202,13 @@ public class MeshListTests
 						scene.Lights[2].Get<SpotLight>().ShadowMapsEnabled = isOn && random.Next(2) == 0;
 					}
 					break;
+				case 30: Toggle(thing, VisibilityRange.Abrupt(0, random.Next(5) * 4)); break;
+				case 31: thing.Set(new VisibilityRange { EndMargin = new(random.Next(3), 3 + random.Next(3) * 5), UseAabb = random.Next(2) == 0 }); break;
+				// One that never was, on many: these make what is gone be forgotten.
+				case 32:
+					foreach (var one in things.Take(random.Next(80)))
+						one.Set(VisibilityRange.Abrupt(0, random.NextSingle() * 30));
+					break;
 			}
 			return what.ToString();
 		}
@@ -214,7 +228,7 @@ public class MeshListTests
 				standard.Check(scene.Device);
 				stripes.Check(scene.Device);
 				onGpu += scene.H.Render.App.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu ? 1 : 0;
-				if (!scene.Drops && scene.Culling.Mode == CullingMode.Never)
+				if (!hasRanges && !scene.Drops && scene.Culling.Mode == CullingMode.Never)
 				{
 					var expected = scene.Expected();
 					Assert.Equal(expected, scene.Actual());

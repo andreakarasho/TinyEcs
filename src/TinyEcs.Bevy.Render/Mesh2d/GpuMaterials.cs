@@ -156,7 +156,8 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <summary>Of <c>@group(1)</c> with the <see cref="JointBuffers"/>, once <see cref="TryBindJoints"/> said yes.</summary>
 	public BindGroupLayoutId JointLayout => _jointLayout;
 
-	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/>, <see cref="MaterialTraits.Refracts"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
+	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/>, <see cref="MaterialTraits.Refracts"/> or <see cref="MaterialTraits.NeedsTangents"/>, or a
+	/// <see cref="MaterialTraits.DepthBias"/> above 0 where it was not.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>By the index of its handle, for one that is there.</summary>
@@ -301,7 +302,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		{
 			var before = material.Traits;
 			material.Traits = TKind.Traits(material.Value);
-			if ((before.Alpha, before.Refracts, before.NeedsTangents) != (material.Traits.Alpha, material.Traits.Refracts, material.Traits.NeedsTangents))
+			if ((before.Alpha, before.Refracts, before.NeedsTangents, before.DepthBias > 0) != (material.Traits.Alpha, material.Traits.Refracts, material.Traits.NeedsTangents, material.Traits.DepthBias > 0))
 				ListVersion++;
 			var variant = VariantOf(material.Traits.Features);
 			if (material.Variant != variant)

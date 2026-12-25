@@ -72,6 +72,7 @@ sealed class ScenePlugin : IPlugin
 			SpawnBalls(commands, meshes.Value, materials.Value);
 			SpawnPaint(commands, images.Value, materials.Value);
 			SpawnPanes(commands, meshes.Value, materials.Value);
+			SpawnLevels(commands, meshes.Value, materials.Value);
 			SpawnLights(commands, meshes.Value, materials.Value, Sun);
 			SpawnSurroundings(commands, images.Value);
 			commands.Spawn()
@@ -150,6 +151,16 @@ sealed class ScenePlugin : IPlugin
 			commands.Spawn().Insert(new Mesh3d { Mesh = pane }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColor = color, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None, DoubleSided = true }) })
 				.Insert(new Transform { Translation = new(2.4f, 0.5f, 2.6f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turned), Scale = Vector3.One })
 				.Insert<NotShadowCaster>().Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Oit });
+	}
+
+	// A row of balls that are cubes from afar, so that one sees where one takes the place of the other.
+	private static void SpawnLevels(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		var (ball, cube, material) = (meshes.Add(Mesh.Sphere(0.3f)), meshes.Add(Mesh.Cuboid(0.5f, 0.5f, 0.5f)), materials.Add(Color.FromHex(0x60B070FF)));
+		for (var i = 0; i < 8; i++)
+			foreach (var (mesh, range) in new[] { (ball, new VisibilityRange { EndMargin = new(9, 13) }), (cube, new() { StartMargin = new(9, 13), EndMargin = new(1000, 1000) }) })
+				commands.Spawn().Insert(new Mesh3d { Mesh = mesh }).Insert(new MeshMaterial3d<StandardMaterial> { Material = material }).Insert(Transform.FromXYZ(-1.9f - i * 0.25f, 0.3f, 2.5f - i * 1.6f)).Insert(range)
+					.Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Fade });
 	}
 
 	// Rougher to the right: copper, gold and silver, which show little but what is around them.

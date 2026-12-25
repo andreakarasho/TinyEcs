@@ -981,6 +981,8 @@ public sealed class BlankDeviceTests
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
 					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+				if (asksGpuToCull && device.CanDrawIndirect)
+					camera.Set<OcclusionCulling>();
 			}
 			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new LensDistortion()).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
@@ -1001,6 +1003,7 @@ public sealed class BlankDeviceTests
 			Bars();
 			Faces();
 			Cubes(photo, picture);
+			Ranges();
 			Lights(photo, small, hasPointShadows);
 			Probes(sky.Image, hasMaps: hasPointShadows);
 			_h.Spawn(Screenshot.PrimaryWindow());
@@ -1123,6 +1126,16 @@ public sealed class BlankDeviceTests
 						face.Set(SkinScene.Skin(World, new()));
 					_things.Add(face.ID);
 				}
+			}
+		}
+
+		/// <summary>Of each kind of mesh some that fade and some that do not.</summary>
+		private void Ranges()
+		{
+			foreach (var (i, thing) in _things.Where(World.Has<Mesh3d>).ToArray().Index())
+			{
+				if (i % 3 > 0)
+					World.Entity(thing).Set(i % 3 == 1 ? new VisibilityRange { EndMargin = new(i, i + 5) } : VisibilityRange.Abrupt(1, 20 + i));
 			}
 		}
 
@@ -1264,6 +1277,7 @@ public sealed class BlankDeviceTests
 				Bars();
 				Faces();
 			}
+			Ranges();
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
@@ -1339,6 +1353,7 @@ public sealed class BlankDeviceTests
 		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays, asksGpuToCull);
 		scene.Run();
 		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
+		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("occlusion culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(hasIndirect, scene.Passes.Remove("auto exposure"));

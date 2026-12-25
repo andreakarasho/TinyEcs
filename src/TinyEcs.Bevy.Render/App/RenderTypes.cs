@@ -84,6 +84,7 @@ public static class RenderTypes
 			.RegisterType(nameof(RenderLayers), json.RenderLayers)
 			.RegisterType(nameof(Visibility), json.Visibility)
 			.RegisterType(nameof(NoFrustumCulling), json.NoFrustumCulling)
+			.RegisterType(nameof(VisibilityRange), json.VisibilityRange)
 			.RegisterType(nameof(Pickable), json.Pickable)
 			.RegisterType(nameof(SpritePickingCamera), json.SpritePickingCamera)
 			.RegisterType(nameof(FreeCamera), json.FreeCamera)
@@ -183,6 +184,7 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(RenderLayers))]
 [JsonSerializable(typeof(Visibility))]
 [JsonSerializable(typeof(NoFrustumCulling))]
+[JsonSerializable(typeof(VisibilityRange))]
 [JsonSerializable(typeof(Pickable))]
 [JsonSerializable(typeof(SpritePickingCamera))]
 [JsonSerializable(typeof(FreeCamera))]

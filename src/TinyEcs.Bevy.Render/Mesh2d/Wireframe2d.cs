@@ -76,6 +76,9 @@ internal static class Wires
 		@group(2) @binding(0) var<uniform> color: vec4f;
 
 		@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+		#ifdef VISIBILITY_RANGE_DITHER
+			tinyecs_visibility_range_dither(in);
+		#endif
 			return vec4f(color.rgb, 1);
 		}
 		""";
