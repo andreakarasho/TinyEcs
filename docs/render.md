@@ -2149,6 +2149,7 @@ config.DefaultColor = Color.Srgb(1, 1, 0);         // of those without a Wirefra
 - They have no light, cast no shadow and are not in the [prepass](#the-prepass). Bloom, TAA and the tone curve of a camera with `Hdr` change them as anything else.
 - In 2D the edges lie a least step in front of their mesh, so they show through another mesh or a sprite that covers it at the same Z. Give what is to cover them a higher Z.
 - In 3D they lie 128 steps of depth in front, so a `DepthBias` of a material below that does not hide them.
+- They belong to what is seen through [glass](#glass-and-leaves), its own as well: rough glass blurs them, and thick glass shows them twice. In Bevy they are drawn after it.
 - Each colour is a material of its own: do not animate it on many meshes.
 - They need a GPU that draws lines, `RenderDevice.CanDrawLines`. Vulkan, Direct3D 12 and Metal do, a phone may not. Where it does not, the plugins report that and do nothing.
 

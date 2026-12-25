@@ -294,6 +294,22 @@ public sealed class TransmissionTests : LitScene
 			ShowsLight(OfWall((n, v, _) => LightMath.Glass(values, n, v, Vector3.One), x, y), x, y);
 	}
 
+	/// <summary>Fog of the second camera lies over what the first one drew, too, as it does over something solid.</summary>
+	[GpuTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FogCoversWhatAnotherCameraShowsThroughGlass(bool isMask)
+	{
+		Behind(Everywhere());
+		var second = SpawnCamera(At(0, 0, 5), order: 1);
+		World.Entity(second).Set(Msaa.Off).Set(RenderLayers.Layer(1)).Set(new DistanceFog { Color = Color.Red, Falloff = FogFalloff.Linear(0, 1) });
+		_h.Get<Camera>(second).ClearColor = ClearColorConfig.None;
+		World.Entity(Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), Clear with { AlphaMode = isMask ? AlphaMode.Mask(0.5f) : AlphaMode.Opaque })).Set(RenderLayers.Layer(1));
+		Frame();
+		foreach (var (x, y) in s_places)
+			Assert.Equal((255, 0, 0, 255), Pixel(x, y));
+	}
+
 	/// <summary>Along the surface a clearcoat takes most of the light, also of that which comes from behind.</summary>
 	[GpuFact]
 	public void ClearcoatDimsWhatComesThrough()
