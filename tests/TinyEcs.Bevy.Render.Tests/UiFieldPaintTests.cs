@@ -232,4 +232,35 @@ public sealed class UiFieldPaintTests : UiScene
 		Spawn(kind, text, 17, kind is "wrapped" or "lines" ? 75 : 120, spaced ? new TextSpacing { Letters = 3.4f, LineHeight = 25.3f } : null);
 		CaretSelectionAndClicksAreOnTheLetters(text);
 	}
+
+	public static IEnumerable<object[]> Placed()
+	{
+		foreach (var beside in new[] { "nothing", "button", "button and gap", "button of 30 %", "scrollbar" })
+			foreach (var alignment in new[] { TextAlignment.Left, TextAlignment.Center, TextAlignment.Right })
+				foreach (var kind in new[] { "wrapped", "code", "node" })
+					if (beside != "nothing" || alignment != TextAlignment.Left)
+						yield return [kind, beside, alignment];
+	}
+
+	// The lines are as wide as what is beside them leaves, and stand at the left, in the middle or at the right of the widest.
+	[GpuTheory]
+	[MemberData(nameof(Placed))]
+	public void TextBesideAChildAndAligned(string kind, string beside, TextAlignment alignment)
+	{
+		Start(size: Size);
+		var text = kind switch { "node" => "HHHH", "code" => "HH\nHHH HHH\nH", _ => "HH\nHHH HHH HHHHH H\nH" };
+		Spawn(kind, text, 17, kind == "wrapped" ? 115 : 170, new TextSpacing { Letters = 3 });
+		var world = _h.App.GetWorld();
+		world.Set(_field, new TextJustify(alignment));
+		ref var node = ref world.Get<UiNode>(_field);
+		if (beside == "scrollbar")
+			(node.Overflow, node.ScrollbarWidth) = (Overflow.Scroll, 25);
+		else if (beside != "nothing")
+			world.Entity(_field).AddChild(world.Entity().Set(UiNode.Default with { Width = beside == "button of 30 %" ? Val.Percent(30) : Val.Px(25), Height = Val.Px(10) }).ID);
+		if (beside == "button and gap")
+			node.ColumnGap = Val.Px(8);
+		world.Set(_field, node);
+		Frames(3);
+		CaretSelectionAndClicksAreOnTheLetters(text);
+	}
 }

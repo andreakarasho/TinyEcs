@@ -44,6 +44,24 @@ public sealed class ActiveTextEdit : ITextEditHandler
     public int WrapWidth = 200;     // wrap column for CustomMultiline fields
     // The wrap column of a self-editable field, whose box need not be whole pixels wide.
     internal float? Wrap;
+
+    // A self-editable field whose lines break where its text has no more room.
+    internal bool Wraps;
+
+    internal void WrapAt(float width) => (Wrap, WrapWidth) = (width, (int)width);
+
+    // Where the rows of a self-editable field stand in the box of its text, which is as wide as the widest or wider.
+    internal Paint.TextAlignment Alignment;
+    internal float BoxWidth;
+
+    // What is left of a row, as the renderer has it.
+    internal float RoomOf(float rowWidth) => Alignment switch
+    {
+        Paint.TextAlignment.Center => (BoxWidth - rowWidth) / 2,
+        Paint.TextAlignment.Right => BoxWidth - rowWidth,
+        _ => 0,
+    };
+
     // The TextSpacing of the bound field, in layout units; 0 = the font's own.
     internal float LetterSpacing, LineSpacing;
     // MultilineText.Style of the bound field: the wrap must measure with the same
@@ -264,6 +282,7 @@ public sealed class ActiveTextEdit : ITextEditHandler
         var rows = TextRows;
         if (rows.Count == 0) return 0;
         row = Math.Clamp(row, 0, rows.Count - 1);
+        goalX -= RoomOf(rows[row].Width);
         var s = Display();
         var start = Math.Clamp(rows[row].Start, 0, s.Length);
         var end = Math.Min(start + rows[row].Count, s.Length);
@@ -509,9 +528,10 @@ public sealed class ActiveTextEdit : ITextEditHandler
             foreach (var r in TextRows)
             {
                 if (r.Start != lineStartIndex) continue;
+                var room = RoomOf(r.Width);
                 row = new TextEditRow
                 {
-                    X0 = 0, X1 = r.Width, BaselineYDelta = r.Height, YMin = 0, YMax = r.Height,
+                    X0 = room, X1 = room + r.Width, BaselineYDelta = r.Height, YMin = 0, YMax = r.Height,
                     NumChars = r.Count,
                 };
                 return;
@@ -527,10 +547,11 @@ public sealed class ActiveTextEdit : ITextEditHandler
         // click y, which we always pass as 0) or stb's Click can't locate the row
         // — a zero-height row contains no point, so the caret never moves.
         float w = WidthUpTo(Buffer.Length);
+        var left = RoomOf(w);
         row = new TextEditRow
         {
-            X0 = 0,
-            X1 = w,
+            X0 = left,
+            X1 = left + w,
             BaselineYDelta = lh,
             YMin = 0,
             YMax = lh,
@@ -555,16 +576,16 @@ public sealed class ActiveTextEdit : ITextEditHandler
     }
 
     // Caret pixel position for a cursor index: (x within its line, y = stacked
-    // line tops). Single-line collapses to (WidthUpTo, 0).
+    // line tops). A single line has y = 0.
     public (float X, float Y) CaretXY(int cursor)
     {
-        if (!Multiline) return (WidthUpTo(cursor), 0);
+        if (!Multiline) return (RoomOf(WidthUpTo(Buffer.Length)) + WidthUpTo(cursor), 0);
         // x is the measured advance of the row's own text up to the caret, y is the sum of
         // the rows ABOVE it — the same row table stb navigates through LayoutRow and the
         // renderer stacks by, so the bar cannot disagree with either.
         var (row, column) = RowAt(cursor);
         var start = TextRows[row].Start;
-        return (XOf(start, start + column), RowTop(row));
+        return (RoomOf(TextRows[row].Width) + XOf(start, start + column), RowTop(row));
     }
 
     public bool InsertChars(int index, ReadOnlySpan<char> chars)

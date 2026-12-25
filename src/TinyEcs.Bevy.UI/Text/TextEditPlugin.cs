@@ -522,20 +522,18 @@ public sealed class UiTextEditPlugin : IPlugin
             noWrap = wrap.IsValid() && wrap.Ref.Kind != TextWrapKind.Words;
         }
         bool wantMulti = isMulti || selfMulti;
-        // A self-editable field wraps at the width of its content box, as the layout
-        // wraps it, so the row table the caret uses IS the rendered one. Re-read every
-        // frame (the field can be resized by its owner) and fall back to "no wrap"
-        // until the geometry pass has seen the field, which is what a code field asks
-        // for anyway. Not at the width of its TEXT command: that is the widest row of
-        // the text of a frame ago, and a word typed since would not fit in it.
+        // A self-editable field wraps where the layout wraps it, so the row table the
+        // caret uses IS the rendered one. Re-read every frame (the field can be resized
+        // by its owner) and fall back to "no wrap" until the geometry pass has seen the
+        // field, which is what a code field asks for anyway.
         a.Wrap = null;
+        a.Alignment = Paint.TextAlignment.Left;
         a.WrapStyle = null;
+        a.Wraps = selfMulti && !noWrap;
         if (selfMulti)
         {
             var so = selfEdit.Value;
-            var width = so.ContentRight - so.ContentLeft;
-            a.Wrap = !noWrap && so.Active && so.Entity == e && width > 0 ? width + SelfEditGeometry.WidthMargin : int.MaxValue;
-            a.WrapWidth = (int)a.Wrap;
+            a.WrapAt(a.Wraps && so.Active && so.Entity == e ? so.RowWidth + SelfEditGeometry.WidthMargin : int.MaxValue);
         }
 
         string current;

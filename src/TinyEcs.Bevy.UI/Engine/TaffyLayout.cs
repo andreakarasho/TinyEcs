@@ -234,6 +234,11 @@ public sealed partial class TaffyLayout
 	/// <summary>The camera of the viewport an element is in; 0 for the first one, and for one that is not there.</summary>
 	public ulong CameraOf(ElementId id) => _cameras.Count > 0 && _cameras.TryGetValue(id.Id, out var camera) ? camera : 0;
 
+	/// <summary>The width a text was broken at in the last layout; 0 when it has room in one line, or is not there.</summary>
+	internal float BreakWidthOf(uint textId)
+		=> _nodes.TryGetValue(textId, out var kept) && kept.Leaf is { Config.WrapMode: TextWrapMode.Words } leaf && _boxes.TryGetValue(textId, out var box)
+			&& NaturalSize(leaf).Width > box.Width + SelfEditGeometry.WidthMargin ? box.Width : 0;
+
 	/// <summary>What the border in the layout, and the padding when asked, take from each side of an element; 0 for one that is not there.</summary>
 	internal (float Left, float Top, float Right, float Bottom) InsetsOf(ElementId id, bool withPadding)
 	{

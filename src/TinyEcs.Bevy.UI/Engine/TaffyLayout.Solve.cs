@@ -16,6 +16,8 @@ public sealed partial class TaffyLayout
 		public TextConfig Config;
 		/// The measurer's version its size is from.
 		public int Version;
+		/// Its size in one line, once it was asked for.
+		public Dimensions? Natural;
 		/// Made once per leaf: Taffy's measure callback without a closure per call.
 		public Func<Size<float?>, Size<AvailableSpace>, Size<float>> Measure = null!;
 	}
@@ -89,9 +91,11 @@ public sealed partial class TaffyLayout
 	private LayoutOutput MeasureLeaf(LayoutInput inputs, NodeId _, TextLeaf? leaf, Style style)
 		=> Compute.ComputeLeafLayout(inputs, style, s_noCalc, leaf?.Measure ?? s_zero);
 
+	private Dimensions NaturalSize(TextLeaf leaf) => leaf.Natural ??= MeasureText(leaf.Text, leaf.Config, 0);
+
 	private Size<float> MeasureLeafText(TextLeaf leaf, Size<float?> known, Size<AvailableSpace> avail)
 	{
-		var natural = MeasureText(leaf.Text, leaf.Config, 0);
+		var natural = NaturalSize(leaf);
 		float? limit = known.Width ?? (avail.Width.IsDefinite ? avail.Width.Value : avail.Width.IsMinContent ? LongestWord(leaf) : null);
 		if (limit is float w && leaf.Config.WrapMode == TextWrapMode.Words && natural.Width > w)
 		{
@@ -273,6 +277,7 @@ public sealed partial class TaffyLayout
 						leaf.Text = e.Text!;
 						leaf.Config = e.TextConfig;
 						leaf.Version = _measurer.Version;
+						leaf.Natural = null;
 						Tree.SetStyle(r.Node, e.Style);
 					}
 				}

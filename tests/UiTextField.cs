@@ -20,11 +20,11 @@ namespace TinyEcs.Tests;
 [Collection("Ui")]
 public class UiTextFieldTests
 {
-	private static App MakeApp()
+	private static App MakeApp(ITextMeasurer measurer = null)
 	{
 		var world = new World();
 		var app = new App(world, ThreadingMode.Single);
-		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600), TextMeasurer = measurer });
 		app.AddPlugin(new UiTextEditPlugin());
 		return app;
 	}
@@ -1530,6 +1530,87 @@ public class UiTextFieldTests
 			for (var n = 0; n < 4; n++) app.Update();
 			Assert.True(app.GetResource<ActiveTextEdit>().Rows.Count == 1, $"at place {i}");
 		}
+	}
+
+	// As SimpleTextMeasurer, which breaks no lines, but as wide and high as the rows of the editor.
+	private sealed class Broken : ITextMeasurer
+	{
+		private readonly ITextEditMeasurer _m = TextEditMeasurer.For(new SimpleTextMeasurer());
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
+		{
+			if (maxWidth <= 0) return _m.MeasureText(text, fontId, fontSize, letterSpacing);
+			var rows = new System.Collections.Generic.List<TextRow>();
+			_m.WrapRows(text.ToString(), fontId, fontSize, letterSpacing, maxWidth + SelfEditGeometry.WidthMargin, null, rows);
+			return new(rows.Max(r => r.Width), rows.Sum(r => r.Height));
+		}
+	}
+
+	// The text has less room than the content box: its rows are those the layout made, while it grows from one to five.
+	[Theory]
+	[InlineData("nothing")]
+	[InlineData("button")]
+	[InlineData("button and gap")]
+	[InlineData("half")]
+	[InlineData("scrollbar")]
+	[InlineData("centred")]
+	[InlineData("right")]
+	public void The_rows_of_a_wrapped_field_are_those_of_its_text(string kind)
+	{
+		var app = MakeApp(new Broken());
+		ulong id = 0;
+		app.AddSystem((Commands c) =>
+		{
+			var field = c.Spawn().Insert(new Interaction()).Insert(new UiText("")).Insert(new TextFont { Size = 16 })
+				.Insert(new TextJustify(kind switch { "centred" => TextAlignment.Center, "right" => TextAlignment.Right, _ => TextAlignment.Left }))
+				.Insert<TextInput>().Insert(new EditableText { Multiline = true })
+				.Insert(UiNode.Default with
+				{
+					PositionType = PositionType.Absolute, Width = Val.Px(200), Height = Val.Px(150), ColumnGap = kind == "button and gap" ? Val.Px(10) : null,
+					Overflow = kind == "scrollbar" ? Overflow.Scroll : default, ScrollbarWidth = kind == "scrollbar" ? 30 : 0,
+				});
+			id = field.Id;
+			if (kind is "button" or "button and gap" or "half")
+				field.AddChild(c.Spawn().Insert(UiNode.Default with { Width = kind == "half" ? Val.Percent(50) : Val.Px(40), Height = Val.Px(20) }));
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = id;
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		var context = app.GetResource<UiLayoutContext>();
+		var most = 0;
+		foreach (var letter in "some words that go on and on, for more than one row")
+		{
+			Type(app, letter.ToString());
+			var box = context.LastCommands.ToArray().First(c => c.CommandType == RenderCommandType.Text).BoundingBox;
+			Assert.True(MathF.Round(box.Height / edit.LineHeight) == edit.Rows.Count, $"{edit.Value}: {box.Height} high, {edit.Rows.Count} rows");
+			most = Math.Max(most, edit.Rows.Count);
+			for (var i = 0; i < edit.Length; i++)
+			{
+				if (edit.Value[i] == ' ') continue; // at the end of a row it has no width
+				var (x, y) = edit.CaretXY(i);
+				Assert.InRange(x, -0.01f, box.Width + 0.01f);
+				TextEdit.Click(edit, edit.State, x + 1, y + 1);
+				Assert.Equal(i, edit.State.Cursor);
+			}
+			SetCaret(edit, edit.Length);
+			foreach (var row in edit.TextRows)
+			{
+				var room = box.Width - row.Width;
+				Assert.Equal(kind switch { "centred" => room / 2, "right" => room, _ => 0 }, edit.CaretXY(row.Start).X, 0.01f);
+			}
+		}
+		Assert.InRange(most, 2, 5);
+
+		// The click that brings the focus finds the same rows.
+		var last = edit.TextRows[^1].Start;
+		var (left, top) = edit.CaretXY(last);
+		var overlay = app.GetResource<SelfEditOverlay>();
+		app.GetResource<InputFocus>().Entity = 0;
+		app.Update();
+		Click(app, overlay.TextX + left + 1, overlay.TextY + top + 1);
+		app.Update();
+		Assert.Equal((id, last), (edit.Entity, edit.State.Cursor));
 	}
 
 	// The rule of ITextMeasurer: spacing is between letters, none behind the last.
