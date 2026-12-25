@@ -416,6 +416,31 @@ s.LogicalSize  = new Vector2(1280, 720);   // what your code positions in
 s.PhysicalSize = new Vector2(2560, 1440);  // backing framebuffer (for HiDPI)
 ```
 
+### Fingers
+
+With `UiRenderPlugin` and the fingers of a touch screen in `Touches` (with SDL
+`SdlWindowPlugin { Touch = true }`, see [render.md](render.md#touch)) the UI works with a finger as
+with the left button of a mouse: it taps, moves windows and sliders, drags scrollbars, puts the caret
+into a text and selects in it. Elements get the same events. What is different:
+
+- **Dragging scrolls.** A finger that moves more than 8 px in a box that has something to scroll that
+  way scrolls it, with what is in it under the finger. The press is given up: there is no
+  `UiClick`. A slider and the text that is being edited keep the drag, and so does a gesture that
+  holds the `UiGestureGate`: claim it at the press if you drag something of your own in a scroll box.
+  A window whose list is dragged stays where it is. It does not go on by itself after the finger is lifted.
+- **One finger at a time.** The first one that is put down on an element is the pointer until it is
+  lifted, and others do nothing. One that is put down where no element is only closes popups and ends the
+  editing of a text: with a thumb on the world, the other hand can use the buttons. For all fingers at once
+  there are the `PointerPress`, `PointerDrag` ... of [picking](render.md#picking).
+- **Nothing hovers** once the finger is lifted: an element gets its `UiOut`, until the mouse is used again.
+- The game sees no mouse. `Res<UiFinger>` has the `Id` of the finger that is on the UI: a game that
+  reads `Touches` leaves that one alone.
+
+A gesture of your own that reads the raw mouse takes the system parameter `UiMouse` instead of
+`Res<MouseInput>`: its `Value` is the mouse, or what the finger does as one. A host without
+`UiRenderPlugin` adds `UiFingerPlugin`, and says which `Window` is that of the UI. Bevy has no scrolling
+by a finger.
+
 ## `UiScale`
 
 Global multiplier applied to every pixel-typed `Val` before layout, plus to

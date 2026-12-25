@@ -44,7 +44,7 @@ public sealed class UiResizablePlugin : IPlugin
 	}
 
 	private static void ResizeDrag(
-		Res<MouseInput> mouse,
+		UiMouse mouse,
 		ResMut<UiGestureGate> gate,
 		Local<Anchor> anchor,
 		UiGesturePick pick,

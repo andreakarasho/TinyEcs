@@ -77,11 +77,18 @@ public sealed class UiRenderPlugin : IPlugin
 			app.AddResource(new InputFocus());
 
 		var target = Target;
+		app.AddPlugin(new UiFingerPlugin());
+		app.AddSystem((Query<View<Window>, With<PrimaryWindow>> primary, ResMut<UiFinger> finger) =>
+		{
+			finger.Value.PrimaryWindow = PickingPlugin.PrimaryOf(primary);
+			// Of an image too it is the primary one.
+			finger.Value.Window = target.Window != 0 ? target.Window : finger.Value.PrimaryWindow;
+		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Before(UiFingerPlugin.Set).Build();
 		app.AddSystem((
 			Query<View<Window>> windows,
 			Query<View<Window>, With<PrimaryWindow>> primary,
 			Res<Assets<Image>> images,
-			Res<MouseInput> mouse,
+			UiMouse mouse,
 			Res<UiScale> scale,
 			Res<UiZoom> zoom,
 			ResMut<UiSurface> surface,
@@ -99,7 +106,7 @@ public sealed class UiRenderPlugin : IPlugin
 			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
 			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary);
 			context.Value.ScrollDelta = new(0, isOutside ? 0 : mouse.Value.Wheel);
-		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
+		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).After(UiFingerPlugin.Set).Build();
 
 		if (target.Image == default)
 			AddPicking(app, target);
