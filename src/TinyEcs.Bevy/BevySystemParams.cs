@@ -288,11 +288,18 @@ public class Local<T> : ISystemParam where T : new()
 /// own before it, or an event seen while that does not hold is gone for the condition.
 /// </para>
 /// </summary>
-public class EventReader<T> : ISystemParam where T : notnull
+public class EventReader<T> : ISystemParam, IAddedParam where T : notnull
 {
 	private EventChannel<T>? _channel;
 	private readonly List<T> _events = new();
 	private ulong _next;
+
+	// Those are only sent while somebody listens, and this one does before its system has run.
+	void IAddedParam.OnAdded(App app)
+	{
+		if (default(T) is IChannelOwner)
+			app.GetOrCreateEventChannel<T>();
+	}
 
 	public void Initialize(App app)
 	{

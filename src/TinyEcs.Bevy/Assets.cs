@@ -14,8 +14,48 @@ public readonly record struct Handle<T>(uint Index, uint Generation)
 	public override int GetHashCode() => (int)(Index * 397 ^ Generation);
 }
 
+/// <summary>What an <see cref="AssetEvent{T}"/> tells.</summary>
+public enum AssetEventKind
+{
+	/// <summary>It was added.</summary>
+	Added,
+	/// <summary>It was changed: <see cref="Assets{T}.GetMut"/> was called for it, or its file was read again.</summary>
+	Modified,
+	/// <summary>It was removed.</summary>
+	Removed,
+	/// <summary>An <see cref="AssetServer"/> has loaded it and all that it names: see <see cref="AssetServer.IsLoadedWithDependencies"/>. Again each time its file was read again.</summary>
+	LoadedWithDependencies,
+}
+
+/// <summary>
+/// Event: something happened to an asset in the <see cref="Assets{T}"/> of the app, whoever did it. It may be read from the next stage on. Who begins to read gets
+/// <see cref="AssetEventKind.Added"/> for all that is there already.
+/// </summary>
+/// <param name="Kind">What.</param>
+/// <param name="Handle">Of the asset.</param>
+public readonly record struct AssetEvent<T>(AssetEventKind Kind, Handle<T> Handle) : IChannelOwner where T : notnull
+{
+	void IChannelOwner.Created(App app, IEventChannel channel)
+	{
+		if (app.HasResource<Assets<T>>())
+			app.GetResource<Assets<T>>().Tell((EventChannel<AssetEvent<T>>)channel);
+	}
+}
+
+/// <summary>An event that is told when somebody asks for it first.</summary>
+internal interface IChannelOwner
+{
+	void Created(App app, IEventChannel channel);
+}
+
+/// <summary>A resource that is told when it is one.</summary>
+internal interface IAddedResource
+{
+	void Added(App app);
+}
+
 /// <summary>Assets of one type, addressed by <see cref="Handle{T}"/>. Handles are not reference-counted.</summary>
-public sealed class Assets<T> where T : notnull
+public sealed class Assets<T> : IAddedResource where T : notnull
 {
 	private struct Slot
 	{
@@ -31,6 +71,8 @@ public sealed class Assets<T> where T : notnull
 	// Who gives out handles needs only these two, and their lock: an AssetServer does it while other systems read the slots.
 	private readonly Stack<Handle<T>> _free = new();
 	private uint _given;
+	/// <summary>Null while nobody reads the events.</summary>
+	private EventChannel<AssetEvent<T>>? _events;
 
 	/// <summary>Number of assets in the store.</summary>
 	public int Count { get; private set; }
@@ -40,6 +82,27 @@ public sealed class Assets<T> where T : notnull
 
 	/// <summary>Called for each asset that was removed.</summary>
 	internal Action<Handle<T>>? Removed;
+
+	/// <summary>Whether somebody reads the events.</summary>
+	internal bool IsHeard => _events is not null;
+
+	void IAddedResource.Added(App app)
+	{
+		if (app.FindEventChannel<AssetEvent<T>>() is { } events)
+			Tell(events);
+	}
+
+	/// <summary>Sends events from now on, and one for each asset that is there.</summary>
+	internal void Tell(EventChannel<AssetEvent<T>> events)
+	{
+		if (Interlocked.Exchange(ref _events, events) == events)
+			return;
+		for (var i = 0u; i < _slots.Length; i++)
+			if (_slots[i].Used)
+				Send(AssetEventKind.Added, new(i, _slots[i].Generation));
+	}
+
+	internal void Send(AssetEventKind kind, Handle<T> handle) => _events?.Enqueue(new(kind, handle));
 
 	/// <summary>Stores an asset and returns its handle.</summary>
 	public Handle<T> Add(T asset)
@@ -70,6 +133,7 @@ public sealed class Assets<T> where T : notnull
 		(slot.Value, slot.Generation, slot.Used) = (asset, handle.Generation, true);
 		Count++;
 		MarkChanged(handle.Index);
+		Send(AssetEventKind.Added, handle);
 	}
 
 	/// <summary>Takes a handle back that never got its asset. Any thread may do it.</summary>
@@ -102,6 +166,7 @@ public sealed class Assets<T> where T : notnull
 		if (!Contains(handle))
 			throw new KeyNotFoundException($"No asset for {handle}.");
 		MarkChanged(handle.Index);
+		Send(AssetEventKind.Modified, handle);
 		return ref _slots[handle.Index].Value;
 	}
 
@@ -119,6 +184,7 @@ public sealed class Assets<T> where T : notnull
 		Changes++;
 		Release(handle);
 		_removed.Add(handle);
+		Send(AssetEventKind.Removed, handle);
 		Removed?.Invoke(handle);
 		return true;
 	}
