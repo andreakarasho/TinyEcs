@@ -199,6 +199,34 @@ public class UiFingerTests
 	}
 
 	[Fact]
+	public void AnIdThatComesBackAndIsLiftedInTheSameFrameClicksTwice()
+	{
+		Node("a", 10, 10, 50, 20);
+		Node("b", 100, 10, 50, 20);
+		Frame();
+		Frame(Down(20, 20));
+		Assert.Equal(["a click", "a up"], Frame(Up(20, 20), Down(110, 20), Up(110, 20)));
+		Assert.Equal(["a out", "b down", "b over", "b click", "b up", "b out"], (string[])[.. Frame(), .. Frame(), .. Frame(), .. Frame()]);
+		// One that scrolled stays where it was last.
+		var list = List(10, 40);
+		Frame();
+		Frame();
+		Frame(Down(20, 70));
+		Frame(Move(20, 50));
+		Frame(Up(20, 50), Down(110, 20), Up(110, 20));
+		Assert.Equal(20, Scrolled(list));
+	}
+
+	[Fact]
+	public void ASecondLiftOfAFingerSwallowsNoClick()
+	{
+		Node("a", 10, 10, 50, 20);
+		Frame();
+		Frame(Down(20, 20));
+		Assert.Equal(["a click", "a up"], Frame(Up(20, 20), Up(20, 20)));
+	}
+
+	[Fact]
 	public void OneThatIsLostClicksNothingBesideAnother()
 	{
 		Node("a", 10, 10, 50, 20);

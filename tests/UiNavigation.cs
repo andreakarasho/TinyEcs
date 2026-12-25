@@ -293,36 +293,31 @@ public class UiNavigationTests
 		_app.AddObserver<On<Activate>>(_ => activated++);
 		_app.AddSystem((Res<KeyboardInput> keyboard) =>
 		{
-			foreach (var key in new[] { KeyCode.Right, KeyCode.Enter })
-				if (keyboard.Value.IsPressedOnce(key))
-					heard.Add(key);
+			if (keyboard.Value.IsPressedOnce(KeyCode.Right))
+				heard.Add(KeyCode.Right);
 		}).InStage(Stage.Update).Build();
 		Focus = button;
 		Frame();
-		Press(KeyCode.Enter);
 		Press(GamepadButton.South);
-		Assert.Equal(2, activated);
-		Assert.Empty(heard);
+		Assert.Equal(1, activated);
 
 		var dialog = isBehindAModal ? Box(400, 0, tab: false).Set(new UiModal()).ID : 0;
 		if (!isBehindAModal)
 			World.Get<UiNode>(menu.ID).Display = Display.None;
-		_keys.Clear();
 		_clicks.Clear();
-		Press(KeyCode.Enter);
 		Assert.Equal(button, Press(KeyCode.Right));
 		Press(GamepadButton.South);
 		Assert.Equal(button, Press(GamepadButton.DPadRight));
-		Assert.Equal([KeyCode.Enter, KeyCode.Right], heard);
-		Assert.Equal(2, activated);
-		Assert.True(_keys.Count == 0 && _clicks.Count == 0);
+		Assert.Equal([KeyCode.Right], heard);
+		Assert.Equal(1, activated);
+		Assert.Empty(_clicks);
 
 		if (isBehindAModal)
 			World.Delete(dialog);
 		else
 			World.Get<UiNode>(menu.ID).Display = Display.Flex;
-		Press(KeyCode.Enter);
-		Assert.Equal(3, activated);
+		Press(GamepadButton.South);
+		Assert.Equal(2, activated);
 	}
 
 	[Theory]

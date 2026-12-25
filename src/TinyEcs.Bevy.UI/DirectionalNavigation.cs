@@ -149,7 +149,7 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 	}
 
 	/// <summary>Whether it is hidden, or behind an open <see cref="UiModal"/>.</summary>
-	internal bool IsOutOfReach(ulong entity) => _stops.IsOutOfReach(entity);
+	internal bool IsOutOfReach(ulong entity) => _stops.Hidden(entity) || _pick.InertUnder(entity) != 0;
 
 	/// <summary>Whether the items of a group lie side by side.</summary>
 	internal bool IsRow(ulong group)

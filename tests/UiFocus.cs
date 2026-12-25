@@ -44,6 +44,45 @@ public class UiFocusTests
 		kb.SetSnapshot([]); kb.Update(0f); app.Update();
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void A_focus_behind_a_modal_still_hears_the_escape_that_closes_it(bool inherited)
+	{
+		var app = MakeApp();
+		var ids = Spawn(app, (c, ids) =>
+		{
+			var menu = c.Spawn().Insert(new UiNode());
+			var button = c.Spawn().Insert(new UiNode());
+			menu.AddChild(button);
+			(inherited ? menu : button).Insert(new UiKeyCapture(UiKeys.Activate));
+			ids.Add(button.Id);
+			ids.Add(c.Spawn().Insert(new UiNode()).Insert(new UiModal()).Id);
+		});
+		app.AddObserver<On<FocusedKey>, Commands>((t, c) =>
+		{
+			if (t.Event.Key == KeyCode.Escape && c.Exists(ids[1]))
+				c.Entity(ids[1]).Despawn();
+		});
+		app.GetResource<InputFocus>().Entity = ids[0];
+		Press(app, KeyCode.Escape);
+		Assert.False(app.GetWorld().Exists(ids[1]));
+	}
+
+	[Fact]
+	public void A_hidden_key_sink_of_the_app_takes_its_keys()
+	{
+		var app = MakeApp();
+		var sink = Spawn(app, (c, ids) => ids.Add(c.Spawn().Insert(new UiNode { Display = Display.None }).Insert(new UiKeyCapture(UiKeys.Arrows)).Id))[0];
+		var (heard, left) = (new List<KeyCode>(), false);
+		app.AddObserver<On<FocusedKey>>(t => heard.Add(t.Event.Key));
+		app.AddSystem((Res<KeyboardInput> kb) => left |= kb.Value.IsPressedOnce(KeyCode.Up)).InStage(BevyStage.Update).Build();
+		app.GetResource<InputFocus>().Entity = sink;
+		Press(app, KeyCode.Up);
+		Assert.Equal([KeyCode.Up], heard);
+		Assert.False(left);
+	}
+
 	[Fact]
 	public void Tab_walks_tab_index_order_and_wraps_with_shift_tab_back()
 	{

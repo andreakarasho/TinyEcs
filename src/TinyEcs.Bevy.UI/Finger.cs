@@ -77,7 +77,7 @@ public sealed class UiFinger
 
 	private Phase _phase;
 	private readonly List<(ulong Id, bool IsGone)> _onUi = [];
-	// As it was put down; with the place where it was lifted, if that is known already.
+	// As it was last; at first, where it was put down, or lifted if that is known already.
 	private Touch _finger;
 	private bool _isOnElement, _isUp;
 	// What it went down on, 0 when that is not to be scrolled by it. Where it was last, and how far the box was scrolled.
@@ -106,7 +106,7 @@ public sealed class UiFinger
 				if (here is { } touch)
 				{
 					// First the way, as all of a flick may come in the frame in which it is lifted.
-					_at = touch.Position;
+					(_finger, _at) = (touch, touch.Position);
 					if (_phase == Phase.Down && Vector2.Distance(_at, _finger.StartPosition) > Slop && gate.IsFree)
 						BeginScroll(queries);
 					if (_phase == Phase.Scrolling)

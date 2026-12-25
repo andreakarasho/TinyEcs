@@ -167,6 +167,14 @@ public class PickingTouchTests
 	}
 
 	[Fact]
+	public void ASecondLiftOfAFingerSwallowsNoClick()
+	{
+		Stripe("a");
+		Frame(Down(5, 1));
+		Assert.Equal(["5 a: click 1", "5 a: release"], Frame(Up(5, 1), Up(5, 1)));
+	}
+
+	[Fact]
 	public void TurnedOffWhileAFingerIsDown()
 	{
 		Stripe("a");
