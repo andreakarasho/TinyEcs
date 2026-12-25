@@ -119,11 +119,15 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	/// <summary>One that an active camera used in this frame, or in the last one.</summary>
 	private sealed class Made
 	{
-		public Handle<Image> Source, DiffuseSource;
-		/// <summary>Those of the images when it was made; the second is 0 without one.</summary>
+		public required Handle<Image> Source, DiffuseSource;
+		/// <summary>Of what is made to filter it: no string is made in a frame.</summary>
+		public required string FilterName, ViewName;
+		/// <summary>Those of the images when it was filtered; the second is 0 without one.</summary>
 		public uint SourceVersion, DiffuseVersion;
 		/// <summary>Where it is in the textures of all probes; -1 when it has its own.</summary>
 		public int Slot = -1;
+		/// <summary>Pixels along a side of what it mirrors.</summary>
+		public int Width;
 		/// <summary><c>default</c> when the GPU refused any of it: the next version of the image is another try.</summary>
 		public EnvironmentMap Map;
 		public TextureId Diffuse, Specular;
@@ -265,6 +269,17 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 		return version == Black.Version;
 	}
 
+	/// <summary>Whether a map of that version is filtered in this frame.</summary>
+	public bool IsFiltered(uint version)
+	{
+		foreach (var (made, _, _, _) in _wanted)
+		{
+			if (made.Map.Version == version)
+				return true;
+		}
+		return false;
+	}
+
 	public void Dispose()
 	{
 		foreach (var made in _made)
@@ -338,7 +353,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 		if (!made.Used && made.Map.Levels > 0 && made.Drawn == _images.FramesSent)
 		{
 			_wanted.Add((made, source, diffuse, _sides.Count));
-			AddSides(made.Map.Levels, made.Slot >= 0 ? ProbeWidth : WidthOf(source), made.DiffuseSource != default);
+			AddSides(made.Map.Levels, made.Width, made.DiffuseSource != default);
 		}
 		made.Used = true;
 	}
@@ -358,6 +373,20 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 			if (!TryGetImages(probes[i].Entity, out var light, out var source, out var diffuse))
 				continue;
 			count++;
+			if (Find(light, source, diffuse, isOfProbe: true) is { } made)
+				Use(made, source, diffuse);
+		}
+		if (count == 0)
+		{
+			ReleaseProbes();
+			return;
+		}
+		// The new ones may have the places of those that are gone.
+		_made.RemoveAll(static made => made.Slot >= 0 && !made.Used);
+		for (var i = 0; i < probes.Count; i++)
+		{
+			if (!TryGetImages(probes[i].Entity, out var light, out var source, out var diffuse))
+				continue;
 			var made = Find(light, source, diffuse, isOfProbe: true);
 			if (made is null)
 			{
@@ -368,7 +397,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 					if (Probes is { Levels: > 0, Specular.IsNull: true })
 						return;
 					MakeRoomForProbes(Math.Max(4, 2 * _probeRoom));
-					(i, count) = (-1, 0);
+					i = -1;
 					continue;
 				}
 				if (slot < 0)
@@ -378,16 +407,11 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 					_reportedProbes = true;
 					continue;
 				}
-				_made.Add(made = new()
-				{
-					Source = light.Source, DiffuseSource = light.Diffuse, SourceVersion = source.Version, DiffuseVersion = diffuse.Version, Drawn = _images.FramesSent,
-					Slot = slot, Map = new(default, default, ProbeLevels, 0),
-				});
+				made = Add(light, source, diffuse, ProbeWidth);
+				(made.Slot, made.Map) = (slot, new(default, default, ProbeLevels, 0));
 			}
 			Use(made, source, diffuse);
 		}
-		if (count == 0)
-			ReleaseProbes();
 	}
 
 	private int FreeSlot()
@@ -402,6 +426,7 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	private void MakeRoomForProbes(int count)
 	{
 		// What was drawn is drawn again into the larger ones.
+		// shortcut: when the GPU refuses those, all probes go dark, until there are fewer or none. Keep the old ones until then if that is ever seen: it takes the memory of both at once.
 		_wanted.RemoveAll(static wanted => wanted.Map.Slot >= 0);
 		_made.RemoveAll(static made => made.Slot >= 0);
 		ReleaseProbes();
@@ -438,28 +463,46 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	private Made Get(in Surroundings light, in GpuImage image, in GpuImage diffuseImage)
 		=> Find(light, image, diffuseImage, isOfProbe: false) ?? Make(light, image, diffuseImage);
 
+	// When an image is another one by now, the new one is filtered into the same textures.
 	private Made? Find(in Surroundings light, in GpuImage image, in GpuImage diffuse, bool isOfProbe)
 	{
 		foreach (var made in _made)
 		{
-			if (made.Source == light.Source && made.DiffuseSource == light.Diffuse && made.SourceVersion == image.Version && made.DiffuseVersion == diffuse.Version && made.Slot >= 0 == isOfProbe)
+			if (made.Source != light.Source || made.DiffuseSource != light.Diffuse || made.Slot >= 0 != isOfProbe)
+				continue;
+			if (made.SourceVersion == image.Version && made.DiffuseVersion == diffuse.Version)
 				return made;
+			if (isOfProbe)
+				made.Map = new(default, default, ProbeLevels, 0);
+			else if (made.Map.Levels == 0 || made.Width != WidthOf(image))
+				continue;
+			(made.SourceVersion, made.DiffuseVersion, made.Drawn) = (image.Version, diffuse.Version, _images.FramesSent);
+			return made;
 		}
 		return null;
 	}
 
+	private Made Add(in Surroundings light, in GpuImage image, in GpuImage diffuse, int width)
+	{
+		var name = NameOf(light.Source);
+		Made added = new()
+		{
+			Source = light.Source, DiffuseSource = light.Diffuse, FilterName = name + " filter", ViewName = name + " view", SourceVersion = image.Version, DiffuseVersion = diffuse.Version, Width = width, Drawn = _images.FramesSent,
+		};
+		_made.Add(added);
+		return added;
+	}
+
 	private Made Make(in Surroundings light, in GpuImage image, in GpuImage diffuseImage)
 	{
-		var source = light.Source;
-		var added = new Made { Source = source, DiffuseSource = light.Diffuse, SourceVersion = image.Version, DiffuseVersion = diffuseImage.Version, Drawn = _images.FramesSent };
-		_made.Add(added);
-		var (name, width) = (NameOf(source), WidthOf(image));
+		var (name, width) = (NameOf(light.Source), WidthOf(image));
+		var added = Add(light, image, diffuseImage, width);
 		var levels = BitOperations.Log2((uint)width) + 1;
 		const TextureUsage usage = TextureUsage.Target | TextureUsage.Sampled;
 		added.Diffuse = _device.CreateTexture(name, new(DiffuseWidth, DiffuseWidth, Format, usage, Layers: 6));
 		added.Specular = added.Diffuse.IsNull ? default : _device.CreateTexture(name, new(width, width, Format, usage, levels, Layers: 6));
-		var diffuse = added.Specular.IsNull ? default : _device.CreateView(name + " view", added.Diffuse, new(Format, Kind: ViewKind.Cube));
-		var specular = diffuse.IsNull ? default : _device.CreateView(name + " view", added.Specular, new(Format, Kind: ViewKind.Cube));
+		var diffuse = added.Specular.IsNull ? default : _device.CreateView(added.ViewName, added.Diffuse, new(Format, Kind: ViewKind.Cube));
+		var specular = diffuse.IsNull ? default : _device.CreateView(added.ViewName, added.Specular, new(Format, Kind: ViewKind.Cube));
 		added.Map = new(diffuse, specular, levels, ++_version);
 		if (specular.IsNull)
 			Release(added);
@@ -483,16 +526,15 @@ internal sealed unsafe class EnvironmentMaps : IDisposable
 	{
 		if (_sides.Buffer.IsNull || !_pipelines.TryGet(_specular, out var specular) || !_pipelines.TryGet(_diffuse, out var diffuse))
 			return false;
-		var name = NameOf(made.Source);
-		var group = _device.CreateBindGroup(name + " filter", _layout, [new(0, _sides.Buffer, size: SideSize), new(1, source.View), new(2, Sampler)]);
+		var group = _device.CreateBindGroup(made.FilterName, _layout, [new(0, _sides.Buffer, size: SideSize), new(1, source.View), new(2, Sampler)]);
 		if (group.IsNull)
 			return false;
-		var ofDiffuse = made.DiffuseSource == default ? group : _device.CreateBindGroup(name + " filter", _layout, [new(0, _sides.Buffer, size: SideSize), new(1, diffuseSource.View), new(2, Sampler)]);
+		var ofDiffuse = made.DiffuseSource == default ? group : _device.CreateBindGroup(made.FilterName, _layout, [new(0, _sides.Buffer, size: SideSize), new(1, diffuseSource.View), new(2, Sampler)]);
 		var (isDrawn, firstLayer) = (ofDiffuse.IsNotNull, 6 * Math.Max(made.Slot, 0));
 		for (var i = 0; isDrawn && i < 6 * (made.Map.Levels + 1); i++)
 		{
 			var isDiffuse = i >= 6 * made.Map.Levels;
-			var target = _device.CreateView(name + " view", isDiffuse ? made.Slot >= 0 ? _probesDiffuse : made.Diffuse : made.Slot >= 0 ? _probesSpecular : made.Specular,
+			var target = _device.CreateView(made.ViewName, isDiffuse ? made.Slot >= 0 ? _probesDiffuse : made.Diffuse : made.Slot >= 0 ? _probesSpecular : made.Specular,
 				new(Format, isDiffuse ? 0 : i / 6, Layer: firstLayer + i % 6));
 			if (target.IsNull)
 			{

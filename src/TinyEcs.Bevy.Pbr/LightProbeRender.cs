@@ -325,7 +325,8 @@ internal sealed unsafe class LightProbes : IDisposable
 				_probes.Add(Of(probe) with
 				{
 					Intensity = light.Intensity,
-					Rotation = (Skybox.RotationOf(light.Rotation).AsQuaternion() * RotationOf(probe)).AsVector4(),
+					// The sky of the atmosphere stays where it is. Bevy turns it with the box.
+					Rotation = light.Source == AtmosphereRender.Around ? Quaternion.Identity.AsVector4() : (Skybox.RotationOf(light.Rotation).AsQuaternion() * RotationOf(probe)).AsVector4(),
 					Bounds = ExtractedLight.IsFinite(bounds) ? bounds : new(-1),
 					Layer = slot,
 					Center = probe.World.Translation,
@@ -384,8 +385,13 @@ internal sealed unsafe class LightProbes : IDisposable
 		return new() { X = new(m.M11, m.M21, m.M31, m.M41), Y = new(m.M12, m.M22, m.M32, m.M42), Z = new(m.M13, m.M23, m.M33, m.M43), Fade = Vector3.One / Vector3.Max(probe.Falloff, new(1e-4f)) };
 	}
 
-	// From the world to its box.
-	private static Quaternion RotationOf(in ExtractedProbe probe) => Matrix4x4.Decompose(probe.World, out _, out var rotation, out _) ? Quaternion.Conjugate(rotation) : Quaternion.Identity;
+	// From the world to its box. One that a parent bends is no turn: the nearest one keeps its z axis.
+	private static Quaternion RotationOf(in ExtractedProbe probe)
+	{
+		ref readonly var m = ref probe.World;
+		return Quaternion.Conjugate(Matrix4x4.Decompose(m, out _, out var rotation, out _) ? rotation
+			: Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(default, new(-m.M31, -m.M32, -m.M33), new(m.M21, m.M22, m.M23))));
+	}
 
 	private void ReleaseAtlas()
 	{

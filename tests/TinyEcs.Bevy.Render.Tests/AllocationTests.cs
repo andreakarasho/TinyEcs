@@ -106,6 +106,12 @@ public sealed class AllocationTests : UiScene
 			foreach (var (_, transform) in moving)
 				transform.Ref.Translation.X += step;
 		}).InStage(Stage.Update).Build();
+		// By more than the sky takes to be filtered anew.
+		_h.App.AddSystem((Query<Data<Transform>, With<DirectionalLight>> suns) =>
+		{
+			foreach (var (_, transform) in suns)
+				transform.Ref.Rotation = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(Vector3.UnitX, frame % 40 < 20 ? 0.01f : -0.01f) * transform.Ref.Rotation);
+		}).InStage(Stage.Update).Build();
 		_h.App.AddSystem((ResMut<Assets<StandardMaterial>> materials) =>
 		{
 			for (var i = 0u; i < 3; i++)
@@ -120,8 +126,10 @@ public sealed class AllocationTests : UiScene
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
 		Assert.Equal((isOnGpu ? 12 : 11, 1, hasEffects ? 9 : 8), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
+		var drawn = render.GetResource<EnvironmentMaps>().Filtered;
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);
+		Assert.Equal(hasEffects, render.GetResource<EnvironmentMaps>().Filtered >= drawn + 150);
 		Assert.Equal((isOnGpu, isOnGpu), (render.GetResource<Mesh3dDrawer<StandardMaterial>>().IsOnGpu, render.GetResource<BentMeshes<StandardMaterial>>().Drawer.IsOnGpu));
 		// The bloom of the last camera, and the texture that FXAA reads for the one with the sky.
 		var smoothed = render.GetResource<CameraTextures>().Get(render.GetResource<ExtractedViews>().Views[1]).HasFinished;
