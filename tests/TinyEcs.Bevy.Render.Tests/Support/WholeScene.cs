@@ -27,6 +27,8 @@ internal static class WholeScene
 		app.FewThings = 1;
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
+		// The graph alone: a new number is a new string.
+		app.AddPlugin(new FpsOverlayPlugin { Config = new() { Enabled = false, TextConfig = new() { Size = 4 } } });
 		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
 		var screen = images.Add(Image.NewRenderTarget(32, 32));
@@ -112,7 +114,11 @@ internal static class WholeScene
 			sprites.Set(new Bloom());
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
-			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();
+			app.AddSystem((Query<Data<Transform>> all) =>
+			{
+				all.Get(mask).Deconstruct(out Ptr<Transform> transform);
+				transform.Ref.Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f;
+			}).InStage(Stage.Update).Build();
 		}
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });

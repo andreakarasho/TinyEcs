@@ -2627,4 +2627,30 @@ public class DocExamples
 		Assert.Equal(new(0, 2, 7), app.GetWorld().Get<Transform>(Only<FreeCamera>(app)).Translation);
 		Assert.Equal(new(0, 50, 0), app.GetWorld().Get<Transform>(Only<PanCamera>(app)).Translation);
 	}
+
+	[Fact]
+	public void TheFrameRate()
+	{
+		using var h = new RenderHarness(device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
+		app.AddPlugin(new FpsOverlayPlugin
+		{
+			Config = new FpsOverlayConfig
+			{
+				TextConfig = new TextFont { Size = 24 },
+				FrameTimeGraphConfig = FrameTimeGraphConfig.Target(144),
+			},
+		});
+		app.GetResource<Time>().Frame = 0.01f;
+		h.Frame();
+		h.Frame();
+		foreach (var (_, text) in app.GetWorld().Query<Data<Text>>())
+			Assert.Equal("FPS: 100.00", text.Ref.Value);
+		app.GetResource<FpsOverlayConfig>().Enabled = false;
+		h.Frame();
+		foreach (var (_, node) in app.GetWorld().Query<Data<UI.Node>, With<Text>>())
+			Assert.Equal(Display.None, node.Ref.Display);
+		Assert.Empty(h.Errors);
+	}
 }

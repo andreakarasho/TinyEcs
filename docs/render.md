@@ -1857,6 +1857,28 @@ commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = Zoom
 What differs from Bevy: several cameras may have one, where Bevy then moves none; `FreeCameraState` has no pitch and yaw, as they are read from the `Transform`; the zoom keys go by the time they are held, not by
 frames, and `=` shows less, as the wheel does.
 
+### The frame rate
+
+`FpsOverlayPlugin` shows in the top left corner how many frames there are in a second, and a graph of the last 120:
+
+```csharp
+app.AddPlugin(new FpsOverlayPlugin
+{
+    Config = new FpsOverlayConfig
+    {
+        TextConfig = new TextFont { Size = 24 },
+        FrameTimeGraphConfig = FrameTimeGraphConfig.Target(144),
+    },
+});
+
+app.GetResource<FpsOverlayConfig>().Enabled = false;    // the text; the graph has an Enabled of its own
+```
+
+- Add it after `UiRenderPlugin`: it is a part of that UI, over all else of it, and the pointer goes through it. The text has the font with the id 0 unless `TextConfig` names another.
+- Each bar is a frame, the newest at the right. One that took longer is higher, wider and more red: at `TargetFps` times 1.2 it has no height, and at `MinFps`, half of the target by default, the full one.
+- The number is the smoothed one of `FrameTimeDiagnosticsPlugin`, which it adds. It is written anew every `RefreshInterval`, 100 ms, which allocates a string and lays out the UI; the graph does neither.
+- To see more than that, `LogDiagnosticsPlugin` writes all diagnostics to the console.
+
 ## I see nothing
 
 Look in this order. What is marked *silent* is not reported, as it can be meant:

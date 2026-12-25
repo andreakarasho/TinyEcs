@@ -953,6 +953,7 @@ public sealed class BlankDeviceTests
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new FpsOverlayPlugin());
 			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
 			app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
@@ -1271,7 +1272,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Labels); // in the last frame too
@@ -1297,7 +1298,7 @@ public sealed class BlankDeviceTests
 			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
-			"camera pass", "blit pass", "ui",
+			"camera pass", "blit pass", "ui", "ui painter",
 		], device.PassesBut(isOnGpu));
 	}
 
