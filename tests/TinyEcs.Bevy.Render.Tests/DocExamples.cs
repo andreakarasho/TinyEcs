@@ -2190,8 +2190,9 @@ public class DocExamples
 			{
 				window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
 				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
-					window.Ref.LogicalSize = new Vector2(1920, 1080);
-				window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+					window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+				window.Ref.CursorGrabMode = mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+				window.Ref.CursorIcon = mouse.Value.IsPressed(MouseButton.Left) ? SystemCursorIcon.Grabbing : SystemCursorIcon.Default;
 			}
 		})
 		.InStage(Stage.Update).Build();
@@ -2212,8 +2213,70 @@ public class DocExamples
 		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
 		{
 			Assert.StartsWith("0 s, cursor", window.Ref.Title);
-			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+			Assert.Equal(WindowMode.BorderlessFullscreen, window.Ref.Mode);
 		}
+	}
+
+	[Fact]
+	public void WindowFromTheStart()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin
+		{
+			Title = "Game",
+			Window = new Window { Mode = WindowMode.BorderlessFullscreen, ResizeConstraints = new() { MinWidth = 640, MinHeight = 360 } },
+		});
+		using var sdl = app.GetResource<SdlWindow>();
+		var image = Image.FromPixels(2, 2, new byte[16]);
+		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
+		{
+			Assert.Equal(("Game", WindowMode.BorderlessFullscreen), (window.Ref.Title, window.Ref.Mode));
+			window.Ref.Icon = new WindowIcon(image.Width, image.Height, image.Data!);
+		}
+		app.Update();
+	}
+
+	[Fact]
+	public void SeveralWindows()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin { Title = "Game" });
+		using var sdl = app.GetResource<SdlWindow>();
+		app.AddSystem((Commands commands) =>
+		{
+			var map = commands.Spawn().Insert(new Window { Title = "Map", LogicalSize = new(400, 300) });
+			commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(new Camera { Target = new RenderTarget { Window = map.Id } });
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Query<View<Window>, Without<PrimaryWindow>> others) =>
+		{
+			foreach (var request in requests)
+			{
+				if (others.Contains(request.Window))
+					commands.Entity(request.Window).Despawn();
+			}
+		})
+		.InStage(Stage.Update).Build();
+		(ulong, string)[] Windows()
+		{
+			List<(ulong, string)> all = [];
+			foreach (var (entity, window) in app.GetWorld().Query<Data<Window>>())
+				all.Add((entity.Ref, window.Ref.Title));
+			return [.. all.OrderBy(window => window.Item2)];
+		}
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game", "Map"], Windows().Select(window => window.Item2));
+		foreach (var (entity, _) in Windows())
+			app.SendEvent(new WindowCloseRequested(entity));
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game"], Windows().Select(window => window.Item2));
 	}
 
 	private struct Player { public ulong Pad; }

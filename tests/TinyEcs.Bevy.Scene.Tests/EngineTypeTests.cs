@@ -147,6 +147,26 @@ public class EngineTypeTests : SceneHarness
 	}
 
 	[Fact]
+	public void ACameraKeepsItsWindow()
+	{
+		var app = NewEngineApp();
+		var (camera, window) = (app.GetWorld().Entity().ID, app.GetWorld().Entity().ID);
+		app.GetWorld().Set(camera, new Camera { Target = new RenderTarget { Window = window } });
+		var scene = Take(app, camera, window).Build();
+		Assert.Empty(scene.Warnings);
+		var other = NewEngineApp();
+		other.GetWorld().Entity(); // so that the numbers differ
+		var entities = Spawn(other, Read(other, scene.Serialize()));
+		Assert.Contains(other.GetWorld().Get<Camera>(entities[1]).Target.Window, entities.Values);
+		Assert.NotEqual(entities[1], other.GetWorld().Get<Camera>(entities[1]).Target.Window);
+		// One that is not saved: the primary window.
+		scene = Take(app, camera).Build();
+		Assert.Single(scene.Warnings);
+		other = NewEngineApp();
+		Assert.Equal(0ul, other.GetWorld().Get<Camera>(Spawn(other, Read(other, scene.Serialize()))[1]).Target.Window);
+	}
+
+	[Fact]
 	public void SoundsAndResources()
 	{
 		var app = NewEngineApp();

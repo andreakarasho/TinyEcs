@@ -46,6 +46,8 @@ public sealed class SelfEditOverlay
 
     // UiLayoutContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
     internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One;
+    // UiLayoutContext.IsMouseOutside, for the same.
+    internal bool IsMouseOutside;
 
     // Rendered text top-left, TRUNCATED the way a pixel-snapping glyph draw
     // truncates the command box. Taking the raw float here would put the caret
@@ -191,6 +193,7 @@ public static class SelfEditOverlaySystem
         o.SelRectCount = 0;
         o.Multiline = false;
         o.MouseToLayout = ctx.Value.MouseToLayout;
+        o.IsMouseOutside = ctx.Value.IsMouseOutside;
 
         var entity = focused.Value.Entity;
         if (entity == 0) return;

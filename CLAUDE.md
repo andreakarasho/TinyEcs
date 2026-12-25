@@ -371,7 +371,8 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `UiZoom`, `UiImageDraw`, `IUiPainter`.
-- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`. `SdlNativeWindow._has` is a `Window` as the real one is: a field of the component that differs is a request (`Apply`), then what is real is written back (`WriteTo`). What the system may refuse belongs into both.
+- Several windows (`WindowSurface.cs`): the primary one is shown in the frame that draws, each other one in a small frame after it, so a program with one window records what it did. `RenderTarget.Window` 0 is the primary one: compare with `RenderTarget.IsSameWindow`. A closed window lives one frame longer than its entity, until the renderer let go of it.
 
 ```csharp
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });

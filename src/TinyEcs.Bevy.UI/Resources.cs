@@ -103,6 +103,10 @@ public sealed class UiLayoutContext
 	/// and close, text selection) go by it. Host-fed, with the pointer.</summary>
 	public Vector2 MouseToLayout = Vector2.One;
 
+	/// <summary>Whether the mouse is not over the UI's window: then nothing is under it, wherever it was last.
+	/// Host-fed, with the pointer.</summary>
+	public bool IsMouseOutside;
+
 	// The scale the mouse and the pointer of this frame were fed at, and the factor then (LatchPointerScale).
 	// 0: never fed through UiPlugin's stages.
 	internal float PointerScale;

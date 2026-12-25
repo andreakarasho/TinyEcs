@@ -88,6 +88,22 @@ public class UiScaleGestureTests
 		}
 	}
 
+	[Fact]
+	public void A_press_in_another_window_holds_no_grip_at_the_same_place()
+	{
+		var rig = new Rig(1, new UiResizablePlugin());
+		// Not one that moves: those are found by what is on top.
+		var box = rig.Box(At(100, 100, 200, 150));
+		rig.World.Set(box, new UiResizable { MinW = 120, MinH = 100 });
+		rig.Settle();
+		rig.Layout.IsMouseOutside = true;
+		rig.Drag(295, 245, 20, 20);
+		Assert.Equal((100f, 100f, 200f, 150f), rig.OnSurface(box));
+		rig.Layout.IsMouseOutside = false;
+		rig.Drag(295, 245, 20, 20);
+		Assert.Equal((100f, 100f, 220f, 170f), rig.OnSurface(box));
+	}
+
 	/// Sets the scale to what <paramref name="next"/> returns (0: leaves it) in a system of the stage.
 	private static void SetScaleIn(Rig rig, string stage, Func<float> next)
 	{

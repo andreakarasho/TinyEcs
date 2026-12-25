@@ -75,6 +75,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>The labels of the passes of the last frame.</summary>
 	public readonly List<string> Passes = [];
 
+	/// <summary>The labels of all passes since this was cleared: a program with several windows has a frame for each.</summary>
+	public readonly HashSet<string> Labels = [];
+
 	/// <summary>Those that draw, and what they need of compute: all but the culling, of which there is one before what draws meshes, or none by the CPU.</summary>
 	public IEnumerable<string> PassesBut(bool cullsOnGpu)
 	{
@@ -108,6 +111,15 @@ public sealed class BlankDevice : RenderDevice
 
 	/// <summary>What it says of <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
 	public bool HasIndirect = true;
+
+	/// <summary>What it says of <see cref="RenderDevice.CanDrawToWindows"/>.</summary>
+	public bool HasWindows = true;
+
+	/// <summary>The windows that it holds on to; the last one is drawn to.</summary>
+	public readonly List<WindowHandle> Windows = [];
+
+	/// <summary>Of each picture that it presented, the window.</summary>
+	public readonly List<WindowHandle> Presented = [];
 
 	/// <summary>What it says of <see cref="RenderDevice.MaxBufferSize"/>. It makes larger ones all the same.</summary>
 	public ulong LargestBuffer = 256 << 20;
@@ -171,6 +183,8 @@ public sealed class BlankDevice : RenderDevice
 	public override bool CanCompute => HasCompute;
 
 	public override bool CanDrawIndirect => HasIndirect;
+
+	public override bool CanDrawToWindows => HasWindows;
 
 	protected override void Close()
 	{
@@ -464,6 +478,7 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		Passes.Add(label);
+		Labels.Add(label);
 		if (pass.LoadDepth)
 			DepthLoads.Add(label);
 		_pass.Start(label, pass);
@@ -474,6 +489,7 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		Passes.Add(label);
+		Labels.Add(label);
 		_compute.Start(label);
 		return _compute;
 	}
@@ -523,6 +539,11 @@ public sealed class BlankDevice : RenderDevice
 	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format)
 	{
 		Called();
+		if (HasWindows)
+			Windows.Remove(window);
+		else
+			Windows.Clear();
+		Windows.Add(window);
 		format = TextureFormat.Bgra8Unorm;
 		return true;
 	}
@@ -537,10 +558,21 @@ public sealed class BlankDevice : RenderDevice
 	protected override void Present()
 	{
 		Called();
-		_items.Remove(_windowView);
+		if (_items.Remove(_windowView))
+			Presented.Add(Windows[^1]);
 	}
 
-	protected override void FreeWindow() => Called();
+	protected override void FreeWindow()
+	{
+		Called();
+		Windows.Clear();
+	}
+
+	protected override void FreeWindow(WindowHandle window)
+	{
+		Called();
+		Windows.Remove(window);
+	}
 
 	/// <summary>One object for all passes, as one is open at a time.</summary>
 	private sealed class Pass(BlankDevice device) : PassEncoder

@@ -42,9 +42,10 @@ public struct CameraPlugin : IPlugin
 			Query<Empty, With<Camera2d>> with2d,
 			Query<Empty, With<Camera3d>> with3d,
 			Query<View<Projection, GlobalTransform>> lenses,
-			Query<View<Window>, With<PrimaryWindow>> windows,
+			Query<View<Window>> windows,
+			Query<View<Window>, With<PrimaryWindow>> primary,
 			Res<Assets<Image>> images,
-			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, images.Value, reported.Value))
+			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, primary, images.Value, reported.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
@@ -68,7 +69,8 @@ public struct CameraPlugin : IPlugin
 		Query<Empty, With<Camera2d>> with2d,
 		Query<Empty, With<Camera3d>> with3d,
 		Query<View<Projection, GlobalTransform>> lenses,
-		Query<View<Window>, With<PrimaryWindow>> windows,
+		Query<View<Window>> windows,
+		Query<View<Window>, With<PrimaryWindow>> primary,
 		Assets<Image> images,
 		HashSet<(ulong Entity, string Problem)> reported)
 	{
@@ -92,7 +94,7 @@ public struct CameraPlugin : IPlugin
 				continue;
 			}
 
-			var (shown, size, scale) = Target(camera.Target, windows, images);
+			var (shown, size, scale) = Target(camera.Target, windows, primary, images);
 			if (camera.Viewport is { } viewport)
 			{
 				shown = Intersect(viewport, shown.Width, shown.Height);
@@ -136,7 +138,7 @@ public struct CameraPlugin : IPlugin
 	}
 
 	// All of the target, its size in logical pixels, and the physical pixels in one; empty when there is nothing to draw to.
-	private static (Viewport Whole, Vector2 LogicalSize, float Scale) Target(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
+	private static (Viewport Whole, Vector2 LogicalSize, float Scale) Target(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, Assets<Image> images)
 	{
 		if (target.Image != default)
 		{
@@ -145,12 +147,10 @@ public struct CameraPlugin : IPlugin
 				: default;
 		}
 
-		foreach (var (_, window) in windows)
-		{
-			var (width, height) = window.Ref.PhysicalSize;
-			return (new() { Width = width, Height = height }, window.Ref.LogicalSize, window.Ref.ScaleFactor);
-		}
-		return default;
+		if (!target.TryGetWindow(windows, primary, out var window))
+			return default;
+		var (width, height) = window.PhysicalSize;
+		return (new() { Width = width, Height = height }, window.LogicalSize, window.ScaleFactor);
 	}
 
 	// Empty when they do not meet. In long: X + Width may not fit an int.

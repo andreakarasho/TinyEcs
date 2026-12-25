@@ -30,6 +30,7 @@ public static class ChildProcess
 		var start = new ProcessStartInfo("dotnet", ["vstest", typeof(ChildProcess).Assembly.Location, $"/Tests:{test}"])
 		{
 			RedirectStandardOutput = true,
+			RedirectStandardError = true, // where wgpu says why it ended the process
 			Environment = { [Variable] = file },
 		};
 		if (backend is not null)
@@ -39,7 +40,8 @@ public static class ChildProcess
 		try
 		{
 			using var child = Process.Start(start)!;
-			var output = child.StandardOutput.ReadToEnd();
+			var errors = child.StandardError.ReadToEndAsync(); // beside the other, or a full pipe stops the child
+			var output = child.StandardOutput.ReadToEnd() + errors.Result;
 			child.WaitForExit();
 			var result = File.ReadAllText(file);
 			// The exit code is 0 as well when no test has the name, or it was skipped.

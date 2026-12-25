@@ -4,11 +4,11 @@ using static WebGPU.WebGPU;
 
 namespace TinyEcs.Bevy.Render.Wgpu;
 
-/// <summary>The window that a <see cref="WgpuDevice"/> draws to.</summary>
-internal sealed unsafe class WgpuWindow(WgpuDevice device)
+/// <summary>A window that a <see cref="WgpuDevice"/> draws to.</summary>
+internal sealed unsafe class WgpuWindow(WgpuDevice device, WindowHandle handle)
 {
 	private WGPUSurface _surface;
-	private WindowHandle _handle;
+	private bool _isOpen;
 	private WGPUSurfaceConfiguration _configuration;
 	private TextureFormat _format;
 	private PresentMode _presentMode;
@@ -16,16 +16,18 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device)
 	private WGPUTexture _texture;
 	private WGPUTextureView _view;
 
+	public WindowHandle Handle => handle;
+
 	/// <summary>Whether it holds on to a native window.</summary>
 	public bool HasSurface => _surface.IsNotNull;
 
-	public bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format)
+	public bool Configure(int width, int height, PresentMode mode, out TextureFormat format)
 	{
-		if (window != _handle)
+		// Once: a window that the GPU refused is not tried in each frame.
+		if (!_isOpen)
 		{
-			Release();
-			_handle = window;
-			_surface = device.CreateSurface(window);
+			_isOpen = true;
+			_surface = device.CreateSurface(handle);
 			if (_surface.IsNotNull)
 				Choose();
 		}
@@ -114,7 +116,7 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device)
 		if (_surface.IsNotNull)
 			wgpuSurfaceRelease(_surface);
 		_surface = default;
-		_handle = default;
+		_isOpen = false;
 		_configuration = default;
 		_format = default;
 	}
@@ -144,7 +146,7 @@ internal sealed unsafe class WgpuWindow(WgpuDevice device)
 			}
 		}
 		if (_format == TextureFormat.None)
-			device.Errors.Add("window", $"the GPU cannot present to this {_handle.System} window");
+			device.Errors.Add("window", $"the GPU cannot present to this {handle.System} window");
 
 		_configuration = new()
 		{

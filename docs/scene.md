@@ -222,6 +222,8 @@ Some of their types are not written as they look in C#, because they are made by
 The methods are calls, and not done by the plugins, because a NativeAOT program carries what is called: scenes with all of these make one about 6 MB larger. Only the plugins `WorldSerializationPlugin` and those you use anyway are needed.
 What the engine computes, as `GlobalTransform`, is not saved: it comes back by itself.
 
+A `Window` is not registered, as it belongs to the computer and not to the level. A camera whose window is not in the scene draws to the primary one when it comes back, with a warning at the save.
+
 Not there: the UI, windows, animation players, skeletons and faces, `DespawnOnExit<T>`, the resources `DirectionalLightShadowMap` and `PointLightShadowMap`, and the names of `world.Entity("name")`, as those are unique in a world. For a name of your own, register a component with a `string`.
 
 ## Saving less
