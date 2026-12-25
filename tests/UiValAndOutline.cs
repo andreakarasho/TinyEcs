@@ -31,7 +31,7 @@ public class UiValAndOutlineTests
 		_app.GetWorld().AddChild(e.ID, child.ID);
 		_app.Update();
 		Assert.Equal((40, 20, 100, 100), Box(e));
-		Assert.Equal((44, 20, 48, 2), Box(child)); // half of what the margin leaves
+		Assert.Equal((44, 20, 50, 2), Box(child)); // half of 100, beside the margin
 
 		// Another window, and another scale: the layout's space is the surface times it.
 		_app.GetResource<UiSurface>().LogicalSize = new(200, 400);

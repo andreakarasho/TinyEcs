@@ -99,18 +99,27 @@ public class UiMarkupBoxesTests
 	}
 
 	[Fact]
-	public void A_percent_flex_item_takes_its_share()
+	public void A_percent_flex_item_is_of_the_whole_box()
 	{
 		var p = Page(@"body { width: 400px; height: 300px } #row { display: flex; column-gap: 12px; padding: 0 4px; height: 50px }
 			#left { width: 38%; flex-shrink: 0 } #grow { flex: 1 1 0 } #fixed { width: 30px; margin-left: 6px; flex-shrink: 0 }
 			#col { display: flex; flex-direction: column; row-gap: 10px; height: 200px } #top { height: 50% } #bar { height: 20px }",
 			"<div id=row><div id=left></div><div id=grow></div><div id=fixed></div></div><div id=col><div id=top></div><div id=bar></div></div>");
 		string[] ids = ["row", "left", "grow", "fixed", "col", "top", "bar"];
-		Frozen("shares/laid_out", At(p, ids));
+		// 38% of the 392 in the padding; #grow has what that, 30 + 6 and two gaps leave.
+		Is([0, 0, 400, 50], [4, 0, 148.96f, 50], [164.96f, 0, 183.04f, 50], [366, 0, 30, 50]);
 		p.Docs.SetStyle(p["row"], "padding", "0 20px");
-		Frozen("shares/padded", At(p, ids));
+		Is([0, 0, 400, 50], [20, 0, 136.8f, 50], [168.8f, 0, 163.2f, 50], [350, 0, 30, 50]);
 		p.Docs.SetStyle(p["left"], "width", "50px");
-		Frozen("shares/px", At(p, ids));
+		Is([0, 0, 400, 50], [20, 0, 50, 50], [82, 0, 250, 50], [350, 0, 30, 50]);
+
+		void Is(params float[][] row)
+		{
+			// The column is the same each time: half of its 200, a gap, the bar.
+			float[] want = [.. row.SelectMany(box => box), 0, 50, 400, 200, 0, 50, 400, 100, 0, 160, 400, 20];
+			var got = At(p, ids).ToArray();
+			Assert.True(want.Zip(got).All(x => MathF.Abs(x.First - x.Second) < 1f / 64), string.Join(", ", got));
+		}
 	}
 
 	[Fact]
@@ -179,7 +188,8 @@ public class UiMarkupBoxesTests
 
 		p = Page("body { position: relative; width: 100%; height: 100% } #a { width: 120px; height: 30px }", "<div id=a></div>");
 		Window(p, Val.Auto, Val.Auto);
-		Assert.Equal([20f, 30, 1280, 30], Doc(p, p.Root));
+		// 100% of a window that is as large as what is in it is what is in it.
+		Assert.Equal([20f, 30, 120, 30], Doc(p, p.Root));
 
 		p = Page("body { position: absolute; left: 532px; top: 8px; width: 100px; height: 24px } #open { width: 100px; height: 24px; background-color: red }", "<div id=open></div>");
 		var win = Window(p, Val.Auto, Val.Auto);

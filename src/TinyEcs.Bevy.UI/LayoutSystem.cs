@@ -791,9 +791,9 @@ internal static class LayoutSystem
 	/// The element's box as a Taffy style, scaled to layout pixels. The defaults are the ones the UI
 	/// was built on: a Px size is exact unless the node flexes, a Grow along its parent's row or
 	/// column takes an equal share of what is left (flex-grow from its min), across it fills the parent
-	/// (stretch), nothing shrinks unless FlexShrink says so, padding and gap are whole pixels, and the
-	/// border paints over the box instead of taking room in it unless BorderInLayout. A percent along a
-	/// flex parent's axis is TaffyLayout's (of what the gaps and the fixed siblings leave).
+	/// (stretch), nothing shrinks unless FlexShrink says so but a percent along its parent's row or column,
+	/// padding and gap are whole pixels, and the border paints over the box instead of taking room in it
+	/// unless BorderInLayout.
 	/// Taffy's overflow is only set for a scrollbar in the layout: it also changes margin collapsing and
 	/// automatic minimums, which the UI's lists were built without.
 	/// <param name="reuse">Written anew instead of allocating one: nothing may read it any more.</param>
@@ -835,7 +835,7 @@ internal static class LayoutSystem
 		s.Padding = Whole(node.Padding, scale);
 		s.Margin = new(Margin(node.Margin.Left, scale), Margin(node.Margin.Right, scale), Margin(node.Margin.Top, scale), Margin(node.Margin.Bottom, scale));
 		s.Gap = new(Whole(node.ColumnGap ?? node.Gap, scale), Whole(node.RowGap ?? node.Gap, scale));
-		s.FlexShrink = node.FlexShrink ?? 0;
+		s.FlexShrink = node.FlexShrink ?? (!abs && flexParent && (parentRow ? node.Width : node.Height).Type == ValType.Percent ? 1 : 0);
 		if (node.AlignContent is { } content)
 			s.AlignContent = content switch
 			{
