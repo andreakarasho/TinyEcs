@@ -1381,7 +1381,7 @@ system parameters.
 | `PointerEnter`, `PointerLeave` | The same for an entity with all that is below it: not when the pointer goes from one part of a model to another. They do not go up: each entity hears its own |
 | `PointerMove` | The pointer moved, and is over it |
 | `PointerPress`, `PointerRelease` | A button went down or up over it. `Count` is 2 for a double click |
-| `PointerClick` | It went down and up over the same entity, also after a drag |
+| `PointerClick` | It went down and up over the same entity, also after a drag: then `WasDragged` |
 | `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
 | `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
@@ -1424,7 +1424,7 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 ```
 
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
-`PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
+`PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays. Its `DragThreshold` is how many pixels the pointer has to move before a drag starts: 0 by default, so any movement starts one.
 
 Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
 out by itself which cameras show its things at the pointer.
