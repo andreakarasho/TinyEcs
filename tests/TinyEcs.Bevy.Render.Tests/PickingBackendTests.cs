@@ -514,6 +514,30 @@ public class PickingBackendTests
 		IsNear(new(0, 0, 1), click.Hit.Position);
 	}
 
+	[Fact]
+	public void FingersHitTheUiAndTheWorldEachForItself()
+	{
+		Camera2();
+		var sprite = Sprite(new(), new(200, 100)).ID;
+		var node = Node(50, 20, 100, 60).ID;
+		var other = World.Entity().Set(new Window { LogicalSize = new(200, 100) }).ID;
+		var touches = _app.GetResource<Touches>();
+		touches.Feed(new() { Phase = TouchPhase.Started, Id = 1, Position = new(60, 30) });
+		touches.Feed(new() { Phase = TouchPhase.Started, Id = 2, Position = new(10, 10) });
+		touches.Feed(new() { Phase = TouchPhase.Started, Id = 3, Position = new(60, 30), Window = other });
+		_app.GetResource<MouseInput>().SetSnapshot(new(190, 90), MouseButtons.None);
+		_app.GetResource<MouseInput>().Update(_now += 16);
+		_app.Update();
+		touches.Feed(new() { Phase = TouchPhase.Moved, Id = 2, Position = new(10, 11) });
+		_app.Update();
+		var map = _app.GetResource<HoverMap>();
+		ulong[] Under(PointerId pointer) => [.. map.Of(pointer).ToArray().Select(hit => hit.Entity)];
+		Assert.Equal([node], Under(PointerId.Touch(1)));
+		Assert.Equal([sprite], Under(PointerId.Touch(2)));
+		Assert.Empty(Under(PointerId.Touch(3)));
+		Assert.Equal([sprite], Under(PointerId.Mouse));
+	}
+
 	/// <summary>Recorded before there was more than one pointer: what the UI and the world hear of a mouse, all of it in order.</summary>
 	[Fact]
 	public void AMouseAloneIsHeardAsItAlwaysWas()

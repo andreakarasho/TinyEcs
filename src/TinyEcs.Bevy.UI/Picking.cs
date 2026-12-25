@@ -305,10 +305,11 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <summary>Topmost painted, visible element under <paramref name="pos"/>. Served
 	/// from the cache when it was computed at this position for the current layout. None while
 	/// the mouse is not over the window (<see cref="UiLayoutContext.IsMouseOutside"/>): <see cref="Compute"/> does not ask that.</summary>
-	public UiHit Topmost(Vector2 pos)
+	public UiHit Topmost(Vector2 pos) => IsMouseOutside ? UiHit.None : TopmostAt(pos);
+
+	/// <summary>The same for any pointer that is over the window, wherever the mouse is.</summary>
+	public UiHit TopmostAt(Vector2 pos)
 	{
-		if (IsMouseOutside)
-			return UiHit.None;
 		var c = Cache.Value;
 		return c.Valid && c.Pos == pos ? c.Hit : Compute(pos);
 	}

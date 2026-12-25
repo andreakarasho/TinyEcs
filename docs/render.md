@@ -1416,7 +1416,7 @@ painter with a buffer of its own.
 
 ## Picking
 
-Events for what is under the mouse: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
+Events for what is under the mouse, or a finger: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
 needed:
 
 ```csharp
@@ -1449,7 +1449,7 @@ system parameters.
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
 | `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
 
-Each has the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
+Each has the `Pointer`, the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
 So this moves a sprite with the mouse, where a unit is a pixel:
 
 ```csharp
@@ -1463,7 +1463,12 @@ app.AddObserver<On<PointerDrag>, Query<Data<Transform>, With<Sprite>>>((drag, sp
 });
 ```
 
-Without events, `Res<HoverMap>` says what the pointer is over, the one in front first.
+Without events, `Res<HoverMap>` says what the mouse is over, the one in front first, and `Of(pointer)` the same for a finger.
+
+**Fingers.** With [touch](#touch) each finger is a pointer of its own, `PointerId.Touch(id)`, beside `PointerId.Mouse`, and sends the same events with `PointerButton.Primary`. So the code above moves
+two sprites with two fingers. In the frame in which a finger is put down it comes over what is there and presses it; when it is lifted it clicks, and leaves in the frame after. One that is canceled
+sends `PointerCancel` and clicks nothing. A finger that is not down is over nothing: do not build on `PointerOver` alone. `Count` goes by the entity, for all fingers together, as each tap of a double
+tap may have another id.
 
 - **When.** In a stage of its own, after `Stage.PostUpdate` and the layout of the UI: what is hit is where it is drawn in this frame, also when it moves and the mouse rests. Observers run at its end,
   and what they move is drawn in the next frame. An entity that is gone hears nothing; what it was dragged over gets its `PointerDragLeave`.
@@ -1492,8 +1497,8 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
 `PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
 
-Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
-out by itself which cameras show its things at the pointer.
+Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>` for
+each of `Res<PointerLocations>`: the mouse and the fingers, with position and window. It has to find out by itself which cameras show its things there.
 
 ### Casting a ray
 
@@ -1530,8 +1535,8 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer,
-an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent;
+pointers are no entities, and only the mouse and fingers are some. Not there: pointers of your own, turning off touch or the mouse alone, an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
 

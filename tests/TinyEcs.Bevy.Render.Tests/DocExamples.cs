@@ -2063,6 +2063,16 @@ public class DocExamples
 		foreach (var (at, down) in new[] { (new Vector2(640, 360), MouseButtons.None), (new(640, 360), MouseButtons.Left), (new(650, 340), MouseButtons.Left), (new(700, 300), MouseButtons.Left), (new(700, 300), MouseButtons.None) })
 			Point(app, at, down);
 		Assert.Equal(new Vector3(60, 60, 0), app.GetWorld().Get<Transform>(sprite).Translation);
+
+		// And two of them with two fingers.
+		var other = app.GetWorld().Entity().Set(Sprite.FromColor(Color.Red, new(50, 50))).Set(Transform.FromXY(-300, 0)).ID;
+		foreach (var (phase, by) in new[] { (TouchPhase.Started, 0), (TouchPhase.Moved, 10), (TouchPhase.Ended, 10) })
+		{
+			app.GetResource<Touches>().Feed(new() { Phase = phase, Id = 1, Position = new(700 + by, 300) });
+			app.GetResource<Touches>().Feed(new() { Phase = phase, Id = 2, Position = new(340, 360 + by) });
+			app.Update();
+		}
+		Assert.Equal((new Vector3(70, 60, 0), new Vector3(-300, -10, 0)), (app.GetWorld().Get<Transform>(sprite).Translation, app.GetWorld().Get<Transform>(other).Translation));
 	}
 
 	[Fact]
