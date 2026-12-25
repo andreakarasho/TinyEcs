@@ -28,7 +28,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres, and plays its first animation; the key N goes to the next
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
 		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,ssr,grading,
-		                     auto-exposure, or all, or none, as --stress has; the first five unless given. With fxaa, ssao, taa or ssr there is no MSAA. A --sky needs sky or light
+		                     auto-exposure,decals, or all, or none, as --stress has; the first five unless given. With fxaa, ssao, taa or ssr there is no MSAA. A --sky needs sky or light
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		  --gizmos           the box of everything, and the axes of what turns, as with the key G
 		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9 to turn each of the first nine effects on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
@@ -128,7 +128,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value.Replace("-", ""), ignoreCase: true, out Effects some))
 						effects = some;
 					else
-						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,ssr,grading,auto-exposure, or all or none";
+						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,ssr,grading,auto-exposure,decals, or all or none";
 					break;
 				case "--size":
 					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0

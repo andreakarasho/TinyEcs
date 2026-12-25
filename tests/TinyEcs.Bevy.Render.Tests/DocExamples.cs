@@ -897,6 +897,35 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void PicturesThatLieOnTheGround()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var (sign, crack) = (images.Value.Add(Image.FromPixels(1, 1, [255, 0, 0, 255])), images.Value.Add(Image.FromPixels(1, 1, [0, 0, 255, 255])));
+			// Shines through a box of a metre each way, along its -Z: here down onto the ground.
+			commands.Spawn()
+				.Insert(new ClusteredDecal { BaseColorTexture = sign })
+				.Insert(new Transform { Translation = new(-1, 0, 0), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(2) });
+
+			// A square of a metre that faces up, laid over what is under it.
+			commands.Spawn()
+				.Insert(new ForwardDecal())
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 1 }) })
+				.Insert(new Transform { Translation = new(1, 0.1f, 0), Scale = new(2) });
+
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0, 5, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 1000 });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		h.Frame();
+		var ((r, _, b, _), (r2, _, b2, _), ground) = (h.Pixel(16, 32), h.Pixel(48, 32), h.Pixel(32, 4));
+		Assert.True(r > b + 80 && b2 > r2 + 80 && ground.R == ground.B, $"{(r, b)} {(r2, b2)} {ground}");
+	}
+
+	[GpuFact]
 	public void MirrorsThePicture()
 	{
 		using var h = New3d();

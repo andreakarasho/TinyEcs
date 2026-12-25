@@ -225,6 +225,9 @@ internal static class PbrShader
 		@group(3) @binding(18) var<storage, read> tinyecs_rects: tinyecs_Rects;
 		#endif
 
+		#ifdef CLUSTERED_DECALS
+		#import tinyecs::decals
+		#endif
 		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
 		struct tinyecs_Cluster {
 			first: u32,
@@ -1465,6 +1468,32 @@ internal static class PbrShader
 
 	/// <summary>Of <see cref="StandardMaterial"/>.</summary>
 	public const string Standard = "#import tinyecs::pbr" + StandardSurface + """
+		#ifdef FORWARD_DECAL
+		#import tinyecs::decal_depth
+		@group(2) @binding(32) var<uniform> inverse_depth_fade: f32;
+
+		// forward_decal.wesl of Bevy 0.20 (MIT or Apache-2.0, bevy.org), after a talk of Bart Wronski: moves a point of the square to what lies under it.
+		// (own) By the change from pixel to pixel, so that a square of any size and shape fits, and with nothing beyond its edges.
+		fn lay_down(on_square: VertexOutput) -> VertexOutput {
+			var in = on_square;
+			let across = dpdx(in.world_position.xyz);
+			let down = dpdy(in.world_position.xyz);
+			let uv_across = dpdx(in.uv);
+			let uv_down = dpdy(in.uv);
+		#ifdef SCENE_DEPTH
+			let way = tinyecs_to_scene(in.world_position.xyz, in.position.xy);
+			let normal = cross(across, down);
+			let squared = max(dot(normal, normal), 1e-30);
+			in.uv += (uv_across * dot(cross(way, down), normal) + uv_down * dot(cross(across, way), normal)) / squared;
+			in.world_position += vec4f(way, 0);
+			let height = abs(dot(way, normal)) / sqrt(squared);
+			in.color.a *= select(0.0, saturate(1 - height * inverse_depth_fade), all(in.uv >= vec2f(0)) && all(in.uv <= vec2f(1)));
+		#else
+			in.color.a = 0;
+		#endif
+			return in;
+		}
+		#endif
 		@group(2) @binding(3) var metallic_roughness_texture: texture_2d<f32>;
 		@group(2) @binding(4) var metallic_roughness_sampler: sampler;
 		@group(2) @binding(5) var emissive_texture: texture_2d<f32>;
@@ -1514,7 +1543,12 @@ internal static class PbrShader
 			return lights.mip_bias;
 		}
 
+		#ifdef FORWARD_DECAL
+		@fragment fn fragment(on_square: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+			let in = lay_down(on_square);
+		#else
 		@fragment fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4f {
+		#endif
 		#ifdef DEPTH_MAP
 			let uv = parallaxed_uv(in, material.uv_transform * vec3f(in.uv, 1));
 		#else
@@ -1604,6 +1638,9 @@ internal static class PbrShader
 		#endif
 		#endif
 				pbr_input.material.base_color = alpha_discard(base_color);
+		#ifdef CLUSTERED_DECALS
+				tinyecs_apply_decals(&pbr_input);
+		#endif
 			}
 			// Once for lit and unlit, and one way out: Direct3D compiles every place where a function is called anew.
 			// (own) The normal is that of the mesh for the fog too. Bevy takes the direction to the camera there, with which open ground shadows itself.

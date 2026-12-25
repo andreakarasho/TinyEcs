@@ -886,6 +886,39 @@ commands.Spawn()
 - In a [material of your own](#a-3d-material-of-your-own) that is lit, this line shows it: `pbr_input.lightmap_light = tinyecs_lightmap_light(in, exposure);`, between `#ifdef LIGHTMAP` and `#endif`. A vertex shader of yours that reads the `previous_` axes does not compile in the
   prepass for what has a lightmap, which is then left out of it.
 
+### Decals
+
+A decal is a picture that lies on whatever is there, such as a crack, a bullet hole or a warning sign. There are two kinds:
+
+```csharp
+// Shines through a box of a metre each way, along its -Z: here down onto the ground.
+commands.Spawn()
+    .Insert(new ClusteredDecal { BaseColorTexture = sign })
+    .Insert(new Transform { Translation = new(-1, 0, 0), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(2) });
+
+// A square of a metre that faces up, laid over what is under it.
+commands.Spawn()
+    .Insert(new ForwardDecal())
+    .Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 1 }) })
+    .Insert(new Transform { Translation = new(1, 0.1f, 0), Scale = new(2) });
+```
+
+**`ClusteredDecal`** changes the surface before it is lit, so it takes shadows, fog and reflections as that does.
+
+- `BaseColorTexture` covers the colour by its alpha, `MetallicRoughnessTexture` and `NormalMapTexture` count by the same alpha, and `EmissiveTexture` adds light. Each may be left out; metallic and roughness need a base colour.
+- It is on every lit `StandardMaterial` in its box, on the back of things too, and on what moves through it. Unlit ones have none. Two that overlap are both there, in no promised order.
+- In a [material of your own](#a-3d-material-of-your-own) that is lit, these lines show it, before `apply_pbr_lighting`: `#ifdef CLUSTERED_DECALS`, `tinyecs_apply_decals(&pbr_input);`, `#endif`. `Tag` is a number for such a shader.
+- **A camera shows 1024 at most**, as in Bevy, and all of them together have 64 different images at most: what is beyond that is left out, which is reported once. With `ClusterConfig.None` there are none.
+- All images are copied into one texture, so they cost a shader one of its [16](#a-3d-material-of-your-own), however many there are. Each copy is as large as the largest image, and 1024 by 1024 pixels at most: 64 of those take 350 MB. The copy is made when
+  an image comes or changes, not when a camera draws into it.
+
+**`ForwardDecal`** is a mesh with a material of its own, which can have all that a `StandardMaterial` has.
+
+- `DepthFadeFactor` makes the material that of a decal: it fades with the distance between the square and what is under it, or sticks out of it, and is gone at that many metres. Bevy takes 8. Without it the square is drawn as any other mesh.
+- Nothing is shown beyond the edges of the square, whose picture is moved straight down onto what is there.
+- Each one is drawn by itself, as something transparent: ten of them that cover the picture cost ten times. It takes no part in shadows.
+- While there is one, every 3D camera draws [its depth first](#the-prepass), and a shader of such a material has one texture more. A GPU that cannot do that shows none, which is reported once.
+
 ### A 3D material of your own
 
 It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or
@@ -934,8 +967,8 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
 - **A mesh that joints bend**, or that has a [face](animation.md#faces), needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
-- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1 and an atmosphere 1:
-  with all of them 6 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
+- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1, an atmosphere 1, [reflections](#reflections) 1 and `ClusteredDecal`s 1:
+  with all of them 4 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
   desktops take far more than 16, and the engine asks for all there are.
 
 ### Many things
@@ -2668,6 +2701,8 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::prepass_sky` | none | both |
 | `tinyecs::ssao_depth`, `tinyecs::ssao`, `tinyecs::ssao_denoise` | none | compute |
 | `tinyecs::screen_space_reflections` | none | fragment; the vertex shader is that of `tinyecs::blit` |
+| `tinyecs::scene_depth` | none or `MULTISAMPLED` | fragment; the vertex shader is that of `tinyecs::blit` |
+| `tinyecs::decal_images` | none | the same |
 | `tinyecs::taa` | none, `RESET`, `HDR` or both | fragment |
 | `tinyecs::motion_blur` | none or `MULTISAMPLED` | fragment |
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
@@ -2696,14 +2731,14 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, and `20` what is mirrored. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, `SCENE_DEPTH`, `CLUSTERED_DECALS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, `20` what is mirrored, `21` the depth that a `ForwardDecal` lies on, `22` the `ClusteredDecal`s in a storage buffer, and `23` their images. The clusters of those follow the ones with the lamps of the same camera. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
 All three are there for each such mesh: one without a face has an empty list, and one without joints its own matrix. `Mesh3dShader.cs` is what it has to compute.
 
-**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE` and `LIGHTMAP_EXPOSURE`,
+**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE`, `LIGHTMAP_EXPOSURE` and `FORWARD_DECAL`,
 and `MORE_OF_IT` with any of them. `StandardMaterial.cs` has the list. With `SPECULAR_TRANSMISSION` there is `@group(3) @binding(13)`, the picture so far. A mesh that shows a [lightmap](#lightmaps) has `LIGHTMAP`, the image and its sampler at `@group(1)`, `@binding(1)` and `2`, and where they
 are lit three more inputs for the vertex shader, from `@location(9)` on. A version of your own that finds a define it does not know should say so.
 

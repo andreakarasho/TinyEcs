@@ -23,6 +23,8 @@ internal struct PrepassView
 	public DepthOfField? DepthOfField;
 	public VolumetricFog? Fog;
 	public ScreenSpaceReflections? Reflections;
+	/// <summary>Whether something in the world is a <see cref="ForwardDecal"/>.</summary>
+	public bool HasDecals;
 	/// <summary>What is kept of the camera from frame to frame.</summary>
 	public CameraRecord Record;
 
@@ -279,7 +281,7 @@ internal sealed unsafe class Prepasses : IDisposable
 		app.AddSystem((
 				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
 					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
-				Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, commands))
+				Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, decals, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
 				Query<Data<Read<GlobalTransform>, Read<InheritedVisibility>, PreviousTransform>, With<Mesh3d>> meshes,
@@ -297,8 +299,12 @@ internal sealed unsafe class Prepasses : IDisposable
 
 	private void Extract(
 		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
-			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras, Commands commands)
+			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
+		Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Commands commands)
 	{
+		var hasDecals = false;
+		foreach (var (_, shown) in decals)
+			hasDecals |= shown.Ref.Value;
 		_isLost = _images.FramesSent == _sent;
 		_sent = _images.FramesSent;
 		_frame += _isLost ? 2u : 1;
@@ -316,6 +322,7 @@ internal sealed unsafe class Prepasses : IDisposable
 				DepthOfField = depthOfField.IsValid() && depthOfField.Ref.IsOn && camera.Ref.ClipFromView.M34 != 0 ? depthOfField.Ref : null,
 				Fog = fog.IsValid() && fog.Ref.IsOn ? fog.Ref : null,
 				Reflections = reflections.IsValid() && reflections.Ref.IsOn ? reflections.Ref : null,
+				HasDecals = hasDecals,
 			};
 			if (_device.CanPrepass && (!msaa.IsValid() || msaa.Ref != Msaa.Off))
 			{
@@ -333,7 +340,7 @@ internal sealed unsafe class Prepasses : IDisposable
 					_device.Errors.Add("cameras", $"This GPU has no compute shaders, which {nameof(ScreenSpaceAmbientOcclusion)} needs: it is left out.");
 				(_reportedCompute, effects.Occlusion) = (true, null);
 			}
-			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && effects.Reflections is null)
+			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && effects.Reflections is null && !effects.HasDecals)
 				continue;
 			if (_device.CanPrepass)
 			{
@@ -346,7 +353,7 @@ internal sealed unsafe class Prepasses : IDisposable
 				continue;
 			}
 			if (!_reportedDevice)
-				_device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)}, {nameof(DepthOfField)}, {nameof(VolumetricFog)} and {nameof(ScreenSpaceReflections)} need: they are left out.");
+				_device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)}, {nameof(DepthOfField)}, {nameof(VolumetricFog)}, {nameof(ScreenSpaceReflections)} and {nameof(ForwardDecal)} need: they are left out.");
 			_reportedDevice = true;
 		}
 	}

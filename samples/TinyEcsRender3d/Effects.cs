@@ -22,11 +22,15 @@ enum Effects
 	Ssr = 512,
 	Grading = 1024,
 	AutoExposure = 2048,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure,
+	Decals = 4096,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals,
 }
 
 /// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
 struct Ground;
+
+/// <summary>What is hidden without <see cref="Effects.Decals"/>.</summary>
+struct Paint;
 
 /// <summary>Resource: the effects that are on.</summary>
 sealed class ActiveEffects
@@ -52,7 +56,7 @@ sealed class EffectsPlugin : IPlugin
 		var sky = app.GetResource<Assets<Image>>().Add(Sky ?? Image.HemisphericalGradient(Color.FromHex(0x1C4A94FF), horizon, Color.FromHex(0x2C2824FF)));
 		var keepsDark = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -4), new(-2, -1), new(4, -1)));
 		var ambient = app.GetResource<GlobalAmbientLight>().Brightness;
-		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Query<View<MeshMaterial3d<StandardMaterial>>, With<Ground>> grounds, ResMut<Assets<StandardMaterial>> materials, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
+		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Query<View<MeshMaterial3d<StandardMaterial>>, With<Ground>> grounds, Query<Data<Visibility>, With<Paint>> paints, ResMut<Assets<StandardMaterial>> materials, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
 		{
 			var on = active.Value.Value;
 			if (shown.Value == on)
@@ -65,6 +69,8 @@ sealed class EffectsPlugin : IPlugin
 				ref var material = ref materials.Value.GetMut(ground.Ref.Material);
 				(material.PerceptualRoughness, material.Metallic) = on.HasFlag(Effects.Ssr) ? (0.15f, 0.7f) : (0.5f, 0);
 			}
+			foreach (var (_, visibility) in paints)
+				visibility.Ref = on.HasFlag(Effects.Decals) ? TinyEcs.Bevy.Render.Visibility.Inherited : TinyEcs.Bevy.Render.Visibility.Hidden; // not the field
 			foreach (var (id, _) in cameras)
 			{
 				var camera = commands.Entity(id.Ref);

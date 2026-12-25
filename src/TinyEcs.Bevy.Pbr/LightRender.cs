@@ -439,18 +439,26 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly RectLights _rects;
 	private readonly AtmosphereRender _air;
 	private readonly ReflectionRender _reflections;
+	private readonly SceneDepths _depths;
+	private readonly ClusteredDecals _decals;
+	private readonly ClusterLists _decalLists = new();
+	private readonly List<int> _seenDecals = [];
 	private (BufferId Uniforms, BufferId Points, BufferId Clusters, BufferId Indices, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
 	// The same of the LightParts.
-	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air, uint Reflections) _boundMore;
+	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air, uint Reflections, uint Depths, BufferId Decals, uint DecalImages) _boundMore;
 	private readonly BindingLayout[] _bindings = [];
 	private readonly Dictionary<(LightParts Parts, bool WithBehind), BindGroupLayoutId> _layouts = [];
-	// One for each map of the surroundings that is in use, by its version, each ambient occlusion and each picture of reflections, and that of each view: none when it is not 3D.
-	private readonly List<(uint Map, TextureViewId Occlusion, TextureViewId Reflected, BindGroupId Group)> _groups = [];
+	// One for each map of the surroundings that is in use, by its version, and what each view has of its own, and that of each view: none when it is not 3D.
+	private readonly List<(uint Map, OfView Own, BindGroupId Group)> _groups = [];
 	private readonly List<BindGroupId> _ofView = [];
 	// The same with the picture behind, of the views that need it. Made anew in each frame: it costs little, and nothing has to notice that a texture was replaced.
 	private readonly List<BindGroupId> _withBehind = [];
 	private readonly List<(int First, int Count)> _pointsOf = [];
 	private bool _reportedDevice;
+
+	/// <summary>The textures that were drawn for one view.</summary>
+	private readonly record struct OfView(TextureViewId Occlusion, TextureViewId Reflected, TextureViewId Depth);
+
 	/// <summary>How many indices each camera has at most. Less for tests.</summary>
 	internal int MaxIndices = ClusterLists.MaxIndices;
 
@@ -465,6 +473,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_rects = render.App.GetResource<RectLights>();
 		_air = render.App.GetResource<AtmosphereRender>();
 		_reflections = render.App.GetResource<ReflectionRender>();
+		_depths = render.App.GetResource<SceneDepths>();
+		_decals = render.App.GetResource<ClusteredDecals>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -523,6 +533,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings.Add(new(19, BindingKind.Texture, ShaderStages.Fragment));
 		if (Parts.Has(LightParts.Reflections))
 			bindings.Add(new(20, BindingKind.Texture, ShaderStages.Fragment));
+		if (Parts.Has(LightParts.SceneDepth))
+			bindings.Add(new(21, BindingKind.UnfilteredTexture, ShaderStages.Fragment));
+		if (Parts.Has(LightParts.Decals))
+			bindings.AddRange([new(22, BindingKind.Storage, ShaderStages.Fragment, ClusteredDecals.DecalSize), new(23, BindingKind.TextureArray, ShaderStages.Fragment)]);
 		_layouts.Add((Parts, withBehind), layout = _device.CreateLayout($"lights with {Parts}", CollectionsMarshal.AsSpan(bindings)));
 		return layout;
 	}
@@ -543,6 +557,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 			names.Add("ATMOSPHERE");
 		if (parts.Has(LightParts.Reflections))
 			names.Add("SCREEN_SPACE_REFLECTIONS");
+		if (parts.Has(LightParts.SceneDepth))
+			names.Add("SCENE_DEPTH");
+		if (parts.Has(LightParts.Decals))
+			names.Add("CLUSTERED_DECALS");
 		return [.. names];
 	}
 
@@ -554,7 +572,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_clusters.Clear();
 		_indices.Clear();
 		_pointsOf.Clear();
-		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0) | (_air.IsSeen ? LightParts.Air : 0) | (_reflections.IsSeen ? LightParts.Reflections : 0);
+		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0) | (_air.IsSeen ? LightParts.Air : 0) | (_reflections.IsSeen ? LightParts.Reflections : 0) | (_depths.IsSeen ? LightParts.SceneDepth : 0)
+			| (_decals.IsSeen ? LightParts.Decals : 0);
 		if (Parts.Has(LightParts.Rects))
 			_rects.Begin();
 		for (var i = 0; i < views.Count; i++)
@@ -589,7 +608,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_ofView.Clear();
 		ReleaseWithBehind();
 		var current = (_uniforms.Buffer, _points.Buffer, _clusters.Buffer, _indices.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
-		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version, _reflections.Version);
+		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version, _reflections.Version, _depths.Version, _decals.Buffer, _decals.Version);
 		if (current != _bound || more != _boundMore)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -604,34 +623,36 @@ internal sealed unsafe class LightUniforms : IDisposable
 		(_bound, _boundMore) = (current, more);
 		for (var i = 0; i < views.Count; i++)
 		{
-			var occlusion = _occlusion.Of(i);
-			_ofView.Add(views[i].Is3d && !(_device.CanCompute && occlusion.IsNull) ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.Source, occlusion, _reflections.Of(i).Reflected) : default);
+			var own = OwnOf(i);
+			_ofView.Add(views[i].Is3d && !(_device.CanCompute && own.Occlusion.IsNull) ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.Source, own) : default);
 		}
 	}
+
+	private OfView OwnOf(int view) => new(_occlusion.Of(view), _reflections.Of(view).Reflected, _depths.Of(view));
 
 	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.
-	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, TextureViewId occlusion, TextureViewId reflected)
+	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, in OfView own)
 	{
 		var isBlack = map.Version == _environment.Black.Version;
-		foreach (var (version, occluded, mirrored, there) in _groups)
+		foreach (var (version, its, there) in _groups)
 		{
-			if (version == map.Version && occluded == occlusion && mirrored == reflected)
-				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, occlusion, reflected) : there;
+			if (version == map.Version && its == own)
+				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, own) : there;
 		}
-		_groups.Add((map.Version, occlusion, reflected, CreateGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", map, occlusion, reflected, LayoutOf(withBehind: false), default)));
-		return GroupOf(map, source, occlusion, reflected);
+		_groups.Add((map.Version, own, CreateGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", map, own, LayoutOf(withBehind: false), default)));
+		return GroupOf(map, source, own);
 	}
 
-	private BindGroupId CreateGroup(string label, in EnvironmentMap map, TextureViewId occlusion, TextureViewId reflected, BindGroupLayoutId layout, TextureViewId behind)
+	private BindGroupId CreateGroup(string label, in EnvironmentMap map, in OfView own, BindGroupLayoutId layout, TextureViewId behind)
 	{
 		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: (ulong)(Parts == 0 ? LightsSize : sizeof(Uniform))), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
 			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(10, _points.Buffer), new(11, _clusters.Buffer), new(12, _indices.Buffer),
-			default, default, default, default, default, default, default, default, default, default];
+			default, default, default, default, default, default, default, default, default, default, default, default, default];
 		var count = 11;
 		if (_maps.Cubes is { } cubes)
 			bindings[count++] = new(3, cubes.All);
 		if (_device.CanCompute)
-			bindings[count++] = new(9, occlusion);
+			bindings[count++] = new(9, own.Occlusion);
 		if (behind.IsNotNull)
 			bindings[count++] = new(13, behind);
 		if (Parts.Has(LightParts.Surroundings))
@@ -646,7 +667,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings[count++] = new(19, _air.Between);
 		// A camera without any does not read it, but something has to be there.
 		if (Parts.Has(LightParts.Reflections))
-			bindings[count++] = new(20, reflected.IsNull ? _table.View : reflected);
+			bindings[count++] = new(20, own.Reflected.IsNull ? _table.View : own.Reflected);
+		if (Parts.Has(LightParts.SceneDepth))
+			bindings[count++] = new(21, own.Depth.IsNull ? _table.View : own.Depth);
+		if (Parts.Has(LightParts.Decals))
+			(bindings[count++], bindings[count++]) = (new(22, _decals.Buffer), new(23, _decals.Images));
 		return _device.CreateBindGroup(label, layout, bindings[..count]);
 	}
 
@@ -668,11 +693,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 			if (views[i].TransmissionSteps > 0 && !textures.Get(views[i]).TryGetBehind(out _, out behind))
 				continue;
 			var map = _environment.MapOf(views[i].Camera, out _);
-			var (occlusion, reflected) = (_occlusion.Of(i), _reflections.Of(i).Reflected);
+			var own = OwnOf(i);
 			// That the GPU refused the map is reported already.
-			if (_groups.Contains((map.Version, occlusion, reflected, default)))
+			if (_groups.Contains((map.Version, own, default)))
 				map = _environment.Black;
-			_withBehind[i] = CreateGroup("lights and what is behind", map, occlusion, reflected, LayoutOf(withBehind: true), behind);
+			_withBehind[i] = CreateGroup("lights and what is behind", map, own, LayoutOf(withBehind: true), behind);
 		}
 	}
 
@@ -768,12 +793,19 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private void AddPoints(ref Uniform uniform, in ExtractedView view, ExtractedLights lights, ReadOnlySpan<int> chosen, in ClusterConfig config)
 	{
 		var all = CollectionsMarshal.AsSpan(lights.Lights);
-		var grid = ClusterGrid.Of(config, view, ClusterLists.FarthestOf(view, all, chosen), out var isDefault);
+		var farthest = ClusterLists.FarthestOf(view, all, chosen);
+		_seenDecals.Clear();
+		if (Parts.Has(LightParts.Decals))
+		{
+			_decals.Choose(view, _seenDecals);
+			farthest = MathF.Max(farthest, ClusterLists.FarthestOf(view, _decals.Balls, CollectionsMarshal.AsSpan(_seenDecals)));
+		}
+		var grid = ClusterGrid.Of(config, view, farthest, out var isDefault);
 		if (isDefault && _wrongConfigs.Add(view.Camera))
 			_device.Errors.Add("lights", $"Camera entity {view.Camera} has a ClusterConfig that makes no sense, or more than {ClusterConfig.MaxClusters} clusters: the default is used.");
 
 		// Nothing to look for: the one empty list will do.
-		if (chosen.Length == 0)
+		if (chosen.Length == 0 && _seenDecals.Count == 0)
 			grid = default;
 
 		// shortcut: lamps that a full list leaves out may still hold shadow maps, which only costs time; choose the maps after the lists if it shows.
@@ -788,14 +820,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 		(uniform.ClusterColumns, uniform.ClusterRows, uniform.ClusterDepth, uniform.FirstCluster) = (grid.X, grid.Y, grid.Z, _clusters.Count);
 		var (firstPoint, firstIndex) = (_points.Count, _indices.Count);
 		_pointsOf.Add((firstPoint, count));
-		var clusters = CollectionsMarshal.AsSpan(_lists.Clusters);
-		var to = _clusters.AddRange(clusters.Length);
-		for (var i = 0; i < to.Length; i++)
-			to[i] = clusters[i] with { First = firstIndex + clusters[i].First };
-		var places = CollectionsMarshal.AsSpan(_lists.Indices);
-		var indices = _indices.AddRange(places.Length);
-		for (var i = 0; i < indices.Length; i++)
-			indices[i] = firstPoint + places[i];
+		AddLists(_lists);
+		foreach (ref var index in _indices.Items[firstIndex..])
+			index += firstPoint;
+		if (Parts.Has(LightParts.Decals))
+			AddDecals(grid, view);
 
 		var maps = CollectionsMarshal.AsSpan(_maps.Views);
 		foreach (var index in chosen[..count])
@@ -830,6 +859,30 @@ internal sealed unsafe class LightUniforms : IDisposable
 		}
 	}
 
+	private void AddLists(ClusterLists lists)
+	{
+		var firstIndex = _indices.Count;
+		var clusters = CollectionsMarshal.AsSpan(lists.Clusters);
+		var to = _clusters.AddRange(clusters.Length);
+		for (var i = 0; i < to.Length; i++)
+			to[i] = clusters[i] with { First = firstIndex + clusters[i].First };
+		CollectionsMarshal.AsSpan(lists.Indices).CopyTo(_indices.AddRange(lists.Indices.Count));
+	}
+
+	// The same clusters once more, right after those with the lamps: that is where the shader looks.
+	private void AddDecals(in ClusterGrid grid, in ExtractedView view)
+	{
+		_casts.Clear();
+		CollectionsMarshal.SetCount(_casts, _seenDecals.Count);
+		CollectionsMarshal.AsSpan(_casts).Clear();
+		var chosen = CollectionsMarshal.AsSpan(_seenDecals);
+		if (_decalLists.Assign(grid, view, _decals.Balls, chosen, CollectionsMarshal.AsSpan(_casts), MaxIndices) < chosen.Length && grid.Count > 0)
+			_decals.Report(view.Camera);
+		foreach (ref var place in CollectionsMarshal.AsSpan(_decalLists.Indices))
+			place = chosen[place];
+		AddLists(_decalLists);
+	}
+
 	private void ReleaseWithBehind()
 	{
 		foreach (var group in _withBehind)
@@ -839,7 +892,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 
 	private void ReleaseGroups()
 	{
-		foreach (var (_, _, _, group) in _groups)
+		foreach (var (_, _, group) in _groups)
 			_device.Release(group);
 		_groups.Clear();
 		_bound = default;

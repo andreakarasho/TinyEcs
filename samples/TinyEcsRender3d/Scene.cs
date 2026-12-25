@@ -68,6 +68,7 @@ sealed class ScenePlugin : IPlugin
 
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
 			SpawnBalls(commands, meshes.Value, materials.Value);
+			SpawnPaint(commands, images.Value, materials.Value);
 			SpawnLights(commands, meshes.Value, materials.Value);
 			commands.Spawn()
 				.Insert(new Racer())
@@ -123,6 +124,18 @@ sealed class ScenePlugin : IPlugin
 			.Insert(new Mesh3d { Mesh = meshes.Add(mesh) })
 			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(material) })
 			.Insert(at);
+	}
+
+	// A target on the ground and on what stands there, and a crack in the ground.
+	private static void SpawnPaint(Commands commands, Assets<Image> images, Assets<StandardMaterial> materials)
+	{
+		var rings = images.Add(Paint(128, (x, y) => Vector2.Distance(new(x, y), new(63.5f)) is var far && far < 60 ? (int)(far / 12) % 2 == 0 ? Color.FromHex(0xC02020FF) : Color.White : default));
+		var crack = images.Add(Paint(128, (x, y) => Color.FromHex(0x101010FF) with { A = MathF.Abs(y - 64 - 14 * MathF.Sin(x * 0.11f) - 6 * MathF.Sin(x * 0.37f)) < 5 - MathF.Abs(x - 64) * 0.075f ? 1 : 0 }));
+		var down = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
+		foreach (var (x, z, size) in new[] { (-4.1f, 1.1f, 2f), (0.5f, 1.2f, 1.6f), (4f, 1.8f, 1.2f) })
+			commands.Spawn().Insert(new ClusteredDecal { BaseColorTexture = rings }).Insert(new Transform { Translation = new(x, 0.4f, z), Rotation = down, Scale = new(size) }).Insert(Visibility.Hidden).Insert<Paint>();
+		commands.Spawn().Insert(new ForwardDecal()).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 0.3f }) })
+			.Insert(new Transform { Translation = new(-1.5f, 0.05f, 3), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f), Scale = new(3) }).Insert(Visibility.Hidden).Insert<Paint>();
 	}
 
 	// Rougher to the right: copper, gold and silver, which show little but what is around them.

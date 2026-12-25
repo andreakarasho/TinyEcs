@@ -18,6 +18,10 @@ internal enum LightParts : byte
 	Air = 8,
 	/// <summary>A camera has <see cref="ScreenSpaceReflections"/>.</summary>
 	Reflections = 16,
+	/// <summary>There is a <see cref="ForwardDecal"/>.</summary>
+	SceneDepth = 32,
+	/// <summary>There is a <see cref="ClusteredDecal"/>.</summary>
+	Decals = 64,
 }
 
 internal static class LightPartsExtensions
