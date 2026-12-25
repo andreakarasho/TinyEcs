@@ -2282,6 +2282,36 @@ public class DocExamples
 	private struct Player { public ulong Pad; }
 
 	[Fact]
+	public void AStickForTheThumb()
+	{
+		var app = NewApp().AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		OpenWindow(app);
+		var id = app.GetWorld().Entity().Set(new Player()).Set(new Transform()).ID;
+		app.AddSystem((Res<Touches> touches, Query<Data<Transform>, With<Player>> players, Query<View<Window>, With<PrimaryWindow>> windows, Res<Time> time) =>
+		{
+			foreach (var (_, window) in windows)
+				foreach (var touch in touches.Value.Iter())
+				{
+					if (touch.StartPosition.X > window.Ref.LogicalSize.X / 2)
+						continue;
+					var push = Vector2.Clamp(touch.Distance / 60, -Vector2.One, Vector2.One);
+					foreach (var (_, player) in players)
+						player.Ref.Translation += new Vector3(push.X, -push.Y, 0) * 200 * time.Value.Frame; // Y is down in the window
+				}
+		})
+		.InStage(Stage.Update).Build();
+
+		var touches = app.GetResource<Touches>();
+		app.GetResource<Time>().Frame = 0.1f;
+		touches.Feed(new() { Phase = TouchPhase.Started, Id = 1, Position = new(100, 100) });
+		touches.Feed(new() { Phase = TouchPhase.Started, Id = 2, Position = new(1000, 100) });
+		touches.Feed(new() { Phase = TouchPhase.Moved, Id = 1, Position = new(400, 130) });
+		touches.Feed(new() { Phase = TouchPhase.Moved, Id = 2, Position = new(0, 0) });
+		app.Update();
+		Assert.Equal(new Vector3(20, -10, 0), app.GetWorld().Get<Transform>(id).Translation);
+	}
+
+	[Fact]
 	public void Gamepads()
 	{
 		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());

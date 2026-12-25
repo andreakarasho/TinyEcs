@@ -15,7 +15,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Animation` | Moves models with joints and faces, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Sdl` | The window, input, touch, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
@@ -1654,6 +1654,47 @@ app.AddSystem((EventReader<CharInput> chars) =>
 
 When the window loses the focus, all keys and buttons are let go.
 
+### Touch
+
+Without a word from you, SDL moves the mouse with the first finger on a touch screen, and that is all a game hears. Ask for the fingers themselves:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Touch = true });
+```
+
+`Res<Touches>` then has all of them, and `MouseInput` is that of a mouse alone: no finger is both. A stick wherever the thumb is put down on the left half:
+
+```csharp
+app.AddSystem((Res<Touches> touches, Query<Data<Transform>, With<Player>> players, Query<View<Window>, With<PrimaryWindow>> windows, Res<Time> time) =>
+{
+    foreach (var (_, window) in windows)
+        foreach (var touch in touches.Value.Iter())
+        {
+            if (touch.StartPosition.X > window.Ref.LogicalSize.X / 2)
+                continue;
+            var push = Vector2.Clamp(touch.Distance / 60, -Vector2.One, Vector2.One);
+            foreach (var (_, player) in players)
+                player.Ref.Translation += new Vector3(push.X, -push.Y, 0) * 200 * time.Value.Frame; // Y is down in the window
+        }
+})
+.InStage(Stage.Update).Build();
+```
+
+| `Touches` | |
+|---|---|
+| `Iter`, `GetPressed` | The fingers that are down, in the order in which they were put down. |
+| `IterJustPressed`, `IterJustReleased`, `IterJustCanceled` | What happened in this frame. A tap between two frames is in the first two, and not in `Iter`. |
+| `JustPressed`, `JustReleased`, `JustCanceled` | The same for one finger. |
+| `Release`, `ReleaseAll`, `Clear`, `ResetAll` | For a game that takes a finger for itself: later readers do not see it. |
+
+A `Touch` has the `Id` of the finger, `Position`, `StartPosition`, `Delta` since the last frame, `Distance` since the start, `Force` and the entity of its `Window`. Positions are in logical pixels from
+the top left. `EventReader<TouchInput>` has everything one by one.
+
+- **Canceled** means that nobody knows what became of the finger: the window lost the focus or closed, or the system took it for a gesture of its own. Give up what it began.
+- `Force` goes from 0 to 1, and is null when the host does not know it. SDL always has a number; many screens say 1 whatever you do. Bevy tells apart two kinds of force.
+- The `Id` may be that of another finger once it was lifted.
+- [Picking](#picking) and the [UI](ui.md#fingers) work with fingers too.
+
 ### Gamepads
 
 Ask the plugin for them. They are off otherwise, because starting them takes SDL about 0.1 seconds:
@@ -1776,6 +1817,8 @@ and does what `SdlWindowPlugin` does:
   pixels; pass `active: false` to `SetSnapshot` while the window has no focus, `inside: false` while the
   mouse is not over it, and, while it is locked, the same position with the way it moved as `motion`. Write `Time` too
   (`TimePlugin`).
+- Feed a touch screen through `Touches`: `Feed` takes what happens to each finger, in order. Say `Canceled` of those that are down when their window loses the focus or closes. Do not make a mouse of them
+  as well.
 - Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
   happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
   motors. The entities, dead zones and edges are made from that.
