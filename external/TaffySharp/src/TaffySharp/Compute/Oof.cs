@@ -788,6 +788,9 @@ public static partial class Compute
             }
         }
 
+        // In a box narrower than its own border the area is below 0. Taffy passes that on (v0.15.1), and its cache, which knows no
+        // signs, takes -4 for 4.
+        Size<float?> parentSize = new(MathHelpers.Max(areaSize.Width, 0f), MathHelpers.Max(areaSize.Height, 0f));
         Size<float> finalSize;
         if (knownDimensions.Width is float knownWidth && knownDimensions.Height is float knownHeight)
         {
@@ -798,7 +801,7 @@ public static partial class Compute
             Size<float> measuredSize = tree.MeasureChildSizeBoth(
                 candidate.Node,
                 knownDimensions,
-                areaSize.AsOptions(),
+                parentSize,
                 availableSpace,
                 SizingMode.ContentSize,
                 Line.False);
@@ -811,7 +814,7 @@ public static partial class Compute
         {
             KnownDimensions = finalSize.AsOptions(),
             KnownDimensionsAreDefinite = new(true, true),
-            ParentSize = areaSize.AsOptions(),
+            ParentSize = parentSize,
             AvailableSpace = availableSpace,
             SizingMode = SizingMode.ContentSize,
             Axis = RequestedAxis.Both,
