@@ -110,7 +110,9 @@ public sealed partial class MarkupDocuments
 		}
 		if (p.LinksDirty)
 			Link(p, commands);
-		p.Full = p.StatesMoved = p.LinksDirty = false;
+		if (p.NamesDirty || p.LinksDirty)
+			NameElements(p, commands);
+		p.Full = p.StatesMoved = p.LinksDirty = p.NamesDirty = false;
 	}
 
 	/// The elements the page's last sync restyled, by id.
@@ -363,6 +365,30 @@ public sealed partial class MarkupDocuments
 			kids.Insert(i, want[i]);
 			commands.AddChild(e.Entity, want[i], i);
 		}
+	}
+
+	/// How controls and pictures are called: as their attributes say, else as their label, else by what a browser takes then.
+	private static void NameElements(Page p, Commands commands)
+	{
+		Dictionary<Element, string>? labels = null;
+		foreach (var e in p.Order)
+			if (e.LabelTarget is { } target)
+				(labels ??= new()).TryAdd(target, e.Dom.TextContent().Trim());
+		foreach (var e in p.Order)
+		{
+			if (e == p.Html)
+				continue;
+			var name = Said(e.Dom.Attr("aria-label")) ?? Said(labels?.GetValueOrDefault(e)) ?? (e.Dom.Tag == "img" ? Said(e.Dom.Attr("alt")) : null)
+				?? (e.Interactive ? Said(e.Dom.Attr("title")) : null) ?? Said(e.Dom.Attr("placeholder"));
+			if (name == e.Name)
+				continue;
+			e.Name = name;
+			var c = commands.Entity(e.FocusTarget);
+			if (name != null) c.Insert(new AccessibleLabel(name));
+			else c.Remove<AccessibleLabel>();
+		}
+
+		static string? Said(string? name) => string.IsNullOrWhiteSpace(name) ? null : name;
 	}
 
 	/// `label`s: a click on one acts on its control (`for=`, or the one inside). Radio buttons: one group per

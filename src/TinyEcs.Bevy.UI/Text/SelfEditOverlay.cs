@@ -45,7 +45,7 @@ public sealed class SelfEditOverlay
     public ulong Entity;
 
     // UiLayoutContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
-    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One;
+    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One, MouseOrigin;
     // UiLayoutContext.IsMouseOutside, for the same.
     internal bool IsMouseOutside;
 
@@ -121,17 +121,6 @@ public static class SelfEditGeometry
     // The id of a node's own text, as TaffyLayout.AddText hashes it: HashNumber(0, nodeId).
     public static uint TextElementId(uint nodeElementId) => ElementId.HashNumber(0u, nodeElementId).Id;
 
-    // What lies between a node's box and its content, in layout units: border and padding, cut to whole ones as the
-    // layout does.
-    internal static (float Left, float Top, float Right, float Bottom) ContentInsets(in Node node, float scale)
-    {
-        var b = node.BorderInsets(scale);
-        var p = node.Padding;
-        return (b.Left * scale + Pad(p.Left), b.Top * scale + Pad(p.Top), b.Right * scale + Pad(p.Right), b.Bottom * scale + Pad(p.Bottom));
-
-        float Pad(in Val v) => v.Type == ValType.Px ? MathF.Floor(MathF.Max(0, v.Value * scale)) : 0f;
-    }
-
     public static uint NodeElementId(ulong entity) => ElementId.HashNumber((uint)entity).Id;
 
     // Caret x for a prefix width, clamped into [left, right - CaretWidth]. False
@@ -192,7 +181,7 @@ public static class SelfEditOverlaySystem
         o.SelOn = false;
         o.SelRectCount = 0;
         o.Multiline = false;
-        o.MouseToLayout = ctx.Value.MouseToLayout;
+        (o.MouseToLayout, o.MouseOrigin) = (ctx.Value.MouseToLayout, ctx.Value.MouseOrigin);
         o.IsMouseOutside = ctx.Value.IsMouseOutside;
 
         var entity = focused.Value.Entity;
@@ -202,7 +191,7 @@ public static class SelfEditOverlaySystem
 
         var (_, node) = fieldRow;
         var a = edit.Value;
-        var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
+        var inset = ctx.Value.ContentInsets(entity);
         var left = box.X + inset.Left;
         var right = box.X + box.Width - inset.Right;
         var top = box.Y + inset.Top;

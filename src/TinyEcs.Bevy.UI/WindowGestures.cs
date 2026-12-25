@@ -83,7 +83,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ulong hitEntity = 0;
 		if (left)
 		{
-			var hit = pick.Topmost(mouse.Value.Position * pick.MouseToLayout);
+			var hit = pick.Topmost(pick.ToLayout(mouse.Value.Position));
 			hitEntity = hit.Found ? hit.Entity : 0UL;
 		}
 
@@ -137,7 +137,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		if (!once && !held && !released && pressTarget.Value == 0)
 			return;
-		var pos = mouse.Value.Position * pick.MouseToLayout;
+		var pos = pick.ToLayout(mouse.Value.Position);
 
 		// Press: latch the window under the cursor (don't close yet) and consume so
 		// world systems don't see the right press — EXCEPT for windows that own a
@@ -249,7 +249,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * pick.MouseToNode;
+		var pos = pick.ToLayout(mouse.Value.Position) / pick.Scale.Mouse;
 
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is
@@ -258,15 +258,14 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			var ownerF = forced.Value.Owner;
 			var (_, nodeF, _) = forcedRow;
-			float wF = nodeF.Ref.Width.Type == ValType.Px ? nodeF.Ref.Width.Value : 0f;
-			float hF = nodeF.Ref.Height.Type == ValType.Px ? nodeF.Ref.Height.Value : 0f;
+			var box = pick.BoxOf(ownerF, nodeF.Ref);
 			anchor.Value = new DragAnchor
 			{
 				Active = true,
 				Owner = ownerF,
 				Mouse = pos,
-				OriginX = pos.X - wF / 2f,
-				OriginY = pos.Y - hF / 2f,
+				OriginX = pos.X - box.Width / 2f,
+				OriginY = pos.Y - box.Height / 2f,
 			};
 			// A forced hand-off outranks whatever latched the press.
 			gate.Value.Mode = UiGestureMode.Window;
@@ -275,7 +274,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, mouse.ScrollBox, gate.Value, zCounter.Value, mods.Value, layout.Value,
+			TryLatch(pick.ToLayout(mouse.Value.Position), pos, mouse.ScrollBox, gate.Value, zCounter.Value, mods.Value, layout.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -288,14 +287,13 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var delta = pos - anchor.Value.Mouse;
+		var delta = pick.Scale.WayInParent(anchor.Value.Owner, pos - anchor.Value.Mouse, pick.Parents);
 		var (_, ownerNode, _) = anchorRow;
 		// Snap to integer: descendants floor their own absolute box independently
 		// at render. A fractional window origin makes each child cross the integer
 		// boundary at a different sub-pixel offset, so the gaps between children
 		// wobble by a pixel while dragging.
-		float prevLeft = ownerNode.Ref.Left.Type == ValType.Px ? ownerNode.Ref.Left.Value : 0f;
-		float prevTop = ownerNode.Ref.Top.Type == ValType.Px ? ownerNode.Ref.Top.Value : 0f;
+		var before = pick.BoxOf(anchor.Value.Owner, ownerNode.Ref);
 		float newLeft = MathF.Round(anchor.Value.OriginX + delta.X);
 		float newTop = MathF.Round(anchor.Value.OriginY + delta.Y);
 		ref var n = ref ownerNode.Ref;
@@ -313,7 +311,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// Publish the EXACT whole-pixel move applied this frame so anchored
 		// siblings shift by the same integer amount and the group stays rigid.
 		activeDrag.Value.Owner = anchor.Value.Owner;
-		activeDrag.Value.FrameDelta = new Vector2(newLeft - prevLeft, newTop - prevTop);
+		activeDrag.Value.FrameDelta = new Vector2(newLeft - before.X, newTop - before.Y);
 	}
 
 	private static void TryLatch(
@@ -358,9 +356,9 @@ public sealed class UiWindowPlugin : IPlugin
 		foreach (var (e, nd) in noWindowDragBoundsQ)
 		{
 			if (nd.Ref.Display == Display.None) continue;
-			if (!layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
-			if (pos.X < b.X || pos.X >= b.X + b.Width
-				|| pos.Y < b.Y || pos.Y >= b.Y + b.Height) continue;
+			if (!layout.IsAtPointer(e.Ref) || !layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
+			var at = layout.ToElement(e.Ref, pos);
+			if (!(at.X >= b.X && at.X < b.X + b.Width && at.Y >= b.Y && at.Y < b.Y + b.Height)) continue;
 			// A control taller than its scroll viewport keeps its FULL box in the layout
 			// while only the visible slice can be pressed.
 			if (UiPick.HiddenOrClippedOut(e.Ref, pos, pick.Rendered, pick.Parents, pick.Nodes))
@@ -373,13 +371,14 @@ public sealed class UiWindowPlugin : IPlugin
 		if (!gate.TryClaim(UiGestureMode.Window)) return;
 
 		var (_, node, _) = pick.Movables.Get(owner);
+		var box = pick.BoxOf(owner, node.Ref);
 		anchor = new DragAnchor
 		{
 			Active = true,
 			Owner = owner,
 			Mouse = nodePos,
-			OriginX = node.Ref.Left.Type == ValType.Px ? node.Ref.Left.Value : 0f,
-			OriginY = node.Ref.Top.Type == ValType.Px ? node.Ref.Top.Value : 0f,
+			OriginX = box.X,
+			OriginY = box.Y,
 		};
 	}
 

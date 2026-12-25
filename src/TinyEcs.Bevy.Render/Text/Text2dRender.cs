@@ -167,6 +167,7 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 	private readonly List<Glyph> _glyphs = [];
 	private BindGroupLayoutId _layout;
 	private GlyphAtlas? _atlas;
+	private readonly BidiText _bidi = new();
 
 	public Text2dDrawer(RenderApp render, Handle<Shader> shader)
 	{
@@ -226,6 +227,8 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 
 		var letters = CollectionsMarshal.AsSpan(extracted.Letters).Slice(text.Layout.FirstLetter, text.Layout.Letters);
 		var runs = CollectionsMarshal.AsSpan(extracted.Runs).Slice(text.Layout.FirstRun, text.Layout.Runs);
+		// shortcut: read again in each frame that shows a text with letters from right to left, keep it with the lines when many do.
+		var hasRightToLeft = _bidi.Resolve(letters);
 		// Ink is taken to stay within two heights of the pen: a letter with accents reaches over the ascender.
 		var largest = 0f;
 		foreach (ref readonly var run in runs)
@@ -235,7 +238,7 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 		{
 			baseline = top + line.Ascent;
 			top += line.Height;
-			var room = text.Justify.Shift(text.Layout.Size.X - line.Width);
+			var room = text.Justify.Shift(text.Layout.Size.X - line.Width, line.IsRightToLeft);
 			var isWide = text.Justify == Justify.Justified && line.IsWrapped;
 			if (line.Length > 0 && Shows(new(room - 2 * largest, baseline - 2 * largest), new(room + (isWide ? text.Layout.Size.X : line.Width) + 2 * largest, baseline + 2 * largest), view.WorldArea))
 				PlaceLine(line, room, view.WorldArea, text, letters, runs, isWide ? Widening(line, letters, text.Layout.Size.X) : 0);
@@ -248,6 +251,9 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 			var (font, fontSize) = (runs[at].Font, runs[at].FontSize);
 			var (size, color) = (GlyphSize(fontSize * pixelsPerUnit), (runs[at].Color ?? text.Color).ToLinear());
 			var (perPixel, reach) = (fontSize / size, 2 * fontSize);
+			if (hasRightToLeft)
+				_bidi.Place(runs, letters, line, 0, widening);
+			var left = x;
 			// The advances are those of LineBreaker.
 			for (int i = line.Start, previous = -1; i < line.Start + line.Length;)
 			{
@@ -258,12 +264,17 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 					(perPixel, reach) = (fontSize / size, 2 * fontSize);
 				}
 				Rune.DecodeFromUtf16(letters[i..], out var rune, out var count);
+				var letter = i;
 				i += count;
+				if (LineBreaker.IsInvisible(rune.Value))
+					continue;
+				if (hasRightToLeft)
+					rune = _bidi.Shown(rune, letter);
 				var glyph = font.Glyph(rune.Value);
 				if (previous >= 0)
 					x += font.Kerning(previous, glyph, fontSize);
 				previous = glyph;
-				var pen = new Vector2(x, baseline);
+				var pen = new Vector2(hasRightToLeft ? left + _bidi.X(letter) : x, baseline);
 				x += font.Advance(glyph, fontSize) + (rune.Value == ' ' ? widening : 0);
 				if (!Shows(pen - new Vector2(reach), pen + new Vector2(reach), area) || !atlas.TryGet(font, glyph, size, out var slot))
 					continue;

@@ -310,25 +310,32 @@ internal static class StyleMap
 		return all.Count == 0 ? null : all.ToArray();
 	}
 
-	// shortcut: no repeating gradients, conic gradients, sized radials (`closest-side`, lengths) or stops in px, add them if a page needs them.
+	// shortcut: no repeating gradients, sized radials (`closest-side`, lengths) or stops in px, add them if a page needs them.
 	private static Gradient? Gradient(string w, UiColor current, float opacity)
 	{
 		var radial = w.StartsWith("radial-gradient(", StringComparison.OrdinalIgnoreCase);
-		if (!radial && !w.StartsWith("linear-gradient(", StringComparison.OrdinalIgnoreCase))
+		var conic = w.StartsWith("conic-gradient(", StringComparison.OrdinalIgnoreCase);
+		if (!radial && !conic && !w.StartsWith("linear-gradient(", StringComparison.OrdinalIgnoreCase))
 		{
 			CssValue.WarnOnce($"unsupported gradient `{w}`");
 			return null;
 		}
 		var args = CssValue.Split(CssValue.Words(w[(w.IndexOf('(') + 1)..^1]));
-		var g = new Gradient { Radial = radial, Degrees = 180, Center = new Vector2(0.5f, 0.5f) };
+		var g = new Gradient { Radial = radial, Conic = conic, Degrees = conic ? 0 : 180, Center = new Vector2(0.5f, 0.5f) };
 		if (!args[0].Exists(x => CssValue.Color(x, current, out _)))
 		{
-			if (radial) RadialShape(args[0], g);
+			if (radial || conic) RadialShape(args[0], g);
 			else if (Direction(args[0]) is { } d) g.Degrees = d;
 			else return null;
+			if (conic && args[0].Count > 1 && CssValue.Is(args[0][0], "from"))
+			{
+				if (Direction([args[0][1]]) is not { } start)
+					return null;
+				g.Degrees = start;
+			}
 			args.RemoveAt(0);
 		}
-		g.Stops = Stops(args, current, opacity);
+		g.Stops = Stops(args, current, opacity, conic);
 		if (g.Stops.Length >= 2)
 			return g;
 		CssValue.WarnOnce($"a gradient needs two colors: `{w}`");
@@ -390,7 +397,7 @@ internal static class StyleMap
 	}
 
 	/// The stops, with the positions CSS leaves out filled in.
-	private static (float, UiColor)[] Stops(List<List<string>> args, UiColor current, float opacity)
+	private static (float, UiColor)[] Stops(List<List<string>> args, UiColor current, float opacity, bool angles)
 	{
 		var stops = new List<(float? At, UiColor Color)>();
 		foreach (var arg in args)
@@ -400,8 +407,13 @@ internal static class StyleMap
 				continue;
 			var n = stops.Count;
 			foreach (var w in arg)
-				if (stops.Count < n + 2 && CssValue.SplitNumber(w, out var v, out var unit) && unit == "%")
-					stops.Add((v / 100, color));
+				if (stops.Count < n + 2 && CssValue.SplitNumber(w, out var v, out var unit))
+				{
+					if (unit == "%")
+						stops.Add((v / 100, color));
+					else if (angles && unit != "" && Direction([w]) is { } degrees)
+						stops.Add((degrees / 360, color));
+				}
 			if (stops.Count == n)
 				stops.Add((null, color));
 		}

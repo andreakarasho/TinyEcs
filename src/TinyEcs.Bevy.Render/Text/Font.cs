@@ -12,6 +12,7 @@ public sealed unsafe class Font
 	private readonly stbtt_fontinfo _info;
 	private readonly int _ascent, _descent, _capHeight, _inkBottom;
 	private readonly bool _isHeavy;
+	private readonly (short Top, short Thickness) _underline, _strikethrough;
 
 	private Font(stbtt_fontinfo info, float lineGap, bool isHeavy)
 	{
@@ -21,6 +22,27 @@ public sealed unsafe class Font
 		(_ascent, _descent) = (ascent, descent);
 		_capHeight = stbtt_GetGlyphBox(info, Glyph('H'), null, null, null, &top) != 0 ? top : ascent;
 		_inkBottom = stbtt_GetGlyphBox(info, Glyph('g'), null, &bottom, null, null) != 0 ? bottom : descent;
+		// Some fonts lack the tables, or leave them empty.
+		var height = ascent - descent;
+		_underline = Line("post"u8, 8, 10, new(-height / 12, height / 20));
+		_strikethrough = Line("OS/2"u8, 28, 26, new(_capHeight / 2, height / 20));
+	}
+
+	// Where the top of a line is above the baseline, and how thick it is.
+	private (short Top, short Thickness) Line(ReadOnlySpan<byte> table, int top, int thickness, (int Top, int Thickness) otherwise)
+	{
+		var data = new ReadOnlySpan<byte>(_info.data, 12);
+		var count = BinaryPrimitives.ReadUInt16BigEndian(data[4..]);
+		for (var i = 0; i < count; i++)
+		{
+			var entry = new ReadOnlySpan<byte>(_info.data + 12 + i * 16, 16);
+			if (!entry[..4].SequenceEqual(table) || BinaryPrimitives.ReadUInt32BigEndian(entry[12..]) < 30)
+				continue;
+			var own = new ReadOnlySpan<byte>(_info.data + BinaryPrimitives.ReadUInt32BigEndian(entry[8..]), 30);
+			if (BinaryPrimitives.ReadInt16BigEndian(own[thickness..]) is > 0 and var thick)
+				return (BinaryPrimitives.ReadInt16BigEndian(own[top..]), thick);
+		}
+		return ((short)otherwise.Top, (short)otherwise.Thickness);
 	}
 
 	/// <summary>Loads a TTF or OTF file, as <see cref="FromBytes"/> does.</summary>
@@ -86,6 +108,12 @@ public sealed unsafe class Font
 
 	/// <summary>How far the ink of a letter with a descender goes below the baseline.</summary>
 	internal float InkDescent(float px) => -_inkBottom * Scale(px);
+
+	/// <summary>A line under the letters: where its top is below the baseline, and how thick it is.</summary>
+	internal (float Top, float Thickness) Underline(float px) => (-_underline.Top * Scale(px), _underline.Thickness * Scale(px));
+
+	/// <summary>A line through the letters, whose top is above the baseline: less than 0.</summary>
+	internal (float Top, float Thickness) Strikethrough(float px) => (-_strikethrough.Top * Scale(px), _strikethrough.Thickness * Scale(px));
 
 	private float Scale(float px) => px / (_ascent - _descent);
 

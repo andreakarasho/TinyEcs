@@ -43,6 +43,8 @@ public sealed partial class MarkupDocuments
 			runs[i].Detach();
 		}
 		e.Boxes = e.Page.Dirty = true;
+		for (var up = e; up != null && !e.Page.NamesDirty; up = up.Parent)
+			e.Page.NamesDirty = up.Dom.Tag == "label";
 		return true;
 	}
 
@@ -136,6 +138,7 @@ public sealed partial class MarkupDocuments
 		}
 		e.LimitDirty |= e.Kind == ElementKind.TextInput && name is "maxlength" or "inputmode";
 		e.Page.LinksDirty |= name is "for" or "name";
+		e.Page.NamesDirty |= name is "aria-label" or "alt" or "title" or "placeholder";
 		e.Page.StatesMoved = true;
 		return Touch(e);
 	}
@@ -159,7 +162,7 @@ public sealed partial class MarkupDocuments
 
 	private static void Restructured(Page p)
 	{
-		p.OrderDirty = p.Dirty = p.StatesMoved = true;
+		p.OrderDirty = p.Dirty = p.StatesMoved = p.NamesDirty = true;
 		p.Full |= p.Rules.Sideways;
 	}
 

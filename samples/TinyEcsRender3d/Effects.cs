@@ -108,7 +108,7 @@ sealed class EffectsPlugin : IPlugin
 			{
 				if (!changed.HasFlag(of.Ref.Value.Effect))
 					continue;
-				visibility.Ref = on.HasFlag(of.Ref.Value.Effect) ? TinyEcs.Bevy.Render.Visibility.Inherited : TinyEcs.Bevy.Render.Visibility.Hidden;
+				visibility.Ref = on.HasFlag(of.Ref.Value.Effect) ? TinyEcs.Bevy.Visibility.Inherited : TinyEcs.Bevy.Visibility.Hidden;
 				things.SetChanged<Visibility>(thing.Ref);
 			}
 		}).InStage(Stage.Update).Build();

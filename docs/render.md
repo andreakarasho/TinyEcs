@@ -309,7 +309,7 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 |---|---|
 | `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
-| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` and `End` are left and right, as text is only written from left to right so far. |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` is at the right for a paragraph that begins with a letter from right to left, as in Hebrew, else at the left; `End` is the other side. |
 
 A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
 
@@ -343,7 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: text from right to left, another way to break lines, shadows, a background, and a line height or letter spacing.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: another way to break lines, shadows, a background, lines under or through the letters, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -1792,6 +1792,94 @@ Pages of markup load their images from files, next to the page, unless you set
 `MarkupHooks.Image`. More on both is in [ui.md](ui.md#painted-by-uirenderplugin). `ImageFit` is in
 the namespace `TinyEcs.Bevy.UI.Markup`.
 
+### A camera in a node
+
+`ViewportNode` shows what a camera draws, for example a model in a window of the game. The camera needs an image as its
+target, of any size: it gets that of the node.
+
+```csharp
+var image = images.Value.Add(Image.NewRenderTarget(1, 1));
+var camera = commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new Camera { Target = new() { Image = image }, Order = -1 })
+    .Insert(Transform.FromXYZ(0, 0, 5));
+
+commands.Spawn()
+    .Insert(new Node { Width = Val.Percent(50), Height = Val.Percent(50) })
+    .Insert(new ViewportNode { Camera = camera.Id });
+```
+
+Give the camera a `RenderLayers` of its own when it is not to show what the others do. After the node changed its size, the camera is
+one frame behind.
+
+With [picking](#picking) the pointer reaches what the camera shows, meshes, sprites and texts, and hears of the node first: add `UiContainsByBounds` or a `BackgroundColor` to the
+node, or the pointer goes through it. All cameras that draw to the image count, as in a window. The `Position` and `Delta` of an event stay those in the window;
+`Hit` says where it is in the world. Bevy has a pointer of its own for that, with places in the image.
+
+- The [UI of such a camera](ui.md#uitargetcamera) gets the events of picking, `PointerClick` and the others, but not `UiClick`, `Interaction` or the wheel: a `Button` does not work there.
+- A `ViewportNode` that is shown in another one does not pass the pointer on.
+
+### A material for a node
+
+`MaterialNode<T>` paints a node with a shader of your own, over its background and under its children. The material is a
+struct with `IUiMaterial<T>`, and `UiMaterialPlugin<T>` makes it usable. Here is what a cooldown over an icon can be:
+
+```csharp
+var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = CooldownMaterial.Shader });
+app.AddPlugin(new UiMaterialPlugin<CooldownMaterial> { FragmentShader = shader });   // after UiRenderPlugin
+
+app.AddSystem((Commands commands, ResMut<Assets<CooldownMaterial>> materials) =>
+{
+    commands.Spawn()
+        .Insert(new Node { Width = Val.Px(40), Height = Val.Px(40) })
+        .Insert(BorderRadius.All(8))
+        .Insert(new BackgroundColor(UiColor.White))
+        .Insert(new MaterialNode<CooldownMaterial>
+        {
+            Material = materials.Value.Add(new CooldownMaterial { Color = Color.Black with { A = 0.7f }, Left = 0.25f }),
+        });
+})
+.InStage(Stage.Startup).Build();
+
+struct CooldownMaterial : IUiMaterial<CooldownMaterial>
+{
+    public Color Color;
+    public float Left;   // 1 to 0
+
+    public readonly void Bind(ref BindGroupBuilder builder)
+    {
+        builder.Uniform(0, Color.ToLinear());
+        builder.Uniform(1, Left);
+    }
+
+    public const string Shader = """
+        #import tinyecs::ui_material
+        @group(2) @binding(0) var<uniform> color: vec4f;
+        @group(2) @binding(1) var<uniform> left: f32;
+
+        @fragment fn fragment(in: UiVertexOutput) -> @location(0) vec4f {
+            let from_center = in.uv - 0.5;
+            let turn = atan2(-from_center.x, from_center.y) / 6.2831853 + 0.5;   // 0 at the top, clockwise
+            return ui_color(vec4f(color.rgb, color.a * step(1.0 - left, turn) * ui_shape(in)));
+        }
+        """;
+}
+```
+
+`Bind`, and how to change a material, are as for [meshes](#a-material-of-your-own). `#import tinyecs::ui_material` gives the shader:
+
+- `UiVertexOutput`: `uv`, `size` in pixels, `border_radius_x` and `border_radius_y` in pixels (top left, top right, bottom
+  right, bottom left; both the same here), and `border_widths` (left, right, top, bottom) as parts of the size.
+- `ui_color(color)`: what `fragment` returns. It takes a linear colour that is not premultiplied, as Bevy's shaders return, and gives what the
+  UI blends, which is sRGB. Without it colours are too dark and transparency is off.
+- `ui_shape(in)`: how much of the pixel is inside the rounded corners, and inside the boxes around it that a [`UiTransform`](ui.md#uitransform) turns. A material fills the whole box unless its shader
+  asks, as in Bevy.
+- `ui_material_vertex(corner, node)`: for a `VertexShader` of your own, which gets the two as `vertex_index` and `instance_index`.
+
+Nodes next to each other in the painting order with the same material are one draw. A node has one `UiCustom` or one material,
+the one that was inserted last. Unlike in Bevy the material is `@group(2)`, not 1, and there are no `globals` with the
+time: put it into the material.
+
 ### Your own drawing
 
 An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, over its background and
@@ -1816,7 +1904,19 @@ painter with a buffer of its own.
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
 - Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
-  between letters. There is no shaping for complex scripts and no right-to-left text.
+  between letters.
+- **Other scripts.** This goes for `Text2d` too. A `Font` shows the letters it has and a box for others: there is no other font that it falls back to.
+
+  | Script | |
+  |---|---|
+  | Latin, Greek, Cyrillic | Right, with the kerning of the font; without ligatures. Letters and accents as one character, as `é`, not as two. |
+  | Chinese, Japanese | Right. Lines also break between letters, and no line begins with a `。` or ends with a `「` (UAX 14). From the top down is not there. |
+  | Korean | Right, in whole syllables. Lines break at spaces. |
+  | Hebrew | Right without vowel points: letters, numbers and brackets stand in their order (UAX 9), also among Latin words. Points are not put in their places. |
+  | Thai and others without spaces | Lines break where you put a zero width space, `\u200B`. Marks are not put in their places. |
+  | Arabic, Persian, Indic scripts | Not right: they need shaping, by which a letter takes another form beside others. Arabic stands in its order, but its letters are not joined. |
+
+  Text begins at the left unless you align it: give Hebrew `TextJustify.Right`. An editable field shows letters in the order they are typed in, from left to right, whatever they are.
 
 ## Picking
 
@@ -1851,7 +1951,7 @@ system parameters.
 | `PointerClick` | It went down and up over the same entity, also after a drag |
 | `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
-| `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
+| `PointerCancel` | A button was lost, as when the window loses the focus, or the camera of a `ViewportNode` or a `UiTargetCamera` that showed what was pressed is gone: there will be no click and no drop |
 
 Each has the `Pointer`, the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
 So this moves a sprite with the mouse, where a unit is a pixel:
@@ -1883,10 +1983,10 @@ tap may have another id.
 - **Texts** are hit in the box of their lines, also between the letters, and with their spans as one: the `Text2d` hears. Where `TextBounds` are empty they are not. Bevy does not pick a `Text2d`. At the same Z a text counts as in front of a sprite, and a sprite as in front of a tile map. Give a label `Pickable.Ignore` if a click is
   to go through it to what it names, or make it a child of that, to which the click goes up.
 - **Tile maps** are hit where they have a tile, by its alpha as a sprite; an `Opaque` one all over, but for what has no alpha. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
-- **The UI** needs `UiRenderPlugin` alone, and only in a window, not in an image. It is in front of the world: nothing under a node with a
+- **The UI** needs `UiRenderPlugin` alone, and is hit in windows and through a [`ViewportNode`](#a-camera-in-a-node), not where an image is shown otherwise. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
-  `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
+  `ClearColorConfig.None`, as it does to show it. One that draws into an image is looked through only where a [`ViewportNode`](#a-camera-in-a-node) shows it.
 
 ### What can be picked
 
@@ -2037,7 +2137,7 @@ app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Qu
 - **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
 - **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
   The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
-- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there, and the keys only while no other window of the program has the focus. A press in another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus. There is no second layout for another window.
+- **The UI** is in the primary window or that of `UiRenderPlugin.Target`, and in each window where a camera draws that a root names with [`UiTargetCamera`](ui.md#uitargetcamera). It hears the mouse only while it is in one of them, and the keys only while no other window of the program has the focus. A press in such another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus.
 - **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
 - A window that cannot be opened is reported once and not tried again.
 
@@ -3031,7 +3131,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- The UI is in one window. No output for HDR screens: the window has 8 bits for each colour.
+- No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.
