@@ -74,6 +74,27 @@ public class UiLayoutAllocationTests
 	}
 
 	[Fact]
+	public void Turning_nodes_allocate_nothing()
+	{
+		var (app, context) = Make(world =>
+		{
+			var root = world.Entity().Set(UiNode.Default with { Width = Val.Px(600), Height = Val.Px(400), Overflow = Overflow.Clip }).Set(new UiTransform());
+			var turns = Add(world, root, UiNode.Default with { Width = Val.Px(50), Height = Val.Px(20), Overflow = Overflow.Clip }).Set(new Text("text")).Set(new UiTransform());
+			Add(world, turns, UiNode.Default with { PositionType = PositionType.Absolute, Width = Val.Px(10), Height = Val.Px(10) }).Set(new ClipToParent());
+		});
+		var angle = 0f;
+		app.AddSystem((Query<Data<UiTransform>> all) =>
+		{
+			foreach (var (e, transform) in all)
+			{
+				transform.Ref.Rotation = angle += 0.01f;
+				all.SetChanged<UiTransform>(e.Ref);
+			}
+		}).InStage(BevyStage.Update).Build();
+		Assert.Equal(0, BytesOfWarmFrames(app, context));
+	}
+
+	[Fact]
 	public void Moving_nodes_with_absolute_ones_in_them_allocate_nothing()
 	{
 		var (app, context) = Make(world =>

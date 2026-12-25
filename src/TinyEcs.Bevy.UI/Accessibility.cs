@@ -167,7 +167,7 @@ public sealed class UiAccessibilityPlugin : IPlugin
 					switch (request.Action)
 					{
 						case AccessibilityAction.Click:
-							layout.Value.TryGetElementBoundingBox(request.Target, out var box);
+							layout.Value.TryGetElementBounds(request.Target, out var box);
 							commands.Entity(request.Target).EmitTrigger(new UiClick { Position = new(box.X + box.Width / 2, box.Y + box.Height / 2) }, propagate: true);
 							break;
 						case AccessibilityAction.Focus:
@@ -334,7 +334,7 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 				world.Has<SliderStep>(entity) ? world.Get<SliderStep>(entity).Value : 1);
 		}
 		// Not a ComputedNode: what paints nothing has none.
-		layout.TryGetElementBoundingBox(entity, out var box);
+		layout.TryGetElementBounds(entity, out var box);
 		return new()
 		{
 			Entity = entity, Parent = parent, Role = role, Label = label, Value = value, States = states, Position = new(box.X, box.Y), Size = new(box.Width, box.Height), Number = number,

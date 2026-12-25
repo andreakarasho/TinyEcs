@@ -118,15 +118,20 @@ public class UiTextFieldTests
 
 	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
 	[Theory]
-	[InlineData(1f)]
-	[InlineData(2f)]
-	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout)
+	[InlineData(1f, 0)]
+	[InlineData(2f, 0)]
+	[InlineData(1f, MathF.PI)]
+	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout, float rotation)
 	{
 		var app = MakeApp();
-		SpawnField(app, initial: "abcdefghij");
+		var field = SpawnField(app, initial: "abcdefghij");
+		app.GetWorld().Set(field, UiTransform.FromRotation(rotation));
+		app.Update();
+		// Around the middle of the field.
+		Vector2 At(float x) => rotation == 0 ? new(x, 110) : new(400 - x, 120);
 		app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(mouseToLayout);
 		var edit = app.GetResource<ActiveTextEdit>();
-		Click(app, 110, 110);
+		Click(app, At(110).X, At(110).Y);
 		var letter = edit.WidthUpTo(1);
 		var left = app.GetResource<SelfEditOverlay>().TextX;
 
@@ -135,7 +140,7 @@ public class UiTextFieldTests
 		void Hold(float x)
 		{
 			var pointer = app.GetResource<UiPointer>();
-			(pointer.Position, pointer.Down) = (new Vector2(x, 110), true);
+			(pointer.Position, pointer.Down) = (At(x), true);
 			var mouse = app.GetResource<MouseInput>();
 			mouse.SetSnapshot(pointer.Position / mouseToLayout, MouseButtons.Left);
 			mouse.Update(time += 16f);

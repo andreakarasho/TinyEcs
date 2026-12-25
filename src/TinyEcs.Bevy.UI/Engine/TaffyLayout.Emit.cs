@@ -10,6 +10,8 @@ public sealed partial class TaffyLayout
 	private readonly List<(int Elem, short Z, long Order)> _roots = new();
 	/// What the commands pushed now carry as <see cref="RenderCommand.Window"/>.
 	private Vector2 _window;
+	/// And as <see cref="RenderCommand.Transform"/>.
+	private Matrix3x2? _world;
 
 	private Vector2 WindowOf(int i)
 	{
@@ -32,14 +34,16 @@ public sealed partial class TaffyLayout
 
 	/// The clip an absolute element with <c>FloatingClipTo.AttachedParent</c> paints under: its
 	/// nearest clipping ancestor's box, cut by that one's own clipping ancestors.
-	private bool TryClipChain(int i, out BoundingBox bounds)
+	/// <param name="moves">Whether a transform is on one of them, so that no one box is all of it.</param>
+	private bool TryClipChain(int i, out BoundingBox bounds, out bool moves)
 	{
-		bounds = default;
+		(bounds, moves) = (default, false);
 		var found = false;
 		for (var p = Elems[i].Parent; p >= 0; p = Elems[p].Parent)
 		{
 			if (!Clips(Elems[p]))
 				continue;
+			moves |= Elems[p].World != null;
 			var box = ClipBox(Elems[p]);
 			if (!found)
 			{
@@ -52,6 +56,20 @@ public sealed partial class TaffyLayout
 			bounds = new BoundingBox(x, y, MathF.Max(0, r - x), MathF.Max(0, b - y));
 		}
 		return found;
+	}
+
+	/// A scissor for each clipping ancestor, the outermost first; how many, and the innermost.
+	private (int Count, int Innermost) PushClips(int i, uint id, short z)
+	{
+		var p = Elems[i].Parent;
+		if (p < 0)
+			return default;
+		var above = PushClips(p, id, z);
+		if (!Clips(Elems[p]))
+			return above;
+		_world = Elems[p].World;
+		PushCommand(new RenderCommand { BoundingBox = ClipBox(Elems[p]), CommandType = RenderCommandType.ScissorStart, Id = id, ZIndex = z });
+		return (above.Count + 1, p);
 	}
 
 	private void Emit()
@@ -80,19 +98,33 @@ public sealed partial class TaffyLayout
 		{
 			var e = Elems[r];
 			_window = WindowOf(r);
-			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip))
+			_world = null;
+			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip, out var moves))
 			{
-				EmitElem(r, z, default, false);
+				EmitElem(r, z, default, false, null);
+				continue;
+			}
+			if (moves)
+			{
+				var (count, innermost) = PushClips(r, e.Id, z);
+				EmitElem(r, z, ClipBox(Elems[innermost]), true, Elems[innermost].World);
+				for (var c = 0; c < count; c++)
+					PushCommand(new RenderCommand { CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
 				continue;
 			}
 			// A clipped absolute element: one scissor around the whole subtree, also its culling bounds.
 			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorStart, Id = e.Id, ZIndex = z });
 			// Clips that do not meet leave an empty box, which is not inside them: its edge would still paint a line.
 			if (clip.Width > 0 && clip.Height > 0)
-				EmitElem(r, z, clip, true);
+				EmitElem(r, z, clip, true, null);
+			_world = null;
 			PushCommand(new RenderCommand { BoundingBox = clip, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
 		}
 	}
+
+	/// Of a box and a clip that each may be moved by a transform: by the upright boxes around them.
+	private static bool Outside(in BoundingBox b, in Matrix3x2? world, in BoundingBox clip, in Matrix3x2? clipWorld)
+		=> Outside(world is { } w ? b.Transformed(w) : b, clipWorld is { } c ? clip.Transformed(c) : clip);
 
 	private static bool Outside(in BoundingBox b, in BoundingBox clip)
 		=> b.Right < clip.X || b.Bottom < clip.Y || b.X > clip.Right || b.Y > clip.Bottom;
@@ -116,14 +148,15 @@ public sealed partial class TaffyLayout
 		return text[..lo].TrimEnd() + dots;
 	}
 
-	private void EmitElem(int i, short z, BoundingBox clip, bool hasClip)
+	private void EmitElem(int i, short z, BoundingBox clip, bool hasClip, Matrix3x2? clipWorld)
 	{
 		var e = Elems[i];
 		var box = e.BBox;
-		if (box.Right < 0 || box.Bottom < 0 || box.X > _dimensions.Width || box.Y > _dimensions.Height)
+		if (Outside(box, e.World, new(0, 0, _dimensions.Width, _dimensions.Height), null))
 			return;
-		if (hasClip && Outside(box, clip))
+		if (hasClip && Outside(box, e.World, clip, clipWorld))
 			return;
+		_world = e.World;
 		// Here for every child of the viewport, the sticky ones too, which come after their siblings.
 		if (e.Parent == 0)
 			_window = new(box.X, box.Y);
@@ -226,6 +259,7 @@ public sealed partial class TaffyLayout
 			});
 			clip = inside;
 			hasClip = true;
+			clipWorld = e.World;
 		}
 
 		var sticky = false;
@@ -241,10 +275,11 @@ public sealed partial class TaffyLayout
 			}
 			if (!child.IsText)
 			{
-				EmitElem(c, z, clip, hasClip);
+				EmitElem(c, z, clip, hasClip, clipWorld);
+				_world = e.World;
 				continue;
 			}
-			if (hasClip && Outside(child.BBox, clip))
+			if (hasClip && Outside(child.BBox, e.World, clip, clipWorld))
 				continue;
 			ref readonly var tc = ref child.TextConfig;
 			PushCommand(new RenderCommand
@@ -270,7 +305,8 @@ public sealed partial class TaffyLayout
 		if (sticky)
 			foreach (var c in e.Children)
 				if (Elems[c].Decl.Sticky != null)
-					EmitElem(c, z, clip, hasClip);
+					EmitElem(c, z, clip, hasClip, clipWorld);
+		_world = e.World;
 
 		if (scissor)
 			PushCommand(new RenderCommand { BoundingBox = inside, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });

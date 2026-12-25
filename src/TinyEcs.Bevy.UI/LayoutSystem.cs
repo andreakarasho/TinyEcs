@@ -31,6 +31,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<GridPlacementNames>> GridNames;
 	public readonly Query<Data<UiGradient>> Gradients;
 	public readonly Query<Data<Outline>> Outlines;
+	public readonly Query<Data<UiTransform>> Transforms;
 	public readonly Query<Data<TextJustify>> TextJustifies;
 	public readonly Query<Data<TextSpacing>> TextSpacings;
 	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
@@ -59,6 +60,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		GridNames       = Add(new Query<Data<GridPlacementNames>>());
 		Gradients       = Add(new Query<Data<UiGradient>>());
 		Outlines        = Add(new Query<Data<Outline>>());
+		Transforms      = Add(new Query<Data<UiTransform>>());
 		TextJustifies   = Add(new Query<Data<TextJustify>>());
 		TextSpacings    = Add(new Query<Data<TextSpacing>>());
 		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
@@ -87,10 +89,10 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 public sealed class UiLayoutChanged : CompositeSystemParam
 {
 	// Bit index in SystemProfiler.LayoutDirtyMask of the surface-size/UiScale
-	// compare and of the ForceRelayout escape hatch. Bits 0..13 are the probes
+	// compare and of the ForceRelayout escape hatch. Bits 0..14 are the probes
 	// below, in construction order.
-	public const int SurfaceBit = 14;
-	public const int ForceBit = 15;
+	public const int SurfaceBit = 15;
+	public const int ForceBit = 16;
 
 	private readonly Func<bool>[] _probes;
 	private readonly Action<HashSet<ulong>>[] _collectors;
@@ -114,6 +116,8 @@ public sealed class UiLayoutChanged : CompositeSystemParam
 			Probe<BoxShadow>(),
 			Probe<UiCustom>(),
 			Probe<ScrollPosition>(),
+			// Animated in place, every frame: an Insert would allocate.
+			Probe<UiTransform>(),
 		];
 		_collectors = collectors.ToArray();
 
@@ -545,7 +549,7 @@ internal static class LayoutSystem
 		var tBuild = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 		var resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
-		var decl = BuildDecl(entityId, in node, q, scale, resolvedZ);
+		var decl = BuildDecl(entityId, in node, q, c.LastSurfaceSize, scale, resolvedZ);
 		var style = CachedStyle(cache, entityId, in node, GridOf(entityId, in node, in parent, q), in parent, scale);
 		if (profiler.Enabled)
 			profiler.LayoutBuildTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tBuild;
@@ -888,7 +892,7 @@ internal static class LayoutSystem
 	private static Tf.Rect<Tf.LengthPercentage> Whole(in UiRect r, float scale)
 		=> new(Whole(r.Left, scale), Whole(r.Right, scale), Whole(r.Top, scale), Whole(r.Bottom, scale));
 
-	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, float scale, in Layer resolvedZ)
+	private static ElementDeclaration BuildDecl(ulong entityId, in Node node, UiLayoutQueries q, Vector2 surface, float scale, in Layer resolvedZ)
 	{
 		var decl = new ElementDeclaration
 		{
@@ -932,6 +936,12 @@ internal static class LayoutSystem
 		{
 			var (_, p) = ol;
 			decl.Outline = new OutlineConfig { Color = p.Ref.Color, Width = p.Ref.Width * scale, Offset = p.Ref.Offset * scale };
+		}
+
+		if (q.Transforms.TryGet(entityId, out var tr))
+		{
+			var (_, p) = tr;
+			decl.Transform = p.Ref.InUnits(surface, scale);
 		}
 
 		if (q.Shadows.TryGet(entityId, out var sh))

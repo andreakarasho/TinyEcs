@@ -41,6 +41,11 @@ internal enum UiImageFlags : uint
 /// An instance of the UI's quad pipeline, uploaded as it is. In WGSL, in the same order: eight <c>vec4f</c>,
 /// then <c>kind: u32, sigma: f32, first_stop: u32, stop_count: u32</c>. Pixels of the output, Y down; colours
 /// are sRGB, premultiplied.
+/// <para>What a <see cref="UiTransform"/> moves is given as if it did not. The upper 24 bits of its kind are then the index of
+/// its place, an entry of the same buffer: a point <c>p</c> of it is shown at <c>p.x * Box.xy + p.y * Box.zw + Radii.xy</c>.
+/// <c>Color</c> and <c>RightColor.xy</c> are the way back, <c>RightColor.zw</c> how many pixels a unit of each axis is wide, and
+/// <c>Radii.zw</c> the inverse of that. <c>FirstStop</c> is the turned clip it is under, 0 for none: an entry with the way back
+/// into the space of the clip, its box as <c>BottomColor</c>, and the clip around that as <c>FirstStop</c>.</para>
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 144)]
 internal struct UiQuad
@@ -109,7 +114,7 @@ internal enum UiStepKind : byte
 /// <summary>What quads show: an image, or when it names none a page of <see cref="GlyphAtlas.Pages"/>.</summary>
 internal readonly record struct UiTexture(Handle<Image> Image, int Page);
 
-/// <summary>One thing to do, inside <see cref="Scissor"/>. Boxes and radii as in <see cref="UiQuad"/>.</summary>
+/// <summary>One thing to do, inside <see cref="Scissor"/>.</summary>
 internal struct UiStep
 {
 	public UiStepKind Kind;
@@ -120,7 +125,11 @@ internal struct UiStep
 	/// <summary>What paints the quads, with its <see cref="Material"/>; null when the UI does.</summary>
 	public UiMaterials? Materials;
 	public uint Material;
-	public Vector4 Box, Radii;
+	/// <summary>What it covers of the output.</summary>
+	public Vector4 Box;
+	/// <summary>A backdrop: its box and radii as in <see cref="UiQuad"/>, and its place.</summary>
+	public Vector4 Shape, Radii;
+	public uint Place;
 	public float Sigma;
 	public IUiPainter? Custom;
 }
@@ -138,6 +147,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	private static readonly UiColor Track = new(0, 0, 0, 80), Thumb = new(180, 200, 230, 220), HoveredThumb = new(210, 225, 245, 240);
 
 	public readonly List<UiQuad> Quads = new();
+	/// <summary>The places and turned clips of <see cref="UiQuad"/>, which come right after the quads.</summary>
+	public readonly List<UiQuad> Places = new();
 	public readonly List<UiStop> Stops = new();
 	public readonly List<UiStep> Steps = new();
 
@@ -149,8 +160,15 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 
 	private readonly List<UiPiece> _pieces = new();
 	private readonly List<FitRects> _fits = new();
-	private readonly List<(UiScissor Outer, bool Scrolls)> _clips = new();
+	private readonly List<(UiScissor Outer, uint OuterTurned, bool Scrolls)> _clips = new();
 	private UiScissor _clip;
+	// In the space of the current command, before its transform.
+	private UiScissor _localClip;
+	// In Places, from 1 on: the innermost turned clip, and the place of the current command. 0: none.
+	private uint _turnedClip, _place;
+	// Of the current command: from its pixels to those of the output, and back.
+	private Matrix3x2 _toOutput, _fromOutput;
+	private (uint Index, Matrix3x2 ToOutput, uint Clip) _lastPlace;
 	private Vector2 _windowOffset;
 	private float _maxSigma;
 
@@ -158,6 +176,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	public void Build(ExtractedUi ui, int width, int height)
 	{
 		Quads.Clear();
+		Places.Clear();
+		(_turnedClip, _lastPlace) = (0, default);
 		Stops.Clear();
 		Steps.Clear();
 		_clips.Clear();
@@ -175,10 +195,9 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 			if ((_clip.Width <= 0 || _clip.Height <= 0) && command.CommandType is not (RenderCommandType.ScissorStart or RenderCommandType.ScissorEnd))
 				continue;
 
-			var window = command.Window * PixelsPerUnit;
-			_windowOffset = Whole(window) - window;
-			if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
-				_windowOffset = default;
+			var shows = Enter(command);
+			if (!shows && command.CommandType is not (RenderCommandType.ScissorStart or RenderCommandType.ScissorEnd))
+				continue;
 
 			switch (command.CommandType)
 			{
@@ -188,8 +207,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 				case RenderCommandType.Text:
 					_pieces.Clear();
 					if (ui.TextShadows.TryGetValue(command.Id, out var textShadow))
-						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, ui.Fields.Contains(command.Id), Space, _clip, _pieces);
-					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, ui.Fields.Contains(command.Id), Space, _clip, _pieces);
+						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
+					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
 					AddPieces();
 					break;
 				case RenderCommandType.Image:
@@ -209,26 +228,30 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 					break;
 				case RenderCommandType.Backdrop:
 					if (TryShape(command.BoundingBox, command.Backdrop.CornerRadius, out var blurred))
-						Steps.Add(new() { Kind = UiStepKind.Backdrop, Scissor = _clip, Box = blurred.Box, Radii = blurred.Radii, Sigma = Within(command.Backdrop.BlurRadius * PixelsPerUnit.X, _maxSigma) });
+						Steps.Add(new()
+						{
+							Kind = UiStepKind.Backdrop, Scissor = _clip, Box = OnOutput(blurred.Box), Shape = blurred.Box, Radii = blurred.Radii, Place = _place,
+							Sigma = Within(command.Backdrop.BlurRadius * PixelsPerUnit.X * MathF.Sqrt(MathF.Abs(_toOutput.GetDeterminant())), _maxSigma),
+						});
 					break;
 				case RenderCommandType.Custom:
 					if (command.Custom.CustomData is null && ui.Multiline.TryGetValue(command.Id, out var multiline))
 					{
 						_pieces.Clear();
-						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, UiSpace.Usable(ui.UiScale), Space, _clip, _pieces);
+						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, UiSpace.Usable(ui.UiScale), Space, _localClip, _pieces);
 						AddPieces();
 					}
 					else if (command.Custom.CustomData is UiMaterials materials)
 						AddMaterial(command, materials);
 					else if (command.Custom.CustomData is IUiPainter painter && TryShape(command.BoundingBox, default, out var custom))
-						Steps.Add(new() { Kind = UiStepKind.Custom, Scissor = _clip, Box = custom.Box, Custom = painter });
+						Steps.Add(new() { Kind = UiStepKind.Custom, Scissor = _clip, Box = OnOutput(custom.Box), Custom = painter });
 					break;
 				case RenderCommandType.ScissorStart:
-					_clips.Add((_clip, command.Scroll.Horizontal || command.Scroll.Vertical));
-					_clip = TryEdges(command.BoundingBox, out var clip) ? Intersect(_clip, clip) : default;
+					_clips.Add((_clip, _turnedClip, command.Scroll.Horizontal || command.Scroll.Vertical));
+					BeginClip(command.BoundingBox, shows);
 					break;
 				case RenderCommandType.ScissorEnd:
-					EndScissor(command.Id, ui);
+					EndScissor(command, ui);
 					break;
 			}
 
@@ -241,6 +264,100 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 				AddPieces();
 			}
 		}
+
+		if (Places.Count == 0)
+			return;
+		// Index 0 is that of no place.
+		if (Quads.Count == 0)
+			Quads.Add(default);
+		// Only now it is known where they begin.
+		var before = (uint)Quads.Count - 1;
+		foreach (ref var quad in CollectionsMarshal.AsSpan(Quads))
+			quad.Kind += quad.Kind >= PlaceUnit ? before * (uint)PlaceUnit : 0;
+		foreach (ref var place in CollectionsMarshal.AsSpan(Places))
+			place.FirstStop += place.FirstStop > 0 ? before : 0;
+		foreach (ref var step in CollectionsMarshal.AsSpan(Steps))
+			step.Place += step.Place > 0 ? before : 0;
+	}
+
+	// The lower 8 bits are the kind itself.
+	private const UiQuadKind PlaceUnit = (UiQuadKind)(1 << 8);
+
+	// Sets where what follows is painted. False when nothing of it shows.
+	private bool Enter(in RenderCommand command)
+	{
+		var window = command.Window * PixelsPerUnit;
+		var to = command.Transform ?? Matrix3x2.Identity;
+		// What is only moved goes on whole pixels, as if the layout had it there.
+		var onlyMoves = to is { M11: 1, M12: 0, M21: 0, M22: 1 };
+		_windowOffset = Whole(onlyMoves ? window + to.Translation * PixelsPerUnit : window) - window;
+		if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
+			_windowOffset = default;
+		(_place, _localClip, _toOutput) = (0, _clip, Matrix3x2.Identity);
+		if (onlyMoves && _turnedClip == 0)
+			return true;
+
+		_fromOutput = Matrix3x2.Identity;
+		if (!onlyMoves)
+		{
+			_toOutput = Matrix3x2.CreateTranslation(-_windowOffset) * Matrix3x2.CreateScale(Vector2.One / PixelsPerUnit) * to * Matrix3x2.CreateScale(PixelsPerUnit) * Matrix3x2.CreateTranslation(_windowOffset);
+			if (!Matrix3x2.Invert(_toOutput, out _fromOutput) || !(Pixels(_fromOutput) is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }) || !float.IsFinite(_toOutput.M31 + _toOutput.M32 + _fromOutput.M31 + _fromOutput.M32))
+				return false;
+			_localClip = Intersect(new(-(int)Far, -(int)Far, 2 * (int)Far, 2 * (int)Far), Around(new(_clip.X, _clip.Y, _clip.X + _clip.Width, _clip.Y + _clip.Height), _fromOutput));
+		}
+		if (_lastPlace.Index == 0 || _lastPlace.ToOutput != _toOutput || _lastPlace.Clip != _turnedClip)
+		{
+			var pixels = Pixels(_fromOutput);
+			Places.Add(Back(_fromOutput) with
+			{
+				Box = new(_toOutput.M11, _toOutput.M12, _toOutput.M21, _toOutput.M22),
+				Radii = Join(_toOutput.Translation, Vector2.One / pixels),
+				FirstStop = _turnedClip,
+			});
+			_lastPlace = ((uint)Places.Count, _toOutput, _turnedClip);
+		}
+		_place = _lastPlace.Index;
+		return true;
+	}
+
+	private static UiQuad Back(in Matrix3x2 from) => new() { Color = new(from.M11, from.M12, from.M21, from.M22), RightColor = Join(from.Translation, Pixels(from)) };
+
+	// How far apart on the output are two lines of each axis that are 1 apart.
+	private static Vector2 Pixels(in Matrix3x2 from) => new(1 / new Vector2(from.M11, from.M21).Length(), 1 / new Vector2(from.M12, from.M22).Length());
+
+	private Vector4 OnOutput(Vector4 edges) => _toOutput.IsIdentity ? edges : Around(edges, _toOutput);
+
+	// The whole pixels around a box once it is moved.
+	private static Vector4 Around(Vector4 edges, in Matrix3x2 by)
+	{
+		var box = new BoundingBox(edges.X, edges.Y, edges.Z - edges.X, edges.W - edges.Y).Transformed(by);
+		// To 1/64 first, or the error of a quarter turn adds a pixel.
+		return new(MathF.Floor(Fine(box.X)), MathF.Floor(Fine(box.Y)), MathF.Ceiling(Fine(box.Right)), MathF.Ceiling(Fine(box.Bottom)));
+
+		static float Fine(float value) => MathF.Round(Math.Clamp(value, -Far, Far) * 64) / 64;
+	}
+
+	private void BeginClip(in BoundingBox box, bool shows)
+	{
+		if (!shows || !TryEdges(box, out var edges))
+		{
+			_clip = default;
+			return;
+		}
+		if (_toOutput is { M12: 0, M21: 0 })
+		{
+			if (!_toOutput.IsIdentity)
+			{
+				var scaled = new BoundingBox(edges.X, edges.Y, edges.Z - edges.X, edges.W - edges.Y).Transformed(_toOutput);
+				edges = Join(Whole(new(scaled.X, scaled.Y)), Whole(new(scaled.Right, scaled.Bottom)));
+			}
+			_clip = Intersect(_clip, edges);
+			return;
+		}
+		// A scissor is upright: the shader does the rest.
+		_clip = Intersect(_clip, OnOutput(edges));
+		Places.Add(Back(_fromOutput) with { BottomColor = edges, FirstStop = _turnedClip });
+		_turnedClip = (uint)Places.Count;
 	}
 
 	private static bool Fills(in RenderCommand command)
@@ -353,7 +470,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		{
 			var (min, max) = (piece.Rect.Min, piece.Rect.Max);
 			// So that a NaN does not show either.
-			if (!(max.X > _clip.X && max.Y > _clip.Y && min.X < _clip.X + _clip.Width && min.Y < _clip.Y + _clip.Height))
+			if (!(max.X > _localClip.X && max.Y > _localClip.Y && min.X < _localClip.X + _localClip.Width && min.Y < _localClip.Y + _localClip.Height))
 				continue;
 			var quad = new UiQuad { Box = new(min.X, min.Y, max.X, max.Y), Color = Premultiply(piece.Color) };
 			if (piece.Texels.Size == Vector2.Zero)
@@ -405,11 +522,12 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 				continue;
 			quad.Color = Premultiply(piece.Color);
 			var (min, max) = (piece.Rect.Min, piece.Rect.Max);
-			if (sin != 0)
+			if (sin != 0 || _place != 0)
 			{
 				// The outer edges are slanted: their smoothing reaches into the next pixel.
-				min -= new Vector2(min.X == whole.X ? 1 : 0, min.Y == whole.Y ? 1 : 0);
-				max += new Vector2(max.X == whole.Z ? 1 : 0, max.Y == whole.W ? 1 : 0);
+				var reach = _place == 0 ? Vector2.One : Vector2.Max(Vector2.One, Vector2.One / Pixels(_fromOutput));
+				min -= new Vector2(min.X == whole.X ? reach.X : 0, min.Y == whole.Y ? reach.Y : 0);
+				max += new Vector2(max.X == whole.Z ? reach.X : 0, max.Y == whole.W ? reach.Y : 0);
 			}
 			quad.Box = new(min.X, min.Y, max.X, max.Y);
 			quad.Texels = Join(piece.Texels.Min + (min - piece.Rect.Min) * perPixel, perPixel);
@@ -424,14 +542,15 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 
 	private static Vector4 Join(Vector2 a, Vector2 b) => new(a.X, a.Y, b.X, b.Y);
 
-	private void EndScissor(uint id, ExtractedUi ui)
+	private void EndScissor(in RenderCommand command, ExtractedUi ui)
 	{
+		var id = command.Id;
 		if (_clips.Count == 0)
 			return;
-		(_clip, var scrolls) = _clips[^1];
+		(_clip, _turnedClip, var scrolls) = _clips[^1];
 		_clips.RemoveAt(_clips.Count - 1);
 		// An absolute container has a second scissor under the same id, of the clip it is attached to.
-		if (!scrolls)
+		if (!scrolls || !Enter(command))
 			return;
 		if (ui.HorizontalScrollbars.TryGetValue(id, out var bar))
 			AddScrollbar(bar);
@@ -457,7 +576,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	// Appends to the run of the last step when that is under the same clip and shows no other texture or material.
 	private void Add(in UiQuad quad, UiTexture? texture = null, UiMaterials? materials = null, uint material = 0)
 	{
-		Quads.Add(quad);
+		Quads.Add(quad with { Kind = quad.Kind + _place * (uint)PlaceUnit });
 		if (Steps.Count > 0)
 		{
 			ref var last = ref CollectionsMarshal.AsSpan(Steps)[^1];

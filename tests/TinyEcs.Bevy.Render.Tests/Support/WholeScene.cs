@@ -162,6 +162,9 @@ internal static class WholeScene
 			.Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1, Offset = 1 });
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(50), Top = Val.Px(4), Width = Val.Px(12), Height = Val.Px(12) })
 			.Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = app.GetResource<Assets<DocExamples.CooldownMaterial>>().Add(new() { Color = Color.Red, Left = 0.7f }) });
+		var turned = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(64), Top = Val.Px(4), Width = Val.Px(14), Height = Val.Px(10), Overflow = Overflow.Clip })
+			.Set(new BackgroundColor(UiColor.Blue)).Set(new UiTransform { Rotation = 0.4f, Scale = new(1.2f) });
+		turned.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(30), Height = Val.Px(6) }).Set(new Text("turned")).Set(new TextFont { Size = 8 }).ID);
 		return h;
 	}
 }

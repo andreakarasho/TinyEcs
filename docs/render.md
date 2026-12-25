@@ -1585,7 +1585,7 @@ struct CooldownMaterial : IUiMaterial<CooldownMaterial>
   right, bottom left; both the same here), and `border_widths` (left, right, top, bottom) as parts of the size.
 - `ui_color(color)`: what `fragment` returns. It takes a linear colour that is not premultiplied, as Bevy's shaders return, and gives what the
   UI blends, which is sRGB. Without it colours are too dark and transparency is off.
-- `ui_shape(in)`: how much of the pixel is inside the rounded corners. A material fills the whole box unless its shader
+- `ui_shape(in)`: how much of the pixel is inside the rounded corners, and inside the boxes around it that a [`UiTransform`](ui.md#uitransform) turns. A material fills the whole box unless its shader
   asks, as in Bevy.
 - `ui_material_vertex(corner, node)`: for a `VertexShader` of your own, which gets the two as `vertex_index` and `instance_index`.
 

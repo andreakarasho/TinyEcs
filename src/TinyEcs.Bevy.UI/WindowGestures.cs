@@ -359,8 +359,8 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			if (nd.Ref.Display == Display.None) continue;
 			if (!layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
-			if (pos.X < b.X || pos.X >= b.X + b.Width
-				|| pos.Y < b.Y || pos.Y >= b.Y + b.Height) continue;
+			var at = layout.ToElement(e.Ref, pos);
+			if (!(at.X >= b.X && at.X < b.X + b.Width && at.Y >= b.Y && at.Y < b.Y + b.Height)) continue;
 			// A control taller than its scroll viewport keeps its FULL box in the layout
 			// while only the visible slice can be pressed.
 			if (UiPick.HiddenOrClippedOut(e.Ref, pos, pick.Rendered, pick.Parents, pick.Nodes))

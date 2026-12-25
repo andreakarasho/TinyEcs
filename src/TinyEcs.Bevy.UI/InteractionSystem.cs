@@ -124,9 +124,10 @@ internal static class InteractionSystem
 			// command (and an OnInsert observer fan-out) every frame the pointer
 			// rests on an element.
 			ctx.Value.TryGetElementBoundingBox(hovered, out var hoveredBox);
+			var inside = ctx.Value.ToElement(hovered, p.Position);
 			var rel = new Vector2(
-				(p.Position.X - hoveredBox.X) / MathF.Max(1, hoveredBox.Width),
-				(p.Position.Y - hoveredBox.Y) / MathF.Max(1, hoveredBox.Height));
+				(inside.X - hoveredBox.X) / MathF.Max(1, hoveredBox.Width),
+				(inside.Y - hoveredBox.Y) / MathF.Max(1, hoveredBox.Height));
 			if (relCursor.TryGet(hovered, out var relData))
 			{
 				var (_, relPtr) = relData;
@@ -342,17 +343,19 @@ internal static class InteractionSystem
 	{
 		var size = new Vector2(box.Width, box.Height);
 		var pos = new Vector2(box.X, box.Y);
+		var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(entityId));
 		if (computed.TryGet(entityId, out var computedData))
 		{
 			var (_, cn) = computedData;
 			if (cn.Ref.Size != size || cn.Ref.Position != pos
-				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder)
+				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform)
 			{
 				var resized = cn.Ref.Size != size;
 				cn.Ref.Size = size;
 				cn.Ref.Position = pos;
 				cn.Ref.ElementId = elementId;
 				cn.Ref.PaintOrder = paintOrder;
+				cn.Ref.Transform = transform;
 				computed.SetChanged<ComputedNode>(entityId);
 				// ComputedNode is layout OUTPUT, but BuildDecl reads the
 				// PARENT's ComputedNode for Right/Bottom anchoring — the
@@ -370,6 +373,7 @@ internal static class InteractionSystem
 				Position = pos,
 				ElementId = elementId,
 				PaintOrder = paintOrder,
+				Transform = transform,
 			});
 			// Same feedback loop: an anchored child laid out before its
 			// parent had a ComputedNode needs one more pass.

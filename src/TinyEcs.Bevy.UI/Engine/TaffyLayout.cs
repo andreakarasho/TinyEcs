@@ -38,6 +38,8 @@ public sealed partial class TaffyLayout
 		public Retained Kept = null!;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
+		/// Where the transforms put it, its own and those above; null without any.
+		public Matrix3x2? World;
 
 		public bool IsText => Text != null;
 		public bool Absolute => Style.Position == Position.Absolute;
@@ -67,6 +69,8 @@ public sealed partial class TaffyLayout
 	private int _commandCount;
 	/// Element id -> last laid-out box (answers <see cref="ElementData"/>, also between frames).
 	private readonly Dictionary<uint, BoundingBox> _boxes = new();
+	/// Element id -> its <see cref="Elem.World"/>, of those that have one.
+	private readonly Dictionary<uint, Matrix3x2> _worlds = new();
 	/// Kept in declaration order of the last layout (inner containers after outer ones).
 	internal readonly List<ScrollState> Scroll = new();
 	private Vector2 _pointer;
@@ -123,6 +127,7 @@ public sealed partial class TaffyLayout
 		e.Text = null;
 		e.TextConfig = default;
 		e.BBox = default;
+		e.World = null;
 		return e;
 	}
 
@@ -172,8 +177,17 @@ public sealed partial class TaffyLayout
 		_open.Clear();
 		Solve();
 		_boxes.Clear();
+		_worlds.Clear();
 		foreach (var e in Elems)
+		{
 			_boxes[e.Id] = e.BBox;
+			// A parent comes before its children.
+			e.World = e.Parent >= 0 ? Elems[e.Parent].World : null;
+			if (e.Decl.Transform is { } own && own.Around(e.BBox) is { IsIdentity: false } moved)
+				e.World = e.World is { } above ? moved * above : moved;
+			if (e.World is { } world)
+				_worlds[e.Id] = world;
+		}
 		Emit();
 		return RenderCommands;
 	}
@@ -181,11 +195,18 @@ public sealed partial class TaffyLayout
 	public ElementData ElementData(ElementId id)
 		=> _boxes.TryGetValue(id.Id, out var b) ? new ElementData { BoundingBox = b, Found = true } : default;
 
+	/// <summary>Where the transforms put an element; null without any.</summary>
+	public Matrix3x2? TransformOf(ElementId id) => _worlds.Count > 0 && _worlds.TryGetValue(id.Id, out var world) ? world : null;
+
+	/// <summary>A point of the surface in the space of an element's box; not a number when nothing is left of the element.</summary>
+	public Vector2 ToElement(ElementId id, Vector2 point) => new ComputedNode { Transform = TransformOf(id) }.ToLocal(point);
+
 	private void PushCommand(in RenderCommand c)
 	{
 		if (_commandCount == _commands.Length)
 			Array.Resize(ref _commands, _commands.Length * 2);
 		_commands[_commandCount] = c;
+		_commands[_commandCount].Transform = _world;
 		_commands[_commandCount++].Window = _window;
 	}
 
@@ -213,7 +234,7 @@ public sealed partial class TaffyLayout
 		for (var i = Scroll.Count - 1; i >= 0; i--)
 		{
 			var s = Scroll[i];
-			if (!s.Container.Contains(_pointer))
+			if (!s.Container.Contains(ToElement(new ElementId { Id = s.Id }, _pointer)))
 				continue;
 			// A vertical wheel scrolls a horizontal-only (or not vertically overflowing) container sideways.
 			var (dx, dy) = (scrollDelta.X, scrollDelta.Y);

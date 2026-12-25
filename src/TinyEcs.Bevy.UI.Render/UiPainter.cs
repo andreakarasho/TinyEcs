@@ -28,7 +28,8 @@ public ref struct UiPaintContext
 	/// no depth; colours are sRGB, premultiplied. Any state may be changed, but the pass must not be ended, nor another one begun.
 	/// </summary>
 	public PassEncoder Pass;
-	/// <summary>The element, in pixels of the output from its top left. It may stick out of it.</summary>
+	/// <summary>The element, in pixels of the output from its top left. It may stick out of it. Under a <see cref="UiTransform"/> it is the upright box around it: what is painted
+	/// does not turn.</summary>
 	public BoundingBox Box;
 	/// <summary>Pixels in a unit of the layout, for what is to be as large as the rest of the UI.</summary>
 	public Vector2 PixelsPerUnit;
@@ -60,6 +61,9 @@ internal sealed unsafe class UiPainter : IDisposable
 	/// <summary>Of <c>@group(0)</c>, also that of materials.</summary>
 	public BindGroupLayoutId Layout => _layout;
 
+	/// <summary>What the last frame painted.</summary>
+	public UiPaintList List => _list;
+
 	/// <summary>The vertex shader of materials without one.</summary>
 	public Handle<Shader> MaterialVertex { get; }
 
@@ -77,6 +81,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			new(1, BindingKind.Storage, ShaderStages.Vertex | ShaderStages.Fragment, sizeof(UiQuad)),
 			new(2, BindingKind.Storage, ShaderStages.Fragment, sizeof(UiStop)),
 		]);
+		shaders.Add(new() { ImportName = UiQuadShader.PlaceName, Source = UiQuadShader.Place });
 		shaders.Add(new() { ImportName = UiQuadShader.CommonName, Source = UiQuadShader.Common });
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
 		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, BlendMode.Blend);
@@ -108,7 +113,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		var pass = _device.BeginPass(label, new(output.Unorm, LoadOp.Load));
 		var isSet = false; // the pipeline, its groups and the viewport
 		BindGroupId shown = default;
-		var backdrop = _list.Quads.Count;
+		var backdrop = _list.Quads.Count + _list.Places.Count;
 		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
 		{
 			switch (step.Kind)
@@ -193,6 +198,8 @@ internal sealed unsafe class UiPainter : IDisposable
 		_quads.Clear();
 		foreach (ref readonly var quad in CollectionsMarshal.AsSpan(_list.Quads))
 			_quads.Add(quad);
+		foreach (ref readonly var place in CollectionsMarshal.AsSpan(_list.Places))
+			_quads.Add(place);
 		// After them one for each backdrop, in their order.
 		var (width, height) = (0, 0);
 		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
@@ -200,7 +207,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			if (step.Kind != UiStepKind.Backdrop)
 				continue;
 			var region = Region(step, output);
-			_quads.Add(new() { Box = step.Box, Radii = step.Radii, Sigma = step.Sigma, Gradient = new(region.X, region.Y, region.Width, region.Height) });
+			_quads.Add(new() { Kind = (UiQuadKind)(step.Place << 8), Box = step.Shape, Radii = step.Radii, Sigma = step.Sigma, Gradient = new(region.X, region.Y, region.Width, region.Height) });
 			(width, height) = (Math.Max(width, region.Width), Math.Max(height, region.Height));
 		}
 		if (_quads.Count == 0)

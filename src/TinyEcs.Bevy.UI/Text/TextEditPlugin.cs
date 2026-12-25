@@ -381,10 +381,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // a real Y for mapping the click to the right wrapped line.
         // Single-line: keep the original frame + OffsetX path unchanged.
         float glyphLogicalX, glyphLogicalY;
+        ComputedNode shown = default; // whose space these are in
         if (a.CustomMultiline)
         {
             if (!computedQ.TryGet(a.Entity, out var glyphRow)) { a.PendingClickEntity = 0; return; }
             var (_, glyphCn) = glyphRow;
+            shown = glyphCn.Ref;
             glyphLogicalX = glyphCn.Ref.Position.X;
             glyphLogicalY = glyphCn.Ref.Position.Y;
         }
@@ -393,6 +395,7 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, geom) = geomRow;
             if (!computedQ.TryGet(geom.Ref.Frame, out var frameRow)) { a.PendingClickEntity = 0; return; }
             var (_, frameCn) = frameRow;
+            shown = frameCn.Ref;
             glyphLogicalX = frameCn.Ref.Position.X + (geom.Ref.OffsetX - geom.Ref.Scroll) * a.Scale;
             if (nodeQ.TryGet(geom.Ref.Frame, out var frameNodeRow))
             {
@@ -409,6 +412,11 @@ public sealed class UiTextEditPlugin : IPlugin
             var so = selfEdit.Value;
             glyphLogicalX = so.TextX;
             glyphLogicalY = so.TextY;
+            if (computedQ.TryGet(a.Entity, out var ownRow))
+            {
+                var (_, ownCn) = ownRow;
+                shown = ownCn.Ref;
+            }
 
             // Focus arrived by resource with a fresh press on record: if that press
             // fell inside this field's box, it IS the click — the node under the
@@ -416,9 +424,10 @@ public sealed class UiTextEditPlugin : IPlugin
             if (a.SeedClickFrames > 0)
             {
                 a.SeedClickFrames = 0;
+                var last = shown.ToLocal(new(a.LastPressX, a.LastPressY));
                 if (a.PendingClickEntity != a.Entity
-                    && a.LastPressX >= so.ContentLeft && a.LastPressX <= so.ContentRight
-                    && a.LastPressY >= so.ContentTop && a.LastPressY <= so.ContentBottom)
+                    && last.X >= so.ContentLeft && last.X <= so.ContentRight
+                    && last.Y >= so.ContentTop && last.Y <= so.ContentBottom)
                 {
                     a.PendingClickEntity = a.Entity;
                     a.PendingClickX = a.LastPressX;
@@ -448,7 +457,8 @@ public sealed class UiTextEditPlugin : IPlugin
             a.PendingClickEntity = 0;
             a.LastPressConsumed = true;
             a.RowGoalX = null;
-            TextEdit.Click(a, a.State, a.PendingClickX - glyphLogicalX, LocalY(a.PendingClickY));
+            var click = shown.ToLocal(new(a.PendingClickX, a.PendingClickY));
+            TextEdit.Click(a, a.State, click.X - glyphLogicalX, LocalY(click.Y));
             switch (NextClickRank(a, time.Value.Total, mouse.DoubleClickDelta))
             {
                 case 2:
@@ -474,6 +484,7 @@ public sealed class UiTextEditPlugin : IPlugin
         else if (a.MouseSelecting && mouse.IsPressed(MouseButton.Left))
         {
             a.RowGoalX = null;
+            pos = shown.ToLocal(pos);
             TextEdit.Drag(a, a.State, pos.X - glyphLogicalX, LocalY(pos.Y));
         }
     }

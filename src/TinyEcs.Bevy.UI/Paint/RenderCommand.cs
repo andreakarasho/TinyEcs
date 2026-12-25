@@ -36,6 +36,11 @@ public struct RenderCommand
     /// </summary>
     public System.Numerics.Vector2 Window;
 
+    /// <summary>
+    /// Where a <see cref="UiTransform"/> of the element, or of one around it, puts what the box holds; null without one.
+    /// </summary>
+    public System.Numerics.Matrix3x2? Transform;
+
     // Type-specific render data (only one is valid based on CommandType)
     public RectangleRenderData Rectangle;
     public GradientRenderData Gradient;

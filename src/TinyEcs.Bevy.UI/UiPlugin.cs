@@ -149,6 +149,7 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<GridPlacementNames>>(app);
 		DirtyOn<OnInsert<Outline>>(app);
 		DirtyOn<OnRemove<Outline>>(app);
+		DirtyOn<OnRemove<UiTransform>>(app);
 		DirtyOn<OnInsert<UiGradient>>(app);
 		DirtyOn<OnRemove<UiGradient>>(app);
 		DirtyOn<OnInsert<TextJustify>>(app);

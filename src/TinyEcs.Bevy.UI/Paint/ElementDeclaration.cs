@@ -64,6 +64,9 @@ public struct ElementDeclaration
     /// </summary>
     public OutlineConfig? Outline;
 
+    /// <summary>What moves the element and its children after the layout, in units of the layout.</summary>
+    public UiTransform? Transform;
+
     /// <summary>
     /// Shadow configuration.
     /// </summary>

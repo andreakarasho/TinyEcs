@@ -100,7 +100,12 @@ public struct ScrollbarBar
 	/// <summary>Runs along the bottom edge and scrolls OffsetX: ThumbTop / ThumbHeight are then along x.</summary>
 	public bool Horizontal;
 
-	internal readonly (float Along, float Across) Axes(Vector2 p) => Horizontal ? (p.X, p.Y) : (p.Y, p.X);
+	/// <summary>What a <see cref="UiTransform"/> moves the container by, and the bar with it.</summary>
+	public Matrix3x2? Transform;
+
+	/// <summary>Of a point of the surface, in the space of the bar.</summary>
+	internal readonly (float Along, float Across) Axes(Vector2 p) => AxesOf(new ComputedNode { Transform = Transform }.ToLocal(p));
+	private readonly (float Along, float Across) AxesOf(Vector2 p) => Horizontal ? (p.X, p.Y) : (p.Y, p.X);
 	/// <summary>Start and length along the bar, then across it.</summary>
 	internal readonly (float Start, float Length, float Cross, float CrossLength) Spans()
 		=> Horizontal ? (TrackX, TrackWidth, TrackY, TrackHeight) : (TrackY, TrackHeight, TrackX, TrackWidth);
@@ -257,6 +262,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var data = ctx.Value.GetScrollContainerData(elementId);
 			if (!data.Found) continue;
 			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
+			var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(ent.Ref));
 			var paintOrder = int.MaxValue;
 			var node = default(Node);
 			if (pick.Rendered.TryGet(ent.Ref, out var cnRow))
@@ -293,7 +299,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				{
 					var flat = new ScrollbarBar
 					{
-						Entity = ent.Ref, WindowZ = windowZ, PaintOrder = paintOrder, Horizontal = true,
+						Entity = ent.Ref, WindowZ = windowZ, PaintOrder = paintOrder, Horizontal = true, Transform = transform,
 						TrackX = trackLeft, TrackY = box.Y + box.Height - width - Edge(node.Border.Bottom), TrackWidth = trackLength, TrackHeight = width,
 						ThumbTop = trackLeft + thumbLeft, ThumbHeight = thumbLength,
 						MaxScroll = data.MaxScrollX, PageHeight = data.ScrollContainerDimensions.Width,
@@ -343,6 +349,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				Entity = ent.Ref,
 				WindowZ = windowZ,
 				PaintOrder = paintOrder,
+				Transform = transform,
 				TrackX = trackX,
 				TrackY = trackY,
 				TrackWidth = width,
@@ -414,7 +421,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 		if (anchor.Value.Active && anchor.Value.Travel > 0f)
 		{
 			var a = anchor.Value;
-			var node = mouse.Value.Position * pick.MouseToNode;
+			var node = pick.ToElement(a.ScrollEntity, pos) / pick.Scale.Mouse;
 			var moved = ((a.Horizontal ? node.X : node.Y) - a.Mouse0) * a.Scale;
 			var want = Math.Clamp(a.Offset0 + moved * (a.MaxScroll / a.Travel), 0f, a.MaxScroll);
 			// A new scale: as far along the range there is now, in units of the layout to come.
@@ -457,8 +464,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var b = bars[i];
 			var (at, across) = b.Axes(pos);
 			var (from, span, cross, crossLength) = b.Spans();
-			if (across < cross || across >= cross + crossLength) continue;
-			if (at < from - b.ArrowUp || at >= from + span + b.ArrowDown) continue;
+			if (!(across >= cross && across < cross + crossLength)) continue;
+			if (!(at >= from - b.ArrowUp && at < from + span + b.ArrowDown)) continue;
 			if (b.WindowZ < hitZ) continue;
 			if (!OwnsPress(pick, pos, b.Entity, b.PaintOrder)) continue;
 			hit = i;

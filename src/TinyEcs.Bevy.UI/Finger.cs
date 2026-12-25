@@ -189,14 +189,14 @@ public sealed class UiFinger
 
 	private void BeginScroll(UiFingerQueries queries)
 	{
-		var way = Vector2.Abs(_at - _finger.StartPosition);
+		var way = Vector2.Abs(queries.Picks.WayInElement(_hit, _at - _finger.StartPosition));
 		var box = queries.ScrollBoxAbove(_hit, way.X > way.Y, way.X <= way.Y, out _offset);
 		if (box == 0)
 			return;
 		(ScrollBox, _phase) = (box, Phase.Scrolling);
 	}
 
-	private void Scroll(UiFingerQueries queries) => queries.ScrollTo(ScrollBox, _offset - (_at - _finger.StartPosition) * queries.Picks.MouseToLayout);
+	private void Scroll(UiFingerQueries queries) => queries.ScrollTo(ScrollBox, _offset - queries.Picks.WayInElement(ScrollBox, (_at - _finger.StartPosition) * queries.Picks.MouseToLayout));
 }
 
 /// <summary>What <see cref="UiFinger"/> asks of the elements.</summary>

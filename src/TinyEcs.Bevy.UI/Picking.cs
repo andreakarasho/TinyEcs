@@ -35,6 +35,7 @@ public readonly struct UiHit
 /// box. The hook owns the WHOLE test, bounds reject included — the library does
 /// not pre-reject by the box, so a host may widen it (e.g. a sprite that draws
 /// past its node). Return false to let the pick fall through to what is behind.
+/// Under a <see cref="UiTransform"/> the position is in the space of the box, without the transform.
 /// </summary>
 public delegate bool UiPixelHitTest(ulong entity, object? customData, Vector2 pos, in ComputedNode box);
 
@@ -84,7 +85,7 @@ public static class UiPick
 			{
 				if (!bb.Contains(pos)) continue;
 			}
-			else if (!pixelHit(ent.Ref, custom.IsValid() ? custom.Ref.Data : null, pos, in bb))
+			else if (!pixelHit(ent.Ref, custom.IsValid() ? custom.Ref.Data : null, bb.ToLocal(pos), in bb))
 				continue;
 			if (passThrough != null && passThrough.Contains(ent.Ref)) continue;
 			if (parents != null && HiddenOrClippedOut(ent.Ref, pos, rendered, parents, nodes, clipToParent)) continue;
@@ -259,6 +260,18 @@ public sealed class UiGesturePick : CompositeSystemParam
 		access.ReadResources.Add(typeof(UiLayoutContext));
 		return access;
 	}
+
+	/// <summary>A point of the surface in the space of an element's box, without its <see cref="UiTransform"/>.</summary>
+	internal Vector2 ToElement(ulong entity, Vector2 pos)
+	{
+		if (!Rendered.TryGet(entity, out var row))
+			return pos;
+		var (_, computed, _, _, _, _) = row;
+		return computed.Ref.ToLocal(pos);
+	}
+
+	/// <summary>A way on the surface along the axes of an element.</summary>
+	internal Vector2 WayInElement(ulong entity, Vector2 way) => ToElement(entity, way) - ToElement(entity, Vector2.Zero);
 
 	/// <summary>The pixel hook the cache last mirrored from <see cref="UiLayoutContext.PixelHitTest"/>.</summary>
 	public UiPixelHitTest? PixelHitTest => Cache.Value.PixelHitTest;

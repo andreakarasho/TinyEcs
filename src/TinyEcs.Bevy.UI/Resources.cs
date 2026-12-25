@@ -160,6 +160,20 @@ public sealed class UiLayoutContext
 		return data.Found;
 	}
 
+	/// <summary>The upright box around an element where a <see cref="UiTransform"/> shows it; without one, its layout box.</summary>
+	public bool TryGetElementBounds(ulong entityId, out BoundingBox bounds)
+	{
+		if (!TryGetElementBoundingBox(entityId, out bounds))
+			return false;
+		if (Engine.TransformOf(UiElementId.Of(entityId)) is { } to)
+			bounds = bounds.Transformed(to);
+		return true;
+	}
+
+	/// <summary>A point of the surface, such as <see cref="UiPointer.Position"/>, in the space of an element's layout box: they differ
+	/// under a <see cref="UiTransform"/>.</summary>
+	public Vector2 ToElement(ulong entityId, Vector2 point) => Engine.ToElement(UiElementId.Of(entityId), point);
+
 	/// Programmatically scroll a container by entity id. `offset` follows Bevy's
 	/// convention: positive Y = scrolled down (content shifts up).
 	public void SetScrollPosition(ulong entityId, Vector2 offset)

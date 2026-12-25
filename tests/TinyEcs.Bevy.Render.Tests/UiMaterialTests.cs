@@ -117,6 +117,38 @@ public class UiMaterialTests : UiScene
 		Near(new(4 / 20f * 255, 8 / 20f * 255, 12 / 20f * 255, 255), At(40, 40));
 	}
 
+	[GpuTheory]
+	[InlineData(1), InlineData(0.5f)]
+	public void AMaterialTurnsWithItsNodeAndUiShapeCutsIt(float scale)
+	{
+		Start();
+		var material = Use<Tinted>(Tinted.Shader.Replace("ui_color(color)", "ui_color(vec4f(step(vec2f(0.5), in.uv), 1.0, ui_shape(in)))")).Add(new());
+		var radius = new BorderRadius { TopLeft = 20, TopRight = 5, BottomLeft = 0, BottomRight = 12 };
+		UiTransform turned = new() { Rotation = 0.5f, Scale = new(scale) };
+		var clip = Node(0, 0, 45, 100).Set(UiTransform.FromRotation(0.1f));
+		Clip(clip);
+		Child(clip, 40, 40).Set(With(material)).Set(radius).Set(turned);
+		var other = Node(50, 0, 45, 100).Set(UiTransform.FromRotation(0.1f));
+		Clip(other);
+		Child(other, 40, 40, White).Set(radius).Set(turned);
+		Frames();
+		var blues = 0;
+		for (var y = 0; y < 100; y++)
+		for (var x = 0; x < 45; x++)
+		{
+			// A material stops at the edge, where a background goes on for half a pixel.
+			var (own, background) = (At(x, y).Z, At(x + 50, y).Z);
+			Assert.True(MathF.Abs(own - background) <= 4 || own == 0 && background < 180, $"({x}, {y}): {At(x, y)}, a background {At(x + 50, y)}");
+			blues += At(x, y).Z > 128 ? 1 : 0;
+		}
+		Assert.InRange(blues, 1300 * scale * scale, 1600 * scale * scale);
+		// Its own top left is where it turned to, its bottom right opposite of that.
+		var middle = Vector2.Transform(new(20, 20), Matrix3x2.CreateRotation(0.1f, new(22.5f, 50)));
+		var way = Vector2.Transform(new Vector2(10 * scale), Matrix3x2.CreateRotation(0.6f));
+		Assert.True(At((int)(middle.X - way.X), (int)(middle.Y - way.Y)) is { X: 0, Y: 0, Z: > 250 });
+		Assert.True(At((int)(middle.X + way.X), (int)(middle.Y + way.Y)) is { X: > 250, Y: > 250, Z: > 250 });
+	}
+
 	[GpuFact]
 	public void UiShapeRoundsAsABackgroundDoes()
 	{

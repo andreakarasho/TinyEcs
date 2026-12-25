@@ -238,6 +238,39 @@ line too long for its box sticks out of it) or `None`.
 respected on `PositionType.Absolute` nodes. Non-absolute siblings stack in
 tree declaration order.
 
+### `UiTransform`
+
+Moves, turns and scales a node with its children, after the layout: the node keeps its room, and nothing around it moves.
+
+```csharp
+commands.Entity(card).Insert(new UiTransform { Rotation = 0.1f, Scale = new(1.2f) });   // radians, clockwise
+commands.Entity(panel).Insert(UiTransform.FromXY(Val.Percent(-100), Val.Px(0)));        // out to the left
+
+app.AddSystem((Query<Data<UiTransform>, With<Spins>> spinners, Res<Time> time) =>
+{
+    foreach (var (entity, transform) in spinners)
+    {
+        transform.Ref.Rotation += time.Value.Delta;
+        spinners.SetChanged<UiTransform>(entity.Ref);
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+As in Bevy it scales, then turns, both around the middle of the node, and then moves by `Translation`, whose percent are of the node's own
+size. `new UiTransform()` changes nothing; `default(UiTransform)` has scale 0, and shows nothing.
+
+- **Painting, clips and the pointer** all go by it: a turned scroll box cuts what is in it along its turned edges, and clicks, the wheel,
+  sliders, scrollbars, text fields and fingers work where the node is shown.
+- `UiRenderPlugin` keeps what is only moved on whole pixels. What is turned or scaled has smooth edges, and letters that are made in their
+  own size: scaled up a lot they are soft, as in Bevy. Use the size of the font, or `UiScale`, for large text.
+- **For your own code**: `ComputedNode` and `UiLayoutContext.TryGetElementBoundingBox` give the box of the layout. `ComputedNode.Transform` is
+  what moves it, null without any; `ComputedNode.Contains` and `UiLayoutContext.ToElement` take a point of the surface.
+  `UiLayoutContext.TryGetElementBounds` gives the upright box around what is shown.
+- Another renderer finds the same in `RenderCommand.Transform`, also of a `ScissorStart`.
+- A `UiMaterial` is cut by a turned box around it only when its shader asks `ui_shape`. An `IUiPainter` gets the upright box around its node
+  and does not turn. Popovers and dragged windows go by the layout.
+
 ## Bundles
 
 Convenience aggregates that insert a common set of components:
@@ -390,7 +423,7 @@ app.GetResource<UiLayoutContext>().PixelHitTest =
     (ulong entity, object? customData, Vector2 pos, in ComputedNode box) =>
         box.Contains(pos) && MySpriteIsOpaqueAt(customData, pos, box);
 ```
-It is called for every surface that is not `UiContainsByBounds`, with the
+It is called for every surface that is not `UiContainsByBounds`, with a position in the space of the box and the
 element's `UiCustom.Data`, and owns the whole test (bounds included, so it may
 widen the box). `false` lets the pick fall through to what is behind.
 
@@ -570,9 +603,9 @@ public struct ComputedNode
 {
     public Vector2 Size;
     public Vector2 Position;
-    public Vector4 Padding;
-    public Vector4 Border;
     public uint    ElementId;
+    public int     PaintOrder;
+    public Matrix3x2? Transform;   // of a UiTransform, else null
 }
 ```
 
@@ -957,6 +990,7 @@ What `bevy_ui` has under another name or in another shape:
 
 | Bevy | Here |
 |---|---|
+| `UiGlobalTransform` | `ComputedNode.Transform`. |
 | `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB, premultiplied, as in CSS (Bevy's default is Oklab). |
 | `BorderColor` with four sides | `BorderColor`, and `BorderSideColors` where they differ. |
 | `BorderRadius` in `Node` | A component, in px, round only. |
@@ -967,7 +1001,6 @@ What `bevy_ui` has under another name or in another shape:
 
 Not there:
 
-- `UiTransform`: a node cannot be turned or scaled with its children, only an image in its box (`ImageFit`).
 - `UiTargetCamera`: the UI is painted in one place, `UiRenderPlugin.Target`, and not per camera.
 - `BorderGradient`, more than one `BoxShadow`, other colour spaces for gradients, elliptic corners, `OuterColor`.
 - `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
