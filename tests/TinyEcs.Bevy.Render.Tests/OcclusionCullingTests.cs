@@ -92,11 +92,12 @@ public sealed class OcclusionCullingTests : IDisposable
 		private readonly Handle<Image> _holes;
 		private readonly ulong[] _cameras;
 		private readonly bool _isOrthographic;
+		private readonly List<ulong> _lights = [];
 
 		private World World => _h.App.GetWorld();
 		private Assets<StandardMaterial> Assets => _h.App.GetResource<Assets<StandardMaterial>>();
 
-		public Scene(RenderHarness h, int seed, bool hides, Msaa msaa, bool hasEffects)
+		public Scene(RenderHarness h, int seed, bool hides, Msaa msaa, bool hasEffects, bool hasAir)
 		{
 			(_h, _random, _hides) = (h, new(seed), hides);
 			_meshes = [Add(h, Mesh.Cuboid()), Add(h, Mesh.UvSphere(0.6f)), Add(h, Mesh.Torus(0.3f, 0.6f)), Add(h, Mesh.Rectangle(1, 1))];
@@ -106,7 +107,8 @@ public sealed class OcclusionCullingTests : IDisposable
 			_plastered = Add(h, plastered);
 			_holes = h.Images.Add(new Image { Width = 4, Height = 4, Format = ImageFormat.Rgba8UnormSrgb, Data = [.. Enumerable.Range(0, 64).Select(i => (byte)(i % 4 == 3 && i / 4 % 3 == 0 ? 0 : 255))] });
 			_isOrthographic = _random.Next(3) == 0;
-			World.Entity().Set(Transform.FromXYZ(2, 5, 3).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+			var sun = World.Entity().Set(Transform.FromXYZ(2, 5, 3).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
+			_lights.Add(sun.ID);
 			_cameras = [.. Enumerable.Range(0, _random.Next(3) == 0 ? 2 : 1).Select(i => AddCamera(h, new(), i, i == 0 ? null : new() { X = 60, Y = 3, Width = 37, Height = 33 }).ID)];
 			foreach (var camera in _cameras)
 			{
@@ -117,6 +119,18 @@ public sealed class OcclusionCullingTests : IDisposable
 					World.Entity(camera).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur());
 				if (hides)
 					World.Entity(camera).Set<OcclusionCulling>();
+				if (hasAir)
+					World.Entity(camera).Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings()).Set(new Exposure { Ev100 = 13 });
+			}
+			if (hasAir)
+			{
+				sun.Set<VolumetricLight>().Set(new DirectionalLight { ShadowMapsEnabled = true, Illuminance = 50_000 });
+				_lights.Add(World.Entity().Set(new Atmosphere()).ID);
+				_lights.Add(World.Entity().Set(new FogVolume { DensityFactor = 0.3f }).Set(new Transform { Translation = AnyWhere(3), Rotation = Quaternion.Identity, Scale = new(8) }).ID);
+				for (var i = 0; i < 2; i++)
+					_lights.Add(World.Entity().Set(new RectLight { Intensity = 1e9f, Width = 3 }).Set(new Transform { Translation = AnyWhere(6) }.LookingAt(AnyWhere(2), Vector3.UnitY)).ID);
+				for (var i = 0; i < 20; i++)
+					Spawn(_meshes[_random.Next(_meshes.Length)], new() { BaseColor = AnyColor(), SpecularTransmission = 0.9f, Thickness = 0.3f, PerceptualRoughness = _random.NextSingle() });
 			}
 			// Large ones that hide the others.
 			for (var i = 0; i < 6; i++)
@@ -249,10 +263,7 @@ public sealed class OcclusionCullingTests : IDisposable
 				World.Entity(entity).Delete();
 			foreach (var camera in _cameras)
 				World.Entity(camera).Delete();
-			List<ulong> lights = [];
-			foreach (var (light, _) in World.Query<Data<DirectionalLight>>())
-				lights.Add(light.Ref);
-			foreach (var light in lights)
+			foreach (var light in _lights)
 				World.Entity(light).Delete();
 			foreach (var material in _materials)
 				Assets.Remove(material);
@@ -263,16 +274,18 @@ public sealed class OcclusionCullingTests : IDisposable
 	}
 
 	[GpuTheory]
-	[InlineData(1, Msaa.Off, false)]
-	[InlineData(2, Msaa.Sample4, false)]
-	[InlineData(3, Msaa.Off, true)]
-	public void ThePictureIsTheSame(int seed, Msaa msaa, bool hasEffects)
+	[InlineData(1, Msaa.Off, false, false)]
+	[InlineData(2, Msaa.Sample4, false, false)]
+	[InlineData(3, Msaa.Off, true, false)]
+	[InlineData(4, Msaa.Off, true, true)]
+	[InlineData(5, Msaa.Sample4, false, true)]
+	public void ThePictureIsTheSame(int seed, Msaa msaa, bool hasEffects, bool hasAir)
 	{
 		_both.AddRange([Create(), Create()]);
 		var (seen, late, all) = (0, 0, 0);
 		for (var i = 0; i < Scenes; i++)
 		{
-			Scene[] scenes = [.. _both.Select((h, at) => new Scene(h, (seed + Seed) * 1000 + i, at == 0, msaa, hasEffects))];
+			Scene[] scenes = [.. _both.Select((h, at) => new Scene(h, (seed + Seed) * 1000 + i, at == 0, msaa, hasEffects, hasAir))];
 			for (var frame = 0; frame < 12; frame++)
 			{
 				if (frame > 0)
@@ -412,6 +425,31 @@ public sealed class OcclusionCullingTests : IDisposable
 		Assert.Empty(device.Live);
 	}
 
+	// The prepass, and with it what is kept of the camera, is there for the other effect all along.
+	[Fact]
+	public void IsReleasedWhereAnotherEffectStays()
+	{
+		var device = new BlankDevice();
+		var h = Create(device);
+		_both.Add(h);
+		var (camera, _) = AddHidden(h, hides: false);
+		camera.Set(Msaa.Off).Set(new MotionBlur());
+		h.CullsOnGpu(true);
+		for (var i = 0; i < 3; i++)
+		{
+			camera.Set<OcclusionCulling>();
+			Frame();
+			Assert.Single(device.Live, "depth pyramid levels");
+			camera.Unset<OcclusionCulling>();
+			Frame();
+			Assert.DoesNotContain("depth pyramid levels", device.Live);
+			Assert.Contains("prepass", device.Passes);
+		}
+		Assert.Empty(device.Mistakes);
+		h.Render.Dispose();
+		Assert.Empty(device.Live);
+	}
+
 	[Theory]
 	[InlineData("depth pyramid")]
 	[InlineData("depth pyramid levels")]
@@ -422,19 +460,37 @@ public sealed class OcclusionCullingTests : IDisposable
 		var device = new BlankDevice { Refuses = made => made == label };
 		var h = Create(device);
 		_both.Add(h);
-		AddHidden(h);
+		var (camera, _) = AddHidden(h);
 		h.Frame();
 		device.Refuses = null;
 		for (var i = 0; i < 3; i++)
 			h.Frame();
 		// Once for what was refused, and what that means.
 		Assert.Contains(h.Errors, error => error.Source == label);
-		Assert.Single(h.Errors, error => error.Error.Message == "The GPU refused what OcclusionCulling needs: from now on what is hidden is drawn too.");
+		Assert.Single(h.Errors, error => error.Error.Message == "The GPU refused what OcclusionCulling needs: until a camera gets it anew, what is hidden is drawn for it too.");
 		Assert.Equal(2, h.Errors.Count);
 		Assert.Empty(device.Mistakes);
 		Assert.Equal(["camera pass", "clear pass", "blit pass"], device.PassesBut(false));
 		Assert.DoesNotContain("depth pyramid levels", device.Live);
+		// Another has it all the same, and that one too when it is given anew.
+		AddCamera(h, s_eye, order: 1).Set<OcclusionCulling>();
+		Frame2();
+		Assert.Single(device.Live, "depth pyramid levels");
+		camera.Unset<OcclusionCulling>();
+		Frame2();
+		Assert.Single(device.Live, "depth pyramid levels");
+		camera.Set<OcclusionCulling>();
+		Frame2();
+		Assert.Equal(2, device.Live.Count(live => live == "depth pyramid levels"));
+		Assert.Equal(2, h.Errors.Count);
+		Assert.Empty(device.Mistakes);
 		h.Render.Dispose();
 		Assert.Empty(device.Live);
+
+		void Frame2()
+		{
+			h.Frame();
+			h.Frame();
+		}
 	}
 }

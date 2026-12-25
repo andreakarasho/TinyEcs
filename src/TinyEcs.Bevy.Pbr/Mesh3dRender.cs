@@ -329,7 +329,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			if (count == _unhidden.Count)
 				_unhidden.Add(new(_device, _culledOnGpu));
 			// Of the second, which the main pass draws, only the numbers beside.
-			if (_gpuCulling.TryHide(_unhidden[count], _culledOnGpu, _list.Table, _numbers[view], view, HasNumbers ? 2 : 1, _prepasses[view].Record.Pyramid!))
+			if (_gpuCulling.TryHide(_unhidden[count], _culledOnGpu, _list.Table, _numbers[view], view, HasNumbers ? 2 : 1, _views[view].Camera, _prepasses[view].Record.Pyramid!))
 				_unhiddenOf[view] = count++;
 		}
 		ReleaseUnhidden(count);

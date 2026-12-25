@@ -1001,16 +1001,19 @@ commands.Spawn().Insert(new Mesh3d { Mesh = tree }).Insert(new MeshMaterial3d<St
 commands.Spawn().Insert(new Mesh3d { Mesh = coarse }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(far);
 ```
 
-Between the two distances of a margin some of the pixels are left out, in a pattern of 4 by 4: with the same margin at the end of one and the start of the other, each pixel is of one of them, whole and not see-through. TAA smooths the pattern.
+Between the two distances of a margin some of the pixels are left out, in a pattern of 4 by 4: with the same margin at the end of one and the start of the other, each pixel is of one of them, whole and not see-through. The pattern
+is always at the same pixels, so TAA does not smooth it for a camera that stands still.
 `VisibilityRange.Abrupt(0, 40)` has no margins: it is there at once and gone at once, and costs less.
 
 - It is for each camera by itself, and for the entity alone: its children need their own. The distance is that to the origin of the entity, or with `UseAabb` to the middle of its box. The pixels go by the origin all the same, as in Bevy.
 - `default` is nowhere to be seen, as in Bevy, and so is one with a number that is none.
 - **Shadows** have no pattern: all of what a camera sees something of casts. In the light of a sun that is each camera for itself. The maps of point and spot lights are shared by all cameras, so there the distance is
-  taken from the entity with a `ShadowLodOrigin`, or without one from the first 3D camera that draws to a window, else from the first 3D camera.
+  taken from the entity with a `ShadowLodOrigin`, or without one from the first 3D camera that draws to a window, else from the first 3D camera. The first is the one that
+  draws first of those that are active; Bevy takes the one with the lowest entity among those of a window.
 - It holds for whatever is a `Mesh3d` with a material: with joints, a face, a lightmap, see-through, and with its [wireframe](#wireframes). [Rays](#casting-a-ray) that go by what a camera sees find nothing that it does not see. Sprites and 2D meshes have none.
 - **What it costs.** Things with abrupt ranges are still one call. Each margin that is in use is a call of its own for each material, and has shaders of its own, which DirectX 12 compiles for a second. Another range makes the
-  [list](#many-things) anew in that frame; the camera may move as it likes. Without any range nothing is asked or sent.
+  [list](#many-things) anew in that frame, as a thing that appears or goes does. With 100,000 things such a frame takes 1.5 ms longer when all have one range, and 4 ms with 4,000 different ones. The camera may move as it likes. Without any
+  range nothing is asked or sent.
 - A fragment shader of yours leaves nothing out unless you ask it to, at its beginning: until then both meshes are whole within the margin. A [`PrepassFragmentShader`](#a-3d-material-of-your-own) needs nothing, as `tinyecs_prepass_output` does it.
 
 ```wgsl
@@ -1023,7 +1026,8 @@ There are no meshlets, and nothing makes coarser meshes: they come from your mod
 
 ### What is hidden
 
-`OcclusionCulling`, on a `Camera3d`, leaves out what is wholly behind other things, as most of a city is for who stands in a street. The picture is the same with and without it.
+`OcclusionCulling`, on a `Camera3d`, leaves out what is wholly behind other things, as most of a city is for who stands in a street. The picture is the same with and without it, but for a material
+of your own that is opaque and [discards](#a-3d-material-of-your-own): its holes hide what is behind them, as with every prepass.
 
 ```csharp
 commands.Spawn()
@@ -1036,6 +1040,7 @@ seen. So nothing is missing for a frame when something moves, appears or goes, i
 
 - It makes a prepass by itself, unlike in Bevy, where you insert that: without an effect that needs one, this is what it costs. With such an effect there is one anyway.
 - It needs culling on the GPU. A camera with it has the GPU cull all lists, also short ones. Without `CanPrepass` or `CanDrawIndirect` it is left out, which is reported, and with `TINYECS_GPU_CULLING=0` it does nothing.
+  When the GPU refuses something for it, that is reported, and that camera draws all until you take the component off and insert it again.
 - **What is tested** is the box of a `Mesh3d` that is opaque or a mask, also with joints, a face, a lightmap or a range. What it is hidden by is whatever is in the prepass, also what has holes.
 - **What is always drawn**, as long as it is in view: what blends or lets light through, as neither is in the prepass; a material with a `DepthBias` above 0, and [wireframes](#wireframes), as they are nearer than their box is; what has `NoFrustumCulling`; sprites, and
   what an `IDrawer` of yours draws. If a vertex shader of yours moves things out of their box, or nearer to the camera, give them `NoFrustumCulling`.

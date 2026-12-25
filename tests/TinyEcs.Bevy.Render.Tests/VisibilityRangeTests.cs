@@ -91,6 +91,20 @@ public sealed class VisibilityRangeTests : Scene3d
 		}
 	}
 
+	// A lamp of its own kind gives everything other shaders.
+	[GpuTheory]
+	[InlineData(Kind.Usual)]
+	[InlineData(Kind.Mask)]
+	[InlineData(Kind.Bent)]
+	[InlineData(Kind.Lightmapped)]
+	[InlineData(Kind.Blend)]
+	[InlineData(Kind.Glass)]
+	public void EachPixelIsOfOneOfTwoInTheLightOfARectangle(Kind kind)
+	{
+		World.Entity().Set(new RectLight()).Set(Transform.FromXYZ(0, 0, 5));
+		EachPixelIsOfOneOfTwo(kind, isOnGpu: true, hasPrepass: false);
+	}
+
 	// What its prepass has and its picture has not would be a hole in all that is behind it.
 	[GpuTheory]
 	[InlineData(Kind.Usual)]

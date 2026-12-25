@@ -67,7 +67,7 @@ sealed class CubeStress : IPlugin
 			var step = Side / columns;
 			var cubes = new Handle<Mesh>[Meshes];
 			for (var i = 0; i < cubes.Length; i++)
-				cubes[i] = meshes.Value.Add(Cube(new(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f), Detail));
+				cubes[i] = meshes.Value.Add(Detail == 1 ? Mesh.Cuboid(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f) : Cube(new(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f), Detail));
 			for (var i = 0; i < Count; i++)
 			{
 				var (x, z) = (i % columns, i / columns);

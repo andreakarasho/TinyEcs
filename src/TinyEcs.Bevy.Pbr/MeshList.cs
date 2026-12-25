@@ -78,7 +78,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private readonly MeshKind _kind;
 	private readonly QueryRows _walk = new();
 	private readonly MeshGroups _groups = new();
-	private readonly Action<int, int> _compare, _countGroups, _write;
+	private readonly Action<int, int> _compare, _countGroups, _write, _checkPairs;
 	private MeshRow<T>[] _rows = [];
 	// By row, for those without a place: where they are, and while a camera has a prepass where they were in the last frame.
 	private MeshInstance[] _worlds = [], _before = [];
@@ -87,7 +87,10 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	// By row, when they have some, and what of them is drawn as one: sorted, with the numbers of the meshes, and the place of each there.
 	private Handle<Image>[] _lightmaps = [];
 	private readonly List<Pair> _pairs = [];
-	private readonly Dictionary<Pair, int> _pairNumbers = [];
+	// The same as they came, with some that are gone; the number of each there, that of each row, and which of the sorted ones it is. Kept, as most rows have the same the next time.
+	private readonly List<Pair> _known = [];
+	private readonly Dictionary<Pair, int> _knownNumbers = [];
+	private int[] _knownOf = [], _ranks = [];
 	// By row, while one has some, else empty: then those are a part of the pairs too.
 	private VisibilityRange[] _ranges = [];
 	private Prepasses _prepasses = null!;
@@ -128,7 +131,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 
 	/// <param name="errors">Gets what is wrong with the meshes.</param>
 	/// <param name="kind">Of which meshes it is.</param>
-	public MeshList(RenderErrors errors, MeshKind kind = MeshKind.Usual) => (_errors, _kind, _compare, _countGroups, _write) = (errors, kind, Compare, CountGroups, Write);
+	public MeshList(RenderErrors errors, MeshKind kind = MeshKind.Usual) => (_errors, _kind, _compare, _countGroups, _write, _checkPairs) = (errors, kind, Compare, CountGroups, Write, CheckPairs);
 
 	/// <summary>What is drawn, in order. Of this frame from <see cref="Settle"/> on.</summary>
 	public readonly MeshTable Table = new();
@@ -376,7 +379,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 		if (_blendedOf.Length < parts)
 			_blendedOf = new int[parts];
 		if (HasPairs)
-			NumberPairs(count);
+			NumberPairs(app, count, parts);
 		_groups.Begin(parts);
 		app.RunParts(_countGroups, parts);
 		Table.Count = _groups.Settle(Table.Groups);
@@ -421,19 +424,56 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	}
 
 	// One for each mesh with a lightmap or a range that is in use, in an order that does not depend on that of the things.
-	private void NumberPairs(int count)
+	private void NumberPairs(App app, int count, int parts)
 	{
-		_pairs.Clear();
-		_pairNumbers.Clear();
+		if (_knownOf.Length < count)
+		{
+			var length = _knownOf.Length;
+			Array.Resize(ref _knownOf, _rows.Length);
+			_knownOf.AsSpan(length).Fill(-1);
+		}
+		// As in MeshGroups: what is gone costs time. There are no more of them in use than groups.
+		if (_known.Count > 2 * Table.Groups.Count + 64)
+		{
+			_known.Clear();
+			_knownNumbers.Clear();
+			_knownOf.AsSpan().Fill(-1);
+			_pairs.Clear();
+		}
+		app.RunParts(_checkPairs, parts);
 		for (var i = 0; i < count; i++)
 		{
-			var mesh = _meshes.NumberOf(_rows[i].Mesh);
-			if (mesh >= 0 && PairOf(i, mesh) is var pair && _pairNumbers.TryAdd(pair, 0))
-				_pairs.Add(pair);
+			if (_knownOf[i] >= 0 || _meshes.NumberOf(_rows[i].Mesh) is not (>= 0 and var mesh))
+				continue;
+			var pair = PairOf(i, mesh);
+			ref var number = ref CollectionsMarshal.GetValueRefOrAddDefault(_knownNumbers, pair, out var isKnown);
+			if (!isKnown)
+			{
+				number = _known.Count;
+				_known.Add(pair);
+			}
+			_knownOf[i] = number;
 		}
+		if (_pairs.Count == _known.Count)
+			return;
+		_pairs.Clear();
+		_pairs.AddRange(_known);
 		_pairs.Sort(Pair.Compare);
+		Reserve(ref _ranks, _pairs.Count);
 		for (var i = 0; i < _pairs.Count; i++)
-			_pairNumbers[_pairs[i]] = i;
+			_ranks[_knownNumbers[_pairs[i]]] = i;
+	}
+
+	// The number that a row had is wrong when it is another thing now, or that changed.
+	private void CheckPairs(int part, int parts)
+	{
+		var end = _walk.FirstOf(part + 1, parts);
+		for (var i = _walk.FirstOf(part, parts); i < end; i++)
+		{
+			ref var number = ref _knownOf[i];
+			if (number >= 0 && _known[number] != PairOf(i, _meshes.NumberOf(_rows[i].Mesh)))
+				number = -1;
+		}
 	}
 
 	// Takes the matrices out of the old table. Until Write, the place of a row is what MeshGroups gives for it.
@@ -456,7 +496,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material) || _kind == MeshKind.Bent && !_meshes[row.Mesh.Index].HasJoints)
 				continue;
 			if (HasPairs)
-				mesh = _pairNumbers[PairOf(i, mesh)];
+				mesh = _ranks[_knownOf[i]];
 			row.Blends = material.Traits.IsSorted;
 			row.IsNearer = material.Traits.DepthBias > 0 || material.Traits.Lines;
 			if (row.Blends)

@@ -105,6 +105,11 @@ internal sealed class CameraRecord
 	public void Release(RenderDevice device)
 	{
 		ReleaseHistory(device);
+		ReleasePyramid();
+	}
+
+	public void ReleasePyramid()
+	{
 		Pyramid?.Dispose();
 		Pyramid = null;
 	}
@@ -320,6 +325,7 @@ internal sealed unsafe class Prepasses : IDisposable
 		_sent = _images.FramesSent;
 		_frame += _isLost ? 2u : 1;
 		_wanted.Clear();
+		_culling.ForgetRefused(hiding);
 		foreach (var (entity, camera, msaa, occlusion, taa, motionBlur, depthOfField, fog) in cameras)
 		{
 			if (!camera.Ref.Is3d || !camera.Ref.Draws)
@@ -340,7 +346,7 @@ internal sealed unsafe class Prepasses : IDisposable
 					_device.Errors.Add("cameras", $"This GPU cannot find in compute shaders what is drawn, which {nameof(OcclusionCulling)} needs: it is left out, and what is hidden is drawn too.");
 				_reportedHiding = true;
 			}
-			effects.Hides &= _culling.CanHide;
+			effects.Hides &= _culling.CanHide && !_culling.IsHidingRefused(entity.Ref);
 			if (_device.CanPrepass && (!msaa.IsValid() || msaa.Ref != Msaa.Off))
 			{
 				if (effects.Occlusion is not null)
@@ -484,7 +490,9 @@ internal sealed unsafe class Prepasses : IDisposable
 		var hasTaa = effects.HasTaa && temporal.CanDraw(picture, effects.Record);
 		if (hasTaa)
 			view.Jitter = TemporalRender.JitterOf(effects.Record);
-		var pyramid = effects.Record.Pyramid = effects.Hides ? _culling.PyramidOf(effects.Record.Pyramid, targets.Size is var (width, height, _) ? (width, height) : default, picture.Depth, view.Samples) : null;
+		if (!effects.Hides)
+			effects.Record.ReleasePyramid();
+		var pyramid = effects.Record.Pyramid = effects.Hides ? _culling.PyramidOf(view.Camera, effects.Record.Pyramid, targets.Size is var (width, height, _) ? (width, height) : default, picture.Depth, view.Samples) : null;
 		if (pyramid is not null)
 			(pyramid.Before, pyramid.Now) = (pyramid.Now, view.Jittered(view.ClipFromWorld));
 		return effects with

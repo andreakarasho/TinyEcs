@@ -5,8 +5,8 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcs.Bevy.Pbr;
 
 /// <summary>
-/// Component of a <see cref="Camera3d"/>: what is wholly behind other things is not drawn. The picture is the same with and without it. It draws a prepass, as other effects do, and lets the GPU cull, also where the CPU
-/// would.
+/// Component of a <see cref="Camera3d"/>: what is wholly behind other things is not drawn. The picture is the same with and without it, but behind the holes of an opaque material of your own that
+/// discards, as with every prepass: give that <see cref="AlphaMode"/>.Mask. It draws a prepass, as other effects do, and lets the GPU cull, also where the CPU would.
 /// </summary>
 /// <remarks>
 /// It pays where much is hidden and drawing that costs something: with many triangles, or shaders that take long. What blends and what lets light through is never left out, nor is anything of a shadow map.
@@ -324,10 +324,25 @@ internal sealed partial class GpuCulling
 	private ComputePipelineId _earlyReady, _lateReady;
 	// What began in this frame, and of which view it is.
 	private readonly List<(CullBuffers Buffers, int View)> _hiding = [];
-	private bool _isHidingRefused;
+	// The cameras for which the GPU refused something.
+	private readonly HashSet<ulong> _refusedHiding = [];
 
 	/// <summary>Whether <see cref="OcclusionCulling"/> can do something: not when the CPU culls.</summary>
-	public bool CanHide => _settings.Mode != CullingMode.Never && !_isRefused && !_isHidingRefused && _device.DrawsIndirectly && _device.CanPrepass;
+	public bool CanHide => _settings.Mode != CullingMode.Never && !_isRefused && _device.DrawsIndirectly && _device.CanPrepass;
+
+	/// <summary>Whether that failed for a camera. It is not tried again before the component was gone.</summary>
+	public bool IsHidingRefused(ulong camera) => _refusedHiding.Contains(camera);
+
+	/// <summary>In each frame, with the cameras that have the component.</summary>
+	public void ForgetRefused(Query<Empty, With<OcclusionCulling>> hiding)
+	{
+		// Not with RemoveWhere: its lambda is allocated in each frame.
+		foreach (var camera in _refusedHiding)
+		{
+			if (!hiding.Contains(camera))
+				_refusedHiding.Remove(camera);
+		}
+	}
 
 	private void AddHiding(Assets<Shader> shaders)
 	{
@@ -364,11 +379,12 @@ internal sealed partial class GpuCulling
 	public void BeginFrame() => _hiding.Clear();
 
 	/// <summary>What a camera with <see cref="OcclusionCulling"/> needs, or null when the GPU refuses it, which is reported.</summary>
+	/// <param name="camera">Its entity.</param>
 	/// <param name="pyramid">What the camera has.</param>
 	/// <param name="size">Of its picture.</param>
 	/// <param name="depth">That of its prepass.</param>
 	/// <param name="samples">Of the depth.</param>
-	public DepthPyramid? PyramidOf(DepthPyramid? pyramid, (int, int) size, TextureViewId depth, int samples)
+	public DepthPyramid? PyramidOf(ulong camera, DepthPyramid? pyramid, (int, int) size, TextureViewId depth, int samples)
 	{
 		if (pyramid?.Size != size)
 		{
@@ -386,14 +402,14 @@ internal sealed partial class GpuCulling
 			&& _pipelines.TryGet(samples > 1 ? _fromSamples : _fromDepth, out _))
 			return pyramid;
 		pyramid.Dispose();
-		RefuseHiding();
+		RefuseHiding(camera);
 		return null;
 	}
 
-	private void RefuseHiding()
+	private void RefuseHiding(ulong camera)
 	{
-		_isHidingRefused = true;
-		_device.Errors.Add("mesh culling", $"The GPU refused what {nameof(OcclusionCulling)} needs: from now on what is hidden is drawn too.");
+		_refusedHiding.Add(camera);
+		_device.Errors.Add("mesh culling", $"The GPU refused what {nameof(OcclusionCulling)} needs: until a camera gets it anew, what is hidden is drawn for it too.");
 	}
 
 	/// <summary>As <see cref="TryBegin"/>, and after it said yes: whether what a camera draws of the table is found once more, without what is hidden.</summary>
@@ -403,15 +419,16 @@ internal sealed partial class GpuCulling
 	/// <param name="number">The number of the camera among the views of the table.</param>
 	/// <param name="view">That among those of the frame.</param>
 	/// <param name="cameras">How many of the two in <paramref name="late"/> get <see cref="MeshTable.Before"/> too.</param>
+	/// <param name="camera">Its entity.</param>
 	/// <param name="pyramid">Of the camera.</param>
-	public bool TryHide(CullBuffers late, CullBuffers buffers, MeshTable table, int number, int view, int cameras, DepthPyramid pyramid)
+	public bool TryHide(CullBuffers late, CullBuffers buffers, MeshTable table, int number, int view, int cameras, ulong camera, DepthPyramid pyramid)
 	{
-		if (_isHidingRefused || !HasRoom(table, 2, cameras))
+		if (IsHidingRefused(camera) || !HasRoom(table, 2, cameras))
 			return false;
 		if (!late.TryReserve(table, 2, cameras, _settings.MostResults, _layouts, default) || !late.TryBindHidden(buffers, _hideLayout, number, pyramid))
 		{
 			late.Dispose();
-			RefuseHiding();
+			RefuseHiding(camera);
 			return false;
 		}
 		_hiding.Add((late, view));
