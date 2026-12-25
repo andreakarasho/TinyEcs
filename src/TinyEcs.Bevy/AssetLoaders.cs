@@ -92,8 +92,8 @@ public sealed class LoadContext
 	internal readonly HashSet<AssetServer.Request> Dependencies = [];
 	/// <summary>The parts that were added, by what they are.</summary>
 	internal readonly Dictionary<object, AssetServer.Request> Added = new(ReferenceEqualityComparer.Instance);
-	/// <summary>The loader is at its last step.</summary>
-	internal bool IsFinishing;
+	/// <summary>Whether <see cref="AddLabeledAsset"/> may be called now: in what the loader has returned, and in the function that <see cref="AssetServer.Load{T}(string, Action{T}, AssetGroup)"/> got.</summary>
+	public bool CanAddAssets { get; internal set; }
 
 	internal LoadContext(AssetServer server, AssetServer.Request file, string path) => (Server, File, Path, Files) = (server, file, path, [path]);
 
@@ -117,7 +117,7 @@ public sealed class LoadContext
 		ArgumentException.ThrowIfNullOrEmpty(label);
 		if (label.Contains('#'))
 			throw new ArgumentException($"'{label}' has a '#'.", nameof(label));
-		if (!IsFinishing)
+		if (!CanAddAssets)
 			throw new InvalidOperationException("A part is added by the function that the loader returns.");
 		return Server.AddPart(this, label, asset);
 	}

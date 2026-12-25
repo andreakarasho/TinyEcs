@@ -15,7 +15,11 @@ public struct GltfName
 /// <summary>A scene of a <see cref="Gltf"/>.</summary>
 /// <param name="Name">Null when the file gives none.</param>
 /// <param name="Nodes">Its roots, by their place in <see cref="Gltf.Nodes"/>.</param>
-public sealed record GltfScene(string? Name, IReadOnlyList<int> Nodes);
+public sealed record GltfScene(string? Name, IReadOnlyList<int> Nodes)
+{
+	/// <summary>Whose it is, and its place in <see cref="Gltf.Scenes"/>.</summary>
+	internal (Gltf Model, int Index) Place { get; init; }
+}
 
 /// <summary>A node of a <see cref="Gltf"/>.</summary>
 /// <param name="Name">Null when the file gives none.</param>
@@ -84,8 +88,14 @@ public sealed class Gltf
 	/// 4096 x 4096. The size of the file says nothing: a picture of one colour is a thousand times smaller in it.
 	/// </summary>
 	internal const long Room = 4L << 30;
+	private const string GraphLabel = "AnimationGraph";
 
 	private bool _unloaded;
+	/// <summary>Of the <see cref="AssetServer"/> that loads it, if one does.</summary>
+	private LoadContext? _context;
+	/// <summary>The clips, and perhaps the graph, that were added when it was loaded already.</summary>
+	private readonly List<Handle<AnimationClip>> _laterClips = [];
+	private Handle<AnimationGraph>? _laterGraph;
 	/// <summary>For each node its name for the clips.</summary>
 	private readonly AnimationTargetId[] _ids;
 	/// <summary>The same, when one of the clips moves it. Empty without animations.</summary>
@@ -94,7 +104,7 @@ public sealed class Gltf
 	private Gltf(GltfFile file, AnimationTargetId[] ids)
 	{
 		_ids = ids;
-		Scenes = [.. file.Scenes.Select(s => new GltfScene(s.Name, s.Nodes))];
+		Scenes = [.. file.Scenes.Select((s, i) => new GltfScene(s.Name, s.Nodes) { Place = (this, i) })];
 		DefaultScene = file.DefaultScene;
 		Nodes = [.. file.Nodes.Select(n => new GltfNode(n.Name, new() { Translation = n.Translation, Rotation = n.Rotation, Scale = n.Scale }, n.Children, n.Mesh)
 		{
@@ -163,7 +173,7 @@ public sealed class Gltf
 		=> Prepare(file, name, clips is not null && graphs is not null, toAnimate, room)(images, meshes, materials, clips, graphs);
 
 	/// <summary>Does all that can fail, and most of the work, on any thread. What it returns adds the model to the assets.</summary>
-	internal static Func<Assets<Image>, Assets<Mesh>, Assets<StandardMaterial>, Assets<AnimationClip>?, Assets<AnimationGraph>?, Gltf> Prepare(GltfFile file, string name, bool hasAnimations, string toAnimate, long room = Room)
+	internal static Func<Assets<Image>, Assets<Mesh>, Assets<StandardMaterial>, Assets<AnimationClip>?, Assets<AnimationGraph>?, Gltf> Prepare(GltfFile file, string name, bool hasAnimations, string toAnimate, long room = Room, LoadContext? context = null)
 	{
 		var shapes = new GltfMeshes(file, name, ref room);
 		var paints = new GltfMaterials(file, ref room);
@@ -180,15 +190,16 @@ public sealed class Gltf
 		{
 			var gltf = new Gltf(file, ids)
 			{
-				Images = paints.AddImages(images),
-				Materials = paints.AddMaterials(materials, shapes.NeedDefaultMaterial),
+				Images = paints.AddImages(images, context),
+				Materials = paints.AddMaterials(materials, shapes.NeedDefaultMaterial, context),
 				Skins = skins,
+				_context = context,
 			};
-			gltf.Meshes = shapes.Add(meshes, gltf.Materials);
+			gltf.Meshes = shapes.Add(meshes, gltf.Materials, context);
 			if (moves is not null)
 			{
 				var graph = new AnimationGraph();
-				(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graph), graphs!.Add(graph), moves.Targets);
+				(gltf.Animations, gltf.AnimationGraph, gltf._targets) = (moves.Add(clips!, graph, context), graphs!.Add(context, GraphLabel, graph), moves.Targets);
 			}
 			return gltf;
 		};
@@ -203,6 +214,7 @@ public sealed class Gltf
 	/// have, and of weights that are not as many as the morph targets there. Do it before <see cref="Spawn"/>: what was spawned already is not moved by them where no
 	/// animation did before. <see cref="Unload"/> removes them too.
 	/// This changes the model: a system that has it as a resource asks for <c>ResMut&lt;Gltf&gt;</c>, not for <c>Res</c>.
+	/// Call it in the function that <see cref="AssetServer.Load{T}(string, Action{T}, AssetGroup)"/> takes, and they are there again, under the same handles, when one of the files is read again.
 	/// </remarks>
 	/// <param name="path">A .gltf or .glb file. The files it names have to lie in its folder or below.</param>
 	/// <param name="clips">Those the model was loaded into.</param>
@@ -220,7 +232,10 @@ public sealed class Gltf
 			throw new InvalidOperationException("The model was unloaded.");
 		if (AnimationGraph is { } own && !graphs.TryGet(own, out _))
 			throw new InvalidOperationException("The animation graph of the model was removed, or is in other assets.");
-		var (file, from) = (GltfFile.Read(path), Path.GetFileName(path));
+		if (_context is { CanAddAssets: false })
+			_context = null;
+		_context?.AddLoaderDependency(path);
+		var (file, from) = (GltfFile.Read(path, _context is { } context ? context.AddLoaderDependency : null), Path.GetFileName(path));
 		if (file.Animations.Count == 0)
 			throw new InvalidDataException($"{from}: has no animations");
 		if (name is not null && file.Animations.Count > 1)
@@ -234,8 +249,15 @@ public sealed class Gltf
 
 		// Nothing below can fail.
 		Warnings = warnings;
-		AnimationGraph ??= graphs.Add(new());
-		Animations = [.. Animations, .. moves.Add(clips, graphs.GetMut(AnimationGraph.Value), name)];
+		if (AnimationGraph is null)
+		{
+			AnimationGraph = graphs.Add(_context, GraphLabel, new());
+			_laterGraph = _context is null ? AnimationGraph : null;
+		}
+		var added = moves.Add(clips, graphs.GetMut(AnimationGraph.Value), _context, Animations.Count, name);
+		if (_context is null)
+			_laterClips.AddRange(added.Select(animation => animation.Clip));
+		Animations = [.. Animations, .. added];
 		// Not one node for each id: when the hashes of two are the same, a clip means both.
 		var moved = moves.Targets.ToHashSet();
 		if (_targets.Length == 0)
@@ -365,6 +387,15 @@ public sealed class Gltf
 		var root = commands.Spawn().Insert(new Transform()).Insert(Visibility.Inherited);
 		if (AnimationGraph is { } graph)
 			root.Insert(new AnimationPlayer()).Insert(new AnimationGraphHandle { Graph = graph });
+		SpawnBelow(commands, root, index);
+		return root;
+	}
+
+	/// <summary>Spawns the nodes of a scene below an entity.</summary>
+	/// <returns>The roots of the scene.</returns>
+	internal ulong[] SpawnBelow(Commands commands, EntityCommands root, int index)
+	{
+		List<ulong> tops = [];
 		// Of the nodes; and what is to be bent, when the joints are there.
 		var entities = Skins.Count > 0 ? new ulong[Nodes.Count] : [];
 		List<(ulong Shape, int Skin)> skinned = [];
@@ -381,12 +412,14 @@ public sealed class Gltf
 				if (entities.Length > 0)
 					entities[node] = entity;
 				commands.AddChild(next.Parent, entity);
+				if (next.Parent == root.Id)
+					tops.Add(entity);
 				if (Nodes[node].Children.Count > 0)
 					open.Push((entity, Nodes[node].Children));
 			}
 		}
 		GltfSkins.Insert(commands, Skins, skinned, entities);
-		return root;
+		return [.. tops];
 	}
 
 	private ulong SpawnNode(Commands commands, GltfNode node, List<(ulong Shape, int Skin)> skinned)
@@ -448,6 +481,15 @@ public sealed class Gltf
 				entity.Insert(spot);
 				break;
 		}
+	}
+
+	/// <summary>Removes what the server does not know of, when the model was read again.</summary>
+	internal void UnloadLater(Assets<AnimationClip>? clips, Assets<AnimationGraph>? graphs)
+	{
+		foreach (var clip in _laterClips)
+			clips?.Remove(clip);
+		if (_laterGraph is { } graph)
+			graphs?.Remove(graph);
 	}
 
 	/// <summary>Removes its assets. What was spawned stays, and draws nothing. The second time it does nothing.</summary>

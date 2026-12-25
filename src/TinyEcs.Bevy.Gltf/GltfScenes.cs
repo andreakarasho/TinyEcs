@@ -1,0 +1,87 @@
+using TinyEcs.Bevy.Animation;
+using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.Render;
+
+namespace TinyEcs.Bevy.Gltf;
+
+/// <summary>
+/// Names a part of a model for an <see cref="AssetServer"/>: <c>server.Load&lt;Mesh&gt;(GltfAssetLabel.Primitive(0, 0).FromAsset("tree.glb"))</c>, which is "tree.glb#Mesh0/Primitive0".
+/// </summary>
+public readonly struct GltfAssetLabel
+{
+	private readonly string _label;
+
+	private GltfAssetLabel(string label) => _label = label;
+
+	/// <summary>A <see cref="GltfScene"/>, for a <see cref="GltfSceneRoot"/>.</summary>
+	public static GltfAssetLabel Scene(int index) => new($"Scene{index}");
+	/// <summary>A <see cref="Render.Mesh"/>.</summary>
+	public static GltfAssetLabel Primitive(int mesh, int primitive) => new($"Mesh{mesh}/Primitive{primitive}");
+	/// <summary>A <see cref="StandardMaterial"/>.</summary>
+	public static GltfAssetLabel Material(int index) => new($"Material{index}");
+	/// <summary>The <see cref="StandardMaterial"/> of what names none. A file in which all name one does not have it.</summary>
+	public static GltfAssetLabel DefaultMaterial => new("DefaultMaterial");
+	/// <summary>An <see cref="Image"/>. Only when a material of the file shows it. One that is used as colour and as data is what it was used as first.</summary>
+	public static GltfAssetLabel Texture(int index) => new($"Texture{index}");
+	/// <summary>An <see cref="AnimationClip"/>.</summary>
+	public static GltfAssetLabel Animation(int index) => new($"Animation{index}");
+
+	/// <summary>The path of the part, for <see cref="AssetServer.Load{T}(string, AssetGroup)"/>.</summary>
+	/// <param name="path">Of the file.</param>
+	public string FromAsset(string path) => $"{path}#{_label}";
+
+	/// <summary>The label, without '#'.</summary>
+	public override string ToString() => _label;
+}
+
+/// <summary>
+/// Component: spawns a scene of a model below its entity once that is loaded: <c>server.Load&lt;GltfScene&gt;("tree.glb#Scene0")</c>. Another scene replaces what was spawned, and so does the same one when
+/// its file was read again. Despawn the entity to be rid of it; when only this component is removed, all stays. It needs a <see cref="GltfPlugin"/>, added before.
+/// </summary>
+/// <remarks>
+/// For a model with animations the entity gets the <see cref="AnimationGraphHandle"/> and an <see cref="AnimationPlayer"/>, unless it has one. That goes on when the file was read again.
+/// </remarks>
+public struct GltfSceneRoot
+{
+	/// <summary>What to spawn.</summary>
+	public Handle<GltfScene> Scene;
+}
+
+/// <summary>Component: what a <see cref="GltfSceneRoot"/> has spawned.</summary>
+internal struct GltfSceneState
+{
+	public GltfScene? Spawned;
+	public ulong[]? Entities;
+}
+
+internal static class GltfScenes
+{
+	/// <summary>Adds an asset, as a part of a file when a server loads that.</summary>
+	public static Handle<T> Add<T>(this Assets<T> assets, LoadContext? context, string label, T asset) where T : notnull
+		=> context is null ? assets.Add(asset) : context.AddLabeledAsset(label, asset);
+
+	/// <summary>Every root every frame: a write through .Ref leaves no mark, and there are few.</summary>
+	public static void Spawn(World world, Query<Data<Read<GltfSceneRoot>, GltfSceneState>> roots, Assets<GltfScene> scenes, Commands commands)
+	{
+		foreach (var (entity, root, state) in roots)
+		{
+			if (!scenes.TryGet(root.Ref.Value.Scene, out var scene) || ReferenceEquals(scene, state.Ref.Spawned))
+				continue;
+			state.Ref.Spawned = scene;
+			foreach (var old in state.Ref.Entities ?? [])
+				commands.Entity(old).Despawn();
+			var (model, index) = scene.Place;
+			var below = commands.Entity(entity.Ref);
+			if (model.AnimationGraph is { } graph)
+			{
+				var hasGraph = world.Has<AnimationGraphHandle>(entity.Ref);
+				var isOther = !hasGraph || world.Get<AnimationGraphHandle>(entity.Ref).Graph != graph;
+				if (isOther)
+					below.Insert(new AnimationGraphHandle { Graph = graph });
+				if (!world.Has<AnimationPlayer>(entity.Ref) || (hasGraph && isOther))
+					below.Insert(new AnimationPlayer());
+			}
+			state.Ref.Entities = model.SpawnBelow(commands, below, index);
+		}
+	}
+}

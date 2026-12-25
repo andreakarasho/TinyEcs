@@ -130,7 +130,7 @@ public sealed partial class AssetServer
 			var asset = default(T);
 			if (error is null)
 			{
-				context!.IsFinishing = true;
+				context!.CanAddAssets = true;
 				LoadContext.Current = context;
 				try
 				{
@@ -141,7 +141,8 @@ public sealed partial class AssetServer
 					error = e;
 				}
 				LoadContext.Current = null;
-				context.IsFinishing = false;
+				context.CanAddAssets = false;
+				context.Added.Clear();
 			}
 
 			bool isWanted, isNew;
