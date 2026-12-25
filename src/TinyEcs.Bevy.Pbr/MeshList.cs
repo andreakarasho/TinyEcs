@@ -249,6 +249,12 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			var casts = Without<NotShadowCaster>.Matches(archetype);
 			// While nothing casts a shadow they are drawn together.
 			var receives = !_hasShadows || Without<NotShadowReceiver>.Matches(archetype);
+			for (var i = 0; hasRanges && i < count; i++)
+			{
+				var range = ranges[i].IsValid() ? ranges[i].Ref : s_everywhere;
+				if (_ranges[at + i] != range)
+					(_ranges[at + i], isStale) = (range, true);
+			}
 			for (var i = 0; i < count; i++, at++)
 			{
 				ref var row = ref _rows[at];
@@ -292,12 +298,6 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 					(row.Box, row.Layers, row.IsCulled, row.Casts, row.IsTooFar) = (box, layers, isCulled, casts, isCulled && CullBounds.IsTooFar(keptWorld, box));
 					if (hasPlace)
 						ChangeBounds(row, keptWorld);
-				}
-				if (hasRanges)
-				{
-					var range = ranges[i].IsValid() ? ranges[i].Ref : s_everywhere;
-					if (_ranges[at] != range)
-						(_ranges[at], isStale) = (range, true);
 				}
 				if (!_hasBefore)
 					continue;

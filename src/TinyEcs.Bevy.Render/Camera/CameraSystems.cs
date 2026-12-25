@@ -179,7 +179,9 @@ public struct CameraPlugin : IPlugin
 	private sealed class ViewCheck
 	{
 		private readonly QueryRows _culled = new(), _unculled = new();
-		private readonly List<(Camera Camera, RenderLayers Layers, Vector3 Eye)> _views = [];
+		private readonly List<(Camera Camera, RenderLayers Layers)> _views = [];
+		// Where each of them stands.
+		private readonly List<Vector3> _eyes = [];
 		private readonly Action<int, int> _check;
 
 		public ViewCheck() => _check = (part, parts) =>
@@ -191,12 +193,14 @@ public struct CameraPlugin : IPlugin
 		public void Run(App app, Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras, TinyEcs.Query culled, TinyEcs.Query unculled)
 		{
 			_views.Clear();
+			_eyes.Clear();
 			foreach (var (camera, layers) in cameras)
 			{
 				if (!camera.Ref.Draws)
 					continue;
+				_views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
 				Matrix4x4.Invert(camera.Ref.ViewFromWorld, out var worldFromView);
-				_views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers(), worldFromView.Translation));
+				_eyes.Add(worldFromView.Translation);
 			}
 			app.RunParts(_check, app.PartsFor(_culled.Match(culled) + _unculled.Match(unculled)));
 		}
@@ -209,12 +213,36 @@ public struct CameraPlugin : IPlugin
 				var seen = QueryRows.Column<ViewVisibility>(archetype).Slice(first, count);
 				var inherited = QueryRows.Column<InheritedVisibility>(archetype).Slice(first, count);
 				OptionalColumn<RenderLayers> layers = new(archetype, first);
-				OptionalColumn<GlobalTransform> global = new(archetype, first);
-				OptionalColumn<VisibilityRange> ranges = new(archetype, first);
+				var global = cull ? new OptionalColumn<GlobalTransform>(archetype, first) : default;
 				OptionalColumn<Bounds2d> bounds = new(archetype, first);
 				OptionalColumn<Aabb> box = new(archetype, first);
 				for (var i = 0; i < seen.Length; i++)
-					seen[i].Value = inherited[i].Value && AnySees(views, LayersOf(layers[i]), global[i], bounds[i], box[i], ranges[i], cull);
+					seen[i].Value = inherited[i].Value && AnySees(views, LayersOf(layers[i]), global[i], bounds[i], box[i]);
+				CheckRanges(views, archetype, first, seen, cull);
+			}
+		}
+
+		// Of what a camera sees, once more: whether one sees it that it is near and far enough for. Apart, as it made the loop above a tenth slower for all.
+		private void CheckRanges(ReadOnlySpan<(Camera Camera, RenderLayers Layers)> views, Archetype archetype, int first, Span<ViewVisibility> seen, bool cull)
+		{
+			var ranges = QueryRows.Column<VisibilityRange>(archetype);
+			var places = QueryRows.Column<GlobalTransform>(archetype);
+			if (ranges.IsEmpty || places.IsEmpty)
+				return;
+			OptionalColumn<RenderLayers> layers = new(archetype, first);
+			OptionalColumn<Bounds2d> bounds = new(archetype, first);
+			OptionalColumn<Aabb> box = new(archetype, first);
+			for (var i = 0; i < seen.Length; i++)
+			{
+				if (!seen[i].Value)
+					continue;
+				seen[i].Value = false;
+				ref var place = ref places[first + i];
+				for (var v = 0; v < views.Length && !seen[i].Value; v++)
+				{
+					seen[i].Value = (!views[v].Camera.Is3d || ranges[first + i].IsVisibleFrom(_eyes[v], place.Value, box[i].IsValid() ? box[i].Ref : default))
+						&& AnySees(views.Slice(v, 1), LayersOf(layers[i]), cull ? new() { Ref = ref place } : default, bounds[i], box[i]);
+				}
 			}
 		}
 	}
@@ -222,19 +250,16 @@ public struct CameraPlugin : IPlugin
 	private static RenderLayers LayersOf(Ptr<RenderLayers> layers) => layers.IsValid() ? layers.Ref : new RenderLayers();
 
 	// Without a global transform it is not culled.
-	private static bool AnySees(ReadOnlySpan<(Camera Camera, RenderLayers Layers, Vector3 Eye)> views, RenderLayers layers, Ptr<GlobalTransform> global, Ptr<Bounds2d> bounds, Ptr<Aabb> box,
-		Ptr<VisibilityRange> range, bool cull)
+	private static bool AnySees(ReadOnlySpan<(Camera Camera, RenderLayers Layers)> views, RenderLayers layers, Ptr<GlobalTransform> global, Ptr<Bounds2d> bounds, Ptr<Aabb> box)
 	{
 		foreach (ref readonly var view in views)
 		{
 			if (!view.Layers.Intersects(layers))
 				continue;
 			var is3d = view.Camera.Is3d;
-			if (is3d && range.IsValid() && global.IsValid() && !range.Ref.IsVisibleFrom(view.Eye, global.Ref.Value, box.IsValid() ? box.Ref : default))
-				continue;
 			if (is3d ? box.IsValid() : bounds.IsValid())
 			{
-				if (!cull || !global.IsValid() || (is3d
+				if (!global.IsValid() || (is3d
 					? view.Camera.Frustum.Intersects(box.Ref, global.Ref.Value)
 					: VisibilitySystems.Sees(view.Camera.WorldArea, view.Layers, layers, bounds.Ref, global.Ref.Value)))
 					return true;
