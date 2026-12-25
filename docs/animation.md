@@ -322,7 +322,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
 .InStage(Stage.Startup).Build();
 ```
 
-- These curves move the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces). Those of [any other component](#any-other-component) come below. A curve overwrites what was there. The first three are relative to the parent. Put the coin below a parent to place it.
+- These curves move the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces). Those of [any other component](#any-other-component) come below. A curve overwrites what was there. A `Transform` is relative to the parent. Put the coin below a parent to place it.
 - The times are seconds, not below 0, and grow. `Interpolation.Linear` is the default, and turns the short way round. `Step` holds each value until the next. `CubicSpline` takes three values for each key, as in glTF: in-tangent, value, out-tangent. What is no curve throws an
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
