@@ -2186,6 +2186,48 @@ public class DocExamples
 		app.Update();
 	}
 
+	[Fact]
+	public void SeveralWindows()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin { Title = "Game" });
+		using var sdl = app.GetResource<SdlWindow>();
+		app.AddSystem((Commands commands) =>
+		{
+			var map = commands.Spawn().Insert(new Window { Title = "Map", LogicalSize = new(400, 300) });
+			commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(new Camera { Target = new RenderTarget { Window = map.Id } });
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Query<View<Window>, Without<PrimaryWindow>> others) =>
+		{
+			foreach (var request in requests)
+			{
+				if (others.Contains(request.Window))
+					commands.Entity(request.Window).Despawn();
+			}
+		})
+		.InStage(Stage.Update).Build();
+		(ulong, string)[] Windows()
+		{
+			List<(ulong, string)> all = [];
+			foreach (var (entity, window) in app.GetWorld().Query<Data<Window>>())
+				all.Add((entity.Ref, window.Ref.Title));
+			return [.. all.OrderBy(window => window.Item2)];
+		}
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game", "Map"], Windows().Select(window => window.Item2));
+		foreach (var (entity, _) in Windows())
+			app.SendEvent(new WindowCloseRequested(entity));
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game"], Windows().Select(window => window.Item2));
+	}
+
 	private struct Player { public ulong Pad; }
 
 	[Fact]

@@ -34,6 +34,38 @@ public class FlyCameraTests
 	}
 
 	[Fact]
+	public void ShowsTheSceneFromAboveInASecondWindow()
+	{
+		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());
+		app.AddPlugin(new FlyCameraPlugin());
+		var primary = app.GetWorld().Entity().Set(new Window()).Set<PrimaryWindow>().ID;
+		ulong Second(params KeyCode[] keys)
+		{
+			app.GetResource<KeyboardInput>().SetSnapshot(keys, true);
+			app.GetResource<KeyboardInput>().Update(0);
+			app.Update();
+			foreach (var (entity, camera) in app.GetWorld().Query<Data<Camera>>())
+				return camera.Ref.Target.Window;
+			return 0;
+		}
+		Assert.Equal(0ul, Second());
+		var window = Second(KeyCode.F10);
+		Assert.Equal("From above", app.GetWorld().Get<Window>(window).Title);
+		Assert.Equal(window, Second());
+		Assert.Equal(0ul, Second(KeyCode.F10));
+		Assert.False(app.GetWorld().Exists(window));
+
+		Assert.Equal(0ul, Second());
+		window = Second(KeyCode.F10);
+		app.SendEvent(new WindowCloseRequested(primary));
+		Assert.Equal(window, Second());
+		app.SendEvent(new WindowCloseRequested(window));
+		Second();
+		Assert.Equal(0ul, Second());
+		Assert.True(app.GetWorld().Exists(primary));
+	}
+
+	[Fact]
 	public void MovesWhereItLooks()
 	{
 		var camera = Transform.FromXYZ(1, 2, 3).LookingAt(new(-4, 2, 3), Vector3.UnitY);

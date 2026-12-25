@@ -1,6 +1,7 @@
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcsRender3d;
@@ -14,7 +15,7 @@ struct FlyCamera
 	public FlyCamera() => Speed = 5;
 }
 
-/// <summary>W A S D fly, Q and E go down and up, Shift is faster, the right mouse button looks around and holds the mouse meanwhile, F11 fills the screen.</summary>
+/// <summary>W A S D fly, Q and E go down and up, Shift is faster, the right mouse button looks around and holds the mouse meanwhile, F11 fills the screen, and F10 shows the scene from above in a second window.</summary>
 struct FlyCameraPlugin : IPlugin
 {
 	private const float Faster = 4, RadiansPerPixel = 0.003f;
@@ -34,14 +35,41 @@ struct FlyCameraPlugin : IPlugin
 
 		app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse) =>
 		{
-			foreach (var (_, window) in windows)
+			foreach (var (entity, window) in windows)
 			{
+				if (mouse.Value.Window != 0 && mouse.Value.Window != entity.Ref)
+					break;
 				window.Ref.CursorGrabMode = mouse.Value.IsPressedOnce(MouseButton.Right) || mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
 				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
 					window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
 			}
 		}).InStage(Stage.Update).Build();
+
+		app.AddSystem((Commands commands, Query<View<FromAbove>> all, EventReader<WindowCloseRequested> requests, Res<KeyboardInput> keyboard) =>
+		{
+			var (isOpen, toggles) = (false, keyboard.Value.IsPressedOnce(KeyCode.F10));
+			foreach (var request in requests)
+				toggles |= all.Contains(request.Window);
+			if (!toggles)
+				return;
+			// The window and its camera.
+			foreach (var (entity, _) in all)
+			{
+				commands.Entity(entity.Ref).Despawn();
+				isOpen = true;
+			}
+			if (isOpen)
+				return;
+			var window = commands.Spawn().Insert(new FromAbove()).Insert(new Window { Title = "From above", LogicalSize = new(480, 480) });
+			commands.Spawn().Insert(new FromAbove())
+				.Insert(new Camera3d())
+				.Insert(new Camera { Target = new() { Window = window.Id } })
+				.Insert(Transform.FromXYZ(0, 16, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+		}).InStage(Stage.Update).Build();
 	}
+
+	/// <summary>On the second window and its camera.</summary>
+	internal struct FromAbove;
 
 	/// <param name="transform">The camera's.</param>
 	/// <param name="move">Metres to its right, up in the world, and backwards.</param>

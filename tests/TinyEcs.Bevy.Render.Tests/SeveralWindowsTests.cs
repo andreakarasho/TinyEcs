@@ -539,6 +539,29 @@ public sealed unsafe class SdlWindowsTests : IDisposable
 	}
 
 	[WindowsGpuFact]
+	public void TheUiIsPaintedInTheWindowItNames()
+	{
+		Open("windows"u8);
+		using var device = WgpuDevice.Create();
+		var second = Second();
+		_app.AddPlugin(new RenderPlugin { Device = device });
+		_app.AddPlugin(new UiRenderPlugin { Target = new() { Window = second } });
+		using var render = _app.GetResource<RenderApp>();
+		World.Entity().Set(UiNode.Default with { Width = Val.Percent(100), Height = Val.Percent(100) }).Set(new BackgroundColor(TinyEcs.Bevy.UI.Paint.Color.Red));
+		for (var i = 0; i < 3; i++)
+			_app.Update();
+		(byte, byte, byte) Last(ulong window)
+		{
+			Assert.True(render.App.GetResource<Outputs>().TryGet(new() { Window = window }, out var output));
+			var pixels = device.ReadTexture(output.Texture, output.Width, output.Height)!;
+			return (pixels[^4], pixels[^3], pixels[^2]);
+		}
+		Assert.Equal((255, 0, 0), Last(second));
+		Assert.NotEqual((255, 0, 0), Last(Primary));
+		Assert.Empty(_errors);
+	}
+
+	[WindowsGpuFact]
 	public void AWarmFrameWithTwoWindowsAllocatesNothing()
 	{
 		Open("windows"u8);

@@ -1096,7 +1096,7 @@ commands.Spawn()
   something draws into it. That is what shows where no camera draws.
 - `IsActive = false` turns a camera off.
 
-A camera can draw into an image instead of the window. Give it a lower `Order` than the
+A camera can draw into [another window](#several-windows), or into an image. Give one with an image a lower `Order` than the
 camera that shows the image:
 
 ```csharp
@@ -1289,7 +1289,7 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
 - A line is as high as the size of its text. `Font.FromFile(path, lineGap: 2)` puts space between lines, and
   `font.Heavier()` is the font with thicker strokes, for a family without a bold one.
 - The UI follows the scale of the display by itself. Zoom it with `UiZoom`.
-- `Target` paints it into an image instead of the window, which then also gives the layout its
+- `Target` paints it into [another window](#several-windows), or into an image, which then also gives the layout its
   size. It is painted after the last camera that draws to the image, or before all cameras when none does,
   so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI
   shows is that of the last frame when its camera draws after the UI is painted.
@@ -1408,7 +1408,7 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
   At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
-- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
+- **The UI** needs `UiRenderPlugin` alone, and only in a window, not in an image. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
   `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
@@ -1530,6 +1530,41 @@ app.AddPlugin(new SdlWindowPlugin
 - **What differs from Bevy.** There is no exclusive full screen, which changes the resolution of the display, and no choice of the display: put the window there first. `CursorVisible`
   and `CursorGrabMode` are fields of `Window`, not of `CursorOptions`, and `CursorIcon` is one too, not a component. Without `ResizeConstraints` there is no least size, where Bevy has 180x120. Not there: a cursor from a
   picture, minimizing from code, transparent windows, and windows above all others.
+
+### Several windows
+
+An entity with a `Window` opens one at the start of the next frame, and despawning it, or removing its `Window`, closes it. A camera draws into it when its `Target` names that entity:
+
+```csharp
+app.AddSystem((Commands commands) =>
+{
+    var map = commands.Spawn().Insert(new Window { Title = "Map", LogicalSize = new(400, 300) });
+    commands.Spawn()
+        .Insert(new Camera2d())
+        .Insert(new Camera { Target = new RenderTarget { Window = map.Id } });
+})
+.InStage(Stage.Startup).Build();
+
+app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Query<View<Window>, Without<PrimaryWindow>> others) =>
+{
+    foreach (var request in requests)
+    {
+        if (others.Contains(request.Window))
+            commands.Entity(request.Window).Despawn();
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- **`PrimaryWindow`** marks the main one, which `SdlWindowPlugin` opens. A camera, a UI or a `WindowHandle` that names no window means this one. `RenderTarget.Window` may name its entity too: that is the same.
+- **Closing.** `WindowCloseRequested` comes for each window that the user asks to close, also the primary one. The plugin closes none by itself, where Bevy does. `WindowEvents` is about the primary window alone, but for `CloseRequested`,
+  which the end of the whole program sets too, as when the user closes the last window that shows. A camera whose window is gone draws nothing.
+- **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
+- **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
+  The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
+- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there. There is no second layout for another window.
+- **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
+- A window that cannot be opened is reported once and not tried again.
 
 ### Input, text and time
 
@@ -1678,7 +1713,9 @@ and does what `SdlWindowPlugin` does:
 - Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
   happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
   motors. The entities, dead zones and edges are made from that.
-- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
+- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it. Send a `WindowCloseRequested` too.
+- For several windows, open one for each further entity with a `Window`, and pass the entity of the window that the mouse is in as `window` to `SetSnapshot`. When an entity is gone,
+  close its window one frame later: the renderer lets go of it in the frame in which it finds the entity gone.
 - Fill `Handle`, and keep it, `LogicalSize`, `ScaleFactor` and `Focused` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
   A window that only your own `RenderDevice` can draw to has the system `WindowSystem.Other`.
@@ -1952,7 +1989,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect` | Say what the GPU is. The last five are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawToWindows` | Say what the GPU is. The last six are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -2081,6 +2118,9 @@ The functions are called `vertex`, `fragment` and `compute`. The numbers of `@gr
 `Configure` gets a `WindowHandle` with the handles of the operating system, which is what Vulkan, Direct3D and Metal take: `SdlWindowPlugin` works with those as it is. A
 library that needs the window made in its own way, as OpenGL does, or that wants its own object, as SDL_GPU does, comes with its own
 window plugin: see [Another window library](#another-window-library). A device that only draws into images returns false from `Configure` and `Acquire`.
+
+For [several windows](#several-windows) say true for `CanDrawToWindows`, and keep what you make for each `WindowHandle` until `FreeWindow` names it. `Configure` says which window `Acquire` and `Present` that follow are about; there is one frame for each window. A device
+that leaves it false needs no change: it shows the primary window, and the renderer reports once that it cannot show the others.
 
 ### Check it
 
@@ -2264,7 +2304,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No output for HDR screens: the window has 8 bits for each colour.
+- The UI is in one window. No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.
