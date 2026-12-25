@@ -121,8 +121,9 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<MultilineText>, With<EditableText>>,
             Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
             Res<SelfEditOverlay>, Res<Time.Real>> syncFn = SyncActiveEditor;
-        Action<Res<MouseInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
-            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn = RouteMouse;
+        Action<UiMouse, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
+            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn =
+            (mouse, time, edit, selfEdit, computedQ, geomQ, nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, nodeQ);
         // Not RunIf: one that does not run would find the characters of another window later, and go on with a held key.
         Action<Commands, Res<KeyboardInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
             Res<TextCompletion>, Res<InputFocus>> keysFn = (commands, kb, time, edit, repeat, completion, focus) =>
@@ -205,15 +206,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // owner's business.
         app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, ResMut<ActiveTextEdit>,
             Query<Data<EditableText>>, Query<Data<TextFieldGeom>>, Query<Data<UiKeepFocusOnClickAway>>,
-            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>>(
-            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ) =>
+            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>, UiMouse>(
+            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ, mouse) =>
             {
                 if (editableQ.Contains(trigger.EntityId))
                 {
-                    focused.Value.Entity = trigger.EntityId;
-                    edit.Value.PendingClickEntity = trigger.EntityId;
-                    edit.Value.PendingClickX = trigger.Event.Position.X;
-                    edit.Value.PendingClickY = trigger.Event.Position.Y;
+                    FocusAt(trigger.EntityId, trigger.Event.Position, isPress: true, mouse, focused.Value, edit.Value);
                     return;
                 }
 
@@ -225,8 +223,14 @@ public sealed class UiTextEditPlugin : IPlugin
                 BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             });
 
+        app.AddObserver<On<UiClick>, ResMut<InputFocus>, ResMut<ActiveTextEdit>, Query<Data<EditableText>>, UiMouse>((trigger, focused, edit, editableQ, mouse) =>
+        {
+            if (editableQ.Contains(trigger.EntityId))
+                FocusAt(trigger.EntityId, trigger.Event.Position, isPress: false, mouse, focused.Value, edit.Value);
+        });
+
         // ...and a press on no element at all (bare canvas, or another window of the program) blurs it the same way.
-        app.AddSystem((Res<UiPointer> pointer, Res<MouseInput> mouse, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
+        app.AddSystem((Res<UiPointer> pointer, UiMouse mouse, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
                 Query<Data<EditableText>> editableQ, Query<Data<TextFieldGeom>> geomQ, Query<Data<UiKeepFocusOnClickAway>> stickyQ) =>
             {
                 var down = pointer.Value.Down;
@@ -238,6 +242,16 @@ public sealed class UiTextEditPlugin : IPlugin
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
             .RunIfResourceExists<UiLayoutContext>()
             .Build();
+    }
+
+    // Focuses a field, with the caret there: by a press, or by the tap of a finger, whose press may still become a swipe that scrolls. In the field that has the focus already, a finger is as a mouse.
+    internal static void FocusAt(ulong field, System.Numerics.Vector2 at, bool isPress, UiMouse mouse, InputFocus focused, ActiveTextEdit edit)
+    {
+        var waitsForTap = mouse.IsFinger && focused.Entity != field;
+        if (isPress == waitsForTap)
+            return;
+        focused.Entity = field;
+        (edit.PendingClickEntity, edit.PendingClickX, edit.PendingClickY) = (field, at.X, at.Y);
     }
 
     private static void BlurSelfEditable(InputFocus focused, Query<Data<EditableText>> editableQ,
@@ -330,13 +344,22 @@ public sealed class UiTextEditPlugin : IPlugin
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
         Query<Data<TextFieldGeom>> geomQ,
+        Query<Data<Node>> nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, nodeQ);
+
+    private static void RouteMouse(
+        MouseInput mouse,
+        Res<Time.Real> time,
+        ResMut<ActiveTextEdit> edit,
+        Res<SelfEditOverlay> selfEdit,
+        Query<Data<ComputedNode>> computedQ,
+        Query<Data<TextFieldGeom>> geomQ,
         Query<Data<Node>> nodeQ)
     {
         var a = edit.Value;
-        var pos = mouse.Value.Position * selfEdit.Value.MouseToLayout;
+        var pos = mouse.Position * selfEdit.Value.MouseToLayout;
         // Recorded whether or not a field is focused: the press that matters for a
         // seeded caret (see SeedClickFrames) lands BEFORE the field exists.
-        if (mouse.Value.IsPressedOnce(MouseButton.Left) && !selfEdit.Value.IsMouseOutside)
+        if (mouse.IsPressedOnce(MouseButton.Left) && !selfEdit.Value.IsMouseOutside)
         {
             a.LastPressX = pos.X;
             a.LastPressY = pos.Y;
@@ -417,7 +440,7 @@ public sealed class UiTextEditPlugin : IPlugin
         // y=0, multiline needs the real row (line) the cursor was dropped on.
         float LocalY(float screenY) => a.Multiline ? screenY - glyphLogicalY : 0;
 
-        if (!mouse.Value.IsPressed(MouseButton.Left))
+        if (!mouse.IsPressed(MouseButton.Left))
             a.MouseSelecting = false;
 
         if (a.PendingClickEntity == a.Entity)
@@ -426,7 +449,7 @@ public sealed class UiTextEditPlugin : IPlugin
             a.LastPressConsumed = true;
             a.RowGoalX = null;
             TextEdit.Click(a, a.State, a.PendingClickX - glyphLogicalX, LocalY(a.PendingClickY));
-            switch (NextClickRank(a, time.Value.Total, mouse.Value.DoubleClickDelta))
+            switch (NextClickRank(a, time.Value.Total, mouse.DoubleClickDelta))
             {
                 case 2:
                     // Double-click selects the word under the caret. Leave
@@ -448,7 +471,7 @@ public sealed class UiTextEditPlugin : IPlugin
                     break;
             }
         }
-        else if (a.MouseSelecting && mouse.Value.IsPressed(MouseButton.Left))
+        else if (a.MouseSelecting && mouse.IsPressed(MouseButton.Left))
         {
             a.RowGoalX = null;
             TextEdit.Drag(a, a.State, pos.X - glyphLogicalX, LocalY(pos.Y));

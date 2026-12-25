@@ -108,16 +108,23 @@ internal sealed class GltfMeshes
 	}
 
 	/// <summary>Adds the assets.</summary>
-	public List<GltfMesh> Add(Assets<Mesh> meshes, IReadOnlyList<GltfMaterial> materials)
+	public List<GltfMesh> Add(Assets<Mesh> meshes, IReadOnlyList<GltfMaterial> materials, LoadContext? context)
 	{
-		var handles = _made.ConvertAll(meshes.Add);
+		var handles = new Handle<Mesh>[_made.Count];
 		List<GltfMesh> result = [];
 		for (var i = 0; i < _primitives.Count; i++)
 		{
 			var from = _file.Meshes[i];
 			var primitives = new GltfPrimitive[_primitives[i].Length];
 			for (var j = 0; j < primitives.Length; j++)
-				primitives[j] = new(handles[_primitives[i][j]], materials[from.Primitives[j].Material ?? ^1].Material) { HasJoints = _needed[_primitives[i][j]] > 0, HasTargets = from.Primitives[j].Targets.Length > 0 };
+			{
+				var made = _primitives[i][j];
+				if (handles[made] == default)
+					handles[made] = meshes.Add(context, GltfAssetLabel.Primitive(i, j).ToString(), _made[made]);
+				else
+					context?.AddLabeledAsset(GltfAssetLabel.Primitive(i, j).ToString(), _made[made]);
+				primitives[j] = new(handles[made], materials[from.Primitives[j].Material ?? ^1].Material) { HasJoints = _needed[made] > 0, HasTargets = from.Primitives[j].Targets.Length > 0 };
+			}
 			result.Add(new(from.Name, primitives) { MorphTargetNames = from.TargetNames });
 		}
 		return result;

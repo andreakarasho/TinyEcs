@@ -4,7 +4,7 @@ namespace TinyEcs.Bevy.Scene;
 
 /// <summary>
 /// Component: spawns a <see cref="DynamicWorld"/> below its entity once that is loaded, in <see cref="WorldSerializationPlugin.SpawnScene"/>, and gives the entity a <see cref="WorldInstance"/>.
-/// Another handle replaces what was spawned, and inserting the component again spawns it anew. Despawn the entity to be rid of it; when only this component is removed, all stays.
+/// Another handle replaces what was spawned, and so does the same file when it was read again. Inserting the component again spawns it anew. Despawn the entity to be rid of it; when only this component is removed, all stays.
 /// </summary>
 public struct DynamicWorldRoot
 {
@@ -29,6 +29,8 @@ internal struct RootState
 {
 	/// <summary>The one that was spawned last, or could not be.</summary>
 	[JsonIgnore] public Handle<DynamicWorld> Tried;
+	/// <summary>What that was then: another one when its file was read again.</summary>
+	[JsonIgnore] public DynamicWorld? Read;
 	/// <summary>The one that <see cref="Entities"/> came from.</summary>
 	[JsonIgnore] public Handle<DynamicWorld> World;
 	/// <summary>Its file, if it has one. The server forgets it when that is unloaded.</summary>
@@ -91,9 +93,9 @@ public struct WorldSerializationPlugin : IPlugin
 		{
 			var (id, handle) = (entity.Ref, root.Ref.Value.World);
 			ref var state = ref statePtr.Ref;
-			if (state.Tried == handle || !worlds.TryGet(handle, out var world))
+			if (!worlds.TryGet(handle, out var world) || (state.Tried == handle && state.Read == world))
 				continue;
-			state.Tried = handle;
+			(state.Tried, state.Read) = (handle, world);
 			try
 			{
 				var path = app.GetResource<TypeRegistry>().PathOf(handle);
@@ -101,7 +103,7 @@ public struct WorldSerializationPlugin : IPlugin
 				var entities = world.WriteToWorld(commands, id);
 				commands.Entity(id).Insert(new WorldInstance(entities));
 				(replaced ??= []).AddRange(state.Entities ?? []);
-				state = new() { Tried = handle, World = handle, Path = path, Entities = [.. entities.Values], Roots = world.RootsIn(entities) };
+				state = new() { Tried = handle, Read = world, World = handle, Path = path, Entities = [.. entities.Values], Roots = world.RootsIn(entities) };
 			}
 			catch (InvalidDataException e)
 			{

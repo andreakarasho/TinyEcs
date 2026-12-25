@@ -51,23 +51,33 @@ internal struct CurveSet
 	public float[]? WeightsFrom;
 }
 
+/// <summary>A curve that a clip has for a field of one target.</summary>
+/// <param name="Curve">Its <see cref="AnimationCurve.Animated"/> says which.</param>
+/// <param name="From">The value that is taken away when the clip is added to others.</param>
+internal readonly record struct FieldCurve(AnimationCurve Curve, Vector4 From);
+
 /// <summary>What a clip triggers at a time of it. It does not change, so clips may share it.</summary>
-internal abstract class ClipEvent(float time)
+/// <param name="time">In seconds.</param>
+/// <param name="target">Whom it is for; null for the player.</param>
+internal abstract class ClipEvent(float time, AnimationTargetId? target)
 {
 	public readonly float Time = time;
+	public readonly AnimationTargetId? Target = target;
 
-	public abstract void Trigger(Commands commands, ulong player);
+	public abstract void Trigger(Commands commands, ulong entity);
 }
 
-internal sealed class ClipEvent<T>(float time, T value) : ClipEvent(time) where T : struct
+internal sealed class ClipEvent<T>(float time, AnimationTargetId? target, T value) : ClipEvent(time, target) where T : struct
 {
-	public override void Trigger(Commands commands, ulong player) => commands.Entity(player).EmitTrigger(value);
+	public override void Trigger(Commands commands, ulong entity) => commands.Entity(entity).EmitTrigger(value);
 }
 
 /// <summary>An asset: curves by the target that they move, and events.</summary>
 public sealed class AnimationClip
 {
 	private readonly Dictionary<AnimationTargetId, CurveSet> _curves = [];
+	// Those of fields; null while there are none, and then a target of such a component does not ask.
+	private Dictionary<AnimationTargetId, FieldCurve[]>? _fields;
 	// In the order in which they are passed. The second is not the first turned round: those of the same time keep their order.
 	private readonly List<ClipEvent> _events = [], _eventsBackwards = [];
 	private float _duration;
@@ -91,6 +101,18 @@ public sealed class AnimationClip
 	public void AddCurve(AnimationTargetId target, AnimationCurve curve)
 	{
 		ArgumentNullException.ThrowIfNull(curve);
+		if (curve.Animated is { } field)
+		{
+			if (TryGetField(target, field, out _))
+				throw new ArgumentException($"Target {target.Value} has a curve for this field of {field.Component.Name} already.", nameof(curve));
+			_fields ??= [];
+			_fields[target] = [.. _fields.GetValueOrDefault(target) ?? [], new(curve, curve.Sample(0))];
+			if (!Components.Contains(field.Component))
+				Components.Add(field.Component);
+			_duration = Math.Max(_duration, curve.End);
+			return;
+		}
+
 		_curves.TryGetValue(target, out var set);
 		ref var slot = ref set.Translation;
 		ref var from = ref set.TranslationFrom;
@@ -140,6 +162,16 @@ public sealed class AnimationClip
 				WeightsFrom = curves.Weights is null ? null : WeightsAt(curves.Weights, others.Weights, seconds),
 			});
 		}
+		if (_fields is not null)
+		{
+			clip._fields = [];
+			clip.Components.AddRange(Components);
+			foreach (var (target, curves) in _fields)
+				clip._fields.Add(target, Array.ConvertAll(curves, own => own with
+				{
+					From = reference.TryGetField(target, own.Curve.Animated!, out var other) ? other.Curve.Sample(seconds) : own.Curve.Sample(0),
+				}));
+		}
 		clip._events.AddRange(_events);
 		clip._eventsBackwards.AddRange(_eventsBackwards);
 		return clip;
@@ -167,11 +199,21 @@ public sealed class AnimationClip
 	/// <param name="seconds">At the same time as another event, this one comes after it, also backwards.</param>
 	/// <param name="value">What the observers get.</param>
 	/// <exception cref="ArgumentOutOfRangeException"><paramref name="seconds"/> is below 0 or not finite.</exception>
-	public void AddEvent<T>(float seconds, T value) where T : struct
+	public void AddEvent<T>(float seconds, T value) where T : struct => Add(null, seconds, value);
+
+	/// <summary>
+	/// As <see cref="AddEvent"/>, but for the entity that this clip moves as <paramref name="target"/>, as a foot: it needs that id and an
+	/// <see cref="AnimatedBy"/>. When there are several, it is triggered for each, and for none that a mask leaves alone.
+	/// </summary>
+	/// <remarks>In a frame in which such an event is passed, the entities of all players are looked through for it.</remarks>
+	/// <inheritdoc cref="AddEvent"/>
+	public void AddEventToTarget<T>(AnimationTargetId target, float seconds, T value) where T : struct => Add(target, seconds, value);
+
+	private void Add<T>(AnimationTargetId? target, float seconds, T value) where T : struct
 	{
 		if (!float.IsFinite(seconds) || seconds < 0)
 			throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "The time of an event is finite and not below 0.");
-		var added = new ClipEvent<T>(seconds, value);
+		var added = new ClipEvent<T>(seconds, target, value);
 		var after = _events.FindIndex(other => other.Time > seconds);
 		_events.Insert(after < 0 ? _events.Count : after, added);
 		after = _eventsBackwards.FindIndex(other => other.Time < seconds);
@@ -182,7 +224,12 @@ public sealed class AnimationClip
 	internal bool HasEvents => _events.Count > 0;
 
 	/// <summary>Finds the events on the way of an animation, in the order in which it passes them, each once.</summary>
-	internal void FindEvents(in ActiveAnimation.Way way, ulong player, List<(ulong Player, ClipEvent Event)> found)
+	/// <param name="way">Where it went.</param>
+	/// <param name="player">Whose it is.</param>
+	/// <param name="mask">The groups of targets that it leaves alone.</param>
+	/// <param name="groups">Those that each target is in.</param>
+	/// <param name="found">Where they are added.</param>
+	internal void FindEvents(in ActiveAnimation.Way way, ulong player, ulong mask, Dictionary<AnimationTargetId, ulong>? groups, List<(ulong Player, ClipEvent Event)> found)
 	{
 		var events = CollectionsMarshal.AsSpan(way.IsBackwards ? _eventsBackwards : _events);
 		// With this sign times grow on the way.
@@ -202,9 +249,30 @@ public sealed class AnimationClip
 			}
 			if (ends == 0 && sign * events[next].Time >= sign * way.To)
 				return;
-			if (events[next].Time <= _duration)
-				found.Add((player, events[next]));
+			if (events[next].Time > _duration || events[next].Target is { } target && groups is not null && (mask & groups.GetValueOrDefault(target)) != 0)
+				continue;
+			found.Add((player, events[next]));
 		}
+	}
+
+	/// <summary>The components that it has curves for, but for those that <see cref="AnimationPlugin"/> moves by itself.</summary>
+	internal List<Type> Components { get; } = [];
+
+	/// <summary>Its curves for the fields of a target, of any component.</summary>
+	internal ReadOnlySpan<FieldCurve> FieldsOf(AnimationTargetId target) => _fields is null ? default : _fields.GetValueOrDefault(target);
+
+	/// <summary>Its curve for a field of a target.</summary>
+	internal bool TryGetField(AnimationTargetId target, AnimatedField field, out FieldCurve found)
+	{
+		foreach (var curve in FieldsOf(target))
+		{
+			if (!field.IsSame(curve.Curve.Animated!))
+				continue;
+			found = curve;
+			return true;
+		}
+		found = default;
+		return false;
 	}
 
 	internal bool TryGetCurves(AnimationTargetId target, out CurveSet curves) => _curves.TryGetValue(target, out curves);

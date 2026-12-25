@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TinyEcs.Bevy.Scene.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Gltf" />
   </ItemGroup>
 
   <ItemGroup>

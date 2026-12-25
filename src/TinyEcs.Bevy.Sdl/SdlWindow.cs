@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using SDL;
@@ -15,7 +16,9 @@ public sealed unsafe class SdlWindow : IDisposable
 
 	private readonly App _app;
 	private readonly World _world;
-	private readonly bool _hidden;
+	private readonly bool _hidden, _touch;
+	// Those that are down, with their windows.
+	private readonly List<(ulong Id, ulong Window, Vector2 At)> _fingers = [];
 	// By their entities. Null for one that SDL could not open: it is not tried again.
 	private readonly List<(ulong Entity, SdlNativeWindow? Window)> _windows = [];
 	// Those whose entity is gone, hidden until the next pump: what draws lets go of them in the frame between.
@@ -35,8 +38,10 @@ public sealed unsafe class SdlWindow : IDisposable
 	private MouseButtons _buttonsDown, _buttonsPressed;
 	private long _firstPump, _lastPump;
 
-	internal SdlWindow(App app, Window window, bool hidden)
+	internal SdlWindow(App app, Window window, bool hidden, bool touch)
 	{
+		if (touch)
+			SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"u8);
 		if (!SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO))
 			throw new InvalidOperationException($"SDL could not start video: {SDL_GetError()}");
 		try
@@ -49,7 +54,7 @@ public sealed unsafe class SdlWindow : IDisposable
 			throw;
 		}
 		_primary.WriteTo(ref window);
-		(_app, _world, _hidden) = (app, app.GetWorld(), hidden);
+		(_app, _world, _hidden, _touch) = (app, app.GetWorld(), hidden, touch);
 		_windows.Add((_world.Entity().Set(window).Set<PrimaryWindow>().ID, _primary));
 	}
 
@@ -93,16 +98,23 @@ public sealed unsafe class SdlWindow : IDisposable
 			if (cursor != null)
 				SDL_DestroyCursor(cursor);
 		}
+		if (_touch)
+			SDL_ResetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
 		SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
 	}
 
 	internal void Pump(Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
-		ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events, EventWriter<WindowCloseRequested> closeRequests)
+		ResMut<GamepadInput> gamepads, Touches touches, EventWriter<CharInput> text, ResMut<WindowEvents> events, EventWriter<WindowCloseRequested> closeRequests)
 	{
 		if (_isDisposed)
 			return;
 
 		Follow(windows);
+		for (var i = _fingers.Count - 1; i >= 0; i--)
+		{
+			if (!windows.Contains(_fingers[i].Window))
+				Lose(i, touches);
+		}
 
 		var wheel = 0f;
 		SdlNativeWindow? lostFocus = null; // even when it is back by now
@@ -122,6 +134,14 @@ public sealed unsafe class SdlWindow : IDisposable
 					break;
 				case SDL_EventType.SDL_EVENT_TEXT_INPUT:
 					SendText(e.text.text, text);
+					break;
+				// The environment may ask SDL for a mouse all the same.
+				case SDL_EventType.SDL_EVENT_MOUSE_MOTION when _touch && e.motion.which == SDL_TOUCH_MOUSEID:
+				case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN or SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP when _touch && e.button.which == SDL_TOUCH_MOUSEID:
+					break;
+				case SDL_EventType.SDL_EVENT_FINGER_DOWN or SDL_EventType.SDL_EVENT_FINGER_MOTION or SDL_EventType.SDL_EVENT_FINGER_UP or SDL_EventType.SDL_EVENT_FINGER_CANCELED:
+					if (_touch && e.tfinger.touchID is not (SDL_MOUSE_TOUCHID or SDL_PEN_TOUCHID)) // a pen moves the mouse
+						Touch(e.Type, in e.tfinger, touches);
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
 					if (Find(e.motion.windowID) is { } under)
@@ -162,6 +182,11 @@ public sealed unsafe class SdlWindow : IDisposable
 					_buttonsDown = _buttonsPressed = MouseButtons.None;
 					if (Find(e.window.windowID) is not { } lost)
 						break;
+					for (var i = _fingers.Count - 1; i >= 0; i--)
+					{
+						if (_fingers[i].Window == lost.Entity)
+							Lose(i, touches);
+					}
 					lost.Window.IsFocused = false;
 					lostFocus = lost.Window;
 					break;
@@ -224,6 +249,49 @@ public sealed unsafe class SdlWindow : IDisposable
 
 		Gamepads?.ReadFirstAxes(gamepads.Value);
 		gamepads.Value.Update(time.Value.Total, isFocused && lostFocus is null);
+	}
+
+	private void Touch(SDL_EventType type, in SDL_TouchFingerEvent e, Touches touches)
+	{
+		var id = (ulong)e.fingerID;
+		var at = _fingers.Count - 1;
+		while (at >= 0 && _fingers[at].Id != id)
+			at--;
+		if (type == SDL_EventType.SDL_EVENT_FINGER_DOWN)
+		{
+			if (at < 0 && Find(e.windowID) is { } under)
+			{
+				_fingers.Add((id, under.Entity, new Vector2(e.x, e.y) * under.Window.LogicalSize));
+				touches.Feed(new() { Phase = TouchPhase.Started, Id = id, Window = under.Entity, Position = _fingers[^1].At, Force = e.pressure });
+			}
+			return;
+		}
+		if (at < 0)
+			return; // lost before
+		var (_, window, position) = _fingers[at];
+		foreach (var (entity, native) in _windows)
+		{
+			if (entity == window && native is not null)
+				position = new Vector2(e.x, e.y) * native.LogicalSize; // it stays with the window it began in
+		}
+		var phase = type switch
+		{
+			SDL_EventType.SDL_EVENT_FINGER_MOTION => TouchPhase.Moved,
+			SDL_EventType.SDL_EVENT_FINGER_UP => TouchPhase.Ended,
+			_ => TouchPhase.Canceled,
+		};
+		touches.Feed(new() { Phase = phase, Id = id, Window = window, Position = position, Force = e.pressure });
+		if (phase == TouchPhase.Moved)
+			_fingers[at] = (id, window, position);
+		else
+			_fingers.RemoveAt(at);
+	}
+
+	private void Lose(int finger, Touches touches)
+	{
+		var (id, window, position) = _fingers[finger];
+		_fingers.RemoveAt(finger);
+		touches.Feed(new() { Phase = TouchPhase.Canceled, Id = id, Window = window, Position = position });
 	}
 
 	// Opens, changes and closes windows as their entities say.

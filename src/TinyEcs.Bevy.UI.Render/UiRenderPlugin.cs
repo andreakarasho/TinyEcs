@@ -77,11 +77,18 @@ public sealed class UiRenderPlugin : IPlugin
 			app.AddResource(new InputFocus());
 
 		var target = Target;
+		app.AddPlugin(new UiFingerPlugin());
+		app.AddSystem((Query<View<Window>, With<PrimaryWindow>> primary, ResMut<UiFinger> finger) =>
+		{
+			finger.Value.PrimaryWindow = PickingPlugin.PrimaryOf(primary);
+			// Of an image too it is the primary one.
+			finger.Value.Window = target.Window != 0 ? target.Window : finger.Value.PrimaryWindow;
+		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Before(UiFingerPlugin.Set).Build();
 		app.AddSystem((
 			Query<View<Window>> windows,
 			Query<View<Window>, With<PrimaryWindow>> primary,
 			Res<Assets<Image>> images,
-			Res<MouseInput> mouse,
+			UiMouse mouse,
 			Res<UiScale> scale,
 			Res<UiZoom> zoom,
 			ResMut<UiSurface> surface,
@@ -99,10 +106,10 @@ public sealed class UiRenderPlugin : IPlugin
 			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
 			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary);
 			context.Value.ScrollDelta = new(0, isOutside ? 0 : mouse.Value.Wheel);
-		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
+		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).After(UiFingerPlugin.Set).Build();
 
 		if (target.Image == default)
-			AddPicking(app);
+			AddPicking(app, target);
 
 		// Each frame, as pages and hooks may come later than this plugin.
 		MarkupImages? markup = null;
@@ -124,23 +131,29 @@ public sealed class UiRenderPlugin : IPlugin
 	}
 
 	// For a PickingPlugin, whenever it is added: without one there are no PointerHits.
-	private static void AddPicking(App app)
+	private static void AddPicking(App app, RenderTarget target)
 	{
 		app.AddStage(PickingPlugin.PickingStage).After(UiPlugin.UiStage).Before(Stage.Last);
-		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Res<MouseInput> mouse, Res<UiLayoutContext> context, Res<PickingSettings> settings, ResMut<PointerHits> hits) =>
+		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Query<View<Window>, With<PrimaryWindow>> primary, Res<PointerLocations> pointers, Res<UiLayoutContext> context,
+			ResMut<PointerHits> hits) =>
 		{
-			var at = mouse.Value.Position * context.Value.MouseToLayout;
-			var hit = settings.Value.IsEnabled ? pick.Topmost(at) : UiHit.None;
-			for (var depth = 0; hit.Found; depth++)
+			foreach (ref readonly var pointer in pointers.Value.Iter())
 			{
-				// Outside of a modal nothing is hit, but nothing behind it either.
-				hits.Value.Add(hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity);
-				if (hit.ModalBlock || !pickables.TryGet(hit.Entity, out var row))
-					break;
-				row.Deconstruct(out PtrRO<Pickable> pickable);
-				if (pickable.Ref.ShouldBlockLower)
-					break;
-				hit = pick.Below(at, hit.PaintOrder);
+				if (!RenderTarget.IsSameWindow(target.Window, pointer.Window, PickingPlugin.PrimaryOf(primary)))
+					continue;
+				var at = pointer.Position * context.Value.MouseToLayout;
+				var hit = pick.TopmostAt(at);
+				for (var depth = 0; hit.Found; depth++)
+				{
+					// Outside of a modal nothing is hit, but nothing behind it either.
+					hits.Value.Add(pointer.Pointer, hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity);
+					if (hit.ModalBlock || !pickables.TryGet(hit.Entity, out var row))
+						break;
+					row.Deconstruct(out PtrRO<Pickable> pickable);
+					if (pickable.Ref.ShouldBlockLower)
+						break;
+					hit = pick.Below(at, hit.PaintOrder);
+				}
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).RunIfResourceExists<PointerHits>().Build();
 	}

@@ -58,7 +58,8 @@ public sealed class DxcTests : IDisposable
 	{
 		Assert.True(expected.Pixels.Chunk(4).Select(pixel => BitConverter.ToInt32(pixel)).Distinct().Count() > 1000, "the picture should show the scene");
 		Assert.Equal(expected.Pixels.Length, drawn.Pixels.Length);
-		Assert.InRange(expected.Pixels.Zip(drawn.Pixels, (a, b) => Math.Abs(a - b)).Max(), 0, 1);
+		var others = expected.Pixels.Zip(drawn.Pixels, (a, b) => Math.Abs(a - b)).Index().Where(byByte => byByte.Item > 1).ToArray();
+		Assert.True(others.Length == 0, $"{others.Length} bytes differ, of pixel and by: {string.Join(", ", others.Take(20).Select(other => $"{other.Index / 4}: {other.Item}"))}");
 	}
 
 	[WindowsGpuFact]

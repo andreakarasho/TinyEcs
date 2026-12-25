@@ -91,6 +91,8 @@ public sealed class TypeRegistry
 
 	internal readonly Table Components = new("component"), Resources = new("resource");
 	internal int MaxFileSize = DefaultMaxFileSize;
+	/// <summary>By a component of another library that spawns entities, and spawns them again when it is loaded: what it has spawned for an entity, if it has.</summary>
+	internal readonly Dictionary<Type, Func<ulong, ulong[]?>> Spawners = [];
 
 	// What a handle or an entity that cannot be written is reported to, while a thread writes.
 	[ThreadStatic] internal static Action<string>? Warn;

@@ -148,7 +148,7 @@ and besides that down to half as loud for the ear on the far side. There is no e
 WAV, MP3, OGG (Vorbis and Opus) and FLAC play through SDL. A file is looked at when it is first played: one that cannot be decoded is reported once with `App.ReportError`, and its entities get no sink.
 They play once the asset is replaced with a good one through `GetMut`.
 
-An [`AssetServer`](bevy.md#loading-files--assetserver) reads a file in the background: `new AudioPlayer(server.Value.Load<AudioSource>("music.ogg"))` starts from the beginning once it is there.
+An [`AssetServer`](bevy.md#loading-files--assetserver) reads a file in the background: `new AudioPlayer(server.Value.Load<AudioSource>("music.ogg"))` starts from the beginning once it is there. When the file is [read again](bevy.md#files-that-change), what plays goes on with the old sound, and the next one that starts has the new.
 
 Handles are not counted: `Assets<AudioSource>.Remove` frees a sound. What plays it goes on.
 

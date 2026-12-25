@@ -191,6 +191,77 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		Assert.Equal(0, Mouse.Wheel);
 	}
 
+	private Touches Touches => _app.GetResource<Touches>();
+
+	// In shares of the window.
+	private static void PushFinger(SDL_EventType type, ulong id, float x, float y, SDL_WindowID window = 0, SDL_TouchID device = (SDL_TouchID)5) => Push(new()
+	{
+		tfinger = new() { type = type, touchID = device, fingerID = (SDL_FingerID)id, x = x, y = y, pressure = 0.25f, windowID = window },
+	});
+
+	[Fact]
+	public void FingersReachTouches()
+	{
+		Open(new() { Size = new(400, 200), Touch = true });
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 3, 0.5f, 0.25f);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 4, 0, 1);
+		_app.Update();
+		Assert.Equal([(3ul, new Vector2(200, 50)), (4, new(0, 200))], Touches.Iter().ToArray().Select(touch => (touch.Id, touch.Position)));
+		Assert.Equal((Primary().Entity, 0.25f), (Touches.GetPressed(3)!.Value.Window, Touches.GetPressed(3)!.Value.Force));
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_MOTION, 3, 0.75f, 0.25f);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_CANCELED, 4, 0, 1);
+		_app.Update();
+		Assert.Equal(new Vector2(100, 0), Touches.GetPressed(3)!.Value.Delta);
+		Assert.True(Touches.JustCanceled(4));
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_UP, 3, 0.75f, 0.25f);
+		_app.Update();
+		Assert.True(Touches.JustReleased(3));
+		Assert.True(Touches.Iter().IsEmpty);
+		// None of it is the mouse, which was not touched.
+		Assert.Equal((Vector2.Zero, false), (Mouse.Position, Mouse.IsPressed(MouseButton.Left)));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void AFingerIsOneThingAndNotTwo(bool touch)
+	{
+		Open(new() { Size = new(400, 200), Touch = touch });
+		Assert.Equal(!touch, (bool)SDL_GetHintBoolean(SDL_HINT_TOUCH_MOUSE_EVENTS, true));
+		// Of a finger SDL makes these three.
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 3, 0.5f, 0.25f);
+		Push(new() { motion = new() { type = SDL_EventType.SDL_EVENT_MOUSE_MOTION, x = 200, y = 50, which = SDL_TOUCH_MOUSEID } });
+		Push(new() { button = new() { type = SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN, button = (byte)SDLButton.SDL_BUTTON_LEFT, down = true, which = SDL_TOUCH_MOUSEID } });
+		// And of a mouse, where it is asked to, and of a pen, these.
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 9, 0, 0, device: SDL_MOUSE_TOUCHID);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 10, 0, 0, device: SDL_PEN_TOUCHID);
+		_app.Update();
+		Assert.Equal((touch ? 1 : 0, !touch), (Touches.Iter().Length, Mouse.IsPressedOnce(MouseButton.Left)));
+		Assert.Equal(touch ? Vector2.Zero : new(200, 50), Mouse.Position);
+	}
+
+	[Fact]
+	public void FingersAreLostWithTheFocusAndWithTheirWindow()
+	{
+		Open(new() { Touch = true });
+		var other = _app.GetWorld().Entity().Set(new Window { LogicalSize = new(100, 100) }).ID;
+		_app.Update();
+		var id = SDL_GetWindowID(_app.GetResource<SdlWindow>().NativeOf(other));
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 1, 0, 0);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 2, 0.5f, 0.5f, id);
+		_app.Update();
+		Assert.Equal((other, new Vector2(50, 50)), (Touches.GetPressed(2)!.Value.Window, Touches.GetPressed(2)!.Value.Position));
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST);
+		_app.Update();
+		Assert.True(Touches.JustCanceled(1) && !Touches.JustCanceled(2));
+		// What SDL says of it after that counts no more.
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_MOTION, 1, 0.5f, 0);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_UP, 1, 0.5f, 0);
+		_app.GetWorld().Delete(other);
+		_app.Update();
+		Assert.True(Touches.JustCanceled(2) && !Touches.AnyJustReleased() && Touches.Iter().IsEmpty);
+	}
+
 	[Fact]
 	public void FocusLostReleasesKeys()
 	{

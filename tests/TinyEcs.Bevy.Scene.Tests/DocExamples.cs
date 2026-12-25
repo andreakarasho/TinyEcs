@@ -212,6 +212,71 @@ public class DocExamples : SceneHarness
 		Assert.Empty(Errors);
 	}
 
+	private App NewGameWithModels()
+	{
+		var app = NewGame();
+		app.AddResource(new Assets<Image>()).AddResource(new Assets<Mesh>()).AddResource(new Assets<StandardMaterial>());
+		app.AddPlugin(new GltfPlugin());
+		app.RegisterGltfTypes();
+		return app;
+	}
+
+	private static List<string> NamesOf(App app)
+	{
+		List<string> all = [];
+		foreach (var (node, name) in app.GetWorld().Query<Data<GltfName>>())
+			all.Add($"{name.Ref.Value} below {app.GetWorld().GetParent(node.Ref) != 0}");
+		return all;
+	}
+
+	private static ulong[] All(App app)
+	{
+		List<ulong> all = [];
+		foreach (var (entity, _) in app.GetWorld().Query<Data<Transform>>())
+			all.Add(entity.Ref);
+		return [.. all];
+	}
+
+	private static int CountOf(DynamicWorld scene) => scene.Serialize().Split("\"id\"").Length - 1;
+
+	// Everything is taken, as a savegame does: the nodes come with the file, and are not there twice.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AModelIsSavedWithItsRoot(bool isInInstance)
+	{
+		WriteFile("tree.gltf", """{ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 0 ] } ], "nodes": [ { "name": "Trunk", "children": [ 1 ] }, { "name": "Crown" } ] }""");
+		WriteFile("wood.scn", """{ "entities": [ { "id": 1, "components": { "GltfSceneRoot": { "Scene": "tree.gltf#Scene0" } } } ] }""");
+		var app = NewGameWithModels();
+		var world = app.GetWorld();
+		var root = world.Entity().ID;
+		var server = app.GetResource<AssetServer>();
+		if (isInInstance)
+			world.Set(root, new DynamicWorldRoot { World = server.Load<DynamicWorld>("wood.scn") });
+		else
+			world.Set(root, new GltfSceneRoot { Scene = server.Load<GltfScene>(GltfAssetLabel.Scene(0).FromAsset("tree.gltf")) });
+		for (var i = 0; i < 4; i++)
+			app.Update();
+		Assert.Equal(["Crown below True", "Trunk below True"], NamesOf(app).Order());
+
+		var scene = Take(app, All(app)).Build();
+		Assert.Empty(scene.Warnings);
+		Assert.Equal(1, CountOf(scene));
+		Assert.Contains(isInInstance ? "wood.scn" : """{"Scene":"tree.gltf#Scene0"}""", scene.Serialize());
+		var other = NewGameWithModels();
+		Spawn(other, Read(other, scene.Serialize()));
+		for (var i = 0; i < 4; i++)
+			other.Update();
+		Assert.Equal(["Crown below True", "Trunk below True"], NamesOf(other).Order());
+
+		if (isInInstance)
+			return;
+		// Without its component they are all that there is of it.
+		world.Unset<GltfSceneRoot>(root);
+		Assert.Equal(3, CountOf(Take(app, All(app)).Build()));
+		Assert.Empty(Errors);
+	}
+
 	[Fact]
 	public void SavingLess()
 	{

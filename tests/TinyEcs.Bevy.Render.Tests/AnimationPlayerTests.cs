@@ -780,10 +780,10 @@ public sealed class AnimationPlayerTests : AnimationScene
 		_app.AddSystem((ResMut<Assets<AnimationGraph>> _) => { }).InStage(Stage.PostUpdate).Build();
 		_app.AddSystem((ResMut<Assets<AnimationClip>> _) => { }).InStage(Stage.PostUpdate).Build();
 
-		// How many of the three systems have to do with each. The weights have a system of their own before these.
+		// How many of the three systems, and of that which triggers events, have to do with each. The weights have a system of their own before these.
 		var conflicts = _app.FindAmbiguities().SelectMany(found => found.Conflicts).ToLookup(type => type);
 		int Of<T>() => conflicts[typeof(T)].Count();
-		Assert.Equal((3, 1, 1, 2, 2, 2), (Of<AnimationPlayer>(), Of<AnimationGraphHandle>(), Of<AnimatedBy>(), Of<MorphWeights>(), Of<Assets<AnimationGraph>>(), Of<Assets<AnimationClip>>()));
+		Assert.Equal((3, 1, 2, 2, 2, 2), (Of<AnimationPlayer>(), Of<AnimationGraphHandle>(), Of<AnimatedBy>(), Of<MorphWeights>(), Of<Assets<AnimationGraph>>(), Of<Assets<AnimationClip>>()));
 		Assert.Equal(6, conflicts.Count);
 	}
 }

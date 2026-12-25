@@ -92,6 +92,7 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 - It happens in the stage `WorldSerializationPlugin.SpawnScene`, between `Update` and `PostUpdate`: so it is placed and drawn in the same frame.
 - The root gets a `WorldInstance`: `Entities` has the new entities by their ids in the file.
 - Another handle in the component replaces what was spawned, as soon as its file is there. Inserting the component again, also with the same handle, spawns it anew. Despawning the root despawns all of it. When only the component is removed, the entities stay.
+- When its file is [read again](bevy.md#files-that-change), each root spawns it anew: what the game had changed in those entities is lost.
 - The resources of the file take the place of those of the game, each time it is spawned. A prefab has none.
 - A file may have a `DynamicWorldRoot` too, and so other files in it. One inside of itself is reported and not spawned, and so is one that is in 16 others, one in the other.
   Only what files name counts there: the game may put any root below any other.
@@ -170,7 +171,10 @@ Without it the number is kept as it is, and names any entity later. One that is 
 
 A handle is written as the path that the `AssetServer` has loaded it from, and loaded again: `"Sprite": {"Image":"textures/tree.png"}`. For assets of your own call `app.RegisterAssetType<Level>()`.
 
-One that was made in code, as a mesh or a material, has no path. It is saved as none, with a warning. So save what it was made for, and make it again when that is there. This is also the way for glTF models:
+One that was made in code, as a mesh or a material, has no path. It is saved as none, with a warning. So save what it was made for, and make it again when that is there.
+
+A glTF model needs nothing of this below a [`GltfSceneRoot`](render.md#models), when you call `app.RegisterGltfTypes()`: `"GltfSceneRoot": {"Scene":"tree.glb#Scene0"}`. Its nodes are left out, as the file brings them again, and what the game has changed in them is lost.
+For one that you spawn with `Spawn` it is this way:
 
 ```csharp
 struct Model { public Handle<Gltf> File; }
@@ -199,6 +203,7 @@ What the second argument of `Load` does to an asset is not in the file: load it 
 | none | `Transform`, `DynamicWorldRoot` | `TinyEcs.Bevy.Scene` |
 | `app.RegisterRenderTypes()` | `Sprite`, `Anchor`, `Mesh2d`, `MeshMaterial2d<ColorMaterial>`, `Text2d`, `Text2dSpan`, `TextBounds`, `TilemapChunk`, `TilemapChunkTileData`, `Camera`, `Camera2d`, `Camera3d`, `Projection`, `Exposure`, `Tonemapping`, `Msaa`, `Hdr`, `Bloom`, `Fxaa`, `RenderLayers`, `Visibility`, `NoFrustumCulling`, `Pickable`, `SpritePickingCamera`; the resource `ClearColor` | `TinyEcs.Bevy.Render` |
 | `app.RegisterPbrTypes()` | those above, `PointLight`, `SpotLight`, `DirectionalLight`, `AmbientLight`, `CascadeShadowConfig`, `NotShadowCaster`, `NotShadowReceiver`, `ShadowFilteringMethod`, `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `MeshPickingCamera`, `Skybox`, `GeneratedEnvironmentMapLight`, `DistanceFog`, `ScreenSpaceAmbientOcclusion`, `TemporalAntiAliasing`, `MotionBlur`, `DepthOfField`, `ClusterConfig`; the resource `GlobalAmbientLight` | `TinyEcs.Bevy.Pbr` |
+| `app.RegisterGltfTypes()` | those of `RegisterPbrTypes`, `GltfSceneRoot` | `TinyEcs.Bevy.Gltf` |
 | `app.RegisterAudioTypes()` | `AudioPlayer`, `PlaybackSettings`, `SpatialListener`; the resources `GlobalVolume`, `DefaultSpatialScale` | `TinyEcs.Bevy.Audio` |
 
 Some of their types are not written as they look in C#, because they are made by methods. This is what to write by hand. What is missing is as it is here:

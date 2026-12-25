@@ -15,7 +15,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Animation` | Moves models with joints and faces, and any other entity, by [animations](animation.md); no renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Sdl` | The window, input, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Sdl` | The window, input, touch, gamepads, time and clipboard, through SDL 3 | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.UI.Render` | Paints the UI of `TinyEcs.Bevy.UI`; measures its text | .NET 10.0 / 11.0 |
 
 Checked on Windows only so far, with Vulkan and DirectX 12. NativeAOT works.
@@ -789,7 +789,19 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
 - **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
-  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks. A [part of a model](bevy.md#parts-of-a-file) is loaded by its label.
+- **A scene that spawns itself** once its file is there, as Bevy's `WorldAssetRoot` does:
+
+  ```csharp
+  commands.Spawn()
+      .Insert(new GltfSceneRoot { Scene = server.Value.Load<GltfScene>(GltfAssetLabel.Scene(0).FromAsset("tree.glb")) })
+      .Insert(Transform.FromXYZ(-2, 0, 0));
+  ```
+
+  Another scene in the component replaces what it has spawned. For a model with animations the entity gets an `AnimationPlayer` and the graph, but keeps those that you gave it. It can be [saved](scene.md#assets), with `app.RegisterGltfTypes()`.
+- **When the file is [read again](bevy.md#files-that-change)**, all handles stay, and what is spawned shows the new meshes, materials, pictures and animations. A `GltfSceneRoot` spawns its nodes anew as well: what you added to those is lost, and its player goes on. What
+  `Spawn` has spawned keeps the nodes that it had. When a mesh has other joints or morph targets than before, use a `GltfSceneRoot`. Animations that were added by `gltf.LoadAnimations` are gone from the model then: add them in the function that `Load` takes, with `AddAnimations`,
+  and they are read again too. A mesh, material or animation that the new file does not have any more stays until `Unload`.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
 - **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
@@ -827,7 +839,7 @@ images.Remove(handle);
 - Handles are not counted: an asset stays until you `Remove` it, used or not.
 - A handle to a removed asset names nothing, also after its place is taken by another.
   `default(Handle<T>)` is "no asset".
-- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed.
+- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed. An `EventReader<AssetEvent<Image>>` [tells](bevy.md#events-of-assets) what was added, changed and removed.
 - The reference `GetMut` returns is valid until the next `Add`. Do not keep it.
 
 ### Images
@@ -1416,7 +1428,7 @@ painter with a buffer of its own.
 
 ## Picking
 
-Events for what is under the mouse: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
+Events for what is under the mouse, or a finger: a mesh, a sprite or a node of the UI hears when the pointer comes over it, leaves it, clicks and drags it. Two plugins find it, each by itself if the other is not
 needed:
 
 ```csharp
@@ -1449,7 +1461,7 @@ system parameters.
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
 | `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
 
-Each has the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
+Each has the `Pointer`, the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
 So this moves a sprite with the mouse, where a unit is a pixel:
 
 ```csharp
@@ -1463,7 +1475,12 @@ app.AddObserver<On<PointerDrag>, Query<Data<Transform>, With<Sprite>>>((drag, sp
 });
 ```
 
-Without events, `Res<HoverMap>` says what the pointer is over, the one in front first.
+Without events, `Res<HoverMap>` says what the mouse is over, the one in front first, and `Of(pointer)` the same for a finger.
+
+**Fingers.** With [touch](#touch) each finger is a pointer of its own, `PointerId.Touch(id)`, beside `PointerId.Mouse`, and sends the same events with `PointerButton.Primary`. So the code above moves
+two sprites with two fingers. In the frame in which a finger is put down it comes over what is there and presses it; when it is lifted it clicks, and leaves in the frame after. One that is canceled
+sends `PointerCancel` and clicks nothing. A finger that is not down is over nothing: do not build on `PointerOver` alone. `Count` goes by the entity, for all fingers together, as each tap of a double
+tap may have another id.
 
 - **When.** In a stage of its own, after `Stage.PostUpdate` and the layout of the UI: what is hit is where it is drawn in this frame, also when it moves and the mouse rests. Observers run at its end,
   and what they move is drawn in the next frame. An entity that is gone hears nothing; what it was dragged over gets its `PointerDragLeave`.
@@ -1492,8 +1509,8 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
 `PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
 
-Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
-out by itself which cameras show its things at the pointer.
+Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>` for
+each of `Res<PointerLocations>`: the mouse and the fingers, with position and window. It has to find out by itself which cameras show its things there.
 
 ### Casting a ray
 
@@ -1530,8 +1547,8 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer,
-an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent;
+pointers are no entities, and only the mouse and fingers are some. Not there: pointers of your own, turning off touch or the mouse alone, an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
 
@@ -1654,6 +1671,67 @@ app.AddSystem((EventReader<CharInput> chars) =>
 
 When the window loses the focus, all keys and buttons are let go.
 
+### Touch
+
+Without a word from you, SDL moves the mouse with the first finger on a touch screen, and that is all a game hears. Ask for the fingers themselves:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin { Title = "Game", Touch = true });
+```
+
+`Res<Touches>` then has all of them, and `MouseInput` is that of a mouse alone: no finger is both. A stick wherever the thumb is put down on the left half:
+
+```csharp
+app.AddSystem((Res<Touches> touches, Query<Data<Transform>, With<Player>> players, Query<View<Window>, With<PrimaryWindow>> windows, Res<Time> time) =>
+{
+    foreach (var (_, window) in windows)
+        foreach (var touch in touches.Value.Iter())
+        {
+            if (touch.StartPosition.X > window.Ref.LogicalSize.X / 2)
+                continue;
+            var push = Vector2.Clamp(touch.Distance / 60, -Vector2.One, Vector2.One);
+            foreach (var (_, player) in players)
+                player.Ref.Translation += new Vector3(push.X, -push.Y, 0) * 200 * time.Value.Frame; // Y is down in the window
+        }
+})
+.InStage(Stage.Update).Build();
+```
+
+| `Touches` | |
+|---|---|
+| `Iter`, `GetPressed` | The fingers that are down, in the order in which they were put down. |
+| `IterJustPressed`, `IterJustReleased`, `IterJustCanceled` | What happened in this frame. A tap between two frames is in the first two, and not in `Iter`. |
+| `JustPressed`, `JustReleased`, `JustCanceled` | The same for one finger. |
+| `Release`, `ReleaseAll`, `Clear`, `ResetAll` | For a game that takes a finger for itself: later readers do not see it. |
+
+A `Touch` has the `Id` of the finger, `Position`, `StartPosition`, `Delta` since the last frame, `Distance` since the start, `Force` and the entity of its `Window`. Positions are in logical pixels from
+the top left. `EventReader<TouchInput>` has everything one by one.
+
+Two fingers together send `PinchGesture`, `RotationGesture` and `PanGesture`, each what became of it since the last frame, so this zooms a map and moves it with the fingers:
+
+```csharp
+app.AddSystem((EventReader<PinchGesture> pinches, EventReader<PanGesture> pans, Query<Data<Transform>, With<Camera2d>> cameras) =>
+{
+    foreach (var (_, camera) in cameras)
+    {
+        foreach (var pinch in pinches)
+            camera.Ref.Scale /= 1 + pinch.Value;
+        foreach (var pan in pans)
+            camera.Ref.Translation += new Vector3(-pan.Value.X, pan.Value.Y, 0) * camera.Ref.Scale.X;
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+They are made from `Touches`, on every system; Bevy has those that macOS and iOS recognise, and a trackpad sends none here. The angle is in radians, above 0 for counterclockwise. There is no
+`DoubleTapGesture`: `PointerClick.Count` of [picking](#picking) is 2 then.
+
+- A pen is a mouse, as SDL has it, and no finger.
+- **Canceled** means that nobody knows what became of the finger: the window lost the focus or closed, or the system took it for a gesture of its own. Give up what it began.
+- `Force` goes from 0 to 1, and is null when the host does not know it. SDL always has a number; many screens say 1 whatever you do. Bevy tells apart two kinds of force.
+- The `Id` may be that of another finger once it was lifted.
+- [Picking](#picking) and the [UI](ui.md#fingers) work with fingers too.
+
 ### Gamepads
 
 Ask the plugin for them. They are off otherwise, because starting them takes SDL about 0.1 seconds:
@@ -1711,7 +1789,8 @@ app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads
 - **Rumble.** Rumbles at the same time add up, to 1 at most. `GamepadRumbleRequest.Stop(pad)` ends all of them. A pad without motors ignores them.
 - **A joystick that SDL does not know as a gamepad**, such as a flight stick, is not there. SDL reads the mapping of an unusual pad from the environment variable
   `SDL_GAMECONTROLLERCONFIG`.
-- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights, the battery, and moving the focus of the UI with a pad.
+- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights and the battery.
+- `DirectionalNavigationPlugin` moves the focus of the UI with a pad: see [ui.md](ui.md#arrows-and-gamepads-directionalnavigationplugin).
 
 A stick at rest is never quite at 0. `GamepadSettings`, on the entity of the pad, says what counts, with the defaults of Bevy:
 
@@ -1776,6 +1855,8 @@ and does what `SdlWindowPlugin` does:
   pixels; pass `active: false` to `SetSnapshot` while the window has no focus, `inside: false` while the
   mouse is not over it, and, while it is locked, the same position with the way it moved as `motion`. Write `Time` too
   (`TimePlugin`).
+- Feed a touch screen through `Touches`: `Feed` takes what happens to each finger, in order. Say `Canceled` of those that are down when their window loses the focus or closes. Do not make a mouse of them
+  as well.
 - Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
   happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
   motors. The entities, dead zones and edges are made from that.

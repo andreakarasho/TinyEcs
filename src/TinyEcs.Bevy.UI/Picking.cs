@@ -272,12 +272,14 @@ public sealed class UiGesturePick : CompositeSystemParam
 
 	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
 	/// <paramref name="entity"/> is inside one).</summary>
-	public ulong InertUnder(ulong entity)
+	public ulong InertUnder(ulong entity) => InertUnder(entity, Modals, Parents);
+
+	internal static ulong InertUnder(ulong entity, Query<Data<UiModal>> modals, Query<Data<TinyEcs.Parent>> parents)
 	{
 		ulong any = 0;
-		foreach (var (m, _) in Modals)
+		foreach (var (m, _) in modals)
 		{
-			if (Within(entity, m.Ref)) return 0;
+			if (Widgets.WidgetTree.IsDescendantOrSelf(entity, m.Ref, parents)) return 0;
 			any = m.Ref;
 		}
 		return any;
@@ -290,25 +292,14 @@ public sealed class UiGesturePick : CompositeSystemParam
 		return modal == 0 ? hit : new UiHit(modal, int.MaxValue);
 	}
 
-	private bool Within(ulong entity, ulong ancestor)
-	{
-		for (int i = 0; i < 64 && entity != 0; i++)
-		{
-			if (entity == ancestor) return true;
-			if (!Parents.TryGet(entity, out var row)) return false;
-			var (_, p) = row;
-			entity = (ulong)p.Ref.Id;
-		}
-		return false;
-	}
-
 	/// <summary>Topmost painted, visible element under <paramref name="pos"/>. Served
 	/// from the cache when it was computed at this position for the current layout. None while
 	/// the mouse is not over the window (<see cref="UiLayoutContext.IsMouseOutside"/>): <see cref="Compute"/> does not ask that.</summary>
-	public UiHit Topmost(Vector2 pos)
+	public UiHit Topmost(Vector2 pos) => IsMouseOutside ? UiHit.None : TopmostAt(pos);
+
+	/// <summary>The same for any pointer that is over the window, wherever the mouse is.</summary>
+	public UiHit TopmostAt(Vector2 pos)
 	{
-		if (IsMouseOutside)
-			return UiHit.None;
 		var c = Cache.Value;
 		return c.Valid && c.Pos == pos ? c.Hit : Compute(pos);
 	}

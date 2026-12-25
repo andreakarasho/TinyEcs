@@ -380,7 +380,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 	}
 
 	private static void DragBar(
-		Res<MouseInput> mouse,
+		UiMouse mouse,
 		ResMut<UiGestureGate> gate,
 		ResMut<ScrollbarOverlays> overlays,
 		ResMut<UiPointer> pointer,

@@ -464,6 +464,10 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - A `Step` has the mask of its node and of all above it, and says whether its blend adds up and whether it is itself added. `Blend` in `AnimationPlugin.cs` mixes poses, `DifferenceOf` differences with the reference beside each: both are mixed by the same weights, or a fade jumps at its end. `Blend` has to be inlined, or it costs a tenth more.
 - The reference of a clip is the first key of each curve, set by `AddCurve`; `RelativeTo` sets another. It takes the place of a base that does not move a property.
 - Events are found with the players, and triggered by a system of its own after `TransformSystems.Propagate`: `Commands` run observers as soon as their system ends, and those would see the pose of the last frame. No events without a part. A warm frame without an event allocates nothing.
+- Any other component (`AnimatedField.cs`): `AnimatedComponentPlugin<C>` is one system for each `C`, after `AnimationPlugin.Moved`, as the scheduler has to know what is written. It mixes one field at a time, by `Blended` and `Difference` as `Blend` does: change both, `FieldsAreMixedAsATransformIs` compares them to the bit.
+- An `AnimatedField` made of a `ref` is an offset in the component, so it is the same wherever it is made, and no code of the game runs in the parts. One of `get` and `set` is known by its two delegates.
+- These writes are marked for `Changed<T>` in the parts, with the tick of the system, when the value differs. A `Transform` is not marked.
+- Events for a target (`AddEventToTarget`) find it by going through all targets, only in a frame that has such an event.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
 - A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.
@@ -478,6 +482,13 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - `TinyEcs.Bevy.Input` has all of it but the device: a backend feeds the resource `GamepadInput`, and one system (`InputPlugin.GamepadSet`, after `FeedSet`) makes `Gamepad`, `GamepadConnectionEvent` and the rumble of it. `SdlGamepads` is the backend; `SdlWindowPlugin.Gamepads` turns it on.
 - `GamepadInput.Apply` steps buttons through every change in order, then reads all raw values anew each frame: so a new `GamepadSettings` holds for a stick at rest. `Rescale` must give a number for any zones.
 - Tests need no pad: `tests/Gamepad.cs` feeds by hand, `SdlGamepadTests` uses SDL's virtual joystick. A real pad may be plugged in: look for yours by name.
+
+## Touch and directional navigation (`docs/render.md` "Touch", `docs/ui.md` "Fingers", "Arrows and gamepads")
+
+- A host feeds `Touches`; `InputPlugin.TouchSet` steps it, sends `TouchInput` and the gestures of two fingers. `SdlWindowPlugin.Touch` turns it on, and then SDL makes no mouse of a finger: one or the other, never both.
+- Picking has a `PointerState` for each pointer, `PointerId.Mouse` first. A backend goes over `PointerLocations` (or `PointerRays`) and adds with the pointer. What a mouse alone sends is recorded in the two tests `AMouseAlone...`: a change there is a change for every game.
+- The UI has one pointer. Its gestures read `UiMouse`, not `Res<MouseInput>`: that is the mouse, or `UiFinger`, which plays one finger as a mouse and scrolls. New gestures do the same.
+- `DirectionalNavigationPlugin` runs after `UiFocusPlugin.DispatchLabel`, so it sees only the arrows that no widget captured.
 
 ## Audio (`docs/audio.md`)
 
@@ -502,6 +513,10 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    #
 - A plugin brings a loader with `RegisterAssetLoader`. What a loader does on its thread may touch no `Assets<T>`; the form that returns a function does that part on the thread of the app (`GltfPlugin`).
 - A handle whose file is not there yet must be waited for without an error by all that takes one: `AssetServerTests` of the renderer and of audio. `Assets<T>.Count` leaves reserved handles out.
 - The gate of the server is never held while a loader runs. Tests: `tests/AssetServer.cs`; the examples of the docs are in `AssetServerTests.TheExamplesOfTheDocs`.
+- Each file and each part of one (`file#label`) is a `Request` (`AssetRequests.cs`) with one handle that stays when the file is read again: `Assets<T>.Put` replaces the value. What keeps something made of an asset must notice that, by `DrainChanges` or by comparing the object (`DynamicWorldRoot`, `GltfSceneRoot`).
+- A loader with parts is `RegisterLabeledAssetLoader`; `LoadContext.AddLabeledAsset` runs on the thread of the app. A second file that a loader reads goes to `AddLoaderDependency` before it is read, or it is not watched.
+- Watching: the `FileSystemWatcher` only calls `Touch`; `ReloadTouched(now)` is the logic, and tests call both without a watcher.
+- `AssetEvent<T>` is only made while somebody reads it (`Assets.IsHeard`).
 
 ## Important Implementation Details
 
