@@ -5,7 +5,7 @@ namespace TinyEcs.Bevy.UI;
 
 /// <summary>
 /// The window gestures, resolved through <see cref="UiPick"/> over the raw
-/// <see cref="MouseInput"/>:
+/// <see cref="MouseInput"/>, or the finger on the UI (<see cref="UiMouse"/>):
 /// <list type="bullet">
 /// <item>Drag (Stage.Update): a left press on any painted element of a
 /// <see cref="UiMovable"/> window brings it to front and latches a move;
@@ -61,7 +61,7 @@ public sealed class UiWindowPlugin : IPlugin
 	// under it wants the next one. The press is not consumed.
 	private static void DismissPopups(
 		Commands commands,
-		Res<MouseInput> mouse,
+		UiMouse mouse,
 		UiGesturePick pick,
 		Query<Data<UiPopup>> popups,
 		Query<Data<Widgets.Popover>> popovers,
@@ -206,7 +206,7 @@ public sealed class UiWindowPlugin : IPlugin
 	}
 
 	private static void Drag(
-		Res<MouseInput> mouse,
+		UiMouse mouse,
 		Res<UiZCounter> zCounter,
 		ResMut<UiGestureGate> gate,
 		ResMut<ForcedWindowDrag> forced,
@@ -275,7 +275,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, gate.Value, zCounter.Value, mods.Value, layout.Value,
+			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, mouse.ScrollBox, gate.Value, zCounter.Value, mods.Value, layout.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -319,6 +319,7 @@ public sealed class UiWindowPlugin : IPlugin
 	private static void TryLatch(
 		Vector2 pos,
 		Vector2 nodePos,
+		ulong scrollBox,
 		UiGestureGate gate,
 		UiZCounter zCounter,
 		UiWindowModifiers mods,
@@ -342,6 +343,8 @@ public sealed class UiWindowPlugin : IPlugin
 		// exclusions below: a press on a control or a no-drag window still focuses.
 		BringToFront(owner, pick, zCounter);
 
+		// A finger that may scroll what is in the window does that.
+		if (scrollBox != 0 && Within(scrollBox, owner, pick)) return;
 		if (mods.DragRequiresModifier && !mods.DragModifierHeld) return;
 		if (yieldQ.Contains(hit.Entity)) return;
 

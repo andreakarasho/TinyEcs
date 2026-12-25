@@ -24,6 +24,11 @@ public struct SdlWindowPlugin : IPlugin
 	/// about 0.1 seconds. When it cannot, <c>App.ReportError</c> says so and the game runs without them.
 	/// </summary>
 	public bool Gamepads;
+	/// <summary>
+	/// Also feeds the fingers on a touch screen, <see cref="Touches"/>. Off unless asked for: SDL then moves the mouse with the first finger, and <see cref="MouseInput"/> is all there is.
+	/// With it fingers move no mouse.
+	/// </summary>
+	public bool Touch;
 	/// <summary>For tests: the window never shows.</summary>
 	internal bool Hidden;
 
@@ -37,7 +42,7 @@ public struct SdlWindowPlugin : IPlugin
 			window.Title = Title;
 		if (Size != default)
 			window.LogicalSize = Size;
-		var sdl = new SdlWindow(app, window, Hidden);
+		var sdl = new SdlWindow(app, window, Hidden, Touch);
 
 		app.AddPlugin(new InputPlugin());
 		if (Gamepads)
@@ -47,8 +52,8 @@ public struct SdlWindowPlugin : IPlugin
 			app.AddResource(new WindowEvents());
 		app.AddResource(sdl);
 		app.AddSystem((Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
-				ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events, EventWriter<WindowCloseRequested> closeRequests)
-				=> sdl.Pump(windows, time, mouse, keyboard, gamepads, text, events, closeRequests))
+				ResMut<GamepadInput> gamepads, ResMut<Touches> touches, EventWriter<CharInput> text, ResMut<WindowEvents> events, EventWriter<WindowCloseRequested> closeRequests)
+				=> sdl.Pump(windows, time, mouse, keyboard, gamepads, touches.Value, text, events, closeRequests))
 			.InStage(InputPlugin.FeedStage).InSet(InputPlugin.FeedSet).SingleThreaded().Build();
 		if (sdl.Gamepads is { } pads)
 			app.AddSystem((Res<GamepadInput> input) => pads.Rumble(input.Value))

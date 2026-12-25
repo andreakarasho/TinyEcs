@@ -108,14 +108,11 @@ public static class UiTextField
 		// Record a press for caret placement / selection-clear (the editor applies
 		// it after focus syncs). Attached to every hittable part of the field.
 		// glyphId is an immutable capture whose lifetime covers the observer's.
-		static void AttachPress(EntityCommands ec, ulong glyphId) =>
-			ec.Observe((On<UiPointerDown> t, ResMut<InputFocus> focused, ResMut<ActiveTextEdit> edit) =>
-			{
-				focused.Value.Entity = glyphId;
-				edit.Value.PendingClickEntity = glyphId;
-				edit.Value.PendingClickX = t.Event.Position.X;
-				edit.Value.PendingClickY = t.Event.Position.Y;
-			});
+		static void AttachPress(EntityCommands ec, ulong glyphId) => ec
+			.Observe((On<UiPointerDown> t, ResMut<InputFocus> focused, ResMut<ActiveTextEdit> edit, UiMouse mouse) =>
+				UiTextEditPlugin.FocusAt(glyphId, t.Event.Position, isPress: true, mouse, focused.Value, edit.Value))
+			.Observe((On<UiClick> t, ResMut<InputFocus> focused, ResMut<ActiveTextEdit> edit, UiMouse mouse) =>
+				UiTextEditPlugin.FocusAt(glyphId, t.Event.Position, isPress: false, mouse, focused.Value, edit.Value));
 
 		// Selection highlight behind the glyphs and a caret bar over them, both
 		// absolute. Absolute nodes are z roots that capture the pointer, so
