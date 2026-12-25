@@ -67,6 +67,42 @@ public sealed class ClearcoatTests : LitScene
 		ShowsSunlit(Paint with { Clearcoat = 0 });
 	}
 
+	/// <summary>With joints that do not move it, a mesh looks as without.</summary>
+	[GpuFact]
+	public void BentMeshesHaveThemToo()
+	{
+		var wall = Mesh.Rectangle(6, 6);
+		wall.GenerateTangents();
+		var bent = Mesh.Rectangle(6, 6);
+		bent.GenerateTangents();
+		bent.Joints = new VertexJoints[bent.Positions.Length];
+		bent.JointWeights = [.. bent.Positions.Select(_ => Vector4.UnitX)];
+		var (usual, joined) = (Meshes.Add(wall), Meshes.Add(bent));
+		var material = Standard.Add(Paint);
+		var skin = SkinScene.Skin(World, new());
+		Light(Sun, SunAt);
+		Spawn(Meshes.Add(Mesh.Cuboid()), Standard.Add(new() { Unlit = true, BaseColor = Color.Red }), At(0, 0, -2));
+		var shown = Spawn(usual, material);
+		var depth = Linear(0, 0, 0, 255, 255, 255, 255, 255);
+		foreach (var values in new[]
+		{
+			Paint, Brushed, Paint with { Clearcoat = 0, DepthMap = depth, ParallaxDepthScale = 0.3f },
+			new() { SpecularTransmission = 0.8f, DiffuseTransmission = 0.5f, Thickness = 0.5f, PerceptualRoughness = 0.3f },
+		})
+		{
+			Standard.GetMut(material) = values;
+			World.Entity(shown).Set(new Mesh3d { Mesh = usual }).Unset<SkinnedMesh>();
+			Frame();
+			Frame();
+			var expected = s_places.Select(at => Pixel(at.X, at.Y)).ToArray();
+			World.Entity(shown).Set(new Mesh3d { Mesh = joined }).Set(skin);
+			Frame();
+			Frame();
+			Assert.True(expected.Any(pixel => pixel.R > 20));
+			Assert.Equal(expected, s_places.Select(at => Pixel(at.X, at.Y)));
+		}
+	}
+
 	[GpuTheory]
 	[InlineData(0)]
 	[InlineData(0.4f)]
