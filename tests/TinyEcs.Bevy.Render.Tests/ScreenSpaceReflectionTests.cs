@@ -220,20 +220,22 @@ public sealed class ScreenSpaceReflectionTests : LitScene
 		Walls();
 		Around();
 		Standard.GetMut(_floor).PerceptualRoughness = roughness;
-		int Green()
+		(int R, int G, int B, int A) Shown()
 		{
 			for (var i = 0; i < 3; i++)
 				Frame();
-			return Pixel(32, 45).G;
+			return Pixel(32, 45);
 		}
 		World.Entity(_camera).Unset<ScreenSpaceReflections>();
+		var without = Shown();
+		Assert.True(without is { G: < 4, B: > 20 }, $"{without}");
 		var other = SpawnCamera(LookingFrom(0, 0, 5), -1, new() { Width = 64, Height = 64 });
-		World.Entity(other).Set(Msaa.Off).Set<Hdr>().Set(new ScreenSpaceReflections());
-		var without = Green();
-		Assert.InRange(without, 0, 3);
+		// Without reflections the table of its curve is bound in their place.
+		World.Entity(other).Set(Msaa.Off).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(Tonemapping.TonyMcMapface);
+		Assert.Equal(without, Shown());
 		World.Entity(_camera).Set(new ScreenSpaceReflections { MinPerceptualRoughness = new(least, full), MaxPerceptualRoughness = new(most) });
-		var with = Green();
-		Assert.True(isMirrored ? with > without + 20 : with == without, $"{without} {with}");
+		var with = Shown();
+		Assert.True(isMirrored ? with.G > without.G + 20 : with == without, $"{without} {with}");
 	}
 
 	/// <summary>Black and smooth, with holes, and no shader for the prepass.</summary>
