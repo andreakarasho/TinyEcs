@@ -19,6 +19,8 @@ public sealed partial class AssetServer
 		public bool HasBegun;
 		/// <summary>It is to be read once more after that.</summary>
 		public bool IsStale;
+		/// <summary>It was found locked, and is to be tried again.</summary>
+		public bool IsWaiting;
 		/// <summary>How often it was found locked since it changed; -1 when it is not to be tried again.</summary>
 		public int Tries = -1;
 		/// <summary>The groups that count what this one asks for.</summary>
@@ -162,6 +164,7 @@ public sealed partial class AssetServer
 				{
 					foreach (var part in Parts ?? [])
 						part.Undo();
+					context?.UndoLabels();
 					return;
 				}
 				isNew = State == LoadState.Loading;
@@ -185,6 +188,8 @@ public sealed partial class AssetServer
 					foreach (var part in Parts ?? [])
 						if (part.EndReading(server, error) is { } report)
 							reports.Add(report);
+					if (error is not null)
+						context?.UndoLabels();
 				}
 			}
 			if (!isWanted)
@@ -218,7 +223,7 @@ public sealed partial class AssetServer
 			{
 				IsOnItsWay = false;
 				// The file was read again, or will be: it tells the part.
-				if (State != LoadState.Loading || Owner!.IsOnItsWay)
+				if (State != LoadState.Loading || Owner!.IsOnItsWay || Owner.IsWaiting)
 					return;
 				report = EndReading(server, Owner.State == LoadState.Failed ? Owner.Error : null);
 			}

@@ -443,7 +443,7 @@ public sealed partial class AssetServer
 		if (!store.ByName.TryGetValue(name, out var request))
 		{
 			request = AddPart(store, file, path, name);
-			if (file is { IsOnItsWay: false, State: LoadState.Loaded, LacksParts: true })
+			if (file is { IsOnItsWay: false, IsWaiting: false, State: LoadState.Loaded, LacksParts: true })
 				Reload(file, -1);
 			else if (!file.IsOnItsWay)
 				Enqueue(request);
@@ -481,18 +481,43 @@ public sealed partial class AssetServer
 			// Or they are not any more, and the other one has it.
 			if (part is null || part.Reading == file.Reading)
 			{
-				// All paths to this one.
-				part?.Names.RemoveAll(other => other.AsSpan(other.LastIndexOf('#') + 1).SequenceEqual(label) && store.ByName.Remove(other));
+				var isSplit = part is not null;
+				if (part is { } other)
+				{
+					// All paths to this one.
+					var names = other.Names.ToArray();
+					TakeLabel(other);
+					context.Moved.Push(() =>
+					{
+						// With what it was asked for with since.
+						string[] all = [.. names.Union(other.Names)];
+						other.Names.Clear();
+						other.Names.AddRange(all);
+						foreach (var name in names)
+							store.ByName[name] = other;
+					});
+				}
 				if (one is not null)
 				{
 					if (file.State != LoadState.NotLoaded)
 					{
 						store.ByName.Add(name, one);
 						one.Names.Add(name);
+						context.Moved.Push(() => TakeLabel(one));
 					}
 					return one.Id;
 				}
 				part = AddPart(store, file, $"{file.Path}#{label}", name);
+				if (isSplit)
+				{
+					var (added, lacksParts) = (part, file.LacksParts);
+					context.Moved.Push(() =>
+					{
+						added.Forget(this);
+						added.GiveBack();
+						file.LacksParts = lacksParts;
+					});
+				}
 				if (file.State == LoadState.NotLoaded)
 				{
 					store.ByName.Remove(name);
@@ -503,6 +528,8 @@ public sealed partial class AssetServer
 			if (!typeof(T).IsValueType)
 				context.Added.TryAdd(asset, part);
 			return part.Id;
+
+			void TakeLabel(Request<T> from) => from.Names.RemoveAll(other => other.AsSpan(other.LastIndexOf('#') + 1).SequenceEqual(label) && store.ByName.Remove(other));
 		}
 	}
 
@@ -522,7 +549,7 @@ public sealed partial class AssetServer
 
 	private void Enqueue(Request request)
 	{
-		(request.IsOnItsWay, request.HasBegun) = (true, false);
+		(request.IsOnItsWay, request.HasBegun, request.IsWaiting) = (true, false, false);
 		_waiting.Enqueue(request);
 		if (_readers < MaxReaders && HasThreads)
 		{
@@ -672,8 +699,10 @@ public sealed partial class AssetServer
 		if (error is not IOException || request.Tries is < 0 or >= MaxTries)
 			return false;
 		// One that never was there: the system tells when it comes.
-		if (error is FileNotFoundException or DirectoryNotFoundException && request.State == LoadState.Loading)
-			return false;
+		for (var inner = request.State == LoadState.Loading ? error : null; inner is not null; inner = inner.InnerException)
+			if (inner is FileNotFoundException or DirectoryNotFoundException)
+				return false;
+		request.IsWaiting = true;
 		lock (_touched)
 			_touched.TryAdd(request.Files[0], (Environment.TickCount64, request.Tries + 1));
 		return true;
