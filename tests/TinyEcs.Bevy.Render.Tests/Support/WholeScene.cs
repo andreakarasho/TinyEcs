@@ -117,7 +117,8 @@ internal static class WholeScene
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));
-		world.Entity().Set(Transform.FromXYZ(-44, -46, 2)).Set(new Text2d("2D\ntext") { Font = app.GetResource<Assets<Font>>().Add(FontTests.Roboto), FontSize = 12, Justify = Justify.Center });
+		world.Entity().Set(Transform.FromXYZ(-44, -46, 2)).Set(new Text2d("2D\ntext") { Font = app.GetResource<Assets<Font>>().Add(FontTests.Roboto), FontSize = 12, Justify = Justify.Center })
+			.AddChild(world.Entity().Set(new Text2dSpan("!") { FontSize = 20, Color = Color.Red }).ID);
 		var tiles = Paint(i => (i * 4, 40, 200), ImageFormat.Rgba8UnormSrgb);
 		world.Entity().Set(Transform.FromXY(-56, 50)).Set(new TilemapChunk { ChunkSize = new(3, 2), TileDisplaySize = new(5), Tileset = images.Add(images.GetMut(tiles).GridToArray(4, 4)), AlphaMode = AlphaMode2d.Blend })
 			.Set(new TilemapChunkTileData { Tiles = [new(0), new(1) { Orientation = TileOrientation.Rotate90 }, new(2) { Color = Color.Red }, new(3), default, new(9)] });

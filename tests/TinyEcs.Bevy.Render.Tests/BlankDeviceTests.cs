@@ -1023,7 +1023,13 @@ public sealed class BlankDeviceTests
 		private void Texts()
 		{
 			foreach (var text in (string[])["Text in the world", "Another\nfont"])
-				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 }).ID);
+			{
+				var entity = World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 });
+				_things.Add(entity.ID);
+				var span = World.Entity().Set(new Text2dSpan(" and more") { Font = Assets<Font>().Add(FontTests.Roboto.Heavier()), FontSize = 30, Color = Color.Red }).ID;
+				entity.AddChild(span);
+				_things.Add(span);
+			}
 		}
 
 		private void Meshes(Handle<Image> photo, Handle<Image> picture)
@@ -1160,6 +1166,8 @@ public sealed class BlankDeviceTests
 				World.Get<Text2d>(thing).FontSize = 80;
 				World.Get<Text2d>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
 			}
+			foreach (var thing in _things.Where(World.Has<Text2dSpan>).ToArray())
+				World.Get<Text2dSpan>(thing).FontSize = 90;
 			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
 			{
 				World.Get<UiNode>(thing).Width = Val.Px(100);

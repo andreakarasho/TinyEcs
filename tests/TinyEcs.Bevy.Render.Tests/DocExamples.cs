@@ -364,6 +364,12 @@ public class DocExamples
 				.Insert(new TextBounds { Width = 150, Height = 60 })
 				.Insert(Anchor.TopCenter)
 				.Insert(Transform.FromXY(0, -20));
+
+			var sign = commands.Spawn()
+				.Insert(new Text2d("Press ") { Font = roboto, FontSize = 16 })
+				.Insert(Transform.FromXY(0, 80));
+			sign.AddChild(commands.Spawn().Insert(new Text2dSpan("Enter") { Color = Color.Red, FontSize = 24 }));
+			sign.AddChild(commands.Spawn().Insert(new Text2dSpan(" to begin")));
 		})
 		.InStage(Stage.Startup).Build();
 		app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
@@ -381,6 +387,8 @@ public class DocExamples
 		bool Has(int x0, int y0, int x1, int y1, Func<(int R, int G, int B, int A), bool> of)
 			=> Enumerable.Range(x0, x1 - x0).Any(x => Enumerable.Range(y0, y1 - y0).Any(y => of(h.Pixel(x, y))));
 		Assert.True(Has(70, 48, 130, 72, p => p is { G: > 200, R: 0 }));
+		Assert.True(Has(90, 8, 120, 32, p => p is { R: > 200, G: 0 }));
+		Assert.True(Has(120, 8, 180, 32, p => p is { R: > 200, G: > 200 }));
 		foreach (var top in new[] { 120, 140, 160 })
 			Assert.True(Has(25, top, 175, top + 20, p => p.R > 200));
 		Assert.False(Has(0, 180, 200, 200, p => p.R > 0) || Has(0, 120, 25, 200, p => p.R > 0) || Has(176, 120, 200, 200, p => p.R > 0));

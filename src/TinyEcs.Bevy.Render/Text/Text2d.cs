@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.Render;
 /// <summary>
 /// Component: a text in the world of the 2D cameras. It gets a <see cref="Transform"/>, a <see cref="Visibility"/>, an
 /// <see cref="Anchor"/>, <see cref="Bounds2d"/> and a <see cref="TextLayoutInfo"/> too; give it <see cref="TextBounds"/> to
-/// wrap it. Write it in place through a query's <c>.Ref</c>: no <c>SetChanged</c> is needed. Not for an entity with a
+/// wrap it, and children with a <see cref="Text2dSpan"/> to write parts of it otherwise. Write it in place through a query's <c>.Ref</c>: no <c>SetChanged</c> is needed. Not for an entity with a
 /// <see cref="Sprite"/> or a <see cref="Mesh2d"/>: those have bounds of their own, so make it a child.
 /// </summary>
 public struct Text2d
@@ -27,6 +27,25 @@ public struct Text2d
 
 	/// <summary>A white text, 20 high.</summary>
 	public Text2d(string value) => (Value, FontSize, Color) = (value, 20, Color.White);
+}
+
+/// <summary>
+/// Component: goes on with the text of its parent, a <see cref="Text2d"/> or another span, where that ends: after the spans of children before it. It has no place of its own, and needs none of the components
+/// of a text. Write it in place, without <c>SetChanged</c>.
+/// </summary>
+public struct Text2dSpan
+{
+	/// <summary>The text. <c>\n</c> and <c>\r\n</c> begin a new line, and nothing comes between it and the text before it.</summary>
+	public string Value;
+	/// <summary>What it is written with; null for the font of its parent.</summary>
+	public Handle<Font>? Font;
+	/// <summary>As <see cref="Text2d.FontSize"/>; null for that of its parent. All letters of a line stand on one height.</summary>
+	public float? FontSize;
+	/// <summary>Null for the colour of its parent.</summary>
+	public Color? Color;
+
+	/// <summary>As its parent.</summary>
+	public Text2dSpan(string value) => Value = value;
 }
 
 /// <summary>Where the lines of a <see cref="Text2d"/> lie in its width.</summary>
@@ -64,12 +83,10 @@ public struct TextLayoutInfo
 	/// <summary>Of its box, in its own space, as for a plate behind it. 0 while its font is not there.</summary>
 	public Vector2 Size { get; internal set; }
 
-	// What was laid out: all may be written again before it is drawn.
-	internal Font? Font;
-	internal string Text;
-	internal float FontSize;
 	/// <summary>Its lines in <see cref="TextLines"/>, as long as that has the same <see cref="Frame"/>.</summary>
 	internal int First, Count;
+	/// <summary>The same for its letters and runs, as all may be written again before it is drawn. Lines and runs count from its own first letter.</summary>
+	internal int FirstLetter, Letters, FirstRun, Runs;
 	internal int Frame;
 }
 
@@ -77,48 +94,62 @@ public struct TextLayoutInfo
 internal sealed class TextLines
 {
 	public readonly List<TextLine> All = [];
+	public readonly List<char> Letters = [];
+	public readonly List<TextRun> Runs = [];
 	/// <summary>Another one after each <see cref="LayOut"/>. A text that this did not reach, as it lost a component or got one back later, has an older one.</summary>
 	public int Frame { get; private set; }
 	private readonly List<TextLine> _own = [];
 	private bool _reported;
+	// Of the text that is laid out: a font is not there.
+	private bool _waits;
 
 	// shortcut: every text is laid out and placed in every frame, 1.5 ms for 10,000 letters, keep what did not change when a game shows many more.
-	public void LayOut(App app, Query<Data<Read<Text2d>, Read<Anchor>, Read<TextBounds>, TextLayoutInfo, Bounds2d>, Optional<TextBounds>> texts, Assets<Font> fonts)
+	public void LayOut(
+		App app, Query<Data<Read<Text2d>, Read<Anchor>, Read<TextBounds>, Read<Children>, TextLayoutInfo, Bounds2d>, Filter<Optional<TextBounds>, Optional<Children>>> texts,
+		Query<View<Text2dSpan, Children>, Filter<Optional<Children>, Without<Text2d>>> spans, Assets<Font> fonts)
 	{
 		All.Clear();
+		Letters.Clear();
+		Runs.Clear();
 		Frame++;
-		foreach (var (textPtr, anchor, bounds, info, box) in texts)
+		foreach (var (textPtr, anchor, bounds, children, info, box) in texts)
 		{
 			ref readonly var text = ref textPtr.Ref.Value;
 			info.Ref = default;
 			box.Ref = default;
-			if (string.IsNullOrEmpty(text.Value) || !(text.FontSize > 0 && float.IsFinite(text.FontSize)))
-				continue;
-			if (!fonts.TryGet(text.Font, out var font))
+			var (firstLetter, firstRun) = (Letters.Count, Runs.Count);
+			_waits = false;
+			Add(app, firstLetter, text.Value, text.Font, text.FontSize, null, fonts);
+			if (children.IsValid())
+				AddSpans(app, firstLetter, children.Ref.Value, text.Font, text.FontSize, null, spans, fonts);
+			if (_waits || Runs.Count == firstRun)
 			{
-				if (text.Font == default && !_reported)
-				{
-					_reported = true;
-					app.ReportError(nameof(Text2d), new InvalidOperationException("A Text2d has no Font, so it is not drawn: set it to a handle of Assets<Font>."));
-				}
+				CollectionsMarshal.SetCount(Letters, firstLetter);
+				CollectionsMarshal.SetCount(Runs, firstRun);
 				continue;
 			}
+			var letters = CollectionsMarshal.AsSpan(Letters)[firstLetter..];
+			var runs = CollectionsMarshal.AsSpan(Runs)[firstRun..];
 
 			var limits = bounds.IsValid() ? bounds.Ref.Value : default;
 			var (width, height) = (Finite(limits.Width), Finite(limits.Height));
 			// 0 or less would be no limit to the breaker.
-			LineBreaker.Break(font, text.Value, text.FontSize, 0, width is { } limit ? MathF.Max(limit, float.Epsilon) : 0, _own);
-			var lineHeight = font.LineHeight(text.FontSize);
-			var count = _own.Count;
-			while (count > 0 && (count - 1) * lineHeight >= height)
-				count--;
-			var lines = CollectionsMarshal.AsSpan(_own)[..count];
-			var widest = 0f;
-			foreach (ref readonly var line in lines)
-				widest = MathF.Max(widest, line.Width);
+			LineBreaker.Break(runs, letters, 0, width is { } limit ? MathF.Max(limit, float.Epsilon) : 0, _own);
+			var lines = CollectionsMarshal.AsSpan(_own);
+			LineBreaker.Measure(runs, lines);
+			var (count, widest, high) = (0, 0f, 0f);
+			for (; count < lines.Length && !(high >= height); count++)
+			{
+				widest = MathF.Max(widest, lines[count].Width);
+				high += lines[count].Height;
+			}
+			lines = lines[..count];
 
-			var size = Vector2.Max(new(width ?? widest, height ?? count * lineHeight), Vector2.Zero);
-			info.Ref = new() { Size = size, Font = font, Text = text.Value, FontSize = text.FontSize, First = All.Count, Count = count, Frame = Frame };
+			var size = Vector2.Max(new(width ?? widest, height ?? high), Vector2.Zero);
+			info.Ref = new()
+			{
+				Size = size, First = All.Count, Count = count, FirstLetter = firstLetter, Letters = letters.Length, FirstRun = firstRun, Runs = runs.Length, Frame = Frame,
+			};
 			box.Ref = SpriteSlices.Bounds(size, anchor.Ref.Value.Value);
 			var corner = new Vector2(box.Ref.Min.X, box.Ref.Max.Y);
 			// And around what reaches out of its box, or that is gone while it is still in view.
@@ -128,10 +159,45 @@ internal sealed class TextLines
 				box.Ref.Min.X = MathF.Min(box.Ref.Min.X, corner.X + left);
 				box.Ref.Max.X = MathF.Max(box.Ref.Max.X, corner.X + left + line.Width);
 			}
-			box.Ref.Min.Y = MathF.Min(box.Ref.Min.Y, corner.Y - count * lineHeight);
+			box.Ref.Min.Y = MathF.Min(box.Ref.Min.Y, corner.Y - high);
 			All.AddRange(lines);
 		}
 
 		static float? Finite(float? size) => size is { } value && float.IsFinite(value) ? size : null;
+	}
+
+	/// <summary>Adds the spans of an entity, each before those in it. It ends: nothing is the child of two, and what has no <see cref="Text2dSpan"/> or is a text itself is passed over.</summary>
+	private void AddSpans(
+		App app, int firstLetter, in Children children, Handle<Font> font, float fontSize, Color? color,
+		Query<View<Text2dSpan, Children>, Filter<Optional<Children>, Without<Text2d>>> spans, Assets<Font> fonts)
+	{
+		foreach (var child in children)
+		{
+			if (!spans.TryGet(child, out var row))
+				continue;
+			var (_, span, below) = row;
+			var (ownFont, ownSize, ownColor) = (span.Ref.Font ?? font, span.Ref.FontSize ?? fontSize, span.Ref.Color ?? color);
+			Add(app, firstLetter, span.Ref.Value, ownFont, ownSize, ownColor, fonts);
+			if (below.IsValid())
+				AddSpans(app, firstLetter, below.Ref, ownFont, ownSize, ownColor, spans, fonts);
+		}
+	}
+
+	private void Add(App app, int firstLetter, string? value, Handle<Font> handle, float fontSize, Color? color, Assets<Font> fonts)
+	{
+		if (string.IsNullOrEmpty(value) || !(fontSize > 0 && float.IsFinite(fontSize)))
+			return;
+		if (!fonts.TryGet(handle, out var font))
+		{
+			_waits = true;
+			if (handle == default && !_reported)
+			{
+				_reported = true;
+				app.ReportError(nameof(Text2d), new InvalidOperationException("A Text2d has no Font, so it is not drawn: set it to a handle of Assets<Font>."));
+			}
+			return;
+		}
+		Letters.AddRange(value.AsSpan());
+		Runs.Add(new() { End = Letters.Count - firstLetter, Font = font, FontSize = fontSize, Handle = handle, Color = color });
 	}
 }

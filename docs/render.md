@@ -311,6 +311,19 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
 | `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
 
+A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
+
+```csharp
+var sign = commands.Spawn()
+    .Insert(new Text2d("Press ") { Font = roboto, FontSize = 16 })
+    .Insert(Transform.FromXY(0, 80));
+sign.AddChild(commands.Spawn().Insert(new Text2dSpan("Enter") { Color = Color.Red, FontSize = 24 }));
+sign.AddChild(commands.Spawn().Insert(new Text2dSpan(" to begin")));
+```
+
+All of it is one text: it wraps as one, letters of any size stand on one height in a line, and a line is as high as the largest of them needs. A span needs no `Transform`, and has none of its own. Until the
+fonts of all its parts are there nothing of a text is drawn.
+
 `TextBounds` is a box to stay in. With a `Width` lines wrap, and with a `Height` those that begin below it are left out. The `Anchor`, the centre unless
 set, is a point of this box, or of the text itself. Write a text in place, without `SetChanged`; a frame allocates nothing but the string that you make:
 
@@ -330,7 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. Not there yet: parts of a text with a font or colour of their own (`TextSpan`), `Justify.Justified`, `Start` and `End`,
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: `Justify.Justified`, `Start` and `End`,
   another way to break lines, shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials

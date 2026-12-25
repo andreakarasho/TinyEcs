@@ -158,6 +158,115 @@ public class Text2dLayoutTests
 		Assert.Empty(_errors);
 	}
 
+	private EntityView Child(EntityView parent, Text2dSpan span)
+	{
+		var child = _app.GetWorld().Entity().Set(span);
+		parent.AddChild(child.ID);
+		return child;
+	}
+
+	/// <summary>The letters of a text with its spans, and where each run ends, with its size.</summary>
+	private (string Letters, (int, float)[] Runs) Written(EntityView entity)
+	{
+		var (lines, info) = (_app.GetResource<TextLines>(), entity.Get<TextLayoutInfo>());
+		return (string.Concat(lines.Letters.Skip(info.FirstLetter).Take(info.Letters)), [.. lines.Runs.Skip(info.FirstRun).Take(info.Runs).Select(run => (run.End, run.FontSize))]);
+	}
+
+	[Fact]
+	public void SpansGoOnWithTheText()
+	{
+		var before = Spawn("before");
+		var text = Spawn("one ");
+		var two = Child(text, new("two ") { FontSize = 40 });
+		Child(two, new("of two "));
+		Child(two, new("small") { FontSize = 10 });
+		_app.GetWorld().Entity().Set(new Transform()); // no span, and one that is a text
+		text.AddChild(_app.GetWorld().Entity().Set(new Transform()).ID);
+		var own = Spawn("own");
+		own.Set(new Text2dSpan("both"));
+		text.AddChild(own.ID);
+		Child(text, new("\nthree"));
+		_app.Update();
+		Assert.Equal("before", Written(before).Letters);
+		Assert.Equal("own", Written(own).Letters);
+		var (letters, runs) = Written(text);
+		Assert.Equal("one two of two small\nthree", letters);
+		Assert.Equal([(4, 20f), (8, 40f), (15, 40f), (20, 10f), (26, 20f)], runs);
+		var width = Width("one ") + 2 * Width("two of two ") + Width("small") / 2;
+		Assert.Equal(width, text.Get<TextLayoutInfo>().Size.X, 0.01f);
+		Assert.Equal(60, text.Get<TextLayoutInfo>().Size.Y, 0.01f);
+
+		// Written in place, and gone.
+		two.Get<Text2dSpan>().Value = "2";
+		two.Get<Text2dSpan>().FontSize = null;
+		_app.Update();
+		Assert.Equal("one 2of two small\nthree", Written(text).Letters);
+		Assert.Equal((20f, 20f), (Written(text).Runs[1].Item2, Written(text).Runs[2].Item2));
+		two.Delete();
+		_app.Update();
+		Assert.Equal("one \nthree", Written(text).Letters);
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void SpansWrapWithTheText()
+	{
+		var text = Spawn("aa ").Set(new TextBounds { Width = Width("aa bb") + 1, Height = 70 });
+		Child(text, new("bb cc") { FontSize = 20 });
+		Child(text, new(" dd ee") { FontSize = 30 });
+		_app.Update();
+		// "aa bb", "cc" with "dd" if it fits, and so on: no line is wider than the bounds.
+		var lines = _app.GetResource<TextLines>().All;
+		Assert.All(lines, line => Assert.True(line.Width <= Width("aa bb") + 1));
+		Assert.Equal(["aa bb", "cc", "dd"], lines.Select(line => Written(text).Letters.Substring(line.Start, line.Length)));
+		Assert.Equal([20f, 20f, 30f], lines.Select(line => line.Height)); // the fourth begins at 70
+	}
+
+	[Fact]
+	public void SpanWithoutATextOrASize()
+	{
+		var text = Spawn("");
+		Child(text, new(null!));
+		Child(text, new("a") { FontSize = 0 });
+		Child(text, default);
+		_app.Update();
+		Assert.Equal((Vector2.Zero, 0), (text.Get<TextLayoutInfo>().Size, text.Get<TextLayoutInfo>().Count));
+		Child(text, new("b"));
+		_app.Update();
+		Assert.Equal(new Vector2(Width("b"), 20), text.Get<TextLayoutInfo>().Size);
+		// One alone is nothing.
+		_app.GetWorld().Entity().Set(new Text2dSpan("alone"));
+		_app.Update();
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void FontOfASpan()
+	{
+		var fonts = _app.GetResource<Assets<Font>>();
+		var heavy = fonts.Add(FontTests.Roboto.Heavier());
+		// Its own text needs none when it has no letters.
+		var text = _app.GetWorld().Entity().Set(new Text2d(""));
+		var span = Child(text, new("a") { Font = heavy });
+		Child(span, new("b"));
+		_app.Update();
+		Assert.Empty(_errors);
+		Assert.All(_app.GetResource<TextLines>().Runs, run => Assert.Equal(heavy, run.Handle));
+		Assert.Equal(2, _app.GetResource<TextLines>().Runs.Count);
+		// All waits for a font that is not there, and nothing of it is left.
+		var other = Spawn("other");
+		fonts.Remove(heavy);
+		text.Get<Text2d>() = new("c") { Font = _font };
+		_app.Update();
+		Assert.Equal((0, "other"), (text.Get<TextLayoutInfo>().Count, Written(other).Letters));
+		Assert.Equal((5, 1), (_app.GetResource<TextLines>().Letters.Count, _app.GetResource<TextLines>().Runs.Count));
+		Assert.Empty(_errors);
+		Child(text, new("d") { Font = default(Handle<Font>) });
+		_app.Update();
+		_app.Update();
+		Assert.Contains("no Font", Assert.Single(_errors).Message);
+	}
+
 	[Fact]
 	public void BoundsAreOrdered()
 	{
@@ -340,6 +449,52 @@ public class Text2dDrawTests : IDisposable
 		var step = FontTests.Roboto.Advance(FontTests.Roboto.Glyph('I'), 20);
 		Assert.InRange(center[1] - left[1], step - 1, step + 1);
 		Assert.InRange(right[1] - left[1], 2 * step - 1, 2 * step + 1);
+	}
+
+	private EntityView Child(EntityView parent, Text2dSpan span)
+	{
+		var child = _h.App.GetWorld().Entity().Set(span);
+		parent.AddChild(child.ID);
+		return child;
+	}
+
+	// A word in several colours lies as in one.
+	[GpuFact]
+	public void SpansHaveColorsOfTheirOwn()
+	{
+		var text = Spawn(new("AVAV") { FontSize = 24 });
+		Frame();
+		var whole = Reds();
+		text.Get<Text2d>().Value = "A";
+		text.Get<Text2d>().Color = Color.Red;
+		var span = Child(text, new("V") { Color = Color.Green });
+		Child(span, new("A"));
+		Child(text, new("V"));
+		Frame();
+		var pixels = Enumerable.Range(0, 64 * 64).Select(i => _h.Pixel(i % 64, i / 64)).ToArray();
+		Assert.All(pixels, pixel => Assert.Equal(0, pixel.B));
+		// What is only in one of them, as they touch.
+		Assert.All(whole.Zip(pixels), pair => Assert.True(pair.Second.R == 0 && pair.Second.G == pair.First || pair.Second.G == 0 && pair.Second.R == pair.First || pair.Second is { R: > 0, G: > 0 }));
+		int Middle(Func<(int R, int G, int B, int A), int> of) => pixels.Select((pixel, i) => of(pixel) > 200 ? i % 64 : -1).Where(x => x >= 0).Order().ToArray() is var all ? all[all.Length / 2] : 0;
+		Assert.InRange(Middle(pixel => pixel.G), 20, 44);
+		Assert.True(pixels[(32 * 64)..].Any(pixel => pixel.G > 200) && pixels.Any(pixel => pixel.R > 200));
+	}
+
+	[GpuFact]
+	public void SpansOfOtherSizesStandOnOneLine()
+	{
+		var text = Spawn(new("I") { FontSize = 20, Color = Color.Red });
+		Child(text, new("I") { FontSize = 50, Color = Color.Green });
+		Frame();
+		(int Top, int Bottom) Ink(Func<(int R, int G, int B, int A), int> of)
+			=> Enumerable.Range(0, 64).Where(y => Enumerable.Range(0, 64).Any(x => of(_h.Pixel(x, y)) > 100)).ToArray() is var rows ? (rows[0], rows[^1]) : default;
+		var (small, large) = (Ink(pixel => pixel.R), Ink(pixel => pixel.G));
+		Assert.Equal(small.Bottom, large.Bottom);
+		Assert.InRange(large.Bottom - large.Top, 28, 32);
+		Assert.InRange(small.Bottom - small.Top, 10, 13);
+		// Sharp: made as large as it is seen.
+		Assert.True(FontTests.Roboto.Rasterize(FontTests.Roboto.Glyph('I'), 50, out var glyph));
+		Assert.Equal(glyph.Height, large.Bottom - large.Top + 1);
 	}
 
 	[GpuFact]
