@@ -131,6 +131,42 @@ public class TouchTest
 	}
 
 	[Fact]
+	public void GesturesOfTwoFingers()
+	{
+		List<string> heard = [];
+		_app.AddSystem((EventReader<PinchGesture> pinches, EventReader<RotationGesture> rotations, EventReader<PanGesture> pans) =>
+		{
+			foreach (var pinch in pinches) heard.Add($"pinch {MathF.Round(pinch.Value, 3)}");
+			foreach (var rotation in rotations) heard.Add($"rotation {MathF.Round(rotation.Value * 180 / MathF.PI)}");
+			foreach (var pan in pans) heard.Add($"pan {pan.Value.X} {pan.Value.Y}");
+		}).InStage(Stage.Last).Build();
+		string[] Heard(params (TouchPhase Phase, ulong Id, float X, float Y)[] fed)
+		{
+			heard.Clear();
+			Frame([.. fed.Select(input => new TouchInput { Phase = input.Phase, Id = input.Id, Position = new(input.X, input.Y) })]);
+			return [.. heard];
+		}
+		const TouchPhase down = TouchPhase.Started, move = TouchPhase.Moved, up = TouchPhase.Ended;
+		Assert.Empty(Heard((down, 1, 0, 0)));
+		Assert.Empty(Heard((move, 1, 10, 0)));
+		// The one that is there already moves while the second comes: not a gesture yet.
+		Assert.Empty(Heard((move, 1, 0, 0), (down, 2, 100, 0)));
+		Assert.Empty(Heard());
+		Assert.Equal(["pan 5 7"], Heard((move, 1, 5, 7), (move, 2, 105, 7)));
+		Assert.Equal(["pinch 0.5"], Heard((move, 1, -20, 7), (move, 2, 130, 7)));
+		Assert.Equal(["pinch -0.333"], Heard((move, 1, 5, 7), (move, 2, 105, 7)));
+		// The right one goes up on the screen: counterclockwise.
+		Assert.Equal(["rotation 90"], Heard((move, 1, 55, 57), (move, 2, 55, -43)));
+		// On each other, and apart again.
+		Assert.Equal(["pan 0 50"], Heard((move, 2, 55, 57)));
+		Assert.Equal(["pan 0 -50"], Heard((move, 2, 55, -43)));
+		Assert.Empty(Heard((down, 3, 0, 0)));
+		Assert.Empty(Heard((move, 1, 0, 0)));
+		Assert.Empty(Heard((up, 3, 0, 0), (up, 2, 55, -43)));
+		Assert.Empty(Heard((move, 1, 30, 0)));
+	}
+
+	[Fact]
 	public void AWarmFrameAllocatesNothing()
 	{
 		_app.AddSystem((EventReader<TouchInput> events) => { foreach (var _ in events) { } }).InStage(Stage.Update).Build();

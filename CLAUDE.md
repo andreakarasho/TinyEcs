@@ -474,6 +474,13 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - `GamepadInput.Apply` steps buttons through every change in order, then reads all raw values anew each frame: so a new `GamepadSettings` holds for a stick at rest. `Rescale` must give a number for any zones.
 - Tests need no pad: `tests/Gamepad.cs` feeds by hand, `SdlGamepadTests` uses SDL's virtual joystick. A real pad may be plugged in: look for yours by name.
 
+## Touch and directional navigation (`docs/render.md` "Touch", `docs/ui.md` "Fingers", "Arrows and gamepads")
+
+- A host feeds `Touches`; `InputPlugin.TouchSet` steps it, sends `TouchInput` and the gestures of two fingers. `SdlWindowPlugin.Touch` turns it on, and then SDL makes no mouse of a finger: one or the other, never both.
+- Picking has a `PointerState` for each pointer, `PointerId.Mouse` first. A backend goes over `PointerLocations` (or `PointerRays`) and adds with the pointer. What a mouse alone sends is recorded in the two tests `AMouseAlone...`: a change there is a change for every game.
+- The UI has one pointer. Its gestures read `UiMouse`, not `Res<MouseInput>`: that is the mouse, or `UiFinger`, which plays one finger as a mouse and scrolls. New gestures do the same.
+- `DirectionalNavigationPlugin` runs after `UiFocusPlugin.DispatchLabel`, so it sees only the arrows that no widget captured.
+
 ## Audio (`docs/audio.md`)
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only. `Assets<T>` / `Handle<T>` are in `TinyEcs.Bevy` (`Assets.cs`).

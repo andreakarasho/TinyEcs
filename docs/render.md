@@ -1695,6 +1695,25 @@ app.AddSystem((Res<Touches> touches, Query<Data<Transform>, With<Player>> player
 A `Touch` has the `Id` of the finger, `Position`, `StartPosition`, `Delta` since the last frame, `Distance` since the start, `Force` and the entity of its `Window`. Positions are in logical pixels from
 the top left. `EventReader<TouchInput>` has everything one by one.
 
+Two fingers together send `PinchGesture`, `RotationGesture` and `PanGesture`, each what became of it since the last frame, so this zooms a map and moves it with the fingers:
+
+```csharp
+app.AddSystem((EventReader<PinchGesture> pinches, EventReader<PanGesture> pans, Query<Data<Transform>, With<Camera2d>> cameras) =>
+{
+    foreach (var (_, camera) in cameras)
+    {
+        foreach (var pinch in pinches)
+            camera.Ref.Scale /= 1 + pinch.Value;
+        foreach (var pan in pans)
+            camera.Ref.Translation += new Vector3(-pan.Value.X, pan.Value.Y, 0) * camera.Ref.Scale.X;
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+They are made from `Touches`, on every system; Bevy has those that macOS and iOS recognise, and a trackpad sends none here. The angle is in radians, above 0 for counterclockwise. There is no
+`DoubleTapGesture`: `PointerClick.Count` of [picking](#picking) is 2 then.
+
 - **Canceled** means that nobody knows what became of the finger: the window lost the focus or closed, or the system took it for a gesture of its own. Give up what it began.
 - `Force` goes from 0 to 1, and is null when the host does not know it. SDL always has a number; many screens say 1 whatever you do. Bevy tells apart two kinds of force.
 - The `Id` may be that of another finger once it was lifted.

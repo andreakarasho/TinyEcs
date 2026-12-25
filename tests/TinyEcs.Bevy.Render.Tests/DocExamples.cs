@@ -2322,6 +2322,34 @@ public class DocExamples
 	}
 
 	[Fact]
+	public void AMapUnderTwoFingers()
+	{
+		var app = NewApp().AddPlugin(new InputPlugin());
+		OpenWindow(app);
+		var camera = app.GetWorld().Entity().Set(new Camera2d()).ID;
+		app.AddSystem((EventReader<PinchGesture> pinches, EventReader<PanGesture> pans, Query<Data<Transform>, With<Camera2d>> cameras) =>
+		{
+			foreach (var (_, camera) in cameras)
+			{
+				foreach (var pinch in pinches)
+					camera.Ref.Scale /= 1 + pinch.Value;
+				foreach (var pan in pans)
+					camera.Ref.Translation += new Vector3(-pan.Value.X, pan.Value.Y, 0) * camera.Ref.Scale.X;
+			}
+		})
+		.InStage(Stage.Update).Build();
+
+		foreach (var (phase, a, b) in new[] { (TouchPhase.Started, 500f, 600f), (TouchPhase.Moved, 450, 650), (TouchPhase.Moved, 470, 670) })
+		{
+			app.GetResource<Touches>().Feed(new() { Phase = phase, Id = 1, Position = new(a, 300) });
+			app.GetResource<Touches>().Feed(new() { Phase = phase, Id = 2, Position = new(b, 300) });
+			app.Update();
+		}
+		var transform = app.GetWorld().Get<Transform>(camera);
+		Assert.Equal((new Vector3(0.5f), new Vector3(-10, 0, 0)), (transform.Scale, transform.Translation));
+	}
+
+	[Fact]
 	public void Gamepads()
 	{
 		var app = new App(new World(), ThreadingMode.Single).AddPlugin(new InputPlugin()).AddPlugin(new TimePlugin());

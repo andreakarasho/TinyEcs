@@ -20,7 +20,7 @@ public readonly struct InputPlugin : IPlugin
 	/// <summary>In <see cref="FeedStage"/> after <see cref="FeedSet"/>: turns what <see cref="GamepadInput"/> was fed into <see cref="Gamepad"/>s.</summary>
 	public static readonly SystemSet GamepadSet = new("input:gamepads");
 
-	/// <summary>In <see cref="FeedStage"/> after <see cref="FeedSet"/>: turns what <see cref="Touches"/> was fed into fingers that are down, and sends the <see cref="TouchInput"/>s.</summary>
+	/// <summary>In <see cref="FeedStage"/> after <see cref="FeedSet"/>: turns what <see cref="Touches"/> was fed into fingers that are down, and sends the <see cref="TouchInput"/>s and the gestures of two fingers, as <see cref="PinchGesture"/>.</summary>
 	public static readonly SystemSet TouchSet = new("input:touches");
 
 	public void Build(App app)
@@ -34,7 +34,11 @@ public readonly struct InputPlugin : IPlugin
 
 		app.ConfigureSets(FeedSet, GamepadSet).Chain();
 		app.ConfigureSets(FeedSet, TouchSet).Chain();
-		app.AddSystem((ResMut<Touches> touches, EventWriter<TouchInput> events) => touches.Value.Update(events)).InStage(FeedStage).InSet(TouchSet).Build();
+		app.AddSystem((ResMut<Touches> touches, EventWriter<TouchInput> events, EventWriter<PinchGesture> pinches, EventWriter<RotationGesture> rotations, EventWriter<PanGesture> pans) =>
+		{
+			touches.Value.Update(events);
+			Gestures.Send(touches.Value, pinches, rotations, pans);
+		}).InStage(FeedStage).InSet(TouchSet).Build();
 		app.AddSystem((ResMut<GamepadInput> input, Commands commands, Query<Data<Gamepad>> gamepads, Query<View<GamepadSettings>> settings,
 				EventWriter<GamepadConnectionEvent> connections, EventReader<GamepadRumbleRequest> requests)
 				=> input.Value.Apply(commands, gamepads, settings, connections, requests))
