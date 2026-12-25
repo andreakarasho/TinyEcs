@@ -23,7 +23,13 @@ internal abstract class Column
 
 	/// <param name="ticks">The world's current tick, so never older than the column's.</param>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public void MarkChanged(int index, uint ticks) => ChangedTicks[index] = LastChanged = ticks;
+	public void MarkChanged(int index, uint ticks)
+	{
+		ChangedTicks[index] = ticks;
+		// Threads that mark rows of one column with one tick share this line of the cache, and would take it from each other with each write.
+		if (LastChanged != ticks)
+			LastChanged = ticks;
+	}
 
 	/// <inheritdoc cref="MarkChanged"/>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]

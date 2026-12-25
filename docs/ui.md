@@ -68,6 +68,8 @@ foreach (var (e, node) in nodes)
 }
 ```
 
+[Animations](animation.md#any-other-component) of a layout component mark it themselves.
+
 Structural edits ticks cannot see are covered by observers the plugin
 registers: `OnRemove<Node>`, `OnRemove<T>` for every other layout component,
 and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its

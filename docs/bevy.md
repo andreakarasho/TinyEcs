@@ -659,7 +659,7 @@ go on regardless of the others.
 They need no plugin and no renderer.
 
 ```csharp
-// From one value to another: float, Vector2, Vector3, Vector4, and Quaternion the shorter way.
+// From one value to another: float, Vector2, Vector3, Vector4, a colour, and Quaternion the shorter way.
 var opening = new EasingCurve<Vector3>(closed, open, EaseFunction.CubicInOut);
 door.Ref.Translation = opening.Sample(timer.Fraction);
 
@@ -681,7 +681,8 @@ var y = ease.Ease(0.5f);
 
 Not as in Bevy: `ElasticIn`, `ElasticOut` and `ElasticInOut` begin at 0 and end at 1 exactly, where Bevy's formulas miss by up to 1/2000.
 
-Not there: NURBS and Bevy's `Curve` trait with its combinators. Curves for animations of models are those of [animation.md](animation.md).
+Not there: NURBS and Bevy's `Curve` trait with its combinators. Animations have curves of their own, which [take both](animation.md#easings-and-splines).
+A struct of up to four `float`s and nothing else, as a colour, can be the value of all of these when it has the interface `IAnimatable`. That they are `float`s is not checked.
 
 ## Bounding shapes and casts
 

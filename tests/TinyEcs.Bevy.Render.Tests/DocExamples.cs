@@ -26,6 +26,7 @@ public class DocExamples
 	private struct Waving { public bool IsOn; public float Share; }
 	private struct Footstep { public bool IsLeft; }
 	private struct Dust;
+	private struct Swing;
 	private sealed class Sound;
 
 	private sealed class OsClipboard : IClipboardBackend
@@ -1273,7 +1274,7 @@ public class DocExamples
 	[Fact]
 	public void StepsThatRaiseDust()
 	{
-		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0)]));
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0), (1, 0, 0)]));
 		using var h = NewAnimated();
 		var app = h.App;
 		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips) =>
@@ -1283,6 +1284,7 @@ public class DocExamples
 			var walk = clips.Value.GetMut(knight.Clip("Walk"));
 			walk.AddEvent(0.1f, new Footstep { IsLeft = true });
 			walk.AddEvent(0.6f, new Footstep());
+			walk.AddEventToTarget(knight.Targets("RightArm")[0], 0.1f, new Swing());
 
 			AnimationPlayer player = new();
 			player.Play(knight.Animation("Walk")).Repeat();
@@ -1297,6 +1299,9 @@ public class DocExamples
 			commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
 		});
 
+		List<ulong> swings = [];
+		app.AddObserver<On<Swing>>(swing => swings.Add(swing.EntityId));
+
 		foreach (var expected in new[] { "7.1", "7.1", "7.1 6.9", "7.1 6.9", "7.1 6.9 7.1" })
 		{
 			app.GetResource<Time>().Frame = 0.25f;
@@ -1304,6 +1309,8 @@ public class DocExamples
 			List<float> places = [];
 			foreach (var (at, _) in app.GetWorld().Query<Data<Transform, Dust>>())
 				places.Add(at.Ref.Translation.X);
+			Assert.All(swings, swing => Assert.Equal(Named(app, "RightArm"), swing));
+			Assert.Equal(expected.Length > 7 ? 2 : 1, swings.Count);
 			Assert.Equal(expected.Split(' ').Order(), places.Select(x => x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Order());
 		}
 		File.Delete("Content/knight.glb");
@@ -1379,6 +1386,109 @@ public class DocExamples
 			var at = h.Get<Transform>(Only<Sprite>(app));
 			Assert.Equal((y, 1f), (MathF.Round(at.Translation.Y, 3), MathF.Round(MathF.Abs(Quaternion.Dot(at.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle))), 5)));
 		}
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void LampThatShines()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddPlugin(new AnimatedComponentPlugin<PointLight>());
+
+		app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			AnimatedField<PointLight, float> intensity = new((ref PointLight light) => ref light.Intensity);
+			AnimatedField<PointLight, Color> color = new((ref PointLight light) => ref light.Color);
+
+			var id = AnimationTargetId.FromNames("Lamp");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Field(intensity, [0, 1, 2], [0, 800_000, 0]).Eased(EaseFunction.SineInOut));
+			clip.AddCurve(id, AnimationCurve.Field(color, [0, 2], [Color.Red, Color.White]));
+
+			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+
+			var lamp = commands.Spawn()
+				.Insert(new PointLight())
+				.Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+				.Insert(player)
+				.Insert(id);
+			lamp.Insert(new AnimatedBy { Player = lamp.Id });
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var (intensity, green) in new[] { (400_000f, 0.25f), (800_000, 0.5f), (400_000, 0.75f), (0, 0) })
+		{
+			app.GetResource<Time>().Frame = 0.5f;
+			app.Update();
+			var light = h.Get<PointLight>(Only<PointLight>(app));
+			Assert.Equal(intensity, light.Intensity, 0.1f);
+			Assert.Equal(green, light.Color.G, 1e-5f);
+		}
+		Assert.Empty(h.Errors);
+	}
+
+	private static readonly AnimatedField<TextFont, float> FontSize = new(font => font.Size, (ref TextFont font, float size) => font.Size = (ushort)size);
+	private static readonly AnimatedField<Sprite, float> SpriteFrame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) =>
+	{
+		if (sprite.Atlas is { } atlas)
+			sprite.Atlas = atlas with { Index = (int)index };
+	});
+
+	private struct Heat { public float Value; }
+
+	/// <summary>The two fields of functions, the way of a camera, and a value that a system writes into a material.</summary>
+	[Fact]
+	public void OtherThingsThatClipsMove()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		var world = app.GetWorld();
+		app.AddPlugin(new AnimatedComponentPlugin<TextFont>()).AddPlugin(new AnimatedComponentPlugin<Sprite>());
+		app.AddPlugin(new AnimatedComponentPlugin<Heat>());
+
+		app.AddSystem((Query<View<Heat, MeshMaterial3d<StandardMaterial>>, Changed<Heat>> irons, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			foreach (var (_, heat, material) in irons)
+				materials.Value.GetMut(material.Ref.Material).Emissive = new Vector3(1, 0.2f, 0) * heat.Ref.Value;
+		})
+		.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Build();
+
+		var id = AnimationTargetId.FromNames("All");
+		var clip = new AnimationClip();
+		clip.AddCurve(id, AnimationCurve.Field(FontSize, [0, 4], [10, 20]));
+		clip.AddCurve(id, AnimationCurve.Field(SpriteFrame, [0, 1, 2], [0, 1, 2], Interpolation.Step));
+		clip.AddCurve(id, AnimationCurve.Field(new AnimatedField<Heat, float>((ref Heat heat) => ref heat.Value), [0, 4], [0, 4]));
+
+		var road = CubicCurve.CatmullRom<Vector3>([new(0, 1, 9), new(5, 2, 5), new(9, 1, 0)]);
+		float[] times = [0, 1, 4];   // when it is at each point
+		clip.AddCurve(id, AnimationCurve.Translation(times, road.ToKeys(times), Interpolation.CubicSpline));
+		clip.AddCurve(id, AnimationCurve.Rotation([0, 4], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.5f)]).Eased(EaseFunction.CubicInOut));
+
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		AnimationPlayer player = new();
+		player.Play(node);
+		var materials = app.GetResource<Assets<StandardMaterial>>();
+		var material = materials.Add(new StandardMaterial());
+		var all = world.Entity().Set(new Transform()).Set(new TextFont()).Set(new Sprite { Atlas = new TextureAtlas() }).Set(new Heat())
+			.Set(new MeshMaterial3d<StandardMaterial> { Material = material })
+			.Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).Set(player).Set(id);
+		all.Set(new AnimatedBy { Player = all.ID });
+		var plain = world.Entity().Set(new Sprite()).Set(id).Set(new AnimatedBy { Player = all.ID });
+		foreach (var (seconds, size, index, place, turn) in new[] { (1, 12, 1, new Vector3(5, 2, 5), 1.5f / 16), (1, 15, 2, road.Position(4 / 3f), 0.75f), (2, 20, 2, new(9, 1, 0), 1.5f) })
+		{
+			app.GetResource<Time>().Frame = seconds;
+			app.Update();
+			var at = all.Get<Transform>();
+			Assert.Equal((size, index), (all.Get<TextFont>().Size, all.Get<Sprite>().Atlas!.Value.Index));
+			Assert.True(Vector3.Distance(place, at.Translation) < 1e-3f, $"{at.Translation}");
+			Assert.Equal(turn, 2 * MathF.Asin(at.Rotation.Y), 1e-4f);
+			Assert.Equal(new Vector3(1, 0.2f, 0) * all.Get<Heat>().Value, materials.GetMut(material).Emissive);
+		}
+		Assert.Null(plain.Get<Sprite>().Atlas);
+		Assert.Equal(4, all.Get<Heat>().Value);
 		Assert.Empty(h.Errors);
 	}
 

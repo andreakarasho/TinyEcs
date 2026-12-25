@@ -7,7 +7,7 @@ namespace TinyEcs.Bevy.UI.Paint;
 /// Represents an RGBA color with float components (0-255 by convention).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
-public struct Color : IEquatable<Color>
+public struct Color : IEquatable<Color>, IAnimatable
 {
     public float R;
     public float G;
