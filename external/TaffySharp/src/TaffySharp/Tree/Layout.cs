@@ -297,7 +297,7 @@ public struct OofCandidates : IEquatable<OofCandidates>
 
     public void Push(OofCandidate candidate)
     {
-        _inner ??= new List<OofCandidate>();
+        _inner ??= ListPool<OofCandidate>.Rent();
         _inner.Add(candidate);
     }
 
@@ -330,6 +330,17 @@ public struct OofCandidates : IEquatable<OofCandidates>
     }
 
     public void Clear() => _inner = null;
+
+    /// <summary>Clears this list and gives it back to be used again: only for the one that nothing else holds.</summary>
+    internal void Recycle()
+    {
+        if (_inner is not null)
+        {
+            ListPool<OofCandidate>.Return(_inner);
+        }
+
+        _inner = null;
+    }
 
     /// <summary>Offsets the static positions of all candidates.</summary>
     public readonly void Translate(Point<float> offset)

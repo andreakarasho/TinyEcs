@@ -56,6 +56,8 @@ public sealed class AllocationTests : UiScene
 
 		Node(0, 0, 60, 20).Set(new UiGradient([new Gradient { Stops = [(0, Red), (1, UiColor.Transparent)] }]))
 			.Set(new Text("some text that wraps")).Set(new TextFont { Size = 10 });
+		// Lays out anew in every frame.
+		var grows = Node(60, 0, 30, 20).Set(new Text("a word and another one")).Set(new TextFont { Size = 10 });
 		var scroll = Node(0, 40, 40, 30).Set(new ScrollPosition());
 		scroll.Get<UiNode>().Overflow = Overflow.Scroll;
 		for (var i = 0; i < 5; i++)
@@ -66,6 +68,8 @@ public sealed class AllocationTests : UiScene
 		void Frame()
 		{
 			scroll.Get<ScrollPosition>().OffsetY = (scroll.Get<ScrollPosition>().OffsetY + 1) % 50;
+			grows.Get<UiNode>().Width = Val.Px(30 + scroll.Get<ScrollPosition>().OffsetY % 10);
+			grows.SetChanged<UiNode>();
 			_h.App.Update();
 		}
 
@@ -80,7 +84,10 @@ public sealed class AllocationTests : UiScene
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++)
 			Frame();
-		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+		Assert.Equal(0, bytes);
+		// Laid out in the last of them, so in each.
+		Assert.Equal(grows.Get<UiNode>().Width.Value, grows.Get<ComputedNode>().Size.X);
 		Assert.Empty(_h.Errors);
 	}
 

@@ -26,9 +26,20 @@ public sealed partial class TaffyLayout
 	}
 
 	/// An element's node, kept across layouts so Taffy's cache survives an unchanged subtree.
-	private sealed class Retained
+	internal sealed class Retained
 	{
 		public NodeId Node;
+		/// Used again for whatever the node gets other than the style it was declared with.
+		private Style? _own;
+
+		public Style Own(Style from)
+		{
+			_own ??= new();
+			if (!ReferenceEquals(_own, from))
+				_own.CopyFrom(from);
+			return _own;
+		}
+
 		/// The style it was declared with, and what the node got from it (before fix_pass).
 		public Style? Source;
 		public float MainPercent;
@@ -320,7 +331,7 @@ public sealed partial class TaffyLayout
 					if (r.Fixed != isFixed || r.MainPercent != pct || r.ParentRow != parentRow
 						|| !(ReferenceEquals(r.Source, e.Style) || SameBox(r.Source!, e.Style)))
 					{
-						Tree.SetStyle(r.Node, Derive(e.Style, pct, parentRow));
+						Tree.SetStyle(r.Node, Derive(r, e.Style, pct, parentRow));
 						(r.Source, r.Fixed, r.MainPercent, r.ParentRow) = (e.Style, isFixed, pct, parentRow);
 						restyled = true;
 					}
@@ -340,16 +351,11 @@ public sealed partial class TaffyLayout
 			}
 			else
 			{
-				r = new Retained
-				{
-					Node = Tree.NewWithChildren(Derive(e.Style, pct, parentRow), Kids(e)),
-					Source = e.Style,
-					Fixed = isFixed,
-					MainPercent = pct,
-					ParentRow = parentRow,
-				};
+				r = new Retained { Source = e.Style, Fixed = isFixed, MainPercent = pct, ParentRow = parentRow };
+				r.Node = Tree.NewWithChildren(Derive(r, e.Style, pct, parentRow), Kids(e));
 			}
 			_node[i] = r.Node;
+			e.Kept = r;
 			// A repeated id gets a node of its own, dropped next frame.
 			if (!_kept.TryAdd(e.Id, r))
 				_orphans.Add(r.Node);
@@ -392,11 +398,11 @@ public sealed partial class TaffyLayout
 	/// The node's own style: every element is a containing block (an absolute child is placed in
 	/// its parent's box), and a main-axis percent starts as a flex-grow by the fraction (fix_pass
 	/// then sets its size).
-	private static Style Derive(Style s, float pct, bool parentRow)
+	private static Style Derive(Retained r, Style s, float pct, bool parentRow)
 	{
 		if (s.Position != Position.Static && pct < 0)
 			return s;
-		var d = s.Clone();
+		var d = r.Own(s);
 		if (d.Position == Position.Static)
 			d.Position = Position.Relative;
 		if (pct >= 0)
@@ -494,7 +500,7 @@ public sealed partial class TaffyLayout
 				}
 				if (cur.Size.Width != w)
 				{
-					var s = cur.Clone();
+					var s = e.Kept.Own(cur);
 					s.Size = new Size<Dimension>(w, s.Size.Height);
 					Tree.SetStyle(_node[i], s);
 					changed = true;
@@ -516,7 +522,7 @@ public sealed partial class TaffyLayout
 				var same = cur.FlexBasis.IsAuto() && cur.FlexGrow == 0 && (row ? sz.Width : sz.Height) == size;
 				if (!same)
 				{
-					var s = cur.Clone();
+					var s = e.Kept.Own(cur);
 					(s.FlexBasis, s.FlexGrow) = (Dimension.Auto, 0);
 					s.Size = row ? new Size<Dimension>(size, sz.Height) : new Size<Dimension>(sz.Width, size);
 					Tree.SetStyle(_node[i], s);

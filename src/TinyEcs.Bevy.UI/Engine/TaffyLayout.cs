@@ -34,6 +34,8 @@ public sealed partial class TaffyLayout
 		/// Set on text runs only.
 		public string? Text;
 		public TextConfig TextConfig;
+		/// Its node, once the tree is synced.
+		public Retained Kept = null!;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
 

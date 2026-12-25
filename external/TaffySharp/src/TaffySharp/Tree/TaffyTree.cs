@@ -40,6 +40,9 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     internal readonly SlotMap<NodeData> Nodes;
     internal bool UseRounding = true;
 
+    /// <summary>That of the last layout, for the next one with the same measure function.</summary>
+    private TaffyView<TNodeContext>? _view;
+
     /// <summary>Creates a new TaffyTree.</summary>
     public TaffyTree()
         : this(16)
@@ -319,7 +322,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction)
     {
         bool useRounding = UseRounding;
-        TaffyView<TNodeContext> taffyView = new(this, measureFunction);
+        TaffyView<TNodeContext> taffyView = _view is { } view && view.Measures(measureFunction) ? view : _view = new(this, measureFunction);
         Compute.ComputeRootLayout(taffyView, nodeId, availableSpace);
         if (useRounding)
         {
@@ -396,6 +399,8 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
     }
 
     public Func<object, float, float> CalcResolver { get; }
+
+    public bool Measures(Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction) => ReferenceEquals(_measureFunction, measureFunction);
 
     private TaffyTree<TNodeContext>.NodeData Node(NodeId id) => _taffy.Nodes[id];
 

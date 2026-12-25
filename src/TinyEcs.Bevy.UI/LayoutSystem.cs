@@ -237,6 +237,8 @@ public sealed class LayoutCache
 		public bool ParentScrollsX, ParentScrollsY;
 		public float Scale;
 		public TaffySharp.Style Style;
+		/// The one before, written anew for the next change: the engine still compares with <see cref="Style"/>.
+		public TaffySharp.Style? Spare;
 	}
 }
 
@@ -673,10 +675,13 @@ internal static class LayoutSystem
 			ParentScrollsX = parent.ScrollsX,
 			ParentScrollsY = parent.ScrollsY,
 			Scale = scale,
-			Style = NodeStyle(in node, in grid, in parent, scale),
+			Style = NodeStyle(in node, in grid, in parent, scale, e.Spare),
+			Spare = e.Style,
 		};
 		return e.Style;
 	}
+
+	private static readonly Tf.Style s_defaultStyle = new();
 
 	// A root's parent: the viewport, a row sized by the surface (its children don't fill it).
 	private static readonly Node s_viewport = Node.Default;
@@ -689,46 +694,46 @@ internal static class LayoutSystem
 	/// flex parent's axis is TaffyLayout's (of what the gaps and the fixed siblings leave).
 	/// Taffy's overflow is only set for a scrollbar in the layout: it also changes margin collapsing and
 	/// automatic minimums, which the UI's lists were built without.
-	internal static Tf.Style NodeStyle(in Node node, in GridSpec grid, in Node parent, float scale)
+	/// <param name="reuse">Written anew instead of allocating one: nothing may read it any more.</param>
+	internal static Tf.Style NodeStyle(in Node node, in GridSpec grid, in Node parent, float scale, Tf.Style? reuse = null)
 	{
 		var abs = node.PositionType == PositionType.Absolute;
 		var flexParent = parent.Display == Display.Flex;
 		var parentRow = parent.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse;
-		var s = new Tf.Style
+		var s = reuse ?? new();
+		s.CopyFrom(s_defaultStyle);
+		s.Display = node.Display switch { Display.Block => Tf.Display.Block, Display.Grid => Tf.Display.Grid, _ => Tf.Display.Flex };
+		s.Position = abs ? Tf.Position.Absolute : Tf.Position.Relative;
+		s.BoxSizing = node.BoxSizing == BoxSizing.ContentBox ? Tf.BoxSizing.ContentBox : Tf.BoxSizing.BorderBox;
+		s.FlexDirection = node.FlexDirection switch
 		{
-			Display = node.Display switch { Display.Block => Tf.Display.Block, Display.Grid => Tf.Display.Grid, _ => Tf.Display.Flex },
-			Position = abs ? Tf.Position.Absolute : Tf.Position.Relative,
-			BoxSizing = node.BoxSizing == BoxSizing.ContentBox ? Tf.BoxSizing.ContentBox : Tf.BoxSizing.BorderBox,
-			FlexDirection = node.FlexDirection switch
-			{
-				FlexDirection.Column => Tf.FlexDirection.Column,
-				FlexDirection.RowReverse => Tf.FlexDirection.RowReverse,
-				FlexDirection.ColumnReverse => Tf.FlexDirection.ColumnReverse,
-				_ => Tf.FlexDirection.Row,
-			},
-			FlexWrap = node.FlexWrap switch { FlexWrap.Wrap => Tf.FlexWrap.Wrap, FlexWrap.WrapReverse => Tf.FlexWrap.WrapReverse, _ => Tf.FlexWrap.NoWrap },
-			JustifyContent = node.JustifyContent switch
-			{
-				JustifyContent.Center => Tf.AlignContent.Center,
-				JustifyContent.End => Tf.AlignContent.FlexEnd,
-				JustifyContent.SpaceBetween => Tf.AlignContent.SpaceBetween,
-				JustifyContent.SpaceAround => Tf.AlignContent.SpaceAround,
-				JustifyContent.SpaceEvenly => Tf.AlignContent.SpaceEvenly,
-				JustifyContent.LogicalStart => Tf.AlignContent.Start,
-				JustifyContent.LogicalEnd => Tf.AlignContent.End,
-				JustifyContent.Stretch => Tf.AlignContent.Stretch,
-				_ => Tf.AlignContent.FlexStart,
-			},
-			AlignItems = Align(node.AlignItems),
-			JustifySelf = AlignOwn(node.JustifySelf),
-			Direction = node.Direction == UiDirection.Rtl ? Tf.Direction.Rtl : Tf.Direction.Ltr,
-			Float = node.Float switch { Float.Left => Tf.Float.Left, Float.Right => Tf.Float.Right, _ => Tf.Float.None },
-			Clear = node.Clear switch { Clear.Left => Tf.Clear.Left, Clear.Right => Tf.Clear.Right, Clear.Both => Tf.Clear.Both, _ => Tf.Clear.None },
-			Padding = Whole(node.Padding, scale),
-			Margin = new(Margin(node.Margin.Left, scale), Margin(node.Margin.Right, scale), Margin(node.Margin.Top, scale), Margin(node.Margin.Bottom, scale)),
-			Gap = new(Whole(node.ColumnGap ?? node.Gap, scale), Whole(node.RowGap ?? node.Gap, scale)),
-			FlexShrink = node.FlexShrink ?? 0,
+			FlexDirection.Column => Tf.FlexDirection.Column,
+			FlexDirection.RowReverse => Tf.FlexDirection.RowReverse,
+			FlexDirection.ColumnReverse => Tf.FlexDirection.ColumnReverse,
+			_ => Tf.FlexDirection.Row,
 		};
+		s.FlexWrap = node.FlexWrap switch { FlexWrap.Wrap => Tf.FlexWrap.Wrap, FlexWrap.WrapReverse => Tf.FlexWrap.WrapReverse, _ => Tf.FlexWrap.NoWrap };
+		s.JustifyContent = node.JustifyContent switch
+		{
+			JustifyContent.Center => Tf.AlignContent.Center,
+			JustifyContent.End => Tf.AlignContent.FlexEnd,
+			JustifyContent.SpaceBetween => Tf.AlignContent.SpaceBetween,
+			JustifyContent.SpaceAround => Tf.AlignContent.SpaceAround,
+			JustifyContent.SpaceEvenly => Tf.AlignContent.SpaceEvenly,
+			JustifyContent.LogicalStart => Tf.AlignContent.Start,
+			JustifyContent.LogicalEnd => Tf.AlignContent.End,
+			JustifyContent.Stretch => Tf.AlignContent.Stretch,
+			_ => Tf.AlignContent.FlexStart,
+		};
+		s.AlignItems = Align(node.AlignItems);
+		s.JustifySelf = AlignOwn(node.JustifySelf);
+		s.Direction = node.Direction == UiDirection.Rtl ? Tf.Direction.Rtl : Tf.Direction.Ltr;
+		s.Float = node.Float switch { Float.Left => Tf.Float.Left, Float.Right => Tf.Float.Right, _ => Tf.Float.None };
+		s.Clear = node.Clear switch { Clear.Left => Tf.Clear.Left, Clear.Right => Tf.Clear.Right, Clear.Both => Tf.Clear.Both, _ => Tf.Clear.None };
+		s.Padding = Whole(node.Padding, scale);
+		s.Margin = new(Margin(node.Margin.Left, scale), Margin(node.Margin.Right, scale), Margin(node.Margin.Top, scale), Margin(node.Margin.Bottom, scale));
+		s.Gap = new(Whole(node.ColumnGap ?? node.Gap, scale), Whole(node.RowGap ?? node.Gap, scale));
+		s.FlexShrink = node.FlexShrink ?? 0;
 		if (node.AlignContent is { } content)
 			s.AlignContent = content switch
 			{

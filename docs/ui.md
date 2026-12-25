@@ -101,6 +101,10 @@ Every other root replays the declarations it recorded last time straight into
 the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every root.
 `SystemProfiler.LayoutReplayed` counts the replayed roots.
 
+A pass over flex boxes, absolute elements and texts allocates nothing once it is warm, however many of
+them changed. A `Display.Block` or `Display.Grid` element in which something changed does: a few KB
+each time.
+
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
 `RenderSystem.Publish` and the `ComputedNode` writeback are themselves gated on

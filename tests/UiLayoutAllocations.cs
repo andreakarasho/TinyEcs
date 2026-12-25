@@ -1,0 +1,151 @@
+using System;
+using System.Numerics;
+using TinyEcs.Bevy;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Paint;
+using Xunit;
+using BevyStage = TinyEcs.Bevy.Stage;
+using UiColor = TinyEcs.Bevy.UI.Paint.Color;
+using UiNode = TinyEcs.Bevy.UI.Node;
+
+namespace TinyEcs.Tests;
+
+/// What a frame that lays out anew allocates, once warm.
+[Collection("Ui")]
+public class UiLayoutAllocationTests
+{
+	private struct Moves { public int By; }
+
+	// The change of one frame: every element with Moves, as an animation of its width would.
+	private static (App App, UiLayoutContext Context) Make(Action<World> spawn)
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		spawn(app.GetWorld());
+		var frame = 0;
+		app.AddSystem((Query<Data<UiNode, Moves>> nodes) =>
+		{
+			frame++;
+			foreach (var (e, node, moves) in nodes)
+			{
+				node.Ref.Width = Val.Px(50 + frame * moves.Ref.By % 40);
+				nodes.SetChanged<UiNode>(e.Ref);
+			}
+		}).InStage(BevyStage.Update).Build();
+		return (app, app.GetResource<UiLayoutContext>());
+	}
+
+	private static EntityView Add(World world, EntityView parent, UiNode node)
+	{
+		var child = world.Entity().Set(node).Set(new BackgroundColor(UiColor.White));
+		world.AddChild(parent.ID, child.ID);
+		return child;
+	}
+
+	private static long BytesOfWarmFrames(App app, UiLayoutContext context)
+	{
+		for (var i = 0; i < 100; i++)
+			app.Update();
+		var generation = context.LayoutGeneration;
+		var before = GC.GetAllocatedBytesForCurrentThread();
+		for (var i = 0; i < 100; i++)
+			app.Update();
+		var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+		// Or nothing was measured.
+		Assert.Equal(generation + 100, context.LayoutGeneration);
+		return bytes;
+	}
+
+	[Theory]
+	[InlineData(FlexDirection.Row)]
+	[InlineData(FlexDirection.Column)]
+	public void Moving_nodes_allocate_nothing(FlexDirection direction)
+	{
+		var (app, context) = Make(world =>
+		{
+			var root = world.Entity().Set(UiNode.Default with { Width = Val.Px(600), Height = Val.Px(400), FlexDirection = direction, Gap = Val.Px(4) });
+			for (var i = 0; i < 5; i++)
+				Add(world, root, UiNode.Default with { Height = Val.Px(20) }).Set(new Moves { By = i + 1 });
+			// What the passes after the first are for: a percent, and a text that wraps to its row.
+			Add(world, root, UiNode.Default with { Width = Val.Percent(30), Height = Val.Percent(10) }).Set(new Text("some text that wraps"));
+			Add(world, root, UiNode.Default with { Width = Val.Grow });
+		});
+		Assert.Equal(0, BytesOfWarmFrames(app, context));
+	}
+
+	[Fact]
+	public void Moving_nodes_with_absolute_ones_in_them_allocate_nothing()
+	{
+		var (app, context) = Make(world =>
+		{
+			for (var i = 0; i < 3; i++)
+			{
+				var window = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(i * 50), Height = Val.Px(200) }).Set(new Moves { By = i + 1 });
+				var row = Add(world, window, UiNode.Default with { Width = Val.Grow, Height = Val.Px(20) });
+				Add(world, row, UiNode.Default with { PositionType = PositionType.Absolute, Right = Val.Px(2), Width = Val.Px(10), Height = Val.Px(10) });
+				Add(world, row, UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Percent(50), Height = Val.Px(10) }).Set(new Moves { By = 2 });
+			}
+		});
+		Assert.Equal(0, BytesOfWarmFrames(app, context));
+	}
+
+	/// Styles and lists are used again: what one frame left in them must not show in the next.
+	[Fact]
+	public void A_tree_that_changed_lays_out_as_a_new_one()
+	{
+		var random = new Random(5);
+		const int count = 25;
+		var nodes = new UiNode[count];
+		var grid = new GridTemplate { Columns = [GridTrack.Fr(1), GridTrack.Px(60)] };
+		var kept = Spawn();
+		for (var frame = 0; frame < 300; frame++)
+		{
+			for (var change = random.Next(1, 4); change > 0; change--)
+			{
+				var i = random.Next(count);
+				nodes[i] = Random();
+				kept.World.Entity(kept.Ids[i]).Set(nodes[i]);
+			}
+			// Twice more: Right and Bottom are from the parent's box of the frame before.
+			for (var i = 0; i < 3; i++)
+				kept.App.Update();
+			var fresh = Spawn();
+			for (var i = 0; i < 3; i++)
+				fresh.App.Update();
+			for (var i = 0; i < count; i++)
+				Assert.Equal((frame, i, BoxOf(fresh, i)), (frame, i, BoxOf(kept, i)));
+		}
+
+		(App App, World World, ulong[] Ids) Spawn()
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+			var (world, ids) = (app.GetWorld(), new ulong[count]);
+			for (var i = 0; i < count; i++)
+			{
+				ids[i] = world.Entity().Set(nodes[i]).Set(new BackgroundColor(UiColor.White)).Set(grid).ID;
+				if (i > 0)
+					world.AddChild(ids[(i - 1) / 3], ids[i]);
+			}
+			return (app, world, ids);
+		}
+
+		static BoundingBox? BoxOf((App App, World World, ulong[] Ids) tree, int i)
+			=> tree.App.GetResource<UiLayoutContext>().TryGetElementBoundingBox(tree.Ids[i], out var box) ? box : null;
+
+		UiNode Random() => new()
+		{
+			Display = (Display)random.Next(4),
+			PositionType = (PositionType)(random.Next(4) / 3),
+			FlexDirection = (FlexDirection)random.Next(4),
+			JustifyContent = (JustifyContent)random.Next(6),
+			AlignItems = (AlignItems)random.Next(4),
+			Width = Length(), Height = Length(), MinWidth = Length(), MaxHeight = Length(), Left = Length(), Bottom = Length(),
+			Padding = UiRect.All(random.Next(8)), Margin = UiRect.All(random.Next(8)), Gap = Val.Px(random.Next(8)),
+			FlexGrow = random.Next(3) == 0 ? random.Next(3) : null, FlexWrap = (FlexWrap)random.Next(2),
+			Overflow = (Overflow)random.Next(3), BorderInLayout = random.Next(2) == 0, Border = UiRect.All(random.Next(4)),
+		};
+
+		Val Length() => random.Next(4) switch { 0 => Val.Px(random.Next(200)), 1 => Val.Percent(random.Next(100)), 2 => Val.Grow, _ => Val.Auto };
+	}
+}
