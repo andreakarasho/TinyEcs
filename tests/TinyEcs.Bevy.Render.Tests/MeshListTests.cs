@@ -607,7 +607,7 @@ public class MeshListTests
 		{
 			h.Frame();
 			var (source, error) = Assert.Single(h.Errors);
-			Assert.Equal((GpuMeshes.NameOf(mesh), "It has no tangents, so the normal map of its material is left out. Mesh.GenerateTangents makes them."), (source, error.Message));
+			Assert.Equal((GpuMeshes.NameOf(mesh), "It has no tangents, so what its material needs them for is left out, as normal maps, depth maps and anisotropy. Mesh.GenerateTangents makes them."), (source, error.Message));
 			h.Errors.Clear();
 		}
 		ReportsOnly(bare);

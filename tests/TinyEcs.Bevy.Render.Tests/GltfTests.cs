@@ -443,6 +443,132 @@ public sealed class GltfTests : IDisposable
 		Goes(new(1, 1), new(.5f, .5f));
 	}
 
+	private static string OfNames(params string[] names) => "\"extensionsRequired\":[" + string.Join(',', names.Select(name => $"\"KHR_materials_{name}\"")) + "]";
+
+	[Fact]
+	public void MaterialExtensions()
+	{
+		_gltf.Root.Add(OfNames("clearcoat", "anisotropy", "transmission", "diffuse_transmission", "volume", "ior", "specular"));
+		for (var i = 0; i < 9; i++)
+		{
+			AddImage(PngOf(1, (byte)i, 0, 0, 255));
+			_gltf.Textures.Add($$"""{"source":{{i}}}""");
+		}
+		var material = LoadMaterial("""
+			{"extensions":{
+			"KHR_materials_clearcoat":{"clearcoatFactor":0.9,"clearcoatTexture":{"index":0},"clearcoatRoughnessFactor":0.2,"clearcoatRoughnessTexture":{"index":1},"clearcoatNormalTexture":{"index":2}},
+			"KHR_materials_anisotropy":{"anisotropyStrength":0.6,"anisotropyRotation":1.5,"anisotropyTexture":{"index":3}},
+			"KHR_materials_transmission":{"transmissionFactor":0.8,"transmissionTexture":{"index":4}},
+			"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.3,"diffuseTransmissionTexture":{"index":5}},
+			"KHR_materials_volume":{"thicknessFactor":2,"thicknessTexture":{"index":6},"attenuationDistance":3,"attenuationColor":[0.5,0.25,1]},
+			"KHR_materials_ior":{"ior":1.33},
+			"KHR_materials_specular":{"specularFactor":0.5,"specularTexture":{"index":7},"specularColorFactor":[1,0.25,4],"specularColorTexture":{"index":8}}}}
+			""");
+		void Is(int picture, Handle<Image> handle, ImageFormat format = ImageFormat.Rgba8Unorm) => Assert.Equal((picture, format), (ImageOf(handle).Data![0], ImageOf(handle).Format));
+		Assert.Equal((.9f, .2f), (material.Clearcoat, material.ClearcoatPerceptualRoughness));
+		Is(0, material.ClearcoatTexture);
+		Is(1, material.ClearcoatRoughnessTexture);
+		Is(2, material.ClearcoatNormalTexture);
+		Assert.Equal((.6f, 1.5f), (material.AnisotropyStrength, material.AnisotropyRotation));
+		Is(3, material.AnisotropyTexture);
+		Assert.Equal((.8f, .3f), (material.SpecularTransmission, material.DiffuseTransmission));
+		Is(4, material.SpecularTransmissionTexture);
+		Is(5, material.DiffuseTransmissionTexture);
+		Assert.Equal((2f, 3f, 1.33f), (material.Thickness, material.AttenuationDistance, material.Ior));
+		Assert.True(Vector4.Distance(new(.5f, .25f, 1, 1), material.AttenuationColor.ToLinear()) < 1e-5f);
+		Is(6, material.ThicknessTexture);
+		Is(7, material.SpecularTexture);
+		Is(8, material.SpecularTintTexture, ImageFormat.Rgba8UnormSrgb);
+		// As the format has it: ((ior - 1) / (ior + 1))², times the colour, times the factor.
+		var f0 = material.SpecularTint.ToLinear().AsVector3() * material.Reflectance;
+		f0 = f0 * f0 * 0.16f;
+		Assert.True(Vector3.Distance(new Vector3(1, .25f, 4) * MathF.Pow(.33f / 2.33f, 2) * .5f, f0) < 1e-5f, $"{f0}");
+	}
+
+	[Theory]
+	// One of it all, but what the format gives by itself.
+	[InlineData("""{"KHR_materials_ior":{},"KHR_materials_specular":{}}""", 0.04f)]
+	[InlineData("""{"KHR_materials_specular":{"specularFactor":0}}""", 0f)]
+	[InlineData("""{"KHR_materials_ior":{"ior":1}}""", 0f)]
+	// For old materials: all is reflected.
+	[InlineData("""{"KHR_materials_ior":{"ior":0}}""", 1f)]
+	// Never more than all.
+	[InlineData("""{"KHR_materials_ior":{"ior":3},"KHR_materials_specular":{"specularColorFactor":[9,9,9]}}""", 1f)]
+	public void WhatIsReflectedFromTheFront(string extensions, float expected)
+	{
+		var material = LoadMaterial($"{{\"extensions\":{extensions}}}");
+		var f0 = material.SpecularTint.ToLinear().AsVector3() * material.Reflectance;
+		Assert.True(Vector3.Distance(new(expected), f0 * f0 * 0.16f) < 1e-5f, $"{f0 * f0 * 0.16f}");
+	}
+
+	[Fact]
+	public void MaterialWithoutExtensionsIsAsEver()
+	{
+		var (material, usual) = (LoadMaterial("""{"extensions":{"KHR_materials_volume":{},"KHR_materials_clearcoat":{},"KHR_materials_anisotropy":{},"KHR_materials_transmission":{}}}"""), new StandardMaterial());
+		Assert.Equal((usual.Reflectance, usual.SpecularTint, usual.Ior, usual.AttenuationDistance, usual.AttenuationColor), (material.Reflectance, material.SpecularTint, material.Ior, material.AttenuationDistance, material.AttenuationColor));
+		Assert.Equal((0f, 0f, 0f, 0f, 0f), (material.Clearcoat, material.AnisotropyStrength, material.SpecularTransmission, material.DiffuseTransmission, material.Thickness));
+		// Nothing of it is in a shader.
+		Assert.Equal(0u, FeaturesOf(material));
+
+		static uint FeaturesOf<T>(T material) where T : struct, IMaterial<T> => material.Features;
+	}
+
+	[Fact]
+	public void SecondUvsAreForLightmaps()
+	{
+		Vector2[] uvs = [new(.1f), new(.2f), new(.3f)];
+		_gltf.Mesh($"\"POSITION\":{_gltf.Floats(Corners)},\"TEXCOORD_1\":{_gltf.Floats(uvs)}");
+		// Of the last corners alone: the vertices are made anew.
+		var many = _gltf.Floats<Vector3>([.. Enumerable.Repeat(Vector3.One, 20), .. Corners]);
+		_gltf.Mesh($"\"POSITION\":{many},\"NORMAL\":{many},\"TEXCOORD_1\":{_gltf.Floats<Vector2>([.. new Vector2[20], .. uvs])}", $",\"indices\":{_gltf.Indices(20, 21, 22)}");
+		var gltf = Load();
+		Assert.Empty(gltf.Warnings);
+		foreach (var mesh in gltf.Meshes)
+			Assert.Equal(uvs, MeshOf(mesh.Primitives[0].Mesh).Uvs1);
+	}
+
+	[Fact]
+	public void WhatOfTheExtensionsIsNotUsedIsAWarning()
+	{
+		AddRedTexture();
+		_gltf.Root.Add(""" "extensionsUsed":["KHR_materials_sheen","KHR_materials_dispersion","KHR_materials_clearcoat"]""");
+		_gltf.Materials.Add("""
+			{"extensions":{"KHR_materials_sheen":{},"KHR_materials_clearcoat":{"clearcoatFactor":1,"clearcoatNormalTexture":{"index":0,"scale":0.5},"clearcoatTexture":{"index":0,"texCoord":1}},
+			"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":1,"diffuseTransmissionColorFactor":[1,0,0]},
+			"KHR_materials_specular":{"specularTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.5,0]}}}}}}
+			""");
+		var warnings = Load().Warnings;
+		Assert.Equal(6, warnings.Count);
+		foreach (var part in new[] { "KHR_materials_sheen", "KHR_materials_dispersion", "clearcoatNormalTexture: its scale 0.5", "clearcoatTexture: is left out", "KHR_materials_diffuse_transmission: its colour", "specularTexture: is shown with" })
+			Assert.Contains(warnings, warning => warning.Contains(part));
+	}
+
+	/// <summary>Drawn, not only read: no two bindings are at odds.</summary>
+	[GpuFact]
+	public void ModelWithAllExtensionsIsDrawn()
+	{
+		AddRedTexture();
+		_gltf.Materials.Add("""
+			{"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1,"clearcoatNormalTexture":{"index":0}},"KHR_materials_anisotropy":{"anisotropyStrength":1},
+			"KHR_materials_transmission":{"transmissionFactor":0.5},"KHR_materials_volume":{"thicknessFactor":1,"attenuationDistance":1},"KHR_materials_specular":{"specularColorTexture":{"index":0}}}}
+			""");
+		_gltf.Mesh($"\"POSITION\":{_gltf.Floats(Corners)},\"NORMAL\":{_gltf.Floats(Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ)},\"TEXCOORD_0\":{_gltf.Floats<Vector2>(new(0, 1), new(1, 1), new(0, 0))}", ",\"material\":0");
+		_gltf.Nodes.Add("""{"mesh":0}""");
+		_gltf.Scenes.Add("""{"nodes":[0]}""");
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()));
+		var meshes = h.App.GetResource<Assets<Mesh>>();
+		var gltf = Gltf.FromFile(_gltf.WriteGlb(), h.Images, meshes, h.App.GetResource<Assets<StandardMaterial>>());
+		Assert.True(meshes.TryGet(gltf.Meshes[0].Primitives[0].Mesh, out var mesh) && mesh.Tangents is not null);
+		h.App.AddSystem((Commands commands) => { gltf.Spawn(commands); }).InStage(Stage.Startup).Build();
+		var world = h.App.GetWorld();
+		world.Entity().Set(Transform.FromXYZ(0.3f, 0.3f, 2)).Set(new Camera3d()).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		world.Entity().Set(new DirectionalLight { Illuminance = 3000 }).Set(Transform.FromXYZ(0, 0, 1).LookingAt(Vector3.Zero, Vector3.UnitY));
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.True(h.Pixel(32, 32).R > 50, $"{h.Pixel(32, 32)}");
+	}
+
 	[Fact]
 	public void WhatAMaterialAsksForAndDoesNotGetIsAWarning()
 	{

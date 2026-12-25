@@ -10,6 +10,7 @@ internal sealed class GltfMeshes
 	private const int VertexBytes = 36 + 28;
 	/// <summary>Of a vertex, when the mesh has joints or morph targets.</summary>
 	private const int JointBytes = 20;
+	private const int Uvs1Bytes = 8;
 	/// <summary>Of a vertex for each morph target, on the GPU. In main memory it has up to 36: three vectors.</summary>
 	private const int TargetBytes = 24;
 	/// <summary>Of a morph target without any vertex, about: its objects and the heads of its arrays, as a file may have millions of empty ones.</summary>
@@ -58,7 +59,7 @@ internal sealed class GltfMeshes
 	{
 		_file = file;
 		// Joints, weights and targets are one in it, as a tuple of more than eight leaves the first out of its hash code.
-		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, Vector2[]?, (VertexJoints[]?, Vector4[]?, TargetsKey), uint[]?, bool), int> known = [];
+		Dictionary<(Vector3[], Vector3[]?, Vector4[]?, Vector4[]?, (Vector2[]?, Vector2[]?), (VertexJoints[]?, Vector4[]?, TargetsKey), uint[]?, bool), int> known = [];
 		Dictionary<string, string[]> knownNames = [];
 		for (var i = 0; i < file.Meshes.Count; i++)
 		{
@@ -76,11 +77,11 @@ internal sealed class GltfMeshes
 				NeedDefaultMaterial |= from.Material is null;
 				// The format: without normals, tangents do not count.
 				var tangents = from.Normals is null ? null : from.Tangents;
-				var makeTangents = tangents is null && from.Material is { } material && file.Materials[material].NormalTexture is not null;
-				var key = (from.Positions, from.Normals, tangents, from.Colors, from.Uvs, (from.Joints, from.JointWeights, new TargetsKey(from.Targets, from.Targets.Length > 0 ? names : [])), from.Indices, makeTangents);
+				var makeTangents = tangents is null && from.Material is { } material && NeedsTangents(file.Materials[material]);
+				var key = (from.Positions, from.Normals, tangents, from.Colors, (from.Uvs, from.Uvs1), (from.Joints, from.JointWeights, new TargetsKey(from.Targets, from.Targets.Length > 0 ? names : [])), from.Indices, makeTangents);
 				if (!known.TryGetValue(key, out made[j]))
 				{
-					var mesh = new Mesh { Positions = from.Positions, Normals = from.Normals, Tangents = tangents, Colors = from.Colors, Uvs = from.Uvs, Joints = from.Joints, JointWeights = from.JointWeights, Indices = from.Indices };
+					var mesh = new Mesh { Positions = from.Positions, Normals = from.Normals, Tangents = tangents, Colors = from.Colors, Uvs = from.Uvs, Uvs1 = from.Uvs1, Joints = from.Joints, JointWeights = from.JointWeights, Indices = from.Indices };
 					if (from.Targets.Length > 0)
 						mesh.MorphTargets = [.. from.Targets.Select((target, number) => new MorphTarget
 						{
@@ -130,6 +131,8 @@ internal sealed class GltfMeshes
 		return result;
 	}
 
+	private static bool NeedsTangents(MaterialData material) => material.NormalTexture is not null || material.Clearcoat > 0 && material.ClearcoatNormalTexture is not null || material.AnisotropyStrength > 0;
+
 	/// <summary>As the renderer counts them: a joint that does not move its vertex is not needed.</summary>
 	private static int CountJoints(Mesh mesh)
 	{
@@ -147,7 +150,7 @@ internal sealed class GltfMeshes
 	private bool TryFinish(Mesh mesh, bool makeTangents, ref long room)
 	{
 		var targets = mesh.MorphTargets?.Length ?? 0;
-		var vertexBytes = VertexBytes + (mesh.Joints is null && targets == 0 ? 0 : JointBytes) + (long)TargetBytes * targets;
+		var vertexBytes = VertexBytes + (mesh.Joints is null && targets == 0 ? 0 : JointBytes) + (mesh.Uvs1 is null ? 0 : Uvs1Bytes) + (long)TargetBytes * targets;
 		// First, as many primitives may ask for the work below on the same data.
 		if ((room -= (mesh.Indices?.Length ?? 0) * 4L + (long)TargetObjectBytes * targets) < 0)
 			return false;
@@ -226,6 +229,7 @@ internal sealed class GltfMeshes
 		mesh.Tangents = Of(mesh.Tangents);
 		mesh.Colors = Of(mesh.Colors);
 		mesh.Uvs = Of(mesh.Uvs);
+		mesh.Uvs1 = Of(mesh.Uvs1);
 		mesh.Joints = Of(mesh.Joints);
 		mesh.JointWeights = Of(mesh.JointWeights);
 		foreach (var target in mesh.MorphTargets ?? [])

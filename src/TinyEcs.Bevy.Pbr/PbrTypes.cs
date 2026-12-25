@@ -56,6 +56,8 @@ public static class PbrTypes
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
 			.RegisterType(nameof(DepthOfField), json.DepthOfField)
 			.RegisterType(nameof(ClusterConfig), json.ClusterConfig)
+			.RegisterType(nameof(Lightmap), json.Lightmap)
+			.RegisterType(nameof(ScreenSpaceTransmission), json.ScreenSpaceTransmission)
 			.RegisterResourceType(nameof(GlobalAmbientLight), json.GlobalAmbientLight);
 	}
 }
@@ -98,5 +100,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(MotionBlur))]
 [JsonSerializable(typeof(DepthOfField))]
 [JsonSerializable(typeof(ClusterConfig))]
+[JsonSerializable(typeof(Lightmap))]
+[JsonSerializable(typeof(ScreenSpaceTransmission))]
 [JsonSerializable(typeof(GlobalAmbientLight))]
 internal sealed partial class PbrJson : JsonSerializerContext;

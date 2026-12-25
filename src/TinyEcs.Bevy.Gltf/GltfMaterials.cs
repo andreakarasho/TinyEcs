@@ -39,6 +39,17 @@ internal sealed class GltfMaterials
 			Prepare("occlusionTexture", material.OcclusionTexture, ImageFormat.Rgba8Unorm, ref room);
 			if (material.OcclusionTexture is not null && material.OcclusionStrength != 1)
 				file.Warnings.Add(FormattableString.Invariant($"materials[{i}].occlusionTexture: its strength {material.OcclusionStrength} is not used, only 1"));
+			Prepare("extensions.KHR_materials_clearcoat.clearcoatTexture", material.ClearcoatTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_clearcoat.clearcoatRoughnessTexture", material.ClearcoatRoughnessTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_clearcoat.clearcoatNormalTexture", material.ClearcoatNormalTexture, ImageFormat.Rgba8Unorm, ref room);
+			if (material.ClearcoatNormalTexture is not null && material.ClearcoatNormalScale != 1)
+				file.Warnings.Add(FormattableString.Invariant($"materials[{i}].extensions.KHR_materials_clearcoat.clearcoatNormalTexture: its scale {material.ClearcoatNormalScale} is not used, only 1"));
+			Prepare("extensions.KHR_materials_anisotropy.anisotropyTexture", material.AnisotropyTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_transmission.transmissionTexture", material.TransmissionTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_diffuse_transmission.diffuseTransmissionTexture", material.DiffuseTransmissionTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_volume.thicknessTexture", material.ThicknessTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_specular.specularTexture", material.SpecularTexture, ImageFormat.Rgba8Unorm, ref room);
+			Prepare("extensions.KHR_materials_specular.specularColorTexture", material.SpecularColorTexture, ImageFormat.Rgba8UnormSrgb, ref room);
 
 			void Prepare(string name, TextureSlot? slot, ImageFormat format, ref long room)
 			{
@@ -87,7 +98,46 @@ internal sealed class GltfMaterials
 		return result;
 	}
 
-	private StandardMaterial Convert(MaterialData from) => new()
+	private StandardMaterial Convert(MaterialData from)
+	{
+		var material = ConvertUsual(from) with
+		{
+			Clearcoat = from.Clearcoat,
+			ClearcoatTexture = HandleOf(from.ClearcoatTexture, ImageFormat.Rgba8Unorm),
+			ClearcoatPerceptualRoughness = from.ClearcoatRoughness,
+			ClearcoatRoughnessTexture = HandleOf(from.ClearcoatRoughnessTexture, ImageFormat.Rgba8Unorm),
+			ClearcoatNormalTexture = HandleOf(from.ClearcoatNormalTexture, ImageFormat.Rgba8Unorm),
+			AnisotropyStrength = from.AnisotropyStrength,
+			AnisotropyRotation = from.AnisotropyRotation,
+			AnisotropyTexture = HandleOf(from.AnisotropyTexture, ImageFormat.Rgba8Unorm),
+			SpecularTransmission = from.Transmission,
+			SpecularTransmissionTexture = HandleOf(from.TransmissionTexture, ImageFormat.Rgba8Unorm),
+			DiffuseTransmission = from.DiffuseTransmission,
+			DiffuseTransmissionTexture = HandleOf(from.DiffuseTransmissionTexture, ImageFormat.Rgba8Unorm),
+			Thickness = from.Thickness,
+			ThicknessTexture = HandleOf(from.ThicknessTexture, ImageFormat.Rgba8Unorm),
+			AttenuationDistance = from.AttenuationDistance,
+			AttenuationColor = FromLinear(new(from.AttenuationColor, 1)),
+			Ior = from.Ior,
+			SpecularTexture = HandleOf(from.SpecularTexture, ImageFormat.Rgba8Unorm),
+			SpecularTintTexture = HandleOf(from.SpecularColorTexture, ImageFormat.Rgba8UnormSrgb),
+		};
+		if ((from.Ior, from.Specular, from.SpecularColor) != (1.5f, 1, Vector3.One))
+			(material.Reflectance, material.SpecularTint) = ReflectanceOf(from);
+		return material;
+	}
+
+	/// <summary>What reflects as much from the front as the format says. Bevy leaves the index of refraction out.</summary>
+	private static (float Reflectance, Color Tint) ReflectanceOf(MaterialData from)
+	{
+		var ratio = (from.Ior - 1) / (from.Ior + 1);
+		// The shader squares it, times 0.16.
+		var reflectance = Vector3.SquareRoot(Vector3.Clamp(ratio * ratio * from.SpecularColor, Vector3.Zero, Vector3.One) * MathF.Max(from.Specular, 0) / 0.16f);
+		var most = MathF.Max(reflectance.X, MathF.Max(reflectance.Y, reflectance.Z));
+		return most > 0 ? (most, FromLinear(new(reflectance / most, 1))) : (0, Color.White);
+	}
+
+	private StandardMaterial ConvertUsual(MaterialData from) => new()
 	{
 		BaseColor = FromLinear(from.BaseColor),
 		BaseColorTexture = HandleOf(from.BaseColorTexture, ImageFormat.Rgba8UnormSrgb),

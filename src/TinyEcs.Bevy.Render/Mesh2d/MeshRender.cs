@@ -15,6 +15,8 @@ internal struct GpuMesh
 	public bool HasTangents;
 	/// <summary>Whether it lies in a buffer that has a <see cref="MeshJoints"/> for each vertex: it has joints, or morph targets.</summary>
 	public bool HasJoints;
+	/// <summary>Whether it lies in a buffer that has a second set of UVs.</summary>
+	public bool HasUvs1;
 	/// <summary>How many morph targets it has in the <see cref="GpuMeshes.Differences"/>. 0 for none, and when there was no room for them.</summary>
 	public int Targets;
 	/// <summary>Where they begin, and the vertices of each: the difference of a vertex is at <c>FirstDifference + target * VertexCount + vertex</c>. 0 without <see cref="Targets"/>.</summary>
@@ -49,7 +51,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 
 	/// <summary>
 	/// Part 0 is the <see cref="MeshVertex"/>, and part 1 the <see cref="MeshSurface"/>, which there is only when <see cref="HasSurfaces"/>. Then meshes that have joints or morph targets lie in
-	/// buffers of their own, with the <see cref="MeshJoints"/> as part 2.
+	/// buffers of their own, with the <see cref="MeshJoints"/> as part 2, and so do those with <see cref="Mesh.Uvs1"/>, which are part 3.
 	/// </summary>
 	public MeshBuffers Vertices { get; private set; } = new(device, BufferUsage.Vertex, ("mesh vertices", sizeof(MeshVertex)));
 
@@ -59,7 +61,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 	/// <summary>Of the morph targets of all meshes, for 3D.</summary>
 	public MorphDifferences Differences { get; } = new(device);
 
-	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, as when <see cref="GpuMesh.HasJoints"/> changed, or gained or lost its tangents. Not when only its morph targets are others.</summary>
+	/// <summary>Goes on when a mesh appeared, was removed, lies in other buffers than before, as when <see cref="GpuMesh.HasJoints"/> or <see cref="GpuMesh.HasUvs1"/> changed, or gained or lost its tangents. Not when only its morph targets are others.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>Goes on when the place of a mesh or the number of its indices changed, also when it appeared or was removed.</summary>
@@ -76,7 +78,7 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 				throw new InvalidOperationException("PbrPlugin has to be added before the first frame: there are meshes on the GPU without their normals.");
 			field = value;
 			Vertices.Dispose();
-			Vertices = new(device, BufferUsage.Vertex, value ? [("mesh vertices", sizeof(MeshVertex)), ("mesh surfaces", sizeof(MeshSurface)), ("mesh joints", sizeof(MeshJoints))] : [("mesh vertices", sizeof(MeshVertex))]);
+			Vertices = new(device, BufferUsage.Vertex, value ? [("mesh vertices", sizeof(MeshVertex)), ("mesh surfaces", sizeof(MeshSurface)), ("mesh joints", sizeof(MeshJoints)), ("mesh lightmap UVs", sizeof(Vector2))] : [("mesh vertices", sizeof(MeshVertex))]);
 		}
 	}
 
@@ -166,12 +168,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 		var before = mesh;
 		// Only 3D bends meshes, and what has morph targets is drawn as what has joints.
 		var hasJoints = HasSurfaces && (source.Joints is not null || source.MorphTargets is { Length: > 0 });
-		if (!Fit(Vertices, vertexCount, hasJoints, handle, ref mesh.Vertices) || !Fit(Indices, indices.Length, false, handle, ref mesh.Indices))
+		var hasUvs1 = HasSurfaces && source.Uvs1 is not null;
+		var extras = (hasJoints ? MeshExtras.Joints : 0) | (hasUvs1 ? MeshExtras.Uvs1 : 0);
+		if (!Fit(Vertices, vertexCount, extras, handle, ref mesh.Vertices) || !Fit(Indices, indices.Length, MeshExtras.None, handle, ref mesh.Indices))
 		{
 			Remove(handle.Index);
 			return;
 		}
-		(mesh.Generation, mesh.IndexCount, mesh.HasTangents, mesh.HasJoints) = (handle.Generation, indices.Length, source.Tangents is not null, hasJoints);
+		(mesh.Generation, mesh.IndexCount, mesh.HasTangents, mesh.HasJoints, mesh.HasUvs1) = (handle.Generation, indices.Length, source.Tangents is not null, hasJoints, hasUvs1);
 		if (HasSurfaces)
 			Differences.Place(handle, source, ref mesh);
 
@@ -189,12 +193,14 @@ internal sealed unsafe class GpuMeshes(RenderDevice device, Handle<Shader> verte
 			MeshJoints.Pack(source, _joints);
 			Vertices.Write(mesh.Vertices, 2, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_joints)));
 		}
+		if (hasUvs1)
+			Vertices.Write(mesh.Vertices, 3, MemoryMarshal.AsBytes<Vector2>(source.Uvs1));
 		Indices.Write(mesh.Indices, 0, MemoryMarshal.AsBytes(indices));
 	}
 
 	// Its name is made only when it may be needed: a mesh that changes in each frame then allocates nothing.
-	private static bool Fit(MeshBuffers buffers, int count, bool hasJoints, Handle<Mesh> handle, ref MeshPlace place)
-		=> buffers.Fits(count, hasJoints, place) || buffers.TryPlace(count, NameOf(handle), hasJoints, ref place);
+	private static bool Fit(MeshBuffers buffers, int count, MeshExtras extras, Handle<Mesh> handle, ref MeshPlace place)
+		=> buffers.Fits(count, extras, place) || buffers.TryPlace(count, NameOf(handle), extras, ref place);
 
 	private ReadOnlySpan<uint> CountTo(int count)
 	{
@@ -382,7 +388,7 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 		var material = _materials[(uint)(batch[0].Group >> 32)];
 		var blend = material.Traits.Alpha == AlphaKind.Blend ? BlendMode.BlendStraightWithDepth : BlendMode.Opaque;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
-			new(_vertexShader, _fragmentShader, _materials.Defines[(int)material.Traits.Alpha], _materials.Layout, pass.Format, pass.Samples, blend,
+			new(_vertexShader, _fragmentShader, material.Variant.Defines[(int)material.Traits.Alpha], material.Variant.Layout, pass.Format, pass.Samples, blend,
 				DepthBias: material.Traits.Lines ? 1 : 0, Lines: material.Traits.Lines), out var pipeline))
 			return;
 

@@ -138,6 +138,24 @@ public sealed class WireframeTests : BentScene
 	}
 
 	/// <summary>Its meshes are drawn after the edges, over what is as near.</summary>
+	[GpuTheory]
+	[BothWays]
+	public void AlsoOverGlassAndWithALightmap(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		Add();
+		var mesh = Mesh.Cuboid();
+		mesh.Uvs1 = mesh.Uvs;
+		var cube = World.Entity(Spawn(Meshes.Add(mesh), new StandardMaterial { SpecularTransmission = 1 })).Set<Wireframe>();
+		Frame();
+		Assert.InRange(Count(White), 74, 90);
+
+		cube.Set(new Lightmap { Image = _h.App.GetResource<Assets<Image>>().Add(Image.FromPixels(1, 1, [200, 100, 50, 255])) });
+		Frame();
+		Assert.InRange(Count(White), 74, 90);
+		Assert.Empty(_h.Errors);
+	}
+
 	[GpuFact]
 	public void AlsoOverAMaterialThatIsAddedLater()
 	{

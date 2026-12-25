@@ -18,6 +18,8 @@ public sealed partial class Mesh
 	public Vector3[]? Normals;
 	/// <summary>Texture coordinates.</summary>
 	public Vector2[]? Uvs;
+	/// <summary>A second set, in which no two places of the surface have the same: for a <c>Lightmap</c> in 3D. Null for none, which saves 8 bytes for each vertex.</summary>
+	public Vector2[]? Uvs1;
 	/// <summary>
 	/// Which way the texture lies on the surface, for a normal map: XYZ along +U, and W, 1 or -1, the sign of the
 	/// bitangent: B = w * cross(N, T), up in the image (against V), as in Bevy and glTF.
@@ -100,6 +102,8 @@ public sealed partial class Mesh
 			return $"The mesh has {count} positions but {normals.Length} normals.";
 		if (Uvs is { } uvs && uvs.Length != count)
 			return $"The mesh has {count} positions but {uvs.Length} UVs.";
+		if (Uvs1 is { } second && second.Length != count)
+			return $"The mesh has {count} positions but {second.Length} UVs in its second set.";
 		if (Colors is { } colors && colors.Length != count)
 			return $"The mesh has {count} positions but {colors.Length} colours.";
 		if (Joints is { } joints && joints.Length != count)

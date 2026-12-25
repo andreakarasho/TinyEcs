@@ -166,6 +166,31 @@ public sealed class PrepassTests : LitScene
 		Assert.Equal((false, 0), (probe.IsDrawn(), probe.Depth()));
 	}
 
+	/// <summary>Only the camera moves it.</summary>
+	[GpuTheory]
+	[BothWays]
+	public void WhatHasALightmapStandsStill(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		Seen.Set(new MotionBlur());
+		var probe = new PrepassProbe(_h);
+		var wall = Spawn(Large(), new StandardMaterial());
+		foreach (var hasLightmap in new[] { false, true })
+		{
+			if (hasLightmap)
+				World.Entity(wall).Set(new Lightmap());
+			Frame();
+			Frame();
+			World.Get<Transform>(wall).Translation.X += 0.1f;
+			Frame();
+			Assert.True(probe.IsDrawn());
+			Assert.Equal(!hasLightmap, probe.Motion().X != 0);
+		}
+		World.Get<Transform>(_camera).Translation.X += 0.1f;
+		_h.Frame();
+		Assert.NotEqual(0, probe.Motion().X);
+	}
+
 	[GpuFact]
 	public void NothingOfWhatBlends()
 	{

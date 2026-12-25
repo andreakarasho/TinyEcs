@@ -1069,11 +1069,36 @@ public sealed class BlankDeviceTests
 			withTangents.GenerateTangents();
 			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) })
 				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
+			// Each in shaders of its own.
+			foreach (var material in new StandardMaterial[]
+			{
+				new() { Clearcoat = 1 }, new() { Clearcoat = 1, ClearcoatTexture = photo, ClearcoatRoughnessTexture = photo, ClearcoatNormalTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { AnisotropyStrength = 1 }, new() { AnisotropyStrength = 1, AnisotropyTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { DepthMap = photo, AlphaMode = AlphaMode.Mask(0.5f) }, new() { DepthMap = photo, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), Unlit = true },
+				new() { DiffuseTransmission = 1 }, new() { DiffuseTransmission = 1, DiffuseTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTransmission = 1 }, new() { SpecularTransmission = 1, SpecularTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { SpecularTransmission = 1, DiffuseTransmission = 1, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTexture = photo, SpecularTintTexture = photo },
+			})
+			{
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);
+			}
+			var withUvs1 = Mesh.Cuboid();
+			withUvs1.Uvs1 = withUvs1.Uvs;
+			// The last one has none yet.
+			foreach (var (material, image) in new (StandardMaterial, Handle<Image>)[]
+			{
+				(new(), photo), (new(), picture), (new() { LightmapExposure = 2, AlphaMode = AlphaMode.Mask(0.5f) }, photo), (new() { AlphaMode = AlphaMode.Blend }, photo), (new() { SpecularTransmission = 1 }, photo), (new(), default),
+			})
+			{
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withUvs1) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) })
+					.Set(new Lightmap { Image = image }).ID);
+			}
 		}
 
 		private void Bars()
 		{
-			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend }, new() { SpecularTransmission = 1 } })
 			{
 				var skin = SkinScene.Skin(World, new());
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Bar()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).Set(skin).ID);
@@ -1148,12 +1173,14 @@ public sealed class BlankDeviceTests
 			ball.GenerateTangents();
 			var bent = Mesh.Sphere(2, 10);
 			(bent.Joints, bent.JointWeights) = (new VertexJoints[bent.Positions.Length], new Vector4[bent.Positions.Length]);
+			var plastered = Mesh.Sphere(2, 10);
+			plastered.Uvs1 = plastered.Uvs;
 			// More targets than there is room for so far.
 			var targets = Enumerable.Repeat(new MorphTarget { Positions = new Vector3[ball.Positions.Length] }, 20).ToArray();
 			foreach (var handle in All<Mesh>())
 			{
 				ref var mesh = ref Assets<Mesh>().GetMut(handle);
-				var shape = mesh.Joints is null ? ball : bent;
+				var shape = mesh.Uvs1 is not null ? plastered : mesh.Joints is null ? ball : bent;
 				mesh = mesh.MorphTargets is null ? shape
 					: new() { Positions = shape.Positions, Normals = shape.Normals, Tangents = shape.Tangents, Uvs = shape.Uvs, Indices = shape.Indices, Joints = shape.Joints, JointWeights = shape.JointWeights, MorphTargets = targets };
 			}

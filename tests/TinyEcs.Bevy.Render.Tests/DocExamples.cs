@@ -836,6 +836,137 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void PaintAndBrushedMetal()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		EntityView shown = default;
+		Handle<StandardMaterial> metal = default;
+		h.App.AddSystem((ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var paint = materials.Value.Add(new()
+			{
+				BaseColor = Color.Srgb(0.5f, 0, 0), PerceptualRoughness = 0.6f,
+				Clearcoat = 1, ClearcoatPerceptualRoughness = 0.1f,
+			});
+			var ball = Mesh.UvSphere(1);
+			ball.GenerateTangents();                       // or its highlight is round, which is reported
+			var pan = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.4f, AnisotropyStrength = 0.8f });
+
+			shown = world.Entity().Set(new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2) }).Set(new Mesh3d { Mesh = meshes.Value.Add(ball) }).Set(new MeshMaterial3d<StandardMaterial> { Material = paint });
+			metal = pan;
+		})
+		.InStage(Stage.Startup).SingleThreaded().Build();
+		world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3));
+		world.Entity().Set(new DirectionalLight { Illuminance = 3000 }).Set(Transform.FromXYZ(0, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		TwoFrames(h);
+		// A white highlight on red.
+		Assert.True(h.Pixel(32, 32).G > 200 && h.Pixel(40, 32).R > 2 * h.Pixel(40, 32).G, $"{h.Pixel(32, 32)}, {h.Pixel(40, 32)}");
+		shown.Set(new MeshMaterial3d<StandardMaterial> { Material = metal });
+		h.Frame();
+		// Drawn out along the tangent, which goes around the ball, whose poles are above and below.
+		Assert.True(h.Pixel(44, 32).R > h.Pixel(32, 44).R + 30, $"{h.Pixel(44, 32)}, {h.Pixel(32, 44)}");
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void Lightmaps()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		Handle<Image> baked = h.Images.Add(Image.FromPixels(1, 1, [200, 150, 100, 255], ImageFormat.Rgba8Unorm));
+		var plaster = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { LightmapExposure = 1000 });
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes) =>
+		{
+			var wall = Mesh.Rectangle(4, 3);
+			wall.Uvs1 = [new(1, 0), new(0, 0), new(0, 1), new(1, 1)];       // no two places of the surface have the same
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(wall) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = plaster })
+				.Insert(new Lightmap { Image = baked, UvRect = new() { Min = new(0, 0), Max = new(0.5f, 0.5f) } });
+		})
+		.InStage(Stage.Startup).Build();
+		world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3)).Set(new Camera { Target = new() { Image = h.Target } });
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 0;
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(r > g && g > b && b > 50, $"{(r, g, b)}");
+	}
+
+	[GpuFact]
+	public void GlassAndLeaves()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		Handle<StandardMaterial> seen = default;
+		h.App.AddSystem((ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var glass = materials.Value.Add(new()
+			{
+				SpecularTransmission = 1, PerceptualRoughness = 0,
+				Thickness = 1,                                 // it bends what is behind it
+				AttenuationColor = Color.Srgb(0.2f, 0.9f, 0.5f), AttenuationDistance = 2,
+			});
+			var leaf = materials.Value.Add(new() { BaseColor = Color.Srgb(0.3f, 0.7f, 0.2f), DiffuseTransmission = 0.6f });
+
+			seen = leaf;
+			world.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(1, 1)) }).Set(new MeshMaterial3d<StandardMaterial> { Material = glass });
+		})
+		.InStage(Stage.Startup).SingleThreaded().Build();
+		var camera = world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3)).ID;
+		var behind = world.Entity().Set(Transform.FromXYZ(0, 0, -1)).Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(20, 20)) })
+			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true }) });
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Entity(camera).Insert(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.High });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// White behind green glass.
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(g > b + 20 && b > r + 20, $"{(r, g, b)}");
+
+		// With the sun behind it.
+		behind.Set(new MeshMaterial3d<StandardMaterial> { Material = seen });
+		world.Entity().Set(new DirectionalLight { Illuminance = 5000 }).Set(Transform.FromXYZ(0, 1, -3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		h.Frame();
+		Assert.True(h.Pixel(3, 3).G > 100, $"{h.Pixel(3, 3)}");
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
+	public void Bricks()
+	{
+		using var h = New3d();
+		Handle<Image> Pixels(params byte[] pixels) => h.Images.Add(Image.FromPixels(pixels.Length / 4, 1, pixels, ImageFormat.Rgba8Unorm));
+		var (colors, normals, depths) = (Pixels(255, 0, 0, 255, 0, 255, 0, 255), Pixels(128, 128, 255, 255), Pixels(255, 0, 0, 255));
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var bricks = materials.Value.Add(new()
+			{
+				BaseColorTexture = colors, NormalMapTexture = normals,
+				DepthMap = depths,                             // black is the front, white 0.05 deep
+				ParallaxDepthScale = 0.05f,
+			});
+			var wall = Mesh.Rectangle(4, 4);
+			wall.GenerateTangents();
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(wall) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bricks });
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(3, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+			commands.Spawn().Insert(new DirectionalLight { Illuminance = 3000 }).Insert(Transform.FromXYZ(3, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// Red and green meet in the middle, 0.2 farther behind than the wall: seen from the right that is to the right.
+		int Edge() => Enumerable.Range(0, 64).First(x => h.Pixel(x, 32) is var (r, g, _, _) && g > r && g > 60);
+		var deep = Edge();
+		h.App.GetResource<Assets<StandardMaterial>>().GetMut(new(0, 1)).ParallaxDepthScale = 0;
+		h.Frame();
+		Assert.InRange(deep - Edge(), 1, 5);
+	}
+
+	[GpuFact]
 	public void LampsSeenFromAbove()
 	{
 		using var h = New3d();
