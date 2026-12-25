@@ -603,12 +603,12 @@ public class Sample3dTests
 		}
 		Assert.Equal((1, 10), Of("--stress", "1000"));
 		Assert.Equal((2000, 50), Of("--stress", "20000", "--meshes", "2000", "--materials", "50"));
-		foreach (var (option, value) in new[] { ("--meshes", "0"), ("--meshes", "x"), ("--materials", "0") })
+		foreach (var (option, value) in new[] { ("--meshes", "0"), ("--meshes", "x"), ("--materials", "0"), ("--detail", "0"), ("--detail", "101") })
 		{
 			Assert.Null(Options.Parse(["--stress", "10", option, value], out var message));
 			Assert.StartsWith($"{option} needs ", message);
 		}
-		foreach (var option in new[] { "--meshes", "--materials" })
+		foreach (var option in new[] { "--meshes", "--materials", "--detail" })
 		{
 			Assert.Null(Options.Parse([option, "2"], out var message));
 			Assert.Equal($"{option} needs --stress", message);

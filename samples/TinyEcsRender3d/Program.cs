@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos, city, occlusion) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos, city, occlusion, detail) = options;
 if (screenshot is not null && !ScreenshotFile.TryWrite(screenshot, () => ScreenshotFile.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -68,7 +68,7 @@ if (model is not null && !Model.TryAdd(app, model, hasKeys: screenshot is null))
 FrameTimes? times = null;
 if (count is not null)
 {
-	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still, Characters = characters, Faces = faces, City = city, Hides = occlusion });
+	app.AddPlugin(new CubeStress { Count = count.Value, Meshes = shapes, Materials = paints, Detail = detail, Target = target, Tonemapping = tonemapping, Lights = lights, Range = range, Still = still, Characters = characters, Faces = faces, City = city, Hides = occlusion });
 	times = new(app, characters == 0 ? $"{count} {(city ? "houses" : "cubes")}" : $"{count} {(city ? "houses" : "cubes")} and {characters} characters{(faces ? " with faces" : "")}", screenshot is null ? null : size * scale);
 	times.AddSteps(app);
 	// Which way a list went in the end is not public: this says what decides it.

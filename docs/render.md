@@ -923,6 +923,19 @@ seen. So nothing is missing for a frame when something moves, appears or goes, i
 - **Shadow maps** draw all they would without it. In Bevy a part of the first step is there for those of suns, and nothing for those of lamps.
 - Where two surfaces are in the very same place, the prepass may have the normal and the motion of the other one.
 
+**When it pays**: with many triangles behind walls, or with an effect that needs a prepass, which would draw all of them twice. Not with simple boxes, even 100,000 of them: a GPU draws those faster than it finds out that they are hidden, and
+where each was in the last frame costs the CPU more. A city seen from one of its streets, `TinyEcsRender3d --stress 10000 --city --still --size 1920x1080 --frames 360 --screenshot out.png`, with and without `--occlusion`:
+
+| What stands in the city | Vulkan, without | with | DirectX 12, without | with |
+|---|---|---|---|---|
+| 10,000 boxes of 12 triangles | 2.2 to 4.1 ms | 2.0 to 3.9 ms | 1.8 to 7.3 ms | 2.1 to 5.1 ms |
+| 100,000 of them | 3.3 to 4.3 ms | 5.5 to 6.9 ms | 3.8 to 12.4 ms | 7.1 to 16.2 ms |
+| 10,000 of 10,800 triangles, `--detail 30` | 5.8 ms | 2.8 ms | 6.6 ms | 3.1 ms |
+| the same with `--effects ssao` | 9.5 ms | 2.9 ms | 9.9 ms | 3.3 ms |
+| 10,000 boxes in a field, where nothing is hidden (without `--city`) | 1.7 to 2.6 ms | 2.1 to 7.3 ms | 1.7 to 4.7 ms | 2.2 to 13.9 ms |
+
+Each is the time of the CPU until the frame is recorded and that of the GPU after it, each the median of 300 frames, on an RTX 4080 beside other programs, with a sun of four shadow maps: the best and the worst of seven runs. The third and the fourth row have the median of the seven instead, as other programs disturbed single runs: the best were at most 0.4 ms below it, the worst took 6 to 28 ms without and 9 to 18 ms with it.
+
 ### Models
 
 `TinyEcs.Bevy.Gltf` loads glTF 2.0 files, `.gltf` and `.glb`. A system takes a `GltfLoader`, and needs no plugin besides `PbrPlugin`:

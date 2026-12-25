@@ -5,18 +5,19 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, bool City, bool Occlusion)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, bool City, bool Occlusion, int Detail)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still] [--city] [--occlusion]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--detail N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still] [--city] [--occlusion]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
 		  --meshes N         how many different meshes the cubes of --stress have, shared among them in turn; 1 unless given
 		  --materials N      how many materials they are painted with; 10 unless given
+		  --detail N         each side of a cube has N times N squares instead of one, up to 100
 		  --characters N     as many walking figures of 24 joints between the cubes of --stress; none unless given
 		  --faces            with --characters: each has a face of 52 expressions, moved by a clip
 		  --lights N         of the lamps of --stress; 16 unless given. More than 16 are each dimmer, to give as much light together
@@ -39,7 +40,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
 	public static Options? Parse(string[] args, out string wrong)
 	{
-		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null;
+		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null, detail = null;
 		float? range = null;
 		var (still, faces, gizmos, city, occlusion) = (false, false, false, false, false);
 		string? screenshot = null, model = null, sky = null;
@@ -76,6 +77,12 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 						materials = paints;
 					else
 						needs = "a whole number above 0";
+					break;
+				case "--detail":
+					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var squares) && squares is > 0 and <= 100)
+						detail = squares;
+					else
+						needs = "a whole number from 1 to 100";
 					break;
 				case "--characters":
 					if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var figures) && figures > 0)
@@ -174,13 +181,13 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: tonemapping is not null && stress is null ? "--tonemapping needs --stress"
-			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress"
+			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress" : detail is not null && stress is null ? "--detail needs --stress"
 			: characters is not null && stress is null ? "--characters needs --stress" : faces && characters is null ? "--faces needs --characters"
 			: lights is not null && stress is null ? "--lights needs --stress" : range is not null && stress is null ? "--range needs --stress" : still && stress is null ? "--still needs --stress"
 			: city && stress is null ? "--city needs --stress" : occlusion && stress is null ? "--occlusion needs --stress"
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, city, occlusion) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, city, occlusion, detail ?? 1) : null;
 	}
 }

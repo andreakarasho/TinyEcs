@@ -51,6 +51,8 @@ internal struct MeshRow<T> where T : struct, IMaterial<T>
 	public bool Receives, IsMirrored, IsCulled, Casts, Blends;
 	/// <summary><see cref="CullBounds.IsTooFar"/>, of one that is culled.</summary>
 	public bool IsTooFar;
+	/// <summary>Drawn nearer than it is, so <see cref="CullBounds.NeverHidden"/>.</summary>
+	public bool IsNearer;
 }
 
 /// <summary>
@@ -456,6 +458,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			if (HasPairs)
 				mesh = _pairNumbers[PairOf(i, mesh)];
 			row.Blends = material.Traits.IsSorted;
+			row.IsNearer = material.Traits.DepthBias > 0 || material.Traits.Lines;
 			if (row.Blends)
 				_blended[first + blended++] = i;
 			row.Place = _groups.Add(part, (ulong)row.Material.Index << 32 | (row.IsMirrored ? Mirrored : 0) | (row.Receives ? 0 : Unshadowed) | (uint)mesh);
@@ -473,10 +476,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				continue;
 			(row.Place, var group) = _groups.Place(part, row.Place);
 			Table.Worlds[row.Place] = _worlds[i];
-			// Whose depth is not that of its box.
-			var isNearer = Materials.TryGetAny(row.Material, out var material) && (material.Traits.DepthBias > 0 || material.Traits.Lines);
 			var flags = _ranges.Length == 0 || _ranges[i] == s_everywhere ? 0 : _ranges[i].UseAabb ? CullBounds.Ranged | CullBounds.RangedByBox : CullBounds.Ranged;
-			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group, isNearer ? flags | CullBounds.NeverHidden : flags);
+			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group, row.IsNearer ? flags | CullBounds.NeverHidden : flags);
 			if (_hasBefore)
 				Table.Before[row.Place] = _before[i];
 		}

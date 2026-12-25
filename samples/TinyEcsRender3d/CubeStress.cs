@@ -18,6 +18,8 @@ sealed class CubeStress : IPlugin
 	/// <summary>Cube i has mesh i % this: each a little higher than the one before, so that they are different ones.</summary>
 	public int Meshes = 1;
 	public int Materials = 10;
+	/// <summary>Each side of a cube has this many times this many squares.</summary>
+	public int Detail = 1;
 	public RenderTarget Target;
 	/// <summary>Null for that of every 3D camera.</summary>
 	public Tonemapping? Tonemapping;
@@ -65,7 +67,7 @@ sealed class CubeStress : IPlugin
 			var step = Side / columns;
 			var cubes = new Handle<Mesh>[Meshes];
 			for (var i = 0; i < cubes.Length; i++)
-				cubes[i] = meshes.Value.Add(Mesh.Cuboid(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f));
+				cubes[i] = meshes.Value.Add(Cube(new(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f), Detail));
 			for (var i = 0; i < Count; i++)
 			{
 				var (x, z) = (i % columns, i / columns);
@@ -110,6 +112,30 @@ sealed class CubeStress : IPlugin
 				root.Insert(player);
 			}
 		}).InStage(Stage.Startup).Build();
+	}
+
+	private static Mesh Cube(Vector3 size, int detail)
+	{
+		List<Vector3> positions = [], normals = [];
+		List<uint> indices = [];
+		for (var side = 0; side < 6; side++)
+		{
+			var normal = new Vector3 { [side / 2] = side % 2 * 2 - 1 };
+			var x = new Vector3(normal.Y, normal.Z, normal.X);
+			var y = Vector3.Cross(normal, x);
+			var first = (uint)positions.Count;
+			for (var i = 0; i < (detail + 1) * (detail + 1); i++)
+			{
+				var (column, row) = (i % (detail + 1), i / (detail + 1));
+				positions.Add((normal + x * (column * 2f / detail - 1) + y * (row * 2f / detail - 1)) * size / 2);
+				normals.Add(normal);
+				if (column == detail || row == detail)
+					continue;
+				var (at, above) = (first + (uint)i, first + (uint)(i + detail + 1));
+				indices.AddRange([at, at + 1, above + 1, at, above + 1, above]);
+			}
+		}
+		return new() { Positions = [.. positions], Normals = [.. normals], Indices = [.. indices] };
 	}
 
 	/// <summary>From red over green and blue back to red.</summary>
