@@ -105,10 +105,11 @@ A pass over flex boxes, absolute elements and texts allocates nothing once it is
 them changed. A `Display.Block` or `Display.Grid` element in which something changed does, each time: with 20 children
 about 20 KB a block and 70 KB a grid. So does a surface in each frame in which its size changes, about 55 KB. These are of a debug build.
 
-What a tree was before does not show in its layout: it is that of a new one, with two exceptions, both percents of a parent that
+What a tree was before does not show in its layout: it is that of a new one, with three exceptions. Two are percents of a parent that
 takes its size from its content. 100% of such a parent is any size, and stays what it was. Of other percents (or `Grow`, or texts that wrap) in several
-such boxes in one another, whose sizes do not settle, the result can depend on what else changed with them: about one frame in a
-thousand of random trees. Give one of the boxes a size where that matters.
+such boxes in one another, whose sizes do not settle, the result can depend on what else changed with them. The third are heights in
+percent in or beside a `Float`. In numbers: of 40,000 frames of random trees that are full of such percents, in a window that changes
+its size, 110 differ with flex boxes only, 20 with all kinds and 84 when those float too. Give one of the boxes a size where that matters.
 
 Percents in boxes sized by their content are the dear part of a layout. When something changes, only those begin anew that are in the
 same such box, up to the highest one: a changed row costs that row in a list with a width, and all rows in a list that is as wide as its rows.
@@ -469,7 +470,9 @@ point, ranked by `ComputedNode.PaintOrder` (render-command index: z, then tree
 order). A pick surface is an element that paints — `UiCustom` (even with null
 `Data`), `BackgroundColor` or `Text` — or is tagged `UiContainsByBounds`. Bare
 layout nodes and image/border-only elements are NOT surfaces (tag them
-`UiContainsByBounds` to make their box hit). It also drops elements under a
+`UiContainsByBounds` to make their box hit). A node whose background turns transparent, with nothing else painted,
+is not hit any more: tag it `UiPickable`. Buttons, checkboxes, radio buttons, sliders, list items, tabs, menu
+items and their buttons, `TextInput` and what has a `UiHoverTint` have that tag by themselves. The pick also drops elements under a
 `Display.None` ancestor and clips by the boxes of `Overflow.Scroll/Clip` ancestors, not by their round corners; an
 `Absolute` float escapes ancestor clips unless it carries `ClipToParent`,
 matching what the renderer draws. What a `BorderRadius` cuts off a node is not hit.
@@ -772,7 +775,7 @@ button.Insert(new MenuButton()).Observe((On<MenuOpen> t, Commands c) =>
 - `UiPickable` — a node that paints nothing but must be a pick surface at its
   own paint position (an invisible hit / drag area): the plugin inserts an empty
   `UiCustom` (renderers skip null-data custom commands; a host `PixelHitTest`
-  sees null data and should answer by bounds).
+  sees null data and should answer by bounds). Controls and what has a `UiHoverTint` get it by themselves.
 - `UiControl` bundle — the usual in-window control: `Interaction`,
   `UiNoWindowDrag` and `UiContainsByBounds`.
 - `UiHoverTint` also shows `Hover` on a `Focused` entity (keyboard navigation).

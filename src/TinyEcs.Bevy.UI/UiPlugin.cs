@@ -73,9 +73,10 @@ public sealed class UiPlugin : IPlugin
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
 			Query<Data<UiModal>> modals,
+			Query<Data<Node>, Filter<Without<ComputedNode>>> neverSeen,
 			Local<InteractionSystem.ComputedScratch> scratch) =>
 			{
-				InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch);
+				InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, neverSeen, scratch);
 				InteractionSystem.FindClosedModals(c.Value, modals);
 			})
 			.InStage(UiStage).InSet(LayoutSet).Chain().SingleThreaded().Build();
@@ -120,11 +121,18 @@ public sealed class UiPlugin : IPlugin
 		// disappear from the tree. Same for (re)parenting: it moves an existing
 		// Node between subtrees without touching any layout value. Each marks its
 		// entity; LayoutSystem re-walks the root(s) it is and was under.
-		app.AddObserver<OnAdd<UiPickable>, Commands, Query<Data<UiCustom>>>((t, commands, customs) =>
-		{
-			if (!customs.Contains(t.EntityId))
-				commands.Entity(t.EntityId).Insert(new UiCustom());
-		});
+		// What waits for a pointer is hit whatever it paints, as every node of Bevy is.
+		app.RequireComponent<UiPickable, UiCustom>();
+		app.RequireComponent<Button, UiPickable>();
+		app.RequireComponent<Widgets.Checkbox, UiPickable>();
+		app.RequireComponent<Widgets.RadioButton, UiPickable>();
+		app.RequireComponent<Widgets.Slider, UiPickable>();
+		app.RequireComponent<Widgets.ListItem, UiPickable>();
+		app.RequireComponent<Widgets.Tab, UiPickable>();
+		app.RequireComponent<Widgets.MenuButton, UiPickable>();
+		app.RequireComponent<Widgets.MenuItem, UiPickable>();
+		app.RequireComponent<TextInput, UiPickable>();
+		app.RequireComponent<UiHoverTint, UiPickable>();
 
 		DirtyOn<OnRemove<Node>>(app);
 		DirtyOn<OnInsert<TinyEcs.Parent>>(app);

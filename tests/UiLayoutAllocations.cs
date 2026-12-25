@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
@@ -188,6 +189,62 @@ public class UiLayoutAllocationTests
 		Assert.Equal(20, YOfBelow());
 
 		float YOfBelow() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(below.ID, out var box) ? box.Y : -1;
+	}
+
+	/// The text begins anew in the cell as it was before: once more when the cell has its new width.
+	[Theory]
+	[InlineData(ValType.Percent, 40, 0)]
+	[InlineData(ValType.Percent, 100, 0)]
+	[InlineData(ValType.Grow, 0, 0)]
+	[InlineData(ValType.Percent, 40, 1)]
+	public void A_text_in_a_cell_grows_with_the_window(ValType type, float percent, int boxesBetween)
+	{
+		var (kept, box) = Make(200);
+		kept.GetResource<UiSurface>().LogicalSize = new Vector2(800, 600);
+		for (var i = 0; i < 3; i++)
+			kept.Update();
+		var (fresh, freshBox) = Make(800);
+		Assert.Equal(WidthOf(fresh, freshBox), WidthOf(kept, box));
+
+		(App, ulong) Make(float width)
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(width, 600) });
+			var world = app.GetWorld();
+			var around = world.Entity().Set(UiNode.Default with { Width = Val.Percent(100), Height = Val.Px(400) });
+			around = Add(world, around, UiNode.Default with { Width = type == ValType.Grow ? Val.Grow : Val.Percent(percent), AlignItems = AlignItems.Start });
+			for (var i = 0; i < boxesBetween; i++)
+				around = Add(world, around, UiNode.Default with { MaxWidth = Val.Percent(90) });
+			var text = Add(world, around, UiNode.Default with { MaxWidth = Val.Percent(80) }).Set(new Text(string.Join(' ', Enumerable.Repeat("word", 40))));
+			for (var i = 0; i < 3; i++)
+				app.Update();
+			return (app, text.ID);
+		}
+	}
+
+	private static float WidthOf(App app, ulong entity) => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(entity, out var box) ? box.Width : -1;
+
+	/// Its height is that of its content, whatever Height says: FlexBasis goes before it.
+	[Fact]
+	public void A_column_with_a_basis_in_percent_does_not_grow_with_each_change()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		var world = app.GetWorld();
+		var root = world.Entity().Set(UiNode.Default with { FlexDirection = FlexDirection.Column });
+		var column = Add(world, root, UiNode.Default with { FlexDirection = FlexDirection.Column, Height = Val.Px(156), FlexShrink = 0, FlexBasis = Val.Percent(32) });
+		var first = Add(world, column, UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20) }).Set(new Text("text"));
+		Add(world, column, UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20) }).Set(new Text("text"));
+		app.Update();
+		var height = HeightOf();
+		for (var i = 1; i < 10; i++)
+		{
+			first.Set(UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20 + i) });
+			app.Update();
+			Assert.Equal(height, HeightOf());
+		}
+
+		float HeightOf() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(column.ID, out var box) ? box.Height : -1;
 	}
 
 	/// Styles and lists are used again: what one frame left in them must not show in the next.

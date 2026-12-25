@@ -199,7 +199,7 @@ public sealed partial class TaffyLayout
 		{
 			FindGiven();
 			var isSettled = true;
-			for (var round = 0; StartAnew(round); round++)
+			for (var round = 0; StartAnew(round, isSettled && round < 8); round++)
 				isSettled = Settles(space);
 			if (!isSettled)
 			{
@@ -208,8 +208,7 @@ public sealed partial class TaffyLayout
 				StartAgain();
 				Settles(space, true);
 			}
-			foreach (var e in Elems)
-				e.Kept.Size = Tree.Layout(e.Kept.Node).Size;
+			KeepSizes();
 		}
 
 		var scroll = Scroll;
@@ -472,8 +471,9 @@ public sealed partial class TaffyLayout
 	/// What fix_pass sizes from a parent that takes its size from its content starts anew when something that it depends on changed:
 	/// parent and child size each other, so boxes would depend on what the tree was before, or grow with every layout. Until then it
 	/// stays as the last layout left it, and fix_pass leaves it alone. For the others there is one size only, and it stays.
-	/// Whether it found any beside those that began already: in a later <paramref name="round"/> those that the layout moved.
-	private bool StartAnew(int round)
+	/// Whether it found any: in a later <paramref name="round"/> those that the layout moved, and while it <paramref name="mayRepeat"/> those
+	/// that began already, but in a box that has another size since.
+	private bool StartAnew(int round, bool mayRepeat)
 	{
 		var found = round == 0;
 		foreach (var i in _fixes)
@@ -481,7 +481,7 @@ public sealed partial class TaffyLayout
 			var e = Elems[i];
 			if (round == 0)
 				e.Kept.IsStarted = false;
-			if (e.Kept.IsStarted || IsParentGiven(i) || !IsTouched(i, round > 0))
+			if (e.Kept.IsStarted && !mayRepeat || IsParentGiven(i) || !IsTouched(i, round > 0))
 				continue;
 			e.Kept.IsStarted = found = true;
 		}
@@ -489,7 +489,15 @@ public sealed partial class TaffyLayout
 			foreach (var i in _fixes)
 				if (Elems[i].Kept.IsStarted)
 					Restart(i, false);
+		if (round > 0)
+			KeepSizes();
 		return found;
+	}
+
+	private void KeepSizes()
+	{
+		foreach (var e in Elems)
+			e.Kept.Size = Tree.Layout(e.Kept.Node).Size;
 	}
 
 	/// Those that did not settle once more, now with all that has a part in their room: what the layouts before left there would show.
@@ -529,17 +537,17 @@ public sealed partial class TaffyLayout
 	/// is in, up to the highest, depend on each other; that one on the box around it, which does not depend on them.
 	private bool IsTouched(int i, bool isLaidOut)
 	{
-		var p = Elems[Elems[i].Parent];
+		var (p, isStarted) = (Elems[Elems[i].Parent], Elems[i].Kept.IsStarted);
 		// Heights depend on widths too: texts wrap.
-		return !p.IsWidthGiven && IsZoneTouched(p.WidthTop, isLaidOut) || !Row(p.Style) && IsZoneTouched(p.HeightTop, isLaidOut);
+		return !p.IsWidthGiven && IsZoneTouched(p.WidthTop, isLaidOut, isStarted) || !Row(p.Style) && IsZoneTouched(p.HeightTop, isLaidOut, isStarted);
 	}
 
-	private bool IsZoneTouched(int highest, bool isLaidOut)
+	private bool IsZoneTouched(int highest, bool isLaidOut, bool isStarted)
 	{
 		var top = Elems[highest];
 		var around = Elems[top.Parent];
 		if (isLaidOut)
-			return Tree.Layout(top.Kept.Node).Size != top.Kept.Size || Tree.Layout(around.Kept.Node).Size != around.Kept.Size;
+			return !isStarted && Tree.Layout(top.Kept.Node).Size != top.Kept.Size || Tree.Layout(around.Kept.Node).Size != around.Kept.Size;
 		if (Tree.Dirty(top.Kept.Node) || around.Kept.IsRestyled || Elems[0].Kept.IsRestyled)
 			return true;
 		// Its siblings have a part in its size.
@@ -581,7 +589,7 @@ public sealed partial class TaffyLayout
 		if (!IsKnown(min.Raw) || !max.IsAuto() && !IsKnown(max.Raw) || s.AspectRatio != null)
 			return false;
 		if (!size.IsAuto())
-			return IsKnown(size.Raw) && (!isMain || e.Absolute || s.FlexShrink == 0);
+			return IsKnown(size.Raw) && (!isMain || e.Absolute || s.FlexShrink == 0 && (s.FlexBasis.IsAuto() || IsKnown(s.FlexBasis.Raw)));
 		if (e.Absolute)
 			return isParentGiven && ((width ? s.JustifySelf : s.AlignSelf)?.IsStretchOrNormal() ?? true)
 				&& !(width ? s.Inset.Left.IsAuto() || s.Inset.Right.IsAuto() : s.Inset.Top.IsAuto() || s.Inset.Bottom.IsAuto());

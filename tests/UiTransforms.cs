@@ -237,7 +237,7 @@ public class UiTransformTests
 		button.Set(new Outline { Color = UiColor.Red, Width = 2, Offset = 1 });
 		_rig.Frame();
 		var to = button.Get<ComputedNode>().Transform;
-		var ring = Commands().Single(c => c.CommandType != RenderCommandType.Rectangle);
+		var ring = Commands().Single(c => c.CommandType == RenderCommandType.Outline);
 		Assert.Equal(to, ring.Transform);
 		Assert.Equal((97, 97, 106, 26), (ring.BoundingBox.X, ring.BoundingBox.Y, ring.BoundingBox.Width, ring.BoundingBox.Height));
 	}

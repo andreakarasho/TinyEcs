@@ -215,6 +215,7 @@ internal static class InteractionSystem
 		Query<Data<ComputedNode>> computed,
 		Query<Data<UiContainsByBounds>> bounds,
 		Query<Data<TinyEcs.Parent>> parents,
+		Query<Data<Node>, Filter<Without<ComputedNode>>> neverSeen,
 		Local<ComputedScratch> scratch)
 	{
 		var cmds = ctx.Value.LastCommands;
@@ -298,6 +299,10 @@ internal static class InteractionSystem
 			else
 				TakeOut(computed, entityId, ref node.Ref);
 		}
+		// Nor was it ever painted: what clips needs a box all the same, as something in it may be in sight but for the clip.
+		foreach (var (ent, node) in neverSeen)
+			if (node.Ref.Clips && !order.ContainsKey(ent.Ref) && !bounds.Contains(ent.Ref) && ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box))
+				Write(commands, ctx, computed, ent.Ref, box, UiElementId.Of(ent.Ref).Id, UiPick.OutOfSight);
 
 		// Bounds-hit elements that painted nothing.
 		var bare = scratch.Value.Bare;

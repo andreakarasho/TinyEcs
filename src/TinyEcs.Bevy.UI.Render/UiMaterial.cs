@@ -80,7 +80,11 @@ public sealed class UiMaterialPlugin<T> : IPlugin where T : struct, IUiMaterial<
 					commands.Entity(removed.EntityId).Insert(new UiCustom { Data = other });
 					return;
 				}
-			commands.Entity(removed.EntityId).Remove<UiCustom>();
+			// An empty one goes on to be hit.
+			if (world.Has<UiPickable>(removed.EntityId))
+				commands.Entity(removed.EntityId).Insert(new UiCustom());
+			else
+				commands.Entity(removed.EntityId).Remove<UiCustom>();
 		});
 		app.AddSystem((Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, Res<UiScale> scale, Res<UiSurface> surface, Res<UiLayoutContext> layout, RenderRes<UiMaterials<T>> to)
 			=> to.Value.Extract(nodes, UiSpace.Usable(scale.Value.Value), surface.Value, layout.Value)).InStage(RenderStages.Extract).Build();

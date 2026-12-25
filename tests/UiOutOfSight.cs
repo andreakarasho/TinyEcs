@@ -172,6 +172,62 @@ public class UiOutOfSightTests
 		}
 	}
 
+	[Fact]
+	public void A_clip_that_was_never_in_sight_clips_the_hits_of_what_is_in_it()
+	{
+		// It paints nothing, and is beyond the left edge from the start.
+		var clip = _rig.World.Entity().Set(WidgetRig.Box(-200, 100, 100, 100) with { Overflow = Overflow.Clip });
+		var inside = Spawn(WidgetRig.Box(0, 0, 500, 50), clip).Set(new ClipToParent()).Set(new UiContainsByBounds());
+		Assert.Equal(0ul, Under(150, 110));
+		inside.Unset<ClipToParent>();
+		Assert.Equal(inside.ID, Under(150, 110));
+	}
+
+	/// Without anything painted: a control is hit all the same, in front of what is behind it.
+	[Fact]
+	public void A_control_that_paints_nothing_is_hit()
+	{
+		var behind = Spawn(WidgetRig.Box(0, 0, 100, 30));
+		_rig.World.AddChild(behind.ID, _rig.World.Entity().Set(WidgetRig.Box(0, 0, 100, 30)).ID);
+		Assert.Equal(behind.ID, Under(10, 10));
+		Check<Button>(default);
+		Check<Checkbox>(default);
+		Check<RadioButton>(default);
+		Check(new Slider());
+		Check<ListItem>(default);
+		Check<Tab>(default);
+		Check<MenuButton>(default);
+		Check<MenuItem>(default);
+		Check(new UiHoverTint());
+		Check<TextInput>(default);
+
+		void Check<T>(T control) where T : struct
+		{
+			var other = _rig.World.Entity().Set(WidgetRig.Box(0, 0, 100, 30)).Set(control);
+			_rig.World.AddChild(behind.ID, other.ID);
+			_rig.Frame();
+			Assert.True(other.ID == Under(10, 10), typeof(T).Name);
+			other.Delete();
+			_rig.Frame();
+		}
+	}
+
+	[Fact]
+	public void A_tint_that_is_transparent_on_hover_stays()
+	{
+		_rig.App.AddPlugin(new UiHoverTintPlugin());
+		var node = Spawn(WidgetRig.Box(0, 0, 100, 30)).Set(Interaction.None).Set(new UiHoverTint { Normal = UiColor.White, Hover = default });
+		_rig.Frame();
+		_rig.Frame(new(10, 10));
+		_rig.Frame();
+		for (var i = 0; i < 6; i++)
+		{
+			_rig.Frame();
+			Assert.Equal(Interaction.Hovered, node.Get<Interaction>());
+			Assert.Equal(0, node.Get<BackgroundColor>().Value.A);
+		}
+	}
+
 	/// Nothing of it can be drawn, so there is nothing to hit, and the layout comes to rest.
 	[Fact]
 	public void A_transform_that_is_no_number_shows_nothing()
