@@ -198,7 +198,7 @@ internal sealed unsafe class TilemapDrawer : IDrawer, IDisposable
 
 		if (sent.Tiles.Length != tiles.Length)
 		{
-			if (!_tiles.TryPlace(tiles.Length, $"tilemap chunk {chunk.Entity}", false, ref sent.Place))
+			if (!_tiles.TryPlace(tiles.Length, $"tilemap chunk {chunk.Entity}", MeshExtras.None, ref sent.Place))
 			{
 				sent.Tiles = [];
 				return false;

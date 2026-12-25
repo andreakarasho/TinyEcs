@@ -107,6 +107,20 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Empty(p.Errors);
 	}
 
+	[WindowsGpuFact]
+	public void AScreenshotShowsWhatTheWindowDoes()
+	{
+		using var p = new Presenter();
+		p.App.GetResource<ClearColor>().Value = Color.Green;
+		Image? taken = null;
+		p.App.RunSystemOnce((Commands commands) => commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe((On<ScreenshotCaptured> trigger) => taken = trigger.Event.Image));
+		for (var i = 0; i < 100 && taken is null; i++)
+			p.Frames(1);
+		Assert.Equal((320, 200), (taken!.Width, taken.Height));
+		Assert.All(taken.Data!.Chunk(4), pixel => Assert.Equal([0, 255, 0, 255], pixel));
+		Assert.Empty(p.Errors);
+	}
+
 	// A frame later, as a game that inserts a new Window has none for one.
 	[WindowsGpuFact]
 	public void SurfaceIsFreedInTheSecondFrameWithoutAHandle()

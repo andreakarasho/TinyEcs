@@ -29,6 +29,15 @@ public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
 	/// <summary>Whether something of it is left out on a mesh without tangents, which is to be reported.</summary>
 	internal bool NeedsTangents => false;
 
+	/// <summary>What of it is used, a bit for each: what is not is left out of its shaders and has no bindings.</summary>
+	internal uint Features => 0;
+
+	/// <summary>Whether its <see cref="Features"/> let light through that is bent: then its shaders have the picture of what is behind it, in <c>@group(3)</c>.</summary>
+	internal bool Refracts => false;
+
+	/// <summary>What <see cref="Features"/>, when there are any, define in its shaders.</summary>
+	internal static virtual string[] DefinesOf(uint features) => [];
+
 	/// <summary>
 	/// Binds what the shader reads, as <c>@group(2)</c>. The numbers, kinds and order of the bindings are the same
 	/// for every material of the type; another shape is reported, and the material not drawn. While an image
@@ -98,6 +107,7 @@ public struct AlphaMode
 /// <c>reflectance</c>; beside it are <c>world_position</c>, <c>world_normal</c> (of the mesh), <c>N</c> (the normal that is lit) and <c>V</c> (to the camera), both of
 /// length 1, <c>diffuse_occlusion</c>, and <c>fog</c>, false for a surface that the
 /// <see cref="DistanceFog"/> of a camera does not hide. One that never fills in its <c>world_position</c> has no fog either.</item>
+/// <item>For what has a <see cref="Lightmap"/> the define <c>LIGHTMAP</c>, <c>PbrInput.lightmap_light</c>, and <c>tinyecs_lightmap_light(in: VertexOutput, exposure: f32) -> vec3f</c> to fill it.</item>
 /// <item><c>calculate_view(world_position: vec4f) -> vec3f</c>: the <c>V</c>.</item>
 /// <item><c>apply_pbr_lighting(in: PbrInput) -> vec4f</c>: the colour in the light of the camera's lights.</item>
 /// <item><c>main_pass_post_lighting_processing(in: PbrInput, color: vec4f) -> vec4f</c>: the fog and the <see cref="Tonemapping"/> of the camera, which one with <see cref="Hdr"/> applies later, then
@@ -131,7 +141,9 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		if (!app.HasResource<Assets<T>>())
 			app.AddResource(new Assets<T>());
 		ExtractedAssets<T>.AddTo(app);
-		MeshCaster.AddMaterial<T>(app);
+		// Lines do not say which sides of a mesh a ray hits.
+		if (typeof(T) != typeof(WireframeMaterial))
+			MeshCaster.AddMaterial<T>(app);
 		var list = new MeshList<T>(render.Device.Errors);
 		render.App.AddResource(list);
 		// Threads look for these, and may not be the first to ask for them.
@@ -139,26 +151,33 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 		app.GetWorld().IsTag<NotShadowReceiver>();
 		var gpuMaterials = render.Own(new GpuMaterials<T, Kind3d<T>>(render.App, FragmentShader, [render.App.GetResource<LightUniforms>().Layout], Mesh3dDrawer<T>.Buffers));
 		var drawer = render.Own(new Mesh3dDrawer<T>(render, VertexShader, FragmentShader, PrepassFragmentShader, gpuMaterials, list));
-		var bentList = new MeshList<T>(render.Device.Errors, isBent: true);
+		var bentList = new MeshList<T>(render.Device.Errors, MeshKind.Bent);
 		var bent = render.Own(new BentMeshes<T>(bentList, new(render, VertexShader, FragmentShader, PrepassFragmentShader, gpuMaterials, bentList, render.App.GetResource<SkinMatrices>())));
+		var lightmappedList = new MeshList<T>(render.Device.Errors, MeshKind.Lightmapped);
+		var lightmapped = render.Own(new LightmappedMeshes<T>(lightmappedList, new(render, VertexShader, FragmentShader, PrepassFragmentShader, gpuMaterials, lightmappedList, lightmaps: new(render.App))));
 		// Both read here, not as parameters: that would count as a write, and keep the materials from being copied at the same time.
 		var lights = render.App.GetResource<ExtractedLights>();
 		var prepasses = render.App.GetResource<Prepasses>();
 
 		app.AddSystem((
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, Without<Lightmap>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> culled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Aabb, RenderLayers>,
-				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, Without<Lightmap>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> unculled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
 				Filter<Or<With<SkinnedMesh>, With<MeshMorphWeights>>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentCulled,
 			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, SkinPlace, Aabb, RenderLayers>,
 				Filter<Or<With<SkinnedMesh>, With<MeshMorphWeights>>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> bentUnculled,
-			RenderRes<MeshList<T>> plain, RenderRes<BentMeshes<T>> skinned) =>
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Lightmap, Aabb, RenderLayers>,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, Without<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> lightmappedCulled,
+			Query<View<Mesh3d, MeshMaterial3d<T>, GlobalTransform, InheritedVisibility, PreviousTransform, Lightmap, Aabb, RenderLayers>,
+				Filter<Without<SkinnedMesh>, Without<MeshMorphWeights>, With<NoFrustumCulling>, Optional<Aabb>, Optional<RenderLayers>>> lightmappedUnculled,
+			RenderRes<MeshList<T>> plain, RenderRes<BentMeshes<T>> skinned, RenderRes<LightmappedMeshes<T>> withLightmap) =>
 			{
 				// One after the other: each takes all threads.
 				plain.Value.Extract(app, culled.Inner, unculled.Inner, lights.HasShadows, prepasses);
 				skinned.Value.List.Extract(app, bentCulled.Inner, bentUnculled.Inner, lights.HasShadows, prepasses);
+				withLightmap.Value.List.Extract(app, lightmappedCulled.Inner, lightmappedUnculled.Inner, lights.HasShadows, prepasses);
 			})
 			.InStage(RenderStages.Extract).After(LightPlugin.Extracted).After(PrepassSets.Wanted).After(MorphLists.Extracted).Before(PrepassSets.Remembered).Build();
 
@@ -167,12 +186,14 @@ public sealed class MaterialPlugin<T> : IPlugin where T : struct, IMaterial<T>
 				gpuMaterials.Prepare(materials.Value);
 				drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
 				bent.Drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
+				lightmapped.Drawer.Queue(views.Value.Views, extra.Value.Views, phases.Value);
 			})
 			.InStage(RenderSteps.Queue).Build();
 		render.App.AddSystem(() =>
 		{
 			drawer.Upload();
 			bent.Drawer.Upload();
+			lightmapped.Drawer.Upload();
 		}).InStage(RenderSteps.Prepare).After(PrepareSets.Phases).Build();
 	}
 }

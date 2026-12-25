@@ -779,6 +779,60 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Single(_errors);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void APartThatIsAskedForWhileItsFileIsLockedWaitsToo(bool isThere)
+	{
+		Write("a.book", "one=red");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		List<string> failed = [];
+		app.AddSystem((EventReader<AssetLoadFailedEvent<Word>> events) =>
+		{
+			foreach (var e in events)
+				failed.Add(e.Path);
+		}).InStage(Stage.Update).Build();
+		if (isThere)
+		{
+			server.Load<Note>("a.book");
+			app.Update();
+			Write("a.book", "one=red\ntwo=blue");
+		}
+		else
+			Write("a.book", "two=blue");
+		Handle<Word> two;
+		using (new FileStream(Path.Combine(_folder, "a.book"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			if (!isThere)
+				server.Load<Note>("a.book");
+			HasChanged(app, "a.book");
+			app.Update();
+			two = server.Load<Word>("a.book#two");
+			app.Update();
+			app.Update();
+			Assert.Equal(LoadState.Loading, server.GetLoadState(two));
+		}
+		server.ReloadTouched(Environment.TickCount64 + AssetServer.Quiet);
+		app.Update();
+		app.Update();
+		Assert.Equal("blue", WordOf(app, two));
+		Assert.Empty(failed);
+		Assert.Empty(_errors);
+	}
+
+	// As a model says it of the .bin that it names.
+	[Fact]
+	public void ANewFileWhoseSecondFileIsMissingFailsAtOnceWhileTheServerWatches()
+	{
+		var app = NewWatchingApp(threads: false);
+		app.RegisterAssetLoader<Part>(_ => throw new IOException("buffer 0: it is missing", new FileNotFoundException()), "part");
+		var part = ServerOf(app).Load<Part>("a.part");
+		app.Update();
+		Assert.Equal(LoadState.Failed, ServerOf(app).GetLoadState(part));
+		Assert.Single(_errors);
+	}
+
 	[Fact]
 	public void AFileIsFollowedWhenOnlyTheCaseOfItsNameChanges()
 	{
@@ -1020,6 +1074,73 @@ public sealed class AssetServerTests : IDisposable
 		server.Unload(server.Load<Note>("a.book"));
 		app.Update();
 		Assert.Equal((LoadState.NotLoaded, 0), (server.GetLoadState(one), app.GetResource<Assets<Word>>().Count));
+	}
+
+	[Theory]
+	[InlineData("one=green\ntwo=blue\nx=bad")]
+	[InlineData("two=green\none=blue\nx=bad")]
+	[InlineData("three=green\ntwo=green\none=blue\nfour=blue\nx=bad")]
+	public void LabelsOfOnePartStayWhenTheLastStepFails(string bad)
+	{
+		Write("a.book", "one=red\ntwo=red\nthree=pink");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		server.Load<Note>("a.book");
+		app.Update();
+		var words = app.GetResource<Assets<Word>>();
+		var before = new[] { "one", "./a.book#two", "two", "three" }.Select(name => server.Load<Word>(name.Contains('#') ? name : $"a.book#{name}")).ToArray();
+		Assert.Equal(before[0], before[2]);
+		for (var i = 0; i < 2; i++)
+		{
+			Write("a.book", bad);
+			server.Reload("a.book");
+			app.Update();
+			_errors.Clear();
+			Assert.Equal(before, new[] { "a.book#one", "./a.book#two", "a.book#two", "a.book#three" }.Select(path => server.Load<Word>(path)));
+			Assert.Equal(("red", "pink", 2), (WordOf(app, before[0]), WordOf(app, before[3]), words.Count));
+			Assert.Equal("a.book#one", server.GetPath(before[0]));
+		}
+		// A label that only the bad file had.
+		var four = server.Load<Word>("a.book#four");
+		app.Update();
+		Assert.Equal(LoadState.Failed, server.GetLoadState(four));
+		_errors.Clear();
+
+		Write("a.book", "one=green\ntwo=blue");
+		server.Reload("a.book");
+		app.Update();
+		Assert.Equal(("green", "blue"), (WordOf(app, server.Load<Word>("a.book#one")), WordOf(app, server.Load<Word>("a.book#two"))));
+		server.Unload(server.Load<Note>("a.book"));
+		app.Update();
+		Assert.Equal(0, words.Count);
+		Assert.Equal(20, Enumerable.Range(0, 20).Select(_ => words.Add(new("x"))).ToHashSet().Count);
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void APathThatIsFirstAskedForInALastStepThatFailsIsForgottenWithItsFile()
+	{
+		Write("a.book", "one=red\ntwo=red");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		var isBad = false;
+		var book = server.Load<Note>("a.book", _ =>
+		{
+			if (!isBad)
+				return;
+			server.Load<Word>("./a.book#one");
+			throw new InvalidDataException("bad");
+		});
+		app.Update();
+		isBad = true;
+		Write("a.book", "one=green\ntwo=blue");
+		server.Reload("a.book");
+		app.Update();
+		Assert.Single(_errors);
+		Assert.Equal(server.Load<Word>("a.book#one"), server.Load<Word>("./a.book#one"));
+		server.Unload(book);
+		app.Update();
+		Assert.Equal(LoadState.Loading, server.GetLoadState(server.Load<Word>("./a.book#one")));
 	}
 
 	[Theory]

@@ -40,7 +40,7 @@ public sealed class DynamicWorldBuilder
 	/// <summary>Those that a file brings again, whether they were taken or not.</summary>
 	private readonly HashSet<ulong> _leftOut = [];
 	/// <summary>Roots whose instance is saved.</summary>
-	private readonly HashSet<ulong> _kept = [];
+	private readonly HashSet<(ulong Entity, Type Root)> _kept = [];
 
 	/// <summary>A builder that has nothing yet, and allows everything.</summary>
 	/// <param name="registry">Of the app.</param>
@@ -93,12 +93,20 @@ public sealed class DynamicWorldBuilder
 		foreach (var component in _world.GetType(entity))
 		{
 			// That of a root is up to Build.
-			if (_world.ComponentType(component.ID) is { } type && type != typeof(RootState) && _registry.Components.ByType.TryGetValue(type, out var registered) && _components.Allows(type))
+			if (_world.ComponentType(component.ID) is { } type && !IsState(type) && _registry.Components.ByType.TryGetValue(type, out var registered) && _components.Allows(type))
 				values.Add(registered.Take(_registry.App, entity)!);
 		}
 		_entities.Add(entity, values);
 		_order.Add(entity);
 		return this;
+	}
+
+	private bool IsState(Type type)
+	{
+		foreach (var kind in _registry.Roots.Values)
+			if (kind.State == type)
+				return true;
+		return false;
 	}
 
 	/// <summary>The same for several.</summary>
@@ -172,8 +180,9 @@ public sealed class DynamicWorldBuilder
 		{
 			var (entity, parent) = (order[i], _world.GetParent(order[i]));
 			IEnumerable<SceneValue> values = _entities[entity];
-			if (_kept.Contains(entity) && _world.Get<RootState>(entity).Entities!.Where(_entities.ContainsKey).ToArray() is { Length: > 0 } instance)
-				values = values.Append(((ComponentType<RootState>)_registry.Components.ByType[typeof(RootState)]).Of(new() { Entities = instance }));
+			foreach (var (type, kind) in _registry.Roots)
+				if (_kept.Contains((entity, type)) && kind.InstanceOf(entity)!.Entities.Where(_entities.ContainsKey).ToArray() is { Length: > 0 } instance)
+					values = values.Append(kind.StateWith(instance));
 			if (_leftOut.Contains(parent))
 				warnings.Add($"The entity {entity} is saved without a parent, as that belongs to an instance and comes with its file: its Transform is one of the world now. Put it below the root.");
 			entities[i] = new(i + 1, numbers.GetValueOrDefault(parent), Write(values, $"The entity {entity}"));
@@ -185,70 +194,64 @@ public sealed class DynamicWorldBuilder
 	{
 		_kept.Clear();
 		// Those that spawned others first: they say what becomes of those. Not by the hierarchy, as the game may have moved one out of its instance.
-		var open = new PriorityQueue<ulong, int>();
+		var open = new PriorityQueue<(ulong Entity, Type Root), int>();
 		Dictionary<ulong, ulong> spawnedBy = [];
-		var roots = new Queue<ulong>();
-		HashSet<ulong> comeBack = [];
+		HashSet<(ulong, Type)> comeBack = [];
+		List<(ulong Entity, Type Root)> extracted = [];
 		foreach (var (entity, values) in _entities)
 		{
-			if (values.Exists(value => value.Type.Type == typeof(DynamicWorldRoot)))
-				roots.Enqueue(entity);
+			foreach (var value in values)
+				if (_registry.Roots.ContainsKey(value.Type.Type))
+					extracted.Add((entity, value.Type.Type));
 		}
-		var extracted = roots.ToArray();
+		var roots = new Queue<(ulong Entity, Type Root)>(extracted);
 		while (roots.TryDequeue(out var root))
 		{
 			// What came from a savegame was spawned by no root, whatever that says.
-			if (!_world.Exists(root) || !_world.Has<RootState>(root) || _world.Get<RootState>(root) is not { Path: not null, Entities: { } spawned })
+			if (InstanceOf(root) is not { Path: not null } instance)
 				continue;
-			foreach (var entity in spawned)
+			foreach (var entity in instance.Entities)
 			{
-				if (_world.Exists(entity) && _world.Has<RootState>(entity) && spawnedBy.TryAdd(entity, root))
-					roots.Enqueue(entity);
+				var isNew = true;
+				foreach (var kind in _registry.Roots.Keys)
+				{
+					if (InstanceOf((entity, kind)) is null || (isNew && !spawnedBy.TryAdd(entity, root.Entity)))
+						continue;
+					isNew = false;
+					roots.Enqueue((entity, kind));
+				}
 			}
 		}
 		foreach (var root in extracted)
-			open.Enqueue(root, DepthOf(root));
+			open.Enqueue(root, DepthOf(root.Entity));
 		while (open.TryDequeue(out var root, out _))
 		{
 			// The file brings the entity, but not what this root has spawned.
 			var comesBack = comeBack.Contains(root);
-			if (_leftOut.Contains(root) && !comesBack)
-				continue;
-			if (!_world.Exists(root) || !_world.Has<RootState>(root) || _world.Get<RootState>(root) is not { Entities: { } instance } state)
+			if ((_leftOut.Contains(root.Entity) && !comesBack) || InstanceOf(root) is not { } instance)
 				continue;
 			// The root is saved as it is now. Another handle than that which its instance came from, or one without a file, does not bring that back.
-			if (!comesBack && (_world.Get<DynamicWorldRoot>(root).World != state.World || _registry.PathOf(state.World) is null))
+			if (!comesBack && !instance.ComesBack)
 			{
 				_kept.Add(root);
 				continue;
 			}
-			foreach (var entity in instance)
+			foreach (var entity in instance.Entities)
 			{
 				_leftOut.Add(entity);
 				_entities.Remove(entity);
 				// It may have spawned another one. That comes back if it is of the file that is named in this one, whatever the game has done to the root since.
-				if (state.Roots is not null && state.Roots.TryGetValue(entity, out var file) && _world.Exists(entity) && _world.Has<RootState>(entity) && _world.Get<RootState>(entity).Path == file)
+				if (instance.Roots is null)
+					continue;
+				foreach (var kind in _registry.Roots.Keys)
 				{
-					comeBack.Add(entity);
-					open.Enqueue(entity, DepthOf(entity));
+					if (instance.Roots.TryGetValue((entity, kind), out var file) && InstanceOf((entity, kind)) is { Path: { } path } && path == file && comeBack.Add((entity, kind)))
+						open.Enqueue((entity, kind), DepthOf(entity));
 				}
 			}
 		}
-		foreach (var (type, spawnedOf) in _registry.Spawners)
-		{
-			// Those of an instance come back too, with all that they spawn.
-			foreach (var entity in (ulong[])[.. _entities.Where(taken => taken.Value.Exists(value => value.Type.Type == type)).Select(taken => taken.Key), .. _leftOut])
-				roots.Enqueue(entity);
-			while (roots.TryDequeue(out var root))
-			{
-				foreach (var entity in _world.Exists(root) && spawnedOf(root) is { } spawned ? spawned : [])
-				{
-					_entities.Remove(entity);
-					if (_leftOut.Add(entity))
-						roots.Enqueue(entity);
-				}
-			}
-		}
+
+		Instance? InstanceOf((ulong Entity, Type Root) root) => _registry.Roots[root.Root].InstanceOf(root.Entity);
 
 		int DepthOf(ulong entity)
 		{

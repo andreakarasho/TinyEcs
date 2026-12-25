@@ -780,8 +780,8 @@ commands.Spawn().InsertBundle(new UiNodeBundle(node)).InsertBundle(new UiControl
 - A widget keeps the arrows it uses (`UiKeyCapture`): of a list, a slider, tabs. Tab leaves it. As a
   pad has no Tab, it moves a slider along its axis, a list or a menu up and down, and a `RadioGroup` or
   `TabList` that has the focus itself along its `FlexDirection`, and leaves them in the other directions.
-- A focus that nobody sees is none: while the element is hidden or behind an open `UiModal`, the game gets the
-  arrows, and neither South nor the Enter or Space of a widget does anything.
+- A focus that nobody sees is none: while the element is hidden or behind an open `UiModal`, this
+  plugin does nothing, and the game gets the arrows. What a widget does with its own keys stays as it is without the plugin.
 - The south button (A) sends a `UiClick`. The east one (B) closes an open menu that has the focus.
   Otherwise "back" is up to the game, which reads `Gamepad` as always; the pad has no "consume", so a
   game that also jumps with A asks `InputFocus` first.

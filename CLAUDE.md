@@ -393,7 +393,11 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - A `Text2d` with its `Text2dSpan` children is one text of several `TextRun`s: `LineBreaker` breaks both this and the texts of the UI, which are one run. `TextLines` keeps letters, runs and lines of the frame.
 - One `PhaseItem` per batch (same material and buffers; mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are batches of their own) and view in `Opaque` and `AlphaMask`, a draw per group (mesh) in it; what blends is one item per mesh.
 - Culling (`MeshCulling.cs`): the same five steps in C# and in WGSL, line by line in one file: change both. `GpuCulling.cs` chooses: the GPU from 5,000 things and 25 per indirect call (`CullingSettings`; `TINYECS_GPU_CULLING` 0 never, 1 always). `ViewVisibility` is not read for 3D. Tests set `CullingSettings.Mode`, `FewThings`, `ThingsPerCall`, or take `[BothWays]`; `Mesh3dDrawer<T>.IsOnGpu` says who culled.
-- Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
+- What only some materials use is a bit of `IMaterial.Features` (`StandardMaterial.Used`): each combination is a `MaterialVariant` with its defines, bindings of its own from 11 on (`More`, `MoreOfIt`) and its pipelines. What is not used is in no shader:
+  `ClearcoatTests.WhatIsNotUsedIsInNoShader`. A new one needs a bit, its name in `s_features`, a field at the same place in both structs, and `#ifdef` around all of it.
+- Glass (`SpecularTransmission`) goes into `ViewPhases.Transmissive`: `Core2d.cs` ends the pass, copies the picture (`CameraTexture.TryGetBehind`) and begins another, once for each step. `RenderPhases.Draw` with a step says what each of them draws.
+- There is a `MeshList` and a `Mesh3dDrawer` for each `MeshKind`: usual, bent, with a `Lightmap`. In that of lightmaps `MeshTable.Before` has the `LightmapPlace` instead of where a thing was, also without a prepass. `MeshBuffers` have a part for `MeshExtras` only when a mesh has it.
+- Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold, then joints or the lightmap), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
 - The prepass draws the lists `Opaque` and `AlphaMask` a second time, with the drawers that are an `IPrepassDrawer`: only that of `Mesh3d`. The lit pass goes on with its depth. `Prepasses` keeps the `CameraRecord` of each camera: its matrix of the last frame and the history of TAA.
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
@@ -403,6 +407,11 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - A `Gizmos<T>` has a list of its own that no other thread writes, and tells `GizmoConfigStore` of it at the first line of a frame; `ExtractedGizmos` empties them all. They are drawn in the order the parameters were made.
 - `vertex` in `GizmoRender.cs` cuts a line at the near plane before it divides by w. Gizmos have a Z of infinity in `Transparent`: the last of a pass.
 - `AabbGizmoConfigGroup.DrawAll` shows the boxes things are culled by; in the 3D sample the key G or `--gizmos`.
+
+**Tools for developers** (`docs/render.md`; each is a plugin that costs nothing without it, but for `Screenshot`):
+- `App/Screenshot.cs`: `Extract` finds what is wanted, `Present` begins a `TextureRead` after the frame was sent, `Stage.First` delivers it. `RenderDevice.BeginReadTexture` is the read that waits for nothing.
+- `Camera/FreeCamera.cs`, `PanCamera.cs`: by `Time.Real`, in `Stage.PreUpdate`. `UI.Render/FpsOverlay.cs`: a text and an `IUiPainter` for the graph.
+- Wireframes (`Mesh2d/Wireframe2d.cs`, which has `Wires` for both, and `Pbr/Wireframe.cs`) are a second material on the entity, `MaterialTraits.Lines`, and so go through list, culling, joints and faces as any other. They need `CanDrawLines`. In the 3D sample the key L.
 
 **Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
 - A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".

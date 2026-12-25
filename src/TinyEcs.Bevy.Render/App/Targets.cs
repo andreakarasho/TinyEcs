@@ -72,7 +72,7 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	/// <summary>False when the output is not there: the window has no size or handle, or the image is missing.</summary>
 	public bool TryGetSize(RenderTarget target, out int width, out int height)
 	{
-		var found = Find(target, out var output);
+		var found = TryFind(target, out var output);
 		(width, height) = (output.Width, output.Height);
 		return found;
 	}
@@ -80,7 +80,7 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	/// <summary>The output, cleared when this is the first use in the frame. False as for <see cref="TryGetSize"/>.</summary>
 	public bool TryGet(RenderTarget target, out Output output)
 	{
-		if (!Find(target, out output))
+		if (!TryFind(target, out output))
 			return false;
 		// The primary window has two names, and an image goes before a window.
 		if (target.Window == _windows[0].Entity || target.Image != default)
@@ -95,7 +95,8 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 		return true;
 	}
 
-	private bool Find(RenderTarget target, out Output output)
+	/// <summary>The output as it is, without a use of it. False as for <see cref="TryGetSize"/>.</summary>
+	public bool TryFind(RenderTarget target, out Output output)
 	{
 		if (target.Image == default)
 		{
@@ -165,7 +166,7 @@ internal sealed class CameraTexture : IDisposable
 		public bool IsMade, Used;
 	}
 
-	private Extra _finished, _other, _third;
+	private Extra _finished, _other, _third, _behind;
 
 	/// <summary>Whether <see cref="Finished"/> was asked for, in the last frame or in this one.</summary>
 	public bool HasFinished => _finished.IsMade;
@@ -215,6 +216,14 @@ internal sealed class CameraTexture : IDisposable
 		return third.IsNotNull;
 	}
 
+	/// <summary>For a copy of the picture so far, which what is drawn next reads. Asked for before the first pass of the frame too. False when the GPU refused it, which was reported.</summary>
+	public bool TryGetBehind(out TextureId behind, out TextureViewId view)
+	{
+		view = Get(ref _behind, "camera behind", Format, TextureUsage.Sampled | TextureUsage.CopyTarget);
+		behind = _behind.Texture;
+		return view.IsNotNull;
+	}
+
 	private TextureViewId Get(ref Extra extra, string label, TextureFormat format, TextureUsage usage)
 	{
 		extra.Used = true;
@@ -234,6 +243,7 @@ internal sealed class CameraTexture : IDisposable
 		EndFrame(ref _finished);
 		EndFrame(ref _other);
 		EndFrame(ref _third);
+		EndFrame(ref _behind);
 	}
 
 	private void EndFrame(ref Extra extra)
@@ -255,6 +265,7 @@ internal sealed class CameraTexture : IDisposable
 		Release(ref _finished);
 		Release(ref _other);
 		Release(ref _third);
+		Release(ref _behind);
 		_device.Release(View);
 		_device.Release(Texture);
 		_device.Release(Multisampled);

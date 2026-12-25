@@ -1,10 +1,11 @@
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>The boxes of everything, and the axes of what turns: with <c>--gizmos</c>, and by the key G.</summary>
+/// <summary>The boxes of everything, and the axes of what turns: with <c>--gizmos</c>, and by the key G. The edges of all triangles: by the key L.</summary>
 struct DebugLinesPlugin : IPlugin
 {
 	public bool On;
@@ -14,10 +15,14 @@ struct DebugLinesPlugin : IPlugin
 		app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = On;
 		app.GetResource<GizmoConfigStore>().Config<DefaultGizmoConfigGroup>().DepthBias = -1; // the axes begin inside of what they are of
 
-		app.AddSystem((Res<KeyboardInput> keyboard, ResMut<GizmoConfigStore> store) =>
+		app.AddPlugin(new WireframePlugin());
+
+		app.AddSystem((Res<KeyboardInput> keyboard, ResMut<GizmoConfigStore> store, ResMut<WireframeConfig> wires) =>
 		{
 			if (keyboard.Value.IsPressedOnce(KeyCode.G))
 				store.Value.Group<AabbGizmoConfigGroup>().DrawAll ^= true;
+			if (keyboard.Value.IsPressedOnce(KeyCode.L))
+				wires.Value.Global ^= true;
 		}).InStage(Stage.PreUpdate).Build();
 
 		app.AddSystem((Query<View<GlobalTransform>, With<Spin>> spinning, Gizmos gizmos, Res<GizmoConfigStore> store) =>

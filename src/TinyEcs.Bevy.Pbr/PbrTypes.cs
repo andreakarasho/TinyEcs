@@ -45,6 +45,9 @@ public static class PbrTypes
 			.RegisterType(nameof(Mesh3d), json.Mesh3d)
 			.RegisterType("MeshMaterial3d<StandardMaterial>", json.MeshMaterial3dStandardMaterial)
 			.RegisterType(nameof(MeshPickingCamera), json.MeshPickingCamera)
+			.RegisterType(nameof(Wireframe), json.Wireframe)
+			.RegisterType(nameof(NoWireframe), json.NoWireframe)
+			.RegisterType(nameof(WireframeColor), json.WireframeColor)
 			.RegisterType(nameof(Skybox), json.Skybox)
 			.RegisterType(nameof(GeneratedEnvironmentMapLight), json.GeneratedEnvironmentMapLight)
 			.RegisterType(nameof(DistanceFog), json.DistanceFog)
@@ -53,6 +56,8 @@ public static class PbrTypes
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
 			.RegisterType(nameof(DepthOfField), json.DepthOfField)
 			.RegisterType(nameof(ClusterConfig), json.ClusterConfig)
+			.RegisterType(nameof(Lightmap), json.Lightmap)
+			.RegisterType(nameof(ScreenSpaceTransmission), json.ScreenSpaceTransmission)
 			.RegisterResourceType(nameof(GlobalAmbientLight), json.GlobalAmbientLight);
 	}
 }
@@ -84,6 +89,9 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(Mesh3d))]
 [JsonSerializable(typeof(MeshMaterial3d<StandardMaterial>))]
 [JsonSerializable(typeof(MeshPickingCamera))]
+[JsonSerializable(typeof(Wireframe))]
+[JsonSerializable(typeof(NoWireframe))]
+[JsonSerializable(typeof(WireframeColor))]
 [JsonSerializable(typeof(Skybox))]
 [JsonSerializable(typeof(GeneratedEnvironmentMapLight))]
 [JsonSerializable(typeof(DistanceFog))]
@@ -92,5 +100,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(MotionBlur))]
 [JsonSerializable(typeof(DepthOfField))]
 [JsonSerializable(typeof(ClusterConfig))]
+[JsonSerializable(typeof(Lightmap))]
+[JsonSerializable(typeof(ScreenSpaceTransmission))]
 [JsonSerializable(typeof(GlobalAmbientLight))]
 internal sealed partial class PbrJson : JsonSerializerContext;

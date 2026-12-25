@@ -156,7 +156,7 @@ internal sealed class UiMaterials<T> : UiMaterials, IDisposable where T : struct
 
 	public override bool TrySet(PassState pass, uint material)
 	{
-		if (!_materials.TryGetPipeline(new(_vertex, _fragment, 0, _materials.Layout, UiPainter.Format, 1, BlendMode.Blend), out var pipeline))
+		if (!_materials.TryGetPipeline(new(_vertex, _fragment, 0, _materials[material].Variant.Layout, UiPainter.Format, 1, BlendMode.Blend), out var pipeline))
 			return false;
 		pass.SetPipeline(pipeline);
 		_materials.Set(pass, _materials[material]);

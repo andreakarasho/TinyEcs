@@ -134,7 +134,8 @@ public struct RenderPlugin : IPlugin
 		render.Own(new BindGroups(device, images));
 		var table = render.Own(new ToneTable(device));
 		render.Own(new ViewUniforms(device, table));
-		render.Own(new Outputs(device, images, views));
+		var outputs = render.Own(new Outputs(device, images, views));
+		render.Own(new Screenshots(device, outputs, images));
 		render.Own(new CameraTextures(device));
 		render.Own(new WindowSurfaces(device));
 
@@ -187,8 +188,8 @@ public struct RenderPlugin : IPlugin
 		Render.Core3d.Build(render);
 		BloomRender.Build(render);
 
-		render.AddSystem((Res<ExtractedWindows> windows, Res<WindowSurfaces> surfaces, Res<Outputs> outputs, Res<Blitter> blitter, Res<CameraTextures> textures, Res<GpuImages> images)
-				=> Present(windows.Value, surfaces.Value, outputs.Value, blitter.Value, textures.Value, images.Value))
+		render.AddSystem((Res<ExtractedWindows> windows, Res<WindowSurfaces> surfaces, Res<Outputs> outputs, Res<Blitter> blitter, Res<CameraTextures> textures, Res<GpuImages> images, Res<Screenshots> screenshots)
+				=> Present(windows.Value, surfaces.Value, outputs.Value, blitter.Value, textures.Value, images.Value, screenshots.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
@@ -220,12 +221,14 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count + extra.Count);
 	}
 
-	private static void Present(ExtractedWindows windows, WindowSurfaces surfaces, Outputs outputs, Blitter blitter, CameraTextures textures, GpuImages images)
+	private static void Present(ExtractedWindows windows, WindowSurfaces surfaces, Outputs outputs, Blitter blitter, CameraTextures textures, GpuImages images, Screenshots screenshots)
 	{
 		var isSent = surfaces.ShowPrimary(windows, outputs, blitter);
 		if (isSent)
 			images.Submitted();
 		surfaces.ShowOthers(windows, outputs, blitter, isSent);
+		if (isSent)
+			screenshots.Take();
 		textures.FreeUnused();
 	}
 
@@ -247,6 +250,7 @@ public struct RenderPlugin : IPlugin
 				Query<Empty, With<Hdr>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
+		Screenshots.Build(app);
 		app.AddSystem((Res<RenderApp> render) => render.Value.Render())
 			.InStage(RenderStages.Render).SingleThreaded().Build();
 	}

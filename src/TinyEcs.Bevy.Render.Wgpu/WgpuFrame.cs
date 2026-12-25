@@ -120,7 +120,7 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 			view = WgpuDevice.Native(pass.Target),
 			resolveTarget = WgpuDevice.Native(pass.Resolve),
 			loadOp = pass.Load == LoadOp.Clear ? WGPULoadOp.Clear : WGPULoadOp.Load,
-			storeOp = pass.Resolve.IsNull ? WGPUStoreOp.Store : WGPUStoreOp.Discard,
+			storeOp = pass.Resolve.IsNull || pass.KeepSamples ? WGPUStoreOp.Store : WGPUStoreOp.Discard,
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(pass.Clear.X, pass.Clear.Y, pass.Clear.Z, pass.Clear.W),
 		};

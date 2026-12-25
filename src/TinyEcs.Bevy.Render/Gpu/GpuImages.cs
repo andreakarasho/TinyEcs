@@ -30,6 +30,9 @@ public struct GpuImage
 	internal int Layers;
 
 	internal readonly bool IsCube => Kind == ViewKind.Cube;
+
+	/// <summary>Whether it is a picture of four bytes for each pixel, which <see cref="RenderDevice.ReadTexture"/> can read.</summary>
+	internal readonly bool IsRgba8 => Kind == ViewKind.Single && Format is (TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb);
 }
 
 /// <summary>Resource of the render app: every image that is on the GPU.</summary>

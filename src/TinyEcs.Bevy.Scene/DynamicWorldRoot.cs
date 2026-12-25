@@ -36,7 +36,7 @@ internal struct RootState
 	/// <summary>Its file, if it has one. The server forgets it when that is unloaded.</summary>
 	[JsonIgnore] public string? Path;
 	/// <summary>Those of <see cref="Entities"/> that the file makes a root, with the file that each names there.</summary>
-	[JsonIgnore] public Dictionary<ulong, string>? Roots;
+	[JsonIgnore] public Dictionary<(ulong Entity, Type Root), string>? Roots;
 	public ulong[]? Entities;
 }
 
@@ -130,8 +130,9 @@ public struct WorldSerializationPlugin : IPlugin
 		foreach (var (root, statePtr) in states)
 		{
 			ref readonly var state = ref statePtr.Ref.Value;
-			foreach (var (entity, named) in state.Roots ?? [])
-				spawners[entity] = new(root.Ref, state.Path, named);
+			foreach (var (of, named) in state.Roots ?? [])
+				if (of.Root == typeof(DynamicWorldRoot))
+					spawners[of.Entity] = new(root.Ref, state.Path, named);
 		}
 		return spawners;
 	}

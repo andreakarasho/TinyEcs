@@ -408,8 +408,8 @@ public sealed class GltfFileTests : IDisposable
 		Assert.Equal((true, 5f), (material.Unlit, material.EmissiveStrength));
 		Assert.Equal((new Vector2(.1f, .2f), .3f, new Vector2(2, 3)), (material.BaseColorTexture!.Offset, material.BaseColorTexture.Rotation, material.BaseColorTexture.Scale));
 
-		_gltf.Root[0] = """ "extensionsUsed":["KHR_materials_ior"],"extensions":{"KHR_lights_punctual":{"lights":[{"type":"point"},{"type":"point"},{"type":"point"}]}}""";
-		Assert.Contains("KHR_materials_ior", Assert.Single(Read().Warnings));
+		_gltf.Root[0] = """ "extensionsUsed":["KHR_materials_sheen"],"extensions":{"KHR_lights_punctual":{"lights":[{"type":"point"},{"type":"point"},{"type":"point"}]}}""";
+		Assert.Contains("KHR_materials_sheen", Assert.Single(Read().Warnings));
 
 		_gltf.Root[0] = """ "extensionsUsed":["KHR_draco_mesh_compression"],"extensionsRequired":["KHR_draco_mesh_compression"]""";
 		var e = Assert.Throws<InvalidDataException>(() => { Read(); });
@@ -445,14 +445,15 @@ public sealed class GltfFileTests : IDisposable
 	}
 
 	[Fact]
-	public void SecondUvsWarnAndAreLeftOut()
+	public void SecondUvsAreReadAndThirdOnesWarn()
 	{
 		var (position, first, second) = (_gltf.Floats(Corners), _gltf.Floats<Vector2>(new(0), new(.1f), new(.2f)), _gltf.Floats<Vector2>(new(.7f), new(.8f), new(.9f)));
 		for (var i = 0; i < 2; i++)
 			_gltf.Mesh($"\"POSITION\":{position},\"TEXCOORD_0\":{first},\"TEXCOORD_1\":{second}");
 		var file = Read();
 		Assert.Equal([new(0), new(.1f), new(.2f)], file.Meshes[0].Primitives[0].Uvs);
-		Assert.Contains("TEXCOORD_1", Assert.Single(file.Warnings));
+		Assert.Equal([new(.7f), new(.8f), new(.9f)], file.Meshes[0].Primitives[0].Uvs1);
+		Assert.Empty(file.Warnings);
 
 		_gltf.Meshes.Clear();
 		_gltf.Mesh($"\"POSITION\":{position},\"TEXCOORD_2\":{second}");

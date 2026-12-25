@@ -19,7 +19,7 @@ internal static class WholeScene
 	private static readonly AnimationTargetId Shines = AnimationTargetId.FromNames("shines");
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
-	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
+	/// <param name="hasEffects">Glass, bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
 	/// <param name="hasJoints">Whether it has the bars and the faces, and with them the animations: also of a light and a sprite.</param>
 	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true)
@@ -30,6 +30,9 @@ internal static class WholeScene
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
 		app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
+		// The graph alone: a new number is a new string.
+		app.AddPlugin(new FpsOverlayPlugin { Config = new() { Enabled = false, TextConfig = new() { Size = 4 } } });
+		app.AddPlugin(new WireframePlugin());
 		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
 		var screen = images.Add(Image.NewRenderTarget(32, 32));
@@ -55,11 +58,23 @@ internal static class WholeScene
 		};
 		Add(crate, all, new(-1.2f, 0.6f, 0));
 		Add(crate, all, new(-2.4f, 0.6f, -1), new(-1, 1, 1));
+		Add(crate, all with
+		{
+			Clearcoat = 1, ClearcoatTexture = surface, ClearcoatRoughnessTexture = surface, ClearcoatNormalTexture = bumps, AnisotropyStrength = 0.6f, AnisotropyTexture = surface, DepthMap = surface,
+			SpecularTexture = surface, SpecularTintTexture = photo,
+		}, new(2.5f, 0.6f, -1.2f));
 		Add(Mesh.Sphere(0.5f), new DocExamples.Stripes3d(), new(0.2f, 0.5f, 0.3f));
 		var mask = Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));
+		world.Entity(mask).Set<Wireframe>();
 		Add<StandardMaterial>(Mesh.UvSphere(0.6f), Color.Srgb(0.2f, 0.4f, 1, 0.5f), new(0.9f, 1, 1.4f));
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
+
+		var plastered = Mesh.Cuboid();
+		plastered.Uvs1 = plastered.Uvs;
+		foreach (var (material, at, isBicubic) in new[] { (all, new Vector3(-0.6f, 0.4f, -1.8f), false), (all, new(-1.4f, 0.4f, -2.2f), true), (Color.Srgb(0.8f, 0.8f, 0.4f, 0.5f), new(0.9f, 0.4f, -1.6f), false) })
+			world.Entity(Add(plastered, material with { NormalMapTexture = default, LightmapExposure = 500 }, at, new(0.5f)))
+				.Set(new Lightmap { Image = photo, UvRect = new() { Min = isBicubic ? new(0.5f) : default, Max = Vector2.One }, BicubicSampling = isBicubic });
 
 		var plays = 0ul;
 		if (hasJoints)
@@ -116,9 +131,17 @@ internal static class WholeScene
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
 			sprites.Set(new Bloom());
+			main.Set(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.Low });
+			StandardMaterial glass = new() { SpecularTransmission = 0.9f, DiffuseTransmission = 0.5f, Thickness = 0.3f, AttenuationDistance = 0.5f, AttenuationColor = Color.Green, PerceptualRoughness = 0.2f };
+			Add(Mesh.UvSphere(0.4f), glass, new(0.2f, 0.9f, 2.2f));
+			Add(crate, glass with { SpecularTransmissionTexture = surface, DiffuseTransmissionTexture = surface, ThicknessTexture = surface, NormalMapTexture = bumps }, new(-0.4f, 0.4f, 1.2f), new(0.6f));
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
-			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();
+			app.AddSystem((Query<Data<Transform>> all) =>
+			{
+				all.Get(mask).Deconstruct(out Ptr<Transform> transform);
+				transform.Ref.Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f;
+			}).InStage(Stage.Update).Build();
 		}
 
 		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) }).Set(Shines).Set(new AnimatedBy { Player = plays });

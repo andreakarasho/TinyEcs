@@ -4,7 +4,6 @@ using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Render;
-using TinyEcsRender;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 

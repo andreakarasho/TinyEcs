@@ -10,7 +10,9 @@ namespace TinyEcs.Bevy.Gltf;
 /// <summary>Turns the JSON of one file into a <see cref="GltfFile"/>.</summary>
 internal sealed class GltfReader(GltfResources resources)
 {
-	private const string Lights = "KHR_lights_punctual", Unlit = "KHR_materials_unlit", EmissiveStrength = "KHR_materials_emissive_strength", TextureTransform = "KHR_texture_transform";
+	private const string Lights = "KHR_lights_punctual", Unlit = "KHR_materials_unlit", EmissiveStrength = "KHR_materials_emissive_strength", TextureTransform = "KHR_texture_transform",
+		Clearcoat = "KHR_materials_clearcoat", Anisotropy = "KHR_materials_anisotropy", Transmission = "KHR_materials_transmission", DiffuseTransmission = "KHR_materials_diffuse_transmission",
+		Volume = "KHR_materials_volume", Ior = "KHR_materials_ior", Specular = "KHR_materials_specular";
 	// Of one scene. Many nodes can name one mesh of many parts: 46 KB of file could ask for a million.
 	private const int MaxEntities = 200_000;
 
@@ -126,7 +128,8 @@ internal sealed class GltfReader(GltfResources resources)
 		ReadScenes(root, CheckTree());
 	}
 
-	private static bool IsRead(string extension) => extension is Lights or Unlit or EmissiveStrength or TextureTransform;
+	private static bool IsRead(string extension) => extension is Lights or Unlit or EmissiveStrength or TextureTransform
+		or Clearcoat or Anisotropy or Transmission or DiffuseTransmission or Volume or Ior or Specular;
 
 	private void Warn(string message)
 	{
@@ -207,6 +210,48 @@ internal sealed class GltfReader(GltfResources resources)
 			material.BaseColorTexture = ReadSlot(pbr, "baseColorTexture");
 			material.MetallicRoughnessTexture = ReadSlot(pbr, "metallicRoughnessTexture");
 		}
+		if (item.Extension(Clearcoat) is { } coat)
+		{
+			material.Clearcoat = coat.Float("clearcoatFactor") ?? 0;
+			material.ClearcoatTexture = ReadSlot(coat, "clearcoatTexture");
+			material.ClearcoatRoughness = coat.Float("clearcoatRoughnessFactor") ?? 0;
+			material.ClearcoatRoughnessTexture = ReadSlot(coat, "clearcoatRoughnessTexture");
+			material.ClearcoatNormalTexture = ReadSlot(coat, "clearcoatNormalTexture");
+			material.ClearcoatNormalScale = coat.Object("clearcoatNormalTexture")?.Float("scale") ?? 1;
+		}
+		if (item.Extension(Anisotropy) is { } anisotropy)
+		{
+			material.AnisotropyStrength = anisotropy.Float("anisotropyStrength") ?? 0;
+			material.AnisotropyRotation = anisotropy.Float("anisotropyRotation") ?? 0;
+			material.AnisotropyTexture = ReadSlot(anisotropy, "anisotropyTexture");
+		}
+		if (item.Extension(Transmission) is { } transmission)
+		{
+			material.Transmission = transmission.Float("transmissionFactor") ?? 0;
+			material.TransmissionTexture = ReadSlot(transmission, "transmissionTexture");
+		}
+		if (item.Extension(DiffuseTransmission) is { } diffuse)
+		{
+			material.DiffuseTransmission = diffuse.Float("diffuseTransmissionFactor") ?? 0;
+			material.DiffuseTransmissionTexture = ReadSlot(diffuse, "diffuseTransmissionTexture");
+			if (diffuse.Has("diffuseTransmissionColorFactor") || diffuse.Has("diffuseTransmissionColorTexture"))
+				Warn($"{diffuse.Place}: its colour is not used, only the base colour");
+		}
+		if (item.Extension(Volume) is { } volume)
+		{
+			material.Thickness = volume.Float("thicknessFactor") ?? 0;
+			material.ThicknessTexture = ReadSlot(volume, "thicknessTexture");
+			material.AttenuationDistance = volume.Float("attenuationDistance") ?? float.PositiveInfinity;
+			Fill(volume, "attenuationColor", ref material.AttenuationColor);
+		}
+		material.Ior = item.Extension(Ior)?.Float("ior") ?? 1.5f;
+		if (item.Extension(Specular) is { } specular)
+		{
+			material.Specular = specular.Float("specularFactor") ?? 1;
+			material.SpecularTexture = ReadSlot(specular, "specularTexture");
+			Fill(specular, "specularColorFactor", ref material.SpecularColor);
+			material.SpecularColorTexture = ReadSlot(specular, "specularColorTexture");
+		}
 		return material;
 	}
 
@@ -225,7 +270,7 @@ internal sealed class GltfReader(GltfResources resources)
 		}
 		if (uvs == 0)
 			return slot;
-		Warn($"{item.Place}: is left out, as it uses TEXCOORD_{uvs} and only TEXCOORD_0 is read");
+		Warn($"{item.Place}: is left out, as it uses TEXCOORD_{uvs}, and textures only use TEXCOORD_0");
 		return null;
 	}
 
@@ -264,8 +309,8 @@ internal sealed class GltfReader(GltfResources resources)
 
 			var attributes = primitive.RequiredObject("attributes");
 			foreach (var name in attributes.Names())
-				if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal) && name != "TEXCOORD_0")
-					Warn($"{name} is not read, only TEXCOORD_0");
+				if (name.StartsWith("TEXCOORD_", StringComparison.Ordinal) && name is not ("TEXCOORD_0" or "TEXCOORD_1"))
+					Warn($"{name} is not read, only TEXCOORD_0 and TEXCOORD_1");
 				else if (name.StartsWith("COLOR_", StringComparison.Ordinal) && name != "COLOR_0")
 					Warn($"{name} is not read, only COLOR_0");
 				else if (name.StartsWith("JOINTS_", StringComparison.Ordinal) && name != "JOINTS_0")
@@ -285,6 +330,7 @@ internal sealed class GltfReader(GltfResources resources)
 				Tangents = Checked(accessors.Vectors4(attributes, "TANGENT"), "TANGENT"),
 				Colors = Checked(accessors.Colors(attributes, "COLOR_0"), "COLOR_0"),
 				Uvs = Checked(accessors.Vectors2(attributes, "TEXCOORD_0"), "TEXCOORD_0"),
+				Uvs1 = Checked(accessors.Vectors2(attributes, "TEXCOORD_1"), "TEXCOORD_1"),
 				Joints = joints,
 				JointWeights = weights,
 				Targets = ReadTargets(primitive, positions.Length, accessors),

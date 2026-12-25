@@ -111,6 +111,63 @@ public sealed class GltfFileChangesTests : IDisposable
 		Assert.Equal(before, Counts);
 	}
 
+	/// <summary>Each texture that the extensions name is an asset of the file as any other: its handle stays, and nothing is left behind.</summary>
+	[Fact]
+	public void MaterialExtensionsAreReadAgain()
+	{
+		string[] names = ["clearcoatTexture", "clearcoatRoughnessTexture", "clearcoatNormalTexture", "anisotropyTexture", "transmissionTexture", "diffuseTransmissionTexture", "thicknessTexture", "specularTexture", "specularColorTexture"];
+		void WriteAll(float clearcoat)
+		{
+			using var gltf = new GltfBuilder();
+			for (var i = 0; i < names.Length; i++)
+			{
+				gltf.Images.Add($$"""{"uri":"{{i}}.png"}""");
+				gltf.Textures.Add($$"""{"source":{{i}}}""");
+				Png.Write(Path.Combine(_folder, $"{i}.png"), [(byte)i, (byte)(clearcoat * 255), 0, 255], 1);
+			}
+			string Slots(int from, int count) => string.Join(',', Enumerable.Range(from, count).Select(i => $"\"{names[i]}\":{{\"index\":{i}}}"));
+			gltf.Materials.Add("{\"extensions\":{" + string.Join(',',
+				Extension("clearcoat", FormattableString.Invariant($"\"clearcoatFactor\":{clearcoat},{Slots(0, 3)}")), Extension("anisotropy", $"\"anisotropyStrength\":1,{Slots(3, 1)}"),
+				Extension("transmission", $"\"transmissionFactor\":1,{Slots(4, 1)}"), Extension("diffuse_transmission", $"\"diffuseTransmissionFactor\":1,{Slots(5, 1)}"),
+				Extension("volume", $"\"thicknessFactor\":1,{Slots(6, 1)}"), Extension("specular", Slots(7, 2))) + "}}");
+			static string Extension(string name, string values) => $"\"KHR_materials_{name}\":{{{values}}}";
+			Vector3 z = Vector3.UnitZ;
+			gltf.Mesh($"\"POSITION\":{gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0))},\"NORMAL\":{gltf.Floats(z, z, z)},\"TEXCOORD_1\":{gltf.Floats<Vector2>(new(clearcoat), new(0), new(1))}", ",\"material\":0");
+			gltf.WriteGltf("model.bin", "model.gltf");
+			foreach (var file in Directory.GetFiles(gltf.Folder))
+				File.Copy(file, Path.Combine(_folder, Path.GetFileName(file)), overwrite: true);
+		}
+		static Handle<Image>[] TexturesOf(StandardMaterial m) => [m.ClearcoatTexture, m.ClearcoatRoughnessTexture, m.ClearcoatNormalTexture, m.AnisotropyTexture, m.SpecularTransmissionTexture, m.DiffuseTransmissionTexture,
+			m.ThicknessTexture, m.SpecularTexture, m.SpecularTintTexture];
+
+		WriteAll(0.5f);
+		Start(new BlankDevice());
+		var before = Counts;
+		var handle = Server.Load<Gltf>("model.gltf");
+		Frames(1);
+		Assert.True(All<Gltf>().TryGet(handle, out var model));
+		var (material, mesh) = (model.Materials[0].Material, model.Meshes[0].Primitives[0].Mesh);
+		Assert.True(All<StandardMaterial>().TryGet(material, out var made));
+		var (textures, counts) = (TexturesOf(made), Counts);
+		Assert.Equal((before[0] + names.Length, names.Length), (counts[0], textures.Distinct().Count()));
+		for (var i = 0; i < 50; i++)
+		{
+			var clearcoat = 0.25f + i % 3 / 4f;
+			WriteAll(clearcoat);
+			Assert.True(Server.Reload("model.gltf"));
+			Frames(1);
+			Assert.Equal(counts, Counts);
+			Assert.True(All<StandardMaterial>().TryGet(material, out made) && All<Mesh>().TryGet(mesh, out var shape) && shape.Uvs1![0].X == clearcoat);
+			Assert.Equal(clearcoat, made.Clearcoat);
+			Assert.Equal(textures, TexturesOf(made));
+			Assert.All(textures.Index(), texture => Assert.True(All<Image>().TryGet(texture.Item, out var image) && image.Data![0] == texture.Index && image.Data[1] == (byte)(clearcoat * 255)));
+		}
+		Assert.Empty(_h.Errors);
+		Server.Unload(handle);
+		Frames(1);
+		Assert.Equal(before, Counts);
+	}
+
 	[GpuFact]
 	public void WhatWasSpawnedShowsTheNewFile()
 	{

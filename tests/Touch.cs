@@ -44,6 +44,18 @@ public class TouchTest
 	}
 
 	[Fact]
+	public void OneThatNobodyPutDownIsNotInTheWayOfAKnownOne()
+	{
+		Frame(Of(TouchPhase.Started, 7, 10));
+		Frame(Of(TouchPhase.Moved, 7, 15), Of(TouchPhase.Ended, 7, 15), Of(TouchPhase.Ended, 7, 20));
+		Is([], [], [7], []);
+		Assert.Equal((10, 15), (Touches.GetReleased(7)!.Value.StartPosition.X, Touches.GetReleased(7)!.Value.Position.X));
+		Frame(Of(TouchPhase.Started, 7, 10), Of(TouchPhase.Canceled, 7, 12), Of(TouchPhase.Canceled, 7, 20));
+		Is([], [7], [], [7]);
+		Assert.Equal(10, Touches.IterJustCanceled()[0].StartPosition.X);
+	}
+
+	[Fact]
 	public void AFingerFromDownToUp()
 	{
 		Frame(Of(TouchPhase.Started, 7, 10, 0.5f, 99));
