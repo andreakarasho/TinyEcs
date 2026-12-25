@@ -2683,6 +2683,7 @@ The other effects, in the same way and the same scene, on another day: compare t
 | `Tonemapping.AgX` | 1.24 ms | 2.16 ms |
 | [`AutoExposure`](#auto-exposure) | 1.43 ms | 2.40 ms |
 | [`ChromaticAberration`](#faults-of-a-lens) | 1.34 ms | 2.36 ms |
+| `LensDistortion`, measured later: 1.01 ms where none of it took 0.99 ms, and 2.07 ms where that took as much | 0.02 ms more | no more |
 | `Vignette` | 1.16 ms | 2.19 ms |
 | [`Fxaa`](#fxaa) | 1.35 ms | 2.38 ms |
 | [`Smaa`](#smaa-and-a-sharper-picture): `Low`, `High`, `Ultra` | 1.48, 1.59, 1.68 ms | 2.56, 2.67, 2.71 ms |
