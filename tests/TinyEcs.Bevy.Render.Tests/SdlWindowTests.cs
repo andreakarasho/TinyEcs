@@ -265,7 +265,7 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		_app.AddPlugin(new SdlWindowPlugin { Hidden = true });
 		_app.AddPlugin(new RenderPlugin { Device = device });
 		using var render = _app.GetResource<RenderApp>();
-		var surface = render.App.GetResource<WindowSurface>();
+		var surface = render.App.GetResource<WindowSurfaces>().Primary;
 		_app.Update();
 		var handle = Primary().Window.Handle;
 		Assert.Equal((WindowSystem.Win32, 1), (handle.System, surface.Presented));

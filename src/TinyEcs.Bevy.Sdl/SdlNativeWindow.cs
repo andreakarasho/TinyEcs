@@ -31,6 +31,7 @@ internal sealed unsafe class SdlNativeWindow : IDisposable
 			| (driver == "cocoa" ? SDL_WindowFlags.SDL_WINDOW_METAL : 0));
 		if (Native == null)
 			throw Failed("SDL could not open a window");
+		Id = SDL_GetWindowID(Native);
 
 		var props = SDL_GetWindowProperties(Native);
 		switch (driver)
@@ -64,6 +65,9 @@ internal sealed unsafe class SdlNativeWindow : IDisposable
 		Measure();
 	}
 
+	/// <summary>What events call it.</summary>
+	public SDL_WindowID Id { get; }
+
 	/// <summary>Null once disposed.</summary>
 	public SDL_Window* Native { get; private set; }
 
@@ -77,7 +81,10 @@ internal sealed unsafe class SdlNativeWindow : IDisposable
 	public Vector2 Mouse => _mouse / _coordinates;
 
 	/// <summary>Whether the mouse is over it, or locked to it.</summary>
-	public bool HasMouse => _isInside || _has.CursorGrabMode == CursorGrabMode.Locked;
+	public bool HasMouse => _isInside || IsLocked;
+
+	/// <summary>Whether the mouse is locked to it, or will be when it has the focus.</summary>
+	public bool IsLocked => _has.CursorGrabMode == CursorGrabMode.Locked;
 
 	/// <summary>How far the mouse moved while it was locked, in logical pixels, since this was last asked.</summary>
 	public Vector2 TakeMotion()
@@ -210,7 +217,7 @@ internal sealed unsafe class SdlNativeWindow : IDisposable
 	/// <summary>The mouse moved over it.</summary>
 	public void Moved(in SDL_MouseMotionEvent e)
 	{
-		if (_has.CursorGrabMode == CursorGrabMode.Locked)
+		if (IsLocked)
 		{
 			_motion += new Vector2(e.xrel, e.yrel);
 			return;

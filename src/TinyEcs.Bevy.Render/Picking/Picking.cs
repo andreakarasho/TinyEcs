@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -146,8 +147,8 @@ public struct PickingPlugin : IPlugin
 
 		app.AddSystem((
 			Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
-			Res<MouseInput> mouse, Res<ClearColor> clear, Res<PickingSettings> settings, ResMut<PointerRays> rays) =>
-			rays.Value.Find(cameras, settings.Value.IsEnabled && mouse.Value.IsInside ? mouse.Value.Position : null, clear.Value.Value))
+			Res<MouseInput> mouse, Res<ClearColor> clear, Res<PickingSettings> settings, Query<View<Window>, With<PrimaryWindow>> primary, ResMut<PointerRays> rays) =>
+			rays.Value.Find(cameras, settings.Value.IsEnabled && mouse.Value.IsInside ? mouse.Value.Position : null, mouse.Value.Window, PrimaryOf(primary), clear.Value.Value))
 			.InStage(PickingStage).InSet(PickingSystems.Rays).Build();
 
 		var world = app.GetWorld();
@@ -155,6 +156,14 @@ public struct PickingPlugin : IPlugin
 			Query<View<Pickable>> pickables, Query<View<Parent>> parents, Local<PointerState> state) =>
 			state.Value.Update(world, commands, hits.Value, map.Value, settings.Value, mouse.Value, time.Value.Total, pickables, parents))
 			.InStage(PickingStage).InSet(PickingSystems.Hover).Build();
+	}
+
+	/// <summary>The entity of the primary window; 0 without one.</summary>
+	internal static ulong PrimaryOf(Query<View<Window>, With<PrimaryWindow>> windows)
+	{
+		foreach (var (entity, _) in windows)
+			return entity.Ref;
+		return 0;
 	}
 }
 
@@ -182,8 +191,10 @@ internal sealed class PointerRays
 
 	/// <param name="cameras">All.</param>
 	/// <param name="pointer">In the window, in logical pixels; null for nowhere.</param>
+	/// <param name="window">That window, or 0 for the primary one.</param>
+	/// <param name="primary">The primary one, or 0.</param>
 	/// <param name="clear">Of cameras that do not choose their own.</param>
-	public void Find(Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras, Vector2? pointer, Color clear)
+	public void Find(Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras, Vector2? pointer, ulong window, ulong primary, Color clear)
 	{
 		Entries.Clear();
 		if (pointer is not { } at)
@@ -192,7 +203,7 @@ internal sealed class PointerRays
 		{
 			ref readonly var camera = ref cameraPtr.Ref;
 			var within = at - camera.LogicalViewportOffset;
-			if (!camera.Draws || camera.Kind == Camera.Marker.None || camera.Target.Image != default
+			if (!camera.Draws || camera.Kind == Camera.Marker.None || camera.Target.Image != default || !RenderTarget.IsSameWindow(camera.Target.Window, window, primary)
 				|| !(within.X >= 0 && within.Y >= 0 && within.X < camera.LogicalViewportSize.X && within.Y < camera.LogicalViewportSize.Y)
 				|| camera.ViewportToWorld(global.Ref, at, out var length) is not { } ray)
 				continue;

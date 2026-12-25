@@ -3,7 +3,7 @@ using System.Numerics;
 namespace TinyEcs.Bevy.Windowing;
 
 /// <summary>
-/// A window, on the entity that also has <see cref="PrimaryWindow"/>. Write a field and the real window follows at the start of the next frame.
+/// A window: an entity that gets one opens it at the start of the next frame, and one that is despawned or loses it closes it. Write a field and the real window follows at the start of the next frame.
 /// Its host keeps what the user can change too as the real window has it; what the system refuses is put back.
 /// </summary>
 public struct Window
@@ -64,7 +64,7 @@ public struct Window
 		(int)MathF.Round(LogicalSize.Y * ScaleFactor, MidpointRounding.AwayFromZero));
 }
 
-/// <summary>Marks the main window.</summary>
+/// <summary>Marks the main window, the only one that programs with one have: what names no window means this one.</summary>
 public struct PrimaryWindow;
 
 /// <summary>Whether a window fills the screen.</summary>
@@ -238,10 +238,16 @@ public enum WindowSystem
 /// <summary>The native handles of a window.</summary>
 public readonly record struct WindowHandle(WindowSystem System, nint Window, nint Display);
 
-/// <summary>What happened to the window.</summary>
+/// <summary>
+/// Event: the user asked to close a window, the primary one too. It stays open until its entity is despawned.
+/// </summary>
+/// <param name="Window">The entity of the window.</param>
+public readonly record struct WindowCloseRequested(ulong Window);
+
+/// <summary>What happened to the primary window.</summary>
 public sealed class WindowEvents
 {
-	/// <summary>The user asked to close it.</summary>
+	/// <summary>The user asked to close it, or to end the program.</summary>
 	public bool CloseRequested;
 	/// <summary>The last new logical size.</summary>
 	public Vector2? Resized;

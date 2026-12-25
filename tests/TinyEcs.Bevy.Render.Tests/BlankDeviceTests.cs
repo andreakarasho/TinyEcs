@@ -930,7 +930,7 @@ public sealed class BlankDeviceTests
 		private readonly BlankDevice _device;
 		private readonly Painter _painter = new();
 		private readonly List<ulong> _things = [];
-		private readonly ulong _window;
+		private readonly ulong _window, _second;
 		private ulong _mask;
 		private readonly Handle<Image> _page;
 		private int _z;
@@ -965,6 +965,8 @@ public sealed class BlankDeviceTests
 			if (where == UiTarget.ImageOfACamera)
 				_h.SpawnCamera(-1, ClearColorConfig.Default, target: _page);
 			World.Entity().Set(new Camera2d());
+			_second = World.Entity().Set(new Window { LogicalSize = new(100, 80), Handle = new(WindowSystem.Win32, 2, 1) }).ID;
+			World.Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Window = _second } });
 			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
@@ -1113,6 +1115,7 @@ public sealed class BlankDeviceTests
 		public void ChangeEverything()
 		{
 			World.Get<Window>(_window).LogicalSize = new(400, 300);
+			World.Get<Window>(_second).LogicalSize = new(150, 120);
 			foreach (var handle in All<Image>())
 			{
 				var image = Assets<Image>().GetMut(handle);
@@ -1190,14 +1193,15 @@ public sealed class BlankDeviceTests
 		public void Frame()
 		{
 			_device.Calls.Clear();
+			_device.Labels.Clear();
 			if (World.Exists(_mask))
 				World.Get<Transform>(_mask).Translation.X += 0.1f;
 			_h.Frame();
 			Assert.Empty(_h.Errors);
 			Assert.Empty(_device.Mistakes);
 			Assert.True(_device.Draws > 0);
-			Assert.Contains("Present", _device.Calls);
-			Passes.UnionWith(_device.Passes);
+			Assert.Equal(2, _device.Calls.Count(call => call == "Present"));
+			Passes.UnionWith(_device.Labels);
 		}
 
 		public void Update() => _h.Frame();
@@ -1243,7 +1247,7 @@ public sealed class BlankDeviceTests
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
-		Assert.Contains("ui", device.Passes); // in the last frame too
+		Assert.Contains("ui", device.Labels); // in the last frame too
 		// Only where there is a near plane that is in the way.
 		Assert.Equal(hasDepthClamp, device.Clamping.Count > 0);
 	}

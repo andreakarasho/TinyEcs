@@ -8,14 +8,22 @@ using static SDL.SDL3;
 
 namespace TinyEcs.Bevy.Sdl;
 
-/// <summary>The SDL window of <see cref="SdlWindowPlugin"/>, a resource. Dispose it after the last <c>App.Update</c>, on the same thread.</summary>
+/// <summary>The SDL windows of <see cref="SdlWindowPlugin"/>, a resource. Dispose it after the last <c>App.Update</c>, on the same thread.</summary>
 public sealed unsafe class SdlWindow : IDisposable
 {
 	private const int KeyCount = 256; // KeyCode ends at 254
 
-	private readonly SdlNativeWindow _window;
+	private readonly App _app;
 	private readonly World _world;
-	private readonly ulong _entity;
+	private readonly bool _hidden;
+	// By their entities. Null for one that SDL could not open: it is not tried again.
+	private readonly List<(ulong Entity, SdlNativeWindow? Window)> _windows = [];
+	// Those whose entity is gone, hidden until the next pump: what draws lets go of them in the frame between.
+	private readonly List<SdlNativeWindow> _closing = [];
+	private SdlNativeWindow? _primary;
+	// The one that the mouse is in, or was last.
+	private (ulong Entity, SdlNativeWindow Window)? _ofMouse;
+	private bool _isDisposed;
 
 	// Of all windows of the program: SDL has one cursor.
 	private readonly SDL_Cursor*[] _cursors = new SDL_Cursor*[(int)SDL_SystemCursor.SDL_SYSTEM_CURSOR_COUNT];
@@ -27,39 +35,59 @@ public sealed unsafe class SdlWindow : IDisposable
 	private MouseButtons _buttonsDown, _buttonsPressed;
 	private long _firstPump, _lastPump;
 
-	internal SdlWindow(World world, Window window, bool hidden)
+	internal SdlWindow(App app, Window window, bool hidden)
 	{
 		if (!SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO))
 			throw new InvalidOperationException($"SDL could not start video: {SDL_GetError()}");
 		try
 		{
-			_window = new(window, hidden);
+			_primary = new(window, hidden);
 		}
 		catch
 		{
 			SDL_QuitSubSystem(SDL_InitFlags.SDL_INIT_VIDEO);
 			throw;
 		}
-		_window.WriteTo(ref window);
-		_world = world;
-		_entity = world.Entity().Set(window).Set<PrimaryWindow>().ID;
+		_primary.WriteTo(ref window);
+		(_app, _world, _hidden) = (app, app.GetWorld(), hidden);
+		_windows.Add((_world.Entity().Set(window).Set<PrimaryWindow>().ID, _primary));
 	}
 
-	/// <summary>Null once disposed.</summary>
-	internal SDL_Window* Native => _window.Native;
+	/// <summary>That of the primary window; null when there is none.</summary>
+	internal SDL_Window* Native => _primary is null ? null : _primary.Native;
+
+	/// <summary>That of a window; null when there is none.</summary>
+	internal SDL_Window* NativeOf(ulong entity)
+	{
+		foreach (var (known, window) in _windows)
+		{
+			if (known == entity && window is not null)
+				return window.Native;
+		}
+		return null;
+	}
 
 	/// <summary>Null unless <see cref="SdlWindowPlugin.Gamepads"/> asked for them and SDL could start them.</summary>
 	internal SdlGamepads? Gamepads { get; set; }
 
-	/// <summary>Closes the window and quits SDL video. What draws to the window goes first.</summary>
+	/// <summary>Closes the windows and quits SDL video. What draws to them goes first.</summary>
 	public void Dispose()
 	{
-		if (Native == null)
+		if (_isDisposed)
 			return;
-		if (_world.Exists(_entity) && _world.Has<Window>(_entity))
-			_world.Get<Window>(_entity).Handle = default; // nothing may present to it any more
+		_isDisposed = true;
 		Gamepads?.Dispose();
-		_window.Dispose();
+		foreach (var (entity, window) in _windows)
+		{
+			if (_world.Exists(entity) && _world.Has<Window>(entity))
+				_world.Get<Window>(entity).Handle = default; // nothing may present to it any more
+			window?.Dispose();
+		}
+		foreach (var window in _closing)
+			window.Dispose();
+		_windows.Clear();
+		_closing.Clear();
+		_primary = null;
 		foreach (var cursor in _cursors)
 		{
 			if (cursor != null)
@@ -69,20 +97,15 @@ public sealed unsafe class SdlWindow : IDisposable
 	}
 
 	internal void Pump(Query<Data<Window>> windows, ResMut<Time> time, ResMut<MouseInput> mouse, ResMut<KeyboardInput> keyboard,
-		ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events)
+		ResMut<GamepadInput> gamepads, EventWriter<CharInput> text, ResMut<WindowEvents> events, EventWriter<WindowCloseRequested> closeRequests)
 	{
-		if (Native == null)
+		if (_isDisposed)
 			return;
 
-		if (windows.TryGet(_entity, out var requested))
-		{
-			requested.Deconstruct(out var window);
-			_window.Apply(in window.Ref);
-			ShowCursor(in window.Ref);
-		}
+		Follow(windows);
 
 		var wheel = 0f;
-		var lostFocus = false; // even when it is back by now
+		SdlNativeWindow? lostFocus = null; // even when it is back by now
 		SDL_Event e;
 		while (SDL_PollEvent(&e))
 		{
@@ -101,7 +124,14 @@ public sealed unsafe class SdlWindow : IDisposable
 					SendText(e.text.text, text);
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
-					_window.Moved(in e.motion);
+					if (Find(e.motion.windowID) is { } under)
+					{
+						// Free while its window has no focus, but not to go anywhere in it.
+						if (under.Window.IsLocked && !under.Window.IsFocused && _windows.Count > 1)
+							break;
+						under.Window.Moved(in e.motion);
+						_ofMouse = under;
+					}
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN:
 					var button = ((MouseButton)e.button.button).ToFlag(); // SDL numbers them the same way
@@ -115,19 +145,32 @@ public sealed unsafe class SdlWindow : IDisposable
 					wheel += e.wheel.y;
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE:
-					_window.Left();
+					Find(e.window.windowID)?.Window.Left();
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED:
-					_window.IsFocused = true;
+					if (Find(e.window.windowID) is { } gained)
+					{
+						gained.Window.IsFocused = true;
+						if (lostFocus != gained.Window)
+							lostFocus = null; // it went from one of ours to another
+					}
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
-					_window.IsFocused = false;
-					lostFocus = true;
+					if (Find(e.window.windowID) is not { } lost)
+						break;
+					lost.Window.IsFocused = false;
+					lostFocus = lost.Window;
 					Array.Clear(_keysDown);
 					Array.Clear(_keysPressed);
 					_buttonsDown = _buttonsPressed = MouseButtons.None;
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+					if (Find(e.window.windowID) is { } closed)
+					{
+						closeRequests.Send(new(closed.Entity));
+						events.Value.CloseRequested |= closed.Window == _primary;
+					}
+					break;
 				case SDL_EventType.SDL_EVENT_QUIT:
 					events.Value.CloseRequested = true;
 					break;
@@ -137,15 +180,24 @@ public sealed unsafe class SdlWindow : IDisposable
 			}
 		}
 
-		var oldSize = _window.LogicalSize;
-		_window.Measure();
-		if (_window.LogicalSize != oldSize)
-			events.Value.Resized = _window.LogicalSize;
-		if (windows.TryGet(_entity, out var current))
+		var isFocused = false;
+		foreach (var (entity, native) in _windows)
 		{
-			current.Deconstruct(out var window);
-			if (_window.WriteTo(ref window.Ref))
-				windows.SetChanged<Window>(_entity);
+			if (native is null)
+				continue;
+			var oldSize = native.LogicalSize;
+			native.Measure();
+			if (native == _primary && native.LogicalSize != oldSize)
+				events.Value.Resized = native.LogicalSize;
+			if (windows.TryGet(entity, out var current))
+			{
+				current.Deconstruct(out var window);
+				if (native.WriteTo(ref window.Ref))
+					windows.SetChanged<Window>(entity);
+			}
+			isFocused |= native.IsFocused;
+			if (native.IsLocked && native.IsFocused)
+				_ofMouse = (entity, native);
 		}
 
 		var now = Stopwatch.GetTimestamp();
@@ -155,7 +207,8 @@ public sealed unsafe class SdlWindow : IDisposable
 		time.Value.Total = (float)Stopwatch.GetElapsedTime(_firstPump, now).TotalMilliseconds;
 		_lastPump = now;
 
-		mouse.Value.SetSnapshot(_window.Mouse, _buttonsDown | _buttonsPressed, wheel, _window.IsFocused, _window.HasMouse, _window.TakeMotion());
+		var (ofMouse, withMouse) = _ofMouse ?? default;
+		mouse.Value.SetSnapshot(withMouse?.Mouse ?? mouse.Value.Position, _buttonsDown | _buttonsPressed, wheel, isFocused, withMouse is { HasMouse: true }, withMouse?.TakeMotion() ?? default, ofMouse);
 		mouse.Value.Update(time.Value.Total);
 		_buttonsPressed = MouseButtons.None;
 
@@ -164,12 +217,84 @@ public sealed unsafe class SdlWindow : IDisposable
 		for (var i = 1; i < KeyCount; i++)
 			if (_keysDown[i] || _keysPressed[i])
 				pressed[count++] = (KeyCode)i;
-		keyboard.Value.SetSnapshot(pressed[..count], _window.IsFocused);
+		keyboard.Value.SetSnapshot(pressed[..count], isFocused);
 		keyboard.Value.Update(time.Value.Total);
 		Array.Clear(_keysPressed);
 
 		Gamepads?.ReadFirstAxes(gamepads.Value);
-		gamepads.Value.Update(time.Value.Total, _window.IsFocused && !lostFocus);
+		gamepads.Value.Update(time.Value.Total, isFocused && lostFocus is null);
+	}
+
+	// Opens, changes and closes windows as their entities say.
+	private void Follow(Query<Data<Window>> windows)
+	{
+		foreach (var window in _closing)
+			window.Dispose();
+		_closing.Clear();
+		for (var i = _windows.Count - 1; i >= 0; i--)
+		{
+			var (entity, window) = _windows[i];
+			if (windows.Contains(entity))
+				continue;
+			_windows.RemoveAt(i);
+			if (_ofMouse?.Entity == entity)
+				_ofMouse = null;
+			if (window is null)
+				continue;
+			SDL_HideWindow(window.Native);
+			_closing.Add(window);
+		}
+
+		_primary = null;
+		foreach (var (entity, window) in windows)
+		{
+			var native = Open(entity.Ref, in window.Ref);
+			if (native is not null && _world.Has<PrimaryWindow>(entity.Ref))
+				_primary ??= native;
+		}
+		// The cursor is that of the window it is in.
+		var ofCursor = _ofMouse is { Window.HasMouse: true } withMouse ? withMouse.Window : _primary;
+		foreach (var (entity, native) in _windows)
+		{
+			if (native == ofCursor && native is not null && windows.TryGet(entity, out var row))
+			{
+				row.Deconstruct(out var window);
+				ShowCursor(in window.Ref);
+			}
+		}
+	}
+
+	private SdlNativeWindow? Open(ulong entity, in Window window)
+	{
+		foreach (var (known, native) in _windows)
+		{
+			if (known != entity)
+				continue;
+			native?.Apply(in window);
+			return native;
+		}
+		SdlNativeWindow? opened = null;
+		try
+		{
+			opened = new(window, _hidden);
+		}
+		catch (InvalidOperationException error)
+		{
+			_app.ReportError(nameof(SdlWindowPlugin), error);
+		}
+		_windows.Add((entity, opened));
+		return opened;
+	}
+
+	// Whose an event is: the primary one's when it names none. None for a window that is closing, or that is not ours.
+	private (ulong Entity, SdlNativeWindow Window)? Find(SDL_WindowID id)
+	{
+		foreach (var (entity, window) in _windows)
+		{
+			if (window is not null && (id == 0 ? window == _primary : window.Id == id))
+				return (entity, window);
+		}
+		return null;
 	}
 
 	private void ShowCursor(in Window window)
