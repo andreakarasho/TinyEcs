@@ -60,6 +60,15 @@ internal sealed class FreeRanges(int capacity)
 	}
 }
 
+/// <summary>What only some meshes have for each vertex: the third part of <see cref="MeshBuffers"/>, the fourth, or both.</summary>
+[Flags]
+internal enum MeshExtras : byte
+{
+	None,
+	Joints = 1,
+	Uvs1 = 2,
+}
+
 /// <summary>A part of one of the <see cref="MeshBuffers"/>.</summary>
 /// <param name="Buffer">Which one.</param>
 /// <param name="First">Where it begins, in vertices or indices.</param>
@@ -67,27 +76,27 @@ internal sealed class FreeRanges(int capacity)
 internal readonly record struct MeshPlace(int Buffer, int First, int Count);
 
 /// <summary>
-/// A few buffers for the vertices of all meshes, or for their indices. None of them ever grows: when all of a kind, with joints or without, are full there is another one, twice as large as the largest of these,
+/// A few buffers for the vertices of all meshes, or for their indices. None of them ever grows: when all with the same <see cref="MeshExtras"/> are full there is another one, twice as large as the largest of these,
 /// so that nothing has to be copied or bound anew.
 /// </summary>
 /// <param name="device">Makes them.</param>
 /// <param name="usage">What they are for.</param>
 /// <param name="parts">
-/// What there is of each vertex, and its bytes. Each part has a buffer of its own, and is at the same place in it, so one base vertex does for all. The third is that of the joints,
-/// which only those have that are asked for with it: the meshes with joints or morph targets.
+/// What there is of each vertex, and its bytes. Each part has a buffer of its own, and is at the same place in it, so one base vertex does for all. The third is that of the joints, and the fourth
+/// that of the second UVs: only those have them that are asked for with these <see cref="MeshExtras"/>.
 /// </param>
 internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params (string Label, int Stride)[] parts) : IDisposable
 {
 	// Bytes of the part that takes the most.
 	private const int First = 1 << 20, Most = 256 << 20;
-	// Of the parts.
-	private const int Joints = 2;
+	// Of the parts, that all have.
+	private const int Usual = 2;
 
-	/// <param name="Parts">One for each part.</param>
+	/// <param name="Parts">One for each part, or none.</param>
+	/// <param name="Extras">Which parts there are after the usual ones.</param>
 	/// <param name="IsUsual">Whether it has the room that was its turn, not that of the one mesh it was made for.</param>
-	private sealed record Shared(BufferId[] Parts, int Room, bool IsUsual)
+	private sealed record Shared(BufferId[] Parts, MeshExtras Extras, int Room, bool IsUsual)
 	{
-		public bool HasJoints => Parts.Length > Joints;
 		public readonly FreeRanges Free = new(Room);
 	}
 
@@ -99,29 +108,29 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 	/// <param name="part">Of the vertex.</param>
 	public BufferId this[int buffer, int part] => _buffers[buffer]!.Parts[part];
 
-	/// <summary>Whether a place, or default, has room for <paramref name="count"/> vertices or indices, more than 0, and the joints of them or none.</summary>
-	public bool Fits(int count, bool hasJoints, in MeshPlace place) => count <= place.Count && _buffers[place.Buffer]!.HasJoints == hasJoints;
+	/// <summary>Whether a place, or default, has room for <paramref name="count"/> vertices or indices, more than 0, and just these parts of them.</summary>
+	public bool Fits(int count, MeshExtras extras, in MeshPlace place) => count <= place.Count && _buffers[place.Buffer]!.Extras == extras;
 
 	/// <summary>Finds room for <paramref name="count"/> vertices or indices. A place that <see cref="Fits"/> stays; else it is given back, what was in it is lost, and the new one has twice its room if it was too small and that can be had.</summary>
 	/// <param name="count">How many, more than 0.</param>
 	/// <param name="name">Names the mesh in errors.</param>
-	/// <param name="hasJoints">Whether each vertex has the third part.</param>
+	/// <param name="extras">Which parts each vertex has besides.</param>
 	/// <param name="place">Its place, or default.</param>
 	/// <returns>False when they are too large or the GPU refused a buffer for them, which was reported.</returns>
-	public bool TryPlace(int count, string name, bool hasJoints, ref MeshPlace place)
+	public bool TryPlace(int count, string name, MeshExtras extras, ref MeshPlace place)
 	{
 		if (!device.CanWrite(count, _stride))
 		{
 			device.Errors.Add(name, RenderDevice.TooLarge);
 			return false;
 		}
-		if (Fits(count, hasJoints, place))
+		if (Fits(count, extras, place))
 			return true;
 		// One that grew once may do so in each frame, and should not move each time.
 		var wanted = count > place.Count ? Math.Max(count, place.Count * 2) : count;
 		// First, as it may grow into the gap beside it.
 		Give(place);
-		var isPlaced = TryTake(wanted, hasJoints, out place) || TryTake(count, hasJoints, out place) || TryMake(count, wanted, name, hasJoints, out place);
+		var isPlaced = TryTake(wanted, extras, out place) || TryTake(count, extras, out place) || TryMake(count, wanted, name, extras, out place);
 		ReleaseEmpty();
 		return isPlaced;
 	}
@@ -153,11 +162,11 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 			_buffers[place.Buffer]!.Free.Give(place.First, place.Count);
 	}
 
-	private bool TryTake(int count, bool hasJoints, out MeshPlace place)
+	private bool TryTake(int count, MeshExtras extras, out MeshPlace place)
 	{
 		for (var i = 0; i < _buffers.Count; i++)
 		{
-			if (_buffers[i] is { } buffer && buffer.HasJoints == hasJoints && buffer.Free.TryTake(count, out var first))
+			if (_buffers[i] is { } buffer && buffer.Extras == extras && buffer.Free.TryTake(count, out var first))
 			{
 				place = new(i, first, count);
 				return true;
@@ -167,22 +176,24 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		return false;
 	}
 
-	// Makes another buffer, twice as large as those of its kind: with joints or without. One mesh that is larger than that would be gets one of its own size, or of twice what it had when it grew, and so does one for which the GPU refused more.
-	private bool TryMake(int count, int wanted, string name, bool hasJoints, out MeshPlace place)
+	// Makes another buffer, twice as large as those of its kind. One mesh that is larger than that would be gets one of its own size, or of twice what it had when it grew, and so does one for which the GPU refused more.
+	private bool TryMake(int count, int wanted, string name, MeshExtras extras, out MeshPlace place)
 	{
 		place = default;
 		var most = (int)(Math.Min(Most, device.MaxBufferSize) / (ulong)_stride);
 		var usual = Math.Min(First / _stride, most);
 		foreach (var buffer in _buffers)
 		{
-			if (buffer is { IsUsual: true } && buffer.HasJoints == hasJoints)
+			if (buffer is { IsUsual: true } && buffer.Extras == extras)
 				usual = Math.Max(usual, Math.Min(buffer.Room * 2, most));
 		}
 
 		var room = Math.Max(usual, (ulong)wanted * (ulong)_stride <= device.MaxBufferSize ? wanted : count);
-		var made = new BufferId[hasJoints ? parts.Length : Math.Min(parts.Length, Joints)];
+		var made = new BufferId[parts.Length];
 		for (var i = 0; i < made.Length; i++)
 		{
+			if (i >= Usual && ((int)extras >> i - Usual & 1) == 0)
+				continue;
 			var began = device.Errors.Count;
 			// With less room than those before it, the rest of those stays unused.
 			made[i] = device.CreateBuffer(parts[i].Label, usage, parts[i].Stride, count, ref room);
@@ -193,7 +204,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 			return false;
 		}
 
-		Shared shared = new(made, room, room == usual);
+		Shared shared = new(made, extras, room, room == usual);
 		var at = _buffers.IndexOf(null);
 		if (at < 0)
 		{
@@ -207,7 +218,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		return true;
 	}
 
-	// All but the last one there is with joints, and the last without, so that a mesh that comes and goes does not make one each time. One that was made for a single mesh may be very large, and goes too.
+	// All but the last one of each kind, so that a mesh that comes and goes does not make one each time. One that was made for a single mesh may be very large, and goes too.
 	private void ReleaseEmpty()
 	{
 		for (var i = 0; i < _buffers.Count; i++)
@@ -216,7 +227,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 				continue;
 			var live = 0;
 			foreach (var buffer in _buffers)
-				live += buffer is not null && buffer.HasJoints == empty.HasJoints ? 1 : 0;
+				live += buffer is not null && buffer.Extras == empty.Extras ? 1 : 0;
 			if (live == 1 && empty.IsUsual)
 				continue;
 			Release(empty.Parts);

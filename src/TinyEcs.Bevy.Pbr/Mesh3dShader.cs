@@ -40,12 +40,22 @@ internal static class Mesh3dShader
 			@location(13) tinyecs_list: u32,
 			@location(14) tinyecs_vertex: u32,
 		#else
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+			// The part of the lightmap that is its own, from and to, and whether it is looked up as bicubic.
+			@location(9) tinyecs_lightmap_rect: vec4f,
+			@location(10) tinyecs_lightmap_is_bicubic: u32,
+			@location(11) uv_b: vec2f,
+		#endif
+		#else
 		#ifdef PREPASS
 			// Where it was in the last frame.
 			@location(9) previous_x_axis: vec3f,
 			@location(10) previous_y_axis: vec3f,
 			@location(11) previous_z_axis: vec3f,
 			@location(12) previous_origin: vec3f,
+		#endif
 		#endif
 		#endif
 		}
@@ -69,6 +79,14 @@ internal static class Mesh3dShader
 		#ifdef TRANSMISSION
 			// How much the mesh is scaled along its normal.
 			@location(8) tinyecs_scale: f32,
+		#endif
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+			// Where its lightmap is looked up.
+			@location(9) tinyecs_lightmap_uv: vec2f,
+			@location(10) @interpolate(flat) tinyecs_lightmap_is_bicubic: u32,
+		#endif
 		#endif
 		}
 
@@ -140,7 +158,12 @@ internal static class Mesh3dShader
 			let last = tinyecs_bend(in.tinyecs_skin_before, in.joints, in.weights);
 			let previous = vec4f(mat3x3f(last[0], last[1], last[2]) * before + last[3], 1);
 		#else
+		#ifdef LIGHTMAP
+			// Its light is made for where it is: only the camera moves.
+			let previous = world;
+		#else
 			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
+		#endif
 		#endif
 		#endif
 		#ifdef TRANSMISSION
@@ -153,6 +176,12 @@ internal static class Mesh3dShader
 		#endif
 		#ifdef TRANSMISSION
 				length(across * axes),
+		#endif
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+				mix(in.tinyecs_lightmap_rect.xy, in.tinyecs_lightmap_rect.zw, in.uv_b), in.tinyecs_lightmap_is_bicubic,
+		#endif
 		#endif
 			);
 		}

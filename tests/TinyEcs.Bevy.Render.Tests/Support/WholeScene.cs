@@ -62,6 +62,12 @@ internal static class WholeScene
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
 
+		var plastered = Mesh.Cuboid();
+		plastered.Uvs1 = plastered.Uvs;
+		foreach (var (material, at, isBicubic) in new[] { (all, new Vector3(-0.6f, 0.4f, -1.8f), false), (all, new(-1.4f, 0.4f, -2.2f), true), (Color.Srgb(0.8f, 0.8f, 0.4f, 0.5f), new(0.9f, 0.4f, -1.6f), false) })
+			world.Entity(Add(plastered, material with { NormalMapTexture = default, LightmapExposure = 500 }, at, new(0.5f)))
+				.Set(new Lightmap { Image = photo, UvRect = new() { Min = isBicubic ? new(0.5f) : default, Max = Vector2.One }, BicubicSampling = isBicubic });
+
 		if (hasJoints)
 		{
 			app.AddPlugin(new AnimationPlugin());

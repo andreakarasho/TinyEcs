@@ -233,6 +233,7 @@ public sealed class ClearcoatTests : LitScene
 		h.Frame();
 		Assert.Contains(device.Shaders, shader => shader.Contains("struct StandardMaterialUniform"));
 		Assert.Empty(Named());
+		Assert.DoesNotContain(device.Shaders, shader => shader.Contains("lightmap"));
 
 		h.App.GetResource<Assets<StandardMaterial>>().GetMut(material) = new() { Clearcoat = 1, AnisotropyStrength = 1, DepthMap = white, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), DiffuseTransmission = 1, SpecularTransmission = 1, ThicknessTexture = white };
 		h.Frame();

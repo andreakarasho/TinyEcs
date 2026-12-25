@@ -178,6 +178,10 @@ internal static class PbrShader
 		#ifdef SPECULAR_TRANSMISSION
 			tinyecs_pixel: vec2f,
 		#endif
+		#ifdef LIGHTMAP
+			// What comes to the surface from all around, in place of what the surroundings send.
+			lightmap_light: vec3f,
+		#endif
 		}
 
 		fn pbr_input_new() -> PbrInput {
@@ -202,8 +206,41 @@ internal static class PbrShader
 		#ifdef SPECULAR_TRANSMISSION
 				vec2f(0),
 		#endif
+		#ifdef LIGHTMAP
+				vec3f(0),
+		#endif
 			);
 		}
+
+		#ifdef LIGHTMAP
+		// lightmap.wesl of Bevy 0.20 (MIT or Apache-2.0, bevy.org), written anew.
+		@group(1) @binding(1) var tinyecs_lightmap: texture_2d<f32>;
+		@group(1) @binding(2) var tinyecs_lightmap_sampler: sampler;
+
+		// The light of the lightmap of a mesh, for the lightmap_light of a PbrInput.
+		fn tinyecs_lightmap_light(in: VertexOutput, exposure: f32) -> vec3f {
+			let uv = in.tinyecs_lightmap_uv;
+			if (in.tinyecs_lightmap_is_bicubic == 0) {
+				return textureSampleLevel(tinyecs_lightmap, tinyecs_lightmap_sampler, uv, 0).rgb * exposure;
+			}
+			// The 16 pixels around, by a cubic B-spline, with four looks at two by two: https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-20-fast-third-order-texture-filtering
+			let size = vec2f(textureDimensions(tinyecs_lightmap));
+			let at = uv * size + 0.5;
+			let a = fract(at);
+			let left = 1 - a;
+			let w0 = left * left * left / 6;
+			let w1 = (4 - a * a * (6 - 3 * a)) / 6;
+			let w3 = a * a * a / 6;
+			let g0 = w0 + w1;
+			let g1 = 1 - g0;
+			let near = (floor(at) + w1 / g0 - 1.5) / size;
+			let far = (floor(at) + w3 / g1 + 0.5) / size;
+			return exposure * (g0.y * (g0.x * textureSampleLevel(tinyecs_lightmap, tinyecs_lightmap_sampler, near, 0).rgb
+					+ g1.x * textureSampleLevel(tinyecs_lightmap, tinyecs_lightmap_sampler, vec2f(far.x, near.y), 0).rgb)
+				+ g1.y * (g0.x * textureSampleLevel(tinyecs_lightmap, tinyecs_lightmap_sampler, vec2f(near.x, far.y), 0).rgb
+					+ g1.x * textureSampleLevel(tinyecs_lightmap, tinyecs_lightmap_sampler, far, 0).rgb));
+		}
+		#endif
 
 		fn calculate_view(world_position: vec4f) -> vec3f {
 			return tinyecs_to_camera(world_position.xyz);
@@ -464,7 +501,12 @@ internal static class PbrShader
 			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level)).rgb;
 			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, tinyecs_to_environment(towards), floor(level) + 1).rgb;
 			let radiance = mix(sharp, blurred, fract(level));
+		#ifdef LIGHTMAP
+			// That is in the lightmap already.
+			let irradiance = vec3f(0);
+		#else
 			let irradiance = textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(input.N), 0).rgb;
+		#endif
 
 			// Of each by itself, as the formula is not linear in F0.
 			let Ems = 1 - (input.F_ab.x + input.F_ab.y);
@@ -700,6 +742,9 @@ internal static class PbrShader
 		#ifdef CLEARCOAT
 			light += tinyecs_clearcoat_environment(input, in.material.clearcoat_perceptual_roughness) * specular_occlusion;
 		#endif
+		#ifdef LIGHTMAP
+			light += in.lightmap_light * input.diffuse_color;
+		#endif
 			let cluster = tinyecs_clusters[tinyecs_cluster_of(in.world_position)];
 		#ifdef TRANSMISSION
 			var transmitted = vec3f(0);
@@ -849,6 +894,7 @@ internal static class PbrShader
 			thickness: f32,
 			ior: f32,
 			absorption: vec3f,
+			lightmap_exposure: f32,
 		}
 		@group(2) @binding(11) var<uniform> more: MoreOfIt;
 		#endif
@@ -1084,6 +1130,13 @@ internal static class PbrShader
 		#endif
 		#ifdef SPECULAR_TRANSMISSION
 				pbr_input.tinyecs_pixel = in.position.xy;
+		#endif
+		#endif
+		#ifdef LIGHTMAP
+		#ifdef LIGHTMAP_EXPOSURE
+				pbr_input.lightmap_light = tinyecs_lightmap_light(in, more.lightmap_exposure);
+		#else
+				pbr_input.lightmap_light = tinyecs_lightmap_light(in, 1);
 		#endif
 		#endif
 				pbr_input.material.base_color = alpha_discard(base_color);

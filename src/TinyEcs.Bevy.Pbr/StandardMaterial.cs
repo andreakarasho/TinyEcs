@@ -51,7 +51,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		public float Thickness;
 		public float Ior;
 		public Vector3 Absorption;
-		private readonly float _end;
+		public float LightmapExposure;
 	}
 
 	// The bits of IMaterial.Features. Each defines its name in s_features.
@@ -73,10 +73,11 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		SpecularTransmission = 2048,
 		SpecularTransmissionTexture = 4096,
 		ThicknessTexture = 8192,
+		LightmapExposure = 16384,
 	}
 
 	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING",
-		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE"];
+		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE", "LIGHTMAP_EXPOSURE"];
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
@@ -163,6 +164,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public float AttenuationDistance;
 	/// <summary>What white light has become after the <see cref="AttenuationDistance"/>. White.</summary>
 	public Color AttenuationColor;
+	/// <summary>Multiplies the light of a <see cref="Lightmap"/>, which is taken as it is in the image: in cd/m² with 1. 1.</summary>
+	public float LightmapExposure;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -177,6 +180,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		ParallaxDepthScale = 0.1f;
 		MaxParallaxLayerCount = 16;
 		Ior = 1.5f;
+		LightmapExposure = 1;
 		AttenuationDistance = float.PositiveInfinity;
 		CullMode = CullMode.Back;
 		FogEnabled = true;
@@ -227,6 +231,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 				used |= Features.Transmission | Features.SpecularTransmission | (SpecularTransmissionTexture != default ? Features.SpecularTransmissionTexture : 0);
 			if ((used & Features.Transmission) != 0 && ThicknessTexture != default)
 				used |= Features.ThicknessTexture;
+			if (LightmapExposure != 1)
+				used |= Features.LightmapExposure;
 			return used;
 		}
 	}
@@ -269,6 +275,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			Thickness = Thickness,
 			Ior = MathF.Max(Ior, 1),
 			Absorption = Absorption,
+			LightmapExposure = LightmapExposure,
 		});
 		BindIf(ref builder, used, Features.ClearcoatTexture, 12, ClearcoatTexture);
 		BindIf(ref builder, used, Features.ClearcoatRoughnessTexture, 14, ClearcoatRoughnessTexture);

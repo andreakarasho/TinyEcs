@@ -144,9 +144,12 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	/// <param name="variant">Of that material.</param>
 	/// <param name="more">The bind groups.</param>
 	/// <param name="buffers">The vertex buffers.</param>
-	/// <param name="withJoints">Whether <c>@group(1)</c> has the <see cref="JointBuffers"/>: then once <see cref="TryBindJoints"/> said yes.</param>
-	public int AddLayout(MaterialVariant variant, BindGroupLayoutId[] more, VertexBuffer[] buffers, bool withJoints = false)
-		=> _pipelines.AddLayout([_viewLayout, withJoints ? _jointLayout : _thresholdShape.Layout, variant.Shape.Layout, .. more], buffers);
+	/// <param name="first">Of <c>@group(1)</c>, when that has more than the threshold.</param>
+	public int AddLayout(MaterialVariant variant, BindGroupLayoutId[] more, VertexBuffer[] buffers, BindGroupLayoutId first = default)
+		=> _pipelines.AddLayout([_viewLayout, first.IsNull ? _thresholdShape.Layout : first, variant.Shape.Layout, .. more], buffers);
+
+	/// <summary>Of <c>@group(1)</c> with the <see cref="JointBuffers"/>, once <see cref="TryBindJoints"/> said yes.</summary>
+	public BindGroupLayoutId JointLayout => _jointLayout;
 
 	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/>, <see cref="MaterialTraits.Refracts"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
 	public uint ListVersion { get; private set; }
@@ -172,9 +175,13 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	}
 
 	/// <summary>Sets <c>@group(1)</c> and <c>@group(2)</c>.</summary>
-	public void Set(PassState pass, Material material, bool withJoints = false)
+	/// <param name="pass">The pass.</param>
+	/// <param name="material">One that is ready.</param>
+	/// <param name="withJoints">Whether the first has the <see cref="JointBuffers"/>.</param>
+	/// <param name="first">The first, when it is another one.</param>
+	public void Set(PassState pass, Material material, bool withJoints = false, BindGroupId first = default)
 	{
-		pass.SetBindGroup(1, withJoints ? JointsOf(material).Group : ThresholdOf(material).Group);
+		pass.SetBindGroup(1, first.IsNotNull ? first : withJoints ? JointsOf(material).Group : ThresholdOf(material).Group);
 		pass.SetBindGroup(2, material.Bindings.Group);
 	}
 

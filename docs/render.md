@@ -608,7 +608,7 @@ commands.Spawn()
 What follows is in the shader of a material only while it uses it, so nothing else pays for it. Each combination is a shader of its own, for which [DirectX 12 takes a moment](#known-limits) when it is first drawn:
 set the values that turn something on before the game plays, and do not let them reach 0 while it does.
 
-Each texture that a material adds to the five above counts: WebGPU promises 16 to a shader, and lights and those five take 11, with glass 12. Devices of today have room for many more. One that has not refuses the material, which is reported.
+Each texture that a material adds to the five above counts: WebGPU promises 16 to a shader, and lights and those five take 11, with glass 12, and a [lightmap](#lightmaps) is one more. Devices of today have room for many more. One that has not refuses the material, which is reported.
 
 ### Clearcoat and anisotropy
 
@@ -680,6 +680,30 @@ commands.Entity(camera).Insert(new ScreenSpaceTransmission { Steps = 2, Quality 
 - Light from behind comes through a leaf without shadows, as in Bevy, where a component can ask for them, which is not here. Glass casts the shadow of something solid.
 - Glass has no [ambient occlusion](#ambient-occlusion), and what is in front of it may show in its blur at the edges: Bevy leaves that out when the camera has a prepass.
 - It needs a GPU with `CanPrepass`, as all that `WgpuPlugin` opens are. Without that it is as with `Steps = 0`, which is reported.
+
+### Lightmaps
+
+A lightmap is light that was computed beforehand, by a program that bakes it: what bounces from wall to wall, or comes from large soft lamps. It is an image that is laid over a mesh by a second set of UVs:
+
+```csharp
+var wall = Mesh.Rectangle(4, 3);
+wall.Uvs1 = [new(1, 0), new(0, 0), new(0, 1), new(1, 1)];       // no two places of the surface have the same
+commands.Spawn()
+    .Insert(new Mesh3d { Mesh = meshes.Value.Add(wall) })
+    .Insert(new MeshMaterial3d<StandardMaterial> { Material = plaster })
+    .Insert(new Lightmap { Image = baked, UvRect = new() { Min = new(0, 0), Max = new(0.5f, 0.5f) } });
+```
+
+- **It is too dark?** The image has the light in cd/m², as the [exposure](#lights) of a camera takes it, so an image with values from 0 to 1 shows next to nothing. `StandardMaterial.LightmapExposure` multiplies it.
+  Light above 1 needs an image of floats, such as `Rgba16Float`. An 8-bit one is best linear, not sRGB, unless your program wrote it so.
+- `UvRect` is the part of the image that belongs to the entity. Things that share an image are drawn together, so put the light of many into one.
+- `BicubicSampling` looks at the image four times instead of once, and hides the steps of a coarse one.
+- It takes the place of the light that the [surroundings](#a-sky-and-the-light-from-it) send to the surface; what they mirror stays. Ambient light and all lamps are added: turn off for it those that are baked.
+- It is for what stands still. [TAA](#taa) and [motion blur](#motion-blur) take what has one not to move by itself.
+- A mesh without `Uvs1` is reported, and drawn without its lightmap. While the image is loading it is drawn without, too, and nothing is reported. What joints bend, or has a [face](animation.md#faces), never shows one.
+- `Uvs1` take 8 bytes for each vertex, only of meshes that have them. They are for lightmaps alone: all textures of a `StandardMaterial` use `Uvs`.
+- In a [material of your own](#a-3d-material-of-your-own) that is lit, this line shows it: `pbr_input.lightmap_light = tinyecs_lightmap_light(in, exposure);`, between `#ifdef LIGHTMAP` and `#endif`. A vertex shader of yours that reads the `previous_` axes does not compile in the
+  prepass for what has a lightmap, which is then left out of it.
 
 ### A 3D material of your own
 
@@ -2082,7 +2106,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
 | `tinyecs::mesh3d_vertex` | those of the fragment shader; `SKINNED` changes what it has to do, see below | vertex |
-| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER`, `NO_OCCLUSION` or both | fragment |
+| `tinyecs::standard_material` | none, `OPAQUE`, `MASK`, `PREMULTIPLIED` or `ADD`; and `NOT_SHADOW_RECEIVER`, `NO_OCCLUSION` or both; and what the material uses, see below | fragment |
 | `tinyecs::standard_material_prepass` | none, `MASK`, `PREMULTIPLIED` or `ADD` | fragment, of a shadow map |
 | the same | `PREPASS`, and `OPAQUE` or `MASK` | fragment, of the prepass |
 | `tinyecs::prepass` | `PREPASS` and `OPAQUE` | fragment, of the prepass, for opaque materials without a shader for it |
@@ -2114,6 +2138,10 @@ Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, t
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
 All three are there for each such mesh: one without a face has an empty list, and one without joints its own matrix. `Mesh3dShader.cs` is what it has to compute.
+
+**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE` and `LIGHTMAP_EXPOSURE`,
+and `MORE_OF_IT` with any of them. `StandardMaterial.cs` has the list. With `SPECULAR_TRANSMISSION` there is `@group(3) @binding(13)`, the picture so far. A mesh that shows a [lightmap](#lightmaps) has `LIGHTMAP`, the image and its sampler at `@group(1)`, `@binding(1)` and `2`, and where they
+are lit three more inputs for the vertex shader, from `@location(9)` on. A version of your own that finds a define it does not know should say so.
 
 The functions are called `vertex`, `fragment` and `compute`. The numbers of `@group`, `@binding` and `@location` are those of the layouts and vertex buffers of the
 `PipelineDescriptor`: your version keeps them.

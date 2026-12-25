@@ -818,6 +818,32 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void Lightmaps()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		Handle<Image> baked = h.Images.Add(Image.FromPixels(1, 1, [200, 150, 100, 255], ImageFormat.Rgba8Unorm));
+		var plaster = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { LightmapExposure = 1000 });
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes) =>
+		{
+			var wall = Mesh.Rectangle(4, 3);
+			wall.Uvs1 = [new(1, 0), new(0, 0), new(0, 1), new(1, 1)];       // no two places of the surface have the same
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(wall) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = plaster })
+				.Insert(new Lightmap { Image = baked, UvRect = new() { Min = new(0, 0), Max = new(0.5f, 0.5f) } });
+		})
+		.InStage(Stage.Startup).Build();
+		world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3)).Set(new Camera { Target = new() { Image = h.Target } });
+		h.App.GetResource<GlobalAmbientLight>().Brightness = 0;
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(r > g && g > b && b > 50, $"{(r, g, b)}");
+	}
+
+	[GpuFact]
 	public void GlassAndLeaves()
 	{
 		using var h = New3d();
