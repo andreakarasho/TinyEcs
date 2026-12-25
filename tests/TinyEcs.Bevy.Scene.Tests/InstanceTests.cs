@@ -69,6 +69,44 @@ public class InstanceTests : SceneHarness
 		Assert.Empty(Errors);
 	}
 
+	[Theory]
+	[InlineData(ThreadingMode.Single)]
+	[InlineData(ThreadingMode.Multi)]
+	public void RootsSpawnTheirFileAnewWhenItWasReadAgain(ThreadingMode mode)
+	{
+		WriteFile("house.scn", House);
+		WriteFile("town.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 7 }, "DynamicWorldRoot": { "World": "house.scn" } } } ] }""");
+		var app = NewApp(mode);
+		var server = app.GetResource<AssetServer>();
+		var (house, town) = (SpawnRoot(app, "house.scn"), SpawnRoot(app, "town.scn"));
+		var files = server.Load<DynamicWorld>("town.scn");
+		UpdateUntil(app, () => HealthOf(app).Count == 5);
+		// What a file names it needs.
+		Assert.True(server.IsLoadedWithDependencies(files));
+		var own = app.GetWorld().Entity().Set(new Health { Value = 100 }).ID;
+		app.GetWorld().AddChild(house, own);
+
+		WriteFile("house.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 3 } } } ] }""");
+		Assert.True(server.Reload("house.scn"));
+		UpdateUntil(app, () => HealthOf(app).Count == 4);
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Equal([3, 3, 7, 100], HealthOf(app));
+		Assert.Equal(house, app.GetWorld().GetParent(app.GetWorld().Get<WorldInstance>(house).Entities[1]));
+		Assert.Empty(Errors);
+
+		// A damaged one changes nothing.
+		var before = app.GetWorld().Get<WorldInstance>(house).Entities[1];
+		WriteFile("house.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Valu": 4 } } } ] }""");
+		server.Reload("house.scn");
+		UpdateUntil(app, () => Errors.Count > 0);
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Single(Errors);
+		Assert.Equal([3, 3, 7, 100], HealthOf(app));
+		Assert.Equal(before, app.GetWorld().Get<WorldInstance>(house).Entities[1]);
+	}
+
 	[Fact]
 	public void ARootWithoutATransformGetsOne()
 	{

@@ -24,6 +24,39 @@ public sealed class AssetServerTests
 		Assert.Empty(scene.Reports);
 	}
 
+	// The file gives its length.
+	[Fact]
+	public void ASoundThatPlaysGoesOnWithTheOldAndTheNextIsTheNew()
+	{
+		var folder = Directory.CreateTempSubdirectory("tinyecs-assets-").FullName;
+		var file = Path.Combine(folder, "a.length");
+		using var scene = new AudioScene();
+		try
+		{
+			scene.App.AddPlugin(new AssetPlugin { FilePath = folder });
+			scene.App.RegisterAssetLoader(path => AudioScene.Silence(double.Parse(File.ReadAllText(path))), "length");
+			var server = scene.App.GetResource<AssetServer>();
+			File.WriteAllText(file, "3");
+			var sound = server.Load<AudioSource>("a.length");
+			var before = scene.Play(sound);
+			scene.Frames(2);
+			File.WriteAllText(file, "5");
+			server.Reload("a.length");
+			scene.Frames(2);
+			var after = scene.Play(sound);
+			scene.Frames(1);
+			Assert.Equal((true, true), (scene.IsHeard(before), scene.IsHeard(after)));
+			Assert.Equal([3, 5], scene.Fake.Live.Select(voice => voice.Clip.Length.TotalSeconds).Order());
+			// The old one was given back.
+			Assert.Single(scene.Fake.Clips);
+			Assert.Empty(scene.Reports);
+		}
+		finally
+		{
+			Directory.Delete(folder, recursive: true);
+		}
+	}
+
 	[Fact]
 	public void ASoundThatIsMissingIsReportedOnce()
 	{
