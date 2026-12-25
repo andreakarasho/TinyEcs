@@ -38,11 +38,13 @@ internal sealed class ExtractedUi
 	public readonly SelfEditOverlay Edit = new();
 	/// <summary>The colours of texts, by the id of their command.</summary>
 	public readonly TextSpanTable Spans = new();
+	/// <summary>By the id of the text's command.</summary>
+	public readonly Dictionary<uint, TextShadow> TextShadows = new();
 	/// <summary>The wrapped fields, by the id of their custom command.</summary>
 	public readonly Dictionary<uint, (MultilineText Field, TextFont Font, UiColor Color)> Multiline = new();
 
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
-		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans,
+		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows,
 		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields)
 	{
 		Copy(commands.Span, ref Commands, ref Count);
@@ -64,6 +66,10 @@ internal sealed class ExtractedUi
 		Spans.Clear();
 		foreach (var (entity, own) in spans)
 			Spans.Add(entity.Ref, own.Ref.Spans);
+
+		TextShadows.Clear();
+		foreach (var (entity, shadow) in shadows)
+			TextShadows[SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity.Ref))] = shadow.Ref;
 
 		Multiline.Clear();
 		foreach (var (entity, field, font, color) in fields)

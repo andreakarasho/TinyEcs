@@ -116,11 +116,28 @@ public record struct BorderRadius
 	public static BorderRadius All(float r) => new() { TopLeft = r, TopRight = r, BottomLeft = r, BottomRight = r };
 }
 
+/// <summary>A line around the node, outside of its border, that takes no room and is not cut by the node's own
+/// <see cref="Overflow"/>. It follows the <see cref="BorderRadius"/>.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
 public struct Outline
 {
 	public UiColor Color;
+	/// <summary>How thick it is, in px; 0 shows nothing.</summary>
 	public float Width;
+	/// <summary>The px between the node's edge and the line.</summary>
 	public float Offset;
+}
+
+/// <summary>A shadow of the node's <see cref="Text"/>, under it, in one colour and with hard edges. Painted by
+/// <c>UiRenderPlugin</c>, for a <see cref="Text"/> only: not for text fields that wrap.</summary>
+public struct TextShadow
+{
+	/// <summary>Where it lies from the text, in px.</summary>
+	public Vector2 Offset;
+	public UiColor Color;
+
+	/// <summary>Bevy's: 4 px right and down, black at 75%.</summary>
+	public static readonly TextShadow Default = new() { Offset = new(4), Color = new(0, 0, 0, 191.25f) };
 }
 
 public record struct BoxShadow

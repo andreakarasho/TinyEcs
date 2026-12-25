@@ -285,5 +285,26 @@ public sealed partial class TaffyLayout
 				ZIndex = z,
 				Border = new BorderRenderData { Color = border.Color, Width = border.Width, CornerRadius = radius },
 			});
+
+		if (d.Outline is { Width: > 0, Color.IsVisible: true } outline)
+		{
+			var grown = outline.Offset + outline.Width;
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = new BoundingBox(box.X - grown, box.Y - grown, box.Width + grown * 2, box.Height + grown * 2),
+				CommandType = RenderCommandType.Outline,
+				Id = e.Id,
+				ZIndex = z,
+				Border = new BorderRenderData
+				{
+					Color = outline.Color,
+					Width = BorderWidth.All((ushort)Math.Clamp(MathF.Round(outline.Width), 1, ushort.MaxValue)),
+					CornerRadius = new(Grow(radius.TopLeft), Grow(radius.TopRight), Grow(radius.BottomLeft), Grow(radius.BottomRight)),
+				},
+			});
+
+			// A square corner stays one.
+			float Grow(float r) => r > 0 ? MathF.Max(0, r + grown) : 0;
+		}
 	}
 }

@@ -46,6 +46,36 @@ public sealed class UiTextPaintTests : UiScene
 	}
 
 	[GpuFact]
+	public void AShadowIsTheTextMovedAndUnderIt()
+	{
+		Start(size: 100);
+		_h.App.GetResource<UiZoom>().Value = 2;
+		var label = Label(Node(5, 5, 40, 20), "Hg", 14, Red);
+		// Spans colour the text, not its shadow.
+		label.Set(new TextSpans { Spans = [new() { Length = 1, Color = Green }] });
+		Frames();
+		var plain = new Vector4[100, 100];
+		for (var y = 0; y < 100; y++)
+			for (var x = 0; x < 100; x++)
+				plain[x, y] = At(x, y);
+
+		label.Set(new TextShadow { Offset = new(3, 2), Color = Blue });
+		Frames();
+		var differ = 0;
+		for (var y = 4; y < 100; y++)
+		{
+			for (var x = 6; x < 100; x++)
+			{
+				var (over, under) = (plain[x, y], plain[x - 6, y - 4]);
+				var (a, b) = ((over.X + over.Y) / 255, (under.X + under.Y) / 255);
+				Near(new(over.X, over.Y, b * (1 - a) * 255, 255), At(x, y), 2);
+				differ += b > 0 && a == 0 ? 1 : 0;
+			}
+		}
+		Assert.InRange(differ, 20, 1000);
+	}
+
+	[GpuFact]
 	public void TextPaintsInsideItsBox()
 	{
 		Start();

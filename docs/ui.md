@@ -179,6 +179,8 @@ public struct Node
 Val.Auto                // size to content
 Val.Px(16)              // pixels
 Val.Percent(50)         // % of parent
+Val.Grow                // what the parent has left
+Val.Vw(50)              // % of the surface's width; Vh of its height, VMin and VMax of its smaller and larger side
 ```
 
 ### `UiRect`
@@ -215,11 +217,14 @@ new Node
 | `BackgroundColor` | Solid fill behind the node.                               |
 | `BorderColor`     | Border stroke color (width comes from `Node.Border`).     |
 | `BorderRadius`    | Per-corner radius. Use `BorderRadius.All(r)` for uniform. |
-| `Outline`         | Outset stroke outside the border.                         |
+| `Outline`         | A line around the node, `Offset` px outside of the border. Takes no room, follows `BorderRadius`, and the node's own clip does not cut it. `Width` 0 shows nothing. |
+| `UiGradient`      | Gradients over the background, the first on top: linear, `Radial` or `Conic`. |
 | `BoxShadow`       | Drop shadow (offset / blur / spread).                     |
 | `BackdropBlur`    | Blurs what is painted behind the node, inside its box.    |
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
+| `TextShadow`      | The text once more under itself, moved and in one colour (`TextShadow.Default` is Bevy's). |
+| `ViewportNode`, `MaterialNode<T>` | What a camera shows, or a shader of your own: [render.md](render.md#the-ui). |
 
 `TextWrap` says where text breaks: `Words` (the default), `Newlines` (at newlines only, CSS `pre`: a
 line too long for its box sticks out of it) or `None`.
@@ -915,6 +920,30 @@ Companions:
 - `UiNodeOps` — compare-before-write `Node` helpers (`SetDisplay`, `SetXY`,
   `SetSize`, `HideChildren`, `ShowChildren`, `Hidden`) that mark
   `SetChanged<Node>` only on a real change.
+
+## Compared with Bevy 0.20
+
+What `bevy_ui` has under another name or in another shape:
+
+| Bevy | Here |
+|---|---|
+| `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB, premultiplied, as in CSS (Bevy's default is Oklab). |
+| `BorderColor` with four sides | `BorderColor`, and `BorderSideColors` where they differ. |
+| `BorderRadius` in `Node` | A component, in px, round only. |
+| `ImageNode`, `NodeImageMode` | `UiImage` with a `UiImageDraw`. |
+| `TextLayout`, `LineHeight`, `LetterSpacing` | `TextWrap`, `TextJustify`, `TextSpacing`. |
+| `OverrideClip`, `FixedNode` | An absolute node is not clipped, unless it has `ClipToParent`; one without a parent is a root. |
+| `IgnoreScroll` | `Node.Sticky`. |
+
+Not there:
+
+- `UiTransform`: a node cannot be turned or scaled with its children, only an image in its box (`ImageFit`).
+- `UiTargetCamera`: the UI is painted in one place, `UiRenderPlugin.Target`, and not per camera.
+- `BorderGradient`, more than one `BoxShadow`, other colour spaces for gradients, elliptic corners, `OuterColor`.
+- `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
+- `OverflowClipMargin`, `GhostNode`, `Visibility` on a node (`Display.None` hides and takes no room).
+- Text that is underlined, struck through or has a background; images in a text.
+- The pointer in a `ViewportNode` does not reach what its camera shows.
 
 ## Upgrading: renamed names
 

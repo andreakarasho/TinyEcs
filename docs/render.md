@@ -1400,6 +1400,26 @@ Pages of markup load their images from files, next to the page, unless you set
 `MarkupHooks.Image`. More on both is in [ui.md](ui.md#painted-by-uirenderplugin). `ImageFit` is in
 the namespace `TinyEcs.Bevy.UI.Markup`.
 
+### A camera in a node
+
+`ViewportNode` shows what a camera draws, for example a model in a window of the game. The camera needs an image as its
+target, of any size: it gets that of the node.
+
+```csharp
+var image = images.Value.Add(Image.NewRenderTarget(1, 1));
+var camera = commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new Camera { Target = new() { Image = image }, Order = -1 })
+    .Insert(Transform.FromXYZ(0, 0, 5));
+
+commands.Spawn()
+    .Insert(new Node { Width = Val.Percent(50), Height = Val.Percent(50) })
+    .Insert(new ViewportNode { Camera = camera.Id });
+```
+
+Give the camera a `RenderLayers` of its own when it is not to show what the others do. After the node changed its size, the camera is
+one frame behind.
+
 ### A material for a node
 
 `MaterialNode<T>` paints a node with a shader of your own, over its background and under its children. The material is a

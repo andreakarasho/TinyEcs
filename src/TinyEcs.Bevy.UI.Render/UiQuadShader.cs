@@ -57,6 +57,7 @@ internal static class UiQuadShader
 		const SHADOW = 4u;
 		const IMAGE = 5u;
 		const GLYPH = 6u;
+		const CONIC_GRADIENT = 7u;
 		// UiImageFlags
 		const REPEAT = 1u;
 		const PREMULTIPLIED = 2u;
@@ -178,6 +179,7 @@ internal static class UiQuadShader
 				case BORDER: { return border(p, quad); }
 				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, quad) * coverage(p, quad.box, quad.radii, quad.radii); }
 				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
+				case CONIC_GRADIENT: { return gradient(fract(atan2(inside.x - g.x, g.y - inside.y) / 6.2831853 - g.z), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
 				case SHADOW: { return quad.color * shadow(p, quad); }
 				case IMAGE: { return image(p, quad); }
 				case GLYPH: { return quad.color * textureSampleLevel(picture, picture_sampler, (g.xy + inside * g.zw) / vec2f(textureDimensions(picture)), 0.0).r; }

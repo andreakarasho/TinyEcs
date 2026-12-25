@@ -1111,7 +1111,8 @@ public sealed class BlankDeviceTests
 				return node;
 			}
 			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
-			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White)).Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1 });
+			Add(70, 10).Set(new ViewportNode { Camera = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8))) });
 			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
 			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });

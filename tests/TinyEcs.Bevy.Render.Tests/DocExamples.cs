@@ -2799,4 +2799,34 @@ public class DocExamples
 		Assert.Equal(255, h.Pixel(10, 30).R);
 		Assert.Equal(0, h.Pixel(0, 0).R);
 	}
+
+	[GpuFact]
+	public void CameraInANode()
+	{
+		using var h = new RenderHarness(80, 60);
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target } });
+		Handle<Image> made = default;
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var image = images.Value.Add(Image.NewRenderTarget(1, 1));
+			var camera = commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new Camera { Target = new() { Image = image }, Order = -1 })
+				.Insert(Transform.FromXYZ(0, 0, 5));
+
+			commands.Spawn()
+				.Insert(new Node { Width = Val.Percent(50), Height = Val.Percent(50) })
+				.Insert(new ViewportNode { Camera = camera.Id });
+			made = image;
+		})
+		.InStage(Stage.Startup).Build();
+		app.GetResource<ClearColor>().Value = Color.Red;
+		for (var i = 0; i < 4; i++)
+			h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.True(h.Images.TryGet(made, out var shown));
+		Assert.Equal((40, 30), (shown.Width, shown.Height));
+		Assert.Equal((255, 0, 0, 255), h.Pixel(39, 29));
+	}
 }

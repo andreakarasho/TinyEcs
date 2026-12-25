@@ -60,6 +60,11 @@ public struct ElementDeclaration
     public BorderConfig? Border;
 
     /// <summary>
+    /// A line around the element, outside of its box.
+    /// </summary>
+    public OutlineConfig? Outline;
+
+    /// <summary>
     /// Shadow configuration.
     /// </summary>
     public ShadowConfig? Shadow;

@@ -470,4 +470,16 @@ public class UiMarkupStyleTests
 		Assert.Null(p.Get<UiGradient>(p.E("b")));
 		Assert.Equal(new UiColor(0, 255, 0), p.Back("b"));
 	}
+
+	[Fact]
+	public void Conic_gradients_parse_their_start_centre_and_angles()
+	{
+		var p = new PageRig("<style>#a { background: conic-gradient(from 0.25turn at 20% 70%, #f00, #00f 90deg 50%, #0f0) } #b { background: conic-gradient(#f00, #00f) } #c { background: linear-gradient(#f00 90deg, #00f) }</style><body><div id=a></div><div id=b></div><div id=c></div></body>");
+		Gradient Of(string id) => p.Get<UiGradient>(p.E(id))!.Value.Value[0];
+		var a = Of("a");
+		Assert.Equal((true, false, 90f, new Vector2(0.2f, 0.7f)), (a.Conic, a.Radial, a.Degrees, a.Center));
+		Assert.Equal([(0, Red), (0.25f, Blue), (0.5f, Blue), (1, new UiColor(0, 255, 0))], a.Stops);
+		Assert.Equal((true, 0f, new Vector2(0.5f)), (Of("b").Conic, Of("b").Degrees, Of("b").Center));
+		Assert.Equal([(0, Red), (1, Blue)], Of("c").Stops);
+	}
 }

@@ -30,6 +30,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<GridPlacement>> GridPlacements;
 	public readonly Query<Data<GridPlacementNames>> GridNames;
 	public readonly Query<Data<UiGradient>> Gradients;
+	public readonly Query<Data<Outline>> Outlines;
 	public readonly Query<Data<TextJustify>> TextJustifies;
 	public readonly Query<Data<TextSpacing>> TextSpacings;
 	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
@@ -57,6 +58,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		GridPlacements  = Add(new Query<Data<GridPlacement>>());
 		GridNames       = Add(new Query<Data<GridPlacementNames>>());
 		Gradients       = Add(new Query<Data<UiGradient>>());
+		Outlines        = Add(new Query<Data<Outline>>());
 		TextJustifies   = Add(new Query<Data<TextJustify>>());
 		TextSpacings    = Add(new Query<Data<TextSpacing>>());
 		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
@@ -522,6 +524,7 @@ internal static class LayoutSystem
 	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
+		InPx(ref node, c.LastSurfaceSize);
 		if (node.Display == Display.None)
 		{
 			if (profiler.Enabled)
@@ -611,6 +614,15 @@ internal static class LayoutSystem
 
 		ctx.CloseElement();
 		rec.Add(new LayoutCache.Op { Kind = LayoutCache.OpKind.Close });
+	}
+
+	// The parts of the surface in Vw, Vh, VMin and VMax: every root is walked again when it changes.
+	private static void InPx(ref Node n, Vector2 surface)
+	{
+		(n.Width, n.Height, n.MinWidth, n.MinHeight, n.MaxWidth, n.MaxHeight) = (n.Width.InPx(surface), n.Height.InPx(surface), n.MinWidth.InPx(surface), n.MinHeight.InPx(surface), n.MaxWidth.InPx(surface), n.MaxHeight.InPx(surface));
+		(n.Left, n.Top, n.Right, n.Bottom) = (n.Left.InPx(surface), n.Top.InPx(surface), n.Right.InPx(surface), n.Bottom.InPx(surface));
+		(n.Padding, n.Border, n.Margin) = (n.Padding.InPx(surface), n.Border.InPx(surface), n.Margin.InPx(surface));
+		(n.Gap, n.RowGap, n.ColumnGap, n.FlexBasis) = (n.Gap.InPx(surface), n.RowGap?.InPx(surface), n.ColumnGap?.InPx(surface), n.FlexBasis.InPx(surface));
 	}
 
 	/// A place in the paint order: the window's global z, then the local z-orders from the outermost element down to
@@ -914,6 +926,12 @@ internal static class LayoutSystem
 				Color = p.Ref.Value,
 				Width = LayoutMap.ToBorderWidth(node.Border, scale),
 			};
+		}
+
+		if (q.Outlines.TryGet(entityId, out var ol))
+		{
+			var (_, p) = ol;
+			decl.Outline = new OutlineConfig { Color = p.Ref.Color, Width = p.Ref.Width * scale, Offset = p.Ref.Offset * scale };
 		}
 
 		if (q.Shadows.TryGet(entityId, out var sh))

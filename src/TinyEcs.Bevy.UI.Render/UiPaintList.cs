@@ -22,6 +22,7 @@ internal enum UiQuadKind : uint
 	Image,
 	/// <summary>The coverage in a page of the glyph atlas, times <see cref="UiQuad.Color"/>.</summary>
 	Glyph,
+	ConicGradient,
 }
 
 /// <summary>How the image of a <see cref="UiQuadKind.Image"/> is read.</summary>
@@ -58,7 +59,7 @@ internal struct UiQuad
 	[FieldOffset(96)] public Vector4 Widths;
 	/// <summary>
 	/// Where a point <c>p</c>, from the box's top left, lies among the stops. Linear: <c>dot(p, xy) + z</c>.
-	/// Radial: <c>length((p - xy) * zw)</c>.
+	/// Radial: <c>length((p - xy) * zw)</c>. Conic: the turns from <c>z</c> on, clockwise around <c>xy</c>.
 	/// </summary>
 	[FieldOffset(112)] public Vector4 Gradient;
 
@@ -186,6 +187,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 					break;
 				case RenderCommandType.Text:
 					_pieces.Clear();
+					if (ui.TextShadows.TryGetValue(command.Id, out var textShadow))
+						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, Space, _clip, _pieces);
 					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, Space, _clip, _pieces);
 					AddPieces();
 					break;
@@ -194,6 +197,9 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 					break;
 				case RenderCommandType.Border:
 					AddBorder(command, ui.BorderSides);
+					break;
+				case RenderCommandType.Outline:
+					AddBorder(command, null);
 					break;
 				case RenderCommandType.Gradient:
 					AddGradient(command);
@@ -248,7 +254,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		Add(quad);
 	}
 
-	private void AddBorder(in RenderCommand command, Dictionary<uint, BorderSideColors> sides)
+	private void AddBorder(in RenderCommand command, Dictionary<uint, BorderSideColors>? sides)
 	{
 		ref readonly var border = ref command.Border;
 		var widths = Widths(border.Width);
@@ -258,7 +264,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		quad.Kind = UiQuadKind.Border;
 		quad.Widths = widths;
 		quad.Color = quad.RightColor = quad.BottomColor = quad.LeftColor = Premultiply(border.Color);
-		if (sides.TryGetValue(command.Id, out var own))
+		if (sides is not null && sides.TryGetValue(command.Id, out var own))
 			(quad.Color, quad.RightColor, quad.BottomColor, quad.LeftColor) = (Premultiply(own.Top), Premultiply(own.Right), Premultiply(own.Bottom), Premultiply(own.Left));
 		Add(quad);
 	}
@@ -289,7 +295,12 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 
 		// The formulas of Gradient.ColorAt, split into what a box has and what a pixel has.
 		var size = new Vector2(quad.Box.Z - quad.Box.X, quad.Box.W - quad.Box.Y);
-		if (gradient.Radial)
+		if (gradient.Conic)
+		{
+			quad.Kind = UiQuadKind.ConicGradient;
+			quad.Gradient = new(gradient.Center * size, gradient.Degrees / 360, 0);
+		}
+		else if (gradient.Radial)
 		{
 			var center = gradient.Center * size;
 			var farthest = Vector2.Max(center, size - center);

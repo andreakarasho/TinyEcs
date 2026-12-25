@@ -35,6 +35,16 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 	public void Text(in RenderCommand command, ReadOnlySpan<TextSpan> spans, SelfEditOverlay overlay, in UiSpace space, in UiScissor clip, List<UiPiece> to)
 	{
 		Selection(overlay, command.Id, space, to);
+		Glyphs(command, default, command.Text.TextColor, spans, space, clip, to);
+		Caret(overlay, command.Id, space, to);
+	}
+
+	/// <summary>Adds the glyphs of a text command once more, moved and in one colour.</summary>
+	public void Shadow(in RenderCommand command, Vector2 offset, UiColor color, in UiSpace space, in UiScissor clip, List<UiPiece> to)
+		=> Glyphs(command, offset, color, default, space, clip, to);
+
+	private void Glyphs(in RenderCommand command, Vector2 offset, UiColor color, ReadOnlySpan<TextSpan> spans, in UiSpace space, in UiScissor clip, List<UiPiece> to)
+	{
 		ref readonly var data = ref command.Text;
 		if (measurer.Find(data.FontId) is { } font && !string.IsNullOrEmpty(data.Text))
 		{
@@ -44,7 +54,7 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 			var natural = font.LineHeight(data.FontSize);
 			var lineHeight = data.LineHeight > 0 ? data.LineHeight : natural;
 			// The room a line height adds goes half above the line.
-			var baseline = MathF.Truncate(box.Y) + (lineHeight - natural) / 2 + font.Ascent(data.FontSize);
+			var baseline = offset.Y + MathF.Truncate(box.Y) + (lineHeight - natural) / 2 + font.Ascent(data.FontSize);
 			var colors = new TextSpanCursor();
 			foreach (var line in _lines)
 			{
@@ -55,11 +65,10 @@ internal sealed class UiText(FontTextMeasurer measurer, GlyphAtlas atlas)
 					_ => 0,
 				};
 				Run(font, data.Text, line.Start, line.Start + line.Length, data.FontSize, data.LetterSpacing,
-					new Vector2(MathF.Truncate(box.X) + room, baseline), space, clip, data.TextColor, spans, ref colors, to);
+					new Vector2(offset.X + MathF.Truncate(box.X) + room, baseline), space, clip, color, spans, ref colors, to);
 				baseline += lineHeight;
 			}
 		}
-		Caret(overlay, command.Id, space, to);
 	}
 
 	/// <summary>Adds the selection of the focused self-editable field, when it goes on this command: the field's

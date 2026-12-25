@@ -110,6 +110,7 @@ public sealed class UiRenderPlugin : IPlugin
 
 		if (target.Image == default)
 			AddPicking(app, target);
+		ViewportNode.AddTo(app, () => RenderAppOf(app)?.Device.MaxTextureSize ?? int.MaxValue);
 
 		// Each frame, as pages and hooks may come later than this plugin.
 		MarkupImages? markup = null;
@@ -176,8 +177,9 @@ public sealed class UiRenderPlugin : IPlugin
 			Res<SelfEditOverlay> edit,
 			Query<Data<BorderSideColors>> sides,
 			Query<Data<TextSpans>> spans,
+			Query<View<TextShadow>> shadows,
 			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
-			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, fields))
 			.InStage(RenderStages.Extract).Build();
 
 		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.Paint(ui.Value, outputs.Value);

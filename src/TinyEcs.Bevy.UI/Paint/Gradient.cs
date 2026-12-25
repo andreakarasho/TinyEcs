@@ -6,9 +6,11 @@ namespace TinyEcs.Bevy.UI.Paint;
 public sealed class Gradient
 {
 	public bool Radial;
-	/// <summary>Linear: the direction in CSS degrees (0: to the top, 90: to the right).</summary>
+	/// <summary>Around <see cref="Center"/>, clockwise; a stop at 1 is after a whole turn. Not with <see cref="Radial"/>.</summary>
+	public bool Conic;
+	/// <summary>Linear: the direction in CSS degrees (0: to the top, 90: to the right). Conic: where it starts.</summary>
 	public float Degrees;
-	/// <summary>Radial: the centre as a fraction of the box; sized to the farthest corner.</summary>
+	/// <summary>Radial and conic: the centre as a fraction of the box; a radial one is sized to the farthest corner.</summary>
 	public Vector2 Center;
 	public bool Circle;
 	public (float At, Color Color)[] Stops = [];
@@ -17,7 +19,12 @@ public sealed class Gradient
 	public Color ColorAt(float x, float y, float w, float h)
 	{
 		float t;
-		if (!Radial)
+		if (Conic)
+		{
+			t = MathF.Atan2(x - Center.X * w, Center.Y * h - y) / MathF.Tau - Degrees / 360;
+			t -= MathF.Floor(t);
+		}
+		else if (!Radial)
 		{
 			var (sin, cos) = MathF.SinCos(Degrees * MathF.PI / 180);
 			var length = MathF.Abs(w * sin) + MathF.Abs(h * cos);
