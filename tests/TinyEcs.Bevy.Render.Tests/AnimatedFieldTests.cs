@@ -157,6 +157,28 @@ public sealed class AnimatedFieldTests : AnimationScene
 		Assert.Contains("Lamp", error.Message);
 	}
 
+	private struct Named : IAnimatable { public string Name; }
+
+	private struct WithNamed { public Named Named; }
+
+	/// <summary>Floats written over a reference end the process at the next collection.</summary>
+	[Fact]
+	public void RefusesAReferenceThatSaysItIsAnimatable()
+	{
+		Assert.Throws<NotSupportedException>(() => new AnimatedField<WithNamed, Named>((ref WithNamed it) => ref it.Named));
+		Assert.Throws<NotSupportedException>(() => new AnimatedField<WithNamed, Named>(it => it.Named, (ref WithNamed it, Named value) => it.Named = value));
+		Assert.Throws<NotSupportedException>(() => new EasingCurve<Named>(default, default, EaseFunction.Linear).Sample(0.5f));
+	}
+
+	private struct Tag;
+
+	[Fact]
+	public void RefusesATag()
+	{
+		var app = new App();
+		Assert.Contains("Tag", Assert.Throws<ArgumentException>(() => app.AddPlugin(new AnimatedComponentPlugin<Tag>())).Message);
+	}
+
 	private static float s_outside;
 
 	[Fact]
@@ -322,6 +344,96 @@ public sealed class AnimatedFieldTests : AnimationScene
 			Frame(0.125f);
 		// A whole number: 0 until half a second, then 1, then 2.
 		Assert.Equal([1, 0, 0, 1, 0, 0, 0, 1, 0], seen);
+	}
+
+	/// <summary>NaN is no other value than NaN, and -0 none than 0.</summary>
+	[Fact]
+	public void WhatStaysNaNOrZeroIsNotChanged()
+	{
+		var written = 0;
+		AnimatedField<Lamp, float> lost = new(_ => float.NaN, (ref Lamp lamp, float value) => lamp.Glow = value);
+		AnimatedField<Lamp, float> zero = new(lamp => lamp.Light, (ref Lamp lamp, float value) => lamp.Light = written++ % 2 == 0 ? -0f : 0);
+		var seen = Seen();
+		var (player, _, nodes) = Scene(Clip(AnimationCurve.Field(lost, [0, 9], [0, 9]), AnimationCurve.Field(zero, [0, 9], [0, 9])));
+		LampOf(player.ID).Get<Lamp>().Light = 0;
+		player.Get<AnimationPlayer>().Play(nodes[0]);
+		for (var i = 0; i < 4; i++)
+			Frame(1);
+		Assert.Equal([1, 0, 0, 0], seen);
+		Assert.Equal(4, written);
+	}
+
+	/// <summary>Two fields for each lamp. The second one throws for some, before it writes or after it.</summary>
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	[InlineData(4)]
+	public void OneThatThrowsStopsNoOther(int workers)
+	{
+		const int count = 6000;
+		using var executor = new ThreadedSystemExecutor(workers);
+		var app = new App(new World(), executor) { FewThings = 1 };
+		app.AddPlugin(new AnimatedComponentPlugin<Lamp>());
+		var errors = new List<string>();
+		app.SetErrorHandler((_, error) => errors.Add(error.Message));
+		var (seen, wrong) = (new List<ulong>(), new List<ulong>());
+		app.AddSystem((Query<Data<Lamp>, Changed<Lamp>> lamps) =>
+		{
+			foreach (var (entity, _) in lamps)
+				seen.Add(entity.Ref);
+		}).InStage(Stage.Last).Build();
+		AnimatedField<Lamp, float> picky = new(
+			lamp => lamp.Padding % 10 == 3 ? throw new InvalidOperationException($"get {lamp.Padding}") : lamp.Size,
+			(ref Lamp lamp, float value) =>
+			{
+				if (lamp.Padding % 10 == 7)
+					throw new InvalidOperationException($"set {lamp.Padding}");
+				lamp.Size = (ushort)value;
+			});
+
+		var clip = new AnimationClip();
+		clip.AddCurve(Id, AnimationCurve.Field(Light, [0, 1], [2, 4]));
+		clip.AddCurve(Id, AnimationCurve.Field(picky, [0, 1], [20, 40]));
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		var player = app.GetWorld().Entity().Set(new AnimationPlayer()).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) });
+		var lamps = Enumerable.Range(0, count).Select(i => app.GetWorld().Entity().Set(new Lamp { Padding = i }).Set(Id).Set(new AnimatedBy { Player = player.ID })).ToArray();
+		app.Update();
+		seen.Clear();
+		Assert.Empty(errors);
+
+		player.Get<AnimationPlayer>().Play(node);
+		app.GetResource<Time>().Frame = 0.5f;
+		app.Update();
+		Assert.Equal(["get 3"], errors);
+		Assert.Equal(lamps.Select(lamp => lamp.ID), seen);
+		foreach (var lamp in lamps)
+		{
+			ref var at = ref lamp.Get<Lamp>();
+			Assert.Equal((3f, at.Padding % 10 is 3 or 7 ? 0 : 30), (at.Light, (int)at.Size));
+		}
+		// Those of the next frame are reported in it.
+		app.Update();
+		Assert.Equal(["get 3", "get 3"], errors);
+	}
+
+	/// <summary>What was written before the throw is seen, also when the writing itself threw.</summary>
+	[Fact]
+	public void WhatWasWrittenBeforeAThrowIsChanged()
+	{
+		AnimatedField<Lamp, float> half = new(lamp => lamp.Light, (ref Lamp lamp, float value) =>
+		{
+			lamp.Light = value;
+			throw new InvalidOperationException("late");
+		});
+		var seen = Seen();
+		var (player, _, nodes) = Scene(Clip(AnimationCurve.Field(half, [0, 1], [2, 4])));
+		var lamp = LampOf(player.ID);
+		Frame(0);
+		player.Get<AnimationPlayer>().Play(nodes[0]);
+		Frame(0.5f);
+		Assert.Equal(3, lamp.Get<Lamp>().Light);
+		Assert.Equal([1, 1], seen);
+		Assert.Contains("late", Assert.Single(_errors));
 	}
 
 	// ---- Easing and splines

@@ -682,7 +682,7 @@ var y = ease.Ease(0.5f);
 Not as in Bevy: `ElasticIn`, `ElasticOut` and `ElasticInOut` begin at 0 and end at 1 exactly, where Bevy's formulas miss by up to 1/2000.
 
 Not there: NURBS and Bevy's `Curve` trait with its combinators. Animations have curves of their own, which [take both](animation.md#easings-and-splines).
-A struct of up to four `float`s, as a colour, can be the value of all of these when it has the interface `IAnimatable`.
+A struct of up to four `float`s and nothing else, as a colour, can be the value of all of these when it has the interface `IAnimatable`. That they are `float`s is not checked.
 
 ## Bounding shapes and casts
 

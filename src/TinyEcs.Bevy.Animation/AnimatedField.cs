@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 
 namespace TinyEcs.Bevy.Animation;
@@ -22,8 +23,8 @@ public abstract class AnimatedField<C> : AnimatedField where C : struct
 {
 	private protected AnimatedField(bool isRotation) : base(typeof(C), isRotation) { }
 
-	/// <summary>Writes it, and returns whether it was another value before.</summary>
-	internal abstract bool Write(ref C component, Vector4 value);
+	/// <summary>Writes it, and sets <paramref name="isOther"/> if it was another value before, also when it throws after that.</summary>
+	internal abstract void Write(ref C component, Vector4 value, ref bool isOther);
 }
 
 /// <summary>
@@ -74,6 +75,7 @@ public sealed class AnimatedField<C, T> : AnimatedField<C> where C : struct wher
 
 	/// <summary>
 	/// What is no field of such a type, as a <c>float?</c> or a whole number. They run on several threads, for one component each, so they touch nothing else.
+	/// When one throws, the rest of that component is left out in this frame, the others are moved, and the first exception is thrown at the end.
 	/// Make it once and use it in all clips: another one, with other functions, is another property, which is not mixed with this one.
 	/// </summary>
 	/// <param name="get">Reads the value, to tell whether <paramref name="set"/> changed something.</param>
@@ -96,24 +98,35 @@ public sealed class AnimatedField<C, T> : AnimatedField<C> where C : struct wher
 	internal override bool IsSame(AnimatedField other)
 		=> ReferenceEquals(this, other) || other is AnimatedField<C, T> field && field._offset == _offset && field._get == _get && field._set == _set;
 
-	internal override bool Write(ref C component, Vector4 value)
+	internal override void Write(ref C component, Vector4 value, ref bool isOther)
 	{
 		var written = CurveValue.To<T>(value);
 		if (_set is not null)
 		{
 			var before = _get!(component);
-			_set(ref component, written);
-			return !AreSame(before, _get(component));
+			// If the second _get throws, it is not known, and counts as written.
+			var wasOther = isOther;
+			isOther = true;
+			try
+			{
+				_set(ref component, written);
+			}
+			finally
+			{
+				isOther = wasOther || !AreSame(before, _get(component));
+			}
+			return;
 		}
 		ref var field = ref Unsafe.As<byte, T>(ref Unsafe.AddByteOffset(ref Unsafe.As<C, byte>(ref component), _offset));
 		if (AreSame(field, written))
-			return false;
+			return;
 		field = written;
-		return true;
+		isOther = true;
 	}
 
+	// Equals, not ==: NaN is the same as NaN, or it would be a change in each frame. 0 and -0 are the same with both.
 	private static bool AreSame(T a, T b)
-		=> typeof(T) == typeof(Quaternion) ? Unsafe.As<T, Quaternion>(ref a) == Unsafe.As<T, Quaternion>(ref b) : CurveValue.From(a) == CurveValue.From(b);
+		=> typeof(T) == typeof(Quaternion) ? Unsafe.As<T, Quaternion>(ref a).Equals(Unsafe.As<T, Quaternion>(ref b)) : CurveValue.From(a).Equals(CurveValue.From(b));
 }
 
 /// <summary>
@@ -126,8 +139,11 @@ public sealed class AnimatedField<C, T> : AnimatedField<C> where C : struct wher
 /// </remarks>
 public struct AnimatedComponentPlugin<C> : IPlugin where C : struct
 {
+	/// <exception cref="ArgumentException"><typeparamref name="C"/> is a tag, which has no fields.</exception>
 	public void Build(App app)
 	{
+		if (app.GetWorld().IsTag<C>())
+			throw new ArgumentException($"{typeof(C).Name} has no fields that an animation could move.");
 		app.AddPlugin(new AnimationPlugin());
 		app.GetResource<AnimatedComponents>().Known.Add(typeof(C));
 		app.AddSystem((
@@ -171,6 +187,11 @@ internal sealed class FieldWork<C> where C : struct
 	private World _world = null!;
 	private uint _tick;
 
+	// The first that threw, in the order of the rows, so that it does not depend on the threads.
+	private readonly Lock _gate = new();
+	private Exception? _error;
+	private int _errorPart;
+
 	public FieldWork() => _animate = Animate;
 
 	public void Run(App app, TinyEcs.Query targets)
@@ -178,7 +199,10 @@ internal sealed class FieldWork<C> where C : struct
 		_world = app.GetWorld();
 		// That of this system: no other that reads or writes the component runs beside it, so those after it see the change, once.
 		_tick = SystemTicks.Current;
+		_error = null;
 		app.RunParts(_animate, app.PartsFor(_rows.Match(targets)));
+		if (_error is not null)
+			ExceptionDispatchInfo.Throw(_error);
 	}
 
 	private void Animate(int part, int parts)
@@ -205,16 +229,33 @@ internal sealed class FieldWork<C> where C : struct
 						groups = state.Groups;
 					}
 				}
-				if (!steps.IsEmpty && Move(steps, ids[row], groups?.GetValueOrDefault(ids[row]) ?? 0, ref components[row]))
+				if (!steps.IsEmpty && TryMove(part, steps, ids[row], groups?.GetValueOrDefault(ids[row]) ?? 0, ref components[row]))
 					archetype.MarkChanged(column, row, _tick);
 			}
 		}
 	}
 
-	/// <summary>Moves all fields of a target, and returns whether one is another now.</summary>
-	private static bool Move(ReadOnlySpan<AnimationPlayer.Step> steps, AnimationTargetId id, ulong groups, ref C component)
+	/// <summary>Moves all fields of a target, and returns whether one is another now. A function of the game that throws ends this target, not those after it.</summary>
+	private bool TryMove(int part, ReadOnlySpan<AnimationPlayer.Step> steps, AnimationTargetId id, ulong groups, ref C component)
 	{
 		var isOther = false;
+		try
+		{
+			Move(steps, id, groups, ref component, ref isOther);
+		}
+		catch (Exception e)
+		{
+			lock (_gate)
+			{
+				if (_error is null || part < _errorPart)
+					(_error, _errorPart) = (e, part);
+			}
+		}
+		return isOther;
+	}
+
+	private static void Move(ReadOnlySpan<AnimationPlayer.Step> steps, AnimationTargetId id, ulong groups, ref C component, ref bool isOther)
+	{
 		for (var i = 0; i < steps.Length; i++)
 		{
 			if (steps[i].Clip is not { } clip)
@@ -225,10 +266,9 @@ internal sealed class FieldWork<C> where C : struct
 					continue;
 				var value = Blend(steps, 0, steps.Length, id, groups, field);
 				if (value.Weight > 0)
-					isOther |= field.Write(ref component, value.Value);
+					field.Write(ref component, value.Value, ref isOther);
 			}
 		}
-		return isOther;
 	}
 
 	/// <summary>Whether one of these clips has it too: then it was moved already.</summary>

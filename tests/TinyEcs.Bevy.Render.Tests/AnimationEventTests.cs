@@ -570,7 +570,7 @@ public sealed class AnimationEventTests : AnimationScene
 		var player = Played(_clips.Add(clip)).Player.ID;
 		ulong[] feet = [Foot(Left, player), Foot(Left, player), Foot(Left, player)];
 		Frame(1);
-		Assert.Equal(feet.Select(foot => (foot, 'l')), _marks.Order());
+		Assert.Equal(feet.Select(foot => (foot, 'l')), _marks);
 	}
 
 	[Fact]

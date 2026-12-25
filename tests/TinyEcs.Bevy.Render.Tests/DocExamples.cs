@@ -1380,7 +1380,11 @@ public class DocExamples
 	}
 
 	private static readonly AnimatedField<TextFont, float> FontSize = new(font => font.Size, (ref TextFont font, float size) => font.Size = (ushort)size);
-	private static readonly AnimatedField<Sprite, float> SpriteFrame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) => sprite.Atlas = sprite.Atlas!.Value with { Index = (int)index });
+	private static readonly AnimatedField<Sprite, float> SpriteFrame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) =>
+	{
+		if (sprite.Atlas is { } atlas)
+			sprite.Atlas = atlas with { Index = (int)index };
+	});
 
 	private struct Heat { public float Value; }
 
@@ -1421,6 +1425,7 @@ public class DocExamples
 			.Set(new MeshMaterial3d<StandardMaterial> { Material = material })
 			.Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).Set(player).Set(id);
 		all.Set(new AnimatedBy { Player = all.ID });
+		var plain = world.Entity().Set(new Sprite()).Set(id).Set(new AnimatedBy { Player = all.ID });
 		foreach (var (seconds, size, index, place, turn) in new[] { (1, 12, 1, new Vector3(5, 2, 5), 1.5f / 16), (1, 15, 2, road.Position(4 / 3f), 0.75f), (2, 20, 2, new(9, 1, 0), 1.5f) })
 		{
 			app.GetResource<Time>().Frame = seconds;
@@ -1431,6 +1436,7 @@ public class DocExamples
 			Assert.Equal(turn, 2 * MathF.Asin(at.Rotation.Y), 1e-4f);
 			Assert.Equal(new Vector3(1, 0.2f, 0) * all.Get<Heat>().Value, materials.GetMut(material).Emissive);
 		}
+		Assert.Null(plain.Get<Sprite>().Atlas);
 		Assert.Equal(4, all.Get<Heat>().Value);
 		Assert.Empty(h.Errors);
 	}

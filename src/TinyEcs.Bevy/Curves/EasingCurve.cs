@@ -28,6 +28,10 @@ public readonly record struct EasingCurve<T>(T Start, T End, EaseFunction Ease) 
 /// Marks a struct that holds one to four <c>float</c>s and nothing else, as a colour: curves and animations mix each of them by itself
 /// (Bevy's <c>Animatable</c>).
 /// </summary>
+/// <remarks>
+/// Whether they are <c>float</c>s cannot be checked: whole numbers, <c>Half</c>s or <c>bool</c>s of the same size are taken for them, and what comes out is
+/// nonsense. An animation moves a field of such a type with a function that reads it as a <c>float</c> and one that writes it.
+/// </remarks>
 public interface IAnimatable;
 
 /// <summary>What curves compute with. The compiler keeps only the line of the type.</summary>
@@ -55,7 +59,7 @@ internal static class CurveValue
 	private static class Floats<T> where T : struct
 	{
 		// Once for each type: to ask default(T) at each use allocates.
-		public static readonly bool Only = default(T) is IAnimatable && Unsafe.SizeOf<T>() is 4 or 8 or 12 or 16;
+		public static readonly bool Only = default(T) is IAnimatable && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Unsafe.SizeOf<T>() is 4 or 8 or 12 or 16;
 	}
 
 	// The smaller ones are its first fields.

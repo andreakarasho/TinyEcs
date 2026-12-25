@@ -105,8 +105,8 @@ public struct AnimationPlugin : IPlugin
 	{
 		public readonly List<(ulong Player, ClipEvent Event)> Found = [];
 
-		// Of the targets that events are for, the first entity in _entities, or -1. There each has the place of the next one.
-		private readonly Dictionary<(ulong Player, AnimationTargetId Target), int> _firsts = [];
+		// Of the targets that events are for, the first and the last entity in _entities, or -1. There each has the place of the next one.
+		private readonly Dictionary<(ulong Player, AnimationTargetId Target), (int First, int Last)> _ends = [];
 		private readonly List<(ulong Entity, int Next)> _entities = [];
 
 		public void Trigger(Query<View<AnimationTargetId, AnimatedBy>> targets, Commands commands)
@@ -114,17 +114,22 @@ public struct AnimationPlugin : IPlugin
 			foreach (var (player, passed) in Found)
 			{
 				if (passed.Target is { } target)
-					_firsts[(player, target)] = -1;
+					_ends[(player, target)] = (-1, -1);
 			}
-			if (_firsts.Count > 0)
+			if (_ends.Count > 0)
 			{
 				foreach (var (entity, target, by) in targets)
 				{
-					ref var first = ref CollectionsMarshal.GetValueRefOrNullRef(_firsts, (by.Ref.Player, target.Ref));
-					if (Unsafe.IsNullRef(ref first))
+					ref var ends = ref CollectionsMarshal.GetValueRefOrNullRef(_ends, (by.Ref.Player, target.Ref));
+					if (Unsafe.IsNullRef(ref ends))
 						continue;
-					_entities.Add((entity.Ref, first));
-					first = _entities.Count - 1;
+					var place = _entities.Count;
+					_entities.Add((entity.Ref, -1));
+					if (ends.First < 0)
+						ends.First = place;
+					else
+						CollectionsMarshal.AsSpan(_entities)[ends.Last].Next = place;
+					ends.Last = place;
 				}
 			}
 
@@ -132,7 +137,7 @@ public struct AnimationPlugin : IPlugin
 			{
 				if (passed.Target is { } target)
 				{
-					for (var i = _firsts[(player, target)]; i >= 0; i = _entities[i].Next)
+					for (var i = _ends[(player, target)].First; i >= 0; i = _entities[i].Next)
 						passed.Trigger(commands, _entities[i].Entity);
 				}
 				else
@@ -140,7 +145,7 @@ public struct AnimationPlugin : IPlugin
 			}
 			// The system that finds them may have a condition, and not run in the next frame.
 			Found.Clear();
-			_firsts.Clear();
+			_ends.Clear();
 			_entities.Clear();
 		}
 	}

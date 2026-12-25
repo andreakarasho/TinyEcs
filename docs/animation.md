@@ -376,19 +376,24 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
 
 All that is said above holds for these too: [weights](#several-at-once), fades, [masks](#a-part-of-the-body) and [what is added](#on-top-of-others). Each field is mixed by itself. The entity needs no `Transform`.
 
-- **What a field can be:** `float`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, and a struct of up to four `float`s and nothing else that says so with the interface `IAnimatable`, as both `Color`s do. It may lie in a struct of the component: `(ref Node node) => ref node.Width.Value`. Colours are mixed as they are stored, in sRGB.
+- **What a field can be:** `float`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, and a struct of up to four `float`s and nothing else that says so with the interface `IAnimatable`, as both `Color`s do. Only `float`s count, which is not checked: whole numbers in it would be taken for them. *Silent.* It may lie in a struct of the component: `(ref Node node) => ref node.Width.Value`. Colours are mixed as they are stored, in sRGB.
 - **For anything else** give a function that reads it as one of these and one that writes it:
 
   ```csharp
   static readonly AnimatedField<TextFont, float> FontSize = new(font => font.Size, (ref TextFont font, float size) => font.Size = (ushort)size);
-  static readonly AnimatedField<Sprite, float> Frame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) => sprite.Atlas = sprite.Atlas!.Value with { Index = (int)index });
+  static readonly AnimatedField<Sprite, float> Frame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) =>
+  {
+      if (sprite.Atlas is { } atlas)
+          sprite.Atlas = atlas with { Index = (int)index };
+  });
   ```
 
   They run on several threads at once, so they touch nothing but the component. Make such a field **once** and use it in all clips: two that were written twice are two properties, which are not mixed. What was made of `ref` may be made anew each time.
+  They have to do for each entity with the component and the target id, also one without an atlas. When one throws, the rest of that entity is left out in this frame, all others are moved, and the first exception is reported as that of a system.
   For what is on or off use `Interpolation.Step` and write `value > 0.5f`.
 - **`Changed<T>` sees it**, in the same frame, and only when the value is another one than before. So a box of the UI is [laid out anew](ui.md#the-relayout-gate) while it moves, and not while an animation holds its last pose. This is not so for a `Transform` and for `MorphWeights`.
 - Without the plugin nothing moves, which is reported once. An entity that does not have the component is left alone. *Silent.*
-- Do not move a field and a part of it, or the `Translation` of a `Transform` by both kinds of curve: which one is written last is not said.
+- Do not move a field and a part of it, or the `Translation` of a `Transform` by both kinds of curve: which one is written last is not said, and the two writes are a change for `Changed<T>` in every frame, also when the animation stands still.
 
 ### What is in an asset
 
