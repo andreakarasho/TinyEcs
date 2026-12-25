@@ -1237,11 +1237,38 @@ commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
 | `ReinhardLuminance` | By the brightness: colours stay. |
 | `AcesFitted` | That of film: more contrast. |
 | `TonyMcMapface` | Neutral; the brighter a colour is, the nearer it comes to white. What a `Camera3d` has, as in Bevy. |
+| `Linear` | None, but [colour grading](#colour-grading) and what is below it there work. |
+| `AgX` | Neutral and rather pale. |
+| `SomewhatBoringDisplayTransform` | Between the two of Reinhard. |
+| `KhronosPbrNeutral` | For goods in a shop: what is not bright keeps its colour. |
 
 - A `Camera2d` has a curve only with `Hdr`, unlike in Bevy.
+- A camera with one of the last three is drawn as with `Hdr`, whether it has it or not.
+- `AgX` is computed by its formula, where Bevy reads a table made with it: a colour may differ by a step or two of 255. `BlenderFilmic` is missing: it is a table of measured values, and none is shipped.
 - `TonyMcMapface` does not leave black quite black. Over another camera, what is black and partly transparent, as a painted shadow, gets up to one step of 255 lighter, and so
   does what is dark below a transparent camera with `Bloom`.
 - The table of `TonyMcMapface`, about 440 KB inside `TinyEcs.Bevy.Render.dll`, is under the MIT licence, whose notice your game ships along: it is `tony_mc_mapface.LICENSE-MIT.txt` in the package.
+
+### Colour grading
+
+`ColorGrading`, on a camera, changes the colours of the finished picture before the tone curve: all of it by `Global`, and by themselves what is dark, bright and between. It brings `Hdr`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new ColorGrading
+    {
+        Global = new() { Exposure = 0.5f, Temperature = 0.02f, PostSaturation = 0.9f },   // half a stop brighter, a little warmer and paler
+        Shadows = new() { Lift = 0.01f },
+        Highlights = new() { Gain = 0.9f, Contrast = 0.95f },
+    })
+    .Insert(DebandDither.Enabled);
+```
+
+- `DebandDither` spreads what is between two steps of the 8 bits of a screen over neighbouring pixels, so that a dark sky shows no bands. In Bevy each 3D camera has it; here you ask for it, as it needs `Hdr`.
+- `Tonemapping.None` given to a camera turns both off, as in Bevy 0.20: a `Camera2d` has no curve by itself, and grades. To have no curve in a `Camera3d` that grades, give it `Tonemapping.Linear`.
+- Bevy grades cameras without `Hdr` too, in the shader of each material. Here `Hdr` is needed, and stays when you remove the component.
+- `Lift` also makes the edge of a transparent picture lighter, as the colour is not divided by its alpha first.
 
 ### Bloom
 

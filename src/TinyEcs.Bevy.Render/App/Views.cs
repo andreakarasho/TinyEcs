@@ -36,6 +36,8 @@ public struct ExtractedView
 	internal Bloom Bloom;
 	/// <summary>The component; <c>default</c>, which is not enabled, without one.</summary>
 	internal Fxaa Fxaa;
+	/// <summary>What else its last pass does. Nothing without <see cref="Hdr"/>.</summary>
+	internal FinalEffects Final;
 	/// <summary>Whether there is a prepass for it. Settled in <see cref="ViewSets.Cameras"/>.</summary>
 	internal bool HasPrepass;
 	/// <summary>
@@ -97,7 +99,7 @@ public sealed class ExtractedViews
 	internal void Extract(
 		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
 			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-		Query<Empty, With<Hdr>> hdr, ClearColor clearColor)
+		Query<View<ColorGrading, DebandDither>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
@@ -108,7 +110,23 @@ public sealed class ExtractedViews
 			ref readonly var camera = ref cameraPtr.Ref;
 			if (!camera.Draws || camera.Kind == Camera.Marker.None)
 				continue;
-			var isHdr = hdr.Contains(entity.Ref);
+			var curve = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None;
+			FinalEffects final = default;
+			var isHdr = hdr.TryGet(entity.Ref, out var effects);
+			if (isHdr)
+			{
+				var (grading, dither) = effects;
+				// None that was given lets everything through. Without the component there is just no curve, as with a Camera2d.
+				if (curve != Tonemapping.None || !tonemapping.IsValid())
+				{
+					if (grading.IsValid() && grading.Ref.IsOn)
+						(final.On, final.Grading) = (final.On | FinalParts.Graded, grading.Ref);
+					if (dither.IsValid() && dither.Ref == DebandDither.Enabled)
+						final.On |= FinalParts.Dither;
+				}
+			}
+			// No material knows the later curves.
+			isHdr |= curve is Tonemapping.AgX or Tonemapping.SomewhatBoringDisplayTransform or Tonemapping.KhronosPbrNeutral;
 			Views.Add(new()
 			{
 				Camera = entity.Ref,
@@ -124,7 +142,8 @@ public sealed class ExtractedViews
 				Frustum = camera.Frustum,
 				Exposure = (exposure.IsValid() ? exposure.Ref : new()).Factor,
 				IsHdr = isHdr,
-				Tonemapping = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None,
+				Tonemapping = curve,
+				Final = final,
 				Bloom = isHdr && bloom.IsValid() ? bloom.Ref : default,
 				Fxaa = fxaa.IsValid() ? fxaa.Ref : default,
 				Viewport = camera.PhysicalViewport,

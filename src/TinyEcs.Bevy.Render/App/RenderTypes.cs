@@ -73,6 +73,8 @@ public static class RenderTypes
 			.RegisterType(nameof(Hdr), json.Hdr)
 			.RegisterType(nameof(Bloom), json.Bloom)
 			.RegisterType(nameof(Fxaa), json.Fxaa)
+			.RegisterType(nameof(ColorGrading), json.ColorGrading)
+			.RegisterType(nameof(DebandDither), json.DebandDither)
 			.RegisterType(nameof(RenderLayers), json.RenderLayers)
 			.RegisterType(nameof(Visibility), json.Visibility)
 			.RegisterType(nameof(NoFrustumCulling), json.NoFrustumCulling)
@@ -164,6 +166,8 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(Hdr))]
 [JsonSerializable(typeof(Bloom))]
 [JsonSerializable(typeof(Fxaa))]
+[JsonSerializable(typeof(ColorGrading))]
+[JsonSerializable(typeof(DebandDither))]
 [JsonSerializable(typeof(RenderLayers))]
 [JsonSerializable(typeof(Visibility))]
 [JsonSerializable(typeof(NoFrustumCulling))]

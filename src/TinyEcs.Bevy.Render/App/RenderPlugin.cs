@@ -141,6 +141,7 @@ public struct RenderPlugin : IPlugin
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
+		shaders.Add(new() { ImportName = "tinyecs::final_effects", Source = FinalEffectsShader.Source });
 		shaders.Add(new() { ImportName = "tinyecs::color_at", Source = BloomRender.ColorSource });
 		shaders.Add(new() { ImportName = "tinyecs::bloom_light", Source = BloomRender.LightSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
@@ -247,7 +248,7 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((
 				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
 					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-				Query<Empty, With<Hdr>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
+				Query<View<ColorGrading, DebandDither>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
 		Screenshots.Build(app);

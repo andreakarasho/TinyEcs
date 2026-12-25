@@ -814,6 +814,29 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void GradesColours()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new ColorGrading
+				{
+					Global = new() { Exposure = 0.5f, Temperature = 0.02f, PostSaturation = 0.9f },   // half a stop brighter, a little warmer and paler
+					Shadows = new() { Lift = 0.01f },
+					Highlights = new() { Gain = 0.9f, Contrast = 0.95f },
+				})
+				.Insert(DebandDither.Enabled)
+				.Insert(new Camera { ClearColor = ClearColorConfig.Custom(Color.Srgb(0.5f, 0.5f, 0.5f)) });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(r > g + 5 && r > b + 5 && g > 128, $"{(r, g, b)}");
+	}
+
+	[GpuFact]
 	public void SmoothEdges()
 	{
 		using var h = New3d();

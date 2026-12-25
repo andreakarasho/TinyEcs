@@ -130,7 +130,7 @@ internal static class WholeScene
 		{
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
-			sprites.Set(new Bloom());
+			sprites.Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
 			main.Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings());
 			world.Entity().Set(new Atmosphere());
 			world.Entity().Set(new LightProbe()).Set(Transform.FromXYZ(2, 0, 0)).Set(new AtmosphereEnvironmentMapLight());

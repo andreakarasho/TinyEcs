@@ -243,9 +243,77 @@ internal static class LightMath
 				return new(Vector3.Dot(c, new(1.60475f, -0.53108f, -0.07367f)), Vector3.Dot(c, new(-0.10208f, 1.10813f, -0.00605f)), Vector3.Dot(c, new(-0.00327f, -0.07276f, 1.07602f)));
 			case Tonemapping.TonyMcMapface:
 				return OfTable(c);
+			case Tonemapping.AgX:
+				static float AgX(float light)
+				{
+					// How far from middle grey, in stops, and what that is between the darkest and the brightest.
+					var at = Math.Clamp((MathF.Log2(Math.Max(light, 1e-10f) / 0.18f) + 10) / 16.5f, 0, 1);
+					var (pivot, isDark) = (10 / 16.5f, at < 10 / 16.5f);
+					var (room, power) = isDark ? (pivot, 3f) : (1 - pivot, 3.25f);
+					var scale = MathF.Pow(MathF.Pow(2 * room, -power) * (MathF.Pow(2 * room / 0.5f, power) - 1), -1 / power);
+					var bent = 2 * MathF.Abs(at - pivot) / scale;
+					bent = scale * bent / MathF.Pow(1 + MathF.Pow(bent, power), 1 / power);
+					return MathF.Pow(Math.Clamp(isDark ? 0.5f - bent : 0.5f + bent, 0, 1), 2.2f);
+				}
+				return new(AgX(Vector3.Dot(c, new(0.84247906f, 0.0784336f, 0.07922375f))), AgX(Vector3.Dot(c, new(0.04232824f, 0.87846864f, 0.07916613f))), AgX(Vector3.Dot(c, new(0.04237565f, 0.0784336f, 0.87914297f))));
+			case Tonemapping.SomewhatBoringDisplayTransform:
+				static float Bent(float v) => 1 - MathF.Exp(-v);
+				var luma = Vector3.Dot(c, new(0.2126f, 0.7152f, 0.0722f));
+				var strong = Bent(new Vector2(Vector3.Dot(c, new(-0.1146f, -0.3854f, 0.5f)), Vector3.Dot(c, new(0.5f, -0.4542f, -0.0458f))).Length() * 2.4f);
+				var pale = Vector3.Lerp(c, new(luma), MathF.Pow(Math.Max((strong - 0.7f) * 0.8f, 0), 2));
+				return Vector3.Lerp(c * Bent(luma) / Math.Max(luma, 1e-5f), new(Bent(pale.X), Bent(pale.Y), Bent(pale.Z)), strong * strong) * 0.97f;
+			case Tonemapping.KhronosPbrNeutral:
+				var least = Math.Min(c.X, Math.Min(c.Y, c.Z));
+				c -= new Vector3(least < 0.08f ? least - 6.25f * least * least : 0.04f);
+				var peak = Math.Max(c.X, Math.Max(c.Y, c.Z));
+				if (peak < 0.76f)
+					return c;
+				var lowered = 1 - 0.24f * 0.24f / (peak + 0.24f - 0.76f);
+				return Vector3.Lerp(c * lowered / peak, new(lowered), 1 - 1 / (0.15f * (peak - lowered) + 1));
 			default:
 				return c;
 		}
+	}
+
+	/// <summary>What a <see cref="ColorGrading"/> makes of light, before and after the curve. Written from the words of its documentation, not from the shader.</summary>
+	public static Vector3 Graded(in ColorGrading grading, Tonemapping curve, Vector3 c)
+	{
+		var global = grading.Global;
+		if (global.Hue != 0)
+			c = Turned(c, global.Hue);
+		var (x, y, z) = ColorBalance.Of(global.Temperature, global.Tint);
+		c = Vector3.Max(x * c.X + y * c.Y + z * c.Z, Vector3.Zero);
+		var mean = (c.X + c.Y + c.Z) / 3;
+		static ColorGradingSection Mix(in ColorGradingSection a, in ColorGradingSection b, float t) => new()
+		{
+			Saturation = float.Lerp(a.Saturation, b.Saturation, t), Contrast = float.Lerp(a.Contrast, b.Contrast, t), Gamma = float.Lerp(a.Gamma, b.Gamma, t),
+			Gain = float.Lerp(a.Gain, b.Gain, t), Lift = float.Lerp(a.Lift, b.Lift, t),
+		};
+		static float Into(float at, float edge) => Math.Clamp((at - edge + 0.1f) / 0.2f, 0, 1);
+		var part = Mix(Mix(grading.Shadows, grading.Midtones, Into(mean, global.MidtonesRange.X)), grading.Highlights, Into(mean, global.MidtonesRange.Y));
+		static Vector3 Saturated(Vector3 c, float by) => Vector3.Lerp(new(Vector3.Dot(c, new(0.2126f, 0.7152f, 0.0722f))), c, by);
+		static float Pow(float v, float power) => MathF.Sign(v) * MathF.Pow(MathF.Abs(v), power);
+		c = (Saturated(c, part.Saturation) - new Vector3(0.5f)) * part.Contrast + new Vector3(0.5f);
+		c = c * part.Gain + new Vector3(part.Lift);
+		c = Vector3.Max(new Vector3(Pow(c.X, 1 / part.Gamma), Pow(c.Y, 1 / part.Gamma), Pow(c.Z, 1 / part.Gamma)) * MathF.Pow(2, global.Exposure), Vector3.Zero);
+		return Saturated(Tone(curve, c), global.PostSaturation);
+	}
+
+	// Around the circle of hues, by its six corners.
+	private static Vector3 Turned(Vector3 c, float angle)
+	{
+		var (most, least) = (Math.Max(c.X, Math.Max(c.Y, c.Z)), Math.Min(c.X, Math.Min(c.Y, c.Z)));
+		if (most == least)
+			return c;
+		var corner = most == c.X ? (c.Y - c.Z) / (most - least) : most == c.Y ? (c.Z - c.X) / (most - least) + 2 : (c.X - c.Y) / (most - least) + 4;
+		corner = (corner + angle / MathF.Tau * 6) % 6;
+		corner = corner < 0 ? corner + 6 : corner;
+		var between = least + (most - least) * (1 - MathF.Abs(corner % 2 - 1));
+		return (int)corner switch
+		{
+			0 => new(most, between, least), 1 => new(between, most, least), 2 => new(least, most, between),
+			3 => new(least, between, most), 4 => new(between, least, most), _ => new(most, least, between),
+		};
 	}
 
 	/// <summary>What a clearcoat leaves of what comes from below it, as KHR_materials_clearcoat has it.</summary>

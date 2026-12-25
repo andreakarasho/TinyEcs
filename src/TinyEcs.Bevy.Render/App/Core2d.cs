@@ -30,6 +30,7 @@ internal static class Core2d
 	{
 		render.ConfigureSets(Core2dSets.MainPass, Core2dSets.PostProcess).Chain();
 		render.ConfigureSets(FinishSets.Ui, FinishSets.Present).Chain();
+		render.AddSystem((Res<ExtractedViews> views, Res<FinalPass> final) => final.Value.Prepare(views.Value.Views)).InStage(RenderSteps.Prepare).Build();
 		AddPasses(render, RenderSteps.Core2d, Core2dSets.MainPass, Core2dSets.PostProcess);
 	}
 
@@ -42,7 +43,7 @@ internal static class Core2d
 			.InStage(schedule).InSet(mainPass).Build();
 
 		render.AddSystem((Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<Outputs> outputs, Res<BloomRender> bloom, Res<FinalPass> final)
-				=> Composite(views.Value.Views[current.Value.Index], textures.Value, bloom.Value.GlowOf(current.Value.Index), outputs.Value, final.Value))
+				=> Composite(current.Value.Index, views.Value.Views[current.Value.Index], textures.Value, bloom.Value.GlowOf(current.Value.Index), outputs.Value, final.Value))
 			.InStage(schedule).InSet(Composited).After(mainPass).After(postProcess).Build();
 	}
 
@@ -73,11 +74,11 @@ internal static class Core2d
 		texture.HasDepth = false;
 	}
 
-	private static void Composite(in ExtractedView view, CameraTextures textures, in Glow glow, Outputs outputs, FinalPass final)
+	private static void Composite(int index, in ExtractedView view, CameraTextures textures, in Glow glow, Outputs outputs, FinalPass final)
 	{
 		var texture = textures.Get(view);
 		if (texture.IsUsable && outputs.TryGet(view.Target, out var output))
-			final.Draw(view, texture, glow, output.Srgb, TextureFormat.Rgba8UnormSrgb, view.Viewport);
+			final.Draw(index, view, texture, glow, output.Srgb, TextureFormat.Rgba8UnormSrgb, view.Viewport);
 	}
 }
 
