@@ -856,6 +856,9 @@ internal static class PbrShader
 				added = lost;
 			}
 			let left = light * (1 - lost * lights.fog_color.a);
+		#ifdef SPECULAR_TRANSMISSION
+			tinyecs_seen_through *= 1 - lost * lights.fog_color.a;
+		#endif
 			// Only as much fog as there is surface: it would glow where nothing is.
 		#ifdef ADD
 			return left;
