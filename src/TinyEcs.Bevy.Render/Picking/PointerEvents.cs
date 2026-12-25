@@ -84,7 +84,7 @@ public struct PointerRelease
 	public PointerButton Button;
 }
 
-/// <summary>Event: a button went down and up over the same entity. Also when it was dragged in between, as in Bevy.</summary>
+/// <summary>Event: a button went down and up over the same entity. Also when it was dragged in between, as in Bevy: see <see cref="WasDragged"/>.</summary>
 public struct PointerClick
 {
 	/// <inheritdoc cref="PointerOver.Hit"/>
@@ -97,6 +97,8 @@ public struct PointerClick
 	public TimeSpan Duration;
 	/// <summary>That of the press: 2 for a double click.</summary>
 	public int Count;
+	/// <summary>There was a <see cref="PointerDragStart"/> since the press.</summary>
+	public bool WasDragged;
 }
 
 /// <summary>Event: a button that is down was lost, and there will be no click and no drop: the window lost the focus, something consumed the release, or picking was turned off. To the entity that was pressed.</summary>
@@ -110,7 +112,7 @@ public struct PointerCancel
 	public PointerButton Button;
 }
 
-/// <summary>Event: the pointer moved for the first time since a button went down over an entity, by however little.</summary>
+/// <summary>Event: the pointer moved for the first time since a button went down over an entity, by however little unless <see cref="PickingSettings.DragThreshold"/> says otherwise.</summary>
 public struct PointerDragStart
 {
 	/// <summary>Where the press was.</summary>
@@ -132,7 +134,7 @@ public struct PointerDrag
 	public PointerButton Button;
 	/// <summary>Since the press, in logical pixels.</summary>
 	public Vector2 Distance;
-	/// <summary>Since the last frame, in logical pixels.</summary>
+	/// <summary>Since the last frame, in logical pixels; of the first one since the press.</summary>
 	public Vector2 Delta;
 }
 
