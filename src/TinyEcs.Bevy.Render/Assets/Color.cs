@@ -3,7 +3,7 @@ using System.Numerics;
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>A colour in sRGB, each channel in 0..1.</summary>
-public record struct Color
+public record struct Color : IAnimatable
 {
 	/// <summary>Channels; alpha is linear.</summary>
 	public float R, G, B, A;

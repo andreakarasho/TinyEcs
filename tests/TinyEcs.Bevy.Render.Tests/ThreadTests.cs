@@ -207,20 +207,38 @@ public class ThreadTests
 		// To the bit.
 		Assert.Equal(MemoryMarshal.AsBytes<Transform>(alone.Transforms).ToArray(), MemoryMarshal.AsBytes<Transform>(together.Transforms).ToArray());
 		Assert.Equal(MemoryMarshal.AsBytes<float>(alone.Weights).ToArray(), MemoryMarshal.AsBytes<float>(together.Weights).ToArray());
+		Assert.Equal(MemoryMarshal.AsBytes<Lamp>(alone.Lamps).ToArray(), MemoryMarshal.AsBytes<Lamp>(together.Lamps).ToArray());
+		Assert.InRange(alone.Lamps.Select(lamp => lamp.Light).Distinct().Count(), 1950, 2100);
+		// All in the first frame, and then too: each moves in each.
+		Assert.Equal((5 * 2100, 5 * 2100), (alone.Changed, together.Changed));
 		Assert.Equal(alone.Transforms.Length, alone.Transforms.Select(transform => transform.Translation).Distinct().Count());
 		// Every second target has them, 1 to 5. Of so many numbers a few are the same by chance.
 		Assert.Equal(300 * (1 + 3 + 5 + 2 + 4) * 2, alone.Weights.Length);
 		Assert.InRange(alone.Weights.Distinct().Count(), 8900, 9000);
 	}
 
-	/// <summary>Where the 20 targets of each of 300 characters are, and the weights of every second, after some frames of two clips and a fade, with a third added to all but some.</summary>
-	private static (Transform[] Transforms, float[] Weights) Animated(SystemExecutor executor)
+	private struct Lamp
+	{
+		public float Light;
+		public Color Color;
+	}
+
+	/// <summary>Where the 20 targets of each of 300 characters are, the weights of every second and the lamps of every third, after some frames of two clips and a fade, with a third added to all but some.</summary>
+	private static (Transform[] Transforms, float[] Weights, Lamp[] Lamps, int Changed) Animated(SystemExecutor executor)
 	{
 		const int characters = 300, targets = 20;
 		var app = new App(new World(), executor) { FewThings = 1 };
-		app.AddPlugin(new AnimationPlugin());
+		app.AddPlugin(new AnimatedComponentPlugin<Lamp>());
+		AnimatedField<Lamp, float> light = new((ref Lamp lamp) => ref lamp.Light);
+		AnimatedField<Lamp, Color> color = new((ref Lamp lamp) => ref lamp.Color);
+		var changed = 0;
+		app.AddSystem((Query<Data<Lamp>, Changed<Lamp>> lamps) =>
+		{
+			foreach (var _ in lamps)
+				changed++;
+		}).InStage(Stage.Last).Build();
 		var world = app.GetWorld();
-		var random = new Random(5);
+		var (random, others) = (new Random(5), new Random(6));
 		Vector3 Any() => new(random.NextSingle(), random.NextSingle(), random.NextSingle());
 		var clips = Enumerable.Range(0, 3).Select(_ =>
 		{
@@ -231,7 +249,11 @@ public class ThreadTests
 				clip.AddCurve(id, AnimationCurve.Translation([0, 0.5f, 1.1f], [Any(), Any(), Any()]));
 				clip.AddCurve(id, AnimationCurve.Rotation([0, 0.7f], [new(Any(), 1), new(Any(), -1)]));
 				if (i % 3 == 0)
+				{
 					clip.AddCurve(id, AnimationCurve.Scale([0, 0.3f], [Any(), Any()]));
+					clip.AddCurve(id, AnimationCurve.Field(light, [0, 1.1f], [others.NextSingle(), others.NextSingle()]));
+					clip.AddCurve(id, AnimationCurve.Field(color, [0, 1.1f], [Color.Srgb(others.NextSingle(), 0, 1), Color.Red]));
+				}
 				if (i % 2 == 0)
 					clip.AddCurve(id, AnimationCurve.Weights([0, 0.4f, 1.1f], [.. Enumerable.Range(0, 18).Select(_ => random.NextSingle())], 6));
 			}
@@ -268,6 +290,8 @@ public class ThreadTests
 					entity.Set(new Extra());
 				if (i % 2 == 0)
 					entity.Set(new MorphWeights(new float[1 + i % 5]));
+				if (i % 3 == 0)
+					entity.Set(new Lamp());
 				entities.Add(entity);
 			}
 		}
@@ -275,7 +299,7 @@ public class ThreadTests
 		app.GetResource<Time>().Frame = 0.1f;
 		for (var frame = 0; frame < 5; frame++)
 			app.Update();
-		return ([.. entities.Select(entity => entity.Get<Transform>())], [.. entities.Where(entity => entity.Has<MorphWeights>()).SelectMany(entity => entity.Get<MorphWeights>().Weights.ToArray())]);
+		return ([.. entities.Select(entity => entity.Get<Transform>())], [.. entities.Where(entity => entity.Has<MorphWeights>()).SelectMany(entity => entity.Get<MorphWeights>().Weights.ToArray())], [.. entities.Where(entity => entity.Has<Lamp>()).Select(entity => entity.Get<Lamp>())], changed);
 	}
 
 	[GpuFact]
