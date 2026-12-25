@@ -59,23 +59,33 @@ public static class GltfTypes
 	public static App RegisterGltfTypes(this App app)
 	{
 		app.RegisterPbrTypes().RegisterAssetType<GltfScene>().RegisterType(nameof(GltfSceneRoot), GltfSceneJson.Default.GltfSceneRoot);
+		app.RegisterType("GltfSceneInstance", GltfSceneJson.Default.GltfSceneState, (state, map) =>
+		{
+			state.Entities = [.. (state.Entities ?? []).Select(map)];
+			return state;
+		});
 		var (world, registry) = (app.GetWorld(), app.GetResource<TypeRegistry>());
-		registry.Spawners[typeof(GltfSceneRoot)] = entity =>
-			world.Has<GltfSceneRoot>(entity) && world.Has<GltfSceneState>(entity) && registry.PathOf(world.Get<GltfSceneRoot>(entity).Scene) is not null ? world.Get<GltfSceneState>(entity).Entities : null;
+		registry.AddRoot<GltfSceneRoot, GltfSceneState>(nameof(GltfSceneRoot.Scene), entity => world.Get<GltfSceneState>(entity) is { Entities: { } entities } state
+			? new(entities, state.Path, world.Has<GltfSceneRoot>(entity) && world.Get<GltfSceneRoot>(entity).Scene == state.Scene && registry.PathOf(state.Scene) is not null)
+			: null, entities => new() { Entities = entities });
 		return app;
 	}
 }
 
 [JsonSerializable(typeof(GltfSceneRoot))]
+[JsonSerializable(typeof(GltfSceneState))]
 internal sealed partial class GltfSceneJson : JsonSerializerContext;
 
-/// <summary>Component: what a <see cref="GltfSceneRoot"/> has spawned.</summary>
+/// <summary>Component: what a <see cref="GltfSceneRoot"/> has spawned. In a file, as "GltfSceneInstance", it has the nodes that were saved with the root, as no file brings them.</summary>
 internal struct GltfSceneState
 {
-	public GltfScene? Spawned;
-	public ulong[]? Entities;
+	[JsonIgnore] public GltfScene? Spawned;
+	/// <summary>What named that, and its path, if it had one. The server forgets that when the file is unloaded.</summary>
+	[JsonIgnore] public Handle<GltfScene> Scene;
+	[JsonIgnore] public string? Path;
 	/// <summary>The one it has given to the entity, if any.</summary>
-	public Handle<AnimationGraph>? Graph;
+	[JsonIgnore] public Handle<AnimationGraph>? Graph;
+	public ulong[]? Entities;
 }
 
 internal static class GltfScenes
@@ -85,7 +95,7 @@ internal static class GltfScenes
 		=> context is null ? assets.Add(asset) : context.AddLabeledAsset(label, asset);
 
 	/// <summary>Every root every frame: a write through .Ref leaves no mark, and there are few.</summary>
-	public static void Spawn(World world, Query<Data<Read<GltfSceneRoot>, GltfSceneState>> roots, Assets<GltfScene> scenes, Commands commands)
+	public static void Spawn(World world, Query<Data<Read<GltfSceneRoot>, GltfSceneState>> roots, Assets<GltfScene> scenes, AssetServer server, Commands commands)
 	{
 		// Made when something is replaced.
 		List<ulong>? replaced = null;
@@ -93,7 +103,7 @@ internal static class GltfScenes
 		{
 			if (!scenes.TryGet(root.Ref.Value.Scene, out var scene) || ReferenceEquals(scene, state.Ref.Spawned))
 				continue;
-			state.Ref.Spawned = scene;
+			(state.Ref.Spawned, state.Ref.Scene, state.Ref.Path) = (scene, root.Ref.Value.Scene, server.GetPath(root.Ref.Value.Scene));
 			(replaced ??= []).AddRange(state.Ref.Entities ?? []);
 			var (model, index) = scene.Place;
 			var below = commands.Entity(entity.Ref);

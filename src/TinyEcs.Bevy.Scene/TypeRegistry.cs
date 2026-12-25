@@ -91,8 +91,8 @@ public sealed class TypeRegistry
 
 	internal readonly Table Components = new("component"), Resources = new("resource");
 	internal int MaxFileSize = DefaultMaxFileSize;
-	/// <summary>By a component of another library that spawns entities, and spawns them again when it is loaded: what it has spawned for an entity, if it has.</summary>
-	internal readonly Dictionary<Type, Func<ulong, ulong[]?>> Spawners = [];
+	/// <summary>By their components.</summary>
+	internal readonly Dictionary<Type, RootKind> Roots = [];
 
 	// What a handle or an entity that cannot be written is reported to, while a thread writes.
 	[ThreadStatic] internal static Action<string>? Warn;
@@ -123,7 +123,11 @@ public sealed class TypeRegistry
 			state.Entities = [.. (state.Entities ?? []).Select(map)];
 			return state;
 		});
-		return app.GetResource<TypeRegistry>();
+		var (world, registry) = (app.GetWorld(), app.GetResource<TypeRegistry>());
+		registry.AddRoot<DynamicWorldRoot, RootState>(nameof(DynamicWorldRoot.World), entity => world.Get<RootState>(entity) is { Entities: { } entities } state
+			? new(entities, state.Path, world.Has<DynamicWorldRoot>(entity) && world.Get<DynamicWorldRoot>(entity).World == state.World && registry.PathOf(state.World) is not null, state.Roots)
+			: null, entities => new() { Entities = entities });
+		return registry;
 	}
 
 	internal App App => _app;
@@ -134,6 +138,14 @@ public sealed class TypeRegistry
 		if (isTag)
 			lock (_converters)
 				_tags.Add(type.Type);
+	}
+
+	/// <summary>Both components are registered already.</summary>
+	/// <inheritdoc cref="RootKind"/>
+	internal void AddRoot<TRoot, TState>(string member, Func<ulong, Instance?> instanceOf, Func<ulong[], TState> stateWith) where TRoot : struct where TState : struct
+	{
+		var (world, state) = (_app.GetWorld(), (ComponentType<TState>)Components.ByType[typeof(TState)]);
+		Roots[typeof(TRoot)] = new(member, typeof(TState), entity => world.Exists(entity) && world.Has<TState>(entity) ? instanceOf(entity) : null, entities => state.Of(stateWith(entities)));
 	}
 
 	internal void AddConverter<T>(JsonConverter<T> converter)
@@ -259,6 +271,20 @@ public sealed class TypeRegistry
 		return _app.GetResource<AssetServer>().Load<T>(path);
 	}
 }
+
+/// <summary>A component that spawns what is in a file below its entity, and again when it is loaded: a <see cref="DynamicWorldRoot"/>, or that of another library.</summary>
+/// <param name="Member">That with the handle.</param>
+/// <param name="State">A component beside it that has the entities that were saved with it, as no file brings them.</param>
+/// <param name="InstanceOf">What it has spawned for an entity that is there; null when it has not.</param>
+/// <param name="StateWith">The other component, with these entities.</param>
+internal sealed record RootKind(string Member, Type State, Func<ulong, Instance?> InstanceOf, Func<ulong[], SceneValue> StateWith);
+
+/// <summary>What a root has spawned.</summary>
+/// <param name="Entities">All of it. Some may be gone since.</param>
+/// <param name="Path">The file that it came from; null when it had none, or came with a savegame.</param>
+/// <param name="ComesBack">The root still names that file, which the server knows.</param>
+/// <param name="Roots">The roots that the file has put on some of them, with what each names there.</param>
+internal sealed record Instance(ulong[] Entities, string? Path, bool ComesBack, Dictionary<(ulong Entity, Type Root), string>? Roots = null);
 
 /// <summary>Writes a <typeparamref name="T"/> as a <typeparamref name="TData"/>.</summary>
 internal sealed class DataConverter<T, TData>(TypeRegistry registry, JsonTypeInfo<TData> json, Func<T, TData> to, Func<TData, T> from) : JsonConverter<T> where T : struct

@@ -137,30 +137,30 @@ public sealed class DynamicWorld
 		return world;
 	}
 
-	/// <summary>The files that a <see cref="DynamicWorldRoot"/> in it names, by the entities that were spawned; null when there is none.</summary>
-	internal Dictionary<ulong, string>? RootsIn(IReadOnlyDictionary<int, ulong> spawned)
+	/// <summary>The files that roots in it name, by the entities that were spawned; null when there is none.</summary>
+	internal Dictionary<(ulong, Type), string>? RootsIn(IReadOnlyDictionary<int, ulong> spawned)
 	{
-		Dictionary<ulong, string>? roots = null;
+		Dictionary<(ulong, Type), string>? roots = null;
 		foreach (var entity in _entities)
 		{
 			foreach (var (type, json) in entity.Components)
 			{
-				if (type.Type == typeof(DynamicWorldRoot) && json.TryGetProperty(nameof(DynamicWorldRoot.World), out var path) && path.GetString() is { } file)
-					(roots ??= []).Add(spawned[entity.Id], file);
+				if (_registry.Roots.TryGetValue(type.Type, out var kind) && json.TryGetProperty(kind.Member, out var path) && path.GetString() is { } file)
+					(roots ??= []).Add((spawned[entity.Id], type.Type), file);
 			}
 		}
 		return roots;
 	}
 
-	/// <summary>Writes each path of a <see cref="DynamicWorldRoot"/> as <see cref="AssetServer.GetPath"/> does, so that those of the same file are equal.</summary>
+	/// <summary>Writes each path of a root as <see cref="AssetServer.GetPath"/> does, so that those of the same file are equal.</summary>
 	private void CleanRoots()
 	{
 		foreach (var entity in _entities)
 		{
 			foreach (ref var entry in entity.Components.AsSpan())
 			{
-				if (entry.Type is ComponentType<DynamicWorldRoot> root)
-					entry = entry with { Json = root.Of(root.Parse(entry.Json)).ToJson(id => id) };
+				if (_registry.Roots.ContainsKey(entry.Type.Type))
+					entry = entry with { Json = entry.Type.Read(entry.Json).ToJson(id => id) };
 			}
 		}
 	}

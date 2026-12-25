@@ -128,7 +128,7 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 - Ids count only in the file, from 1. The order does not matter, but for the children of one parent: it is theirs.
 - A field that is missing is as `new PointLight()` has it. For a component of yours without such a constructor, 0. So a new field does not break old savegames.
 - A name that is not known is an error, of a component and of a field. For a field that you have removed, put `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]` on the component: then old files are still read, and typing errors are not found.
-- `"WorldInstance": {"Entities":[2,3]}` beside a `DynamicWorldRoot` is there when [the entities of an instance were saved](#saving-less): they are replaced when the root spawns something.
+- `"WorldInstance": {"Entities":[2,3]}` beside a `DynamicWorldRoot` is there when [the entities of an instance were saved](#saving-less): they are replaced when the root spawns something. Beside a `GltfSceneRoot` it is `"GltfSceneInstance"`.
 - Do not change the name of a type once there are files. The C# type may be renamed.
 
 ### What is written of a component
@@ -253,6 +253,7 @@ When an entity with a `DynamicWorldRoot` is taken, what that has spawned is left
   If the game unloads the inner file in the very frame in which it is spawned, that instance is saved once more, with a warning.
 - An entity that the game has put below one of an instance loses its parent, with a warning: that comes from the file, and nothing in the savegame can name it. Its `Transform` is one of the world then.
   Put it below the root, which is saved.
+- All of this is so for the nodes of a `GltfSceneRoot` too. A root of either kind that the game has put on an entity of an instance is lost, as any change to that, but what the root has spawned is saved, with the warning.
 
 ## Files you do not trust
 

@@ -94,10 +94,19 @@ public sealed class LoadContext
 	internal readonly HashSet<(Type, string)> Labels = [];
 	/// <summary>The parts that were added, by what they are.</summary>
 	internal readonly Dictionary<object, AssetServer.Request> Added = new(ReferenceEqualityComparer.Instance);
+	/// <summary>What gives labels back to the parts that had them, for when the last step fails.</summary>
+	internal readonly Stack<Action> Moved = [];
 	/// <summary>Whether <see cref="AddLabeledAsset"/> may be called now: in what the loader has returned, and in the function that <see cref="AssetServer.Load{T}(string, Action{T}, AssetGroup)"/> got.</summary>
 	public bool CanAddAssets { get; internal set; }
 
 	internal LoadContext(AssetServer server, AssetServer.Request file, string path) => (Server, File, Path, Files) = (server, file, path, [path]);
+
+	/// <summary>Holding the gate, after the parts are as they were.</summary>
+	internal void UndoLabels()
+	{
+		while (Moved.TryPop(out var undo))
+			undo();
+	}
 
 	/// <summary>The full path of the file.</summary>
 	public string Path { get; }
