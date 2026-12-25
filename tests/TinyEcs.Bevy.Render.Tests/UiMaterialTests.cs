@@ -101,6 +101,21 @@ public class UiMaterialTests : UiScene
 		Assert.False(node.Has<UiCustom>());
 	}
 
+	/// A control is there for the pointer, whatever it paints.
+	[GpuFact]
+	public void AButtonHasItsMaterialAndIsAPickSurfaceWithoutIt()
+	{
+		Start();
+		var red = Use<Tinted>(Tinted.Shader).Add(new() { Color = LinearRed });
+		var node = Node(10, 10, 20, 20).Set(new Button()).Set(With(red));
+		Frames();
+		Is(Red, (20, 20));
+		node.Unset<MaterialNode<Tinted>>();
+		Frames();
+		Is(Black, (20, 20));
+		Assert.True(node.Has<UiCustom>() && node.Get<UiCustom>().Data is null);
+	}
+
 	[GpuFact]
 	public void ItLiesOverTheBackgroundAndUnderTheChildrenInsideTheClip()
 	{

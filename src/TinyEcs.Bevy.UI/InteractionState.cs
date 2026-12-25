@@ -37,7 +37,8 @@ public struct Focused;
 /// nothing (an invisible hit or drag area): the plugin gives it an empty
 /// <see cref="UiCustom"/> when it has none, so it emits its own (data-less) custom
 /// render command and gets a ComputedNode. Renderers skip a null-data custom
-/// command; a host PixelHitTest sees null data and should answer by bounds.</summary>
+/// command; a host PixelHitTest sees null data and should answer by bounds. The controls of the library
+/// (<see cref="Button"/>, the widgets, <see cref="TextInput"/>) and what has a <see cref="UiHoverTint"/> get it by themselves.</summary>
 public struct UiPickable;
 
 /// <summary>The usual in-window control: <see cref="Interaction"/>,
