@@ -202,9 +202,11 @@ internal sealed unsafe class ReflectionRender : IDisposable
 
 		// Light as it is in the picture, times how much of what is around it takes the place of, which is the alpha.
 		fn tinyecs_reflected(P: vec3f, perceptual_roughness: f32) -> vec4f {
-			// From where on it is there and fully there, and from where on it is less and gone. All 0 without the effect.
+			// From where on it is there and fully there, and from where on it is less and gone. Without the effect no roughness is within them.
 			let ends = unpack4x8unorm(lights.more.reflections);
-			let share = smoothstep(0, 1, saturate((perceptual_roughness - ends.x) / max(ends.y - ends.x, 1e-3))) * smoothstep(0, 1, saturate((ends.w - perceptual_roughness) / max(ends.w - ends.z, 1e-3)));
+			let begun = select(smoothstep(0, 1, saturate((perceptual_roughness - ends.x) / max(ends.y - ends.x, 1e-3))), 1.0, perceptual_roughness >= ends.y);
+			let left = select(smoothstep(0, 1, saturate((ends.w - perceptual_roughness) / max(ends.w - ends.z, 1e-3))), 1.0, perceptual_roughness <= ends.z);
+			let share = begun * left;
 			if (share <= 0) {
 				return vec4f(0);
 			}
@@ -213,7 +215,7 @@ internal sealed unsafe class ReflectionRender : IDisposable
 			// (own) As wide as the lobe of a thing that is as far away as the surface. Bevy asks a few rays of the lobe, which is grain without TAA.
 			let size = vec2f(textureDimensions(tinyecs_reflections, 0));
 			// 8 levels at most, and no textureNumLevels: Direct3D gives other numbers for such.
-			let level = clamp(log2(perceptual_roughness * perceptual_roughness * size.y * 0.25), 0, min(floor(log2(max(size.x, size.y))), 7));
+			let level = min(log2(max(perceptual_roughness * perceptual_roughness * size.y * 0.25, 1)), min(floor(log2(max(size.x, size.y))), 7));
 			return mix(tinyecs_reflected_level(uv, floor(level), saturate(level)), tinyecs_reflected_level(uv, ceil(level), saturate(level)), fract(level)) * share;
 		}
 		#endif
@@ -307,8 +309,8 @@ internal sealed unsafe class ReflectionRender : IDisposable
 	/// <summary>Whether a camera has the effect in this frame. Settled before <see cref="LightUniforms.Upload"/>.</summary>
 	public bool IsSeen { get; private set; }
 
-	/// <summary>What the lit shaders read for a view, and the ends of its roughness. None and 0 without the effect, and in the first frame with it.</summary>
-	public (TextureViewId Reflected, uint Ends) Of(int view) => _views[view] is ({ } textures, var ends, true) ? (textures.All, ends) : default;
+	/// <summary>What the lit shaders read for a view, and the ends of its roughness. None, and ends that nothing is within, without the effect, and in the first frame with it.</summary>
+	public (TextureViewId Reflected, uint Ends) Of(int view) => _views[view] is ({ } textures, var ends, true) ? (textures.All, ends) : (default, 0x0000ffff);
 
 	public static void AddTo(App app)
 	{

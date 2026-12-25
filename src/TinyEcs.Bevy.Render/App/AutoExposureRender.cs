@@ -116,14 +116,13 @@ internal sealed unsafe class AutoExposureRender : IDisposable
 	private const int SettingsSize = 48 + AutoExposureCompensationCurve.Steps * sizeof(float), MeterSize = 65 * sizeof(uint);
 	private const string Label = "auto exposure";
 
-	/// <summary>What stays from frame to frame, for each camera.</summary>
+	/// <summary>What stays from frame to frame, for each camera, also while that draws nothing.</summary>
 	private sealed class Meter : IDisposable
 	{
 		private readonly RenderDevice _device;
 		private readonly TextureId _texture;
 		public readonly BufferId Buffer;
 		public readonly TextureViewId Exposure;
-		public bool Used;
 
 		public Meter(RenderDevice device)
 		{
@@ -203,13 +202,10 @@ internal sealed unsafe class AutoExposureRender : IDisposable
 		_settings.Upload(_device);
 		foreach (var (camera, meter) in _meters)
 		{
-			if (!meter.Used)
-			{
-				meter.Dispose();
-				_meters.Remove(camera); // which a dictionary allows while it is walked through
+			if (_extracted.ContainsKey(camera))
 				continue;
-			}
-			meter.Used = false;
+			meter.Dispose();
+			_meters.Remove(camera); // which a dictionary allows while it is walked through
 		}
 	}
 
@@ -224,7 +220,6 @@ internal sealed unsafe class AutoExposureRender : IDisposable
 			return default;
 		if (!_meters.TryGetValue(camera, out var meter))
 			_meters.Add(camera, meter = new(_device));
-		meter.Used = true;
 		if (!meter.IsUsable)
 			return default;
 

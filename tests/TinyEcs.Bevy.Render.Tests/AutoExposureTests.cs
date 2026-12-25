@@ -65,6 +65,41 @@ public sealed class AutoExposureParts
 		Assert.Empty(device.Mistakes);
 	}
 
+	[Fact]
+	public void MeterStaysWhileTheCameraDrawsNothing()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(device: device);
+		var camera = h.App.GetWorld().Entity(h.Camera).Set(new AutoExposure());
+		h.Frame();
+		h.Frame();
+		h.Get<Camera>(h.Camera).IsActive = false;
+		for (var i = 0; i < 2; i++)
+		{
+			h.Frame();
+			Assert.Equal(0, Passes(device));
+			Assert.Contains("auto exposure meter", device.Live);
+		}
+		h.Get<Camera>(h.Camera).IsActive = true;
+		h.Frame();
+		Assert.Equal(1, Passes(device));
+		// Not longer than it is of use.
+		h.Get<Camera>(h.Camera).IsActive = false;
+		camera.Unset<AutoExposure>();
+		h.Frame();
+		Assert.DoesNotContain("auto exposure meter", device.Live);
+		camera.Set(new AutoExposure());
+		h.Get<Camera>(h.Camera).IsActive = true;
+		h.Frame();
+		Assert.Contains("auto exposure meter", device.Live);
+		h.Get<Camera>(h.Camera).IsActive = false;
+		h.Frame();
+		camera.Delete();
+		h.Frame();
+		Assert.DoesNotContain("auto exposure meter", device.Live);
+		Assert.Empty(h.Errors);
+	}
+
 	[Theory]
 	[InlineData(true, false)]
 	[InlineData(false, true)]
@@ -190,6 +225,20 @@ public sealed class AutoExposureTests : LitScene
 		Glows(0.5f);
 		Frames(80, 0.25f);
 		IsAbout(-1, Shown(), 0.5f);
+	}
+
+	[GpuFact]
+	public void GoesOnWhereItWasAfterAPause()
+	{
+		World.Entity(_camera).Set(new AutoExposure { CompensationCurve = Flat(-1) });
+		Glows(1 / 16f);
+		Frames(80, 0.25f);
+		var settled = Pixel();
+		World.Get<Camera>(_camera).IsActive = false;
+		Frames(1, 1 / 60f);
+		World.Get<Camera>(_camera).IsActive = true;
+		Frames(1, 1 / 60f);
+		Assert.Equal(settled, Pixel());
 	}
 
 	[GpuFact]

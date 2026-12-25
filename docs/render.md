@@ -915,7 +915,7 @@ commands.Spawn()
 - In a [material of your own](#a-3d-material-of-your-own) that is lit, these lines show it, before `apply_pbr_lighting`: `#ifdef CLUSTERED_DECALS`, `tinyecs_apply_decals(&pbr_input);`, `#endif`. `Tag` is a number for such a shader.
 - **A camera shows 1024 at most**, as in Bevy, and all of them together have 64 different images at most: what is beyond that is left out, which is reported once. With `ClusterConfig.None` there are none.
 - All images are copied into one texture, so they cost a shader one of its [16](#a-3d-material-of-your-own), however many there are. Each copy is as large as the largest image, and 1024 by 1024 pixels at most: 64 of those take 350 MB. The copy is made when
-  an image comes or changes, not when a camera draws into it.
+  an image comes or changes, not when a camera draws into it. **All of them are copied anew then**, into a new texture: an image that changes in every frame costs that in every frame.
 
 **`ForwardDecal`** is a mesh with a material of its own, which can have all that a `StandardMaterial` has.
 
@@ -1461,7 +1461,7 @@ commands.Spawn()
 ```
 
 - **It mirrors only what the camera sees.** What is behind something, or beyond the edge, is not there: such a place shows its environment map, or nothing without one. `EdgeFadeout` lets it fade towards the edge.
-- By default only a `PerceptualRoughness` from 0.08 to 0.6 gets it. `MinPerceptualRoughness` and `MaxPerceptualRoughness` are the two ends, each with where it begins to fade. For a perfect mirror give `MinPerceptualRoughness = default`.
+- By default only a `PerceptualRoughness` from 0.08 to 0.6 gets it. `MinPerceptualRoughness` and `MaxPerceptualRoughness` are the two ends, each with where it begins to fade; where both of its numbers are the same it ends at once. For a perfect mirror give `MinPerceptualRoughness = default`.
 - `LinearSteps`, 10, is at how many places a ray is compared with the picture: more find what is thin. `Thickness` is how thick things are taken to be, in metres.
 - What is mirrored is the picture of the last frame, moved to where it is now, and without what is made after the main pass: volumetric fog, blur and bloom. In the first frame there is none.
 - Bevy has it only with its deferred renderer, which TinyEcs lacks. What is opaque or has holes mirrors here, also with a material of yours that is lit; what blends does not. A clearcoat mirrors only its environment map.

@@ -207,6 +207,80 @@ public sealed class ScreenSpaceReflectionTests : LitScene
 		Assert.True(Pixel(32, 45) is { G: > 60, B: > 60 }, $"{Pixel(32, 45)}");
 	}
 
+	// The ends themselves count, where the two are one. The effect of another camera, whose shaders this one has too, is not to be seen.
+	[GpuTheory]
+	[InlineData(0, 0, 0, 0.6f, true)]
+	[InlineData(0, 0, 0, 0, true)]
+	[InlineData(0, 0, 0.12f, 0.6f, false)]
+	[InlineData(1, 0, 1, 1, true)]
+	[InlineData(1, 1, 1, 1, true)]
+	[InlineData(1, 0, 0.55f, 0.6f, false)]
+	public void AtTheEndsOfTheRoughness(float roughness, float least, float full, float most, bool isMirrored)
+	{
+		Walls();
+		Around();
+		Standard.GetMut(_floor).PerceptualRoughness = roughness;
+		int Green()
+		{
+			for (var i = 0; i < 3; i++)
+				Frame();
+			return Pixel(32, 45).G;
+		}
+		World.Entity(_camera).Unset<ScreenSpaceReflections>();
+		var other = SpawnCamera(LookingFrom(0, 0, 5), -1, new() { Width = 64, Height = 64 });
+		World.Entity(other).Set(Msaa.Off).Set<Hdr>().Set(new ScreenSpaceReflections());
+		var without = Green();
+		Assert.InRange(without, 0, 3);
+		World.Entity(_camera).Set(new ScreenSpaceReflections { MinPerceptualRoughness = new(least, full), MaxPerceptualRoughness = new(most) });
+		var with = Green();
+		Assert.True(isMirrored ? with > without + 20 : with == without, $"{without} {with}");
+	}
+
+	/// <summary>Black and smooth, with holes, and no shader for the prepass.</summary>
+	private struct Net : IMaterial<Net>
+	{
+		public readonly AlphaMode AlphaMode => AlphaMode.Mask(0.5f);
+
+		public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Vector4.UnitW);
+
+		public const string Fragment = """
+			#import tinyecs::pbr
+			@group(2) @binding(0) var<uniform> color: vec4f;
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+				var pbr_input = pbr_input_new();
+				pbr_input.material.base_color = alpha_discard(color);
+				pbr_input.material.perceptual_roughness = 0.15;
+				pbr_input.world_position = in.world_position;
+				pbr_input.world_normal = normalize(in.world_normal);
+				pbr_input.N = pbr_input.world_normal;
+				pbr_input.V = calculate_view(in.world_position);
+				return main_pass_post_lighting_processing(pbr_input, apply_pbr_lighting(pbr_input));
+			}
+			""";
+	}
+
+	// The prepass has what is behind it there.
+	[GpuTheory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void WhatThePrepassLeavesOutDoesNotMirrorForWhatIsBehindIt(bool isGlass)
+	{
+		Walls();
+		// Low, so that the wall is seen above it.
+		var pane = Meshes.Add(Mesh.Rectangle(2, 0.5f));
+		if (isGlass)
+			Spawn(pane, new StandardMaterial { BaseColor = Color.Black, SpecularTransmission = 1, PerceptualRoughness = 0.15f }, At(0, -0.75f, 1));
+		else
+		{
+			_h.App.AddPlugin(new MaterialPlugin<Net> { FragmentShader = _h.Shaders.Add(new() { ImportName = "test::net", Source = Net.Fragment }) });
+			Spawn(pane, Materials<Net>().Add(default), At(0, -0.75f, 1));
+		}
+		for (var i = 0; i < 3; i++)
+			Frame();
+		Assert.Equal((0, 0, 0, 255), Pixel(32, 45));
+		Assert.True(Pixel(3, 45).G > 100, $"{Pixel(3, 45)}");
+	}
+
 	[GpuFact]
 	public void RoughIsBlurred()
 	{
