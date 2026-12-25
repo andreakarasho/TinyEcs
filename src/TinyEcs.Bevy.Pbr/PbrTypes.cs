@@ -1,0 +1,96 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Scene;
+
+namespace TinyEcs.Bevy.Pbr;
+
+/// <summary>Lets a <see cref="DynamicWorld"/> have the components of 3D.</summary>
+public static class PbrTypes
+{
+	/// <summary>
+	/// Registers what <see cref="RenderTypes.RegisterRenderTypes"/> does, lights and shadows, 3D meshes with a <see cref="StandardMaterial"/>, and the sky, fog and effects of cameras, with their
+	/// own names, and the <see cref="GlobalAmbientLight"/>. It needs no <see cref="PbrPlugin"/>.
+	/// </summary>
+	public static App RegisterPbrTypes(this App app)
+	{
+		var json = PbrJson.Default;
+		app.RegisterRenderTypes().RegisterAssetType<StandardMaterial>();
+		app.RegisterConverter(json.FogFalloffData, (FogFalloff v) => new(v.Kind, v.A, v.B), v => new()
+		{
+			Kind = v.Kind,
+			A = v.A ?? (v.Kind == FogFalloffKind.Linear ? new DistanceFog().Falloff.A : throw new JsonException($"{v.Kind} needs an A.")),
+			B = v.B,
+		});
+		app.RegisterConverter(json.QualityLevelData, (ScreenSpaceAmbientOcclusionQualityLevel v) => new(v.Slices, v.Samples), v => ScreenSpaceAmbientOcclusionQualityLevel.Custom(v.Slices, v.Samples));
+		app.RegisterConverter(json.NullableSingle, (ClusterFarZMode v) => v.Depth, v => new() { Depth = v });
+		app.RegisterConverter(json.ClusterConfigData, (ClusterConfig v) => new(v.Kind, v.Total, v.X, v.Y, v.Z, v.ZConfig),
+			v => v.Kind switch
+			{
+				ClusterConfig.Mode.None => ClusterConfig.None,
+				ClusterConfig.Mode.XYZ => ClusterConfig.XYZ(v.X, v.Y, v.Z, v.ZConfig),
+				_ => ClusterConfig.FixedZ(v.Total, v.Z, v.ZConfig),
+			});
+
+		return app
+			.RegisterType(nameof(PointLight), json.PointLight)
+			.RegisterType(nameof(SpotLight), json.SpotLight)
+			.RegisterType(nameof(DirectionalLight), json.DirectionalLight)
+			.RegisterType(nameof(AmbientLight), json.AmbientLight)
+			.RegisterType(nameof(CascadeShadowConfig), json.CascadeShadowConfig)
+			.RegisterType(nameof(NotShadowCaster), json.NotShadowCaster)
+			.RegisterType(nameof(NotShadowReceiver), json.NotShadowReceiver)
+			.RegisterType(nameof(ShadowFilteringMethod), json.ShadowFilteringMethod)
+			.RegisterType(nameof(Mesh3d), json.Mesh3d)
+			.RegisterType("MeshMaterial3d<StandardMaterial>", json.MeshMaterial3dStandardMaterial)
+			.RegisterType(nameof(MeshPickingCamera), json.MeshPickingCamera)
+			.RegisterType(nameof(Skybox), json.Skybox)
+			.RegisterType(nameof(GeneratedEnvironmentMapLight), json.GeneratedEnvironmentMapLight)
+			.RegisterType(nameof(DistanceFog), json.DistanceFog)
+			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
+			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
+			.RegisterType(nameof(MotionBlur), json.MotionBlur)
+			.RegisterType(nameof(DepthOfField), json.DepthOfField)
+			.RegisterType(nameof(ClusterConfig), json.ClusterConfig)
+			.RegisterResourceType(nameof(GlobalAmbientLight), json.GlobalAmbientLight);
+	}
+}
+
+// What those with private fields are written as. What is missing in a file is as a constructor without parameters has it. docs/scene.md has them.
+internal record struct FogFalloffData(FogFalloffKind Kind, Vector3? A, Vector3 B);
+internal record struct QualityLevelData(int Slices, int Samples)
+{
+	public QualityLevelData() : this(3, 3) { }
+}
+internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int X, int Y, int Z, ClusterZConfig ZConfig)
+{
+	public ClusterConfigData() : this(default, ClusterConfig.MaxClusters, 1, 1, 24, new()) { }
+}
+
+[JsonSourceGenerationOptions(UseStringEnumConverter = true)]
+[JsonSerializable(typeof(float?))]
+[JsonSerializable(typeof(FogFalloffData))]
+[JsonSerializable(typeof(QualityLevelData))]
+[JsonSerializable(typeof(ClusterConfigData))]
+[JsonSerializable(typeof(PointLight))]
+[JsonSerializable(typeof(SpotLight))]
+[JsonSerializable(typeof(DirectionalLight))]
+[JsonSerializable(typeof(AmbientLight))]
+[JsonSerializable(typeof(CascadeShadowConfig))]
+[JsonSerializable(typeof(NotShadowCaster))]
+[JsonSerializable(typeof(NotShadowReceiver))]
+[JsonSerializable(typeof(ShadowFilteringMethod))]
+[JsonSerializable(typeof(Mesh3d))]
+[JsonSerializable(typeof(MeshMaterial3d<StandardMaterial>))]
+[JsonSerializable(typeof(MeshPickingCamera))]
+[JsonSerializable(typeof(Skybox))]
+[JsonSerializable(typeof(GeneratedEnvironmentMapLight))]
+[JsonSerializable(typeof(DistanceFog))]
+[JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
+[JsonSerializable(typeof(TemporalAntiAliasing))]
+[JsonSerializable(typeof(MotionBlur))]
+[JsonSerializable(typeof(DepthOfField))]
+[JsonSerializable(typeof(ClusterConfig))]
+[JsonSerializable(typeof(GlobalAmbientLight))]
+internal sealed partial class PbrJson : JsonSerializerContext;

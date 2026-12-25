@@ -914,9 +914,10 @@ space, and a sound starts from its beginning once it is there.
 | `Font` | `.ttf` `.otf` | the renderer |
 | `AudioSource` | `.wav` `.mp3` `.ogg` `.oga` `.opus` `.flac` | the audio plugin |
 | `Gltf` | `.gltf` `.glb` | `GltfPlugin`, which you add |
+| `DynamicWorld` | `.scn` `.json` | `WorldSerializationPlugin`, which you add: see [scene.md](scene.md) |
 
 - Ask for `Res<AssetServer>`: several systems may load at the same time. Outside of systems it is `app.GetResource<AssetServer>()`.
-- The same path gives the same handle, and the file is read once. Write a path as the file is called, also in upper and lower case.
+- The same path gives the same handle, and the file is read once. Write a path as the file is called, also in upper and lower case. `GetPath(handle)` gives it back.
 - A path that leaves the folder is not loaded, whether with `..` or as a full path. Links in the folder are followed.
 - Handles are not counted: `server.Value.Unload(tree)` frees the image, also while it is loading. What shows it draws nothing then. `Load` reads it anew, and gives another handle.
 
