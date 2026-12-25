@@ -2964,6 +2964,31 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void WhatIsHidden()
+	{
+		using var h = new RenderHarness(camera: false, plugins: with => with.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		app.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new OcclusionCulling());
+			commands.Spawn().Insert(new Mesh3d { Mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid()) }).Insert(Transform.FromXYZ(0, 0, -5))
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new()) });
+		}).InStage(Stage.Startup).Build();
+		// To the harness's image, as there is no window.
+		app.AddSystem((Query<Data<Camera>> cameras) =>
+		{
+			foreach (var (_, camera) in cameras)
+				camera.Ref.Target = new() { Image = h.Target };
+		}).InStage(Stage.Update).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.NotNull(h.Render.App.GetResource<Mesh3dDrawer<StandardMaterial>>().UnhiddenOf(0));
+	}
+
+	[GpuFact]
 	public void CoarserFromAfar()
 	{
 		using var h = new RenderHarness(camera: false, plugins: with => with.AddPlugin(new PbrPlugin()));

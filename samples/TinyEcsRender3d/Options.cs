@@ -5,13 +5,13 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, bool City, bool Occlusion)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 
 	public const string Usage = """
-		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
+		Usage: TinyEcsRender3d [--frames N] [--stress N [--meshes N] [--materials N] [--characters N [--faces]] [--tonemapping NAME] [--lights N] [--range R] [--still] [--city] [--occlusion]] [--screenshot PATH [--scale S]] [--model PATH] [--sky PATH] [--effects LIST] [--size WxH] [--gizmos]
 		  --frames N         stops after N frames; 120 with --screenshot unless given. Closed before that, it exits with 1
 		  --stress N         N turning cubes in the light of a sun and 16 lamps instead of the scene, without vertical sync; prints how long the frames
 		                     and their steps took, and with --screenshot how long the GPU was still busy after the CPU
@@ -22,6 +22,8 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --lights N         of the lamps of --stress; 16 unless given. More than 16 are each dimmer, to give as much light together
 		  --range R          how far each of them reaches, in metres; 20 unless given
 		  --still            the cubes do not turn, and the figures stand
+		  --city             the cubes of --stress are houses along streets, and the camera stands in one of these
+		  --occlusion        with --stress: the camera does not draw what is hidden
 		  --tonemapping NAME the tone curve of the cubes, such as ReinhardLuminance, to compare what they cost
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
@@ -39,7 +41,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 	{
 		int? frames = null, stress = null, lights = null, meshes = null, materials = null, characters = null;
 		float? range = null;
-		var (still, faces, gizmos) = (false, false, false);
+		var (still, faces, gizmos, city, occlusion) = (false, false, false, false, false);
 		string? screenshot = null, model = null, sky = null;
 		float? scale = null;
 		Tonemapping? tonemapping = null;
@@ -99,6 +101,14 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					break;
 				case "--faces":
 					faces = true;
+					i--;
+					break;
+				case "--city":
+					city = true;
+					i--;
+					break;
+				case "--occlusion":
+					occlusion = true;
 					i--;
 					break;
 				case "--gizmos":
@@ -167,9 +177,10 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			: meshes is not null && stress is null ? "--meshes needs --stress" : materials is not null && stress is null ? "--materials needs --stress"
 			: characters is not null && stress is null ? "--characters needs --stress" : faces && characters is null ? "--faces needs --characters"
 			: lights is not null && stress is null ? "--lights needs --stress" : range is not null && stress is null ? "--range needs --stress" : still && stress is null ? "--still needs --stress"
+			: city && stress is null ? "--city needs --stress" : occlusion && stress is null ? "--occlusion needs --stress"
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, city, occlusion) : null;
 	}
 }

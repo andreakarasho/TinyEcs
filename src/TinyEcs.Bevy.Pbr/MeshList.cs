@@ -326,7 +326,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private void ChangeBounds(in MeshRow<T> row, in MeshInstance world)
 	{
 		ref var bounds = ref Table.Bounds[row.Place];
-		var now = BoundsOf(row, world, (int)(bounds.Group & CullBounds.Number), bounds.Group & (CullBounds.Ranged | CullBounds.RangedByBox));
+		var now = BoundsOf(row, world, (int)(bounds.Group & CullBounds.Number), bounds.Group & (CullBounds.Ranged | CullBounds.RangedByBox | CullBounds.NeverHidden));
 		if (AreSame(now, bounds))
 			return;
 		bounds = now;
@@ -473,8 +473,10 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				continue;
 			(row.Place, var group) = _groups.Place(part, row.Place);
 			Table.Worlds[row.Place] = _worlds[i];
+			// Whose depth is not that of its box.
+			var isNearer = Materials.TryGetAny(row.Material, out var material) && (material.Traits.DepthBias > 0 || material.Traits.Lines);
 			var flags = _ranges.Length == 0 || _ranges[i] == s_everywhere ? 0 : _ranges[i].UseAabb ? CullBounds.Ranged | CullBounds.RangedByBox : CullBounds.Ranged;
-			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group, flags);
+			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group, isNearer ? flags | CullBounds.NeverHidden : flags);
 			if (_hasBefore)
 				Table.Before[row.Place] = _before[i];
 		}

@@ -114,6 +114,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new WireframeColor { Color = Color.Green });
 		ComesBack(new NotShadowReceiver());
 		ComesBack(new ShadowLodOrigin());
+		ComesBack(new OcclusionCulling());
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });
 		ComesBack(new ScreenSpaceAmbientOcclusion { Radius = 2, QualityLevel = ScreenSpaceAmbientOcclusionQualityLevel.Ultra });

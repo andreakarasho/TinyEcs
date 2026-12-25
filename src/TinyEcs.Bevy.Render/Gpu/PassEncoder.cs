@@ -19,7 +19,7 @@ public enum LoadOp : byte
 /// <param name="Depth">A depth buffer. It begins with 0, the farthest, and is lost when the pass ends.</param>
 /// <param name="KeepDepth">Whether it is kept instead, for later passes of the frame: shaders read it, or <paramref name="LoadDepth"/> goes on with it. With a target not every device can: ask <see cref="RenderDevice.CanPrepass"/> first, as it is not refused without.</param>
 /// <param name="LoadDepth">Whether it begins with what an earlier pass of the frame kept instead. Not every device can: ask <see cref="RenderDevice.CanPrepass"/> first, as it is not refused without.</param>
-/// <param name="Second">A second target, of the size and samples of the first, for <see cref="PipelineDescriptor.SecondFormat"/>. It is cleared to 0 and kept, also with several samples. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
+/// <param name="Second">A second target, of the size and samples of the first, for <see cref="PipelineDescriptor.SecondFormat"/>. With <see cref="LoadOp.Clear"/> it is cleared to 0, with <see cref="LoadOp.Load"/> it goes on with what is in it. It is kept, also with several samples. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
 /// <param name="KeepSamples">Whether the target is kept beside <paramref name="Resolve"/>, for a later pass of the frame that goes on with it. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
 public readonly record struct PassDescriptor(TextureViewId Target, LoadOp Load, Vector4 Clear = default, TextureViewId Resolve = default, TextureViewId Depth = default, bool KeepDepth = false,
 	bool LoadDepth = false, TextureViewId Second = default, bool KeepSamples = false);

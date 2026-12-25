@@ -124,7 +124,7 @@ internal sealed unsafe class WgpuFrame(WgpuDevice device)
 			depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
 			clearValue = new(pass.Clear.X, pass.Clear.Y, pass.Clear.Z, pass.Clear.W),
 		};
-		colors[1] = new() { view = WgpuDevice.Native(pass.Second), loadOp = WGPULoadOp.Clear, storeOp = WGPUStoreOp.Store, depthSlice = WGPU_DEPTH_SLICE_UNDEFINED };
+		colors[1] = new() { view = WgpuDevice.Native(pass.Second), loadOp = colors[0].loadOp, storeOp = WGPUStoreOp.Store, depthSlice = WGPU_DEPTH_SLICE_UNDEFINED };
 		WGPURenderPassDepthStencilAttachment depthStencil = new()
 		{
 			view = WgpuDevice.Native(pass.Depth),

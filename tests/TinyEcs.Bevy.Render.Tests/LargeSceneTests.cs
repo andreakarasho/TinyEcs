@@ -51,5 +51,6 @@ public sealed class LargeSceneTests
 		string[] commands = [.. device.Commands.Where(line => !line.StartsWith("group "))];
 		string[] shaders = [.. device.Shaders.Where(shader => shader.Contains("fn mesh3d_vertex") && shader.Contains("@vertex")).Concat(device.ComputeShaders.Where(shader => shader.Contains("tinyecs_culling"))).Order(StringComparer.Ordinal)];
 		Assert.Equal(isOnGpu ? (514, 20, "5542C2C03C118E47", "1AD857E47BAF2BA6") : (588, 15, "A4A83BBF3279B037", "53F33A033271BBFA"), (commands.Length, shaders.Length, Of(commands), Of(shaders)));
+		Assert.DoesNotContain(device.Live, label => label.Contains("range") || label.Contains("pyramid") || label.Contains("occlusion"));
 	}
 }

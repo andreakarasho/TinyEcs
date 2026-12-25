@@ -51,7 +51,11 @@ internal struct CullGroup
 /// What the GPU keeps of one <see cref="MeshTable"/>, and what it finds in it. When <see cref="GpuCulling.TryBegin"/> says yes, all of the Upload methods are called in the same frame before its
 /// first command; when no view is to get what is in <see cref="MeshTable.Before"/>, <see cref="UploadBefore"/> is not.
 /// </summary>
-internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
+/// <param name="device">Where they are.</param>
+/// <param name="of">
+/// For what <see cref="GpuCulling.TryHide"/> finds of the same table: these have the things and the groups. Then <see cref="UploadHidden"/> is all there is to call.
+/// </param>
+internal sealed unsafe class CullBuffers(RenderDevice device, CullBuffers? of = null) : IDisposable
 {
 	/// <summary>A buffer that grows.</summary>
 	private sealed class Room(string label, int stride, BufferUsage usage = 0)
@@ -76,8 +80,8 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	/// <summary>Bytes of one of <see cref="Draws"/>.</summary>
 	public const int DrawSize = 5 * sizeof(uint);
 
-	private readonly Room _worlds = new("culling worlds", sizeof(MeshInstance)), _before = new("culling worlds before", sizeof(MeshInstance)), _bounds = new("culling bounds", sizeof(CullBounds)),
-		_groups = new("culling groups", sizeof(CullGroup)), _views = new("culling views", 1), _bits = new("culling bits", sizeof(uint)), _ranks = new("culling ranks", sizeof(uint)),
+	private readonly Room _worlds = of?._worlds ?? new("culling worlds", sizeof(MeshInstance)), _before = of?._before ?? new("culling worlds before", sizeof(MeshInstance)),
+		_bounds = of?._bounds ?? new("culling bounds", sizeof(CullBounds)), _groups = of?._groups ?? new("culling groups", sizeof(CullGroup)), _views = new("culling views", 1), _bits = new("culling bits", sizeof(uint)), _ranks = new("culling ranks", sizeof(uint)),
 		_sums = new("culling sums", sizeof(uint)), _results = new("culled meshes", sizeof(MeshInstance), BufferUsage.Vertex), _resultsBefore = new("culled meshes before", sizeof(MeshInstance), BufferUsage.Vertex),
 		_draws = new("culled draws", DrawSize, BufferUsage.Indirect), _ranges = new("culling ranges", sizeof(Vector4));
 	// By step, none until they are made for the buffers that are there.
@@ -88,6 +92,12 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	private Vector4[] _sentRanges = [];
 	private Counts _counts;
 	private int _viewCount;
+	// How often a bind group went, and for those with others how often it had in these when their own were made.
+	private int _releases, _releasesOfOthers;
+	private readonly GpuBuffer<HiddenView> _hidden = new("occlusion culling views", BufferUsage.Uniform);
+	private BindGroupId _hiddenGroup;
+	// What it was made with. Not its buffer: the device may give the number of one that was released to the next.
+	private DepthPyramid? _pyramid;
 
 	/// <summary>Whether something of the table has a <see cref="VisibilityRange"/>: then step 1 is another shader.</summary>
 	public bool HasRanges { get; private set; }
@@ -117,12 +127,17 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	/// <param name="withRanges">Of step 1 for a table with ranges.</param>
 	public bool TryReserve(MeshTable table, int views, int cameras, ulong most, BindGroupLayoutId[] layouts, BindGroupLayoutId withRanges)
 	{
-		if (HasRanges != table.Ranges.Count > 0)
+		if (HasRanges != (of is null && table.Ranges.Count > 0))
 		{
 			HasRanges = !HasRanges;
 			ReleaseBindGroups();
 			if (!HasRanges)
 				Release(_ranges);
+		}
+		if (of is not null && _releasesOfOthers != of._releases)
+		{
+			_releasesOfOthers = of._releases;
+			ReleaseBindGroups();
 		}
 		var words = (table.Count + CpuCulling.WordSize - 1) / CpuCulling.WordSize;
 		var blocks = (words + CpuCulling.BlockSize - 1) / CpuCulling.BlockSize;
@@ -166,7 +181,8 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	{
 		for (var step = 0; step < _bindGroups.Length; step++)
 		{
-			if (_bindGroups[step].IsNotNull)
+			// Those with others have none for step 1.
+			if (_bindGroups[step].IsNotNull || step == 0 && of is not null)
 				continue;
 			var rooms = BoundBy(step);
 			var bindings = new Binding[rooms.Length];
@@ -238,6 +254,41 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		device.WriteBuffer(_ranges.Buffer, (ulong)ranges.Length * (ulong)sizeof(Vector4), MemoryMarshal.AsBytes(eyes));
 	}
 
+	/// <summary>For <see cref="GpuCulling.TryHide"/>, after <see cref="TryReserve"/>. False when the GPU refused something.</summary>
+	/// <param name="others">Those that these are for.</param>
+	/// <param name="layout">Of the shader.</param>
+	/// <param name="number">The number of the camera among the views of the others.</param>
+	/// <param name="pyramid">Of the camera.</param>
+	public bool TryBindHidden(CullBuffers others, BindGroupLayoutId layout, int number, DepthPyramid pyramid)
+	{
+		HiddenView view = new()
+		{
+			ClipFromWorld = pyramid.Before, Things = _counts.Things, Words = _counts.Words, FirstWord = number * _counts.Words, Levels = pyramid.LevelCount, Size = new(pyramid.Size.Width, pyramid.Size.Height, 0, 0), Rows = pyramid.RowsOf(),
+		};
+		_hidden.Clear();
+		_hidden.Add(view);
+		_hidden.Add(view with { ClipFromWorld = pyramid.Now });
+		var uniform = _hidden.Buffer;
+		_hidden.Upload(device);
+		if (_hiddenGroup.IsNotNull && uniform == _hidden.Buffer && _pyramid == pyramid)
+			return true;
+		device.Release(_hiddenGroup);
+		_pyramid = pyramid;
+		_hiddenGroup = _hidden.Buffer.IsNull ? default : device.CreateBindGroup("occlusion culling group", layout,
+			[new(0, _hidden.Buffer, size: HiddenView.UsedSize), new(1, _worlds.Buffer), new(2, _bounds.Buffer), new(3, others._bits.Buffer), new(4, _bits.Buffer), new(5, pyramid.Buffer)]);
+		return _hiddenGroup.IsNotNull;
+	}
+
+	/// <summary>Writes what the steps need beside what the others have.</summary>
+	public void UploadHidden() => device.WriteBuffer(_views.Buffer, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<Counts>(in _counts)));
+
+	/// <summary>Records what takes out the things that are hidden, whose pipeline is set.</summary>
+	public void DispatchHidden(ComputeEncoder pass, bool isLate)
+	{
+		pass.SetBindGroup(0, _hiddenGroup, isLate ? (uint)sizeof(HiddenView) : 0);
+		pass.Dispatch(GpuCulling.WorkgroupsOf(_counts.Words), 1);
+	}
+
 	/// <summary>Records a step, whose pipeline is set.</summary>
 	public void Dispatch(ComputeEncoder pass, int step)
 	{
@@ -250,8 +301,11 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	public void Dispose()
 	{
 		ReleaseBindGroups();
-		foreach (var room in (ReadOnlySpan<Room>)[_worlds, _before, _bounds, _groups, _views, _bits, _ranks, _sums, _results, _resultsBefore, _draws, _ranges])
+		foreach (var room in (ReadOnlySpan<Room>)[_views, _bits, _ranks, _sums, _results, _resultsBefore, _draws, _ranges])
 			Release(room);
+		foreach (var room in of is null ? (ReadOnlySpan<Room>)[_worlds, _before, _bounds, _groups] : [])
+			Release(room);
+		_hidden.Dispose();
 		(_sentGroups, _sentRanges) = ([], []);
 	}
 
@@ -279,11 +333,14 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 			device.Release(group);
 			group = default;
 		}
+		device.Release(_hiddenGroup);
+		(_hiddenGroup, _pyramid) = (default, null);
+		_releases++;
 	}
 }
 
 /// <summary>Resource of the render app: what <see cref="CpuCulling"/> does, done by the GPU, in one compute pass for all tables of the frame. See there for the steps.</summary>
-internal sealed class GpuCulling : IDisposable
+internal sealed partial class GpuCulling : IDisposable
 {
 	/// <summary>How many steps there are.</summary>
 	public const int Steps = 5;
@@ -317,6 +374,7 @@ internal sealed class GpuCulling : IDisposable
 		Add(2, "sum", CpuCulling.SumShader, reads: 1, writes: 1);
 		Add(3, "write", CpuCulling.WriteShader, reads: 6, writes: 2);
 		Add(4, "draws", CpuCulling.DrawsShader, reads: 5, writes: 1);
+		AddHiding(shaders);
 
 		void Add(int step, string name, string source, int reads, int writes)
 		{
@@ -345,7 +403,8 @@ internal sealed class GpuCulling : IDisposable
 	/// <param name="views">How many views there are.</param>
 	/// <param name="cameras">As for <see cref="CpuCulling.Run"/>.</param>
 	/// <param name="calls">How many indirect draws the views take together.</param>
-	public bool TryBegin(CullBuffers buffers, MeshTable table, int views, int cameras, long calls = 0)
+	/// <param name="hides">Whether one of them is a camera with <see cref="OcclusionCulling"/>, for which no table is too small.</param>
+	public bool TryBegin(CullBuffers buffers, MeshTable table, int views, int cameras, long calls = 0, bool hides = false)
 	{
 		if (_isRefused)
 		{
@@ -353,7 +412,7 @@ internal sealed class GpuCulling : IDisposable
 			buffers.Dispose();
 			return false;
 		}
-		if (_settings.Mode == CullingMode.Never || _settings.Mode == CullingMode.Auto && table.Count < Math.Max(_settings.FewThings, calls * _settings.ThingsPerCall) || !_device.DrawsIndirectly || !HasRoom(table, views, cameras))
+		if (_settings.Mode == CullingMode.Never || _settings.Mode == CullingMode.Auto && !hides && table.Count < Math.Max(_settings.FewThings, calls * _settings.ThingsPerCall) || !_device.DrawsIndirectly || !HasRoom(table, views, cameras))
 			return false;
 		for (var step = 0; step < Steps; step++)
 		{
@@ -418,6 +477,8 @@ internal sealed class GpuCulling : IDisposable
 					pass.SetPipeline(set = pipeline);
 				buffers.Dispatch(pass, step);
 			}
+			if (step == 0)
+				HideEarly(pass);
 		}
 		pass.End();
 		_begun.Clear();
@@ -432,5 +493,6 @@ internal sealed class GpuCulling : IDisposable
 		}
 		_device.Release(_rangesLayout);
 		_rangesLayout = default;
+		ReleaseHiding();
 	}
 }

@@ -22,8 +22,8 @@ internal static class WholeScene
 	/// <param name="hasEffects">Glass, bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
 	/// <param name="hasJoints">Whether it has the bars and the faces, and with them the animations: also of a light and a sprite.</param>
-	/// <param name="hasRanges">Whether some of its meshes appear or go by their distance, one of each kind.</param>
-	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true, bool hasRanges = true)
+	/// <param name="isLarge">Whether it has what is for very large scenes: some of its meshes appear or go by their distance, one of each kind, and with effects the camera from above does not draw what is hidden.</param>
+	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true, bool isLarge = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
 		var (app, world) = (h.App, h.App.GetWorld());
@@ -107,7 +107,7 @@ internal static class WholeScene
 			world.Entity(Add<StandardMaterial>(SkinScene.Face(SkinScene.Bar(), hasJoints: false), Color.Srgb(0.9f, 0.4f, 0.6f, 0.5f), new(1.9f, 0, 1.6f), new(0.5f))).Set(new MeshMorphWeights { Reference = face.ID });
 		}
 
-		if (hasRanges)
+		if (isLarge)
 		{
 			// Around the distance of the first camera: some of it is there, and some of what takes its place.
 			VisibilityRange Until(float end) => new() { EndMargin = new(end, end + 4) };
@@ -143,6 +143,8 @@ internal static class WholeScene
 		{
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
+			if (isLarge)
+				above.Set<OcclusionCulling>();
 			sprites.Set(new Bloom());
 			main.Set(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.Low });
 			StandardMaterial glass = new() { SpecularTransmission = 0.9f, DiffuseTransmission = 0.5f, Thickness = 0.3f, AttenuationDistance = 0.5f, AttenuationColor = Color.Green, PerceptualRoughness = 0.2f };

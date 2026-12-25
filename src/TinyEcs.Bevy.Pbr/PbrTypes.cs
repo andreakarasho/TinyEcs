@@ -43,6 +43,7 @@ public static class PbrTypes
 			.RegisterType(nameof(NotShadowReceiver), json.NotShadowReceiver)
 			.RegisterType(nameof(ShadowFilteringMethod), json.ShadowFilteringMethod)
 			.RegisterType(nameof(ShadowLodOrigin), json.ShadowLodOrigin)
+			.RegisterType(nameof(OcclusionCulling), json.OcclusionCulling)
 			.RegisterType(nameof(Mesh3d), json.Mesh3d)
 			.RegisterType("MeshMaterial3d<StandardMaterial>", json.MeshMaterial3dStandardMaterial)
 			.RegisterType(nameof(MeshPickingCamera), json.MeshPickingCamera)
@@ -88,6 +89,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(NotShadowReceiver))]
 [JsonSerializable(typeof(ShadowFilteringMethod))]
 [JsonSerializable(typeof(ShadowLodOrigin))]
+[JsonSerializable(typeof(OcclusionCulling))]
 [JsonSerializable(typeof(Mesh3d))]
 [JsonSerializable(typeof(MeshMaterial3d<StandardMaterial>))]
 [JsonSerializable(typeof(MeshPickingCamera))]

@@ -70,6 +70,9 @@ public class Sample3dTests
 		Assert.Equal(new(1280, 720), Options.Parse([], out _)!.Value.Size);
 		Assert.False(options.Gizmos);
 		Assert.Equal((true, 3), Options.Parse(["--gizmos", "--frames", "3"], out _) is { } some ? (some.Gizmos, some.Frames) : default);
+		Assert.Equal((true, true), Options.Parse(["--city", "--stress", "3", "--occlusion"], out _) is { } houses ? (houses.City, houses.Occlusion) : default);
+		Assert.Null(Options.Parse(["--city"], out _));
+		Assert.Null(Options.Parse(["--occlusion"], out _));
 		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
 			Assert.Null(Options.Parse(["--size", wrong], out _));
 		Assert.Null(Options.Parse(["--sky"], out _));

@@ -6,11 +6,13 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>Many turning cubes, all in view, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
+/// <summary>Many turning cubes, all in view, or a city of as many houses, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
 sealed class CubeStress : IPlugin
 {
-	/// <summary>Metres. However many cubes there are, they fill this field.</summary>
-	private const float Side = 100;
+	// Metres from a street to the next.
+	private const float Block = 12;
+	/// <summary>Metres. However many cubes there are, they fill this field; that of a city grows with it.</summary>
+	private float Side => City ? MathF.Ceiling(MathF.Sqrt(Count)) * Block : 100;
 
 	public int Count;
 	/// <summary>Cube i has mesh i % this: each a little higher than the one before, so that they are different ones.</summary>
@@ -28,6 +30,10 @@ sealed class CubeStress : IPlugin
 	public bool Faces;
 	/// <summary>The cubes do not turn, and the figures stand, without a player.</summary>
 	public bool Still;
+	/// <summary>The cubes are houses along streets, and the camera stands in one of these: most of what is before it is hidden.</summary>
+	public bool City;
+	/// <summary>Whether the camera has <see cref="OcclusionCulling"/>.</summary>
+	public bool Hides;
 
 	public void Build(App app)
 	{
@@ -38,7 +44,9 @@ sealed class CubeStress : IPlugin
 			var camera = commands.Spawn()
 				.Insert(new Camera3d())
 				.Insert(new Camera { Target = Target })
-				.Insert(Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
+				.Insert(City ? Transform.FromXYZ(Side / 2 - MathF.Ceiling(Side / Block / 2) * Block, 1.7f, Side / 2).LookingAt(new(Side / 10, 8, 0), Vector3.UnitY) : Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
+			if (Hides)
+				camera.Insert(new OcclusionCulling());
 			if (Tonemapping is { } curve)
 				camera.Insert(curve);
 			commands.Spawn()
@@ -61,11 +69,19 @@ sealed class CubeStress : IPlugin
 			for (var i = 0; i < Count; i++)
 			{
 				var (x, z) = (i % columns, i / columns);
-				commands.Spawn()
+				var at = Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2);
+				if (City)
+				{
+					// 8 to 28 metres high.
+					at.Scale = new(1.4f, 1 + (x * 7 + z * 13) % 11 * 0.35f, 1.4f);
+					at.Translation.Y = at.Scale.Y * step / 4;
+				}
+				var cube = commands.Spawn()
 					.Insert(new Mesh3d { Mesh = cubes[i % cubes.Length] })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = paints[(x + z * 3) % paints.Length] })
-					.Insert(Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2))
-					.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });
+					.Insert(at);
+				if (!City)
+					cube.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });
 			}
 			// A square grid over the field. More than 16 give as much light together as 16 do.
 			var across = (int)MathF.Ceiling(MathF.Sqrt(Lights));

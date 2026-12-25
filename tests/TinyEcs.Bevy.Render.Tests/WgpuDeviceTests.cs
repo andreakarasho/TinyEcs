@@ -899,22 +899,26 @@ public sealed class WgpuDeviceTests : UiScene
 		TextureViewId first = b.Make(TextureFormat.Rgba8Unorm, samples).View, second = b.Make(TextureFormat.Rg16Float, samples).View;
 		var pipeline = b.Pipeline(TextureFormat.Rgba8Unorm, samples, BlendMode.Replace, TextureFormat.Rg16Float);
 		var kind = samples == 1 ? BindingKind.Texture : BindingKind.MultisampledTexture;
-		TextureId ofFirst = default, ofSecond = default, ofCleared = default;
+		TextureId ofFirst = default, ofSecond = default, ofLoaded = default, ofCleared = default;
 		Assert.Empty(ErrorsOf(() =>
 		{
 			device.BeginFrame();
 			b.Draw(new(first, LoadOp.Clear, Second: second), pipeline);
 			(ofFirst, ofSecond) = (b.Load(first, kind), b.Load(second, kind));
-			device.BeginPass("clears", new(first, LoadOp.Load, Second: second)).End();
+			device.BeginPass("loads", new(first, LoadOp.Load, Second: second)).End();
+			ofLoaded = b.Load(second, kind);
+			device.BeginPass("clears", new(first, LoadOp.Clear, Second: second)).End();
 			ofCleared = b.Load(second, kind);
 			Assert.True(device.SubmitFrame());
 		}));
 		var color = b.Read(ofFirst) * 255;
 		Assert.Equal((255, 0, 255), (MathF.Round(color.X), MathF.Round(color.Z), MathF.Round(color.W)));
 		Assert.InRange(MathF.Round(color.Y), 127, 128); // 127.5, which a GPU may round either way
-		var values = b.Read(ofSecond);
-		Assert.Equal(0.25f, values.X, 0.001f);
-		Assert.Equal(-0.5f, values.Y, 0.001f);
+		foreach (var values in new[] { b.Read(ofSecond), b.Read(ofLoaded) })
+		{
+			Assert.Equal(0.25f, values.X, 0.001f);
+			Assert.Equal(-0.5f, values.Y, 0.001f);
+		}
 		Assert.Equal((0f, 0f), (b.Read(ofCleared).X, b.Read(ofCleared).Y));
 	}
 

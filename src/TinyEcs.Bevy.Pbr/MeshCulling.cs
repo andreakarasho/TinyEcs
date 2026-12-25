@@ -15,6 +15,9 @@ internal struct CullBounds
 	/// <summary>In <see cref="Group"/> too: whether it has a <see cref="VisibilityRange"/>, and whether that goes by the middle of its box.</summary>
 	public const uint Ranged = 1u << 28, RangedByBox = 1u << 27;
 
+	/// <summary>And whether <see cref="OcclusionCulling"/> leaves it alone, as it is drawn nearer than its box is.</summary>
+	public const uint NeverHidden = 1u << 26;
+
 	/// <summary>The bits of <see cref="Group"/> that are the number.</summary>
 	public const uint Number = (1u << 26) - 1;
 
@@ -167,11 +170,8 @@ internal struct CullView
 		return (isAsked & (isInside.AsUInt32() | ~isCulled)).ExtractMostSignificantBits();
 	}
 
-	/// <summary>
-	/// <see cref="Sees(in CullBoxes)"/> and <see cref="CullBoxes.Of"/> again, for one thing. The numbers are taken in the same order, and the slack is in the same places: change both.
-	/// Only the last question comes first here, as nothing may be computed of a thing that is not culled: its numbers may be none.
-	/// </summary>
-	public const string SeesShader = """
+	/// <summary>The things as the shaders of culling read them.</summary>
+	public const string ThingsShader = """
 		// CullBounds.
 		struct Bounds {
 			center: vec3f,
@@ -183,6 +183,14 @@ internal struct CullView
 		// MeshInstance: four times three numbers without gaps, which vec3f would have.
 		@group(0) @binding(1) var<storage, read> worlds: array<array<vec4f, 3>>;
 		@group(0) @binding(2) var<storage, read> bounds: array<Bounds>;
+		""";
+
+	/// <summary>
+	/// <see cref="Sees(in CullBoxes)"/> and <see cref="CullBoxes.Of"/> again, for one thing. The numbers are taken in the same order, and the slack is in the same places: change both.
+	/// Only the last question comes first here, as nothing may be computed of a thing that is not culled: its numbers may be none.
+	/// </summary>
+	public const string SeesShader = ThingsShader + """
+
 
 		const culled = 1u << 31u;
 		const rounding = 4e-6;

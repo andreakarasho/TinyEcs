@@ -979,6 +979,8 @@ public sealed class BlankDeviceTests
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
 					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+				if (asksGpuToCull && device.CanDrawIndirect)
+					camera.Set<OcclusionCulling>();
 			}
 			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
@@ -1311,6 +1313,7 @@ public sealed class BlankDeviceTests
 		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays, asksGpuToCull);
 		scene.Run();
 		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
+		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("occlusion culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
