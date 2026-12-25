@@ -188,8 +188,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 				case RenderCommandType.Text:
 					_pieces.Clear();
 					if (ui.TextShadows.TryGetValue(command.Id, out var textShadow))
-						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, Space, _clip, _pieces);
-					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, Space, _clip, _pieces);
+						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, ui.Fields.Contains(command.Id), Space, _clip, _pieces);
+					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, ui.Fields.Contains(command.Id), Space, _clip, _pieces);
 					AddPieces();
 					break;
 				case RenderCommandType.Image:

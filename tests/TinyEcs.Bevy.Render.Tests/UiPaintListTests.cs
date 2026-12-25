@@ -535,8 +535,8 @@ public class UiPaintListTests
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
 				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
-				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, fields))
+				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields))
 			.InStage(Stage.Last).Build();
 		app.GetWorld().Entity().Set(new PrimaryWindow())
 			.Set(new Window { LogicalSize = new(200, 200), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -627,8 +627,8 @@ public class UiPaintListTests
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> uiScale, Res<ScrollbarOverlays> bars,
 				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
-				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides, spans, shadows, fields))
+				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields))
 			.InStage(Stage.Last).Build();
 		var world = app.GetWorld();
 		world.Entity().Set(new PrimaryWindow()).Set(new Window { LogicalSize = new(400, 400), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -726,9 +726,9 @@ public class UiPaintListTests
 			.InStage(Stage.Last).Label("before").Build();
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
 			Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-			Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+			Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
 		{
-			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, fields);
+			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields);
 			_list.Build(_ui, 400, 400);
 			allocated += GC.GetAllocatedBytesForCurrentThread() - before;
 		}).InStage(Stage.Last).After("before").Build();

@@ -178,8 +178,9 @@ public sealed class UiRenderPlugin : IPlugin
 			Query<Data<BorderSideColors>> sides,
 			Query<Data<TextSpans>> spans,
 			Query<View<TextShadow>> shadows,
+			Query<View<Text>, With<TextInput>> edited,
 			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
-			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, fields))
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields))
 			.InStage(RenderStages.Extract).Build();
 
 		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.Paint(ui.Value, outputs.Value);

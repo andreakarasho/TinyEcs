@@ -45,6 +45,38 @@ public sealed class UiTextPaintTests : UiScene
 				Near(Vector4.Lerp(Of(under ?? Black), Of(White), bitmap.Coverage[y * bitmap.Width + x] / 255f), At(penX + bitmap.Left + x, baseline + bitmap.Top + y));
 	}
 
+	private Vector4[] Picture() => [.. Enumerable.Range(0, 100 * 100).Select(i => At(i % 100, i / 100))];
+
+	// Roboto has no letters that go from right to left, but U+202E turns those it has.
+	[GpuFact]
+	public void TextFromRightToLeft()
+	{
+		Start(size: 100);
+		var label = Label(Node(5, 5, 90, 60), "(H L)\nIH", 20, Red);
+		label.Set(new TextSpans { Spans = [new() { Start = 1, Length = 1, Color = Green }] }).Set(new TextShadow { Offset = new(3, 2), Color = Blue });
+		Frames();
+		var expected = Picture();
+		label.Set(new Text("\u202E(L H)\n\u202EHI")).Set(new TextSpans { Spans = [new() { Start = 4, Length = 1, Color = Green }] });
+		Frames();
+		Assert.Equal(expected, Picture());
+	}
+
+	[GpuFact]
+	public void TheLettersOfAFieldStandAsTheyAreStored()
+	{
+		// As its caret takes them to be.
+		Start(size: 100);
+		var label = Label(Node(5, 5, 90, 60), "HI L", 20, Red);
+		Frames();
+		var expected = Picture();
+		label.Set(new Text("\u202EHI L"));
+		Frames();
+		Assert.NotEqual(expected, Picture());
+		label.Set(new TextInput());
+		Frames();
+		Assert.Equal(expected, Picture());
+	}
+
 	[GpuFact]
 	public void AShadowIsTheTextMovedAndUnderIt()
 	{

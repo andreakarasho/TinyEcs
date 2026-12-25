@@ -40,11 +40,13 @@ internal sealed class ExtractedUi
 	public readonly TextSpanTable Spans = new();
 	/// <summary>By the id of the text's command.</summary>
 	public readonly Dictionary<uint, TextShadow> TextShadows = new();
+	/// <summary>The commands of texts that are edited.</summary>
+	public readonly HashSet<uint> Fields = new();
 	/// <summary>The wrapped fields, by the id of their custom command.</summary>
 	public readonly Dictionary<uint, (MultilineText Field, TextFont Font, UiColor Color)> Multiline = new();
 
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
-		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows,
+		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited,
 		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields)
 	{
 		Copy(commands.Span, ref Commands, ref Count);
@@ -70,6 +72,10 @@ internal sealed class ExtractedUi
 		TextShadows.Clear();
 		foreach (var (entity, shadow) in shadows)
 			TextShadows[SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity.Ref))] = shadow.Ref;
+
+		Fields.Clear();
+		foreach (var (entity, _) in edited)
+			Fields.Add(SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity.Ref)));
 
 		Multiline.Clear();
 		foreach (var (entity, field, font, color) in fields)

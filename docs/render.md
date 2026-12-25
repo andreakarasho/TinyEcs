@@ -309,7 +309,7 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 |---|---|
 | `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
-| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` and `End` are left and right, as text is only written from left to right so far. |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` is at the right for a paragraph that begins with a letter from right to left, as in Hebrew, else at the left; `End` is the other side. |
 
 A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
 
@@ -343,7 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: text from right to left, another way to break lines, shadows, a background, and a line height or letter spacing.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: another way to break lines, shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -1505,7 +1505,19 @@ painter with a buffer of its own.
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
 - Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
-  between letters. There is no shaping for complex scripts and no right-to-left text.
+  between letters.
+- **Other scripts.** This goes for `Text2d` too. A `Font` shows the letters it has and a box for others: there is no other font that it falls back to.
+
+  | Script | |
+  |---|---|
+  | Latin, Greek, Cyrillic | Right, with the kerning of the font; without ligatures. Letters and accents as one character, as `é`, not as two. |
+  | Chinese, Japanese | Right. Lines also break between letters, and no line begins with a `。` or ends with a `「` (UAX 14). From the top down is not there. |
+  | Korean | Right, in whole syllables. Lines break at spaces. |
+  | Hebrew | Right without vowel points: letters, numbers and brackets stand in their order (UAX 9), also among Latin words. Points are not put in their places. |
+  | Thai and others without spaces | Lines break where you put a zero width space, `\u200B`. Marks are not put in their places. |
+  | Arabic, Persian, Indic scripts | Not right: they need shaping, by which a letter takes another form beside others. Arabic stands in its order, but its letters are not joined. |
+
+  Text begins at the left unless you align it: give Hebrew `TextJustify.Right`. An editable field shows letters in the order they are typed in, from left to right, whatever they are.
 
 ## Picking
 
