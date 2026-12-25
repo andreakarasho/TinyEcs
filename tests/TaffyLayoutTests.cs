@@ -253,6 +253,22 @@ public class TaffyLayoutTests
 		Assert.Equal((0f, 0f, 20f), (TextBb(t, "row").Item1, TextBb(t, "row").Item2, TextBb(t, "row").Item3));
 	}
 
+	/// Beside a button that leaves 20: a text gets as narrow as a letter where lines may break behind each, else as its word.
+	[Theory]
+	[InlineData("\u4E2D\u6587\u4E2D\u6587", 20)] // Chinese
+	[InlineData("\U00020000\U00020001\U00020002", 20)] // the rarer half of it, two chars each
+	[InlineData("\uAC00\uAC01\uAC02\uAC03", 40)] // Korean
+	[InlineData("\uFE8D\uFE8F\uFE95\uFE99", 40)] // Arabic and Hebrew forms
+	[InlineData("\uFB2A\uFB2B\uFB2C\uFB2D", 40)]
+	[InlineData("\uE000\uE001\uE002\uE003", 40)] // icons of a font
+	[InlineData("\U0001F600\U0001F601\U0001F602", 60)] // emoji
+	public void Only_Chinese_and_Japanese_break_behind_each_letter(string text, float width)
+	{
+		var t = New();
+		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T(text), new Open("btn", Fx(80, 10)), C, C);
+		Assert.Equal(width, TextBb(t, "row").Item3);
+	}
+
 	[Fact]
 	public void Text_wraps_only_under_a_sized_parent()
 	{

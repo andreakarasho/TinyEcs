@@ -184,10 +184,10 @@ public sealed partial class TaffyLayout
 
 	public void AddText(string text, in TextConfig config)
 	{
-		var owner = Elems[_open[^1]].Id;
+		var owner = Elems[_open[^1]];
 		var e = Take();
-		e.Id = ElementId.HashNumber(0, owner).Id;
-		e.Style = config.WrapMode == TextWrapMode.Words ? s_wrappedTextStyle : s_textStyle;
+		e.Id = ElementId.HashNumber(0, owner.Id).Id;
+		e.Style = config.WrapMode != TextWrapMode.Words ? s_textStyle : owner.Style.Display == Tf.Display.Grid ? s_gridTextStyle : s_wrappedTextStyle;
 		e.Text = text;
 		e.TextConfig = config;
 		Push(e);
