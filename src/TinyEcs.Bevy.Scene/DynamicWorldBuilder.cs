@@ -184,14 +184,30 @@ public sealed class DynamicWorldBuilder
 	private void LeaveOutInstances()
 	{
 		_kept.Clear();
-		// The outer ones first: they say what becomes of those in them.
+		// Those that spawned others first: they say what becomes of those. Not by the hierarchy, as the game may have moved one out of its instance.
 		var open = new PriorityQueue<ulong, int>();
+		Dictionary<ulong, ulong> spawnedBy = [];
+		var roots = new Queue<ulong>();
 		HashSet<ulong> comeBack = [];
 		foreach (var (entity, values) in _entities)
 		{
 			if (values.Exists(value => value.Type.Type == typeof(DynamicWorldRoot)))
-				open.Enqueue(entity, DepthOf(entity));
+				roots.Enqueue(entity);
 		}
+		var extracted = roots.ToArray();
+		while (roots.TryDequeue(out var root))
+		{
+			// What came from a savegame was spawned by no root, whatever that says.
+			if (!_world.Exists(root) || !_world.Has<RootState>(root) || _world.Get<RootState>(root) is not { Path: not null, Entities: { } spawned })
+				continue;
+			foreach (var entity in spawned)
+			{
+				if (_world.Exists(entity) && _world.Has<RootState>(entity) && spawnedBy.TryAdd(entity, root))
+					roots.Enqueue(entity);
+			}
+		}
+		foreach (var root in extracted)
+			open.Enqueue(root, DepthOf(root));
 		while (open.TryDequeue(out var root, out _))
 		{
 			// The file brings the entity, but not what this root has spawned.
@@ -222,7 +238,7 @@ public sealed class DynamicWorldBuilder
 		int DepthOf(ulong entity)
 		{
 			var depth = 0;
-			while ((entity = _world.GetParent(entity)) != 0)
+			while (spawnedBy.TryGetValue(entity, out entity))
 				depth++;
 			return depth;
 		}
