@@ -679,6 +679,38 @@ var y = ease.Ease(0.5f);
 
 Not there: NURBS and Bevy's `Curve` trait with its combinators. Curves for animations of models are those of [animation.md](animation.md).
 
+## Bounding shapes and casts
+
+Boxes and round shapes for a quick answer to what may touch, in a game with a renderer or without. They need no plugin.
+
+```csharp
+var player = new Aabb2d(position, halfSize);              // or FromMinMax, FromPointCloud
+var blast = new BoundingCircle(center, 3);
+if (blast.Intersects(player)) { /* ... */ }
+
+// What a ray hits, and how far away.
+float? distance = new RayCast2d(gun, forward, 100).AabbIntersectionAt(player);
+
+// The same for something that has a size itself: how far a ball can go.
+var ball = new BoundingCircle(Vector2.Zero, 0.5f);
+float? free = new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
+```
+
+| 2D | 3D |
+|---|---|
+| `Aabb2d`, `BoundingCircle` | `Aabb3d`, `BoundingSphere` |
+| `RayCast2d` | `RayCast3d` |
+| `AabbCast2d`, `BoundingCircleCast` | `AabbCast3d`, `BoundingSphereCast` |
+
+- They have `Intersects`, `Contains`, `Merge`, `Grow`, `Shrink`, `ScaleAroundCenter`, `ClosestPoint`, `TranslatedBy`, `RotatedBy` and `TransformedBy`. To touch
+  is to intersect. None changes itself: a method returns a new one.
+- A cast gives the distance along the ray, 0 when it starts inside, and null for no hit. The direction may have any length but 0.
+- Turned, an `Aabb2d` or `Aabb3d` is the box around the turned box, so it grows with each turn: turn the first one each time.
+- From the renderer: `new RayCast3d(ray.Origin, ray.Direction, 100)` for a `Ray3d` of a camera. The `Aabb` of a mesh is in the space of its
+  entity: `new Aabb3d(aabb.Center, aabb.HalfExtents).TransformedBy(...)`, scaled before. For hits of the triangles see `MeshRayCast` in [render.md](render.md).
+
+It is no physics: nothing keeps things apart. The shapes to draw or to ask (Bevy's primitives) have no `aabb_2d` here.
+
 ## Component bundles
 
 Group related components for ergonomic spawning. Implement `IBundle`:
