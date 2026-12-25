@@ -103,6 +103,15 @@ public class LineBreakerTests
 
 	private static TextRun Run(int end, float size = 20, Font? font = null) => new() { End = end, Font = font ?? Roboto, FontSize = size };
 
+	[Theory]
+	[InlineData("hello world", true, false)]
+	[InlineData("hello\nworld", false, false)]
+	[InlineData("hello \nworld", false, false)] // the space does not fit, but the line ends there anyway
+	[InlineData("hello  ", false)]
+	[InlineData("hello world\nhello world", true, false, true, false)]
+	public void OnlyLinesThatWrapAreWrapped(string text, params bool[] wrapped)
+		=> Assert.Equal(wrapped, Lines(text, MathF.Max(Width("hello"), Width("world"))).Select(line => line.IsWrapped));
+
 	// The runs change nothing when only their colours differ, wherever they end: also when a line goes back to its last space over several of them.
 	[Fact]
 	public void RunsOfOneFontAreAsOne()

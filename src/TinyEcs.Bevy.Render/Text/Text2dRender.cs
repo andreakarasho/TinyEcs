@@ -236,11 +236,12 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 			baseline = top + line.Ascent;
 			top += line.Height;
 			var room = text.Justify.Shift(text.Layout.Size.X - line.Width);
-			if (line.Length > 0 && Shows(new(room - 2 * largest, baseline - 2 * largest), new(room + line.Width + 2 * largest, baseline + 2 * largest), view.WorldArea))
-				PlaceLine(line, room, view.WorldArea, text, letters, runs);
+			var isWide = text.Justify == Justify.Justified && line.IsWrapped;
+			if (line.Length > 0 && Shows(new(room - 2 * largest, baseline - 2 * largest), new(room + (isWide ? text.Layout.Size.X : line.Width) + 2 * largest, baseline + 2 * largest), view.WorldArea))
+				PlaceLine(line, room, view.WorldArea, text, letters, runs, isWide ? Widening(line, letters, text.Layout.Size.X) : 0);
 		}
 
-		void PlaceLine(in TextLine line, float x, in Rect area, in ExtractedText text, ReadOnlySpan<char> letters, ReadOnlySpan<TextRun> runs)
+		void PlaceLine(in TextLine line, float x, in Rect area, in ExtractedText text, ReadOnlySpan<char> letters, ReadOnlySpan<TextRun> runs, float widening)
 		{
 			while (line.Start >= runs[at].End)
 				at++;
@@ -263,7 +264,7 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 					x += font.Kerning(previous, glyph, fontSize);
 				previous = glyph;
 				var pen = new Vector2(x, baseline);
-				x += font.Advance(glyph, fontSize);
+				x += font.Advance(glyph, fontSize) + (rune.Value == ' ' ? widening : 0);
 				if (!Shows(pen - new Vector2(reach), pen + new Vector2(reach), area) || !atlas.TryGet(font, glyph, size, out var slot))
 					continue;
 
@@ -284,6 +285,10 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 				});
 			}
 		}
+
+		// What each space of a line gets, so that it is as wide as the box.
+		static float Widening(in TextLine line, ReadOnlySpan<char> letters, float width)
+			=> letters.Slice(line.Start, line.Length).Count(' ') is > 0 and var spaces ? MathF.Max(0, width - line.Width) / spaces : 0;
 
 		// Whether some of the rectangle may be in view.
 		bool Shows(Vector2 min, Vector2 max, in Rect area)

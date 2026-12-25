@@ -309,7 +309,7 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 |---|---|
 | `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
-| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` and `End` are left and right, as text is only written from left to right so far. |
 
 A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
 
@@ -343,8 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: `Justify.Justified`, `Start` and `End`,
-  another way to break lines, shadows, a background, and a line height or letter spacing.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: text from right to left, another way to break lines, shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials
 

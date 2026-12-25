@@ -103,6 +103,9 @@ public class Text2dLayoutTests
 	[InlineData(Justify.Left, 0f, 1f)]
 	[InlineData(Justify.Center, -0.5f, 0.5f)]
 	[InlineData(Justify.Right, -1f, 0f)]
+	[InlineData(Justify.Justified, 0f, 1f)]
+	[InlineData(Justify.Start, 0f, 1f)]
+	[InlineData(Justify.End, -1f, 0f)]
 	public void BoundsReachAroundWhatIsDrawn(Justify justify, float left, float right)
 	{
 		var entity = Spawn("W\nlonger").Set(new TextBounds { Width = 0, Height = 1 }).Set(Anchor.TopLeft);
@@ -449,6 +452,62 @@ public class Text2dDrawTests : IDisposable
 		var step = FontTests.Roboto.Advance(FontTests.Roboto.Glyph('I'), 20);
 		Assert.InRange(center[1] - left[1], step - 1, step + 1);
 		Assert.InRange(right[1] - left[1], 2 * step - 1, 2 * step + 1);
+		// Without lines that wrap there is nothing to widen.
+		Assert.Equal([left, right, left], new[] { Justify.Start, Justify.End, Justify.Justified }.Select(LeftOf));
+	}
+
+	/// <summary>Where ink begins and ends in 20 rows, by its gaps of more than 3 pixels.</summary>
+	private (int From, int To)[] Words(int top)
+	{
+		var words = new List<(int From, int To)>();
+		foreach (var x in Enumerable.Range(0, 64).Where(x => Enumerable.Range(top, 20).Any(y => _h.Pixel(x, y).R > 60)))
+		{
+			if (words.Count > 0 && x - words[^1].To <= 3)
+				words[^1] = (words[^1].From, x);
+			else
+				words.Add((x, x));
+		}
+		return [.. words];
+	}
+
+	[GpuFact]
+	public void JustifiedLinesReachBothSides()
+	{
+		var text = Spawn(new("H H H H H\nH H")).Set(new TextBounds { Width = 60 });
+		Frame();
+		var left = (Words(2), Words(22), Words(42));
+		text.Get<Text2d>().Justify = Justify.Justified;
+		Frame();
+		var (first, second, third) = (Words(2), Words(22), Words(42));
+		// The first one wraps: from 2 to 62, with gaps of one size.
+		Assert.Equal(left.Item1.Length, first.Length);
+		Assert.True(first.Length >= 3);
+		Assert.Equal(left.Item1[0], first[0]);
+		Assert.InRange(first[^1].To, 58, 61);
+		Assert.True(left.Item1[^1].To < first[^1].To);
+		var gaps = first.Zip(first.Skip(1)).Select(pair => pair.Second.From - pair.First.To).ToArray();
+		Assert.InRange(gaps.Max() - gaps.Min(), 0, 1);
+		// The last ones of a paragraph stay as they are.
+		Assert.Equal(left.Item2, second);
+		Assert.Equal(left.Item3, third);
+	}
+
+	// The spaces of all runs are widened alike, and a word that is cut has none.
+	[GpuFact]
+	public void JustifiedSpansAndCutWords()
+	{
+		var text = Spawn(new("H ") { Justify = Justify.Justified }).Set(new TextBounds { Width = 60 });
+		Child(text, new("H ") { Color = Color.Srgb(1, 0, 0) });
+		Child(text, new("H HHHHHH"));
+		Frame();
+		var first = Words(2);
+		Assert.Equal(3, first.Length);
+		Assert.InRange(first[^1].To, 58, 61);
+		text.Get<Text2d>().Value = "";
+		foreach (var child in text.Get<Children>())
+			_h.Get<Text2dSpan>(child).Value = "HHHHHHHH";
+		Frame();
+		Assert.Single(Words(2));
 	}
 
 	private EntityView Child(EntityView parent, Text2dSpan span)

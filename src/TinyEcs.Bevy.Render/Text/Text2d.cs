@@ -57,12 +57,18 @@ public enum Justify : byte
 	Center,
 	/// <summary>They end at the right.</summary>
 	Right,
+	/// <summary>From the left to the right: the spaces of a line are widened. The last line of a paragraph, and one of a single word, begins at the left as it is. Only text that wraps in <see cref="TextBounds"/> has others.</summary>
+	Justified,
+	/// <summary>Where the text begins: at the left, as all text is written from left to right so far.</summary>
+	Start,
+	/// <summary>Where the text ends: at the right.</summary>
+	End,
 }
 
 internal static class JustifyExtensions
 {
 	/// <summary>Where a line begins that leaves so much room in the width; below 0 it is wider.</summary>
-	public static float Shift(this Justify justify, float room) => room * justify switch { Justify.Center => 0.5f, Justify.Right => 1, _ => 0 };
+	public static float Shift(this Justify justify, float room) => room * justify switch { Justify.Center => 0.5f, Justify.Right or Justify.End => 1, _ => 0 };
 }
 
 /// <summary>

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace TinyEcs.Bevy.Render;
@@ -7,6 +8,8 @@ internal struct TextLine
 {
 	public int Start, Length;
 	public float Width;
+	/// <summary>Whether it ends as the next word did not fit, not with the text or at a line break.</summary>
+	public bool IsWrapped;
 	/// <summary>From the top of the line down to where its letters stand, and to the next line: that of its largest letters. Set by <see cref="LineBreaker.Measure"/> alone.</summary>
 	public float Ascent, Height;
 }
@@ -82,7 +85,9 @@ internal static class LineBreaker
 			// The spaces ended the text, or its line: no line of their own.
 			if (i == text.Length)
 				return;
-			start = i += NewlineAt(text, i);
+			var ends = NewlineAt(text, i);
+			CollectionsMarshal.AsSpan(lines)[^1].IsWrapped = ends == 0;
+			start = i += ends;
 			(width, previous, wordEnd) = (0, -1, -1);
 			// It may have gone back to the end of the last word.
 			while (run > 0 && i < runs[run - 1].End)
