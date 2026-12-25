@@ -981,7 +981,7 @@ public sealed class BlankDeviceTests
 				if (msaa == Msaa.Off)
 					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
 			}
-			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new LensDistortion()).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
 			var last = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(DebandDither.Enabled).Set(new Fxaa()).Set(sky)

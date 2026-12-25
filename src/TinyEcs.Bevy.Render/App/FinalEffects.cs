@@ -5,7 +5,7 @@ namespace TinyEcs.Bevy.Render;
 
 /// <summary>What the <see cref="FinalPass"/> of a camera does beside its <see cref="Bloom"/> and the first curves of <see cref="Tonemapping"/>.</summary>
 [Flags]
-internal enum FinalParts : byte
+internal enum FinalParts : ushort
 {
 	Bloom = 1,
 	LaterCurve = 2,
@@ -16,6 +16,7 @@ internal enum FinalParts : byte
 	Vignette = 64,
 	/// <summary>Settled by the pass itself, once the image is there.</summary>
 	ColorLut = 128,
+	Distortion = 256,
 }
 
 /// <summary>The components of a camera for its <see cref="FinalPass"/>.</summary>
@@ -26,6 +27,7 @@ internal struct FinalEffects
 	public ColorGrading Grading;
 	public ChromaticAberration Aberration;
 	public Vignette Vignette;
+	public LensDistortion Distortion;
 }
 
 /// <summary><c>Effects</c> of <see cref="FinalEffectsShader"/>, as far apart as every GPU takes the offsets.</summary>
@@ -33,7 +35,7 @@ internal struct FinalEffects
 internal struct FinalUniform
 {
 	/// <summary>Of <c>Effects</c> in the shader.</summary>
-	public const int Size = 176;
+	public const int Size = 208;
 
 	private Vector4 _balanceX, _balanceY, _balanceZ;
 	private Vector3 _saturation;
@@ -49,6 +51,8 @@ internal struct FinalUniform
 	private Vector2 _midtones, _center;
 	private Vector3 _color;
 	private float _intensity, _radius, _smoothness, _roundness, _compensation;
+	private Vector2 _fixed, _multiplier;
+	private float _distortion, _zoom, _curvature;
 
 	public static FinalUniform Of(in ExtractedView view)
 	{
@@ -56,7 +60,7 @@ internal struct FinalUniform
 		var grading = (view.Final.On & FinalParts.Graded) != 0 ? view.Final.Grading : new();
 		var (balance, global) = (ColorBalance.Of(grading.Global.Temperature, grading.Global.Tint), grading.Global);
 		var (dark, middle, bright) = (grading.Shadows, grading.Midtones, grading.Highlights);
-		var (aberration, vignette) = (view.Final.Aberration, view.Final.Vignette);
+		var (aberration, vignette, distortion) = (view.Final.Aberration, view.Final.Vignette, view.Final.Distortion);
 		return new()
 		{
 			_balanceX = new(balance.X, 0), _balanceY = new(balance.Y, 0), _balanceZ = new(balance.Z, 0),
@@ -69,6 +73,7 @@ internal struct FinalUniform
 			_aberration = aberration.Intensity, _mostSamples = aberration.MaxSamples,
 			_center = vignette.Center, _color = vignette.Color.ToLinear().AsVector3(), _intensity = MathF.Min(vignette.Intensity, 1), _radius = vignette.Radius, _smoothness = vignette.Smoothness,
 			_roundness = vignette.Roundness, _compensation = vignette.EdgeCompensation,
+			_fixed = distortion.Center, _multiplier = distortion.Multiplier, _distortion = distortion.Intensity, _zoom = distortion.Scale, _curvature = distortion.EdgeCurvature,
 		};
 	}
 }
@@ -133,6 +138,10 @@ internal static class FinalEffectsShader
 			defines.Add("CHROMATIC_ABERRATION");
 		if ((parts & FinalParts.ColorLut) != 0)
 			defines.Add("COLOR_LUT");
+		if ((parts & FinalParts.Distortion) != 0)
+			defines.Add("LENS_DISTORTION");
+		if ((parts & (FinalParts.Aberration | FinalParts.Distortion)) != 0)
+			defines.Add("OTHER_PLACES");
 		if ((parts & FinalParts.Vignette) != 0)
 			defines.Add("VIGNETTE");
 		return [.. defines];
@@ -163,8 +172,37 @@ internal static class FinalEffectsShader
 			smoothness: f32,
 			roundness: f32,
 			edge_compensation: f32,
+			// Of the distortion.
+			still: vec2f,
+			multiplier: vec2f,
+			distortion: f32,
+			zoom: f32,
+			edge_curvature: f32,
 		}
 		@group(0) @binding(5) var<uniform> effects: Effects;
+
+		#ifdef OTHER_PLACES
+		fn picture_at(uv: vec2f) -> vec3f {
+			let light = min(textureSampleLevel(picture, tone_sampler, uv, 0).rgb, vec3f(tinyecs_most_light));
+		#ifdef BLOOM
+			return min(enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + light * (1 - bloom.cover), vec3f(tinyecs_most_light));
+		#else
+			return light;
+		#endif
+		}
+		#endif
+
+		#ifdef LENS_DISTORTION
+		// What is seen at a place. Beyond the border is what is at it.
+		fn distorted(uv: vec2f) -> vec2f {
+			let offset = uv - effects.still;
+			let far = max(length(offset), 1e-6);
+			let strength = effects.distortion * dot(abs(offset) / far, effects.multiplier);
+			let squared = far * far;
+			let farther = 1 + (strength + strength * effects.distortion * effects.edge_curvature * squared) * squared;
+			return saturate(offset * farther / effects.zoom + effects.still);
+		}
+		#endif
 
 		#ifdef CHROMATIC_ABERRATION
 		#ifdef COLOR_LUT
@@ -180,15 +218,6 @@ internal static class FinalEffectsShader
 		}
 		#endif
 
-		fn picture_at(uv: vec2f) -> vec3f {
-			let light = min(textureSampleLevel(picture, tone_sampler, uv, 0).rgb, vec3f(tinyecs_most_light));
-		#ifdef BLOOM
-			return min(enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + light * (1 - bloom.cover), vec3f(tinyecs_most_light));
-		#else
-			return light;
-		#endif
-		}
-
 		fn pulled_apart(uv: vec2f) -> vec3f {
 			let way = (vec2f(0.5) - uv) * effects.aberration;
 			let count = min(ceil(length(way * vec2f(textureDimensions(picture)))), effects.most_samples);
@@ -203,6 +232,23 @@ internal static class FinalEffectsShader
 				weight += color;
 			}
 			return sum / max(weight, vec3f(1e-5));
+		}
+		#endif
+
+		#ifdef OTHER_PLACES
+		fn seen_at(uv: vec2f, alpha: f32) -> vec4f {
+		#ifdef LENS_DISTORTION
+			let place = distorted(uv);
+			let cover = textureSampleLevel(picture, tone_sampler, place, 0).a;
+		#else
+			let place = uv;
+			let cover = alpha;
+		#endif
+		#ifdef CHROMATIC_ABERRATION
+			return vec4f(pulled_apart(place), cover);
+		#else
+			return vec4f(picture_at(place), cover);
+		#endif
 		}
 		#endif
 

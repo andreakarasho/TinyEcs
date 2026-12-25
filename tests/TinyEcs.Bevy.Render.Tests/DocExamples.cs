@@ -979,6 +979,7 @@ public class DocExamples
 			commands.Spawn()
 				.Insert(new Camera3d())
 				.Insert(new ChromaticAberration { Intensity = 0.05f })
+				.Insert(new LensDistortion { Intensity = 0.3f, Scale = 1.1f })
 				.Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
 		})
 		.InStage(Stage.Startup).Build();

@@ -84,8 +84,8 @@ internal sealed class FinalPass : IDisposable
 		@fragment fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
 			var color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
 			color = vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a);
-		#ifdef CHROMATIC_ABERRATION
-			color = vec4f(pulled_apart(uv), color.a);
+		#ifdef OTHER_PLACES
+			color = seen_at(uv, color.a);
 		#else
 		#ifdef BLOOM
 			// The alpha stays: the glow is light, and covers nothing of what is below the camera.

@@ -131,7 +131,7 @@ internal static class WholeScene
 			app.AddResource(new Time { Frame = 1 / 60f });
 			main.Set(new Bloom()).Set(new AutoExposure { CompensationCurve = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -2), new(8, 1))) }).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new Smaa()).Set(new ContrastAdaptiveSharpening()).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
-			sprites.Set(new ChromaticAberration { ColorLut = photo }).Set(new Vignette()).Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
+			sprites.Set(new ChromaticAberration { ColorLut = photo }).Set(new LensDistortion()).Set(new Vignette()).Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
 			main.Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings());
 			world.Entity().Set(new Atmosphere());
 			world.Entity().Set(new LightProbe()).Set(Transform.FromXYZ(2, 0, 0)).Set(new AtmosphereEnvironmentMapLight());

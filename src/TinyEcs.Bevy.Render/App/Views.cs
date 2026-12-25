@@ -103,8 +103,8 @@ public sealed class ExtractedViews
 	internal void Extract(
 		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
 			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
-		Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette>,
-			Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>>> hdr, ClearColor clearColor)
+		Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette, LensDistortion>,
+			Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>, Optional<LensDistortion>>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
@@ -120,11 +120,13 @@ public sealed class ExtractedViews
 			var isHdr = hdr.TryGet(entity.Ref, out var effects);
 			if (isHdr)
 			{
-				var (grading, dither, metering, aberration, vignette) = effects;
+				var (grading, dither, metering, aberration, vignette, distortion) = effects;
 				if (aberration.IsValid() && aberration.Ref.IsOn)
 					(final.On, final.Aberration) = (final.On | FinalParts.Aberration, aberration.Ref);
 				if (vignette.IsValid() && vignette.Ref.IsOn)
 					(final.On, final.Vignette) = (final.On | FinalParts.Vignette, vignette.Ref);
+				if (distortion.IsValid() && distortion.Ref.IsOn)
+					(final.On, final.Distortion) = (final.On | FinalParts.Distortion, distortion.Ref);
 				// None that was given lets everything through. Without the component there is just no curve, as with a Camera2d.
 				if (curve != Tonemapping.None || !tonemapping.IsValid())
 				{

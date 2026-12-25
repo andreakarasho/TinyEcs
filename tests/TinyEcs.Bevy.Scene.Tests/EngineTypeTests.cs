@@ -98,6 +98,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(DebandDither.Enabled);
 		ComesBack(new AutoExposure { Range = new(-4, 4), SpeedDarken = 2 });
 		ComesBack(new ChromaticAberration { Intensity = 0.1f, MaxSamples = 4 });
+		ComesBack(new LensDistortion { Intensity = -0.2f, Multiplier = new(1, 0), EdgeCurvature = 0.3f });
 		ComesBack(new Vignette { Center = new(0.4f, 0.6f), Color = Color.Red });
 		ComesBack(new Camera2d());
 		ComesBack(new Camera3d());

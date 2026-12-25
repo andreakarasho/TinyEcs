@@ -1362,20 +1362,22 @@ commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8))
 
 ### Faults of a lens
 
-`ChromaticAberration` pulls the colours apart towards the edges of the picture, and `Vignette` darkens its corners. Both are for any camera, bring `Hdr`, and cost no pass of their own:
+`ChromaticAberration` pulls the colours apart towards the edges of the picture, `LensDistortion` bends it, and `Vignette` darkens its corners. All are for any camera, bring `Hdr`, and cost no pass of their own:
 
 ```csharp
 commands.Spawn()
     .Insert(new Camera3d())
     .Insert(new ChromaticAberration { Intensity = 0.05f })
+    .Insert(new LensDistortion { Intensity = 0.3f, Scale = 1.1f })
     .Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
 ```
 
-- For a hit, let `Intensity` of either fall to 0 within a moment: with 0 nothing is computed.
+- For a hit, let `Intensity` of any fall to 0 within a moment: with 0 nothing is computed.
 - `ColorLut` is an image of one row with other colours for the `ChromaticAberration`. `MaxSamples`, 8, is what a pixel costs at most; where colours are farther apart than that many pixels, they show steps.
 - `EdgeCompensation` of a `Vignette`, 1, makes it as wide as the picture. With 0 it is round.
-- Both come after the [bloom](#bloom) and before the tone curve, also with `Tonemapping.None`. A camera over others keeps what is transparent as it was: only its own picture gets dark.
-- Bevy has `LensDistortion` besides, which is not here.
+- A `LensDistortion` above 0 lets straight lines bulge outwards, and stretches the pixels of the border into the corners: a `Scale` above 1 cuts them off. Below 0 lines bend inwards. `Multiplier` is how
+  much of it there is across and down, and `EdgeCurvature` how much more far from the `Center`. Only the picture is bent: [picking](#picking) and the UI over it go on as if it were straight.
+- All come after the [bloom](#bloom) and before the tone curve, also with `Tonemapping.None`. A camera over others keeps what is transparent as it was: only its own picture gets dark.
 
 ### FXAA
 

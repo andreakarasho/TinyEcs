@@ -19,6 +19,27 @@ public record struct ChromaticAberration()
 }
 
 /// <summary>
+/// Component of a camera, 2D or 3D: bends the picture as a wide lens does, or the other way. After the <see cref="Bloom"/> and before the <see cref="ChromaticAberration"/>. It brings <see cref="Hdr"/>,
+/// without which it does nothing. What draws over the camera, as the UI does, stays straight.
+/// </summary>
+public record struct LensDistortion()
+{
+	/// <summary>How strong: above 0 straight lines bulge outwards, below 0 they bend inwards. 0.5. With 0 nothing happens.</summary>
+	public float Intensity = 0.5f;
+	/// <summary>How much larger the picture is drawn, above 0: more than 1 cuts off its border, which is stretched where the picture gets smaller. 1.</summary>
+	public float Scale = 1;
+	/// <summary>How much of it there is across and down: a 0 leaves that direction as it is. (1, 1).</summary>
+	public Vector2 Multiplier = Vector2.One;
+	/// <summary>What stays at its place: (0, 0) is the upper left corner and (1, 1) the lower right one. (0.5, 0.5).</summary>
+	public Vector2 Center = new(0.5f);
+	/// <summary>How much more, or less when below 0, it is far from the <see cref="Center"/>. 0.</summary>
+	public float EdgeCurvature;
+
+	internal readonly bool IsOn => MathF.Abs(Intensity) is > 1e-4f and < float.PositiveInfinity && Scale is > 0 and < float.PositiveInfinity
+		&& float.IsFinite(Multiplier.X + Multiplier.Y + Center.X + Center.Y + EdgeCurvature);
+}
+
+/// <summary>
 /// Component of a camera, 2D or 3D: darkens the picture towards its corners, or gives them a colour. After the <see cref="Bloom"/> and before the <see cref="Tonemapping"/>. It brings <see cref="Hdr"/>,
 /// without which it does nothing. What is transparent in the picture stays so.
 /// </summary>

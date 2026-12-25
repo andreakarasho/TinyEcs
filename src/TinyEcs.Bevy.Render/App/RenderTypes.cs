@@ -80,6 +80,7 @@ public static class RenderTypes
 			.RegisterType(nameof(AutoExposure), json.AutoExposure)
 			.RegisterType(nameof(ChromaticAberration), json.ChromaticAberration)
 			.RegisterType(nameof(Vignette), json.Vignette)
+			.RegisterType(nameof(LensDistortion), json.LensDistortion)
 			.RegisterType(nameof(RenderLayers), json.RenderLayers)
 			.RegisterType(nameof(Visibility), json.Visibility)
 			.RegisterType(nameof(NoFrustumCulling), json.NoFrustumCulling)
@@ -178,6 +179,7 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(AutoExposure))]
 [JsonSerializable(typeof(ChromaticAberration))]
 [JsonSerializable(typeof(Vignette))]
+[JsonSerializable(typeof(LensDistortion))]
 [JsonSerializable(typeof(RenderLayers))]
 [JsonSerializable(typeof(Visibility))]
 [JsonSerializable(typeof(NoFrustumCulling))]

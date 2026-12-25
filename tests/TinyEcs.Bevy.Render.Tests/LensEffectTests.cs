@@ -3,7 +3,7 @@ using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary><see cref="ChromaticAberration"/> and <see cref="Vignette"/>.</summary>
+/// <summary><see cref="ChromaticAberration"/>, <see cref="LensDistortion"/> and <see cref="Vignette"/>.</summary>
 public sealed class LensEffectTests : LitScene
 {
 	private const float Light = 0.8f;
@@ -11,18 +11,22 @@ public sealed class LensEffectTests : LitScene
 	[Fact]
 	public void OnlyWithValuesThatMakeSense()
 	{
-		Assert.True(new ChromaticAberration().IsOn && new Vignette().IsOn);
-		Assert.False(default(ChromaticAberration).IsOn || default(Vignette).IsOn);
+		Assert.True(new ChromaticAberration().IsOn && new Vignette().IsOn && new LensDistortion().IsOn && new LensDistortion { Intensity = -0.5f }.IsOn);
+		Assert.False(default(ChromaticAberration).IsOn || default(Vignette).IsOn || default(LensDistortion).IsOn);
 		foreach (var intensity in new[] { 0, 1e-4f, -1, float.NaN, float.PositiveInfinity })
 			Assert.False(new ChromaticAberration { Intensity = intensity }.IsOn);
 		foreach (var wrong in new[] { 0, -1, float.NaN, float.PositiveInfinity })
 			Assert.False(new Vignette { Intensity = wrong }.IsOn || new Vignette { Radius = wrong }.IsOn || new Vignette { Smoothness = wrong }.IsOn || new Vignette { Roundness = wrong }.IsOn);
 		Assert.False(new Vignette { Center = new(float.NaN, 0) }.IsOn);
+		foreach (var intensity in new[] { 0, 1e-4f, -1e-4f, float.NaN, float.NegativeInfinity })
+			Assert.False(new LensDistortion { Intensity = intensity }.IsOn);
+		Assert.False(new LensDistortion { Scale = 0 }.IsOn || new LensDistortion { Scale = float.NaN }.IsOn || new LensDistortion { Center = new(float.NaN, 0) }.IsOn || new LensDistortion { EdgeCurvature = float.PositiveInfinity }.IsOn);
 	}
 
 	[Theory]
 	[InlineData("CHROMATIC_ABERRATION")]
 	[InlineData("VIGNETTE")]
+	[InlineData("LENS_DISTORTION")]
 	public void TheyBringHdrAndCostNoPass(string define)
 	{
 		var device = new BlankDevice();
@@ -37,6 +41,8 @@ public sealed class LensEffectTests : LitScene
 			var entity = h.App.GetWorld().Entity(camera).Unset<Hdr>();
 			if (define == "VIGNETTE")
 				entity.Set(new Vignette());
+			else if (define == "LENS_DISTORTION")
+				entity.Set(new LensDistortion());
 			else
 				entity.Set(new ChromaticAberration());
 			h.Frame();
@@ -69,19 +75,20 @@ public sealed class LensEffectTests : LitScene
 
 	private static Vector3 Rainbow(float t) => Vector3.Clamp(new(1 - 2 * t, 1 - MathF.Abs(2 * t - 1), 2 * t - 1), Vector3.Zero, Vector3.One);
 
-	private void ShowsEdge(int to, float intensity, int most, Func<float, Vector3> color)
+	private void ShowsEdge(int to, float intensity, int most, Func<float, Vector3> color, LensDistortion lens = default)
 	{
 		for (var x = 1; x < 63; x++)
 		{
-			var (way, wayDown) = ((32 - (x + 0.5f)) * intensity, -0.5f * intensity);
+			var at = Distorted(lens, new Vector2(x + 0.5f, 32.5f) / 64) * 64;
+			var (way, wayDown) = ((32 - at.X) * intensity, (32 - at.Y) * intensity);
 			var count = MathF.Min(MathF.Ceiling(MathF.Sqrt(way * way + wayDown * wayDown)), most);
 			var (sum, weight) = (Vector3.Zero, Vector3.Zero);
 			for (var i = 0.5f; i < count; i++)
 			{
-				sum += Edge(x + 0.5f + way * i / count, to) * color(i / count);
+				sum += Edge(at.X + way * i / count, to) * color(i / count);
 				weight += color(i / count);
 			}
-			ShowsAbout(count <= 1 ? new(Edge(x + 0.5f, to)) : sum / weight, x);
+			ShowsAbout(count <= 1 ? new(Edge(at.X, to)) : sum / weight, x);
 		}
 	}
 
@@ -116,6 +123,48 @@ public sealed class LensEffectTests : LitScene
 		var (r, g, b, a) = Pixel(32, 32);
 		Assert.True(Math.Abs(r - without.R) <= 1 && Math.Abs(g - without.G) <= 1 && Math.Abs(b - without.B) <= 1 && a == 255 && r > 100, $"{without} {(r, g, b, a)}");
 	}
+
+	private static Vector2 Distorted(LensDistortion lens, Vector2 uv)
+	{
+		if (!lens.IsOn)
+			return uv;
+		var (offset, r) = (uv - lens.Center, Vector2.Distance(uv, lens.Center));
+		var k1 = lens.Intensity * (MathF.Abs(offset.X) * lens.Multiplier.X + MathF.Abs(offset.Y) * lens.Multiplier.Y) / r;
+		var k2 = k1 * lens.Intensity * lens.EdgeCurvature;
+		return Vector2.Clamp(offset / r * (r + k1 * r * r * r + k2 * r * r * r * r * r) / lens.Scale + lens.Center, Vector2.Zero, Vector2.One);
+	}
+
+	public static TheoryData<LensDistortion> Lenses => new() { new LensDistortion(), new() { Intensity = -0.8f }, new() { Intensity = 1, EdgeCurvature = 2, Center = new(0.8f, 0.4f) }, new() { Scale = 1.3f, Multiplier = new(2, 1) } };
+
+	[GpuTheory]
+	[MemberData(nameof(Lenses))]
+	public void ThePictureIsBent(LensDistortion lens)
+	{
+		Edge(16);
+		Has(lens);
+		ShowsEdge(16, 0, 1, _ => Vector3.One, lens);
+		// The colours go apart from where they are seen then.
+		Has(new ChromaticAberration { Intensity = 0.4f });
+		ShowsEdge(16, 0.4f, 8, Rainbow, lens);
+	}
+
+	[GpuFact]
+	public void WhatIsTransparentIsBentWithIt()
+	{
+		World.Get<Camera>(_camera).ClearColor = ClearColorConfig.Custom(Color.Transparent);
+		World.Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Image = _h.Target }, Order = -1, ClearColor = ClearColorConfig.Custom(Color.Srgb(0, 1, 0)) });
+		Spawn(Meshes.Add(Mesh.Rectangle(2, 2)), Standard.Add(new() { BaseColor = Color.Red, Unlit = true }));
+		LensDistortion lens = new() { Intensity = -1.5f };
+		Has(new LensDistortion { Intensity = 0 });
+		var straight = Enumerable.Range(0, 64).Count(x => Pixel(x, 32) == (255, 0, 0, 255));
+		Has(lens);
+		var bent = Enumerable.Range(0, 64).Count(x => Pixel(x, 32) == (255, 0, 0, 255));
+		Assert.True(bent > straight + 1 && Pixel(1, 32) == (0, 255, 0, 255), $"{straight} {bent}");
+		// The border has as much of the one as it lacks of the other.
+		Assert.All(Enumerable.Range(0, 64), x => Assert.InRange(Linear(Pixel(x, 32).R) + Linear(Pixel(x, 32).G), 0.97f, 1.03f));
+	}
+
+	private static float Linear(int value) => Color.Srgb(value / 255f, 0, 0).ToLinear().X;
 
 	private static float Kept(Vignette v, float x, float y, float width, float height)
 	{
