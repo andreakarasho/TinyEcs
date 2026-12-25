@@ -1936,9 +1936,10 @@ Depth of field costs more, the wider the blur. With every pixel at the widest, b
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
 object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: about a second on
-DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. It is the same one for both, so the second of them compiles nothing. So a game
+DirectX 12 and 0.02 on Vulkan, in a scene with a sun, its shadow and TAA. It is the same one for both, so the second of them compiles nothing. Each combination
+of [clearcoat, anisotropy, relief, glass and leaves](#clearcoat-and-anisotropy), and a [lightmap](#lightmaps), is one more too: 1.0 to 1.5 seconds with one of them, 1.7 with clearcoat, anisotropy, glass and leaves in one material, and 1.2 for a plain one, the fastest of five runs each. So a game
 freezes when its first translucent object appears, and `samples/TinyEcsRender3d` shows a black window for several seconds. Use Vulkan or DXC, or show one object of
-each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that.
+each kind while the game loads. More objects of a kind, other values, `CullMode` and `DepthBias` cost nothing of that, unless a value turns one of these parts on or off.
 
 **DXC compiles faster.** It is Microsoft's newer compiler. When its file `dxcompiler.dll` lies beside your program, in `AppContext.BaseDirectory`, `WgpuPlugin` has DirectX 12 use it. TinyEcs does not
 come with it: you decide whether the 14 MB are worth it. The first frame of a lit scene with shadows, with the opening of the GPU, the median of 7 starts:
