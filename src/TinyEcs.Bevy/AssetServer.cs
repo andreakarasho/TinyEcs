@@ -635,7 +635,8 @@ public sealed partial class AssetServer
 				foreach (var file in Directory.EnumerateFiles(fullPath, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 32 }))
 					Touch(file);
 		}
-		catch (IOException)
+		// On a thread of the watcher, where an exception would end the program.
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 		{
 			// Gone again.
 		}
