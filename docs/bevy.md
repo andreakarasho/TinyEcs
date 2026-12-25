@@ -996,6 +996,42 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
 **Not there:** loading again when a file changes, processed assets and `.meta` files, files from the web or from archives, a part of a file by its label (`#Scene0`), whole folders, assets that wait for others,
 and Bevy's `AssetEvent`, which also tells of assets that you add or change yourself.
 
+## Diagnostics
+
+Values that are measured again and again: how long frames take, how many entities there are, and your own.
+
+```csharp
+app.AddPlugin(new FrameTimeDiagnosticsPlugin());      // fps, frame_time, frame_count
+app.AddPlugin(new EntityCountDiagnosticsPlugin());    // entity_count
+app.AddPlugin(new LogDiagnosticsPlugin());            // writes all to the console, once a second
+
+app.RegisterDiagnostic(new Diagnostic("game/path_finding") { Suffix = "ms" });
+app.AddSystem((ResMut<DiagnosticsStore> diagnostics) =>
+{
+    var start = Stopwatch.GetTimestamp();
+    FindPaths();
+    diagnostics.Value.AddMeasurement("game/path_finding", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+}).InStage(Stage.Update).Build();
+
+app.AddSystem((Res<DiagnosticsStore> diagnostics) =>
+    Show(diagnostics.Value.Get(FrameTimeDiagnosticsPlugin.Fps)?.Smoothed)).InStage(Stage.Last).Build();
+```
+
+```text
+frame_time  :    6.941000ms (avg 6.944127ms)
+fps         :  144.071000   (avg 144.006000)
+frame_count : 1874.000000
+entity_count:  212.000000   (avg 210.350000)
+```
+
+- A `Diagnostic` has its last `Value`, the `Average` of the last 120 (`MaxHistoryLength`), `Smoothed`, which is calm enough to show, and the values themselves by index.
+- A value for a path that nobody registered, or whose diagnostic has `IsEnabled = false`, is ignored.
+- Frame times go by the clock of the host (`Time.Real`), also while the game is paused. The host has to write `Time`, see [Time](#time).
+- `LogDiagnosticsPlugin` has `WaitDuration`, `Filter` and `WriteLine`. The first two can be changed later: `ResMut<LogDiagnosticsState>`.
+- How long each system takes: run with the environment variable `TINYECS_PROFILE=1` (`SystemProfiler`).
+
+Not as in Bevy: paths are strings, there is no `Diagnostics` parameter, and nothing about the processor and the memory of the machine.
+
 ## Troubleshooting
 
 | Symptom                                  | Fix                                                  |
