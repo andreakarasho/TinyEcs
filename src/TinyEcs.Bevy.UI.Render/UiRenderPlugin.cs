@@ -73,6 +73,8 @@ public sealed class UiRenderPlugin : IPlugin
 			app.AddResource(new ScrollbarOverlays());
 		if (!app.HasResource<SelfEditOverlay>())
 			app.AddResource(new SelfEditOverlay());
+		if (!app.HasResource<InputFocus>())
+			app.AddResource(new InputFocus());
 
 		var target = Target;
 		app.AddSystem((
@@ -84,16 +86,18 @@ public sealed class UiRenderPlugin : IPlugin
 			Res<UiZoom> zoom,
 			ResMut<UiSurface> surface,
 			ResMut<UiPointer> pointer,
+			ResMut<InputFocus> focus,
 			ResMut<UiLayoutContext> context) =>
 		{
 			var zoomed = UiSpace.Usable(zoom.Value.Value);
 			if (TargetSize(target, windows, primary, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
 			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
-			// That of an image goes by the primary window.
+			// That of an image goes by the primary window, with the keyboard too.
 			var isOutside = !mouse.Value.IsInside || !RenderTarget.IsSameWindow(target.Window, mouse.Value.Window, PickingPlugin.PrimaryOf(primary));
 			context.Value.IsMouseOutside = isOutside;
 			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
+			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary);
 			context.Value.ScrollDelta = new(0, isOutside ? 0 : mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 
@@ -205,6 +209,19 @@ public sealed class UiRenderPlugin : IPlugin
 			return null;
 		var (width, height) = window.PhysicalSize;
 		return window.Handle.System != WindowSystem.None && width > 0 && height > 0 ? (window.LogicalSize, new(width, height)) : null;
+	}
+
+	// Whether another window than that of the UI has the focus. When none has, another program has it, and there are no keys at all.
+	private static bool IsKeyboardElsewhere(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary)
+	{
+		if (target.TryGetWindow(windows, primary, out var own) && own.Focused)
+			return false;
+		foreach (var (_, window) in windows)
+		{
+			if (window.Ref.Focused)
+				return true;
+		}
+		return false;
 	}
 
 	private static void Feed(MouseInput mouse, bool isOutside, Vector2 toLayout, UiPointer pointer)

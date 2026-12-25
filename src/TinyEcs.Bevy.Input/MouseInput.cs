@@ -115,6 +115,7 @@ public sealed class MouseInput
 			if (Window != _pendingWindow)
 			{
 				_oldPos = _newPos;
+				_motion = Vector2.Zero;
 				_lastClickButtons[0] = _lastClickButtons[1] = null;
 			}
 			Window = _pendingWindow;

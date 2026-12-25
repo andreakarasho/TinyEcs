@@ -123,10 +123,18 @@ public sealed class UiTextEditPlugin : IPlugin
             Res<SelfEditOverlay>, Res<Time.Real>> syncFn = SyncActiveEditor;
         Action<Res<MouseInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
             Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn = RouteMouse;
+        // Not RunIf: one that does not run would find the characters of another window later, and go on with a held key.
         Action<Commands, Res<KeyboardInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
-            Res<TextCompletion>> keysFn = RouteKeys;
+            Res<TextCompletion>, Res<InputFocus>> keysFn = (commands, kb, time, edit, repeat, completion, focus) =>
+            {
+                if (focus.Value.IsKeyboardElsewhere) repeat.Value.Clear();
+                else RouteKeys(commands, kb, time, edit, repeat, completion);
+            };
         Action<EventReader<CharInput>, Res<KeyboardInput>,
-            ResMut<ActiveTextEdit>> charsFn = RouteChars;
+            ResMut<ActiveTextEdit>, Res<InputFocus>> charsFn = (chars, kb, edit, focus) =>
+            {
+                if (!focus.Value.IsKeyboardElsewhere) RouteChars(chars, kb, edit);
+            };
         Action<Commands, ResMut<ActiveTextEdit>,
             Query<Data<Text>, Filter<With<EditableText>, Without<MaskedText>, Without<MultilineText>>>,
             Query<Data<MaskedText>, Filter<With<EditableText>>>,
@@ -217,14 +225,14 @@ public sealed class UiTextEditPlugin : IPlugin
                 BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             });
 
-        // ...and a press on no element at all (bare canvas) blurs it the same way.
-        app.AddSystem((Res<UiPointer> pointer, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
+        // ...and a press on no element at all (bare canvas, or another window of the program) blurs it the same way.
+        app.AddSystem((Res<UiPointer> pointer, Res<MouseInput> mouse, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
                 Query<Data<EditableText>> editableQ, Query<Data<TextFieldGeom>> geomQ, Query<Data<UiKeepFocusOnClickAway>> stickyQ) =>
             {
                 var down = pointer.Value.Down;
                 var edge = down && !prevDown.Value;
                 prevDown.Value = down;
-                if (edge && ctx.Value.PressedEntity == 0)
+                if (ctx.Value.IsMouseOutside ? mouse.Value.IsPressedOnce(MouseButton.Left) : edge && ctx.Value.PressedEntity == 0)
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
@@ -328,7 +336,7 @@ public sealed class UiTextEditPlugin : IPlugin
         var pos = mouse.Value.Position * selfEdit.Value.MouseToLayout;
         // Recorded whether or not a field is focused: the press that matters for a
         // seeded caret (see SeedClickFrames) lands BEFORE the field exists.
-        if (mouse.Value.IsPressedOnce(MouseButton.Left))
+        if (mouse.Value.IsPressedOnce(MouseButton.Left) && !selfEdit.Value.IsMouseOutside)
         {
             a.LastPressX = pos.X;
             a.LastPressY = pos.Y;

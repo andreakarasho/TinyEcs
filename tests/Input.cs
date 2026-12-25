@@ -214,6 +214,20 @@ namespace TinyEcs.Tests
 		}
 
 		[Fact]
+		public void Motion_of_a_locked_mouse_does_not_come_over_from_another_window()
+		{
+			var m = new MouseInput();
+			m.SetSnapshot(new Vector2(5, 5), MouseButtons.None, window: 1);
+			m.Update(0f);
+			m.SetSnapshot(new Vector2(50, 50), MouseButtons.None, motion: new Vector2(30, 0), window: 2);
+			m.Update(16f);
+			Assert.Equal(Vector2.Zero, m.PositionOffset);
+			m.SetSnapshot(new Vector2(50, 50), MouseButtons.None, motion: new Vector2(3, 0), window: 2);
+			m.Update(32f);
+			Assert.Equal(new Vector2(3, 0), m.PositionOffset);
+		}
+
+		[Fact]
 		public void Keyboard_PressEdges()
 		{
 			var k = new KeyboardInput();

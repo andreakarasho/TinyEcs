@@ -206,10 +206,20 @@ internal sealed unsafe class SdlNativeWindow : IDisposable
 		// SDL lets go of the mouse while the window has no focus, and takes it again after.
 		SDL_SetWindowMouseGrab(Native, mode == CursorGrabMode.Confined);
 		if (wasLocked != isLocked && !SDL_SetWindowRelativeMouseMode(Native, isLocked))
-			return; // put back by WriteTo
+		{
+			// Put back by WriteTo. One that was confined is not any more.
+			if (isLocked)
+				_has.CursorGrabMode = CursorGrabMode.None;
+			return;
+		}
 		_has.CursorGrabMode = mode;
 		if (isLocked && !_isInside)
-			_mouse = _has.LogicalSize * _coordinates / 2; // it was nowhere
+		{
+			// It was nowhere. Nobody moved it there: no PositionOffset.
+			var middle = _has.LogicalSize * _coordinates / 2;
+			_motion += _mouse - middle;
+			_mouse = middle;
+		}
 		else if (wasLocked && _has.Focused)
 			SDL_WarpMouseInWindow(Native, _mouse.X, _mouse.Y);
 	}

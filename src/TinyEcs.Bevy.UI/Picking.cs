@@ -329,7 +329,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <paramref name="entity"/>, not one stacked over it? For gesture areas found by
 	/// a bounds test that are not themselves pickable.</summary>
 	public bool IsTopmostWindow(Vector2 pos, ulong entity)
-		=> MovableRoot(entity) == TopmostMovable(pos);
+		=> !IsMouseOutside && MovableRoot(entity) == TopmostMovable(pos);
 
 	/// <summary>The entity matching <paramref name="widgets"/> at or above the topmost
 	/// hit (0 if none): how a widget gesture finds its widget. The widget must be a

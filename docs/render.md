@@ -1562,7 +1562,7 @@ app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Qu
 - **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
 - **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
   The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
-- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there. There is no second layout for another window.
+- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there, and the keys only while no other window of the program has the focus. A press in another window blurs a text field. A UI in an image goes by the primary window. There is no second layout for another window.
 - **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
 - A window that cannot be opened is reported once and not tried again.
 

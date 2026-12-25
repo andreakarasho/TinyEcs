@@ -263,6 +263,192 @@ public sealed class PointerInWindowsTests
 	}
 }
 
+/// <summary>Which window the keys are for, when a field of the UI has the <see cref="InputFocus"/>.</summary>
+public sealed class KeyboardInWindowsTests
+{
+	private readonly App _app = new(new World(), ThreadingMode.Single);
+	private readonly ulong _primary, _other;
+	private ulong _field, _button;
+	private readonly List<KeyCode> _onButton = [];
+	private float _now;
+
+	public KeyboardInWindowsTests()
+	{
+		_primary = World.Entity().Set(new Window { LogicalSize = new(200, 100), Handle = new(WindowSystem.Win32, 1, 1) }).Set<PrimaryWindow>().ID;
+		_other = World.Entity().Set(new Window { LogicalSize = new(200, 100), Handle = new(WindowSystem.Win32, 2, 1), Focused = false }).ID;
+	}
+
+	private World World => _app.GetWorld();
+	private ulong Focus => _app.GetResource<InputFocus>().Entity;
+	private string Text => World.Get<Text>(_field).Value;
+
+	private void Ui(RenderTarget target = default)
+	{
+		_app.AddPlugin(new CameraPlugin());
+		_app.AddPlugin(new UiRenderPlugin { Target = target });
+		_app.AddPlugin(new UiTextEditPlugin());
+		_field = World.Entity().Set(UiNode.Default with { Width = Val.Px(100), Height = Val.Px(20) }).Set(new BackgroundColor(TinyEcs.Bevy.UI.Paint.Color.Red))
+			.Set(new Text("")).Set(new TextFont { Size = 14 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction()).Set(new TabIndex(0)).ID;
+		_button = World.Entity().Set(UiNode.Default with { Width = Val.Px(100), Height = Val.Px(20) }).Set(new TabIndex(1)).Set(new UiKeyCapture(UiKeys.Activate)).ID;
+		_app.AddObserver<On<FocusedKey>>(key => { if (key.EntityId == _button) _onButton.Add(key.Event.Key); });
+		_app.GetResource<InputFocus>().Entity = _field;
+		Frame();
+		Frame();
+	}
+
+	// The keyboard goes to a window, or with 0 to another program.
+	private void Give(ulong window)
+	{
+		if (World.Exists(_primary))
+			World.Get<Window>(_primary).Focused = window == _primary;
+		World.Get<Window>(_other).Focused = window == _other;
+		Frame(isActive: window != 0);
+	}
+
+	private void Frame(bool isActive = true, char text = '\0', params KeyCode[] keys)
+	{
+		var (mouse, keyboard) = (_app.GetResource<MouseInput>(), _app.GetResource<KeyboardInput>());
+		mouse.SetSnapshot(mouse.Position, default, active: isActive, window: mouse.Window);
+		mouse.Update(_now += 16);
+		keyboard.SetSnapshot(keys, isActive);
+		keyboard.Update(_now);
+		if (text != '\0')
+			_app.SendEvent(new CharInput { Value = text });
+		_app.Update();
+	}
+
+	private void Press(float x, float y, ulong window)
+	{
+		var mouse = _app.GetResource<MouseInput>();
+		foreach (var buttons in new[] { default, MouseButtons.Left, default })
+		{
+			mouse.SetSnapshot(new(x, y), buttons, window: window);
+			mouse.Update(_now += 16);
+			_app.Update();
+		}
+	}
+
+	private void Type(char text)
+	{
+		Frame(text: text);
+		Frame();
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFieldGetsWhatIsTypedInItsWindow(bool isInTheOther)
+	{
+		Ui(new() { Window = isInTheOther ? _other : 0 });
+		var (here, away) = isInTheOther ? (_other, _primary) : (_primary, _other);
+		Give(here);
+		Type('a');
+		Assert.Equal("a", Text);
+
+		Give(away);
+		Type('b');
+		Frame(true, '\0', KeyCode.LeftControl, KeyCode.A);
+		Frame(true, '\b');
+		Frame(true, '\0', KeyCode.Tab);
+		Frame();
+		Assert.Equal(("a", _field), (Text, Focus));
+		var caret = _app.GetResource<ActiveTextEdit>().State;
+		Assert.Equal(caret.SelectStart, caret.SelectEnd); // Ctrl+A was not for it
+
+		// Nothing of it is kept for later.
+		Give(here);
+		Assert.Equal("a", Text);
+		Type('c');
+		Assert.Equal("ac", Text);
+	}
+
+	[Fact]
+	public void KeysOfAnotherWindowAreLeftToTheGame()
+	{
+		Ui();
+		_app.GetResource<InputFocus>().Entity = _button;
+		Frame(true, '\0', KeyCode.Enter);
+		Assert.Equal([KeyCode.Enter], _onButton);
+		Assert.True(_app.GetResource<KeyboardInput>().IsConsumed(KeyCode.Enter));
+		Give(_other);
+		Frame(true, '\0', KeyCode.Space);
+		Assert.Equal([KeyCode.Enter], _onButton);
+		Assert.True(_app.GetResource<KeyboardInput>().IsPressedOnce(KeyCode.Space));
+	}
+
+	[Fact]
+	public void APressInAnotherWindowBlursAField()
+	{
+		Ui();
+		Press(150, 10, _primary); // the roots lie beside each other
+		Assert.Equal(_field, Focus);
+		Press(150, 10, _other);
+		Assert.Equal(0ul, Focus);
+	}
+
+	// A field that is focused by code just after a press takes the caret from there.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void APressInAnotherWindowIsNotKeptForTheCaret(bool isInTheOther)
+	{
+		Ui();
+		World.Unset<Interaction>(_field); // so that the press itself does not focus it
+		_app.GetResource<InputFocus>().Entity = 0;
+		Frame();
+		var at = World.Get<ComputedNode>(_field).Position;
+		Press(at.X + 1, at.Y + 5, isInTheOther ? _other : _primary);
+		Assert.Equal(!isInTheOther, !_app.GetResource<ActiveTextEdit>().LastPressConsumed);
+	}
+
+	[Fact]
+	public void AFieldKeepsItsFocusWhileAnotherProgramHasTheKeyboard()
+	{
+		Ui();
+		Give(0);
+		Frame(isActive: false);
+		Assert.Equal(_field, Focus);
+		Give(_primary);
+		Type('a');
+		Assert.Equal((_field, "a"), (Focus, Text));
+	}
+
+	[Fact]
+	public void AUiInAnImageGoesByThePrimaryWindow()
+	{
+		_app.AddResource(new Assets<Image>());
+		Ui(new() { Image = _app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(200, 100)) });
+		Type('a');
+		Assert.Equal("a", Text);
+		Give(_other);
+		Type('b');
+		Assert.Equal("a", Text);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AHostWithoutAWindowTypes(bool toAnImage)
+	{
+		World.Delete(_primary);
+		World.Delete(_other);
+		_app.AddResource(new Assets<Image>());
+		Ui(toAnImage ? new() { Image = _app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(200, 100)) } : default);
+		Type('a');
+		Assert.Equal("a", Text);
+	}
+
+	[Fact]
+	public void AUiWhoseWindowIsGoneIsNotTypedIn()
+	{
+		Ui();
+		World.Delete(_primary);
+		Give(_other);
+		Type('a');
+		Assert.Equal("", Text);
+	}
+}
+
 /// <summary>Windows of SDL that open and close with their entities, on its driver without a screen.</summary>
 public sealed unsafe class SdlWindowsTests : IDisposable
 {
@@ -450,6 +636,31 @@ public sealed unsafe class SdlWindowsTests : IDisposable
 		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST, second);
 		_app.Update();
 		Assert.False(_app.GetResource<KeyboardInput>().IsPressed(KeyCode.A));
+	}
+
+	[Fact]
+	public void AButtonIsLetGoWhenItsWindowIsGone()
+	{
+		Open("dummy"u8);
+		var second = Second();
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST, Primary);
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED, second);
+		PushMotion(second, 5, 5);
+		Push(new() { button = new() { type = SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN, windowID = IdOf(second), button = (byte)SDLButton.SDL_BUTTON_LEFT, down = true } });
+		_app.Update();
+		_app.Update();
+		Assert.True(Mouse.IsPressed(MouseButton.Left));
+
+		// The system takes the focus from a window that is no longer known.
+		var id = IdOf(second);
+		World.Delete(second);
+		_app.Update();
+		Push(new() { window = new() { type = SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST, windowID = id } });
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED, Primary);
+		_app.Update();
+		_app.Update();
+		_app.Update();
+		Assert.False(Mouse.IsPressed(MouseButton.Left));
 	}
 
 	[Fact]

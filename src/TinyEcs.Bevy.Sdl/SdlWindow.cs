@@ -156,13 +156,14 @@ public sealed unsafe class SdlWindow : IDisposable
 					}
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
+					// Also when the window is closing: nobody tells of what is let go after.
+					Array.Clear(_keysDown);
+					Array.Clear(_keysPressed);
+					_buttonsDown = _buttonsPressed = MouseButtons.None;
 					if (Find(e.window.windowID) is not { } lost)
 						break;
 					lost.Window.IsFocused = false;
 					lostFocus = lost.Window;
-					Array.Clear(_keysDown);
-					Array.Clear(_keysPressed);
-					_buttonsDown = _buttonsPressed = MouseButtons.None;
 					break;
 				case SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 					if (Find(e.window.windowID) is { } closed)

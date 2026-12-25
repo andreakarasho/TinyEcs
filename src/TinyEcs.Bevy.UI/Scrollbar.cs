@@ -519,7 +519,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 	private static bool OwnsPress(UiGesturePick pick, Vector2 pos, ulong container, int paintOrder)
 	{
 		if (pick.IsMouseOutside)
-			return false;
+			return false; // or !hit.Found would make it the bar's
 		var hit = pick.Topmost(pos);
 		return !hit.Found || hit.PaintOrder < paintOrder || pick.IsTopmostWindow(pos, container);
 	}

@@ -501,6 +501,24 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		Assert.Equal((new Vector2(200, 150), true), (Mouse.Position, Mouse.IsInside));
 	}
 
+	// To the middle, but nobody moved it.
+	[Fact]
+	public void MouseThatLeftIsLockedInTheMiddleWithoutALeap()
+	{
+		Open(new() { Size = new(400, 300) });
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+		PushMotion(2, 3);
+		_app.Update();
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE);
+		_app.Update();
+		Window.CursorGrabMode = CursorGrabMode.Locked;
+		_app.Update();
+		Assert.Equal((new Vector2(200, 150), Vector2.Zero), (Mouse.Position, Mouse.PositionOffset));
+		PushMotion(0, 0, 4, 5);
+		_app.Update();
+		Assert.Equal((new Vector2(200, 150), new Vector2(4, 5)), (Mouse.Position, Mouse.PositionOffset));
+	}
+
 	[Fact]
 	public void ConfinedMouse()
 	{

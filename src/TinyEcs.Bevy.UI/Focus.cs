@@ -31,6 +31,9 @@ public sealed class InputFocus
 	public ulong Entity { get; set; }
 	/// <summary>Tab with nothing focused goes to the first stop; off when the host uses the key itself.</summary>
 	public bool TabFromNothing = true;
+	/// <summary>Whether the keyboard belongs to another window of the program than the one that shows the UI: then the UI gets no keys and no characters,
+	/// and <see cref="Entity"/> stays as it is. Host-fed; false for a host that does not tell.</summary>
+	public bool IsKeyboardElsewhere;
 
 	public ulong Get() => Entity;
 	public void Set(ulong entity) => Entity = entity;
@@ -194,6 +197,8 @@ public sealed class UiFocusPlugin : IPlugin
 		TabStops stops,
 		Query<Data<UiKeyCapture>> keyCapture)
 	{
+		if (focus.Value.IsKeyboardElsewhere)
+			return; // the characters are read all the same: a reader keeps none
 		var target = focus.Value.Entity;
 		var k = kb.Value;
 		if (target == 0 || !commands.Exists(target))
