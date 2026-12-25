@@ -122,7 +122,7 @@ public enum AccessibilityAction : byte
 	SetValue,
 }
 
-/// <summary>Event: a backend sends it when a screen reader asks for something. What is disabled, or no more there, does nothing.</summary>
+/// <summary>Event: a backend sends it when a screen reader asks for something. What is disabled, hidden, behind an open <see cref="UiModal"/> or no more there does nothing.</summary>
 public struct ActionRequest
 {
 	/// <summary>An <see cref="AccessibilityElement.Entity"/>.</summary>
@@ -158,11 +158,11 @@ public sealed class UiAccessibilityPlugin : IPlugin
 		app.AddSystem((
 				EventReader<ActionRequest> requests, Commands commands, ResMut<InputFocus> focus, Query<View<Node>, Without<InteractionDisabled>> nodes,
 				Res<UiLayoutContext> layout, Query<View<Focusable>> focusable, Query<View<TextInput>> fields,
-				Query<View<SliderValue, SliderRange, SliderStep>, Filter<With<Slider>, Optional<SliderStep>>> sliders) =>
+				Query<View<SliderValue, SliderRange, SliderStep>, Filter<With<Slider>, Optional<SliderStep>>> sliders, UiGesturePick pick) =>
 			{
 				foreach (var request in requests.Read())
 				{
-					if (!nodes.Contains(request.Target))
+					if (!nodes.Contains(request.Target) || !pick.IsInReach(request.Target, layout.Value))
 						continue;
 					switch (request.Action)
 					{

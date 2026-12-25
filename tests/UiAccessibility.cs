@@ -205,7 +205,7 @@ public class UiAccessibilityTests
 	public void A_page_names_its_controls()
 	{
 		var rig = new PageRig("""
-			<label for="a">First name</label><input id="a" placeholder="Ann">
+			<label id="l" for="a">First name</label><input id="a" placeholder="Ann">
 			<input id="b" placeholder="Your town">
 			<button id="c" aria-label="Close">x</button>
 			<img id="d" src="x.png" alt="A tree">
@@ -220,5 +220,70 @@ public class UiAccessibilityTests
 		rig.Docs.RemoveAttr(rig["b"], "placeholder");
 		rig.Update(2);
 		Assert.Equal(["First name", null, "Shut", "A tree", "Go"], Names());
+		// A name of nothing is none, and a label may change what it says.
+		rig.Docs.SetAttr(rig["a"], "aria-label", "");
+		rig.Docs.SetText(rig["l"], "Last name");
+		rig.Update(2);
+		Assert.Equal(["Last name", null, "Shut", "A tree", "Go"], Names());
+		rig.Docs.Remove(rig["l"]);
+		rig.Update(2);
+		Assert.Equal("Ann", Names()[0]);
+	}
+
+	/// The names are looked for again when one may be another, not at each text that a page writes.
+	[Fact]
+	public void A_page_that_writes_a_text_does_not_name_its_controls_anew()
+	{
+		var labels = Bytes(true);
+		Assert.InRange(labels, 0, Bytes(false) * 1.2);
+
+		static long Bytes(bool areLabels)
+		{
+			var tag = areLabels ? "label" : "div";
+			var rig = new PageRig("<div id=\"t\">0</div>" + string.Concat(Enumerable.Range(0, 200).Select(i => $"<{tag} for=\"i{i}\">Name {i}</{tag}><input id=\"i{i}\">")));
+			for (var i = 0; i < 20; i++)
+				Write(i);
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			for (var i = 0; i < 20; i++)
+				Write(i);
+			return GC.GetAllocatedBytesForCurrentThread() - before;
+
+			void Write(int i)
+			{
+				rig.Docs.SetText(rig["t"], i % 2 == 0 ? "a" : "b");
+				rig.Update();
+			}
+		}
+	}
+
+	[Theory]
+	[InlineData("shown", true)]
+	[InlineData("hidden", false)]
+	[InlineData("parent hidden", false)]
+	[InlineData("behind a dialog", false)]
+	[InlineData("in the dialog", true)]
+	public void Only_what_a_pointer_could_reach_does_what_is_asked(string where, bool does)
+	{
+		var rig = Rig();
+		var clicks = 0;
+		var button = rig.Spawn(c =>
+		{
+			var root = c.Spawn().Insert(WidgetRig.Box(0, 0) with { Display = where == "parent hidden" ? Display.None : Display.Flex }).Id;
+			var button = Child(c, root, "x").Insert(new Button()).Insert(new Focusable());
+			if (where == "hidden")
+				button.Insert(new UiNode { Display = Display.None });
+			if (where.Contains("dialog"))
+			{
+				var dialog = c.Spawn().Insert(WidgetRig.Box(200, 0)).Insert(new UiModal()).Id;
+				if (where == "in the dialog")
+					c.AddChild(dialog, root);
+			}
+			button.Observe<On<UiClick>>(_ => clicks++);
+			return button.Id;
+		});
+		foreach (var action in new[] { AccessibilityAction.Click, AccessibilityAction.Focus })
+			rig.App.SendEvent(new ActionRequest { Target = button, Action = action });
+		rig.Frame();
+		Assert.Equal((does ? 1 : 0, does ? button : 0), (clicks, rig.Focus.Entity));
 	}
 }

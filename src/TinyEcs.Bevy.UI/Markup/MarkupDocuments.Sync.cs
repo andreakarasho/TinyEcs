@@ -110,8 +110,9 @@ public sealed partial class MarkupDocuments
 		}
 		if (p.LinksDirty)
 			Link(p, commands);
-		NameElements(p, commands);
-		p.Full = p.StatesMoved = p.LinksDirty = false;
+		if (p.NamesDirty || p.LinksDirty)
+			NameElements(p, commands);
+		p.Full = p.StatesMoved = p.LinksDirty = p.NamesDirty = false;
 	}
 
 	/// The elements the page's last sync restyled, by id.
@@ -366,8 +367,6 @@ public sealed partial class MarkupDocuments
 		}
 	}
 
-	/// `label`s: a click on one acts on its control (`for=`, or the one inside). Radio buttons: one group per
-	/// `name`, on the nearest element holding them all.
 	/// How controls and pictures are called: as their attributes say, else as their label, else by what a browser takes then.
 	private static void NameElements(Page p, Commands commands)
 	{
@@ -379,10 +378,8 @@ public sealed partial class MarkupDocuments
 		{
 			if (e == p.Html)
 				continue;
-			var name = e.Dom.Attr("aria-label") ?? labels?.GetValueOrDefault(e) ?? (e.Dom.Tag == "img" ? e.Dom.Attr("alt") : null)
-				?? (e.Interactive ? e.Dom.Attr("title") : null) ?? e.Dom.Attr("placeholder");
-			if (string.IsNullOrWhiteSpace(name))
-				name = null;
+			var name = Said(e.Dom.Attr("aria-label")) ?? Said(labels?.GetValueOrDefault(e)) ?? (e.Dom.Tag == "img" ? Said(e.Dom.Attr("alt")) : null)
+				?? (e.Interactive ? Said(e.Dom.Attr("title")) : null) ?? Said(e.Dom.Attr("placeholder"));
 			if (name == e.Name)
 				continue;
 			e.Name = name;
@@ -390,8 +387,12 @@ public sealed partial class MarkupDocuments
 			if (name != null) c.Insert(new AccessibleLabel(name));
 			else c.Remove<AccessibleLabel>();
 		}
+
+		static string? Said(string? name) => string.IsNullOrWhiteSpace(name) ? null : name;
 	}
 
+	/// `label`s: a click on one acts on its control (`for=`, or the one inside). Radio buttons: one group per
+	/// `name`, on the nearest element holding them all.
 	private void Link(Page p, Commands commands)
 	{
 		static bool Labelable(Element? e) => e is { Kind: ElementKind.TextInput } or { Dom.Tag: "input" };

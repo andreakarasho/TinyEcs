@@ -150,6 +150,8 @@ internal sealed class Page
 	public bool StatesMoved = true;
 	/// Labels and radio groups may have changed.
 	public bool LinksDirty = true;
+	/// What controls and pictures are called may have changed.
+	public bool NamesDirty = true;
 	public readonly List<ulong> Dead = new();
 
 	/// The file it reloads from.

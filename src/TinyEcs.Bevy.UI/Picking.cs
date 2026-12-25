@@ -296,6 +296,9 @@ public sealed class UiGesturePick : CompositeSystemParam
 		return any;
 	}
 
+	/// <summary>Whether a pointer could get to it: it has a box, which <see cref="Display.None"/> takes away, and is not behind an open <see cref="UiModal"/>.</summary>
+	internal bool IsInReach(ulong entity, UiLayoutContext layout) => layout.TryGetElementBoundingBox(entity, out _) && InertUnder(entity) == 0;
+
 	// A hit outside every modal becomes the modal's root (above all): it blocks, and no gesture finds what is behind.
 	private UiHit UnderModal(UiHit hit)
 	{
