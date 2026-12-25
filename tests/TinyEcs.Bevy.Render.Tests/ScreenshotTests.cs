@@ -1,4 +1,6 @@
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Render;
 using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -211,6 +213,105 @@ public sealed class ScreenshotTests : IDisposable
 		Take(Screenshot.Image(_h.Target));
 		Frames(2);
 		Assert.Equal(2, _captured.Count);
+	}
+
+	[Fact]
+	public void AFileThatCannotBeWrittenDoesNotEndAGameWithoutAHandler()
+	{
+		Start();
+		_h.App.SetErrorHandler(null);
+		var entity = Take(Screenshot.Image(_h.Target), Screenshot.SaveToDisk(Path.Combine(_folder, "missing", "shot.png")));
+		Frames(4);
+		Assert.Single(_captured);
+		Assert.False(World.Exists(entity));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AnObserverThatThrowsEndsNoOtherScreenshot(bool hasHandler)
+	{
+		Start();
+		if (!hasHandler)
+			_h.App.SetErrorHandler(null);
+		var bad = Take(Screenshot.Image(_h.Target), _ => throw new NotSupportedException());
+		var good = Take(Screenshot.Image(_h.Target));
+		var thrown = 0;
+		for (var i = 0; i < 6; i++)
+		{
+			try
+			{
+				_h.Frame();
+			}
+			catch (NotSupportedException)
+			{
+				thrown++;
+			}
+		}
+		Assert.Equal(1, hasHandler ? _h.Errors.Count : thrown);
+		Assert.Equal([bad, good], _captured.Select(captured => captured.Entity));
+		Assert.False(World.Exists(bad) || World.Exists(good));
+	}
+
+	[Fact]
+	public void ANewTargetCountsWhileItWaits()
+	{
+		Start();
+		var never = _h.Images.Add(Image.FromPixels(2, 2, new byte[16]));
+		_h.Images.Remove(never);
+		var entity = Take(Screenshot.Image(never));
+		Frames(3);
+		World.Get<Screenshot>(entity).Target.Image = _h.Target;
+		Frames(2);
+		Assert.Equal(32, Assert.Single(_captured).Image.Width);
+	}
+
+	private Image Captured()
+	{
+		for (var i = 0; i < 1000 && _captured.Count == 0; i++)
+			_h.Frame();
+		Assert.Empty(_h.Errors);
+		return Assert.Single(_captured).Image;
+	}
+
+	private static void IsNear((int R, int G, int B, int A) expected, Image image, int x, int y)
+	{
+		var at = (y * image.Width + x) * 4;
+		var got = image.Data.AsSpan(at, 4).ToArray();
+		Assert.True(Math.Abs(expected.R - got[0]) < 3 && Math.Abs(expected.G - got[1]) < 3 && Math.Abs(expected.B - got[2]) < 3 && Math.Abs(expected.A - got[3]) < 2, $"expected {expected}, got {string.Join(' ', got)}");
+	}
+
+	[GpuFact]
+	public void WhatIsTransparentHasItsOwnColour()
+	{
+		Start(isBlank: false);
+		_h.Get<Camera>(_h.Camera).ClearColor = ClearColorConfig.Custom(Color.Transparent);
+		_h.App.GetResource<ClearColor>().Value = Color.Transparent;
+		_h.Spawn(Transform.FromXYZ(-8, 0, 0), Sprite.FromColor(Color.Srgb(0.8f, 0.4f, 0.2f, 0.5f), new(16, 16)));
+		var path = Path.Combine(_folder, "over black.png");
+		Take(Screenshot.Image(_h.Target), Screenshot.SaveToDisk(path));
+		var image = Captured();
+		IsNear((204, 102, 51, 128), image, 4, 8);
+		IsNear((0, 0, 0, 0), image, 28, 8);
+		// The file has no alpha: it is as over black.
+		var file = Image.FromFile(path);
+		IsNear((150, 73, 33, 255), file, 4, 8);
+		IsNear((0, 0, 0, 255), file, 28, 8);
+	}
+
+	[GpuFact]
+	public void OfAUiInAnImageToo()
+	{
+		Start(isBlank: false);
+		var page = _h.Images.Add(Image.NewRenderTarget(32, 16));
+		_h.App.GetResource<ClearColor>().Value = Color.Transparent;
+		_h.App.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = page } });
+		World.Entity().Set(new Node { Width = Val.Px(16), Height = Val.Px(16) }).Set(new BackgroundColor(UI.Paint.Color.Rgba(200, 100, 50, 128)));
+		_h.Frame();
+		Take(Screenshot.Image(page));
+		var image = Captured();
+		IsNear((200, 100, 50, 128), image, 4, 8);
+		IsNear((0, 0, 0, 0), image, 28, 8);
 	}
 
 	[Fact]

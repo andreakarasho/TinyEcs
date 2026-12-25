@@ -1899,7 +1899,8 @@ commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCapture
 - It is the picture of the frame in which you spawn it. The event comes a frame or a few later, in `Stage.First`, as nothing waits for the GPU. Then the entity is despawned.
 - **What is not there is waited for**: a window that is minimised or has no handle yet, an image that is still being loaded. Despawn the entity to give up. An image that is no picture of four bytes for each pixel
   is reported.
-- `SaveToDisk` writes `.png` alone, without alpha, and replaces a file of that name. It writes in the frame of the event. `Image.SavePng(path)` writes any such image that has its pixels, with its alpha.
+- Where a target is translucent, the image has the colour itself and its alpha, as a picture that you load has, not the colour times alpha, as the target has.
+- `SaveToDisk` writes `.png` alone, without alpha, so as over black, and replaces a file of that name. It writes in the frame of the event. A file that cannot be written is [reported](#errors) and does not end the game. `Image.SavePng(path)` writes any such image that has its pixels, with its alpha.
 - `EasyScreenshotPlugin` takes one of the primary window with the key `Trigger`, `PrintScreen` by default, and writes `title-milliseconds.png` in the current directory.
 
 What differs from Bevy: two screenshots of one target in one frame are both taken, there is no other format than PNG, and the game is not recorded as a film.
@@ -1927,16 +1928,17 @@ commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = Zoom
 |---|---|
 | `KeyUp`, `KeyDown`, `KeyLeft`, `KeyRight`, `PanSpeed` | W, S, A, D, 500 units per second along its own axes |
 | `KeyRotateCcw`, `KeyRotateCw`, `RotationSpeed` | Q, E, half a turn in a second |
-| `ZoomFactor`, `MinZoom`, `MaxZoom` | 1, 0.1, 5. It is the `Scale` of the `Transform`: 2 shows twice the width. |
+| `ZoomFactor`, `MinZoom`, `MaxZoom` | 1, 0.1, 5. It is the X and Y of the `Scale` of the `Transform`: 2 shows twice the width. |
 | `KeyZoomIn`, `KeyZoomOut`, `ZoomSpeed` | `=` and `-`. The wheel does it too, 0.1 for each notch. `ZoomTarget` says what stays in its place: the `Center`, or what is under the `Cursor`. |
 | `MousePanSettings` | The left button drags the world, also when it went down over a button of the UI. |
 
 - They move in `Stage.PreUpdate` and by the real time, so also while the game is paused. `FreeCameraState.Enabled` and `PanCamera.Enabled` turn them off.
 - `KeyCode.None` turns a key off. The keys go to every camera with one of the two, the mouse to those that draw to the window it is in.
-- Write the `Transform` whenever you like: they go on from there.
+- Write the `Transform` whenever you like: they go on from there. Only the `Scale` of a `PanCamera` belongs to its `ZoomFactor`, which writes it in each frame: write that instead.
+- When a `FreeCamera` lets the cursor go, `Window.CursorGrabMode` is again what it was before.
 
 What differs from Bevy: several cameras may have one, where Bevy then moves none; `FreeCameraState` has no pitch and yaw, as they are read from the `Transform`; the zoom keys go by the time they are held, not by
-frames, and `=` shows less, as the wheel does.
+frames, and `=` shows less, as the wheel does; the zoom leaves the Z of the scale at 1, where Bevy scales it too and what lies far in front is then cut off; a `FreeCamera` does not look around by touch.
 
 ### The frame rate
 
@@ -1958,6 +1960,7 @@ app.GetResource<FpsOverlayConfig>().Enabled = false;    // the text; the graph h
 - Add it after `UiRenderPlugin`: it is a part of that UI, over all else of it, and the pointer goes through it. The text has the font with the id 0 unless `TextConfig` names another.
 - Each bar is a frame, the newest at the right. One that took longer is higher, wider and more red: at `TargetFps` times 1.2 it has no height, and at `MinFps`, half of the target by default, the full one.
 - The number is the smoothed one of `FrameTimeDiagnosticsPlugin`, which it adds. It is written anew every `RefreshInterval`, 100 ms, which allocates a string and lays out the UI; the graph does neither.
+- In Bevy `min_fps` is 30 whatever the target is: for that, set `MinFps` after `Target`.
 - To see more than that, `LogDiagnosticsPlugin` writes all diagnostics to the console.
 
 ### Wireframes
@@ -1978,6 +1981,8 @@ config.DefaultColor = Color.Srgb(1, 1, 0);         // of those without a Wirefra
 - A mesh needs no material for it. Joints and faces bend the edges as they bend the mesh, and what is in front hides them. The edges of what is seen from behind are left out.
 - The edges are where the built-in vertex shader puts them: what a `VertexShader` of your own does, they do not follow.
 - They have no light, cast no shadow and are not in the [prepass](#the-prepass). Bloom, TAA and the tone curve of a camera with `Hdr` change them as anything else.
+- In 2D the edges lie a least step in front of their mesh, so they show through another mesh or a sprite that covers it at the same Z. Give what is to cover them a higher Z.
+- In 3D they lie 128 steps of depth in front, so a `DepthBias` of a material below that does not hide them.
 - Each colour is a material of its own: do not animate it on many meshes.
 - They need a GPU that draws lines, `RenderDevice.CanDrawLines`. Vulkan, Direct3D 12 and Metal do, a phone may not. Where it does not, the plugins report that and do nothing.
 

@@ -75,10 +75,13 @@ public struct FreeCameraState()
 
 /// <summary>
 /// Moves cameras with a <see cref="FreeCamera"/>, in <see cref="Stage.PreUpdate"/> and by the real time. Keys go to all of them, the mouse to those that draw to the window it is in.
-/// It reads <see cref="MouseInput"/> and <see cref="KeyboardInput"/>, and writes <see cref="Window.CursorGrabMode"/> when that has to change.
+/// It reads <see cref="MouseInput"/> and <see cref="KeyboardInput"/>, and locks the cursor with <see cref="Window.CursorGrabMode"/>, which is afterwards as it was before.
 /// </summary>
 public struct FreeCameraPlugin : IPlugin
 {
+	/// <summary>Moving them, so that a <see cref="PanCamera"/> comes after.</summary>
+	internal static readonly SystemSet Moves = new("free cameras");
+
 	private const float RadiansPerDot = 1 / 180f, LeastSpeed = 1.1920929e-7f;
 
 	/// <inheritdoc/>
@@ -88,7 +91,7 @@ public struct FreeCameraPlugin : IPlugin
 		app.AddPlugin(new TimePlugin());
 		app.RequireComponent<FreeCamera, FreeCameraState>(() => new());
 		app.AddSystem((Query<Data<Transform, FreeCameraState, Read<FreeCamera>, Read<Camera>>> cameras, Query<Data<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primaries,
-			Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time.Real> time, Local<ulong> held) =>
+			Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time.Real> time, Local<(ulong Window, CursorGrabMode Before)> held) =>
 		{
 			var primary = primaries.Primary();
 			var holds = 0ul;
@@ -99,21 +102,27 @@ public struct FreeCameraPlugin : IPlugin
 					holds = camera.Ref.Value.Target.Window == 0 ? primary : camera.Ref.Value.Target.Window;
 			}
 			// Only what changes is written, so that a game may set it when no camera does.
-			if (held.Value == holds)
+			if (held.Value.Window == holds)
 				return;
-			SetGrab(windows, held.Value, CursorGrabMode.None);
-			SetGrab(windows, holds, CursorGrabMode.Locked);
-			held.Value = holds;
+			// What the game has set meanwhile stays.
+			if (TryGet(windows, held.Value.Window, out var window) && window.Ref.CursorGrabMode == CursorGrabMode.Locked)
+				window.Ref.CursorGrabMode = held.Value.Before;
+			held.Value = (holds, default);
+			if (!TryGet(windows, holds, out window))
+				return;
+			held.Value.Before = window.Ref.CursorGrabMode;
+			window.Ref.CursorGrabMode = CursorGrabMode.Locked;
 		})
-		.InStage(Stage.PreUpdate).Build();
+		.InStage(Stage.PreUpdate).InSet(Moves).Build();
 	}
 
-	private static void SetGrab(Query<Data<Window>> windows, ulong entity, CursorGrabMode mode)
+	private static bool TryGet(Query<Data<Window>> windows, ulong entity, out Ptr<Window> window)
 	{
+		window = default;
 		if (entity == 0 || !windows.TryGet(entity, out var row))
-			return;
-		row.Deconstruct(out Ptr<Window> window);
-		window.Ref.CursorGrabMode = mode;
+			return false;
+		row.Deconstruct(out window);
+		return true;
 	}
 
 	/// <returns>Whether it holds the mouse.</returns>

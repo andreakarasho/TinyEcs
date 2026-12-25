@@ -32,6 +32,10 @@ public class ImageTests
 		}
 	}
 
+	// The check value of this CRC, of the PNG specification.
+	[Fact]
+	public void ThePartsOfAPngHaveTheirSum() => Assert.Equal(0xCBF43926, ~Png.Crc(uint.MaxValue, "123456789"u8));
+
 	[Fact]
 	public void DecodesPng()
 	{

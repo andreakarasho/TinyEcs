@@ -78,6 +78,11 @@ public static class RenderTypes
 			.RegisterType(nameof(NoFrustumCulling), json.NoFrustumCulling)
 			.RegisterType(nameof(Pickable), json.Pickable)
 			.RegisterType(nameof(SpritePickingCamera), json.SpritePickingCamera)
+			.RegisterType(nameof(FreeCamera), json.FreeCamera)
+			.RegisterType(nameof(PanCamera), json.PanCamera)
+			.RegisterType(nameof(Wireframe2d), json.Wireframe2d)
+			.RegisterType(nameof(NoWireframe2d), json.NoWireframe2d)
+			.RegisterType(nameof(Wireframe2dColor), json.Wireframe2dColor)
 			.RegisterResourceType(nameof(ClearColor), json.ClearColor);
 	}
 }
@@ -164,5 +169,10 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(NoFrustumCulling))]
 [JsonSerializable(typeof(Pickable))]
 [JsonSerializable(typeof(SpritePickingCamera))]
+[JsonSerializable(typeof(FreeCamera))]
+[JsonSerializable(typeof(PanCamera))]
+[JsonSerializable(typeof(Wireframe2d))]
+[JsonSerializable(typeof(NoWireframe2d))]
+[JsonSerializable(typeof(Wireframe2dColor))]
 [JsonSerializable(typeof(ClearColor))]
 internal sealed partial class RenderJson : JsonSerializerContext;

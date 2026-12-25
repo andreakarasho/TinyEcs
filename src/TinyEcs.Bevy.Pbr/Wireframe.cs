@@ -64,7 +64,7 @@ internal struct WireframeMaterial : IMaterial<WireframeMaterial>
 	public Color Color;
 	public readonly AlphaMode AlphaMode => AlphaMode.Opaque;
 	public readonly CullMode CullMode => CullMode.Back;
-	// Nearer than the face that they are the edges of.
-	public readonly float DepthBias => 1;
+	// Nearer than the face that they are the edges of, also when its material has a bias. At most 1.5 mm in 100 metres.
+	public readonly float DepthBias => 128;
 	public readonly void Bind(ref BindGroupBuilder builder) => builder.Uniform(0, Color.ToLinear());
 }

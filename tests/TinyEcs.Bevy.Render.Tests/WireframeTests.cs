@@ -101,6 +101,32 @@ public sealed class WireframeTests : BentScene
 		Assert.Equal(alone, Count(White));
 	}
 
+	[GpuTheory]
+	[InlineData(2)]
+	[InlineData(100)]
+	public void AMaterialWithADepthBiasDoesNotHideThem(float bias)
+	{
+		Add().Global = true;
+		Cube(Unlit(Color.Red) with { DepthBias = bias });
+		Frame();
+		Assert.InRange(Count(White), 4 * 16 + 10, 4 * 18 + 18);
+	}
+
+	[GpuTheory]
+	[InlineData(5f, 0.001f)]
+	[InlineData(100f, 0.01f)]
+	public void WhatIsJustInFrontHidesThem(float far, float gap)
+	{
+		Add().Global = true;
+		var size = far / 5;
+		_h.Get<Transform>(_camera).Translation = new(0, 0, far);
+		var quad = Meshes.Add(Mesh.Rectangle(1, 1));
+		Spawn(quad, Unlit(Color.Red), new() { Scale = new(size) });
+		World.Entity(Spawn(quad, Unlit(Color.Green), new() { Translation = new(0, 0, gap), Scale = new(size * 1.2f) })).Set<NoWireframe>();
+		Frame();
+		Assert.Equal(0, Count(White));
+	}
+
 	[GpuFact]
 	public void WhatIsInFrontHidesThem()
 	{

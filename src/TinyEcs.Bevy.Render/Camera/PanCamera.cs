@@ -9,7 +9,7 @@ public struct PanCamera()
 {
 	/// <summary>Whether it listens to keys and mouse.</summary>
 	public bool Enabled = true;
-	/// <summary>The <see cref="Transform.Scale"/> it has: 2 shows twice the width and height.</summary>
+	/// <summary>The X and Y of its <see cref="Transform.Scale"/>, written in each frame: 2 shows twice the width and height. Z is 1, unlike in Bevy, so that it goes on seeing as deep.</summary>
 	public float ZoomFactor = 1;
 	/// <summary>The least <see cref="ZoomFactor"/>.</summary>
 	public float MinZoom = 0.1f;
@@ -78,7 +78,7 @@ public struct PanCameraPlugin : IPlugin
 					Move(ref transform.Ref, ref pan.Ref, camera.Ref.Value, keyboard.Value, camera.Ref.Value.Target.HasMouse(mouse.Value, primary) ? mouse.Value : null, time.Value.Frame);
 			}
 		})
-		.InStage(Stage.PreUpdate).Build();
+		.InStage(Stage.PreUpdate).After(FreeCameraPlugin.Moves).Build();
 	}
 
 	private static void Move(ref Transform transform, ref PanCamera pan, in Camera camera, KeyboardInput keyboard, MouseInput? mouse, float seconds)
@@ -98,7 +98,7 @@ public struct PanCameraPlugin : IPlugin
 		var zoomed = pan.ZoomFactor - (keyboard.Axis(pan.KeyZoomOut, pan.KeyZoomIn) * seconds * 60 + (mouse?.Wheel ?? 0)) * pan.ZoomSpeed;
 		pan.ZoomFactor = Math.Max(pan.MinZoom, Math.Min(pan.MaxZoom, zoomed));
 		var before = transform;
-		transform.Scale = new(pan.ZoomFactor);
+		transform.Scale = new(pan.ZoomFactor, pan.ZoomFactor, 1);
 		if (mouse is not null && pan.ZoomTarget == ZoomTarget.Cursor && before.Scale != transform.Scale)
 			Keep(ref transform, camera, before, mouse.Position, mouse.Position);
 	}

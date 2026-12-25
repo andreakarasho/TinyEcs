@@ -18,6 +18,9 @@ public sealed partial class Image
 /// <summary>Writes RGBA8 pixels as a PNG file.</summary>
 internal static class Png
 {
+	// Of each byte, for the CRC.
+	private static readonly uint[] s_sums = Sums();
+
 	public static void Write(string path, byte[] rgba, int width)
 	{
 		var row = width * 4;
@@ -54,14 +57,23 @@ internal static class Png
 		file.Write(number);
 	}
 
-	private static uint Crc(uint crc, ReadOnlySpan<byte> data)
+	internal static uint Crc(uint crc, ReadOnlySpan<byte> data)
 	{
 		foreach (var b in data)
-		{
-			crc ^= b;
-			for (var bit = 0; bit < 8; bit++)
-				crc = (crc & 1) != 0 ? crc >> 1 ^ 0xEDB88320 : crc >> 1;
-		}
+			crc = crc >> 8 ^ s_sums[(byte)(crc ^ b)];
 		return crc;
+	}
+
+	private static uint[] Sums()
+	{
+		var sums = new uint[256];
+		for (var i = 0u; i < 256; i++)
+		{
+			var sum = i;
+			for (var bit = 0; bit < 8; bit++)
+				sum = (sum & 1) != 0 ? sum >> 1 ^ 0xEDB88320 : sum >> 1;
+			sums[i] = sum;
+		}
+		return sums;
 	}
 }

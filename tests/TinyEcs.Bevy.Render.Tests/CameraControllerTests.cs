@@ -142,6 +142,18 @@ public sealed class CameraControllerTests
 		Frame([KeyCode.M]);
 		Assert.Equal(CursorGrabMode.None, Grab(_window));
 
+		// What the game had set comes back.
+		World.Get<Window>(_window).CursorGrabMode = CursorGrabMode.Confined;
+		Frame(buttons: MouseButtons.Right);
+		Assert.Equal(CursorGrabMode.Locked, Grab(_window));
+		Frame();
+		Assert.Equal(CursorGrabMode.Confined, Grab(_window));
+		// And what it sets meanwhile stays.
+		Frame(buttons: MouseButtons.Right);
+		World.Get<Window>(_window).CursorGrabMode = CursorGrabMode.None;
+		Frame();
+		Assert.Equal(CursorGrabMode.None, Grab(_window));
+
 		// What the game sets itself stays: only a change is written.
 		World.Get<Window>(_window).CursorGrabMode = CursorGrabMode.Confined;
 		Frame();
@@ -261,7 +273,7 @@ public sealed class CameraControllerTests
 		var camera = Pan();
 		Frame(wheel: 1);
 		Assert.Equal(0.9f, World.Get<PanCamera>(camera).ZoomFactor, 1e-5f);
-		AssertNear(new(0.9f), Of(camera).Scale);
+		AssertNear(new(0.9f, 0.9f, 1), Of(camera).Scale); // the depth stays, or what is far in front would be cut off
 		Assert.Equal(Vector3.Zero, Of(camera).Translation);
 		Frame(wheel: 100);
 		Assert.Equal(0.1f, Of(camera).Scale.X, 1e-5f);
@@ -296,6 +308,13 @@ public sealed class CameraControllerTests
 		var there = Of(camera).Translation;
 		Frame(wheel: 1, window: World.Entity().Set(new Window()).ID);
 		Assert.Equal((there, 5f), (Of(camera).Translation, Of(camera).Scale.X));
+	}
+
+	[Fact]
+	public void TheTwoAreOrdered()
+	{
+		Frame();
+		Assert.Empty(_app.FindAmbiguities());
 	}
 
 	[Fact]
