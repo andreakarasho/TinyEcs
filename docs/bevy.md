@@ -652,6 +652,33 @@ several sets in a parent set, all in one stage, as a set is asked once per stage
 several stages, tick a `Time.Timer` in a resource in the first one. Conditions are asked in order until one does not hold, so put the timer first if it is to
 go on regardless of the others.
 
+## Curves
+
+They need no plugin and no renderer.
+
+```csharp
+// From one value to another: float, Vector2, Vector3, Vector4, and Quaternion the shorter way.
+var opening = new EasingCurve<Vector3>(closed, open, EaseFunction.CubicInOut);
+door.Ref.Translation = opening.Sample(timer.Fraction);
+
+// Along points, from 0 to the number of segments.
+var road = CubicCurve.CatmullRom<Vector3>([a, b, c, d], cyclic: true);
+var place = road.Position(distance % road.Segments.Length);
+var direction = Vector3.Normalize(road.Velocity(distance % road.Segments.Length));
+
+// As in CSS.
+var ease = CubicSegment.BezierEasing(new(0.25f, 0.1f), new(0.25f, 1));
+var y = ease.Ease(0.5f);
+```
+
+- `EaseFunction` has those of Bevy: `In`, `Out` and `InOut` of `Quadratic`, `Cubic`, `Quartic`, `Quintic`, `Sine`, `Circular`, `Exponential`, `Elastic`,
+  `Back`, `Bounce`; `SmoothStep` and `SmootherStep`; `Linear`, `Steps(4, JumpAt.End)`, `Elastic(omega)`. `Sample` limits the time to 0..1.
+- `CubicCurve` makes `CatmullRom`, `CardinalSpline` and `Hermite` (through the points), `BSpline` (near them, smoother), `Bezier` (four points for each segment)
+  and `Linear`. A curve has `Position`, `Velocity` and `Acceleration`.
+- A segment takes the time 1 however long it is, so the speed along the way changes from one to the next.
+
+Not there: NURBS and Bevy's `Curve` trait with its combinators. Curves for animations of models are those of [animation.md](animation.md).
+
 ## Component bundles
 
 Group related components for ergonomic spawning. Implement `IBundle`:
