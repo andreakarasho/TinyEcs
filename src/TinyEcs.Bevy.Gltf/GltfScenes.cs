@@ -52,6 +52,8 @@ internal struct GltfSceneState
 {
 	public GltfScene? Spawned;
 	public ulong[]? Entities;
+	/// <summary>The one it has given to the entity, if any.</summary>
+	public Handle<AnimationGraph>? Graph;
 }
 
 internal static class GltfScenes
@@ -67,7 +69,6 @@ internal static class GltfScenes
 		{
 			if (!scenes.TryGet(root.Ref.Value.Scene, out var scene) || ReferenceEquals(scene, state.Ref.Spawned))
 				continue;
-			var graphBefore = state.Ref.Spawned?.Place.Model.AnimationGraph;
 			state.Ref.Spawned = scene;
 			foreach (var old in state.Ref.Entities ?? [])
 				commands.Entity(old).Despawn();
@@ -77,9 +78,12 @@ internal static class GltfScenes
 			{
 				// One that the game has given stays; that of the model before goes, and its player with it.
 				var hasGraph = world.Has<AnimationGraphHandle>(entity.Ref);
-				var isOther = hasGraph && graphBefore != graph && world.Get<AnimationGraphHandle>(entity.Ref).Graph == graphBefore;
+				var isOther = hasGraph && state.Ref.Graph != graph && world.Get<AnimationGraphHandle>(entity.Ref).Graph == state.Ref.Graph;
 				if (!hasGraph || isOther)
+				{
 					below.Insert(new AnimationGraphHandle { Graph = graph });
+					state.Ref.Graph = graph;
+				}
 				if (!world.Has<AnimationPlayer>(entity.Ref) || isOther)
 					below.Insert(new AnimationPlayer());
 			}
