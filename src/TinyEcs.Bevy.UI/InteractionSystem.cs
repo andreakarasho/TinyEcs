@@ -181,6 +181,14 @@ internal static class InteractionSystem
 		p.LastPosition = p.Position;
 	}
 
+	internal static void FindClosedModals(UiLayoutContext context, Query<Data<UiModal>> modals)
+	{
+		context.ClosedModals.Clear();
+		foreach (var (modal, _) in modals)
+			if (!context.TryGetElementBoundingBox(modal.Ref, out _) || context.IsHidden(modal.Ref))
+				context.ClosedModals.Add(modal.Ref);
+	}
+
 	internal sealed class ComputedScratch
 	{
 		// entity -> PaintOrder written this relayout.
@@ -279,6 +287,18 @@ internal static class InteractionSystem
 			Write(commands, ctx, computed, entityId, box, cmd.Id, i * 2);
 		}
 
+		// What painted nothing, as nothing of it can be seen, keeps its box for those who go to it by keys, but no pick finds it.
+		foreach (var (ent, node) in computed)
+		{
+			var entityId = ent.Ref;
+			if (order.ContainsKey(entityId) || bounds.Contains(entityId))
+				continue;
+			if (ctx.Value.TryGetElementBoundingBox(entityId, out var box))
+				Write(commands, ctx, computed, entityId, box, UiElementId.Of(entityId).Id, UiPick.OutOfSight);
+			else
+				TakeOut(computed, entityId, ref node.Ref);
+		}
+
 		// Bounds-hit elements that painted nothing.
 		var bare = scratch.Value.Bare;
 		var bareKeys = scratch.Value.BareKeys;
@@ -313,7 +333,14 @@ internal static class InteractionSystem
 		foreach (var entityId in bareKeys)
 		{
 			if (!ctx.Value.TryGetElementBoundingBox(entityId, out var box))
+			{
+				if (computed.TryGet(entityId, out var gone))
+				{
+					var (_, node) = gone;
+					TakeOut(computed, entityId, ref node.Ref);
+				}
 				continue;
+			}
 			var first = bare[entityId];
 			int paintOrder;
 			if (first >= 0)
@@ -340,6 +367,15 @@ internal static class InteractionSystem
 		}
 	}
 
+	/// It is not in the layout any more: Display.None, or its camera does not draw.
+	private static void TakeOut(Query<Data<ComputedNode>> computed, ulong entity, ref ComputedNode node)
+	{
+		if (node.PaintOrder <= UiPick.OutOfSight)
+			return;
+		node.PaintOrder = UiPick.OutOfSight;
+		computed.SetChanged<ComputedNode>(entity);
+	}
+
 	private static void Write(
 		Commands commands,
 		ResMut<UiLayoutContext> ctx,
@@ -354,11 +390,12 @@ internal static class InteractionSystem
 		var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(entityId));
 		var camera = ctx.Value.CameraOf(entityId);
 		var clipReach = ctx.Value.Engine.ClipReachOf(UiElementId.Of(entityId));
+		var radii = ctx.Value.Engine.RadiiOf(UiElementId.Of(entityId));
 		if (computed.TryGet(entityId, out var computedData))
 		{
 			var (_, cn) = computedData;
 			if (cn.Ref.Size != size || cn.Ref.Position != pos
-				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform || cn.Ref.Camera != camera || cn.Ref.ClipReach != clipReach)
+				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform || cn.Ref.Camera != camera || cn.Ref.ClipReach != clipReach || cn.Ref.Radii != radii)
 			{
 				var resized = cn.Ref.Size != size;
 				cn.Ref.Size = size;
@@ -368,6 +405,7 @@ internal static class InteractionSystem
 				cn.Ref.Transform = transform;
 				cn.Ref.Camera = camera;
 				cn.Ref.ClipReach = clipReach;
+				cn.Ref.Radii = radii;
 				computed.SetChanged<ComputedNode>(entityId);
 				// ComputedNode is layout OUTPUT, but BuildDecl reads the
 				// PARENT's ComputedNode for Right/Bottom anchoring — the
@@ -388,6 +426,7 @@ internal static class InteractionSystem
 				Transform = transform,
 				Camera = camera,
 				ClipReach = clipReach,
+				Radii = radii,
 			});
 			// Same feedback loop: an anchored child laid out before its
 			// parent had a ComputedNode needs one more pass.

@@ -312,6 +312,50 @@ public sealed class ViewportNodePointerTests
 	}
 
 	[Fact]
+	public void TheUiOfTheCameraIsHitWhereAScaleOfTheUiShowsIt()
+	{
+		var node = World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(40), Top = Val.Px(20), Width = Val.Px(10), Height = Val.Px(10) })
+			.Set(new BackgroundColor(UiColor.Red)).Set(new UiTargetCamera(_camera));
+		_app.GetResource<UiScale>().Value = 2;
+		// All is where it was, laid out in units half as large. The image has 200 pixels in the 100 of the node.
+		Move(0, 0);
+		Assert.Equal([_node.ID, node.ID], Move(61, 31));
+		Assert.Equal([_node.ID, node.ID], Move(64, 34));
+		Assert.Equal([_node.ID], Move(59, 29));
+		Assert.Equal([_node.ID], Move(66, 36));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void WhatIsPressedWhenItsCameraGoesIsCanceled(bool isUi)
+	{
+		var pressed = isUi
+			? World.Entity().Set(UiNode.Default with { Width = Val.Px(200), Height = Val.Px(100) }).Set(new BackgroundColor(UiColor.Red)).Set(new UiTargetCamera(_camera)).ID
+			: Sprite_(0, 0);
+		var heard = new List<string>();
+		_app.AddObserver<On<PointerPress>>(t => Hear(t.EntityId, "press"));
+		_app.AddObserver<On<PointerRelease>>(t => Hear(t.EntityId, "release"));
+		_app.AddObserver<On<PointerDragStart>>(t => Hear(t.EntityId, "start"));
+		_app.AddObserver<On<PointerDragEnd>>(t => Hear(t.EntityId, "end"));
+		_app.AddObserver<On<PointerCancel>>(t => Hear(t.EntityId, "cancel"));
+		_app.AddObserver<On<PointerOut>>(t => Hear(t.EntityId, "out"));
+		Move(90, 45);
+		Move(90, 45, MouseButtons.Left);
+		Move(91, 45, MouseButtons.Left);
+		World.Delete(_camera);
+		Move(91, 45, MouseButtons.Left);
+		Move(91, 45);
+		Assert.Equal(["press", "start", "cancel", "end", "out"], heard);
+
+		void Hear(ulong entity, string what)
+		{
+			if (entity == pressed)
+				heard.Add(what);
+		}
+	}
+
+	[Fact]
 	public void AMeshBehindASpriteOfTheSameImage()
 	{
 		var target = World.Get<Camera>(_camera).Target;

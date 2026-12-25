@@ -287,7 +287,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var delta = pos - anchor.Value.Mouse;
+		var delta = pick.Scale.WayInParent(anchor.Value.Owner, pos - anchor.Value.Mouse, pick.Parents);
 		var (_, ownerNode, _) = anchorRow;
 		// Snap to integer: descendants floor their own absolute box independently
 		// at render. A fractional window origin makes each child cross the integer

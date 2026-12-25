@@ -45,6 +45,9 @@ public static class UiPick
 	/// <summary>The <see cref="ComputedNode.PaintOrder"/> of a node that <see cref="Visibility"/> hides.</summary>
 	internal const int NotPainted = int.MinValue;
 
+	/// <summary>That of a node that is in the layout, but of which nothing can be seen: off the surface, outside a clip, or without anything to paint.</summary>
+	internal const int OutOfSight = NotPainted + 1;
+
 	/// <summary>Topmost painted element at <paramref name="pos"/>, without overflow-clip /
 	/// hidden-ancestor pruning. Prefer the full overload (or <see cref="UiGesturePick"/>).</summary>
 	public static UiHit Topmost(
@@ -84,7 +87,7 @@ public static class UiPick
 		{
 			if (node.Ref.Display == Display.None) continue;
 			ref readonly var bb = ref computed.Ref;
-			if (bb.PaintOrder == NotPainted || bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below || bb.Camera != camera) continue;
+			if (bb.PaintOrder <= OutOfSight || bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below || bb.Camera != camera) continue;
 			bool boundsOnly = bounds != null && bounds.Contains(ent.Ref);
 			if (!boundsOnly && !custom.IsValid() && !bg.IsValid() && !text.IsValid()) continue;
 			if (boundsOnly || pixelHit == null)
@@ -253,6 +256,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	internal ulong Camera { get; private set; }
 
 	private Vector2 _origin;
+	private UiLayoutContext? _layout;
 
 	/// <summary><see cref="UiLayoutContext.ToLayout"/>.</summary>
 	internal Vector2 ToLayout(Vector2 mouse) => mouse * MouseToLayout - _origin;
@@ -261,6 +265,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	{
 		base.Fetch(app);
 		var context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
+		_layout = context;
 		MouseToLayout = context?.MouseToLayout ?? Vector2.One;
 		IsMouseOutside = context?.IsMouseOutside ?? false;
 		(Camera, _origin) = (context?.PointerCamera ?? 0, context?.MouseOrigin ?? default);
@@ -325,13 +330,15 @@ public sealed class UiGesturePick : CompositeSystemParam
 		return isOfAll ? new(0, surface.LogicalSize, surface.PhysicalSize) : top;
 	}
 
-	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
+	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open and in sight, or
 	/// <paramref name="entity"/> is inside one).</summary>
 	public ulong InertUnder(ulong entity)
 	{
 		ulong any = 0;
 		foreach (var (m, _) in Modals)
 		{
+			if (_layout is not null && _layout.ClosedModals.Contains(m.Ref))
+				continue;
 			if (Within(entity, m.Ref)) return 0;
 			any = m.Ref;
 		}
@@ -475,6 +482,16 @@ internal sealed class UiNodeScale : ISystemParam
 		return new(Px(node.Left, box.X), Px(node.Top, box.Y), Px(node.Width, box.Width), Px(node.Height, box.Height));
 
 		static float Px(in Val v, float laidOut) => v.Type == ValType.Px ? v.Value : laidOut;
+	}
+
+	/// <summary>A way on the surface along the axes of the box that an element is placed in.</summary>
+	public Vector2 WayInParent(ulong entity, Vector2 way, Query<Data<TinyEcs.Parent>> parents)
+	{
+		if (_context is not { Engine: not null } context || context.ParentOf(entity, parents) is not (not 0 and var parent))
+			return way;
+		var turned = context.ToElement(parent, way) - context.ToElement(parent, Vector2.Zero);
+		// Of a parent of which nothing is left.
+		return float.IsFinite(turned.X + turned.Y) ? turned : Vector2.Zero;
 	}
 
 	public void Initialize(App app) { }

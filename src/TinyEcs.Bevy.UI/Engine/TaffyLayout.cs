@@ -85,7 +85,7 @@ public sealed partial class TaffyLayout
 	/// Element id -> the camera of its viewport, of those in one that has one.
 	private readonly Dictionary<uint, ulong> _cameras = new();
 	private readonly HashSet<uint> _hidden = new();
-	private readonly Dictionary<uint, Vector4> _clipReaches = new();
+	private readonly Dictionary<uint, Vector4> _clipReaches = new(), _radii = new();
 	private readonly Dictionary<ulong, (Dimensions Size, Style Style)> _surfaces = new();
 	private ulong _pointerCamera;
 	/// Kept in declaration order of the last layout (inner containers after outer ones).
@@ -213,11 +213,14 @@ public sealed partial class TaffyLayout
 		_cameras.Clear();
 		_hidden.Clear();
 		_clipReaches.Clear();
+		_radii.Clear();
 		foreach (var e in Elems)
 		{
 			_boxes[e.Id] = e.BBox;
 			if (e.Decl.IsHidden)
 				_hidden.Add(e.Id);
+			if (e.Decl.CornerRadius is { HasRadius: true } r)
+				_radii[e.Id] = new(Usable(r.TopLeft), Usable(r.TopRight), Usable(r.BottomRight), Usable(r.BottomLeft));
 			if (e.Decl.ClipMargin != default && Clips(e))
 			{
 				var (box, clip) = (e.BBox, ClipBox(e));
@@ -257,6 +260,11 @@ public sealed partial class TaffyLayout
 
 	/// <summary>How much further than its box an element shows what is in it: left, top, right, bottom. 0 without a <see cref="OverflowClipMargin"/>.</summary>
 	internal Vector4 ClipReachOf(ElementId id) => _clipReaches.GetValueOrDefault(id.Id);
+
+	/// <summary>Of the corners of an element: top left, top right, bottom right, bottom left.</summary>
+	internal Vector4 RadiiOf(ElementId id) => _radii.GetValueOrDefault(id.Id);
+
+	private static float Usable(float radius) => radius > 0 ? MathF.Min(radius, 1e6f) : 0;
 
 	/// <summary>Where the transforms put an element; null without any.</summary>
 	public Matrix3x2? TransformOf(ElementId id) => _worlds.Count > 0 && _worlds.TryGetValue(id.Id, out var world) ? world : null;

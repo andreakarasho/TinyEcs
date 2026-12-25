@@ -333,21 +333,41 @@ public struct ComputedNode
 	public ulong Camera;
 	// How much further than the box its own clip goes on each side: left, top, right, bottom.
 	internal Vector4 ClipReach;
+	// Of its corners: top left, top right, bottom right, bottom left.
+	internal Vector4 Radii;
 
 	/// <summary>A point of the surface in the space of this box, that is without its <see cref="Transform"/>. Not a number when nothing
 	/// is left of the box.</summary>
 	public readonly Vector2 ToLocal(Vector2 pos) => Transform is { } to ? Matrix3x2.Invert(to, out var back) ? Vector2.Transform(pos, back) : new(float.NaN) : pos;
 
-	/// <summary>Whether a point of the surface is in this box, where it is shown.</summary>
+	/// <summary>Whether a point of the surface is in this box, where it is shown, and not beyond a rounded corner.</summary>
 	public readonly bool Contains(Vector2 pos) => ContainsLocal(ToLocal(pos));
 
 	// Whether it is where the clip of this box shows something.
 	internal readonly bool ClipContains(Vector2 pos)
-		=> (this with { Position = Position - new Vector2(ClipReach.X, ClipReach.Y), Size = Size + new Vector2(ClipReach.X + ClipReach.Z, ClipReach.Y + ClipReach.W) }).Contains(pos);
+		=> (this with { Position = Position - new Vector2(ClipReach.X, ClipReach.Y), Size = Size + new Vector2(ClipReach.X + ClipReach.Z, ClipReach.Y + ClipReach.W), Radii = default }).Contains(pos);
 
 	private readonly bool ContainsLocal(Vector2 pos)
 		=> pos.X >= Position.X && pos.Y >= Position.Y
-		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y;
+		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y
+		&& (Radii == default || IsInsideCorners(pos - Position));
+
+	private readonly bool IsInsideCorners(Vector2 at)
+	{
+		// As the painter has them: all shrink alike until those of each side fit it.
+		var fit = MathF.Min(1, MathF.Min(
+			Size.X / MathF.Max(Radii.X + Radii.Y, Radii.W + Radii.Z),
+			Size.Y / MathF.Max(Radii.X + Radii.W, Radii.Y + Radii.Z)));
+		var (x, y) = (Size.X - at.X, Size.Y - at.Y);
+		return Is(at, Radii.X) && Is(new(x, at.Y), Radii.Y) && Is(new(x, y), Radii.Z) && Is(new(at.X, y), Radii.W);
+
+		// From its distances to the two sides.
+		bool Is(Vector2 inward, float radius)
+		{
+			radius *= fit;
+			return inward.X >= radius || inward.Y >= radius || Vector2.DistanceSquared(inward, new(radius)) <= radius * radius;
+		}
+	}
 }
 
 /// <summary>

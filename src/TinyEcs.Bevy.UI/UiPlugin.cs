@@ -72,8 +72,12 @@ public sealed class UiPlugin : IPlugin
 			Query<Data<ComputedNode>> computed,
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
+			Query<Data<UiModal>> modals,
 			Local<InteractionSystem.ComputedScratch> scratch) =>
-			InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch))
+			{
+				InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch);
+				InteractionSystem.FindClosedModals(c.Value, modals);
+			})
 			.InStage(UiStage).InSet(LayoutSet).Chain().SingleThreaded().Build();
 
 		app.AddPlugin(new UiPickCachePlugin());

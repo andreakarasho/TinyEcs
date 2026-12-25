@@ -227,11 +227,14 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 				var pickable = pickables.TryGet(entry.Entity, out var row) ? Of(row) : default;
 				if (pickable.IsHoverable && Find(_over, entry.Entity) < 0)
 				{
-					_over.Add(new(entry.Entity, entry.Hit));
-					map.Entries.Add((entry.Entity, entry.Hit));
+					var hit = entry.Hit;
+					if (node != 0 && hit.Surface == 0)
+						hit.Surface = hit.Camera;
+					_over.Add(new(entry.Entity, hit));
+					map.Entries.Add((entry.Entity, hit));
 					// What is there already has all above it there too.
 					for (var entity = entry.Entity; entity != 0 && Find(_within, entity) < 0; entity = ParentOf(entity))
-						_within.Add(new(entity, entry.Hit));
+						_within.Add(new(entity, hit));
 				}
 				// Not from one node into the next: it may show itself.
 				if (node == 0 && HoverIn(hits, entry.Entity) || pickable.ShouldBlockLower)
@@ -260,10 +263,17 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 	{
 		for (var i = button.Pressed.Count - 1; i >= 0; i--)
 		{
-			if (_world.Exists(button.Pressed[i].Entity))
+			var place = button.Pressed[i];
+			var isGone = !_world.Exists(place.Entity);
+			if (!isGone && (place.Hit.Surface == 0 || _world.Exists(place.Hit.Surface)))
 				continue;
+			// It is there, but nowhere on the screen: the button will not go up over it.
+			if (!isGone)
+				Emit(place.Entity, new PointerCancel { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name });
+			if (!isGone && button.IsMoved)
+				Emit(place.Entity, new PointerDragEnd { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name, Distance = _position - button.From });
 			if (button.IsMoved)
-				LeaveZones(button, button.Pressed[i].Entity);
+				LeaveZones(button, place.Entity);
 			button.Pressed.RemoveAt(i);
 		}
 	}

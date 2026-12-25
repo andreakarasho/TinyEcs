@@ -290,7 +290,9 @@ commands.Entity(panel).Insert(Visibility.Hidden);
 
 The same component as in the world. A hidden node keeps its room, but nothing of it is painted, and no pointer, no Tab and no screen reader finds it. Nor what is in it, but for a node that
 is `Visible` itself. Write it in place: no `SetChanged` is needed. `Display.None` takes the room away as well.
-The `ComputedNode` of a hidden node has its box, and `int.MinValue` as its `PaintOrder`.
+The `ComputedNode` of a hidden node has its box, and `int.MinValue` as its `PaintOrder`. One of which nothing can be seen,
+as it is scrolled away, off the surface or outside a clip, has its box too (from the first time that it was seen), and `int.MinValue + 1`: no pointer finds it, but Tab and
+screen readers do.
 
 ### `GhostNode`
 
@@ -468,9 +470,9 @@ order). A pick surface is an element that paints — `UiCustom` (even with null
 `Data`), `BackgroundColor` or `Text` — or is tagged `UiContainsByBounds`. Bare
 layout nodes and image/border-only elements are NOT surfaces (tag them
 `UiContainsByBounds` to make their box hit). It also drops elements under a
-`Display.None` ancestor and clips by `Overflow.Scroll/Clip` ancestors; an
+`Display.None` ancestor and clips by the boxes of `Overflow.Scroll/Clip` ancestors, not by their round corners; an
 `Absolute` float escapes ancestor clips unless it carries `ClipToParent`,
-matching what the renderer draws.
+matching what the renderer draws. What a `BorderRadius` cuts off a node is not hit.
 
 A painted element blocks whatever is behind it whether or not it is
 interactive. The `Interaction` target is the nearest `Interaction`

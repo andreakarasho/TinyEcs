@@ -37,6 +37,8 @@ public struct HitData
 	public Vector3? Position;
 	/// <summary>In the world, of length 1: that of the surface there. It points to the front, also when the back is hit. Null for the UI.</summary>
 	public Vector3? Normal;
+	// The camera without which it could not be there: that of the surface of a node of the UI, 0 for that of all others, or what a ViewportNode shows it with.
+	internal ulong Surface;
 }
 
 /// <summary>

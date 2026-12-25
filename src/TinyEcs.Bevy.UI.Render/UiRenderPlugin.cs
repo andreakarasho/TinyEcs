@@ -173,7 +173,7 @@ public sealed class UiRenderPlugin : IPlugin
 		app.AddStage(PickingPlugin.PickingStage).After(UiPlugin.UiStage).Before(Stage.Last);
 		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Query<View<Window>, With<PrimaryWindow>> primary, Res<PointerLocations> pointers, Res<UiLayoutContext> context,
 			Res<UiSurface> surface, Query<View<ViewportNode, ComputedNode>> viewports, Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
-			Res<ClearColor> clear, Res<Assets<Image>> images, ResMut<PointerRays> rays, ResMut<PointerHits> hits) =>
+			Res<ClearColor> clear, Res<Assets<Image>> images, ResMut<PointerRays> rays, ResMut<PointerHits> hits, Res<UiScale> scale) =>
 		{
 			foreach (ref readonly var pointer in pointers.Value.Iter())
 			{
@@ -189,7 +189,7 @@ public sealed class UiRenderPlugin : IPlugin
 					for (var depth = 0; hit.Found; depth++)
 					{
 						// Outside of a modal nothing is hit, but nothing behind it either.
-						hits.Value.Add(pointer, hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity, 0, depth, node);
+						hits.Value.Add(pointer, hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth, Surface = camera }, float.PositiveInfinity, 0, depth, node);
 						if (hit.ModalBlock)
 							break;
 						// Not from one node into the next: it may show itself.
@@ -221,7 +221,7 @@ public sealed class UiRenderPlugin : IPlugin
 						var one = surface.Value.Cameras[i];
 						var within = at - one.Position;
 						if (ImageOf(one.Camera) == image && within.X >= 0 && within.Y >= 0 && within.X < one.MouseSize.X && within.Y < one.MouseSize.Y)
-							AddHits(pointer, one.Camera, within / one.MouseSize * one.LogicalSize, node);
+							AddHits(pointer, one.Camera, within / one.MouseSize * one.LogicalSize * UiSpace.Usable(scale.Value.Value), node);
 					}
 				}
 			}

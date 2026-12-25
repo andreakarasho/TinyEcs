@@ -44,7 +44,8 @@ public struct UiNoRightClickClose;
 
 /// <summary>A modal window root (<c>&lt;dialog&gt;.showModal()</c>): while one exists, everything outside
 /// every modal is inert. The pick answers a modal root for a point outside them all, so what is
-/// behind (other windows, the world) gets no hover, click, press, drag or wheel.</summary>
+/// behind (other windows, the world) gets no hover, click, press, drag or wheel. One that is hidden, by <see cref="Visibility"/>
+/// or <see cref="Display.None"/> or as its camera does not draw, counts as none.</summary>
 public struct UiModal;
 
 /// <summary>Popup root (context menu, dropdown, completion list): a press outside

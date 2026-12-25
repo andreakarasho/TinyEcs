@@ -1671,7 +1671,7 @@ system parameters.
 | `PointerClick` | It went down and up over the same entity, also after a drag |
 | `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
-| `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
+| `PointerCancel` | A button was lost, as when the window loses the focus, or the camera of a `ViewportNode` or a `UiTargetCamera` that showed what was pressed is gone: there will be no click and no drop |
 
 Each has the `Pointer`, the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
 So this moves a sprite with the mouse, where a unit is a pixel:

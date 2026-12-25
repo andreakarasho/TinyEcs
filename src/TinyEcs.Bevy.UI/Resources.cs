@@ -140,6 +140,9 @@ public sealed class UiLayoutContext
 	/// <summary>Whether an element is on the surface that the pointer is on.</summary>
 	internal bool IsAtPointer(ulong entityId) => CameraOf(entityId) == PointerCamera && !IsHidden(entityId);
 
+	/// <summary>Those with a <see cref="UiModal"/> that nobody saw in the last layout. A new one is open from its first frame on.</summary>
+	internal readonly List<ulong> ClosedModals = [];
+
 	/// <summary>Whether a <see cref="Visibility"/>, its own or one above, hid an element in the last layout.</summary>
 	internal bool IsHidden(ulong entityId) => Engine.Hidden.Count > 0 && Engine.Hidden.Contains(UiElementId.Of(entityId).Id);
 
