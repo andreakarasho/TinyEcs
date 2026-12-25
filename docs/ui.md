@@ -200,7 +200,8 @@ for a node with a percent along the row or column it is 1 (in Bevy it is 1 for a
 | 100 px, 50 % and `Grow` | 100, 200 and 100 px |
 
 - Rows in percent of the height of a list that scrolls shrink into it too. With `FlexShrink = 0` they keep their height, and the list scrolls.
-- The `Text` of a node wraps to what the other children of the node leave, but gets no narrower than its longest word. Chinese and Japanese break behind each letter.
+- The `Text` of a node wraps to what the other children of the node leave, but gets no narrower than its longest word. A word longer than the whole node breaks
+  within it. Chinese and Japanese break behind each letter.
 - A node of `Auto` width with a `Text` does not shrink by itself: beside a button in a row that is too short the text stays in one line and goes over the edge. Give the node `FlexShrink = 1`,
   `Width = Val.Grow` or a `MaxWidth`. A column has to stretch it (`AlignItems.Stretch`), or it needs a `MaxWidth` there too. In Bevy it wraps by itself in both.
 - Percents of a parent as wide as its content: the parent is measured as if they were `Auto`, then they are parts of that. 100 % is as wide as the widest, as in a menu; two of 50 % may have to wrap.

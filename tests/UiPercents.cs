@@ -128,6 +128,17 @@ public class UiPercentTests
 		Assert.Equal((0, 0, 220, 32), (TextBox().X, TextBox().Y, TextBox().Width, TextBox().Height));
 	}
 
+	/// It breaks within the word then, or, with TextWrap.None, sticks out.
+	[Theory]
+	[InlineData(TextWrapKind.Words, 100)]
+	[InlineData(TextWrapKind.None, 160)]
+	public void A_word_longer_than_its_node(TextWrapKind wrap, float width)
+	{
+		Add(null, Px(100, 40), new string('a', 20)).Set(new TextWrap(wrap));
+		_app.Update();
+		Assert.Equal(width, TextBox().Width);
+	}
+
 	/// A node that says nothing does not shrink; one that shrinks or grows has the 220 px that are left.
 	[Fact]
 	public void A_text_node_beside_a_button()
