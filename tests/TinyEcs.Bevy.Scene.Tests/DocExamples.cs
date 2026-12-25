@@ -44,11 +44,14 @@ public class DocExamples : SceneHarness
 		var app = NewGame();
 		var (wantsToSave, wantsToLoad) = (true, false);
 
-		app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> all, Res<TypeRegistry> types) =>
+		app.AddSystem((Query<Empty, With<Saved>> all, Res<TypeRegistry> types) =>
 		{
 			var builder = new DynamicWorldBuilder(types.Value).ExtractResources();
-			foreach (var (entity, _) in all)
-				builder.ExtractEntity(entity.Ref);
+			foreach (var (entities, _) in all)
+			{
+				foreach (var entity in entities)
+					builder.ExtractEntity(entity.ID);
+			}
 			var scene = builder.Build();
 			foreach (var warning in scene.Warnings)
 				Errors.Add(warning);
@@ -58,7 +61,7 @@ public class DocExamples : SceneHarness
 		})
 		.InStage(Stage.Update).SingleThreaded().RunIf(_ => wantsToSave).Build();
 
-		app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> old, Res<TypeRegistry> types, Commands commands) =>
+		app.AddSystem((Query<Empty, With<Saved>> old, Res<TypeRegistry> types, Commands commands) =>
 		{
 			DynamicWorld scene;
 			try
@@ -70,8 +73,11 @@ public class DocExamples : SceneHarness
 				Errors.Add($"The savegame is damaged. {e.Message}");
 				return;
 			}
-			foreach (var (entity, _) in old)
-				commands.Entity(entity.Ref).Despawn();
+			foreach (var (entities, _) in old)
+			{
+				foreach (var entity in entities)
+					commands.Entity(entity.ID).Despawn();
+			}
 			scene.WriteToWorld(commands);
 		})
 		.InStage(Stage.Update).RunIf(_ => wantsToLoad).Build();
@@ -79,7 +85,6 @@ public class DocExamples : SceneHarness
 		var world = app.GetWorld();
 		app.AddResource(new Score { Points = 100 });
 		var hero = world.Entity().ID;
-		world.Set(hero, new Transform());
 		world.Set(hero, new Health { Value = 10 });
 		world.Set(hero, new Saved());
 		app.Update();

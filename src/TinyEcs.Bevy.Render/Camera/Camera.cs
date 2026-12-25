@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace TinyEcs.Bevy.Render;
 
@@ -66,12 +67,16 @@ public struct Camera
 	public Camera() => IsActive = true;
 
 	/// <summary>From the world to the camera's space, for row vectors. Written each frame, as the ones below.</summary>
+	// Computed, so a DynamicWorld neither writes it nor misses it.
+	[JsonIgnore]
 	public Matrix4x4 ViewFromWorld { readonly get; internal set; }
 
 	/// <summary>From the camera's space to clip space, for row vectors.</summary>
+	[JsonIgnore]
 	public Matrix4x4 ClipFromView { readonly get; internal set; }
 
 	/// <summary>Size of the viewport in logical pixels; zero while there is nothing to draw to.</summary>
+	[JsonIgnore]
 	public Vector2 LogicalViewportSize { readonly get; internal set; }
 
 	/// <summary><see cref="Viewport"/> within the target, or the whole target; empty while there is nothing to draw to.</summary>

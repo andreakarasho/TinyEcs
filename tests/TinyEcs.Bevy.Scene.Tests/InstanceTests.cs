@@ -189,4 +189,241 @@ public class InstanceTests : SceneHarness
 		app.Update();
 		Assert.Empty(app.FindAmbiguities());
 	}
+
+	/// <summary>Saves the root and all with a health, and gives the health of all that is there after it was loaded in another app.</summary>
+	private List<int> SaveAndLoad(App app, ulong root, out DynamicWorld scene)
+	{
+		List<ulong> all = [root];
+		foreach (var (entity, _) in app.GetWorld().Query<Data<Health>>())
+			all.Add(entity.Ref);
+		scene = Take(app, [.. all]).Build();
+		var other = Move(scene).App;
+		for (var i = 0; i < 4; i++)
+			other.Update();
+		return HealthOf(other);
+	}
+
+	private (App App, ulong Root) NewHouse()
+	{
+		WriteFile("a.scn", House);
+		WriteFile("b.scn", """{ "entities": [ { "id": 9, "components": { "Health": { "Value": 9 } } } ] }""");
+		var app = NewApp();
+		var root = SpawnRoot(app, "a.scn");
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+		return (app, root);
+	}
+
+	[Fact]
+	public void AnInstanceWhoseRootHasNoHandleIsSaved()
+	{
+		var (app, root) = NewHouse();
+		app.GetWorld().Get<DynamicWorldRoot>(root).World = default;
+		app.Update();
+		Assert.Equal([1, 2], SaveAndLoad(app, root, out _));
+	}
+
+	[Fact]
+	public void AnInstanceWhoseRootHasAMissingFileIsSaved()
+	{
+		var (app, root) = NewHouse();
+		app.GetWorld().Get<DynamicWorldRoot>(root).World = app.GetResource<AssetServer>().Load<DynamicWorld>("none.scn");
+		app.Update();
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+		Assert.Equal([1, 2], SaveAndLoad(app, root, out _));
+	}
+
+	[Fact]
+	public void AnInstanceWhoseFileWasUnloadedIsSaved()
+	{
+		var (app, root) = NewHouse();
+		app.GetResource<AssetServer>().Unload(app.GetWorld().Get<DynamicWorldRoot>(root).World);
+		app.Update();
+		Assert.Equal([1, 2], SaveAndLoad(app, root, out var scene));
+		Assert.Contains("is saved as none", Assert.Single(scene.Warnings));
+	}
+
+	[Fact]
+	public void AnInstanceOfWhatWasMadeInCodeIsSaved()
+	{
+		var app = NewApp();
+		var root = app.GetWorld().Entity().ID;
+		app.GetWorld().Set(root, new DynamicWorldRoot { World = app.GetResource<Assets<DynamicWorld>>().Add(Read(app, House)) });
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+		Assert.Equal([1, 2], SaveAndLoad(app, root, out var scene));
+		Assert.Contains("is saved as none", Assert.Single(scene.Warnings));
+	}
+
+	// Saved while the other file is on its way: that takes the place of the old instance after loading, as it would have here, and only if it can be read.
+	[Theory]
+	[InlineData("b.scn", new[] { 9 })]
+	[InlineData("none.scn", new[] { 1, 2 })]
+	public void AnInstanceThatIsAboutToBeReplacedIsSavedAsThat(string path, int[] after)
+	{
+		var (app, root) = NewHouse();
+		app.GetWorld().Get<DynamicWorldRoot>(root).World = app.GetResource<AssetServer>().Load<DynamicWorld>(path);
+		Assert.Equal(LoadState.Loading, app.GetResource<AssetServer>().GetLoadState(app.GetWorld().Get<DynamicWorldRoot>(root).World));
+		Assert.Equal(after, SaveAndLoad(app, root, out _));
+	}
+
+	// An instance in an instance: only the outer root is saved, and the inner one has lost its file.
+	[Fact]
+	public void AnInstanceInAnInstanceIsSavedWhenItsRootHasChanged()
+	{
+		WriteFile("house.scn", House);
+		WriteFile("town.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 3 }, "DynamicWorldRoot": { "World": "house.scn" } } } ] }""");
+		var app = NewApp();
+		var root = SpawnRoot(app, "town.scn");
+		app.Update();
+		app.Update();
+		app.GetWorld().Get<DynamicWorldRoot>(app.GetWorld().Get<WorldInstance>(root).Entities[1]).World = default;
+		app.Update();
+		// The file of the town brings a house of its own, and the changed one is there too, which is said.
+		Assert.Equal([1, 1, 2, 2, 3], SaveAndLoad(app, root, out var scene));
+		Assert.Contains("is saved without a parent", Assert.Single(scene.Warnings));
+	}
+
+	// The file of the house knows nothing of the shed, so it does not bring it back.
+	[Fact]
+	public void AnInstanceThatTheGameHasPutInAnotherIsSaved()
+	{
+		var (app, root) = NewHouse();
+		app.GetWorld().Set(app.GetWorld().Get<WorldInstance>(root).Entities[1], new DynamicWorldRoot { World = app.GetResource<AssetServer>().Load<DynamicWorld>("b.scn") });
+		app.Update();
+		Assert.Equal([1, 2, 9], HealthOf(app));
+		Assert.Equal([1, 2, 9], SaveAndLoad(app, root, out var scene));
+		Assert.Contains("is saved without a parent", Assert.Single(scene.Warnings));
+		// The same with one more in it, which its file brings: that is in the savegame by its root alone.
+		WriteFile("c.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 10 }, "DynamicWorldRoot": { "World": "b.scn" } } } ] }""");
+		app.GetWorld().Set(app.GetWorld().Get<WorldInstance>(root).Entities[1], new DynamicWorldRoot { World = app.GetResource<AssetServer>().Load<DynamicWorld>("c.scn") });
+		app.Update();
+		app.Update();
+		Assert.Equal([1, 2, 9, 10], HealthOf(app));
+		Assert.Equal([1, 2, 9, 10], SaveAndLoad(app, root, out scene));
+	}
+
+	// A file may name any of its entities there, the root itself too.
+	[Fact]
+	public void ARootThatReplacesItselfLeavesNothing()
+	{
+		WriteFile("a.scn", House);
+		var app = NewApp();
+		app.GetResource<AssetServer>().Load<DynamicWorld>("a.scn");
+		app.Update();
+		Spawn(app, Read(app, """{ "entities": [ { "id": 1, "components": { "DynamicWorldRoot": { "World": "a.scn" }, "WorldInstance": { "Entities": [ 1, 1, 0 ] } } } ] }"""));
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Empty(HealthOf(app));
+		Assert.Empty(Errors);
+		Spawn(app, Read(app, """{ "entities": [ { "id": 1, "components": { "DynamicWorldRoot": { "World": "a.scn" }, "WorldInstance": { "Entities": null } } } ] }"""));
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+	}
+
+	// Its Transform was in the space of the house.
+	[Fact]
+	public void WhatTheGameHasPutInAnInstanceIsSavedWithAWarning()
+	{
+		var (app, root) = NewHouse();
+		var world = app.GetWorld();
+		var (chair, lamp) = (world.Entity().ID, world.Entity().ID);
+		world.Set(chair, new Health { Value = 7 });
+		world.Set(lamp, new Health { Value = 8 });
+		world.AddChild(world.Get<WorldInstance>(root).Entities[2], chair);
+		world.AddChild(root, lamp);
+		Assert.Equal([1, 2, 7, 8], SaveAndLoad(app, root, out var scene));
+		Assert.Equal($"The entity {chair} is saved without a parent, as that belongs to an instance and comes with its file: its Transform is one of the world now. Put it below the root.",
+			Assert.Single(scene.Warnings));
+		// It does not matter whether the parent was asked for.
+		Assert.Equal(scene.Warnings, Take(app, root, chair).Build().Warnings);
+	}
+
+	// As in Bevy.
+	[Fact]
+	public void InsertingTheSameHandleSpawnsItAnew()
+	{
+		var (app, root) = NewHouse();
+		var world = app.GetWorld();
+		var before = world.Get<WorldInstance>(root).Entities[1];
+		world.Get<Health>(before).Value = 50;
+		app.Update();
+		Assert.Equal([2, 50], HealthOf(app));
+		world.Set(root, world.Get<DynamicWorldRoot>(root));
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+		Assert.False(world.Exists(before));
+		Assert.NotEqual(before, world.Get<WorldInstance>(root).Entities[1]);
+	}
+
+	[Fact]
+	public void WithoutItsWorldInstanceARootDoesNotSpawnTwice()
+	{
+		var (app, root) = NewHouse();
+		var world = app.GetWorld();
+		world.Unset<WorldInstance>(root);
+		app.Update();
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+		Assert.Equal([1, 2], SaveAndLoad(app, root, out _));
+		world.Set(root, world.Get<DynamicWorldRoot>(root));
+		app.Update();
+		Assert.Equal([1, 2], HealthOf(app));
+	}
+
+	// The system ran before that of the plugin, and its commands have not when that looks for roots.
+	[Fact]
+	public void ARootThatIsDespawnedInTheSameStageLeavesNothing()
+	{
+		WriteFile("a.scn", House);
+		var app = new App(ThreadingMode.Single);
+		var root = 0ul;
+		app.AddStage(WorldSerializationPlugin.SpawnScene).After(Stage.Update).Before(Stage.PostUpdate);
+		app.AddSystem((Commands commands) =>
+		{
+			if (root != 0)
+				commands.Entity(root).Despawn();
+		}).InStage(WorldSerializationPlugin.SpawnScene).Build();
+		app.SetErrorHandler((_, error) => Errors.Add(error.Message));
+		app.AddPlugin(new AssetPlugin { FilePath = Folder });
+		app.AddPlugin(new WorldSerializationPlugin());
+		app.RegisterType("Health", TestJson.Default.Health).RegisterType("Saved", TestJson.Default.Saved).RegisterResourceType("Weather", TestJson.Default.Weather);
+		root = SpawnRoot(app, "a.scn");
+		app.Update();
+		app.Update();
+		Assert.False(app.GetWorld().Exists(root));
+		Assert.Empty(HealthOf(app));
+		Assert.Empty(Errors);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFileThatNamesItselfEnds(bool isWithoutRoot)
+	{
+		WriteFile("a.scn", """{ "entities": [ { "id": 1, "components": { "Health": {}, "DynamicWorldRoot": { "World": "a.scn" } } } ] }""");
+		var app = NewApp();
+		if (isWithoutRoot)
+			Spawn(app, Read(app, File.ReadAllText(Path.Combine(Folder, "a.scn"))));
+		else
+			SpawnRoot(app, "a.scn");
+		for (var i = 0; i < 30; i++)
+			app.Update();
+		Assert.Equal(isWithoutRoot ? 2 : 1, HealthOf(app).Count);
+		Assert.Contains("a.scn could not be spawned: It is not spawned inside of itself.", Assert.Single(Errors));
+	}
+
+	[Fact]
+	public void FilesInFilesHaveALimit()
+	{
+		for (var i = 0; i < 30; i++)
+			WriteFile($"{i}.scn", i == 29 ? "{}" : $$"""{ "entities": [ { "id": 1, "components": { "Health": {}, "DynamicWorldRoot": { "World": "{{i + 1}}.scn" } } } ] }""");
+		var app = NewApp();
+		SpawnRoot(app, "0.scn");
+		for (var i = 0; i < 40; i++)
+			app.Update();
+		Assert.Equal(16, HealthOf(app).Count);
+		Assert.Contains("16.scn could not be spawned: It is in 16 others, one in the other, and more are not spawned.", Assert.Single(Errors));
+	}
 }

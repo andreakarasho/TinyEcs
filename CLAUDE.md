@@ -18,7 +18,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy.Scene/` — entities and resources to JSON and back; `docs/scene.md`, its examples are `DocExamples.cs` in `tests/TinyEcs.Bevy.Scene.Tests`: change both. It references `TinyEcs.Bevy` only.
   A new component that belongs in savegames and levels goes into `RegisterRenderTypes`, `RegisterPbrTypes` or `RegisterAudioTypes` of its own project (`RenderTypes.cs` ...), with a value in `EngineTypeTests`:
   with a converter when it has private fields, with a `MapEntities` when it names entities. No plugin calls these methods, as a NativeAOT program without scenes would carry them.
-  A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned.
+  A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned. `WorldSerializationPlugin.SpawnAnew` lets a root replace its instance.
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features

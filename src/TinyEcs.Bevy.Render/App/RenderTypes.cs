@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using TinyEcs.Bevy.Scene;
 
@@ -15,12 +16,31 @@ public static class RenderTypes
 	{
 		var json = RenderJson.Default;
 		app.RegisterAssetType<Image>().RegisterAssetType<Font>().RegisterAssetType<TextureAtlasLayout>().RegisterAssetType<Mesh>().RegisterAssetType<ColorMaterial>();
-		app.RegisterConverter(json.ClearColorConfigData, (ClearColorConfig v) => new(v.Kind, v.Color), v => new() { Kind = v.Kind, Color = v.Color });
-		app.RegisterConverter(json.ScalingModeData, (ScalingMode v) => new(v._kind, v._size), v => new() { _kind = v.Kind, _size = v.Size });
-		app.RegisterConverter(json.SpriteAlphaModeData, (SpriteAlphaMode v) => new(v.Mode, v.Threshold), v => new() { Mode = v.Mode, Threshold = v.Threshold });
-		app.RegisterConverter(json.SpriteImageModeData, (SpriteImageMode v) => new(v.Mode, v.Scaling, v.Slicer, v.TileX, v.TileY, v.StretchValue),
-			v => new() { Mode = v.Mode, Scaling = v.Scaling, Slicer = v.Slicer, TileX = v.TileX, TileY = v.TileY, StretchValue = v.StretchValue });
-		app.RegisterConverter(json.Single, (SliceScaleMode v) => v.TileStretch, v => new() { TileStretch = v });
+		app.RegisterConverter(json.ClearColorConfigData, (ClearColorConfig v) => new(v.Kind, v.Color), v => v.Kind switch
+		{
+			ClearColorConfig.Mode.None => ClearColorConfig.None,
+			ClearColorConfig.Mode.Custom => ClearColorConfig.Custom(v.Color),
+			_ => ClearColorConfig.Default,
+		});
+		app.RegisterConverter(json.ScalingModeData, (ScalingMode v) => new(v._kind, v._size), v => new()
+		{
+			_kind = v.Kind,
+			_size = v.Size ?? (v.Kind == ScalingMode.Kind.WindowSize ? default : throw new JsonException($"{v.Kind} needs a Size.")),
+		});
+		app.RegisterConverter(json.SpriteAlphaModeData, (SpriteAlphaMode v) => new(v.Mode, v.Threshold), v => v.Mode switch
+		{
+			SpriteAlphaMode.Kind.Opaque => SpriteAlphaMode.Opaque,
+			SpriteAlphaMode.Kind.Mask => SpriteAlphaMode.Mask(v.Threshold),
+			_ => SpriteAlphaMode.Blend,
+		});
+		app.RegisterConverter(json.SpriteImageModeData, (SpriteImageMode v) => new(v.Mode, v.Scaling, v.Slicer, v.TileX, v.TileY, v.StretchValue), v => v.Mode switch
+		{
+			SpriteImageMode.Kind.Scale => SpriteImageMode.Scale(v.Scaling),
+			SpriteImageMode.Kind.Sliced => SpriteImageMode.Sliced(v.Slicer),
+			SpriteImageMode.Kind.Tiled => SpriteImageMode.Tiled(v.TileX, v.TileY, v.StretchValue),
+			_ => SpriteImageMode.Auto,
+		});
+		app.RegisterConverter(json.Single, (SliceScaleMode v) => v.TileStretch, v => v == 0 ? SliceScaleMode.Stretch : SliceScaleMode.Tile(v));
 
 		return app
 			.RegisterType(nameof(Sprite), json.Sprite)
@@ -48,11 +68,20 @@ public static class RenderTypes
 	}
 }
 
-// What those with private fields are written as.
-internal record struct ClearColorConfigData(ClearColorConfig.Mode Kind, Color Color);
-internal record struct ScalingModeData(ScalingMode.Kind Kind, Vector2 Size);
-internal record struct SpriteAlphaModeData(SpriteAlphaMode.Kind Mode, float Threshold);
-internal record struct SpriteImageModeData(SpriteImageMode.Kind Mode, SpriteScalingMode Scaling, TextureSlicer Slicer, bool TileX, bool TileY, float StretchValue);
+// What those with private fields are written as. What is missing in a file is as a constructor without parameters has it. docs/scene.md has them.
+internal record struct ClearColorConfigData(ClearColorConfig.Mode Kind, Color Color)
+{
+	public ClearColorConfigData() : this(default, new()) { }
+}
+internal record struct ScalingModeData(ScalingMode.Kind Kind, Vector2? Size);
+internal record struct SpriteAlphaModeData(SpriteAlphaMode.Kind Mode, float Threshold)
+{
+	public SpriteAlphaModeData() : this(default, 0.5f) { }
+}
+internal record struct SpriteImageModeData(SpriteImageMode.Kind Mode, SpriteScalingMode Scaling, TextureSlicer Slicer, bool TileX, bool TileY, float StretchValue)
+{
+	public SpriteImageModeData() : this(default, default, new(), true, true, 1) { }
+}
 
 [JsonSourceGenerationOptions(UseStringEnumConverter = true)]
 [JsonSerializable(typeof(float))]

@@ -19,16 +19,19 @@ public sealed class DynamicWorld
 	/// <param name="Components">Each type once.</param>
 	internal readonly record struct Entity(int Id, int Parent, Entry[] Components);
 
+	private readonly TypeRegistry _registry;
 	private readonly Entry[] _resources;
 	/// <summary>Those of one parent are in the order of its children.</summary>
 	private readonly Entity[] _entities;
 
-	internal DynamicWorld(Entry[] resources, Entity[] entities, IReadOnlyList<string> warnings) => (_resources, _entities, Warnings) = (resources, entities, warnings);
+	internal DynamicWorld(TypeRegistry registry, Entry[] resources, Entity[] entities, IReadOnlyList<string> warnings)
+		=> (_registry, _resources, _entities, Warnings) = (registry, resources, entities, warnings);
 
-	/// <summary>What the <see cref="DynamicWorldBuilder"/> could not take along: assets that no file has, and entities that are named but not in it. Empty for what was read from a file.</summary>
+	/// <summary>What the <see cref="DynamicWorldBuilder"/> could not take along as it is: assets that no file has, entities that are named but not in it or that lose their parent, and members that are not written. Empty for what was read from a file.</summary>
 	public IReadOnlyList<string> Warnings { get; }
 
 	/// <summary>Writes it as JSON, for <see cref="Deserialize"/> and for a file that ends in ".scn" or ".json".</summary>
+	/// <exception cref="InvalidDataException">It is larger than what is read again.</exception>
 	public string Serialize()
 	{
 		var buffer = new ArrayBufferWriter<byte>();
@@ -49,6 +52,7 @@ public sealed class DynamicWorld
 			writer.WriteEndArray();
 			writer.WriteEndObject();
 		}
+		CheckSize(buffer.WrittenCount, _registry);
 		return Encoding.UTF8.GetString(buffer.WrittenSpan);
 	}
 
@@ -126,10 +130,21 @@ public sealed class DynamicWorld
 			}
 		}
 
-		var world = new DynamicWorld(resources, [.. entities], []);
+		var world = new DynamicWorld(registry, resources, [.. entities], []);
 		world.CheckParents();
 		world.CheckValues();
 		return world;
+	}
+
+	/// <summary>What a <see cref="DynamicWorldRoot"/> in it has, by the place of its entity.</summary>
+	internal Handle<DynamicWorld> RootAt(int index)
+	{
+		foreach (var (type, json) in _entities[index].Components)
+		{
+			if (type is ComponentType<DynamicWorldRoot> root)
+				return root.Parse(json).World;
+		}
+		return default;
 	}
 
 	private static JsonElement Of(JsonElement json, JsonValueKind kind, string place)

@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -94,9 +94,13 @@ public sealed class TypeRegistry
 
 	// What a handle or an entity that cannot be written is reported to, while a thread writes.
 	[ThreadStatic] internal static Action<string>? Warn;
+	/// <summary>Set when a converter wrote something. It may leave out what it likes, as whether a timer has just finished.</summary>
+	[ThreadStatic] internal static bool Converted;
 
 	private readonly App _app;
 	private readonly HashSet<Type> _tags = [];
+	/// <summary>Members that cannot be set: they are computed, or lost.</summary>
+	private readonly Dictionary<Type, List<JsonPropertyInfo>> _unset = [];
 	/// <summary>By the type that they convert. The lock for the options too: loaders read on threads of their own.</summary>
 	private readonly Dictionary<Type, JsonConverter> _converters = [];
 	/// <summary>Those of each context, with what is added here.</summary>
@@ -114,6 +118,11 @@ public sealed class TypeRegistry
 		app.RegisterType("Transform", SceneJson.Default.Transform);
 		app.RegisterAssetType<DynamicWorld>();
 		app.RegisterType("DynamicWorldRoot", SceneJson.Default.DynamicWorldRoot);
+		app.RegisterType("WorldInstance", SceneJson.Default.RootState, (state, map) =>
+		{
+			state.Entities = [.. (state.Entities ?? []).Select(map)];
+			return state;
+		});
 		return app.GetResource<TypeRegistry>();
 	}
 
@@ -169,11 +178,19 @@ public sealed class TypeRegistry
 			return;
 		if (info.Type.IsGenericType && info.Type.GetGenericTypeDefinition() == typeof(Handle<>))
 			throw new InvalidOperationException($"It has a handle of {info.Type.GetGenericArguments()[0].Name}: call {nameof(TypeRegistryExtensions.RegisterAssetType)} for that.");
+		List<JsonPropertyInfo> unset = [];
 		for (var i = info.Properties.Count - 1; i >= 0; i--)
 		{
-			if (info.Properties[i] is { Set: null, AssociatedParameter: null })
+			if (info.Properties[i] is { Set: null, AssociatedParameter: null } member)
+			{
 				info.Properties.RemoveAt(i);
+				// Not one with [JsonIgnore].
+				if (member.Get is not null)
+					unset.Add(member);
+			}
 		}
+		lock (_converters)
+			_unset[info.Type] = unset;
 		if (info.Properties.Count > 0)
 			return;
 		bool isTag;
@@ -183,13 +200,38 @@ public sealed class TypeRegistry
 			throw new InvalidOperationException($"Nothing of {info.Type.Name} would be written, as it has no public fields: call {nameof(TypeRegistryExtensions.RegisterConverter)} for it, or the method that registers the types of its library.");
 	}
 
+	/// <summary>What of a value was not in the JSON that its copy was read from; null when nothing is known to be lost. There is no other way to see it without reflection.</summary>
+	internal string? FindLoss<T>(T value, T copy) where T : notnull
+	{
+		List<JsonPropertyInfo>? unset;
+		lock (_converters)
+			_unset.TryGetValue(typeof(T), out unset);
+		try
+		{
+			foreach (var member in unset ?? [])
+			{
+				var (before, after) = (member.Get!(value), member.Get(copy));
+				if (before is not null && (after is null || before is ValueType or string && !before.Equals(after)))
+					return $"its {member.Name} does not come back: a member needs a public setter or a parameter of the constructor";
+			}
+			// Two copies of a list are never equal.
+			if (!Converted && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && !EqualityComparer<T>.Default.Equals(value, copy))
+				return "it does not come back as it was. A private field is not written";
+		}
+		catch (Exception)
+		{
+			// A property that throws, or a type that cannot be compared.
+		}
+		return null;
+	}
+
 	internal string? PathOf<T>(Handle<T> handle) where T : notnull
 	{
 		if (handle == default)
 			return null;
 		var path = _app.HasResource<AssetServer>() ? _app.GetResource<AssetServer>().GetPath(handle) : null;
 		if (path is null)
-			Warn?.Invoke($"its {typeof(T).Name} is left out, as no {nameof(AssetServer)} has loaded it from a file");
+			Warn?.Invoke($"its handle of a {typeof(T).Name} is saved as none, as no {nameof(AssetServer)} has loaded that from a file");
 		return path;
 	}
 
@@ -208,7 +250,12 @@ internal sealed class DataConverter<T, TData>(TypeRegistry registry, JsonTypeInf
 {
 	public override bool HandleNull => true;
 	public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => from(JsonSerializer.Deserialize(ref reader, registry.Resolve(json))!);
-	public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, to(value), registry.Resolve(json));
+
+	public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+	{
+		TypeRegistry.Converted = true;
+		JsonSerializer.Serialize(writer, to(value), registry.Resolve(json));
+	}
 }
 
 /// <summary>A type that may be in a <see cref="DynamicWorld"/>.</summary>
@@ -228,6 +275,8 @@ internal abstract class SceneValue(RegisteredType type)
 	public readonly RegisteredType Type = type;
 
 	public abstract JsonElement ToJson(Func<ulong, ulong> map);
+	/// <inheritdoc cref="TypeRegistry.FindLoss"/>
+	public abstract string? FindLoss();
 	/// <summary>For the exceptions of <paramref name="map"/>. It may be read only once more after this: what is behind it may have changed.</summary>
 	public abstract void Map(Func<ulong, ulong> map);
 	public abstract void Insert(Commands commands, ulong entity);
@@ -250,7 +299,10 @@ internal abstract class RegisteredType<T> : RegisteredType where T : notnull
 
 	public override SceneValue Read(JsonElement json) => new Value(this, Parse(json));
 
-	private T Parse(JsonElement json) => json.Deserialize(_registry.Resolve(_json)) ?? throw new JsonException("It is null.");
+	/// <summary>One that is in no world.</summary>
+	public SceneValue Of(T value) => new Value(this, value);
+
+	public T Parse(JsonElement json) => json.Deserialize(_registry.Resolve(_json)) ?? throw new JsonException("It is null.");
 
 	protected sealed class Value(RegisteredType<T> type, T value) : SceneValue(type)
 	{
@@ -262,6 +314,12 @@ internal abstract class RegisteredType<T> : RegisteredType where T : notnull
 			var json = JsonSerializer.SerializeToElement(_value, info);
 			// Of a copy: what is behind a reference is that of the game.
 			return type._entities is { } entities ? JsonSerializer.SerializeToElement(entities(type.Parse(json), map), info) : json;
+		}
+
+		public override string? FindLoss()
+		{
+			TypeRegistry.Converted = false;
+			return type._registry.FindLoss(_value, type.Parse(JsonSerializer.SerializeToElement(_value, type._registry.Resolve(type._json))));
 		}
 
 		public override void Map(Func<ulong, ulong> map)

@@ -18,6 +18,13 @@ public readonly struct Ammo
 	public bool IsEmpty => Count == 0;
 	[JsonConstructor] public Ammo(int count) => Count = count;
 }
+public struct Sealed { public int Value; public readonly int Seed; public Sealed(int seed) => Seed = seed; }
+public struct Closed { public int Value; public int Level { get; private set; } public static Closed Of(int level) => new() { Level = level }; }
+public struct Half { public int Value; private int _code; public static Half Of(int code) => new() { _code = code }; public override readonly string ToString() => $"{_code}"; }
+public struct Holder { public List<string>? Items; public readonly List<string> Notes; public Holder(List<string> notes) => Notes = notes; }
+public struct Computed { public int Value; public float Rest; public readonly bool IsLow => Value < 9; public readonly int[] Parts => [Value]; public readonly int Broken => throw new NotSupportedException(); }
+public struct Nest { private List<Nest>? _inner; public static Nest Of(List<Nest>? inner) => new() { _inner = inner }; public readonly List<Nest>? Get() => _inner; }
+public struct NestData { public List<Nest>? Inner; }
 public struct Tree { public List<Tree>? Branches; }
 
 public sealed class Score { public int Points; public ulong Leader; }
@@ -35,6 +42,13 @@ public sealed class Picture { public string Text = ""; }
 [JsonSerializable(typeof(Trap))]
 [JsonSerializable(typeof(Ammo))]
 [JsonSerializable(typeof(Tree))]
+[JsonSerializable(typeof(Sealed))]
+[JsonSerializable(typeof(Closed))]
+[JsonSerializable(typeof(Half))]
+[JsonSerializable(typeof(Holder))]
+[JsonSerializable(typeof(Computed))]
+[JsonSerializable(typeof(Nest))]
+[JsonSerializable(typeof(NestData))]
 [JsonSerializable(typeof(Score))]
 [JsonSerializable(typeof(Weather))]
 [JsonSerializable(typeof(int))]

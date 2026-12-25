@@ -28,11 +28,14 @@ app.RegisterType("game.Health", GameJson.Default.Health);
 app.RegisterType("game.Saved", GameJson.Default.Saved);
 app.RegisterResourceType("game.Score", GameJson.Default.Score);
 
-app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> all, Res<TypeRegistry> types) =>
+app.AddSystem((Query<Empty, With<Saved>> all, Res<TypeRegistry> types) =>
 {
     var builder = new DynamicWorldBuilder(types.Value).ExtractResources();
-    foreach (var (entity, _) in all)
-        builder.ExtractEntity(entity.Ref);
+    foreach (var (entities, _) in all)
+    {
+        foreach (var entity in entities)
+            builder.ExtractEntity(entity.ID);
+    }
     var scene = builder.Build();
     foreach (var warning in scene.Warnings)
         Console.WriteLine(warning);
@@ -42,7 +45,7 @@ app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> all, Res<TypeRegistry> 
 })
 .InStage(Stage.Update).SingleThreaded().RunIf(_ => wantsToSave).Build();
 
-app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> old, Res<TypeRegistry> types, Commands commands) =>
+app.AddSystem((Query<Empty, With<Saved>> old, Res<TypeRegistry> types, Commands commands) =>
 {
     DynamicWorld scene;
     try
@@ -54,8 +57,11 @@ app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> old, Res<TypeRegistry> 
         Console.WriteLine($"The savegame is damaged. {e.Message}");
         return;                                  // nothing has changed
     }
-    foreach (var (entity, _) in old)
-        commands.Entity(entity.Ref).Despawn();
+    foreach (var (entities, _) in old)
+    {
+        foreach (var entity in entities)
+            commands.Entity(entity.ID).Despawn();
+    }
     scene.WriteToWorld(commands);
 })
 .InStage(Stage.Update).RunIf(_ => wantsToLoad).Build();
@@ -63,7 +69,8 @@ app.AddSystem((Query<Data<Read<Transform>>, With<Saved>> old, Res<TypeRegistry> 
 
 - `SingleThreaded()` is needed where a scene is built: the builder reads components that no parameter names, and another system might write them meanwhile.
 - **What is not registered is left out, without a word**, as in Bevy. After you add a component to the game, think of it here.
-- 10,000 entities with 8 components each are 4.6 MB. They took 0.14 s to save, 0.13 s to read and 0.08 s to spawn.
+- 10,000 entities with 5 components each are 4.6 MB. The first time after the start of a program they took about 0.5 s each to save and to read, and 0.4 s to spawn. Later it was 0.15 s and 0.1 s, once the
+  code was compiled for speed.
 
 ## Levels and prefabs
 
@@ -83,9 +90,9 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 
 - It happens in the stage `WorldSerializationPlugin.SpawnScene`, between `Update` and `PostUpdate`: so it is placed and drawn in the same frame.
 - The root gets a `WorldInstance`: `Entities` has the new entities by their ids in the file.
-- Another handle in the component replaces what was spawned. Despawning the root despawns all of it. When only the component is removed, the entities stay.
+- Another handle in the component replaces what was spawned, as soon as its file is there. Inserting the component again, also with the same handle, spawns it anew. Despawning the root despawns all of it. When only the component is removed, the entities stay.
 - The resources of the file take the place of those of the game, each time it is spawned. A prefab has none.
-- A file may have a `DynamicWorldRoot` too, and so other files in it. One inside of itself is reported and not spawned.
+- A file may have a `DynamicWorldRoot` too, and so other files in it. One inside of itself is reported and not spawned, and so is one that is in 16 others, one in the other.
 - From code, `scene.WriteToWorld(commands)` spawns it without a root, and gives the new entities.
 
 ## The file
@@ -118,11 +125,12 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 - Ids count only in the file, from 1. The order does not matter, but for the children of one parent: it is theirs.
 - A field that is missing is as `new PointLight()` has it. For a component of yours without such a constructor, 0. So a new field does not break old savegames.
 - A name that is not known is an error, of a component and of a field. For a field that you have removed, put `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]` on the component: then old files are still read, and typing errors are not found.
+- `"WorldInstance": {"Entities":[2,3]}` beside a `DynamicWorldRoot` is there when [the entities of an instance were saved](#saving-less): they are replaced when the root spawns something.
 - Do not change the name of a type once there are files. The C# type may be renamed.
 
 ### What is written of a component
 
-All public fields, and properties with a public setter or a parameter of the constructor. Infinity and NaN too. Options and converters of your context count, such as
+Public fields and properties that can be set from outside, or that are a parameter of the constructor with `[JsonConstructor]`. Infinity and NaN too. Options and converters of your context count, such as
 `[JsonSourceGenerationOptions(UseStringEnumConverter = true)]` for enums as words.
 
 A type with private fields only would come back empty, so building the scene throws and says so. Give it a converter. `Time.Timer` and `Time.Stopwatch` have one:
@@ -131,7 +139,13 @@ A type with private fields only would come back empty, so building the scene thr
 app.RegisterConverter(GameJson.Default.Int32, (Money money) => money.Cents, Money.FromCents);   // with [JsonSerializable(typeof(int))]
 ```
 
-A type with public and private fields loses the private ones. That is not found, as they may be meant to be lost.
+Lost are `public readonly` fields, properties with a `private set`, and private fields beside public ones. As there is no reflection, a type cannot be asked for them. So `Build` reads the first 16 values
+of each type back, and a value that has lost something is in `Warnings`, once for a type: `The entity 5, game.Health: its Seed does not come back`. Two things it does not find:
+
+- a private field in a component that also has a reference in it (a `string`, a list), or a type with a converter, a timer or a handle;
+- one that has its default value in those 16.
+
+`[JsonIgnore]` on a public member says that it is meant to be lost.
 
 ### Entities in components
 
@@ -185,10 +199,26 @@ What the second argument of `Load` does to an asset is not in the file: load it 
 | `app.RegisterPbrTypes()` | those above, `PointLight`, `SpotLight`, `DirectionalLight`, `AmbientLight`, `CascadeShadowConfig`, `NotShadowCaster`, `NotShadowReceiver`, `ShadowFilteringMethod`, `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `MeshPickingCamera`, `Skybox`, `GeneratedEnvironmentMapLight`, `DistanceFog`, `ScreenSpaceAmbientOcclusion`, `TemporalAntiAliasing`, `MotionBlur`, `DepthOfField`, `ClusterConfig`; the resource `GlobalAmbientLight` | `TinyEcs.Bevy.Pbr` |
 | `app.RegisterAudioTypes()` | `AudioPlayer`, `PlaybackSettings`, `SpatialListener`; the resources `GlobalVolume`, `DefaultSpatialScale` | `TinyEcs.Bevy.Audio` |
 
-They are calls, and not done by the plugins, because a NativeAOT program carries what is called: scenes with all of these make one about 6 MB larger. Only the plugins `WorldSerializationPlugin` and those you use anyway are needed.
+Some of their types are not written as they look in C#, because they are made by methods. This is what to write by hand. What is missing is as it is here:
+
+| Type | In a file |
+|---|---|
+| `ClearColorConfig` | `{"Kind":"Default","Color":{"R":1,"G":1,"B":1,"A":1}}`; the kinds are `Default`, `None`, `Custom`, and only `Custom` has a colour |
+| `ScalingMode` | `{"Kind":"WindowSize"}`; or `Fixed`, `AutoMin`, `AutoMax`, `FixedVertical`, `FixedHorizontal`, which need a `"Size":{"X":16,"Y":9}`: of the last two only `Y`, or only `X` counts |
+| `SpriteAlphaMode` | `{"Mode":"Blend","Threshold":0.5}`; or `Opaque`, `Mask`, and only `Mask` has a threshold |
+| `SpriteImageMode` | `{"Mode":"Auto"}`; `{"Mode":"Scale","Scaling":"FillCenter"}`; `{"Mode":"Sliced","Slicer":{"MaxCornerScale":1}}`; `{"Mode":"Tiled","TileX":true,"TileY":true,"StretchValue":1}` |
+| `SliceScaleMode` | a number: 0 stretches, any other is the `stretchValue` of `Tile` |
+| `FogFalloff` | `{"Kind":"Linear","A":{"X":0,"Y":100}}`, start and end. Others need an `A`: `Exponential` and `ExponentialSquared` the density, three times the same, `Atmospheric` the extinction, and `B` for the inscattering |
+| `ScreenSpaceAmbientOcclusionQualityLevel` | `{"Slices":3,"Samples":3}` |
+| `ClusterConfig` | `{"Kind":"FixedZ","Total":4096,"Z":24}`; `{"Kind":"XYZ","X":1,"Y":1,"Z":24}`; `{"Kind":"None"}`; the first two with a `"ZConfig":{"FirstSliceDepth":5,"FarZMode":null}`, where a number is a constant depth |
+| `Volume` | `{"Value":0,"IsDecibels":false}`: a factor of 0, which is silent |
+| `Time.Timer` | `{"Duration":"00:00:03","Mode":"Once","Elapsed":"00:00:00","IsPaused":false,"IsFinished":false}`, with 0 for a duration that is missing |
+| `Time.Stopwatch` | `{"Elapsed":"00:00:00","IsPaused":false}` |
+
+The methods are calls, and not done by the plugins, because a NativeAOT program carries what is called: scenes with all of these make one about 6 MB larger. Only the plugins `WorldSerializationPlugin` and those you use anyway are needed.
 What the engine computes, as `GlobalTransform`, is not saved: it comes back by itself.
 
-Not there: the UI, windows, animation players, skeletons and faces, and the names of `world.Entity("name")`, as those are unique in a world. For a name of your own, register a component with a `string`.
+Not there: the UI, windows, animation players, skeletons and faces, `DespawnOnExit<T>`, the resources `DirectionalLightShadowMap` and `PointLightShadowMap`, and the names of `world.Entity("name")`, as those are unique in a world. For a name of your own, register a component with a `string`.
 
 ## Saving less
 
@@ -206,24 +236,31 @@ A filter counts for what is extracted after it. An entity is taken without its c
 When an entity with a `DynamicWorldRoot` is taken, what that has spawned is left out, as the file brings it again. What the game has changed in it is lost then: with
 `.DenyComponent<DynamicWorldRoot>()` the entities are saved instead, as they are.
 
+- They are also saved when the file does not bring them again: when the handle in the component is another one by now or none, or one that was made in code or unloaded. If the root spawns something later, that
+  takes their place, as it would have without saving. This is so too when the game was saved while another file was loading.
+- An entity that the game has put below one of an instance loses its parent, with a warning: that comes from the file, and nothing in the savegame can name it. Its `Transform` is one of the world then.
+  Put it below the root, which is saved.
+
 ## Files you do not trust
 
 A savegame comes from anywhere. `Deserialize` and the `AssetServer` read all of it before anything is spawned, and throw or report an `InvalidDataException` that says where the damage is:
 `entities[3] has the component 'Helth', which is not registered`, or `The entity 4, game.Health: The JSON value could not be converted to System.Int32. Path: $.Value`.
 Nothing is half spawned: `WriteToWorld` makes every value before the first component is there.
 
-- A file has 64 MiB at most (`MaxFileSize` of the plugin), and a component is 64 levels deep at most.
+- A file has 64 MiB at most (`MaxFileSize` of the plugin), and a component is 64 levels deep at most. `Serialize` and `Build` throw for what is more, so what they write can be read.
 - Only registered types are made, never one that the file names by itself.
+- There is no limit on how many entities come of it: a hundred roots of a file with a hundred roots of another are ten thousand of those. The files that a savegame can name are those of the game.
 - Paths of assets stay in the folder of the assets. The files are loaded as soon as the scene is read, also when it turns out to be damaged further on.
 - Numbers are what the type can hold, and not what makes sense: a health of -5 is read. Look at them in an observer, or throw in the setter of a property, which makes it an error like the others.
 
 ## Differences from Bevy
 
 1. *JSON* instead of RON, and names that you choose instead of the paths of types.
-2. *`DynamicWorldBuilder`* takes the `TypeRegistry`, which knows its app. There is no `extract` of a whole second world, and no `remove_empty_entities`.
+2. *`DynamicWorldBuilder`* takes the `TypeRegistry`, which knows its app. There is no `extract` of a whole second world, and no `remove_empty_entities`, `allow_all`, `deny_all`,
+   `with_component_filter` or `with_resource_filter`. `WorldFilter` is not there either: call the methods again.
 3. *No `WorldInstanceSpawner`*: `WriteToWorld` spawns without a root, and an entity with a `DynamicWorldRoot` is an instance.
 4. *`WorldInstanceReady`* is `OnInsert<WorldInstance>`.
 5. *`DynamicWorldRoot`* brings a `Transform` as there, but no `Visibility`: without one its children are visible.
 6. *Fields that are missing* have their defaults. In Bevy that is an error for most types.
-7. *An instance is not saved twice*, with its root and by itself.
+7. *An instance is not saved twice*, with its root and by itself, as long as its file brings it again.
 8. *A scene that changes on disk* is not spawned anew.

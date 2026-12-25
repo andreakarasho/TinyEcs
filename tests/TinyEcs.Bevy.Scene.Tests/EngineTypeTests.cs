@@ -53,6 +53,8 @@ public class EngineTypeTests : SceneHarness
 			new Sprite { ImageMode = SpriteImageMode.Tiled(true, false, 0.7f), AlphaMode = SpriteAlphaMode.Opaque },
 			new Sprite { ImageMode = SpriteImageMode.Scale(SpriteScalingMode.FitEnd) });
 		ComesBack(Anchor.TopRight);
+		ComesBack(new NoFrustumCulling());
+		ComesBack(new SpritePickingCamera());
 		ComesBack(new Text2d("Grüße\n\"x\"") { FontSize = 7, Justify = Justify.Right, Color = Color.Red });
 		ComesBack(new TextBounds { Width = 4 });
 		ComesBack(new Pickable(), Pickable.Ignore, new Pickable { IsHoverable = false });
@@ -83,6 +85,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new DirectionalLight { Illuminance = 5 });
 		ComesBack(new AmbientLight { Brightness = 2 });
 		ComesBack(new NotShadowCaster());
+		ComesBack(new MeshPickingCamera());
 		ComesBack(new NotShadowReceiver());
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });
@@ -114,6 +117,12 @@ public class EngineTypeTests : SceneHarness
 			Order = -1, IsActive = false, Viewport = new Viewport { X = 1, Y = 2, Width = 3, Height = 4 }, ClearColor = ClearColorConfig.Custom(Color.Red),
 			Target = new RenderTarget { Image = app.GetResource<AssetServer>().Load<Image>("target.png") },
 		});
+		// What the engine computes is not lost, and nothing is said about it: `Again` looks.
+		object seen = app.GetWorld().Get<Camera>(one);
+		typeof(Camera).GetProperty(nameof(Camera.LogicalViewportSize))!.SetValue(seen, new Vector2(3, 4));
+		typeof(Camera).GetProperty(nameof(Camera.ViewFromWorld))!.SetValue(seen, Matrix4x4.Identity);
+		typeof(Camera).GetProperty(nameof(Camera.ClipFromView))!.SetValue(seen, Matrix4x4.Identity);
+		app.GetWorld().Set(one, (Camera)seen);
 		var (text, other, copy) = Again(app, one);
 		var camera = other.GetWorld().Get<Camera>(copy);
 		Assert.Equal((-1, false, new Viewport { X = 1, Y = 2, Width = 3, Height = 4 }, ClearColorConfig.Custom(Color.Red)), (camera.Order, camera.IsActive, camera.Viewport!.Value, camera.ClearColor));
@@ -156,7 +165,7 @@ public class EngineTypeTests : SceneHarness
 		app.GetWorld().Set(one, new MeshMaterial3d<StandardMaterial>());
 		app.GetWorld().Set(one, new CascadeShadowConfigBuilder { NumCascades = 2 }.Build());
 		var scene = Take(app, one).Build();
-		Assert.Contains("Mesh3d: its Mesh is left out", Assert.Single(scene.Warnings));
+		Assert.Contains("Mesh3d: its handle of a Mesh is saved as none", Assert.Single(scene.Warnings));
 		var (other, entities) = MoveEngine(scene);
 		Assert.Equal(default, other.GetWorld().Get<Mesh3d>(entities[1]).Mesh);
 		Assert.Equal(app.GetWorld().Get<CascadeShadowConfig>(one).Bounds, other.GetWorld().Get<CascadeShadowConfig>(entities[1]).Bounds);
@@ -181,5 +190,82 @@ public class EngineTypeTests : SceneHarness
 		var light = app.GetWorld().Get<PointLight>(entities[1]);
 		Assert.Equal(new PointLight { Intensity = 500, Color = Color.Srgb(1, 0.5f, 1) }, light);
 		Assert.Equal(Visibility.Hidden, app.GetWorld().Get<Visibility>(entities[1]));
+	}
+
+	// All with a handle of a file.
+	[Fact]
+	public void MeshesAndSkies()
+	{
+		WriteFile("sky.png", "");
+		var app = NewEngineApp();
+		// Of these no plugin loads files. A game may.
+		app.RegisterAssetLoader(_ => new Mesh(), "mesh").RegisterAssetLoader(_ => new ColorMaterial(), "color").RegisterAssetLoader(_ => new StandardMaterial(), "mat");
+		var server = app.GetResource<AssetServer>();
+		var one = app.GetWorld().Entity().ID;
+		var turn = Quaternion.CreateFromYawPitchRoll(1, 2, 3);
+		app.GetWorld().Set(one, new Mesh2d { Mesh = server.Load<Mesh>("a.mesh") });
+		app.GetWorld().Set(one, new MeshMaterial2d<ColorMaterial> { Material = server.Load<ColorMaterial>("a.color") });
+		app.GetWorld().Set(one, new Mesh3d { Mesh = server.Load<Mesh>("b.mesh") });
+		app.GetWorld().Set(one, new MeshMaterial3d<StandardMaterial> { Material = server.Load<StandardMaterial>("a.mat") });
+		app.GetWorld().Set(one, new Skybox { Image = server.Load<Image>("sky.png"), Brightness = 5, Rotation = turn });
+		app.GetWorld().Set(one, new GeneratedEnvironmentMapLight { EnvironmentMap = server.Load<Image>("sky.png"), Intensity = 6, Rotation = turn });
+		var scene = Take(app, one).Build();
+		Assert.Empty(scene.Warnings);
+		// The same app, so that the handles are the same ones.
+		var (world, copy) = (app.GetWorld(), Spawn(app, Read(app, scene.Serialize()))[1]);
+		Assert.Equal(world.Get<Mesh2d>(one), world.Get<Mesh2d>(copy));
+		Assert.Equal(world.Get<MeshMaterial2d<ColorMaterial>>(one), world.Get<MeshMaterial2d<ColorMaterial>>(copy));
+		Assert.Equal(world.Get<Mesh3d>(one), world.Get<Mesh3d>(copy));
+		Assert.Equal(world.Get<MeshMaterial3d<StandardMaterial>>(one), world.Get<MeshMaterial3d<StandardMaterial>>(copy));
+		Assert.Equal(world.Get<Skybox>(one), world.Get<Skybox>(copy));
+		Assert.Equal(world.Get<GeneratedEnvironmentMapLight>(one), world.Get<GeneratedEnvironmentMapLight>(copy));
+	}
+
+	private static T ByHand<T>(App app, string name, string json) where T : struct
+		=> app.GetWorld().Get<T>(Spawn(app, Read(app, $$"""{ "entities": [ { "id": 1, "components": { "{{name}}": {{json}} } } ] }"""))[1]);
+
+	// Those of the table in docs/scene.md.
+	[Theory]
+	[InlineData("Camera", """{ "ClearColor": {"Kind":"Default","Color":{"R":1,"G":1,"B":1,"A":1}} }""")]
+	[InlineData("Projection", """{ "ScalingMode": {"Kind":"WindowSize"} }""")]
+	[InlineData("Projection", """{ "ScalingMode": {"Kind":"AutoMin","Size":{"X":16,"Y":9}} }""")]
+	[InlineData("Sprite", """{ "AlphaMode": {"Mode":"Blend","Threshold":0.5}, "ImageMode": {"Mode":"Auto"} }""")]
+	[InlineData("Sprite", """{ "ImageMode": {"Mode":"Scale","Scaling":"FillCenter"} }""")]
+	[InlineData("Sprite", """{ "ImageMode": {"Mode":"Sliced","Slicer":{"MaxCornerScale":1,"CenterScaleMode":0.5}} }""")]
+	[InlineData("Sprite", """{ "ImageMode": {"Mode":"Tiled","TileX":true,"TileY":true,"StretchValue":1} }""")]
+	[InlineData("DistanceFog", """{ "Falloff": {"Kind":"Linear","A":{"X":0,"Y":100}} }""")]
+	[InlineData("DistanceFog", """{ "Falloff": {"Kind":"Atmospheric","A":{"X":1,"Y":1,"Z":1},"B":{"X":1,"Y":1,"Z":1}} }""")]
+	[InlineData("ScreenSpaceAmbientOcclusion", """{ "QualityLevel": {"Slices":3,"Samples":3} }""")]
+	[InlineData("ClusterConfig", """{"Kind":"FixedZ","Total":4096,"Z":24,"ZConfig":{"FirstSliceDepth":5,"FarZMode":null}}""")]
+	[InlineData("ClusterConfig", """{"Kind":"XYZ","X":1,"Y":1,"Z":24}""")]
+	[InlineData("ClusterConfig", """{"Kind":"None"}""")]
+	[InlineData("PlaybackSettings", """{ "Volume": {"Value":0,"IsDecibels":false} }""")]
+	[InlineData("Skill", """{ "Cooldown": {"Duration":"00:00:03","Mode":"Once","Elapsed":"00:00:00","IsPaused":false,"IsFinished":false}, "Used": {"Elapsed":"00:00:00","IsPaused":false} }""")]
+	public void TheShapesOfTheDocsAreRead(string name, string json)
+		=> Read(NewEngineApp(), $$"""{ "entities": [ { "id": 1, "components": { "{{name}}": {{json}} } } ] }""");
+
+	// What is missing in a type with private fields is as elsewhere: the default, and not 0. These are in docs/scene.md too.
+	[Fact]
+	public void ConvertedTypesWrittenByHand()
+	{
+		var app = NewEngineApp();
+		Assert.Equal(
+			new Sprite { ImageMode = SpriteImageMode.Sliced(new TextureSlicer { Border = BorderRect.All(8) }) },
+			ByHand<Sprite>(app, "Sprite", """{ "ImageMode": { "Mode": "Sliced", "Slicer": { "Border": { "MinInset": { "X": 8, "Y": 8 }, "MaxInset": { "X": 8, "Y": 8 } } } } }"""));
+		Assert.Equal(new Sprite { ImageMode = SpriteImageMode.Sliced(new TextureSlicer()) }, ByHand<Sprite>(app, "Sprite", """{ "ImageMode": { "Mode": "Sliced" } }"""));
+		Assert.Equal(new Sprite { ImageMode = SpriteImageMode.Tiled(true, true, 1) }, ByHand<Sprite>(app, "Sprite", """{ "ImageMode": { "Mode": "Tiled", "Slicer": {} } }"""));
+		// 0 would divide by it, and the methods do not allow it either.
+		Assert.Equal(SpriteImageMode.Tiled(true, true, 0), ByHand<Sprite>(app, "Sprite", """{ "ImageMode": { "Mode": "Tiled", "StretchValue": 0 } }""").ImageMode);
+		Assert.Equal(SpriteAlphaMode.Mask(0.5f), ByHand<Sprite>(app, "Sprite", """{ "AlphaMode": { "Mode": "Mask" } }""").AlphaMode);
+		Assert.Equal(ClearColorConfig.Custom(new Color()), ByHand<Camera>(app, "Camera", """{ "ClearColor": { "Kind": "Custom" } }""").ClearColor);
+		Assert.Equal(new Projection { ScalingMode = ScalingMode.FixedVertical(10) }, ByHand<Projection>(app, "Projection", """{ "ScalingMode": { "Kind": "FixedVertical", "Size": { "Y": 10 } } }"""));
+		Assert.Contains("FixedVertical needs a Size", Assert.Throws<InvalidDataException>(() => ByHand<Projection>(app, "Projection", """{ "ScalingMode": { "Kind": "FixedVertical" } }""")).Message);
+		Assert.Equal(new ClusterConfig(), ByHand<ClusterConfig>(app, "ClusterConfig", "{}"));
+		Assert.Equal(ClusterConfig.XYZ(8, 4, 24), ByHand<ClusterConfig>(app, "ClusterConfig", """{ "Kind": "XYZ", "X": 8, "Y": 4 }"""));
+		Assert.Equal(FogFalloff.Exponential(0.1f), ByHand<DistanceFog>(app, "DistanceFog", """{ "Falloff": { "Kind": "Exponential", "A": { "X": 0.1, "Y": 0.1, "Z": 0.1 } } }""").Falloff);
+		Assert.Equal(new DistanceFog(), ByHand<DistanceFog>(app, "DistanceFog", """{ "Falloff": {} }"""));
+		Assert.Contains("Exponential needs an A", Assert.Throws<InvalidDataException>(() => ByHand<DistanceFog>(app, "DistanceFog", """{ "Falloff": { "Kind": "Exponential" } }""")).Message);
+		Assert.Equal(ScreenSpaceAmbientOcclusionQualityLevel.Custom(3, 4), ByHand<ScreenSpaceAmbientOcclusion>(app, "ScreenSpaceAmbientOcclusion", """{ "QualityLevel": { "Samples": 4 } }""").QualityLevel);
+		Assert.Equal(-6, ByHand<PlaybackSettings>(app, "PlaybackSettings", """{ "Volume": { "Value": -6, "IsDecibels": true } }""").Volume.ToDecibels());
 	}
 }

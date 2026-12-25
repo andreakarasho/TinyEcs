@@ -193,7 +193,7 @@ public class DynamicWorldTests : SceneHarness
 		var one = Entity(app);
 		app.GetWorld().Set(one, new Look { Picture = server.Load<Picture>("pictures/tree.pic"), Other = app.GetResource<Assets<Picture>>().Add(new Picture()) });
 		var scene = Take(app, one).Build();
-		Assert.Contains("its Picture is left out", Assert.Single(scene.Warnings));
+		Assert.Contains("its handle of a Picture is saved as none", Assert.Single(scene.Warnings));
 
 		var (other, entities) = Move(scene);
 		other.Update();
@@ -446,5 +446,96 @@ public class DynamicWorldTests : SceneHarness
 		Assert.Contains("The entity 2, Turret: broken", Assert.IsType<InvalidDataException>(thrown).Message);
 		Assert.Equal((before, 0), (app.GetWorld().EntityCount, inserted));
 		Assert.False(app.HasResource<Weather>());
+	}
+
+	// Or a savegame that cannot be read takes the place of the last good one.
+	[Fact]
+	public void WhatIsTooLargeToBeReadIsNotWritten()
+	{
+		var app = NewApp(most: 200);
+		var one = Entity(app);
+		app.GetWorld().Set(one, new Inventory { Items = ["a"] });
+		Read(app, Take(app, one).Build().Serialize());
+		app.GetWorld().Set(one, new Inventory { Items = [new string('é', 100)] });
+		var scene = Take(app, one).Build();
+		Assert.Contains("and more than 200 are not read", Assert.Throws<InvalidDataException>(scene.Serialize).Message);
+	}
+
+	// 64 levels are written and read; and those behind a converter count too.
+	[Fact]
+	public void WhatIsAsDeepAsItMayBeIsRead()
+	{
+		var app = NewApp();
+		app.RegisterConverter(TestJson.Default.NestData, (Nest nest) => new NestData { Inner = nest.Get() }, data => Nest.Of(data.Inner));
+		app.RegisterType("Nest", TestJson.Default.Nest);
+		var one = Entity(app);
+		static Tree Deep(int levels) => new() { Branches = levels == 0 ? [] : [Deep(levels - 1)] };
+		app.GetWorld().Set(one, Deep(31));
+		Read(app, Take(app, one).Build().Serialize());
+
+		app.GetWorld().Unset<Tree>(one);
+		var refused = 0;
+		for (var levels = 1; levels < 200; levels++)
+		{
+			var nest = Nest.Of(null);
+			for (var i = 0; i < levels; i++)
+				nest = Nest.Of([nest]);
+			app.GetWorld().Set(one, nest);
+			string text;
+			try
+			{
+				text = Take(app, one).Build().Serialize();
+			}
+			catch (InvalidOperationException)
+			{
+				refused++;
+				continue;
+			}
+			Read(app, text);
+		}
+		Assert.NotEqual(0, refused);
+	}
+
+	// Each only once, however many entities have it.
+	[Theory]
+	[InlineData(typeof(Sealed), "its Seed does not come back: a member needs a public setter or a parameter of the constructor")]
+	[InlineData(typeof(Closed), "its Level does not come back")]
+	[InlineData(typeof(Half), "it does not come back as it was. A private field is not written")]
+	[InlineData(typeof(Holder), "its Notes does not come back")]
+	[InlineData(typeof(Computed), null)]
+	[InlineData(typeof(Skill), null)]
+	public void WhatIsLostIsReportedOnce(Type type, string? warning)
+	{
+		var app = NewApp();
+		app.RegisterType("Sealed", TestJson.Default.Sealed).RegisterType("Closed", TestJson.Default.Closed).RegisterType("Half", TestJson.Default.Half)
+			.RegisterType("Holder", TestJson.Default.Holder).RegisterType("Computed", TestJson.Default.Computed);
+		var (world, all) = (app.GetWorld(), new[] { Entity(app), Entity(app), Entity(app) });
+		foreach (var one in all)
+		{
+			if (type == typeof(Sealed))
+				world.Set(one, new Sealed(3) { Value = 1 });
+			else if (type == typeof(Closed))
+				world.Set(one, Closed.Of(3));
+			else if (type == typeof(Half))
+				world.Set(one, Half.Of(3));
+			else if (type == typeof(Holder))
+				world.Set(one, new Holder(["a"]) { Items = ["b"] });
+			else if (type == typeof(Computed))
+				world.Set(one, new Computed { Value = 5, Rest = float.NaN });
+			else
+			{
+				var skill = new Skill { Cooldown = Time.Timer.FromSeconds(1, TimerMode.Repeating) };
+				skill.Cooldown.Tick(TimeSpan.FromSeconds(1));
+				world.Set(one, skill);
+			}
+		}
+		// The first has nothing to lose.
+		if (type == typeof(Half))
+			world.Set(all[0], Half.Of(0));
+		var warnings = Take(app, all).Build().Warnings;
+		if (warning is null)
+			Assert.Empty(warnings);
+		else
+			Assert.Contains($"{type.Name}: {warning}", Assert.Single(warnings));
 	}
 }

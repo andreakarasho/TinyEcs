@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.Scene;
@@ -16,11 +17,21 @@ public static class PbrTypes
 	{
 		var json = PbrJson.Default;
 		app.RegisterRenderTypes().RegisterAssetType<StandardMaterial>();
-		app.RegisterConverter(json.FogFalloffData, (FogFalloff v) => new(v.Kind, v.A, v.B), v => new() { Kind = v.Kind, A = v.A, B = v.B });
+		app.RegisterConverter(json.FogFalloffData, (FogFalloff v) => new(v.Kind, v.A, v.B), v => new()
+		{
+			Kind = v.Kind,
+			A = v.A ?? (v.Kind == FogFalloffKind.Linear ? new DistanceFog().Falloff.A : throw new JsonException($"{v.Kind} needs an A.")),
+			B = v.B,
+		});
 		app.RegisterConverter(json.QualityLevelData, (ScreenSpaceAmbientOcclusionQualityLevel v) => new(v.Slices, v.Samples), v => ScreenSpaceAmbientOcclusionQualityLevel.Custom(v.Slices, v.Samples));
 		app.RegisterConverter(json.NullableSingle, (ClusterFarZMode v) => v.Depth, v => new() { Depth = v });
 		app.RegisterConverter(json.ClusterConfigData, (ClusterConfig v) => new(v.Kind, v.Total, v.X, v.Y, v.Z, v.ZConfig),
-			v => default(ClusterConfig) with { Kind = v.Kind, Total = v.Total, X = v.X, Y = v.Y, Z = v.Z, ZConfig = v.ZConfig });
+			v => v.Kind switch
+			{
+				ClusterConfig.Mode.None => ClusterConfig.None,
+				ClusterConfig.Mode.XYZ => ClusterConfig.XYZ(v.X, v.Y, v.Z, v.ZConfig),
+				_ => ClusterConfig.FixedZ(v.Total, v.Z, v.ZConfig),
+			});
 
 		return app
 			.RegisterType(nameof(PointLight), json.PointLight)
@@ -46,10 +57,16 @@ public static class PbrTypes
 	}
 }
 
-// What those with private fields are written as.
-internal record struct FogFalloffData(FogFalloffKind Kind, Vector3 A, Vector3 B);
-internal record struct QualityLevelData(int Slices, int Samples);
-internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int X, int Y, int Z, ClusterZConfig ZConfig);
+// What those with private fields are written as. What is missing in a file is as a constructor without parameters has it. docs/scene.md has them.
+internal record struct FogFalloffData(FogFalloffKind Kind, Vector3? A, Vector3 B);
+internal record struct QualityLevelData(int Slices, int Samples)
+{
+	public QualityLevelData() : this(3, 3) { }
+}
+internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int X, int Y, int Z, ClusterZConfig ZConfig)
+{
+	public ClusterConfigData() : this(default, ClusterConfig.MaxClusters, 1, 1, 24, new()) { }
+}
 
 [JsonSourceGenerationOptions(UseStringEnumConverter = true)]
 [JsonSerializable(typeof(float?))]

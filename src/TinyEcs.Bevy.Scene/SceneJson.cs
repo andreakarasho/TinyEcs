@@ -43,4 +43,5 @@ internal record struct TimerData(TimeSpan Duration, TimerMode Mode, TimeSpan Ela
 [JsonSerializable(typeof(TimerData))]
 [JsonSerializable(typeof(Transform))]
 [JsonSerializable(typeof(DynamicWorldRoot))]
+[JsonSerializable(typeof(RootState))]
 internal sealed partial class SceneJson : JsonSerializerContext;

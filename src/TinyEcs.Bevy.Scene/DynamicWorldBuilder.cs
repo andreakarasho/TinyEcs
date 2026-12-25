@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TinyEcs.Bevy.Scene;
 
 /// <summary>
@@ -35,6 +37,10 @@ public sealed class DynamicWorldBuilder
 	/// <summary>All that were taken, in that order.</summary>
 	private readonly List<ulong> _order = [];
 	private readonly Dictionary<RegisteredType, SceneValue> _taken = [];
+	/// <summary>Those that a file brings again, whether they were taken or not.</summary>
+	private readonly HashSet<ulong> _leftOut = [];
+	/// <summary>Roots whose instance is saved.</summary>
+	private readonly HashSet<ulong> _kept = [];
 
 	/// <summary>A builder that has nothing yet, and allows everything.</summary>
 	/// <param name="registry">Of the app.</param>
@@ -86,7 +92,8 @@ public sealed class DynamicWorldBuilder
 		List<SceneValue> values = [];
 		foreach (var component in _world.GetType(entity))
 		{
-			if (_world.ComponentType(component.ID) is { } type && _registry.Components.ByType.TryGetValue(type, out var registered) && _components.Allows(type))
+			// That of a root is up to Build.
+			if (_world.ComponentType(component.ID) is { } type && type != typeof(RootState) && _registry.Components.ByType.TryGetValue(type, out var registered) && _components.Allows(type))
 				values.Add(registered.Take(_registry.App, entity)!);
 		}
 		_entities.Add(entity, values);
@@ -115,8 +122,8 @@ public sealed class DynamicWorldBuilder
 	}
 
 	/// <summary>
-	/// Writes down what was taken, so call it in the same system. What a <see cref="DynamicWorldRoot"/> has spawned is left out when that is in it, as it comes with its own file again: deny
-	/// that component to have the entities instead.
+	/// Writes down what was taken, so call it in the same system. What a <see cref="DynamicWorldRoot"/> has spawned is left out when that is in it and names the
+	/// file that brings it again: deny that component to have the entities instead.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">A component or resource cannot be written. The message says which and why.</exception>
 	public DynamicWorld Build()
@@ -128,12 +135,20 @@ public sealed class DynamicWorldBuilder
 			numbers.Add(entity, numbers.Count + 1);
 
 		List<string> warnings = [];
+		Dictionary<RegisteredType, int> looks = [];
 		DynamicWorld.Entry[] Write(IEnumerable<SceneValue> values, string place) => [.. values.OrderBy(value => value.Type.Name, StringComparer.Ordinal).Select(value =>
 		{
 			var where = $"{place}, {value.Type.Name}: ";
-			TypeRegistry.Warn = warning => warnings.Add(where + warning);
+			// Once for a type. A few of each are enough: the first may have nothing to lose.
+			ref var look = ref CollectionsMarshal.GetValueRefOrAddDefault(looks, value.Type, out _);
 			try
 			{
+				if (look++ < 16 && value.FindLoss() is { } loss)
+				{
+					look = 16;
+					warnings.Add(where + loss);
+				}
+				TypeRegistry.Warn = warning => warnings.Add(where + warning);
 				return new DynamicWorld.Entry(value.Type, value.ToJson(id =>
 				{
 					if (id != 0 && !numbers.ContainsKey(id))
@@ -154,28 +169,63 @@ public sealed class DynamicWorldBuilder
 		var resources = Write(_taken.Values, "resources");
 		var entities = new DynamicWorld.Entity[order.Count];
 		for (var i = 0; i < entities.Length; i++)
-			entities[i] = new(i + 1, numbers.GetValueOrDefault(_world.GetParent(order[i])), Write(_entities[order[i]], $"The entity {order[i]}"));
-		return new(resources, entities, warnings);
+		{
+			var (entity, parent) = (order[i], _world.GetParent(order[i]));
+			IEnumerable<SceneValue> values = _entities[entity];
+			if (_kept.Contains(entity) && _world.Get<RootState>(entity).Entities!.Where(_entities.ContainsKey).ToArray() is { Length: > 0 } instance)
+				values = values.Append(((ComponentType<RootState>)_registry.Components.ByType[typeof(RootState)]).Of(new() { Entities = instance }));
+			if (_leftOut.Contains(parent))
+				warnings.Add($"The entity {entity} is saved without a parent, as that belongs to an instance and comes with its file: its Transform is one of the world now. Put it below the root.");
+			entities[i] = new(i + 1, numbers.GetValueOrDefault(parent), Write(values, $"The entity {entity}"));
+		}
+		return new(_registry, resources, entities, warnings);
 	}
 
 	private void LeaveOutInstances()
 	{
-		var open = new Stack<ulong>();
+		_kept.Clear();
+		var worlds = _registry.App.HasResource<Assets<DynamicWorld>>() ? _registry.App.GetResource<Assets<DynamicWorld>>() : null;
+		// The outer ones first: they say what becomes of those in them.
+		var open = new PriorityQueue<ulong, int>();
+		HashSet<ulong> comeBack = [];
 		foreach (var (entity, values) in _entities)
 		{
 			if (values.Exists(value => value.Type.Type == typeof(DynamicWorldRoot)))
-				open.Push(entity);
+				open.Enqueue(entity, DepthOf(entity));
 		}
-		while (open.TryPop(out var root))
+		while (open.TryDequeue(out var root, out _))
 		{
-			if (!_world.Exists(root) || !_world.Has<WorldInstance>(root))
+			// The file brings the entity, but not this root.
+			if (_leftOut.Contains(root) && !comeBack.Contains(root))
 				continue;
-			foreach (var entity in _world.Get<WorldInstance>(root).Entities.Values)
+			if (!_world.Exists(root) || !_world.Has<RootState>(root) || _world.Get<RootState>(root) is not { Entities: { } instance } state)
+				continue;
+			// Another handle than that which it came from, or one without a file, does not bring it back.
+			if (_world.Get<DynamicWorldRoot>(root).World != state.World || _registry.PathOf(state.World) is null || worlds is null || !worlds.TryGet(state.World, out var world))
 			{
-				_entities.Remove(entity);
-				// It may have spawned another one.
-				open.Push(entity);
+				_kept.Add(root);
+				continue;
 			}
+			for (var i = 0; i < instance.Length; i++)
+			{
+				var entity = instance[i];
+				_leftOut.Add(entity);
+				_entities.Remove(entity);
+				// It may have spawned another one, which comes back if it was the file that said so and not the game.
+				if (_world.Exists(entity) && _world.Has<DynamicWorldRoot>(entity) && world.RootAt(i) == _world.Get<DynamicWorldRoot>(entity).World)
+				{
+					comeBack.Add(entity);
+					open.Enqueue(entity, DepthOf(entity));
+				}
+			}
+		}
+
+		int DepthOf(ulong entity)
+		{
+			var depth = 0;
+			while ((entity = _world.GetParent(entity)) != 0)
+				depth++;
+			return depth;
 		}
 	}
 
