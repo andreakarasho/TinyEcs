@@ -92,9 +92,9 @@ public sealed class FinalEffectsTests
 			h.Frame();
 		Assert.Empty(h.Errors);
 		Assert.Contains("OPAQUE", device.Defines);
-		string[] defines = ["EFFECTS", "LATER_CURVE", "GRADED", "DEBAND_DITHER"];
+		string[] defines = ["EFFECTS", "LATER_CURVE", "GRADED", "DEBAND_DITHER", "AUTO_EXPOSURE"];
 		Assert.Empty(device.Defines.Intersect(defines));
-		string[] parts = ["final effects", "final pass with effects"];
+		string[] parts = ["final effects", "final pass with effects", "auto exposure"];
 		Assert.Empty(device.Live.Intersect(parts));
 		Assert.All(device.Shaders, code =>
 		{

@@ -1270,6 +1270,28 @@ commands.Spawn()
 - Bevy grades cameras without `Hdr` too, in the shader of each material. Here `Hdr` is needed, and stays when you remove the component.
 - `Lift` also makes the edge of a transparent picture lighter, as the colour is not divided by its alpha first.
 
+### Auto exposure
+
+`AutoExposure`, on a camera, makes the picture brighter or darker by itself, bit by bit, as an eye gets used to a dark cellar. It brings `Hdr`, goes by the `Time` of the game, and adds to the exposure of the grading:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new AutoExposure
+    {
+        Range = new(-6, 4),                        // what is told apart, as powers of 2: 1 is 0, and 0.25 is -2
+        SpeedDarken = 2,                           // stops a second towards the dark
+        CompensationCurve = curves.Value.Add(AutoExposureCompensationCurve.FromPoints(new(-6, -3), new(0, 0))),
+    });
+```
+
+- By itself it makes the mean light of the picture 1 before the tone curve, whatever it was, as in Bevy. The curve, an asset in `Assets<AutoExposureCompensationCurve>`, says by how many stops to leave it brighter or darker, for each mean light as a power of 2. Here a
+  dark place stays 3 stops darker, so that it looks dark.
+- `Filter` leaves out the darkest and the brightest tenth of the pixels, and `MeteringMask`, an image that is stretched over the picture, says by its red how much each place counts.
+- A lamp or a sun in the picture can be 1000 times as bright as the rest: then lower the end of `Range`.
+- It needs compute shaders that write buffers. Without them it is left out, and that is reported once.
+- The curve has straight lines only; Bevy takes any of its curves.
+
 ### Bloom
 
 What is very bright glows, as in a lens or an eye. `Bloom`, on a camera, brings `Hdr`:
@@ -2635,6 +2657,8 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
+| the same, with [more](#colour-grading) to do | `EFFECTS`, the curve, and what of `BLOOM`, `GRADED`, `AUTO_EXPOSURE` and `DEBAND_DITHER` the camera has. The curve is one of those above, or `LATER_CURVE` with `AGX`, `SOMEWHAT_BORING_DISPLAY_TRANSFORM` or `KHRONOS_PBR_NEUTRAL` | fragment |
+| `tinyecs::auto_exposure` | none or `COUNT` | compute, only with `CanDrawIndirect` |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |

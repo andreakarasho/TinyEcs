@@ -104,6 +104,7 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
+		AutoExposureRender.Build(app, render.App);
 		// What blends at one Z is drawn in this order, which picking knows.
 		app.AddPlugin(new TilemapPlugin());
 		app.AddPlugin(new SpritePlugin());
@@ -149,6 +150,7 @@ public struct RenderPlugin : IPlugin
 		render.Own(new FinalPass(device, pipelines, blitter, table, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
 			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource })));
 		render.Own(new BloomRender(device, pipelines, table.Sampler, blit, shaders.Add(new() { ImportName = "tinyecs::bloom", Source = BloomRender.ShaderSource })));
+		render.Own(new AutoExposureRender(device, pipelines, images, shaders.Add(new() { ImportName = "tinyecs::auto_exposure", Source = AutoExposureRender.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
@@ -248,7 +250,7 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((
 				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
 					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-				Query<View<ColorGrading, DebandDither>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
+				Query<View<ColorGrading, DebandDither, AutoExposure>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
 		Screenshots.Build(app);

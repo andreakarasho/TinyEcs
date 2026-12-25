@@ -94,6 +94,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new Fxaa { Enabled = false, EdgeThreshold = Sensitivity.Extreme });
 		ComesBack(new ColorGrading { Global = new() { Exposure = 1, MidtonesRange = new(0.1f, 0.5f) }, Shadows = new() { Lift = 0.1f }, Highlights = new() { Gamma = 2 } });
 		ComesBack(DebandDither.Enabled);
+		ComesBack(new AutoExposure { Range = new(-4, 4), SpeedDarken = 2 });
 		ComesBack(new Camera2d());
 		ComesBack(new Camera3d());
 		ComesBack(new Hdr());

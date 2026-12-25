@@ -15,7 +15,7 @@ public static class RenderTypes
 	public static App RegisterRenderTypes(this App app)
 	{
 		var json = RenderJson.Default;
-		app.RegisterAssetType<Image>().RegisterAssetType<Font>().RegisterAssetType<TextureAtlasLayout>().RegisterAssetType<Mesh>().RegisterAssetType<ColorMaterial>();
+		app.RegisterAssetType<Image>().RegisterAssetType<Font>().RegisterAssetType<TextureAtlasLayout>().RegisterAssetType<Mesh>().RegisterAssetType<ColorMaterial>().RegisterAssetType<AutoExposureCompensationCurve>();
 		app.RegisterConverter(json.ClearColorConfigData, (ClearColorConfig v) => new(v.Kind, v.Color), v => v.Kind switch
 		{
 			ClearColorConfig.Mode.None => ClearColorConfig.None,
@@ -75,6 +75,7 @@ public static class RenderTypes
 			.RegisterType(nameof(Fxaa), json.Fxaa)
 			.RegisterType(nameof(ColorGrading), json.ColorGrading)
 			.RegisterType(nameof(DebandDither), json.DebandDither)
+			.RegisterType(nameof(AutoExposure), json.AutoExposure)
 			.RegisterType(nameof(RenderLayers), json.RenderLayers)
 			.RegisterType(nameof(Visibility), json.Visibility)
 			.RegisterType(nameof(NoFrustumCulling), json.NoFrustumCulling)
@@ -168,6 +169,7 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(Fxaa))]
 [JsonSerializable(typeof(ColorGrading))]
 [JsonSerializable(typeof(DebandDither))]
+[JsonSerializable(typeof(AutoExposure))]
 [JsonSerializable(typeof(RenderLayers))]
 [JsonSerializable(typeof(Visibility))]
 [JsonSerializable(typeof(NoFrustumCulling))]

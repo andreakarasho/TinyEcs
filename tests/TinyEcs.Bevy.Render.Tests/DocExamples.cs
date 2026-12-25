@@ -837,6 +837,30 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void GetsUsedToTheDark()
+	{
+		using var h = New3d();
+		h.App.AddResource(new Time { Frame = 10 });
+		h.App.AddSystem((Commands commands, ResMut<Assets<AutoExposureCompensationCurve>> curves) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new AutoExposure
+				{
+					Range = new(-6, 4),                        // what is told apart, as powers of 2: 1 is 0, and 0.25 is -2
+					SpeedDarken = 2,                           // stops a second towards the dark
+					CompensationCurve = curves.Value.Add(AutoExposureCompensationCurve.FromPoints(new(-6, -3), new(0, 0))),
+				})
+				.Insert(new Camera { ClearColor = ClearColorConfig.Custom(Color.Srgb(0.194f, 0.194f, 0.194f)) });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// Light of 1 / 32: 5 stops up and 2.5 down.
+		var r = h.Pixel(32, 32).R;
+		Assert.InRange(r, 90, 130);
+	}
+
+	[GpuFact]
 	public void SmoothEdges()
 	{
 		using var h = New3d();

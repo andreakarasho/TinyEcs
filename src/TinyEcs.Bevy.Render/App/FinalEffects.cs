@@ -11,6 +11,7 @@ internal enum FinalParts : byte
 	LaterCurve = 2,
 	Graded = 4,
 	Dither = 8,
+	AutoExposure = 16,
 }
 
 /// <summary>The components of a camera for its <see cref="FinalPass"/>.</summary>
@@ -110,10 +111,12 @@ internal static class FinalEffectsShader
 		});
 		if ((parts & FinalParts.Bloom) != 0)
 			defines.Add("BLOOM");
-		if ((parts & FinalParts.Graded) != 0)
+		if ((parts & (FinalParts.Graded | FinalParts.AutoExposure)) != 0)
 			defines.Add("GRADED");
 		if ((parts & FinalParts.Dither) != 0)
 			defines.Add("DEBAND_DITHER");
+		if ((parts & FinalParts.AutoExposure) != 0)
+			defines.Add("AUTO_EXPOSURE");
 		return [.. defines];
 	}
 
@@ -135,6 +138,17 @@ internal static class FinalEffectsShader
 			midtones: vec2f,
 		}
 		@group(0) @binding(5) var<uniform> effects: Effects;
+
+		#ifdef AUTO_EXPOSURE
+		@group(0) @binding(6) var metered: texture_2d<f32>;
+		fn exposure_of() -> f32 {
+			return effects.exposure + textureLoad(metered, vec2i(0), 0).r;
+		}
+		#else
+		fn exposure_of() -> f32 {
+			return effects.exposure;
+		}
+		#endif
 
 		fn brightness_of(color: vec3f) -> f32 {
 			return dot(color, vec3f(0.2126, 0.7152, 0.0722));

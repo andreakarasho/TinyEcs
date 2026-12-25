@@ -99,7 +99,7 @@ public sealed class ExtractedViews
 	internal void Extract(
 		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
 			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-		Query<View<ColorGrading, DebandDither>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>>> hdr, ClearColor clearColor)
+		Query<View<ColorGrading, DebandDither, AutoExposure>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
@@ -115,7 +115,7 @@ public sealed class ExtractedViews
 			var isHdr = hdr.TryGet(entity.Ref, out var effects);
 			if (isHdr)
 			{
-				var (grading, dither) = effects;
+				var (grading, dither, metering) = effects;
 				// None that was given lets everything through. Without the component there is just no curve, as with a Camera2d.
 				if (curve != Tonemapping.None || !tonemapping.IsValid())
 				{
@@ -123,6 +123,8 @@ public sealed class ExtractedViews
 						(final.On, final.Grading) = (final.On | FinalParts.Graded, grading.Ref);
 					if (dither.IsValid() && dither.Ref == DebandDither.Enabled)
 						final.On |= FinalParts.Dither;
+					if (metering.IsValid() && metering.Ref.IsOn)
+						final.On |= FinalParts.AutoExposure;
 				}
 			}
 			// No material knows the later curves.
