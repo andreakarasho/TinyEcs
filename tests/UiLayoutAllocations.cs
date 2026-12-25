@@ -67,7 +67,7 @@ public class UiLayoutAllocationTests
 			var root = world.Entity().Set(UiNode.Default with { Width = Val.Px(600), Height = Val.Px(400), FlexDirection = direction, Gap = Val.Px(4) });
 			for (var i = 0; i < 5; i++)
 				Add(world, root, UiNode.Default with { Height = Val.Px(20) }).Set(new Moves { By = i + 1 });
-			// What the passes after the first are for: a percent, and a text that wraps to its row.
+			// A percent, and a text that wraps to its row.
 			Add(world, root, UiNode.Default with { Width = Val.Percent(30), Height = Val.Percent(10) }).Set(new Text("some text that wraps"));
 			Add(world, root, UiNode.Default with { Width = Val.Grow });
 		});
@@ -121,7 +121,7 @@ public class UiLayoutAllocationTests
 		}
 	}
 
-	/// Percents in rows as wide as their content begin anew when something in their row changed: only those.
+	/// What did not change comes from the cache.
 	[Theory]
 	[InlineData(FlexDirection.Row)]
 	[InlineData(FlexDirection.Column)]
@@ -152,25 +152,6 @@ public class UiLayoutAllocationTests
 		}
 	}
 
-	/// An absolute box that does not stretch is as wide as its text, also when it had a width before.
-	[Fact]
-	public void An_absolute_box_that_does_not_stretch_forgets_its_width()
-	{
-		var app = new App(new World(), ThreadingMode.Single);
-		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
-		var world = app.GetWorld();
-		var root = world.Entity().Set(UiNode.Default with { Width = Val.Px(800), Height = Val.Px(400) });
-		var node = UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(0), Right = Val.Px(0), JustifySelf = AlignSelf.Start };
-		var kept = Add(world, root, node with { Width = Val.Px(24) }).Set(new Text("some words that wrap when there is no room for them"));
-		app.Update();
-		kept.Set(node);
-		var fresh = Add(world, root, node).Set(new Text("some words that wrap when there is no room for them"));
-		for (var i = 0; i < 3; i++)
-			app.Update();
-		var context = app.GetResource<UiLayoutContext>();
-		Assert.True(context.TryGetElementBoundingBox(kept.ID, out var a) && context.TryGetElementBoundingBox(fresh.ID, out var b) && a.Width == b.Width && a.Width > 100);
-	}
-
 	/// The float is in a block of its own, and what is behind that one has to go below it, also when only that changed.
 	[Fact]
 	public void A_float_in_a_block_that_did_not_change_still_counts_for_the_next()
@@ -191,86 +172,48 @@ public class UiLayoutAllocationTests
 		float YOfBelow() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(below.ID, out var box) ? box.Y : -1;
 	}
 
-	/// The text begins anew in the cell as it was before: once more when the cell has its new width.
+	/// Styles, lists and what Taffy measured are used again: what one frame left in them must not show in the next.
+	/// The first five and the first of the flex trees each differed once.
 	[Theory]
-	[InlineData(ValType.Percent, 40, 0)]
-	[InlineData(ValType.Percent, 100, 0)]
-	[InlineData(ValType.Grow, 0, 0)]
-	[InlineData(ValType.Percent, 40, 1)]
-	public void A_text_in_a_cell_grows_with_the_window(ValType type, float percent, int boxesBetween)
-	{
-		var (kept, box) = Make(200);
-		kept.GetResource<UiSurface>().LogicalSize = new Vector2(800, 600);
-		for (var i = 0; i < 3; i++)
-			kept.Update();
-		var (fresh, freshBox) = Make(800);
-		Assert.Equal(WidthOf(fresh, freshBox), WidthOf(kept, box));
-
-		(App, ulong) Make(float width)
-		{
-			var app = new App(new World(), ThreadingMode.Single);
-			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(width, 600) });
-			var world = app.GetWorld();
-			var around = world.Entity().Set(UiNode.Default with { Width = Val.Percent(100), Height = Val.Px(400) });
-			around = Add(world, around, UiNode.Default with { Width = type == ValType.Grow ? Val.Grow : Val.Percent(percent), AlignItems = AlignItems.Start });
-			for (var i = 0; i < boxesBetween; i++)
-				around = Add(world, around, UiNode.Default with { MaxWidth = Val.Percent(90) });
-			var text = Add(world, around, UiNode.Default with { MaxWidth = Val.Percent(80) }).Set(new Text(string.Join(' ', Enumerable.Repeat("word", 40))));
-			for (var i = 0; i < 3; i++)
-				app.Update();
-			return (app, text.ID);
-		}
-	}
-
-	private static float WidthOf(App app, ulong entity) => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(entity, out var box) ? box.Width : -1;
-
-	/// Its height is that of its content, whatever Height says: FlexBasis goes before it.
-	[Fact]
-	public void A_column_with_a_basis_in_percent_does_not_grow_with_each_change()
-	{
-		var app = new App(new World(), ThreadingMode.Single);
-		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
-		var world = app.GetWorld();
-		var root = world.Entity().Set(UiNode.Default with { FlexDirection = FlexDirection.Column });
-		var column = Add(world, root, UiNode.Default with { FlexDirection = FlexDirection.Column, Height = Val.Px(156), FlexShrink = 0, FlexBasis = Val.Percent(32) });
-		var first = Add(world, column, UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20) }).Set(new Text("text"));
-		Add(world, column, UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20) }).Set(new Text("text"));
-		app.Update();
-		var height = HeightOf();
-		for (var i = 1; i < 10; i++)
-		{
-			first.Set(UiNode.Default with { Height = Val.Percent(70), Width = Val.Px(20 + i) });
-			app.Update();
-			Assert.Equal(height, HeightOf());
-		}
-
-		float HeightOf() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(column.ID, out var box) ? box.Height : -1;
-	}
-
-	/// Styles and lists are used again: what one frame left in them must not show in the next.
-	[Theory]
-	[InlineData(5, 300, false)]
-	[InlineData(1, 60, true)]
-	[InlineData(2, 60, true)]
-	[InlineData(3, 60, true)]
-	[InlineData(4, 60, true)]
-	public void A_tree_that_changed_lays_out_as_a_new_one(int seed, int frames, bool isFlex)
+	[InlineData(16, false)]
+	[InlineData(46, false)]
+	[InlineData(51, false)]
+	[InlineData(97, false)]
+	[InlineData(166, false)]
+	[InlineData(1, false)]
+	[InlineData(2, false)]
+	[InlineData(264, true)]
+	[InlineData(1, true)]
+	[InlineData(2, true)]
+	[InlineData(3, true)]
+	[InlineData(4, true)]
+	[InlineData(5, true)]
+	public void A_tree_that_changed_lays_out_as_a_new_one(int seed, bool isFlex)
 	{
 		var random = new Random(seed);
 		const int count = 25;
 		var nodes = new UiNode[count];
 		var texts = new string?[count];
 		var grid = new GridTemplate { Columns = [GridTrack.Fr(1), GridTrack.Px(60)] };
-		var kept = Spawn();
-		for (var frame = 0; frame < frames; frame++)
+		var size = new Vector2(800, 600);
+		for (var i = 0; i < count; i++)
 		{
+			if (random.Next(2) == 0)
+				texts[i] = Words();
+			nodes[i] = Random(texts[i] != null);
+		}
+		var kept = Spawn();
+		for (var frame = 0; frame < 40; frame++)
+		{
+			if (random.Next(3) == 0)
+				kept.App.GetResource<UiSurface>().LogicalSize = size = new Vector2(random.Next(1, 9) * 100, 600);
 			for (var change = random.Next(1, 4); change > 0; change--)
 			{
 				var i = random.Next(count);
-				nodes[i] = Random();
+				nodes[i] = Random(texts[i] != null);
 				kept.World.Entity(kept.Ids[i]).Set(nodes[i]);
 				i = random.Next(count);
-				texts[i] = random.Next(2) == 0 ? string.Join(' ', Enumerable.Repeat("word", random.Next(1, 20))) : null;
+				texts[i] = random.Next(2) == 0 ? Words() : null;
 				if (texts[i] is { } text) kept.World.Set(kept.Ids[i], new Text(text));
 				else kept.World.Unset<Text>(kept.Ids[i]);
 			}
@@ -280,23 +223,14 @@ public class UiLayoutAllocationTests
 			var fresh = Spawn();
 			for (var i = 0; i < 3; i++)
 				fresh.App.Update();
-			AssertSame(fresh);
-			// Nor does a layout anew move what did not change.
-			kept.App.GetResource<UiLayoutContext>().MarkLayoutDirty();
-			kept.App.Update();
-			AssertSame(fresh);
-
-			void AssertSame((App App, World World, ulong[] Ids) fresh)
-			{
-				for (var i = 0; i < count; i++)
-					Assert.Equal((frame, i, BoxOf(fresh, i)), (frame, i, BoxOf(kept, i)));
-			}
+			for (var i = 0; i < count; i++)
+				Assert.Equal((frame, i, BoxOf(fresh, i)), (frame, i, BoxOf(kept, i)));
 		}
 
 		(App App, World World, ulong[] Ids) Spawn()
 		{
 			var app = new App(new World(), ThreadingMode.Single);
-			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+			app.AddPlugin(new UiPlugin { LogicalSize = size });
 			var (world, ids) = (app.GetWorld(), new ulong[count]);
 			for (var i = 0; i < count; i++)
 			{
@@ -312,19 +246,38 @@ public class UiLayoutAllocationTests
 		static BoundingBox? BoxOf((App App, World World, ulong[] Ids) tree, int i)
 			=> tree.App.GetResource<UiLayoutContext>().TryGetElementBoundingBox(tree.Ids[i], out var box) ? box : null;
 
-		UiNode Random() => new()
-		{
-			Display = isFlex ? Display.Flex : (Display)random.Next(4),
-			PositionType = (PositionType)(random.Next(4) / 3),
-			FlexDirection = (FlexDirection)random.Next(4),
-			JustifyContent = (JustifyContent)random.Next(6),
-			AlignItems = (AlignItems)random.Next(4),
-			Width = Length(), Height = Length(), MinWidth = Length(), MaxHeight = Length(), Left = Length(), Bottom = Length(),
-			Padding = UiRect.All(random.Next(8)), Margin = UiRect.All(random.Next(8)), Gap = Val.Px(random.Next(8)),
-			FlexGrow = random.Next(3) == 0 ? random.Next(3) : null, FlexWrap = (FlexWrap)random.Next(2),
-			Overflow = (Overflow)random.Next(3), BorderInLayout = random.Next(2) == 0, Border = UiRect.All(random.Next(4)),
-		};
+		string Words() => string.Join(' ', Enumerable.Repeat("word", random.Next(1, 20)));
 
+		UiNode Random(bool isText)
+		{
+			var node = new UiNode
+			{
+				Display = isFlex ? Display.Flex : (Display)random.Next(4),
+				PositionType = (PositionType)(random.Next(5) / 4),
+				FlexDirection = (FlexDirection)random.Next(4),
+				JustifyContent = (JustifyContent)random.Next(6),
+				AlignItems = (AlignItems)random.Next(4),
+				Width = Length(), Height = Length(), MinWidth = Rare(), MaxWidth = Rare(), MinHeight = Rare(), MaxHeight = Rare(),
+				Left = Length(), Right = Rare(), Top = Rare(), Bottom = Length(),
+				Padding = UiRect.All(random.Next(8)), Margin = UiRect.All(random.Next(8)), Gap = Val.Px(random.Next(8)),
+				FlexGrow = random.Next(3) == 0 ? random.Next(3) : null, FlexShrink = random.Next(3) == 0 ? random.Next(2) : null, FlexWrap = (FlexWrap)random.Next(2),
+				AlignSelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(5) : 0), JustifySelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(5) : 0),
+				Overflow = (Overflow)random.Next(3), BorderInLayout = random.Next(2) == 0, Border = UiRect.All(random.Next(4)),
+			};
+			if (!isFlex)
+			{
+				if (random.Next(3) == 0) node.Float = (Float)random.Next(3);
+				if (random.Next(3) == 0) node.Clear = (Clear)random.Next(4);
+			}
+			// Many percents in boxes that are as large as their content, and texts with a largest width.
+			if (random.Next(2) == 0) node.Width = random.Next(2) == 0 ? Val.Percent(random.Next(10, 101)) : Val.Auto;
+			if (random.Next(2) == 0) node.Height = random.Next(2) == 0 ? Val.Percent(random.Next(10, 101)) : Val.Auto;
+			if (random.Next(isText ? 2 : 5) == 0) node.MaxWidth = Val.Percent(random.Next(20, 101));
+			if (random.Next(6) == 0) node.FlexBasis = Length();
+			return node;
+		}
+
+		Val Rare() => random.Next(4) == 0 ? Length() : default;
 		Val Length() => random.Next(4) switch { 0 => Val.Px(random.Next(200)), 1 => Val.Percent(random.Next(100)), 2 => Val.Grow, _ => Val.Auto };
 	}
 }

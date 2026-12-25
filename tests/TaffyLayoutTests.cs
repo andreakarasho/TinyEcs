@@ -205,44 +205,52 @@ public class TaffyLayoutTests
 	}
 
 	[Fact]
-	public void Percent_takes_what_fixed_siblings_and_gaps_leave()
+	public void A_percent_is_of_the_whole_parent_whatever_its_siblings_take()
 	{
 		var t = New();
 		Style P(float a, float b) => St(Pct(a), Pct(b));
 		Declare(t, new Open("box", PadGap(Fx(210, 150), 10, 10)), new Open("a", Fx(30, 30)), C, new Open("p1", P(0.5f, 0.5f)), C, new Open("p2", P(0.25f, 1)), C, C);
-		// 190 inside the padding, 170 after the gaps, 140 after `a`. Across: of the content box.
+		// 190 by 130 inside the padding.
 		Assert.Equal((10f, 10f, 30f, 30f), Bb(t, "a"));
-		Assert.Equal((50f, 10f, 70f, 65f), Bb(t, "p1"));
-		Assert.Equal((130f, 10f, 35f, 130f), Bb(t, "p2"));
+		Assert.Equal((50f, 10f, 95f, 65f), Bb(t, "p1"));
+		Assert.Equal((155f, 10f, 47.5f, 130f), Bb(t, "p2"));
 
 		Declare(t, new Open("box", Col(PadGap(Fx(150, 210), 10, 10))), new Open("a", Fx(30, 30)), C, new Open("p1", P(0.5f, 0.5f)), C, C);
-		Assert.Equal((10f, 50f, 65f, 75f), Bb(t, "p1"));
+		Assert.Equal((10f, 50f, 65f, 95f), Bb(t, "p1"));
 	}
 
 	[Fact]
-	public void Percent_leaves_growing_siblings_out()
+	public void A_growing_sibling_takes_what_a_percent_leaves()
 	{
 		var t = New();
 		var grow = St(Dimension.Auto, Len(10));
 		grow.FlexGrow = 1;
 		grow.FlexBasis = Len(0);
 		Declare(t, new Open("row", PadGap(Fx(300, 100), 0, 10)), new Open("p", St(Pct(0.5f), Len(10))), C, new Open("g", grow), C, new Open("f", Fx(40, 10)), C, C);
-		Assert.Equal(120f, Bb(t, "p").Item3);
-		Assert.Equal(120f, Bb(t, "g").Item3);
+		// 300 less 150, 40 and two gaps.
+		Assert.Equal(150f, Bb(t, "p").Item3);
+		Assert.Equal(90f, Bb(t, "g").Item3);
 		Assert.Equal(260f, Bb(t, "f").Item1);
 	}
 
 	[Fact]
-	public void Text_in_a_row_wraps_to_the_whole_row()
+	public void Text_in_a_row_wraps_to_what_its_siblings_leave()
 	{
 		var t = New();
 		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T("hello there general kenobi"), C);
-		Assert.Equal((0f, 0f, 70f, 40f), TextBb(t, "row"));
+		// Four words, no two of which fit. The box is what it was given, not its widest line.
+		Assert.Equal((0f, 0f, 100f, 40f), TextBb(t, "row"));
 		Assert.Equal(40f, Bb(t, "row").Item4);
-		// Not to what the sibling leaves (flexbox would wrap at 70): the sibling overflows.
 		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T("aaaa bbbb"), new Open("btn", Fx(30, 10)), C, C);
-		Assert.Equal((0f, 0f, 90f, 10f), TextBb(t, "row"));
-		Assert.Equal(90f, Bb(t, "btn").Item1);
+		Assert.Equal((0f, 0f, 70f, 20f), TextBb(t, "row"));
+		Assert.Equal(70f, Bb(t, "btn").Item1);
+		// No narrower than its longest word: then the sibling is over the edge.
+		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T("aaaa bbbb"), new Open("btn", Fx(80, 10)), C, C);
+		Assert.Equal((0f, 0f, 40f, 20f), TextBb(t, "row"));
+		Assert.Equal(40f, Bb(t, "btn").Item1);
+		// Chinese has a break behind each letter.
+		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T("aa\u4E2D\u6587\u4E2D\u6587"), new Open("btn", Fx(80, 10)), C, C);
+		Assert.Equal((0f, 0f, 20f), (TextBb(t, "row").Item1, TextBb(t, "row").Item2, TextBb(t, "row").Item3));
 	}
 
 	[Fact]
@@ -278,7 +286,7 @@ public class TaffyLayoutTests
 
 		// The same run wraps once its mode says so, and is whole again after.
 		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), T(text), C);
-		Assert.Equal((0f, 0f, 70f, 40f), TextBb(t, "row"));
+		Assert.Equal((0f, 0f, 100f, 40f), TextBb(t, "row"));
 		Declare(t, new Open("row", St(Len(100), Dimension.Auto)), new Txt(text, pre), C);
 		Assert.Equal((0f, 0f, 140f, 20f), TextBb(t, "row"));
 	}
@@ -391,7 +399,8 @@ public class TaffyLayoutTests
 
 		// Moved to another parent: laid out there; the tree keeps one node per element.
 		Declare(t, Frame("aaa", true));
-		Assert.Equal(100f + 190, Bb(t, "b").Item1);
+		// Behind the column of 100, the text, which shrinks to its longest word, and half of 200.
+		Assert.Equal(100f + 70 + 100, Bb(t, "b").Item1);
 		Assert.Equal(t.Elems.Count, t.Tree.TotalNodeCount());
 		// ...and back, then dropped.
 		Declare(t, Frame("aaa", false));

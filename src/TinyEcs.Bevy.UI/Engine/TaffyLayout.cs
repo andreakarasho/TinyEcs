@@ -12,11 +12,8 @@ namespace TinyEcs.Bevy.UI;
 /// and clip of an absolute element in <c>Floating</c>; its <c>Layout</c> is only read for
 /// <c>ClipContent</c>).
 ///
-/// On top of CSS flexbox the engine keeps the two rules the UI was built on: a percent
-/// along a flex parent's main axis is a share of what the gaps and the non-growing siblings leave,
-/// and a text run in a flex row wraps to the whole row, not to what its siblings leave. A text run
-/// wraps only under an element whose width doesn't come from its content. An absolute element is
-/// placed in its parent's box, outside the parent's scroll offset, and paints as a z root of its own.
+/// An absolute element is placed in its parent's box, outside the parent's scroll offset, and paints as
+/// a z root of its own.
 public sealed partial class TaffyLayout
 {
 	/// One declared element (or the text run of one) of the current frame. Pooled across layouts.
@@ -34,14 +31,6 @@ public sealed partial class TaffyLayout
 		/// Set on text runs only.
 		public string? Text;
 		public TextConfig TextConfig;
-		/// Its node, once the tree is synced.
-		public Retained Kept = null!;
-		/// Whether its size surely does not come from its content.
-		public bool IsWidthGiven, IsHeightGiven;
-		/// If not: the highest box it is in of which this is true, itself or one above.
-		public int WidthTop, HeightTop;
-		/// Whether it has something in it that fix_pass began anew with.
-		public bool IsAboveStarted;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
 		/// The index of the viewport it is in: 0, or that of one opened by <see cref="OpenSurface"/>, which is its own.
@@ -198,7 +187,7 @@ public sealed partial class TaffyLayout
 		var owner = Elems[_open[^1]].Id;
 		var e = Take();
 		e.Id = ElementId.HashNumber(0, owner).Id;
-		e.Style = s_textStyle;
+		e.Style = config.WrapMode == TextWrapMode.Words ? s_wrappedTextStyle : s_textStyle;
 		e.Text = text;
 		e.TextConfig = config;
 		Push(e);

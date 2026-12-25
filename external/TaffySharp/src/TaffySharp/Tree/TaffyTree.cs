@@ -433,6 +433,12 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
             Display displayMode = data.Style.Display;
             bool hasChildren = data.Children.Count > 0;
 
+            // Taffy keeps the tracks of a grid that is none any more, and places absolute boxes by them (v0.15.1).
+            if (displayMode != Display.Grid)
+            {
+                data.DetailedLayoutInfo = DetailedLayoutInfo.None;
+            }
+
             // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
             LayoutOutput output;
             if (displayMode == Display.None)
