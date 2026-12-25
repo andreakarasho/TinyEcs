@@ -345,6 +345,13 @@ var current = app.GetState<GameState>();
 - States are owned by `App`. Use `app.AddState<T>()`, `app.SetState<T>()`, `app.GetState<T>()`, `app.HasState<T>()` for direct access.
 - Inside systems, prefer the typed system params: `Res<State<GameState>>` exposes the current/previous values (`state.Value.Current`), and `ResMut<NextState<GameState>>` queues transitions (`next.Value.Set(GameState.Playing)`) that apply after the frame.
 
+### On demand, derived states, removals, maths, diagnostics (`docs/bevy.md`)
+- `OnDemandSystems.cs`: `app.RegisterSystem` → `SystemId`; `Commands.RunSystem` queues it, `App.RunAskedSystems` runs it wherever commands have been applied. A new place that ends a deferred scope calls it too.
+- `DerivedStates.cs`: `app.AddComputedState`, `app.AddSubState`. Sources come first, so registration order is the order to compute in. With one of them all exits run before all enters.
+- `RemovedComponents<T>`: a log for each type that a system asks for. A parameter that must know when its system is added, not first run, is an `IAddedParam`.
+- `Curves/`, `Bounding/`: maths without plugin or renderer, in the namespace `TinyEcs.Bevy` (one that ends in `Math` would hide `System.Math`). `Render`'s `Aabb` is a component and another thing.
+- `Diagnostics.cs`: `DiagnosticsStore`, `app.RegisterDiagnostic` and the plugins for frame times, entity count and the log.
+
 ### Plugins
 ```csharp
 struct PhysicsPlugin : IPlugin
