@@ -127,6 +127,13 @@ internal static class PbrShader
 			perceptual_roughness: f32,
 			metallic: f32,
 			reflectance: vec3f,
+		#ifdef CLEARCOAT
+			clearcoat: f32,
+			clearcoat_perceptual_roughness: f32,
+		#endif
+		#ifdef ANISOTROPY
+			anisotropy_strength: f32,
+		#endif
 		}
 
 		struct PbrInput {
@@ -141,11 +148,33 @@ internal static class PbrShader
 			V: vec3f,
 			// Whether the fog of the camera hides it. Without a world_position it does not.
 			fog: bool,
+		#ifdef CLEARCOAT
+			// The normal of the clearcoat.
+			clearcoat_N: vec3f,
+		#endif
+		#ifdef ANISOTROPY
+			// Along the surface, to where highlights are long. Zero when nobody knows.
+			anisotropy_T: vec3f,
+		#endif
 		}
 
 		fn pbr_input_new() -> PbrInput {
-			let material = StandardMaterial(vec4f(1), vec4f(0, 0, 0, 1), 0.5, 0, vec3f(0.5));
-			return PbrInput(material, vec3f(1), vec4f(0), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0), true);
+			let material = StandardMaterial(vec4f(1), vec4f(0, 0, 0, 1), 0.5, 0, vec3f(0.5),
+		#ifdef CLEARCOAT
+				0, 0.5,
+		#endif
+		#ifdef ANISOTROPY
+				0,
+		#endif
+			);
+			return PbrInput(material, vec3f(1), vec4f(0), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0), true,
+		#ifdef CLEARCOAT
+				vec3f(0, 0, 1),
+		#endif
+		#ifdef ANISOTROPY
+				vec3f(0),
+		#endif
+			);
 		}
 
 		fn calculate_view(world_position: vec4f) -> vec3f {
@@ -167,18 +196,40 @@ internal static class PbrShader
 			F0_dielectric: vec3f,
 			F0_metallic: vec3f,
 			metallic: f32,
+		#ifdef CLEARCOAT
+			clearcoat: f32,
+			clearcoat_N: vec3f,
+			clearcoat_NdotV: f32,
+			clearcoat_roughness: f32,
+			// What the clearcoat lets through of light from everywhere.
+			below_clearcoat: f32,
+		#endif
+		#ifdef ANISOTROPY
+			anisotropy: f32,
+			// With N the axes of the highlight, the first its long one.
+			Ta: vec3f,
+			Ba: vec3f,
+		#endif
 		}
 
 		struct DerivedLightingInput {
 			NdotL: f32,
 			NdotH: f32,
 			LdotH: f32,
+		#ifdef ANISOTROPY
+			H: vec3f,
+			L: vec3f,
+		#endif
 		}
 
 		fn derive_lighting_input(N: vec3f, V: vec3f, L: vec3f) -> DerivedLightingInput {
 			// Zero for a light right behind the surface.
 			let H = normalize_or_zero(L + V);
-			return DerivedLightingInput(saturate(dot(N, L)), saturate(dot(N, H)), saturate(dot(L, H)));
+			return DerivedLightingInput(saturate(dot(N, L)), saturate(dot(N, H)), saturate(dot(L, H)),
+		#ifdef ANISOTROPY
+				H, L,
+		#endif
+			);
 		}
 
 		fn getDistanceAttenuation(distance_square: f32, inverse_range_squared: f32) -> f32 {
@@ -234,12 +285,61 @@ internal static class PbrShader
 			return clamped * clamped;
 		}
 
+		#ifdef ANISOTROPY
+		fn D_GGX_anisotropic(at: f32, ab: f32, NdotH: f32, TdotH: f32, BdotH: f32) -> f32 {
+			let a2 = at * ab;
+			let f = vec3f(ab * TdotH, at * BdotH, a2 * NdotH);
+			let w2 = a2 / max(dot(f, f), 1e-10);
+			return a2 * w2 * w2 * 0.31830989;
+		}
+
+		fn V_GGX_anisotropic(at: f32, ab: f32, NdotL: f32, NdotV: f32, TdotL: f32, BdotL: f32, TdotV: f32, BdotV: f32) -> f32 {
+			let lambda_v = NdotL * length(vec3f(at * TdotV, ab * BdotV, NdotV));
+			let lambda_l = NdotV * length(vec3f(at * TdotL, ab * BdotL, NdotL));
+			return saturate(0.5 / (lambda_v + lambda_l));
+		}
+		#endif
+
 		fn specular(input: LightingInput, derived: DerivedLightingInput, roughness: f32, intensity: f32) -> vec3f {
+		#ifdef ANISOTROPY
+			// (own) As KHR_materials_anisotropy has it, so that a strength of 0 is no anisotropy: Bevy squares the roughness once more.
+			let at = mix(roughness, 1.0, input.anisotropy * input.anisotropy);
+			let D = D_GGX_anisotropic(at, roughness, derived.NdotH, dot(input.Ta, derived.H), dot(input.Ba, derived.H));
+			let V = V_GGX_anisotropic(at, roughness, derived.NdotL, input.NdotV, dot(input.Ta, derived.L), dot(input.Ba, derived.L), dot(input.Ta, input.V), dot(input.Ba, input.V));
+		#else
 			let D = D_GGX(roughness, derived.NdotH);
 			let V = V_SmithGGXCorrelated(roughness, input.NdotV, derived.NdotL);
+		#endif
 			// The last factor is for light that is reflected more than once in the rough of the surface.
 			return intensity * D * V * fresnel(input.F0, derived.LdotH) * (1 + input.F0 * (1 / (input.F_ab.x + input.F_ab.y) - 1));
 		}
+
+		#ifdef CLEARCOAT
+		// Of the light that comes from L, the share that the clearcoat keeps from what is below it, and what it mirrors itself.
+		fn specular_clearcoat(input: LightingInput, L: vec3f, roughness: f32, intensity: f32) -> vec2f {
+			let derived = derive_lighting_input(input.clearcoat_N, input.V, L);
+			// By Kelemen: simpler than that of the surface.
+			let V = 0.25 / max(derived.LdotH * derived.LdotH, 1e-8);
+			let Fc = F_Schlick(0.04, 1, derived.LdotH) * input.clearcoat;
+			return vec2f(Fc, intensity * D_GGX(roughness, derived.NdotH) * V * Fc * derived.NdotL);
+		}
+
+		// The same of a light that is a ball, for which point_light finds the highlight as it does here.
+		fn tinyecs_point_clearcoat(light: PointLight, input: LightingInput, light_to_frag: vec3f, distance: f32) -> vec2f {
+			let R = reflect(-input.V, input.clearcoat_N);
+			let center_to_ray = max(dot(light_to_frag, R), 0.0001) * R - light_to_frag;
+			let L = normalize_or_zero(light_to_frag + center_to_ray * saturate(light.radius / max(length(center_to_ray), 0.000001)));
+			let a = input.clearcoat_roughness;
+			let a_prime = saturate(a + light.radius / (2 * distance));
+			let remap = (1 - a) * (1 - a);
+			var coat = specular_clearcoat(input, L, mix(a, a_prime, 1 - remap * remap), (a / a_prime) * (a / a_prime));
+			if (light.radius > 0) {
+				let NdotL = saturate(dot(input.clearcoat_N, L));
+				coat.y *= saturate(NdotL / max(NdotL + light.radius * light.radius / (distance * distance), 0.0001));
+			}
+			return coat;
+		}
+		#endif
 
 		fn point_light(light: PointLight, input: LightingInput) -> vec3f {
 			let light_to_frag = light.position - input.P;
@@ -263,15 +363,26 @@ internal static class PbrShader
 			let derived = derive_lighting_input(input.N, input.V, L);
 			let diffuse = input.diffuse_color * Fd_Burley(input, derived);
 			let cone = saturate(dot(light.direction, -L) * light.cone_scale + light.cone_offset);
+		#ifdef CLEARCOAT
+			let coat = tinyecs_point_clearcoat(light, input, light_to_frag, distance);
+			return ((diffuse * derived.NdotL + specular_light * derived_specular.NdotL * (1 - coat.x)) * (1 - coat.x) + coat.y) * light.color
+				* getDistanceAttenuation(distance_square, light.inverse_square_range) * cone * cone;
+		#else
 			return (diffuse * derived.NdotL + specular_light * derived_specular.NdotL) * light.color
 				* getDistanceAttenuation(distance_square, light.inverse_square_range) * cone * cone;
+		#endif
 		}
 
 		fn directional_light(light_id: u32, input: LightingInput) -> vec3f {
 			let light = &lights.directional[light_id];
 			let derived = derive_lighting_input(input.N, input.V, (*light).direction_to_light);
 			let diffuse = input.diffuse_color * Fd_Burley(input, derived);
+		#ifdef CLEARCOAT
+			let coat = specular_clearcoat(input, (*light).direction_to_light, input.clearcoat_roughness, 1);
+			return ((diffuse + specular(input, derived, input.roughness, 1) * (1 - coat.x)) * (1 - coat.x) * derived.NdotL + coat.y) * (*light).color;
+		#else
 			return (diffuse + specular(input, derived, input.roughness, 1)) * derived.NdotL * (*light).color;
+		#endif
 		}
 
 		fn ambient_light(input: LightingInput, occlusion: vec3f) -> vec3f {
@@ -293,8 +404,27 @@ internal static class PbrShader
 			return FssEss * Favg / (1 - Ems * Favg) * Ems;
 		}
 
+		#ifdef ANISOTROPY
+		// What is around is not looked up along the highlight: another normal has to do for all of it.
+		fn bend_normal_for_anisotropy(straight: LightingInput) -> LightingInput {
+			var input = straight;
+			let bent = normalize_or_zero(cross(cross(input.Ba, input.V), input.Ba));
+			let factor = 1 - input.anisotropy * (1 - input.roughness);
+			// Both are of length 1, but may cancel out.
+			let N = mix(bent, input.N, factor * factor * factor * factor);
+			input.N = select(input.N, normalize(N), dot(N, N) > 0.0001);
+			input.R = normalize_or_zero(mix(reflect(-input.V, input.N), input.N, input.roughness * input.roughness));
+			return input;
+		}
+		#endif
+
 		// https://www.jcgt.org/published/0008/01/03/paper.pdf
+		#ifdef ANISOTROPY
+		fn tinyecs_environment_map_light(straight: LightingInput, perceptual_roughness: f32, occlusion: vec3f, specular_occlusion: f32) -> vec3f {
+			let input = bend_normal_for_anisotropy(straight);
+		#else
 		fn tinyecs_environment_map_light(input: LightingInput, perceptual_roughness: f32, occlusion: vec3f, specular_occlusion: f32) -> vec3f {
+		#endif
 			if (lights.environment_levels == 0) {
 				return vec3f(0);
 			}
@@ -315,8 +445,29 @@ internal static class PbrShader
 			let FmsEms_dielectric = tinyecs_multiscatter(input.F0_dielectric, FssEss_dielectric, Ems);
 			let FmsEms = mix(FmsEms_dielectric, tinyecs_multiscatter(input.F0_metallic, FssEss_metallic, Ems), input.metallic);
 			let kD = input.diffuse_color * (1 - (FssEss_dielectric + FmsEms_dielectric));
+		#ifdef CLEARCOAT
+			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance * specular_occlusion * input.below_clearcoat)
+				* input.below_clearcoat * lights.environment_intensity;
+		#else
 			return ((FmsEms + kD) * irradiance * occlusion + mix(FssEss_dielectric, FssEss_metallic, input.metallic) * radiance * specular_occlusion) * lights.environment_intensity;
+		#endif
 		}
+
+		#ifdef CLEARCOAT
+		// What the clearcoat mirrors of the surroundings.
+		fn tinyecs_clearcoat_environment(input: LightingInput, perceptual_roughness: f32) -> vec3f {
+			if (lights.environment_levels == 0) {
+				return vec3f(0);
+			}
+			let smoothness = saturate(1 - input.clearcoat_roughness);
+			let R = reflect(-input.V, input.clearcoat_N);
+			let towards = tinyecs_to_environment(mix(input.clearcoat_N, R, smoothness * (sqrt(smoothness) + input.clearcoat_roughness)));
+			let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
+			let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level)).rgb;
+			let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level) + 1).rgb;
+			return mix(sharp, blurred, fract(level)) * (1 - input.below_clearcoat) * lights.environment_intensity;
+		}
+		#endif
 
 		// How much light of each sun gets to the surface: looked up once, for its light and for the fog.
 		var<private> tinyecs_sun_shadows: vec4f;
@@ -380,6 +531,25 @@ internal static class PbrShader
 			input.metallic = metallic;
 			input.F0 = mix(input.F0_dielectric, input.F0_metallic, metallic);
 			input.F_ab = F_AB(in.material.perceptual_roughness, NdotV);
+		#ifdef CLEARCOAT
+			input.clearcoat = in.material.clearcoat;
+			input.clearcoat_N = in.clearcoat_N;
+			input.clearcoat_NdotV = clamp(dot(in.clearcoat_N, in.V), 0.0001, 1.0);
+			input.clearcoat_roughness = perceptualRoughnessToRoughness(in.material.clearcoat_perceptual_roughness);
+			input.below_clearcoat = 1 - F_Schlick(0.04, 1, input.clearcoat_NdotV) * in.material.clearcoat;
+		#endif
+		#ifdef ANISOTROPY
+			// (own) At a right angle to the normal that is lit, also when a normal map tilts that.
+			var along = in.anisotropy_T - in.N * dot(in.N, in.anisotropy_T);
+			input.anisotropy = in.material.anisotropy_strength;
+			if (dot(along, along) < 1e-6) {
+				// Of a mesh without tangents: nowhere.
+				input.anisotropy = 0;
+				along = cross(in.N, select(vec3f(1, 0, 0), vec3f(0, 1, 0), abs(in.N.x) > 0.7));
+			}
+			input.Ta = normalize(along);
+			input.Ba = cross(in.N, input.Ta);
+		#endif
 
 			let world_normal = normalize_or_zero(in.world_normal);
 			var visibility = 1.0;
@@ -403,6 +573,9 @@ internal static class PbrShader
 				specular_occlusion = saturate(pow(NdotV + visibility, exp2(-16 * input.roughness - 1)) - 1 + visibility);
 			}
 			var light = ambient_light(input, diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, diffuse_occlusion, specular_occlusion);
+		#ifdef CLEARCOAT
+			light += tinyecs_clearcoat_environment(input, in.material.clearcoat_perceptual_roughness) * specular_occlusion;
+		#endif
 			let cluster = tinyecs_clusters[tinyecs_cluster_of(in.world_position)];
 			let first_other = cluster.first + cluster.casters;
 			var index = cluster.first;
@@ -431,7 +604,11 @@ internal static class PbrShader
 		#endif
 				light += shone;
 			}
+		#ifdef CLEARCOAT
+			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a) * input.below_clearcoat;
+		#else
 			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a);
+		#endif
 			return vec4f(view.exposure * light + emissive, base_color.a);
 		}
 
@@ -523,6 +700,16 @@ internal static class PbrShader
 		@group(2) @binding(2) var base_color_sampler: sampler;
 		@group(2) @binding(9) var normal_map_texture: texture_2d<f32>;
 		@group(2) @binding(10) var normal_map_sampler: sampler;
+		#ifdef MORE_OF_IT
+		struct MoreOfIt {
+			clearcoat: f32,
+			clearcoat_perceptual_roughness: f32,
+			// The cosine and the sine of its rotation.
+			anisotropy_direction: vec2f,
+			anisotropy_strength: f32,
+		}
+		@group(2) @binding(11) var<uniform> more: MoreOfIt;
+		#endif
 
 		fn is_set(flag: u32) -> bool {
 			return (material.flags & flag) != 0;
@@ -576,6 +763,23 @@ internal static class PbrShader
 		@group(2) @binding(7) var occlusion_texture: texture_2d<f32>;
 		@group(2) @binding(8) var occlusion_sampler: sampler;
 
+		#ifdef CLEARCOAT_TEXTURE
+		@group(2) @binding(12) var clearcoat_texture: texture_2d<f32>;
+		@group(2) @binding(13) var clearcoat_sampler: sampler;
+		#endif
+		#ifdef CLEARCOAT_ROUGHNESS_TEXTURE
+		@group(2) @binding(14) var clearcoat_roughness_texture: texture_2d<f32>;
+		@group(2) @binding(15) var clearcoat_roughness_sampler: sampler;
+		#endif
+		#ifdef CLEARCOAT_NORMAL_MAP
+		@group(2) @binding(16) var clearcoat_normal_texture: texture_2d<f32>;
+		@group(2) @binding(17) var clearcoat_normal_sampler: sampler;
+		#endif
+		#ifdef ANISOTROPY_TEXTURE
+		@group(2) @binding(18) var anisotropy_texture: texture_2d<f32>;
+		@group(2) @binding(19) var anisotropy_sampler: sampler;
+		#endif
+
 		fn mip_bias() -> f32 {
 			return lights.mip_bias;
 		}
@@ -602,6 +806,37 @@ internal static class PbrShader
 				let normal = surface_normal(in, uv);
 				// At the tip of a cone there is none: as if it faced the camera.
 				pbr_input.N = select(pbr_input.V, normalize(normal) * side, dot(normal, normal) > 0);
+		#ifdef CLEARCOAT
+				pbr_input.material.clearcoat = more.clearcoat;
+				pbr_input.material.clearcoat_perceptual_roughness = more.clearcoat_perceptual_roughness;
+		#ifdef CLEARCOAT_TEXTURE
+				pbr_input.material.clearcoat *= textureSampleBias(clearcoat_texture, clearcoat_sampler, uv, mip_bias()).r;
+		#endif
+		#ifdef CLEARCOAT_ROUGHNESS_TEXTURE
+				pbr_input.material.clearcoat_perceptual_roughness *= textureSampleBias(clearcoat_roughness_texture, clearcoat_roughness_sampler, uv, mip_bias()).g;
+		#endif
+				// Of the mesh, not of the normal map: what is under a clearcoat does not show in it.
+				var clearcoat_normal = in.world_normal;
+		#ifdef CLEARCOAT_NORMAL_MAP
+				if (any(in.world_tangent.xyz != vec3f(0))) {
+					var tilt = textureSampleBias(clearcoat_normal_texture, clearcoat_normal_sampler, uv, mip_bias()).xyz * 2 - 1;
+					tilt.y *= select(1.0, -1.0, is_set(FLIP_NORMAL_MAP_Y));
+					clearcoat_normal = tilt.x * in.world_tangent.xyz + tilt.y * in.world_tangent.w * cross(in.world_normal, in.world_tangent.xyz) + tilt.z * in.world_normal;
+				}
+		#endif
+				pbr_input.clearcoat_N = select(pbr_input.V, normalize(clearcoat_normal) * side, dot(clearcoat_normal, clearcoat_normal) > 0);
+		#endif
+		#ifdef ANISOTROPY
+				pbr_input.material.anisotropy_strength = more.anisotropy_strength;
+				var direction = more.anisotropy_direction;
+		#ifdef ANISOTROPY_TEXTURE
+				let anisotropy = textureSampleBias(anisotropy_texture, anisotropy_sampler, uv, mip_bias()).rgb;
+				let turned = anisotropy.rg * 2 - 1;
+				direction = vec2f(direction.x * turned.x - direction.y * turned.y, direction.y * turned.x + direction.x * turned.y);
+				pbr_input.material.anisotropy_strength *= anisotropy.b;
+		#endif
+				pbr_input.anisotropy_T = direction.x * in.world_tangent.xyz + direction.y * in.world_tangent.w * cross(in.world_normal, in.world_tangent.xyz);
+		#endif
 				pbr_input.material.base_color = alpha_discard(base_color);
 			}
 			// Once for lit and unlit, and one way out: Direct3D compiles every place where a function is called anew.

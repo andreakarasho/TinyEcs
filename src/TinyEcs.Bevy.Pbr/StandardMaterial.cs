@@ -35,6 +35,30 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		Fog = 16,
 	}
 
+	// What is in the shaders only when it is used, as MoreOfIt there.
+	[StructLayout(LayoutKind.Sequential)]
+	private struct More
+	{
+		public float Clearcoat;
+		public float ClearcoatPerceptualRoughness;
+		public Vector2 AnisotropyDirection;
+		public float AnisotropyStrength;
+	}
+
+	// The bits of IMaterial.Features. Each defines its name in s_features.
+	[Flags]
+	private enum Features : uint
+	{
+		Clearcoat = 1,
+		ClearcoatTexture = 2,
+		ClearcoatRoughnessTexture = 4,
+		ClearcoatNormalMap = 8,
+		Anisotropy = 16,
+		AnisotropyTexture = 32,
+	}
+
+	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE"];
+
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
 	/// <summary>Laid over the mesh by its UVs.</summary>
@@ -67,6 +91,23 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public bool Unlit;
 	/// <summary>Whether it is hidden by the <see cref="DistanceFog"/> of a camera, <see cref="Unlit"/> or not. True.</summary>
 	public bool FogEnabled;
+	/// <summary>How strong a clear layer over the surface is, as of the paint of a car: from 0, for none, to 1. It mirrors by itself. 0.</summary>
+	/// <remarks>What a clearcoat takes is in the shader only while this is above 0: do not let it get there while playing, as the shader is made anew then. So it is for <see cref="AnisotropyStrength"/>.</remarks>
+	public float Clearcoat;
+	/// <summary>Multiplies <see cref="Clearcoat"/> by its red. A linear image.</summary>
+	public Handle<Image> ClearcoatTexture;
+	/// <summary>Of the clearcoat, from 0 to 1. 0.5.</summary>
+	public float ClearcoatPerceptualRoughness;
+	/// <summary>Multiplies <see cref="ClearcoatPerceptualRoughness"/> by its green. A linear image.</summary>
+	public Handle<Image> ClearcoatRoughnessTexture;
+	/// <summary>Tilts the normals of the clearcoat, which <see cref="NormalMapTexture"/> does not. A linear image, for a mesh with <see cref="Mesh.Tangents"/>.</summary>
+	public Handle<Image> ClearcoatNormalTexture;
+	/// <summary>How far highlights are drawn out along the surface, as on brushed metal: from 0, for not at all, to 1. For a mesh with <see cref="Mesh.Tangents"/>. 0.</summary>
+	public float AnisotropyStrength;
+	/// <summary>To where they are drawn out, in radians from the tangent towards the bitangent. 0.</summary>
+	public float AnisotropyRotation;
+	/// <summary>Its red and green are that direction, from -1 to 1, which <see cref="AnisotropyRotation"/> turns, and its blue multiplies <see cref="AnisotropyStrength"/>. A linear image.</summary>
+	public Handle<Image> AnisotropyTexture;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -77,7 +118,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public StandardMaterial()
 	{
 		BaseColor = SpecularTint = Color.White;
-		PerceptualRoughness = Reflectance = 0.5f;
+		PerceptualRoughness = Reflectance = ClearcoatPerceptualRoughness = 0.5f;
 		CullMode = CullMode.Back;
 		FogEnabled = true;
 		UvTransform = Matrix3x2.Identity;
@@ -98,7 +139,29 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	/// <summary>One of this image.</summary>
 	public static implicit operator StandardMaterial(Handle<Image> image) => new() { BaseColorTexture = image };
 
-	readonly bool IMaterial<StandardMaterial>.NeedsTangents => !Unlit && NormalMapTexture != default;
+	readonly bool IMaterial<StandardMaterial>.NeedsTangents => !Unlit && NormalMapTexture != default || (Used & (Features.ClearcoatNormalMap | Features.Anisotropy)) != 0;
+
+	readonly uint IMaterial<StandardMaterial>.Features => (uint)Used;
+
+	static string[] IMaterial<StandardMaterial>.DefinesOf(uint features) => ["MORE_OF_IT", .. s_features.Where((_, i) => (features >> i & 1) != 0)];
+
+	private readonly Features Used
+	{
+		get
+		{
+			Features used = 0;
+			if (Unlit)
+				return used;
+			if (Clearcoat > 0)
+			{
+				used |= Features.Clearcoat | (ClearcoatTexture != default ? Features.ClearcoatTexture : 0) | (ClearcoatRoughnessTexture != default ? Features.ClearcoatRoughnessTexture : 0)
+					| (ClearcoatNormalTexture != default ? Features.ClearcoatNormalMap : 0);
+			}
+			if (AnisotropyStrength > 0)
+				used |= Features.Anisotropy | (AnisotropyTexture != default ? Features.AnisotropyTexture : 0);
+			return used;
+		}
+	}
 
 	/// <inheritdoc/>
 	public readonly void Bind(ref BindGroupBuilder builder)
@@ -120,6 +183,26 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		BindTexture(ref builder, 5, EmissiveTexture);
 		BindTexture(ref builder, 7, OcclusionTexture);
 		BindTexture(ref builder, 9, NormalMapTexture);
+		var used = Used;
+		if (used == 0)
+			return;
+		builder.Uniform(11, new More
+		{
+			Clearcoat = Clearcoat,
+			ClearcoatPerceptualRoughness = ClearcoatPerceptualRoughness,
+			AnisotropyDirection = new(MathF.Cos(AnisotropyRotation), MathF.Sin(AnisotropyRotation)),
+			AnisotropyStrength = AnisotropyStrength,
+		});
+		BindIf(ref builder, used, Features.ClearcoatTexture, 12, ClearcoatTexture);
+		BindIf(ref builder, used, Features.ClearcoatRoughnessTexture, 14, ClearcoatRoughnessTexture);
+		BindIf(ref builder, used, Features.ClearcoatNormalMap, 16, ClearcoatNormalTexture);
+		BindIf(ref builder, used, Features.AnisotropyTexture, 18, AnisotropyTexture);
+	}
+
+	private readonly void BindIf(ref BindGroupBuilder builder, Features used, Features feature, uint binding, Handle<Image> image)
+	{
+		if ((used & feature) != 0)
+			BindTexture(ref builder, binding, image);
 	}
 
 	private readonly void BindTexture(ref BindGroupBuilder builder, uint binding, Handle<Image> image)

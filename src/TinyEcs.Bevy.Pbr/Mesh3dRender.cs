@@ -17,10 +17,12 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 		var box = s_box ??= default(T);
 		Unsafe.Unbox<T>(box) = material;
 		var alpha = box.AlphaMode;
-		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents };
+		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents, Features = box.Features };
 	}
 
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
+
+	public static string[] DefinesOf(uint features) => T.DefinesOf(features);
 }
 
 /// <summary>
@@ -59,8 +61,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	// Of bent meshes; null for the others.
 	private readonly SkinMatrices? _skins;
 	private readonly MorphLists _faces;
-	// The usual ones; of the prepass; of those with NotShadowReceiver; of those that the prepass left out; and of those that are both.
-	private readonly int[] _usual, _prepass, _unshadowed, _unoccluded, _unshadowedUnoccluded;
+	private readonly List<Variant?> _variants = [];
 	private readonly int _drawer;
 	private readonly App _game;
 	private readonly GpuBuffer<MeshInstance> _instances = new("3D meshes", BufferUsage.Vertex);
@@ -88,9 +89,21 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	private readonly Action<int, int> _cullBlended;
 	private MeshList<T> _list;
 	private List<ExtractedView> _views = [];
-	// Of bent ones, for all but the prepass; and that of the prepass.
-	private int _litLayout = -1, _depthLayout = -1, _prepassLayout = -1;
 	private bool _reportedPrepassShader;
+
+	/// <summary>What this adds to a <see cref="MaterialVariant"/>.</summary>
+	/// <param name="Usual">The defines, by <see cref="AlphaKind"/>.</param>
+	/// <param name="Prepass">Of the prepass.</param>
+	/// <param name="Unshadowed">Of those with <see cref="NotShadowReceiver"/>.</param>
+	/// <param name="Unoccluded">Of those that the prepass left out.</param>
+	/// <param name="UnshadowedUnoccluded">Of those that are both.</param>
+	/// <param name="LitLayout">For the colours.</param>
+	/// <param name="DepthLayout">For shadow maps.</param>
+	private sealed record Variant(int[] Usual, int[] Prepass, int[] Unshadowed, int[] Unoccluded, int[] UnshadowedUnoccluded, int LitLayout, int DepthLayout)
+	{
+		/// <summary>Once there is a prepass.</summary>
+		public int PrepassLayout = -1;
+	}
 
 	/// <summary>Whether the GPU found in the last frame what its views see; else the CPU did.</summary>
 	public bool IsOnGpu { get; private set; }
@@ -117,15 +130,25 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var shaders = render.App.GetResource<Mesh3dShaders>();
 		_vertexShader = vertexShader == default ? shaders.Vertex : vertexShader;
 		(_fragmentShader, _prepassFragmentShader, _wholePrepassShader) = (fragmentShader, prepassFragmentShader, shaders.Prepass);
-		string[] skinned = skins is null ? [] : ["SKINNED"];
-		_usual = skins is null ? _materials.Defines : _materials.AddDefines(skinned);
-		(_prepass, _unshadowed) = (_materials.AddDefines(["PREPASS", .. skinned]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", .. skinned]));
-		(_unoccluded, _unshadowedUnoccluded) = (_materials.AddDefines(["NO_OCCLUSION", .. skinned]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", "NO_OCCLUSION", .. skinned]));
 		_drawer = render.App.GetResource<RenderPhases>().AddDrawer(this);
 	}
 
 	// What has the material can be drawn. Of a material that has something in the list this is asked in each frame before its threads ask, so that they make no bind group.
 	private bool IsReady(GpuMaterials<T, Kind3d<T>>.Material material) => _materials.IsReady(material) && (_skins is null || _materials.TryBindJoints(material));
+
+	// Of a material that is ready.
+	private Variant VariantOf(GpuMaterials<T, Kind3d<T>>.Material material)
+	{
+		var of = material.Variant;
+		while (_variants.Count <= of.Number)
+			_variants.Add(null);
+		if (_variants[of.Number] is { } variant)
+			return variant;
+		string[] names = _skins is null ? of.Names : ["SKINNED", .. of.Names];
+		return _variants[of.Number] = new(_skins is null ? of.Defines : _materials.AddDefines(names), _materials.AddDefines(["PREPASS", .. names]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", .. names]),
+			_materials.AddDefines(["NO_OCCLUSION", .. names]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", "NO_OCCLUSION", .. names]),
+			_skins is null ? of.Layout : _materials.AddLayout(of, [_lights.Layout], s_bent, withJoints: true), _skins is null ? of.DepthLayout : _materials.AddLayout(of, [], s_bent, withJoints: true));
+	}
 
 	private bool HasBefore => _skins is not null || _prepasses.IsWanted;
 
@@ -158,8 +181,6 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		}
 		if (ready == 0)
 			return;
-		if (_skins is not null && _litLayout < 0)
-			(_litLayout, _depthLayout) = (_materials.AddLayout([_lights.Layout], s_bent, withJoints: true), _materials.AddLayout([], s_bent, withJoints: true));
 		_culled.Clear();
 		_numbers.Clear();
 		_eyes.Clear();
@@ -404,23 +425,23 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var hasDepth = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask;
 		// Where the prepass has something else, the occlusion is of that.
 		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && !TryGetPrepass(material, mirrored, samples, out _);
+		var variant = VariantOf(material);
 		var defines = (isUnshadowed, isLeftOut) switch
 		{
-			(false, false) => _usual[(int)traits.Alpha],
-			(true, false) => _unshadowed[(int)traits.Alpha],
-			(false, true) => _unoccluded[(int)traits.Alpha],
-			_ => _unshadowedUnoccluded[(int)traits.Alpha],
+			(false, false) => variant.Usual,
+			(true, false) => variant.Unshadowed,
+			(false, true) => variant.Unoccluded,
+			_ => variant.UnshadowedUnoccluded,
 		};
 		// apply_alpha_mode multiplies by alpha, whatever the mode.
-		return new(_vertexShader, _fragmentShader, defines, _skins is null ? _materials.Layout : _litLayout,
-			format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias);
+		return new(_vertexShader, _fragmentShader, defines[(int)traits.Alpha], variant.LitLayout, format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias);
 	}
 
 	private bool TryGetShadow(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, in RenderPass pass, out PipelineId pipeline)
 	{
-		var traits = material.Traits;
+		var (traits, variant) = (material.Traits, VariantOf(material));
 		// An opaque one has nothing to leave out of its shadow.
-		return _materials.TryGetPipeline(new(_vertexShader, traits.Alpha == AlphaKind.Opaque ? default : _prepassFragmentShader, _usual[(int)traits.Alpha], _skins is null ? _materials.DepthLayout : _depthLayout,
+		return _materials.TryGetPipeline(new(_vertexShader, traits.Alpha == AlphaKind.Opaque ? default : _prepassFragmentShader, variant.Usual[(int)traits.Alpha], variant.DepthLayout,
 			pass.Format, pass.Samples, BlendMode.DepthOnly, traits.Cull, mirrored, ClampsDepth: pass.ClampsDepth), out pipeline);
 	}
 
@@ -431,8 +452,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		// Refused by the GPU.
 		if (BufferOfBefore.IsNull)
 			return false;
-		var traits = material.Traits;
-		var (shader, defines) = (_prepassFragmentShader, _prepass[(int)traits.Alpha]);
+		var (traits, variant) = (material.Traits, VariantOf(material));
+		var (shader, defines) = (_prepassFragmentShader, variant.Prepass[(int)traits.Alpha]);
 		if (shader == default || !_pipelines.ReturnsSomething(shader, defines))
 		{
 			if (traits.Alpha != AlphaKind.Opaque)
@@ -448,10 +469,10 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 			}
 			shader = _wholePrepassShader;
 		}
-		if (_prepassLayout < 0)
-			_prepassLayout = _materials.AddLayout([_prepasses.Layout], _skins is null ? [.. Buffers, s_before] : s_bent, withJoints: _skins is not null);
+		if (variant.PrepassLayout < 0)
+			variant.PrepassLayout = _materials.AddLayout(material.Variant, [_prepasses.Layout], _skins is null ? [.. Buffers, s_before] : s_bent, withJoints: _skins is not null);
 		// In all that settles the depth as the pipeline of the main pass.
-		return _materials.TryGetPipeline(new(_vertexShader, shader, defines, _prepassLayout, Prepasses.NormalFormat, samples, BlendMode.Opaque, traits.Cull, mirrored, (int)traits.DepthBias,
+		return _materials.TryGetPipeline(new(_vertexShader, shader, defines, variant.PrepassLayout, Prepasses.NormalFormat, samples, BlendMode.Opaque, traits.Cull, mirrored, (int)traits.DepthBias,
 			Second: Prepasses.MotionFormat), out pipeline, "Its pipeline for the prepass could not be made: what has this material is left out of that, and drawn all the same.");
 	}
 

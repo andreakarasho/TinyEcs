@@ -29,6 +29,12 @@ public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
 	/// <summary>Whether something of it is left out on a mesh without tangents, which is to be reported.</summary>
 	internal bool NeedsTangents => false;
 
+	/// <summary>What of it is used, a bit for each: what is not is left out of its shaders and has no bindings.</summary>
+	internal uint Features => 0;
+
+	/// <summary>What <see cref="Features"/>, when there are any, define in its shaders.</summary>
+	internal static virtual string[] DefinesOf(uint features) => [];
+
 	/// <summary>
 	/// Binds what the shader reads, as <c>@group(2)</c>. The numbers, kinds and order of the bindings are the same
 	/// for every material of the type; another shape is reported, and the material not drawn. While an image

@@ -94,6 +94,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What was defined for the shaders of its pipelines.</summary>
 	public readonly HashSet<string> Defines = [];
 
+	/// <summary>The finished shaders of its pipelines: those of the vertices, and those of the pixels.</summary>
+	public readonly HashSet<string> Shaders = [];
+
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
 
@@ -376,6 +379,8 @@ public sealed class BlankDevice : RenderDevice
 		Defines.UnionWith(pipeline.Vertex.Defines);
 		// One that draws depth alone may have no fragment shader.
 		Defines.UnionWith(pipeline.Fragment.Defines ?? []);
+		Shaders.Add(pipeline.Vertex.Source);
+		Shaders.Add(pipeline.Fragment.Source ?? "");
 		var layouts = Array.ConvertAll(pipeline.Groups, group => Find(group.Value, $"{label}: a pipeline with a layout"));
 		return layouts.Contains(null) ? default : new(Add(new(label) { Format = pipeline.Format, SecondFormat = pipeline.SecondFormat, Layouts = layouts, Buffers = pipeline.Buffers.Length }));
 	}

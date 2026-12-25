@@ -1046,6 +1046,15 @@ public sealed class BlankDeviceTests
 			withTangents.GenerateTangents();
 			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) })
 				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
+			// Each in shaders of its own.
+			foreach (var material in new StandardMaterial[]
+			{
+				new() { Clearcoat = 1 }, new() { Clearcoat = 1, ClearcoatTexture = photo, ClearcoatRoughnessTexture = photo, ClearcoatNormalTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { AnisotropyStrength = 1 }, new() { AnisotropyStrength = 1, AnisotropyTexture = photo, AlphaMode = AlphaMode.Blend },
+			})
+			{
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);
+			}
 		}
 
 		private void Bars()

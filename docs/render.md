@@ -605,6 +605,30 @@ commands.Spawn()
 - `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
 - A metal shows little but what it mirrors: give the camera [a sky and the light from it](#a-sky-and-the-light-from-it).
 
+What follows is in the shader of a material only while it uses it, so nothing else pays for it. Each combination is a shader of its own, for which [DirectX 12 takes a moment](#known-limits) when it is first drawn:
+set the values that turn something on before the game plays, and do not let them reach 0 while it does.
+
+Each texture that a material adds to the five above counts: WebGPU promises 16 to a shader, and lights and those five take 11. Devices of today have room for many more. One that has not refuses the material, which is reported.
+
+### Clearcoat and anisotropy
+
+```csharp
+var paint = materials.Value.Add(new()
+{
+    BaseColor = Color.Srgb(0.5f, 0, 0), PerceptualRoughness = 0.6f,
+    Clearcoat = 1, ClearcoatPerceptualRoughness = 0.1f,
+});
+var ball = Mesh.UvSphere(1);
+ball.GenerateTangents();                       // or its highlight is round, which is reported
+var pan = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.4f, AnisotropyStrength = 0.8f });
+```
+
+- `Clearcoat` is a clear layer over the surface that mirrors by itself, as on the paint of a car. `ClearcoatTexture` (red) multiplies it, and `ClearcoatRoughnessTexture` (green) its roughness.
+  A `NormalMapTexture` does not tilt it: that is what `ClearcoatNormalTexture` is for.
+- `AnisotropyStrength` draws highlights out along the surface, as on brushed metal and hair: along the tangent, or turned from it by `AnisotropyRotation`. `AnisotropyTexture` has the direction in red and green, and multiplies the strength by its blue.
+  Unlike in Bevy a strength near 0 is the same as 0: Bevy squares the roughness once more, which makes the highlight smaller at once.
+- All of these textures are linear: `ImageFormat.Rgba8Unorm`.
+
 ### A 3D material of your own
 
 It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or

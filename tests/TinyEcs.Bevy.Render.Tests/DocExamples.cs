@@ -784,6 +784,40 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void PaintAndBrushedMetal()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		EntityView shown = default;
+		Handle<StandardMaterial> metal = default;
+		h.App.AddSystem((ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var paint = materials.Value.Add(new()
+			{
+				BaseColor = Color.Srgb(0.5f, 0, 0), PerceptualRoughness = 0.6f,
+				Clearcoat = 1, ClearcoatPerceptualRoughness = 0.1f,
+			});
+			var ball = Mesh.UvSphere(1);
+			ball.GenerateTangents();                       // or its highlight is round, which is reported
+			var pan = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.4f, AnisotropyStrength = 0.8f });
+
+			shown = world.Entity().Set(new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2) }).Set(new Mesh3d { Mesh = meshes.Value.Add(ball) }).Set(new MeshMaterial3d<StandardMaterial> { Material = paint });
+			metal = pan;
+		})
+		.InStage(Stage.Startup).SingleThreaded().Build();
+		world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3));
+		world.Entity().Set(new DirectionalLight { Illuminance = 3000 }).Set(Transform.FromXYZ(0, 0, 3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		TwoFrames(h);
+		// A white highlight on red.
+		Assert.True(h.Pixel(32, 32).G > 200 && h.Pixel(40, 32).R > 2 * h.Pixel(40, 32).G, $"{h.Pixel(32, 32)}, {h.Pixel(40, 32)}");
+		shown.Set(new MeshMaterial3d<StandardMaterial> { Material = metal });
+		h.Frame();
+		// Drawn out along the tangent, which goes around the ball, whose poles are above and below.
+		Assert.True(h.Pixel(44, 32).R > h.Pixel(32, 44).R + 30, $"{h.Pixel(44, 32)}, {h.Pixel(32, 44)}");
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
 	public void LampsSeenFromAbove()
 	{
 		using var h = New3d();

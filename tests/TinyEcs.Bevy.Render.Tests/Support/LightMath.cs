@@ -23,22 +23,23 @@ internal static class LightMath
 	/// <param name="p">The point that is lit.</param>
 	/// <param name="light">The light.</param>
 	/// <param name="at">Where the light is.</param>
-	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in PointLight light, in Transform at)
-		=> Ball(m, n, v, at.Translation - p, light.Radius, light.Range) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
+	/// <param name="coat">The normal of the clearcoat, when that is another.</param>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in PointLight light, in Transform at, Vector3? coat = null)
+		=> Ball(m, n, v, at.Translation - p, light.Radius, light.Range, coat ?? n) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
 
-	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform)"/>
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform, Vector3?)"/>
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in SpotLight light, in Transform at)
 	{
 		var outer = MathF.Cos(light.OuterAngle);
 		var cone = Saturate((Vector3.Dot(at.Forward, Vector3.Normalize(p - at.Translation)) - outer) / MathF.Max(MathF.Cos(light.InnerAngle) - outer, 1e-4f));
-		return Ball(m, n, v, at.Translation - p, light.Radius, light.Range) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * cone * cone * Exposure;
+		return Ball(m, n, v, at.Translation - p, light.Radius, light.Range, n) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * cone * cone * Exposure;
 	}
 
-	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform)"/>
-	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in DirectionalLight light, in Transform at)
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform, Vector3?)"/>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in DirectionalLight light, in Transform at, Vector3? coat = null)
 	{
-		var alpha = Alpha(m);
-		return (Diffuse(m, n, v, -at.Forward) + Specular(m, n, v, -at.Forward, alpha, 1)) * Linear(light.Color) * light.Illuminance * Exposure;
+		var (taken, shine) = Coat(m, coat ?? n, v, -at.Forward, Alpha(m.ClearcoatPerceptualRoughness), 1);
+		return Layers(Diffuse(m, n, v, -at.Forward), Specular(m, n, v, -at.Forward, Alpha(m), 1), taken, shine) * Linear(light.Color) * light.Illuminance * Exposure;
 	}
 
 	public static Vector3 Ambient(in StandardMaterial m, Vector3 n, Vector3 v, Color color, float brightness, float occlusion = 1)
@@ -65,7 +66,8 @@ internal static class LightMath
 		var (once, more) = Scattered(F0(m with { Metallic = 0 }));
 		var (onceByMetal, moreByMetal) = Scattered(F0(m with { Metallic = 1 }));
 		var diffuse = DiffuseColor(m) * (Vector3.One - once - more);
-		return (Vector3.Lerp(more, moreByMetal, m.Metallic) + diffuse) * irradiance * occlusion + Vector3.Lerp(once, onceByMetal, m.Metallic) * radiance;
+		var taken = Schlick(0.04f, 1, ToView(n, v)) * m.Clearcoat;
+		return Layers((Vector3.Lerp(more, moreByMetal, m.Metallic) + diffuse) * irradiance * occlusion, Vector3.Lerp(once, onceByMetal, m.Metallic) * radiance, taken) + taken * radiance;
 
 		(Vector3 Once, Vector3 More) Scattered(Vector3 f0)
 		{
@@ -144,22 +146,57 @@ internal static class LightMath
 		}
 	}
 
-	private static Vector3 Ball(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 toLight, float radius, float range)
+	// What gets through a clearcoat that takes a share: what is mirrored goes through it twice. And what it mirrors itself.
+	private static Vector3 Layers(Vector3 diffuse, Vector3 specular, float taken, float shine = 0) => (diffuse + specular * (1 - taken)) * (1 - taken) + new Vector3(shine);
+
+	private static Vector3 Ball(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 toLight, float radius, float range, Vector3 coat)
 	{
 		var distance = toLight.Length();
-		var (alpha, mirrored) = (Alpha(m), Vector3.Reflect(-v, n));
+		var (l, alpha, intensity, share) = Highlight(n, v, Alpha(m), toLight, radius);
+		var specular = Specular(m, n, v, l, alpha, intensity) * share;
+		(l, alpha, intensity, share) = Highlight(coat, v, Alpha(m.ClearcoatPerceptualRoughness), toLight, radius);
+		var (taken, shine) = Coat(m, coat, v, l, alpha, intensity);
+		return Layers(Diffuse(m, n, v, toLight / distance), specular, taken, shine * share) * Falloff(distance, range);
+	}
+
+	private static (Vector3 L, float Alpha, float Intensity, float Share) Highlight(Vector3 n, Vector3 v, float alpha, Vector3 toLight, float radius)
+	{
+		var (distance, share, mirrored) = (toLight.Length(), 1f, Vector3.Reflect(-v, n));
 		// The point of the ball that is nearest to the reflected ray.
 		var beside = mirrored * MathF.Max(Vector3.Dot(toLight, mirrored), 0.0001f) - toLight;
 		var l = Vector3.Normalize(toLight + beside * Saturate(radius / MathF.Max(beside.Length(), 1e-6f)));
 		var wide = Saturate(alpha + radius / (2 * distance));
 		var sharp = MathF.Pow(1 - alpha, 4);
-		var specular = Specular(m, n, v, l, float.Lerp(alpha, wide, 1 - sharp), alpha / wide * (alpha / wide));
 		if (radius > 0)
 		{
 			var toL = Saturate(Vector3.Dot(n, l));
-			specular *= Saturate(toL / MathF.Max(toL + radius * radius / (distance * distance), 1e-4f));
+			share = Saturate(toL / MathF.Max(toL + radius * radius / (distance * distance), 1e-4f));
 		}
-		return (Diffuse(m, n, v, toLight / distance) + specular) * Falloff(distance, range);
+		return (l, float.Lerp(alpha, wide, 1 - sharp), alpha / wide * (alpha / wide), share);
+	}
+
+	// What it takes from what is below it, and what it mirrors, times the cosine.
+	private static (float Taken, float Shine) Coat(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l, float alpha, float intensity)
+	{
+		var h = Vector3.Normalize(l + v);
+		float toH = Saturate(Vector3.Dot(n, h)), a2 = alpha * alpha, lh = Saturate(Vector3.Dot(l, h));
+		var d = a2 / (MathF.PI * MathF.Pow(1 - toH * toH + toH * toH * a2, 2));
+		var taken = Schlick(0.04f, 1, lh) * m.Clearcoat;
+		return (taken, d / (4 * lh * lh) * taken * intensity * Saturate(Vector3.Dot(n, l)));
+	}
+
+	/// <summary>To where the highlights of a wall that faces +Z are drawn out, with tangents along +X.</summary>
+	public static Vector3 Along(in StandardMaterial m) => new(MathF.Cos(m.AnisotropyRotation), MathF.Sin(m.AnisotropyRotation), 0);
+
+	// The distribution and the visibility of KHR_materials_anisotropy, as they are written there.
+	private static (float D, float V) Drawn(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l, Vector3 h, float alpha)
+	{
+		var t = Along(m);
+		var b = Vector3.Cross(n, t);
+		float at = float.Lerp(alpha, 1, m.AnisotropyStrength * m.AnisotropyStrength), toL = Saturate(Vector3.Dot(n, l)), toV = ToView(n, v);
+		var stretched = MathF.Pow(Vector3.Dot(t, h) / at, 2) + MathF.Pow(Vector3.Dot(b, h) / alpha, 2) + MathF.Pow(Vector3.Dot(n, h), 2);
+		float Length(Vector3 w, float up) => MathF.Sqrt(MathF.Pow(at * Vector3.Dot(t, w), 2) + MathF.Pow(alpha * Vector3.Dot(b, w), 2) + up * up);
+		return (1 / (MathF.PI * at * alpha * stretched * stretched), Saturate(0.5f / (toL * Length(v, toV) + toV * Length(l, toL))));
 	}
 
 	// Both times the cosine.
@@ -177,6 +214,8 @@ internal static class LightMath
 		float toL = Saturate(Vector3.Dot(n, l)), toV = ToView(n, v), toH = Saturate(Vector3.Dot(n, h)), a2 = alpha * alpha;
 		var d = a2 / (MathF.PI * MathF.Pow(1 - toH * toH + toH * toH * a2, 2));
 		var g = 0.5f / (toL * MathF.Sqrt(toV * toV * (1 - a2) + a2) + toV * MathF.Sqrt(toL * toL * (1 - a2) + a2));
+		if (m.AnisotropyStrength > 0)
+			(d, g) = Drawn(m, n, v, l, h, alpha);
 		var f0 = F0(m);
 		var power = MathF.Pow(1 - Saturate(Vector3.Dot(l, h)), 5);
 		var f = f0 + (new Vector3(F90(f0)) - f0) * power;
@@ -191,7 +230,8 @@ internal static class LightMath
 		return new(MathF.Max(-1.04f * a + r.Z, 0.00005f), MathF.Max(1.04f * a + r.W, 0.00005f));
 	}
 
-	private static float Alpha(in StandardMaterial m) => MathF.Pow(Math.Clamp(m.PerceptualRoughness, 0.089f, 1), 2);
+	private static float Alpha(in StandardMaterial m) => Alpha(m.PerceptualRoughness);
+	private static float Alpha(float perceptualRoughness) => MathF.Pow(Math.Clamp(perceptualRoughness, 0.089f, 1), 2);
 	private static Vector3 DiffuseColor(in StandardMaterial m) => Linear(m.BaseColor) * (1 - m.Metallic);
 	private static Vector3 F0(in StandardMaterial m)
 	{
