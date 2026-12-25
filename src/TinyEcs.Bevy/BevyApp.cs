@@ -164,7 +164,12 @@ public static class WorldExtensions
 
 internal interface IStateChangeDetector
 {
+	/// <summary>Finds what changed since the last frame, for the two others.</summary>
 	void Detect();
+	void Exit();
+	void Enter();
+	/// <summary>Records what was entered as what the next frame compares with. What was set since is a change of that frame.</summary>
+	void Settle();
 }
 
 internal class AppState
@@ -184,7 +189,7 @@ internal class AppState
 	public ConcurrentDictionary<Type, object> PreviousStates { get; } = new();
 	public HashSet<Type> StatesProcessedThisFrame { get; } = new();
 	// Set since the last frame's end, where Previous catches up with Current.
-	public List<Type> StatesSet { get; } = new();
+	public HashSet<Type> StatesSet { get; } = new();
 	public List<IStateChangeDetector> StateChangeDetectors { get; } = new();
 	public Dictionary<Type, IQueuedStateTransition> PendingStateChanges { get; } = new();
 }
@@ -210,7 +215,16 @@ public sealed class State<TState> where TState : struct, Enum
 		_app = app;
 	}
 
+	/// <summary>Its value. It throws when <see cref="Exists"/> is false.</summary>
 	public TState Current => _app.GetState<TState>();
+
+	/// <summary>False only for a computed state or a sub-state while it is not there.</summary>
+	public bool Exists => _app.HasState<TState>();
+
+	/// <summary>
+	/// What it was before the last change, or its value when there was none. It throws when <see cref="Exists"/> is false,
+	/// but for the frame in which a computed state or a sub-state ends.
+	/// </summary>
 	public TState Previous => _app.GetPreviousState<TState>() ?? _app.GetState<TState>();
 	public bool IsChanged => _app.StateChanged<TState>();
 	public bool IsQueued => _app.HasQueuedState<TState>();
@@ -238,14 +252,14 @@ internal interface IQueuedStateTransition
 
 internal readonly struct QueuedStateTransition<TState> : IQueuedStateTransition where TState : struct, Enum
 {
-	private readonly TState _next;
+	public readonly TState Next;
 
 	public QueuedStateTransition(TState next)
 	{
-		_next = next;
+		Next = next;
 	}
 
-	public void Apply(App app) => app.SetState(_next);
+	public void Apply(App app) => app.StoreState(Next);
 }
 
 internal interface IEventChannel
@@ -954,6 +968,18 @@ public partial class App
 	/// </summary>
 	public void SetState<TState>(TState state) where TState : struct, Enum
 	{
+		lock (_appState.SyncRoot)
+		{
+			if (DerivedStateOf<TState>() is { } derived)
+				derived.Set(state);
+			else
+				StoreState(state);
+			UpdateDerivedStates();
+		}
+	}
+
+	internal void StoreState<TState>(TState state) where TState : struct, Enum
+	{
 		var type = typeof(TState);
 		// Lock kept: the (Previous, Current) pair must be updated atomically so
 		// readers never observe a new Current with a stale Previous. The lock
@@ -1000,6 +1026,7 @@ public partial class App
 	public void QueueState<TState>(TState next) where TState : struct, Enum
 	{
 		var type = typeof(TState);
+		DerivedStateOf<TState>()?.ThrowIfComputed();
 		// Lock kept: this is a multi-step operation that reads the current state and
 		// conditionally writes to PendingStateChanges. It also guards the non-concurrent
 		// PendingStateChanges Dictionary and StatesProcessedThisFrame HashSet.
@@ -1065,7 +1092,7 @@ public partial class App
 		// here we only need the most recent committed values.
 		var type = typeof(TState);
 		if (!_appState.States.TryGetValue(type, out var current))
-			return false;
+			return _appState.PreviousStates.ContainsKey(type);
 
 		if (!_appState.PreviousStates.TryGetValue(type, out var previous))
 			return true;
@@ -1107,6 +1134,8 @@ public partial class App
 
 	public App AddState<TState>(TState initialState) where TState : struct, Enum
 	{
+		if (DerivedStateOf<TState>() != null)
+			throw new InvalidOperationException($"The app has {typeof(TState).Name} already, as a computed state or a sub-state.");
 		SetState(initialState);
 
 		if (!HasResource<State<TState>>())
@@ -1172,7 +1201,7 @@ public partial class App
 	/// </summary>
 	public void RunSchedule(Stage schedule)
 	{
-		if (_runsInProgress > 0 || _world.IsDeferred || _world.IsMerging)
+		if (IsRunning)
 			throw new InvalidOperationException($"Schedule {schedule} cannot run from inside its own app's update, schedules or observers.");
 		if (_stageDescriptorByStage.ContainsKey(schedule) || !_stageRuntimes.ContainsKey(schedule))
 			throw new InvalidOperationException($"{schedule} is not a schedule. Did you call AddSchedule?");
@@ -1190,8 +1219,10 @@ public partial class App
 		}
 	}
 
-	// Frames and schedules of this app being run.
+	// Frames, schedules and systems on demand of this app being run.
 	private int _runsInProgress;
+
+	private bool IsRunning => _runsInProgress > 0 || _world.IsDeferred || _world.IsMerging;
 
 	private uint BeginRun()
 	{
@@ -1250,7 +1281,7 @@ public partial class App
 	/// </summary>
 	public ISystemStageSelector AddSystem(ISystem system)
 	{
-		var (descriptor, previous) = RegisterSystem(system);
+		var (descriptor, previous) = Describe(system);
 		return new SystemConfigurator(this, descriptor, previous);
 	}
 
@@ -1259,7 +1290,7 @@ public partial class App
 	/// </summary>
 	public App AddSystem(Stage stage, ISystem system)
 	{
-		var (descriptor, _) = RegisterSystem(system);
+		var (descriptor, _) = Describe(system);
 		AddSystemToStage(stage, descriptor);
 		return this;
 	}
@@ -1269,15 +1300,18 @@ public partial class App
 	/// create a fresh descriptor, advance the _previousSystem chain (used by .Chain()),
 	/// and return both the new descriptor and the prior one.
 	/// </summary>
-	private (SystemDescriptor Descriptor, SystemDescriptor? Previous) RegisterSystem(ISystem system)
+	private (SystemDescriptor Descriptor, SystemDescriptor? Previous) Describe(ISystem system)
 	{
 		// Wire ParameterizedSystem to this App so its params can fetch from AppState directly.
 		if (system is ParameterizedSystem ps)
 			ps.SetApp(this);
 
 		var descriptor = new SystemDescriptor(system) { App = this };
-		if (system is ApplyDeferred)
+		if (system is ApplyDeferred syncPoint)
+		{
 			descriptor.ThreadingMode = ThreadingMode.Single;
+			syncPoint.App = this;
+		}
 		var previous = _previousSystem;
 		_previousSystem = descriptor;
 		return (descriptor, previous);
@@ -1392,6 +1426,7 @@ public partial class App
 		where TState : struct, Enum
 	{
 		private readonly App _app;
+		private TState? _previous, _current;
 
 		public StateChangeDetector(App app)
 		{
@@ -1401,11 +1436,8 @@ public partial class App
 		public void Detect()
 		{
 			var appState = _app._appState;
-			var world = _app._world;
 			var type = typeof(TState);
-
-			TState? previousState;
-			TState? currentState;
+			_previous = _current = null;
 
 			// Lock kept: StatesProcessedThisFrame is a non-concurrent HashSet whose
 			// Contains/Add must be atomic so each state runs OnEnter/OnExit at most
@@ -1418,32 +1450,44 @@ public partial class App
 				if (appState.StatesProcessedThisFrame.Contains(type))
 					return;
 
-				if (!appState.States.TryGetValue(type, out var currentObj))
-					return;
-				if (appState.PreviousStates.TryGetValue(type, out var previousObj) && currentObj.Equals(previousObj))
+				appState.States.TryGetValue(type, out var currentObj);
+				appState.PreviousStates.TryGetValue(type, out var previousObj);
+				if (Equals(currentObj, previousObj))
 					return;
 
 				appState.StatesProcessedThisFrame.Add(type);
 
 				// Unbox while holding the lock. previousObj may be null when no prior state exists.
-				previousState = previousObj is TState p ? p : (TState?)null;
-				currentState = (TState)currentObj;
+				// currentObj is null when a derived state is no longer there.
+				_previous = (TState?)previousObj;
+				_current = (TState?)currentObj;
 			}
+		}
 
-			if (previousState.HasValue)
-			{
-				var exitKey = (type, (object)previousState.Value);
-				if (_app._onExitSystems.TryGetValue(exitKey, out var exitSystems))
-					RunTransitionBatch(_app, world, exitSystems);
-				DespawnOnExit<TState>.Despawn(world, previousState.Value);
-			}
+		public void Exit()
+		{
+			if (_previous is not { } previous)
+				return;
+			if (_app._onExitSystems.TryGetValue((typeof(TState), previous), out var systems))
+				RunTransitionBatch(_app, _app._world, systems);
+			DespawnOnExit<TState>.Despawn(_app._world, previous);
+			_app.RunAskedSystems();
+		}
 
-			if (currentState.HasValue)
-			{
-				var enterKey = (type, (object)currentState.Value);
-				if (_app._onEnterSystems.TryGetValue(enterKey, out var enterSystems))
-					RunTransitionBatch(_app, world, enterSystems);
-			}
+		public void Enter()
+		{
+			if (_current is { } current && _app._onEnterSystems.TryGetValue((typeof(TState), current), out var systems))
+				RunTransitionBatch(_app, _app._world, systems);
+		}
+
+		public void Settle()
+		{
+			var appState = _app._appState;
+			appState.StatesSet.Remove(typeof(TState));
+			if (_current is { } entered)
+				appState.PreviousStates[typeof(TState)] = entered;
+			else if (_previous != null)
+				appState.PreviousStates.TryRemove(typeof(TState), out _);
 		}
 
 		// One deferred scope per OnExit / OnEnter batch, flushed at its end (Bevy applies
@@ -1467,6 +1511,7 @@ public partial class App
 				SystemTicks.Advance(world);
 				world.EndDeferred();
 			}
+			app.RunAskedSystems();
 		}
 	}
 
@@ -1539,6 +1584,15 @@ public partial class App
 				rows.Add((d.ProfName, stage.Name, sms));
 			}
 		}
+		foreach (var asked in _profiledOnDemand)
+		{
+			var d = asked.Descriptor;
+			if (d.ProfFrameId != ProfFrameId || d.ProfFrameTicks == 0)
+				continue;
+			var sms = d.ProfFrameTicks * msPerTick;
+			accounted += sms;
+			rows.Add((d.ProfName, "on demand", sms));
+		}
 		foreach (var list in _onEnterSystems.Values)
 			foreach (var d in list)
 				if (d.ProfFrameId == ProfFrameId && d.ProfFrameTicks != 0)
@@ -1609,6 +1663,7 @@ public partial class App
 
 			// Auto-flush observers after startup stage
 			_world.FlushObservers();
+			RunAskedSystems();
 		}
 		else
 		{
@@ -1657,6 +1712,7 @@ public partial class App
 		var t0 = global::System.Diagnostics.Stopwatch.GetTimestamp();
 		_world.FlushObservers();
 		ProfObserverTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+		RunAskedSystems();
 	}
 
 	private long _profNextReportTs;
@@ -1684,15 +1740,21 @@ public partial class App
 		foreach (var (stage, runtime) in _stageRuntimes)
 		{
 			foreach (var d in runtime.Systems)
-			{
-				if (d.ProfCalls == 0)
-					continue;
-				var total = d.ProfTicks * msPerTick;
-				rows.Add((d.ProfName, stage.Name, total, total / d.ProfCalls, d.ProfMaxTicks * msPerTick, d.ProfCalls));
-				d.ProfTicks = 0;
-				d.ProfCalls = 0;
-				d.ProfMaxTicks = 0;
-			}
+				AddRow(d, stage.Name);
+		}
+		// Those that did not run in this window leave the list, or one that is gone would stay in it for ever.
+		_profiledOnDemand.RemoveAll(asked => !(asked.IsProfiled = AddRow(asked.Descriptor, "on demand")));
+
+		bool AddRow(SystemDescriptor d, string stage)
+		{
+			if (d.ProfCalls == 0)
+				return false;
+			var total = d.ProfTicks * msPerTick;
+			rows.Add((d.ProfName, stage, total, total / d.ProfCalls, d.ProfMaxTicks * msPerTick, d.ProfCalls));
+			d.ProfTicks = 0;
+			d.ProfCalls = 0;
+			d.ProfMaxTicks = 0;
+			return true;
 		}
 		rows.Sort((a, b) => b.total.CompareTo(a.total));
 
@@ -1905,6 +1967,8 @@ public partial class App
 		using var detectors = new PooledList<IStateChangeDetector>(_appState.StateChangeDetectors.Count);
 		lock (_appState.SyncRoot)
 		{
+			foreach (var state in _derivedStates)
+				state.TakeQueued();
 			foreach (var t in _appState.PendingStateChanges.Values)
 			{
 				transitions.Add(t);
@@ -1920,9 +1984,41 @@ public partial class App
 		{
 			transition.Apply(this);
 		}
-		foreach (var detector in detectors.AsSpan)
+		if (_derivedStates.Count == 0)
 		{
-			detector.Detect();
+			foreach (var detector in detectors.AsSpan)
+			{
+				detector.Detect();
+				detector.Exit();
+				detector.Enter();
+			}
+		}
+		else
+		{
+			// As Bevy: all is left before anything is entered, from the leaves to the root and then back.
+			lock (_appState.SyncRoot)
+				UpdateDerivedStates();
+			foreach (var detector in detectors.AsSpan)
+				detector.Detect();
+			foreach (var state in _derivedStates)
+				state.Detector.Detect();
+
+			for (var i = _derivedStates.Count - 1; i >= 0; i--)
+				_derivedStates[i].Detector.Exit();
+			foreach (var detector in detectors.AsSpan)
+				detector.Exit();
+			foreach (var detector in detectors.AsSpan)
+				detector.Enter();
+			foreach (var state in _derivedStates)
+				state.Detector.Enter();
+
+			lock (_appState.SyncRoot)
+			{
+				foreach (var detector in detectors.AsSpan)
+					detector.Settle();
+				foreach (var state in _derivedStates)
+					state.Detector.Settle();
+			}
 		}
 
 		// After processing all state transitions and running OnEnter/OnExit systems,
@@ -2261,10 +2357,22 @@ public static class AppExtensions
 		return app.AddSystem(new FunctionalSystem(systemFn));
 	}
 
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem(this App app, Action<TinyEcs.World> systemFn) => app.RegisterSystem(new FunctionalSystem(systemFn));
+
 	public static ISystemStageSelector AddSystem(this App app, Action systemFn)
 	{
 		return app.AddSystem(new FunctionalSystem(_ => systemFn()));
 	}
+
+	/// <inheritdoc cref="App.RegisterSystem(ISystem)"/>
+	public static SystemId RegisterSystem(this App app, Action systemFn) => app.RegisterSystem(new FunctionalSystem(_ => systemFn()));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce(this App app, Action<TinyEcs.World> systemFn) => app.RunSystemOnce(new FunctionalSystem(systemFn));
+
+	/// <inheritdoc cref="App.RunSystemOnce(ISystem)"/>
+	public static void RunSystemOnce(this App app, Action systemFn) => app.RunSystemOnce(new FunctionalSystem(_ => systemFn()));
 
 	// Direct stage API - stage parameter first
 	public static App AddSystem(this App app, Stage stage, Action<TinyEcs.World> systemFn)

@@ -185,36 +185,17 @@ You can create custom system parameters that group multiple parameters together,
 
 ```csharp
 // Define a composite parameter
-public class PhysicsParams : ISystemParam
+public class PhysicsParams : CompositeSystemParam
 {
-    public Query<Data<Position, Velocity>> MovingEntities = new();
-    public Res<TimeResource> Time = new();
-    public Commands Commands = new();
+    public readonly Query<Data<Position, Velocity>> MovingEntities;
+    public readonly Res<TimeResource> Time;
+    public readonly Commands Commands;
 
-    public void Initialize(World world)
+    public PhysicsParams()
     {
-        MovingEntities.Initialize(world);
-        Time.Initialize(world);
-        Commands.Initialize(world);
-    }
-
-    public void Fetch(World world)
-    {
-        MovingEntities.Fetch(world);
-        Time.Fetch(world);
-        Commands.Fetch(world);
-    }
-
-    public SystemParamAccess GetAccess()
-    {
-        var access = new SystemParamAccess();
-        // Combine access from all sub-parameters
-        foreach (var read in MovingEntities.GetAccess().ReadResources)
-            access.ReadResources.Add(read);
-        foreach (var write in MovingEntities.GetAccess().WriteResources)
-            access.WriteResources.Add(write);
-        // ... repeat for Time and Commands
-        return access;
+        MovingEntities = Add(new Query<Data<Position, Velocity>>());
+        Time = Add(new Res<TimeResource>());
+        Commands = Add(new Commands());
     }
 }
 
@@ -235,7 +216,7 @@ app.AddSystem((PhysicsParams physics) =>
 - Reusable across multiple systems
 - Still maintains proper access tracking for parallel execution
 
-See `samples/MyBattleground/CompositeParamExample.cs` for a complete working example.
+One that implements `ISystemParam` itself passes `Initialize(App)`, `Fetch(App)` and `GetAccess()` on to every inner parameter. `Commands` are found, at any depth, by their `Initialize` (`Commands.FindIn`), never by the type of a top-level parameter. See `docs/bevy.md` "Composite system parameters" and `src/TinyEcs.Bevy.UI/Widgets/`.
 
 ### Component Bundles
 ```csharp
@@ -344,6 +325,13 @@ var current = app.GetState<GameState>();
 ```
 - States are owned by `App`. Use `app.AddState<T>()`, `app.SetState<T>()`, `app.GetState<T>()`, `app.HasState<T>()` for direct access.
 - Inside systems, prefer the typed system params: `Res<State<GameState>>` exposes the current/previous values (`state.Value.Current`), and `ResMut<NextState<GameState>>` queues transitions (`next.Value.Set(GameState.Playing)`) that apply after the frame.
+
+### On demand, derived states, removals, maths, diagnostics (`docs/bevy.md`)
+- `OnDemandSystems.cs`: `app.RegisterSystem` → `SystemId`; `Commands.RunSystem` queues it, `App.RunAskedSystems` runs it wherever commands have been applied. A new place that ends a deferred scope calls it too.
+- `DerivedStates.cs`: `app.AddComputedState`, `app.AddSubState`. Sources come first, so registration order is the order to compute in. With one of them all exits run before all enters.
+- `RemovedComponents<T>`: a log for each type that a system asks for. A parameter that must know when its system is added, not first run, is an `IAddedParam`.
+- `Curves/`, `Bounding/`: maths without plugin or renderer, in the namespace `TinyEcs.Bevy` (one that ends in `Math` would hide `System.Math`). `Render`'s `Aabb` is a component and another thing.
+- `Diagnostics.cs`: `DiagnosticsStore`, `app.RegisterDiagnostic` and the plugins for frame times, entity count and the log.
 
 ### Plugins
 ```csharp
@@ -740,8 +728,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 - Mirrors Bevy's `SystemParam` derive macro pattern
 - Reduces parameter count and improves code organization
 - Example: Combine `Query`, `Res`, and `Commands` into a single `PhysicsParams` type
-- See [BevySystemParams.cs:1186-1249](src/TinyEcs.Bevy/BevySystemParams.cs#L1186-L1249) for documentation
-- See [CompositeParamExample.cs](samples/MyBattleground/CompositeParamExample.cs) for working example
+- See `CompositeSystemParam` in `src/TinyEcs.Bevy/BevySystemParams.cs`
 
 ### State Transition Bug Fix (2025-10-10)
 - **Fixed critical bug**: `OnEnter` and `OnExit` systems were firing every frame instead of once per transition

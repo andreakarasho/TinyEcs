@@ -155,6 +155,36 @@ that throws counts as false.
 - Systems without conflicting access run in parallel batches.
 - Batches preserve declaration order.
 
+## Systems on demand
+
+A system that is in no stage and runs when something asks for it: opening a chest, starting a wave, a button of the UI.
+
+```csharp
+SystemId startWave = app.RegisterSystem((Commands commands, Local<int> wave) => { /* ... */ });
+SystemId<int> heal = app.RegisterSystem((In<int> amount, Query<Data<Health>, With<Player>> players) =>
+{
+    foreach (var (_, health) in players)
+        health.Ref.Value += amount.Value;
+});
+
+app.AddObserver<On<Drunk>, Commands>((potion, commands) =>
+{
+    commands.RunSystemWith(heal, potion.Event.Strength);
+    commands.RunSystem(startWave);
+});
+```
+
+- `In<T>`, the first parameter, is what the run was given. For several values take a struct or a tuple.
+- `commands.RunSystem` runs it where commands apply: at the end of the stage, or at an `ApplyDeferred`. It sees what was queued and
+  which events were sent until there, runs alone, and the next one asked for sees its commands. One that always asks for itself never ends.
+- Outside of the app's own systems, `app.RunSystem(id)` and `app.RunSystemWith(id, input)` run it at once, with its commands and observers.
+- `app.RunSystemOnce((Query<Data<Health>> all) => ...)` needs no id: for tests and for setting up.
+- `app.UnregisterSystem(id)` takes it away; to run it is an error then.
+- An id is a small value for a component, a resource or a variable: `struct OnClick { public SystemId Run; }`.
+
+Not as in Bevy: systems return nothing (write to a variable or a resource), an id is no entity, commands do not register systems,
+and there are no cached ones (`run_system_cached`).
+
 ## System parameters
 
 A system can take 0–16 parameters, any order, any supported type.
@@ -373,6 +403,25 @@ before it, or an event seen while that does not hold is gone for the condition:
 .RunIf((EventReader<ScoreEvent> r) => r.HasEvents)
 ```
 
+### `RemovedComponents<T>`
+
+The entities that lost a component since this system last ran, by `Remove` or with the entity itself:
+
+```csharp
+app.AddSystem((RemovedComponents<Burning> removed, Commands commands) =>
+{
+    foreach (var entity in removed.Read())
+        commands.Spawn().Insert(new Smoke { From = entity });
+}).InStage(Stage.PostUpdate).Build();
+```
+
+- Each system sees each removal once, from when it was added to the app on, also when a `RunIf` kept it from running for long (Bevy
+  forgets after two frames). What it has not seen is kept, 8 bytes each: a system that never runs again keeps all.
+- Commands apply at the end of a stage: a later stage sees the removal in the same frame, an earlier one in the next.
+- The entity may be gone, or have the component again. For the value it had, observe `OnRemove<T>`.
+- Types that no system asks for are not recorded.
+- In a parameter of your own that is no `CompositeSystemParam` it sees only what is removed after the first run of its system.
+
 ### States — `Res<State<T>>` / `ResMut<NextState<T>>`
 
 ```csharp
@@ -401,6 +450,33 @@ cmd.Spawn().Insert(new DespawnOnExit<GameState>(GameState.Menu));
 
 It goes with its children when the state is left, after the `OnExit` systems and
 before the next state's `OnEnter` ones.
+
+#### Computed states and sub-states
+
+A **computed state** gives several values one name. A **sub-state** is there only while another state says so, and changes
+freely meanwhile:
+
+```csharp
+enum Screen { Menu, Playing, Paused }
+enum InGame { Yes }
+enum Phase { Setup, Battle, End }
+
+app.AddState(Screen.Menu);
+app.AddComputedState<InGame, Screen>(screen => screen is Screen.Playing or Screen.Paused ? InGame.Yes : null);
+app.AddSubState<Phase, InGame>(inGame => inGame == InGame.Yes ? Phase.Setup : null);
+
+app.AddSystem(SpawnWorld).OnEnter(InGame.Yes).Build();         // not again after a pause
+app.AddSystem(Fight).InStage(Stage.Update).RunIfState(Phase.Battle).Build();
+```
+
+- With null the state is not there: `app.HasState<InGame>()` and `State<InGame>.Exists` are false, `RunIfState` does not hold, `Current` throws.
+- Up to three states to go by, as in `AddComputedState<T, A, B>((a, b) => ...)`. One that is itself not there comes as null. Add them
+  first; it throws otherwise. Let the function go by its arguments alone: when it is called is not promised.
+- `NextState<Phase>` changes a sub-state. Set in the frame in which it begins, it replaces the first value; while it is not there, it does nothing.
+  A computed state cannot be set.
+- All change together, after the frame; with `app.SetState` at once. With such states in the app, everything is left before anything is entered:
+  `OnExit` from the sub-state up to what it depends on, `OnEnter` the other way. Without any, each state is left and entered in turn.
+- A source that changes while the result stays the same is no transition. Bevy runs `OnExit` and `OnEnter` again for one with a single source.
 
 ### `RunIf`
 Gate a system on any system-parameter-driven condition. Multiple conditions
@@ -445,9 +521,10 @@ app.AddSystem((PhysicsParams p) =>
 
 Implement `ISystemParam` directly (`Initialize(App)`, `Fetch(App)`,
 `GetAccess()`) only if you need behavior the composite base can't express.
+Pass each of the three on to every inner param: `Commands` apply only if they got their
+`Initialize`, and `GetAccess` keeps two systems that conflict from running at once.
 
-See `samples/MyBattleground/CompositeParamExample.cs` and the widgets in
-`src/TinyEcs.Bevy.UI/Widgets/` for full examples.
+See the widgets in `src/TinyEcs.Bevy.UI/Widgets/` for full examples.
 
 ## Time
 
@@ -576,6 +653,69 @@ app.AddSystem(Save).InStage(Stage.Last).RunIf(app.OnRealTimer(TimeSpan.FromMinut
 several sets in a parent set, all in one stage, as a set is asked once per stage and each time ticks the timer. For
 several stages, tick a `Time.Timer` in a resource in the first one. Conditions are asked in order until one does not hold, so put the timer first if it is to
 go on regardless of the others.
+
+## Curves
+
+They need no plugin and no renderer.
+
+```csharp
+// From one value to another: float, Vector2, Vector3, Vector4, and Quaternion the shorter way.
+var opening = new EasingCurve<Vector3>(closed, open, EaseFunction.CubicInOut);
+door.Ref.Translation = opening.Sample(timer.Fraction);
+
+// Along points, from 0 to the number of segments.
+var road = CubicCurve.CatmullRom<Vector3>([a, b, c, d], cyclic: true);
+var place = road.Position(distance % road.Segments.Length);
+var direction = Vector3.Normalize(road.Velocity(distance % road.Segments.Length));
+
+// As in CSS.
+var ease = CubicSegment.BezierEasing(new(0.25f, 0.1f), new(0.25f, 1));
+var y = ease.Ease(0.5f);
+```
+
+- `EaseFunction` has those of Bevy: `In`, `Out` and `InOut` of `Quadratic`, `Cubic`, `Quartic`, `Quintic`, `Sine`, `Circular`, `Exponential`, `Elastic`,
+  `Back`, `Bounce`; `SmoothStep` and `SmootherStep`; `Linear`, `Steps(4, JumpAt.End)`, `Elastic(omega)`. `Sample` limits the time to 0..1.
+- `CubicCurve` makes `CatmullRom`, `CardinalSpline` and `Hermite` (through the points), `BSpline` (near them, smoother), `Bezier` (four points for each segment)
+  and `Linear`. A curve has `Position`, `Velocity` and `Acceleration`.
+- A segment takes the time 1 however long it is, so the speed along the way changes from one to the next.
+
+Not as in Bevy: `ElasticIn`, `ElasticOut` and `ElasticInOut` begin at 0 and end at 1 exactly, where Bevy's formulas miss by up to 1/2000.
+
+Not there: NURBS and Bevy's `Curve` trait with its combinators. Curves for animations of models are those of [animation.md](animation.md).
+
+## Bounding shapes and casts
+
+Boxes and round shapes for a quick answer to what may touch, in a game with a renderer or without. They need no plugin.
+
+```csharp
+var player = new Aabb2d(position, halfSize);              // or FromMinMax, FromPointCloud
+var blast = new BoundingCircle(center, 3);
+if (blast.Intersects(player)) { /* ... */ }
+
+// What a ray hits, and how far away.
+float? distance = new RayCast2d(gun, forward, 100).AabbIntersectionAt(player);
+
+// The same for something that has a size itself: how far a ball can go.
+var ball = new BoundingCircle(Vector2.Zero, 0.5f);
+float? free = velocity == Vector2.Zero ? null       // a cast needs a direction
+    : new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
+```
+
+| 2D | 3D |
+|---|---|
+| `Aabb2d`, `BoundingCircle` | `Aabb3d`, `BoundingSphere` |
+| `RayCast2d` | `RayCast3d` |
+| `AabbCast2d`, `BoundingCircleCast` | `AabbCast3d`, `BoundingSphereCast` |
+
+- They have `Intersects`, `Contains`, `Merge`, `Grow`, `Shrink`, `ScaleAroundCenter`, `ClosestPoint`, `TranslatedBy`, `RotatedBy` and `TransformedBy`. To touch
+  is to intersect. None changes itself: a method returns a new one.
+- A cast gives the distance along the ray, 0 when it starts inside, and null for no hit. The direction may have any length but 0.
+- Turned, an `Aabb2d` or `Aabb3d` is the box around the turned box, so it grows with each turn: turn the first one each time.
+- From the renderer: `new RayCast3d(ray.Origin, ray.Direction, 100)` for a `Ray3d` of a camera. The `Aabb` of a mesh is in the space of its
+  entity: `new Aabb3d(aabb.Center, aabb.HalfExtents).TransformedBy(...)`, scaled before. For hits of the triangles see `MeshRayCast` in [render.md](render.md).
+
+It is no physics: nothing keeps things apart. The shapes to draw or to ask (Bevy's primitives) have no `aabb_2d` here.
+Not as in Bevy: `BoundingSphere.ClosestPoint` is right wherever the center is; Bevy 0.20 gives the right point only for a sphere at the origin.
 
 ## Component bundles
 
@@ -861,6 +1001,42 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
 
 **Not there:** loading again when a file changes, processed assets and `.meta` files, files from the web or from archives, a part of a file by its label (`#Scene0`), whole folders, assets that wait for others,
 and Bevy's `AssetEvent`, which also tells of assets that you add or change yourself.
+
+## Diagnostics
+
+Values that are measured again and again: how long frames take, how many entities there are, and your own.
+
+```csharp
+app.AddPlugin(new FrameTimeDiagnosticsPlugin());      // fps, frame_time, frame_count
+app.AddPlugin(new EntityCountDiagnosticsPlugin());    // entity_count
+app.AddPlugin(new LogDiagnosticsPlugin());            // writes all to the console, once a second
+
+app.RegisterDiagnostic(new Diagnostic("game/path_finding") { Suffix = "ms" });
+app.AddSystem((ResMut<DiagnosticsStore> diagnostics) =>
+{
+    var start = Stopwatch.GetTimestamp();
+    FindPaths();
+    diagnostics.Value.AddMeasurement("game/path_finding", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+}).InStage(Stage.Update).Build();
+
+app.AddSystem((Res<DiagnosticsStore> diagnostics) =>
+    Show(diagnostics.Value.Get(FrameTimeDiagnosticsPlugin.Fps)?.Smoothed)).InStage(Stage.Last).Build();
+```
+
+```text
+frame_time  :    6.941000ms (avg 6.944127ms)
+fps         :  144.071000   (avg 144.006000)
+frame_count : 1874.000000
+entity_count:  212.000000   (avg 210.350000)
+```
+
+- A `Diagnostic` has its last `Value`, the `Average` of the last 120 (`MaxHistoryLength`), `Smoothed`, which is calm enough to show, and the values themselves by index.
+- A value for a path that nobody registered, or whose diagnostic has `IsEnabled = false`, is ignored.
+- Frame times go by the clock of the host (`Time.Real`), also while the game is paused. The host has to write `Time`, see [Time](#time).
+- `LogDiagnosticsPlugin` has `WaitDuration`, `Filter` and `WriteLine`. The first two can be changed later: `ResMut<LogDiagnosticsState>`.
+- How long each system of a stage and each [on demand](#systems-on-demand) takes: run with the environment variable `TINYECS_PROFILE=1` (`SystemProfiler`).
+
+Not as in Bevy: paths are strings, there is no `Diagnostics` parameter, and nothing about the processor and the memory of the machine.
 
 ## Troubleshooting
 
