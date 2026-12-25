@@ -352,6 +352,42 @@ public class InstanceTests : SceneHarness
 		}
 	}
 
+	// The file of the town brings a place of its own again, with its house. What the moved one has spawned is in no file that is named.
+	[Theory]
+	[InlineData(false, new[] { 1, 2, 3, 9 })]
+	[InlineData(true, new[] { 9 })]
+	public void WhatARootThatWasMovedOutOfItsInstanceHasSpawnedIsSaved(bool isTownGone, int[] after)
+	{
+		WriteFile("house.scn", House);
+		WriteFile("b.scn", """{ "entities": [ { "id": 9, "components": { "Health": { "Value": 9 } } } ] }""");
+		WriteFile("town.scn", """{ "entities": [ { "id": 2, "components": { "Health": { "Value": 3 } } }, { "id": 1, "parent": 2, "components": { "DynamicWorldRoot": { "World": "house.scn" } } } ] }""");
+		var app = NewApp();
+		var root = SpawnRoot(app, "town.scn");
+		app.Update();
+		app.Update();
+		var world = app.GetWorld();
+		var place = world.Get<WorldInstance>(root).Entities[1];
+		world.RemoveChild(place);
+		world.Get<DynamicWorldRoot>(place).World = app.GetResource<AssetServer>().Load<DynamicWorld>("b.scn");
+		app.Update();
+		Assert.Equal([3, 9], HealthOf(app));
+		if (isTownGone)
+		{
+			world.Delete(root);
+			// Some of these get the ids of the town again.
+			for (var i = 0; i < 20; i++)
+				SpawnRoot(app, "none.scn");
+			app.Update();
+			root = place;
+		}
+		var scene = Take(app, [place, .. EveryOne(app, root)]).Build();
+		Assert.Equal(isTownGone ? 0 : 1, scene.Warnings.Count);
+		app = Move(scene).App;
+		for (var i = 0; i < 4; i++)
+			app.Update();
+		Assert.Equal(after, HealthOf(app));
+	}
+
 	[Fact]
 	public void ARootThatWasThereBeforeThePluginSpawns()
 	{

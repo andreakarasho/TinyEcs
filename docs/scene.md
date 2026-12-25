@@ -67,6 +67,7 @@ app.AddSystem((Query<Empty, With<Saved>> old, Res<TypeRegistry> types, Commands 
 .InStage(Stage.Update).RunIf(_ => wantsToLoad).Build();
 ```
 
+- Do not save in the stage `WorldSerializationPlugin.SpawnScene`: when a root replaces its instance in that frame, both the old and the new one are there until the stage ends.
 - `SingleThreaded()` is needed where a scene is built: the builder reads components that no parameter names, and another system might write them meanwhile.
 - **What is not registered is left out, without a word**, as in Bevy. After you add a component to the game, think of it here.
 - 10,000 entities with 5 components each are 4.6 MB. The first time after the start of a program they took about 0.5 s each to save and to read, and 0.4 s to spawn. Later it was 0.15 s and 0.1 s, once the
@@ -240,7 +241,8 @@ When an entity with a `DynamicWorldRoot` is taken, what that has spawned is left
 
 - They are also saved when the file does not bring them again: when the handle in the component is another one by now or none, or one that was made in code or unloaded. If the root spawns something later, that
   takes their place, as it would have without saving. This is so too when the game was saved while another file was loading.
-- In an instance inside of an instance, the outer file brings all of it again, also when the game has changed, unloaded or removed the inner root since. What another file has spawned there in its place is saved.
+- In an instance inside of an instance, the outer file brings all of it again, also when the game has changed, unloaded or removed the inner root since. What another file has spawned there in its place is saved, also when the root was moved elsewhere.
+  If the game unloads the inner file in the very frame in which it is spawned, that instance is saved once more, with a warning.
 - An entity that the game has put below one of an instance loses its parent, with a warning: that comes from the file, and nothing in the savegame can name it. Its `Transform` is one of the world then.
   Put it below the root, which is saved.
 
