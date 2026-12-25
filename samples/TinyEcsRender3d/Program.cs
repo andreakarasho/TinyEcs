@@ -87,7 +87,8 @@ else
 	// Whoever is at the keyboard does not change the picture.
 	if (screenshot is null)
 	{
-		app.AddPlugin(new FlyCameraPlugin());
+		app.AddPlugin(new FreeCameraPlugin());
+		app.AddPlugin(new WindowKeysPlugin());
 		app.AddPlugin(new EffectKeysPlugin());
 		app.AddPlugin(new HighlightPlugin());
 	}

@@ -2609,4 +2609,22 @@ public class DocExamples
 			Directory.Delete(folder, true);
 		}
 	}
+
+	[Fact]
+	public void CamerasToLookAroundWith()
+	{
+		var app = NewApp();
+		app.AddPlugin(new FreeCameraPlugin()).AddPlugin(new PanCameraPlugin());
+		app.RunSystemOnce((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(new FreeCamera { WalkSpeed = 10 }).Insert(Transform.FromXYZ(0, 2, 8));
+			commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = ZoomTarget.Cursor });
+		});
+		app.GetResource<Time>().Frame = 0.1f;
+		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.W], true);
+		app.GetResource<KeyboardInput>().Update(0);
+		app.Update();
+		Assert.Equal(new(0, 2, 7), app.GetWorld().Get<Transform>(Only<FreeCamera>(app)).Translation);
+		Assert.Equal(new(0, 50, 0), app.GetWorld().Get<Transform>(Only<PanCamera>(app)).Translation);
+	}
 }

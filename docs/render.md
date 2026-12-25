@@ -943,7 +943,7 @@ yourself, in pixels from the image's top left.
 ## Cameras
 
 An entity with `Camera2d` is a camera, and so is one with [`Camera3d`](#3d-and-light). It gets a `Camera`, a `Projection`, `Msaa` (4
-samples) and a `Transform` when it has none; move the camera by its `Transform`.
+samples) and a `Transform` when it has none; move the camera by its `Transform`, or let [one that is ready](#cameras-to-look-around-with) follow keys and mouse.
 
 ```csharp
 commands.Spawn()
@@ -1822,6 +1822,40 @@ commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCapture
 - `EasyScreenshotPlugin` takes one of the primary window with the key `Trigger`, `PrintScreen` by default, and writes `title-milliseconds.png` in the current directory.
 
 What differs from Bevy: two screenshots of one target in one frame are both taken, there is no other format than PNG, and the game is not recorded as a film.
+
+### Cameras to look around with
+
+A `FreeCamera` flies through a 3D world, and a `PanCamera` moves over a 2D one. Add the plugin and the component:
+
+```csharp
+app.AddPlugin(new FreeCameraPlugin()).AddPlugin(new PanCameraPlugin());
+
+commands.Spawn().Insert(new Camera3d()).Insert(new FreeCamera { WalkSpeed = 10 }).Insert(Transform.FromXYZ(0, 2, 8));
+commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = ZoomTarget.Cursor });
+```
+
+| `FreeCamera` | Default |
+|---|---|
+| `KeyForward`, `KeyBack`, `KeyLeft`, `KeyRight`, `KeyUp`, `KeyDown` | W, S, A, D, E, Q. Up is that of the world, or of the view with `VerticalMovementAxis.Local`. |
+| `WalkSpeed`, `RunSpeed`, `KeyRun` | 5 and 15 units per second, the left Shift. The wheel changes both, by `ScrollFactor`. |
+| `MouseKeyCursorGrab`, `KeyboardKeyToggleCursorGrab`, `Sensitivity` | Looks around and locks the cursor while the right button is held, or from one M to the next. |
+| `AxisFront`, `AxisRight`, `AxisTop`, `KeySnapReverse` | 1, 3 and 7 of the number pad turn it to look along -Z, +X and +Y, and with the left Ctrl the other way. |
+| `Friction`, `RotationSpeed` | How fast it stops, and how fast it turns to an axis. |
+
+| `PanCamera` | Default |
+|---|---|
+| `KeyUp`, `KeyDown`, `KeyLeft`, `KeyRight`, `PanSpeed` | W, S, A, D, 500 units per second along its own axes |
+| `KeyRotateCcw`, `KeyRotateCw`, `RotationSpeed` | Q, E, half a turn in a second |
+| `ZoomFactor`, `MinZoom`, `MaxZoom` | 1, 0.1, 5. It is the `Scale` of the `Transform`: 2 shows twice the width. |
+| `KeyZoomIn`, `KeyZoomOut`, `ZoomSpeed` | `=` and `-`. The wheel does it too, 0.1 for each notch. `ZoomTarget` says what stays in its place: the `Center`, or what is under the `Cursor`. |
+| `MousePanSettings` | The left button drags the world, also when it went down over a button of the UI. |
+
+- They move in `Stage.PreUpdate` and by the real time, so also while the game is paused. `FreeCameraState.Enabled` and `PanCamera.Enabled` turn them off.
+- `KeyCode.None` turns a key off. The keys go to every camera with one of the two, the mouse to those that draw to the window it is in.
+- Write the `Transform` whenever you like: they go on from there.
+
+What differs from Bevy: several cameras may have one, where Bevy then moves none; `FreeCameraState` has no pitch and yaw, as they are read from the `Transform`; the zoom keys go by the time they are held, not by
+frames, and `=` shows less, as the wheel does.
 
 ## I see nothing
 
