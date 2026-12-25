@@ -14,6 +14,20 @@ public readonly record struct Handle<T>(uint Index, uint Generation)
 	public override int GetHashCode() => (int)(Index * 397 ^ Generation);
 }
 
+/// <summary>A <see cref="Handle{T}"/> whose type is only known while the program runs, as of the files of a <see cref="LoadedFolder"/>.</summary>
+/// <param name="Type">Of the asset.</param>
+/// <param name="Index">Of the handle.</param>
+/// <param name="Generation">Of the handle.</param>
+public readonly record struct UntypedHandle(Type Type, uint Index, uint Generation)
+{
+	/// <summary>The handle, when it is one of a <typeparamref name="T"/>.</summary>
+	public bool TryTyped<T>(out Handle<T> handle)
+	{
+		handle = Type == typeof(T) ? new(Index, Generation) : default;
+		return Type == typeof(T);
+	}
+}
+
 /// <summary>What an <see cref="AssetEvent{T}"/> tells.</summary>
 public enum AssetEventKind
 {
@@ -124,7 +138,7 @@ public sealed class Assets<T> : IAddedResource where T : notnull
 		}
 	}
 
-	/// <summary>Gives a handle of <see cref="Reserve"/> its asset, once.</summary>
+	/// <summary>Gives a handle of <see cref="Reserve"/> its asset.</summary>
 	internal void Insert(Handle<T> handle, T asset)
 	{
 		if (handle.Index >= _slots.Length)
@@ -134,6 +148,28 @@ public sealed class Assets<T> : IAddedResource where T : notnull
 		Count++;
 		MarkChanged(handle.Index);
 		Send(AssetEventKind.Added, handle);
+	}
+
+	/// <summary>Gives a handle that was not removed an asset, or another one.</summary>
+	internal void Put(Handle<T> handle, T asset)
+	{
+		if (Contains(handle))
+			GetMut(handle) = asset;
+		else
+			Insert(handle, asset);
+	}
+
+	/// <summary>Takes the asset from a handle, which is as after <see cref="Reserve"/> then.</summary>
+	internal void TakeBack(Handle<T> handle)
+	{
+		ref var slot = ref _slots[handle.Index];
+		slot.Value = default!;
+		slot.Used = slot.Changed = false;
+		slot.Version++;
+		Count--;
+		Changes++;
+		_removed.Add(handle);
+		Send(AssetEventKind.Removed, handle);
 	}
 
 	/// <summary>Takes a handle back that never got its asset. Any thread may do it.</summary>
@@ -176,15 +212,8 @@ public sealed class Assets<T> : IAddedResource where T : notnull
 		if (!Contains(handle))
 			return false;
 
-		ref var slot = ref _slots[handle.Index];
-		slot.Value = default!;
-		slot.Used = slot.Changed = false;
-		slot.Version++;
-		Count--;
-		Changes++;
+		TakeBack(handle);
 		Release(handle);
-		_removed.Add(handle);
-		Send(AssetEventKind.Removed, handle);
 		Removed?.Invoke(handle);
 		return true;
 	}
@@ -210,14 +239,19 @@ public sealed class Assets<T> : IAddedResource where T : notnull
 
 		foreach (var handle in _changed)
 		{
-			// Removed since it changed: it is reported as removed only.
-			if (!Contains(handle))
+			// Removed since it changed: it is reported as removed only. Or it is here twice, as it was taken back meanwhile.
+			if (!Contains(handle) || !_slots[handle.Index].Changed)
 				continue;
 			_slots[handle.Index].Changed = false;
 			changed.Add(handle);
 		}
 
-		removed.AddRange(_removed);
+		foreach (var handle in _removed)
+		{
+			// Taken back, and given another one since: it has only changed.
+			if (!Contains(handle))
+				removed.Add(handle);
+		}
 		_changed.Clear();
 		_removed.Clear();
 	}
