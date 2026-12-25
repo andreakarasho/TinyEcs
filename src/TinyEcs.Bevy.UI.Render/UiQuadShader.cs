@@ -127,11 +127,16 @@ internal static class UiQuadShader
 			return Varyings(tinyecs_ui_position(mix(box.xy, box.zw, corner), place), index);
 		}
 
+		// The box without what is inside of its border.
+		fn ring_of(p: vec2f, quad: Quad) -> f32 {
+			let w = quad.widths; // top, right, bottom, left
+			let inner = coverage(p, quad.box + vec4f(w.w, w.x, -w.y, -w.z), max(quad.radii - w.wyyw, vec4f(0)), max(quad.radii - w.xxzz, vec4f(0)));
+			return saturate(coverage(p, quad.box, quad.radii, quad.radii) - inner);
+		}
 		fn border(p: vec2f, quad: Quad) -> vec4f {
 			let box = quad.box;
-			let w = quad.widths; // top, right, bottom, left
-			let inner = coverage(p, box + vec4f(w.w, w.x, -w.y, -w.z), max(quad.radii - w.wyyw, vec4f(0)), max(quad.radii - w.xxzz, vec4f(0)));
-			let ring = saturate(coverage(p, box, quad.radii, quad.radii) - inner);
+			let w = quad.widths;
+			let ring = ring_of(p, quad);
 			// The nearest side, counted in its widths: they meet on the line from the outer to the inner corner.
 			let sides = vec4f(p.y - box.y, box.z - p.x, box.w - p.y, p.x - box.x) / max(w, vec4f(1e-6));
 			let nearest = min(min(sides.x, sides.y), min(sides.z, sides.w));
@@ -142,7 +147,11 @@ internal static class UiQuadShader
 		}
 
 		// Gradient.ColorAt
-		fn gradient(at: f32, quad: Quad) -> vec4f {
+		fn gradient(at: f32, p: vec2f, quad: Quad) -> vec4f {
+			if (any(quad.widths != vec4f(0))) { return gradient_at(at, quad) * ring_of(p, quad); }
+			return gradient_at(at, quad) * coverage(p, quad.box, quad.radii, quad.radii);
+		}
+		fn gradient_at(at: f32, quad: Quad) -> vec4f {
 			var last = stops[quad.first_stop];
 			if (at < last.at) { return last.color; }
 			for (var i = 1u; i < quad.stop_count; i++) {
@@ -221,9 +230,9 @@ internal static class UiQuadShader
 			let inside = p - quad.box.xy;
 			switch quad.kind & 0xffu {
 				case BORDER: { return border(p, quad); }
-				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, quad) * coverage(p, quad.box, quad.radii, quad.radii); }
-				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
-				case CONIC_GRADIENT: { return gradient(fract(atan2(inside.x - g.x, g.y - inside.y) / 6.2831853 - g.z), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
+				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, p, quad); }
+				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), p, quad); }
+				case CONIC_GRADIENT: { return gradient(fract(atan2(inside.x - g.x, g.y - inside.y) / 6.2831853 - g.z), p, quad); }
 				case SHADOW: { return quad.color * shadow(p, quad); }
 				case IMAGE: { return image(p, quad); }
 				case GLYPH: { return quad.color * textureSampleLevel(picture, picture_sampler, (g.xy + inside * g.zw) / vec2f(textureDimensions(picture)), 0.0).r; }

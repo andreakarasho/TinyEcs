@@ -221,6 +221,13 @@ internal static class InteractionSystem
 
 		var order = scratch.Value.Order;
 		order.Clear();
+		// They have a box, but no place among what is painted: no pick finds them.
+		foreach (var id in ctx.Value.Engine.Hidden)
+			if (map.TryGetValue(id, out var hidden) && ctx.Value.TryGetElementBoundingBox(hidden, out var room))
+			{
+				order.Add(hidden, UiPick.NotPainted);
+				Write(commands, ctx, computed, hidden, room, id, UiPick.NotPainted);
+			}
 
 		// One element can emit several commands (Rectangle + Border, or
 		// Rectangle + ScissorStart). Walk BACKWARDS and keep the first hit
@@ -235,7 +242,7 @@ internal static class InteractionSystem
 		for (var i = cmds.Length - 1; i >= 0; i--)
 		{
 			ref readonly var cmd = ref cmds[i];
-			if ((cmd.CommandType == RenderCommandType.Border) != (pass == 1))
+			if (cmd.CommandType is RenderCommandType.Border or RenderCommandType.BorderGradient != (pass == 1))
 				continue;
 			// ScissorStart: an Overflow.Scroll/Clip container that paints nothing
 			// of its own still needs a ComputedNode = its box, so hit-tests can
@@ -244,6 +251,7 @@ internal static class InteractionSystem
 			    cmd.CommandType != RenderCommandType.Image &&
 			    cmd.CommandType != RenderCommandType.Gradient &&
 			    cmd.CommandType != RenderCommandType.Border &&
+			    cmd.CommandType != RenderCommandType.BorderGradient &&
 			    cmd.CommandType != RenderCommandType.Text &&
 			    cmd.CommandType != RenderCommandType.Custom &&
 			    cmd.CommandType != RenderCommandType.ScissorStart)
@@ -321,7 +329,7 @@ internal static class InteractionSystem
 				{
 					var (_, p) = parentRow;
 					cur = (ulong)p.Ref.Id;
-					if (order.TryGetValue(cur, out var ancestorOrder))
+					if (order.TryGetValue(cur, out var ancestorOrder) && ancestorOrder != UiPick.NotPainted)
 					{
 						paintOrder = ancestorOrder + 1;
 						break;
@@ -345,11 +353,12 @@ internal static class InteractionSystem
 		var pos = new Vector2(box.X, box.Y);
 		var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(entityId));
 		var camera = ctx.Value.CameraOf(entityId);
+		var clipReach = ctx.Value.Engine.ClipReachOf(UiElementId.Of(entityId));
 		if (computed.TryGet(entityId, out var computedData))
 		{
 			var (_, cn) = computedData;
 			if (cn.Ref.Size != size || cn.Ref.Position != pos
-				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform || cn.Ref.Camera != camera)
+				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform || cn.Ref.Camera != camera || cn.Ref.ClipReach != clipReach)
 			{
 				var resized = cn.Ref.Size != size;
 				cn.Ref.Size = size;
@@ -358,6 +367,7 @@ internal static class InteractionSystem
 				cn.Ref.PaintOrder = paintOrder;
 				cn.Ref.Transform = transform;
 				cn.Ref.Camera = camera;
+				cn.Ref.ClipReach = clipReach;
 				computed.SetChanged<ComputedNode>(entityId);
 				// ComputedNode is layout OUTPUT, but BuildDecl reads the
 				// PARENT's ComputedNode for Right/Bottom anchoring — the
@@ -377,6 +387,7 @@ internal static class InteractionSystem
 				PaintOrder = paintOrder,
 				Transform = transform,
 				Camera = camera,
+				ClipReach = clipReach,
 			});
 			// Same feedback loop: an anchored child laid out before its
 			// parent had a ComputedNode needs one more pass.

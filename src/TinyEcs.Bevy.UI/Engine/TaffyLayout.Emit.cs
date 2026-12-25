@@ -27,8 +27,24 @@ public sealed partial class TaffyLayout
 	private static BoundingBox ClipBox(Elem e)
 	{
 		var (box, b) = (e.BBox, e.Style.Border);
+		ref readonly var margin = ref e.Decl.ClipMargin;
 		float l = Resolve(b.Left, box.Width), r = Resolve(b.Right, box.Width);
 		float t = Resolve(b.Top, box.Width), bo = Resolve(b.Bottom, box.Width);
+		if (margin != default)
+		{
+			var by = MathF.Max(0, margin.Margin);
+			if (margin.VisualBox == VisualBox.BorderBox)
+				(l, r, t, bo) = (0, 0, 0, 0);
+			else if (margin.VisualBox == VisualBox.ContentBox)
+			{
+				var p = e.Style.Padding;
+				l += Resolve(p.Left, box.Width);
+				r += Resolve(p.Right, box.Width) + (e.Style.Overflow.Y == TaffySharp.Overflow.Scroll ? e.Style.ScrollbarWidth : 0);
+				t += Resolve(p.Top, box.Width);
+				bo += Resolve(p.Bottom, box.Width) + (e.Style.Overflow.X == TaffySharp.Overflow.Scroll ? e.Style.ScrollbarWidth : 0);
+			}
+			(l, r, t, bo) = (l - by, r - by, t - by, bo - by);
+		}
 		return new BoundingBox(box.X + l, box.Y + t, MathF.Max(0, box.Width - l - r), MathF.Max(0, box.Height - t - bo));
 	}
 
@@ -137,6 +153,8 @@ public sealed partial class TaffyLayout
 		var by = d.Outline is { } outline ? MathF.Max(0, outline.Width + outline.Offset) : 0;
 		if (d.Shadow is { } shadow)
 			by = MathF.Max(by, MathF.Max(MathF.Abs(shadow.OffsetX), MathF.Abs(shadow.OffsetY)) + shadow.SpreadRadius + shadow.BlurRadius + 1);
+		foreach (var more in d.MoreShadows ?? [])
+			by = MathF.Max(by, (MathF.Max(MathF.Abs(more.OffsetX), MathF.Abs(more.OffsetY)) + more.SpreadRadius + more.BlurRadius) * d.ShadowScale + 1);
 		return by > 0 ? new(box.X - by, box.Y - by, box.Width + 2 * by, box.Height + 2 * by) : box;
 	}
 
@@ -163,6 +181,7 @@ public sealed partial class TaffyLayout
 	{
 		var e = Elems[i];
 		var box = e.BBox;
+		var shows = !e.Decl.IsHidden;
 		var painted = Reach(box, e.Decl);
 		if (Outside(painted, e.World, e.Surface > 0 ? Elems[e.Surface].BBox : new(0, 0, _dimensions.Width, _dimensions.Height), null))
 			return;
@@ -178,7 +197,7 @@ public sealed partial class TaffyLayout
 		var radius = d.CornerRadius ?? default;
 
 		// First: the element's own shadow isn't behind it.
-		if (d.BackdropBlur > 0)
+		if (shows && d.BackdropBlur > 0)
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -188,7 +207,18 @@ public sealed partial class TaffyLayout
 				Backdrop = new BackdropRenderData { BlurRadius = d.BackdropBlur, CornerRadius = radius },
 			});
 
-		if (d.Shadow is { } sh)
+		if (shows)
+		{
+			for (var m = (d.MoreShadows?.Length ?? 0) - 1; m >= 0; m--)
+			{
+				ref readonly var more = ref d.MoreShadows![m];
+				PushShadow(new() { Color = more.Color, OffsetX = more.OffsetX * d.ShadowScale, OffsetY = more.OffsetY * d.ShadowScale, BlurRadius = more.BlurRadius * d.ShadowScale, SpreadRadius = more.SpreadRadius * d.ShadowScale });
+			}
+			if (d.Shadow is { } nearest)
+				PushShadow(nearest);
+		}
+
+		void PushShadow(in ShadowConfig sh)
 		{
 			// Grown by the offset, spread and blur, plus 1px so the innermost layer tucks under rounded corners.
 			var expand = sh.SpreadRadius + sh.BlurRadius + 1;
@@ -210,7 +240,7 @@ public sealed partial class TaffyLayout
 			});
 		}
 
-		if (bg.IsVisible)
+		if (shows && bg.IsVisible)
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -220,7 +250,7 @@ public sealed partial class TaffyLayout
 				Rectangle = new RectangleRenderData { BackgroundColor = bg, CornerRadius = radius },
 			});
 
-		for (var g = (d.Gradients?.Length ?? 0) - 1; g >= 0; g--)
+		for (var g = (shows ? d.Gradients?.Length ?? 0 : 0) - 1; g >= 0; g--)
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -230,7 +260,7 @@ public sealed partial class TaffyLayout
 				Gradient = new GradientRenderData { Gradient = d.Gradients![g], CornerRadius = radius },
 			});
 
-		if (d.Image is { } img)
+		if (shows && d.Image is { } img)
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -247,7 +277,7 @@ public sealed partial class TaffyLayout
 			});
 
 		// Behind the children: a custom fill is the element's background.
-		if (d.Custom is { } custom)
+		if (shows && d.Custom is { } custom)
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -267,7 +297,7 @@ public sealed partial class TaffyLayout
 				CommandType = RenderCommandType.ScissorStart,
 				Id = e.Id,
 				ZIndex = z,
-				Scroll = d.Scroll is { } sc ? new ScrollRenderData { Horizontal = sc.Horizontal, Vertical = sc.Vertical } : default,
+				Scroll = shows && d.Scroll is { } sc ? new ScrollRenderData { Horizontal = sc.Horizontal, Vertical = sc.Vertical } : default,
 			});
 			clip = inside;
 			hasClip = true;
@@ -291,7 +321,7 @@ public sealed partial class TaffyLayout
 				_world = e.World;
 				continue;
 			}
-			if (hasClip && Outside(child.BBox, e.World, clip, clipWorld))
+			if (!shows || hasClip && Outside(child.BBox, e.World, clip, clipWorld))
 				continue;
 			ref readonly var tc = ref child.TextConfig;
 			PushCommand(new RenderCommand
@@ -323,8 +353,10 @@ public sealed partial class TaffyLayout
 		if (scissor)
 			PushCommand(new RenderCommand { BoundingBox = inside, CommandType = RenderCommandType.ScissorEnd, Id = e.Id, ZIndex = z });
 
+		if (!shows)
+			return;
 		// After the children: it frames them.
-		if (d.Border is { } border && border.Width.HasBorder)
+		if (d.Border is { } border && border.Width.HasBorder && (d.BorderGradients is null || border.Color.IsVisible))
 			PushCommand(new RenderCommand
 			{
 				BoundingBox = box,
@@ -332,6 +364,17 @@ public sealed partial class TaffyLayout
 				Id = e.Id,
 				ZIndex = z,
 				Border = new BorderRenderData { Color = border.Color, Width = border.Width, CornerRadius = radius },
+			});
+
+		for (var g = (d.Border is { Width.HasBorder: true } ? d.BorderGradients?.Length ?? 0 : 0) - 1; g >= 0; g--)
+			PushCommand(new RenderCommand
+			{
+				BoundingBox = box,
+				CommandType = RenderCommandType.BorderGradient,
+				Id = e.Id,
+				ZIndex = z,
+				Gradient = new GradientRenderData { Gradient = d.BorderGradients![g], CornerRadius = radius },
+				Border = new BorderRenderData { Width = d.Border!.Value.Width },
 			});
 
 		if (d.Outline is { Width: > 0, Color.IsVisible: true } outline)

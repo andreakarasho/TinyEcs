@@ -109,7 +109,7 @@ public sealed class UiRenderPlugin : IPlugin
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).After(UiFingerPlugin.Set).Build();
 
 		// After the cameras have their sizes, before the layout.
-		app.AddSystem((Query<View<UiTargetCamera>, Filter<With<Node>, Without<Parent>>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
+		app.AddSystem((Query<View<UiTargetCamera>, Without<Parent>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
 			Query<View<Window>, With<PrimaryWindow>> primary, Res<UiZoom> zoom, ResMut<UiSurface> surface, Local<List<(int Order, int Spawned, UiCameraSurface Surface)>> found) =>
 			FindCameras(roots, cameras, PickingPlugin.PrimaryOf(primary), UiSpace.Usable(zoom.Value.Value), surface.Value.Cameras, found.Value))
 			.InStage(UiPlugin.UiStage).Before(UiPlugin.PreLayoutSet).Build();
@@ -135,7 +135,7 @@ public sealed class UiRenderPlugin : IPlugin
 			}).InStage(Stage.Startup).Build();
 	}
 
-	private static void FindCameras(Query<View<UiTargetCamera>, Filter<With<Node>, Without<Parent>>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
+	private static void FindCameras(Query<View<UiTargetCamera>, Without<Parent>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
 		ulong primary, float zoom, List<UiCameraSurface> surfaces, List<(int Order, int Spawned, UiCameraSurface Surface)> found)
 	{
 		found.Clear();

@@ -138,7 +138,25 @@ public sealed class UiLayoutContext
 	public ulong CameraOf(ulong entityId) => Engine.CameraOf(UiElementId.Of(entityId));
 
 	/// <summary>Whether an element is on the surface that the pointer is on.</summary>
-	internal bool IsAtPointer(ulong entityId) => CameraOf(entityId) == PointerCamera;
+	internal bool IsAtPointer(ulong entityId) => CameraOf(entityId) == PointerCamera && !IsHidden(entityId);
+
+	/// <summary>Whether a <see cref="Visibility"/>, its own or one above, hid an element in the last layout.</summary>
+	internal bool IsHidden(ulong entityId) => Engine.Hidden.Count > 0 && Engine.Hidden.Contains(UiElementId.Of(entityId).Id);
+
+	/// <summary>The node that an element was laid out in, past every <see cref="GhostNode"/>; 0 for none.</summary>
+	internal ulong ParentOf(ulong entityId, Query<Data<TinyEcs.Parent>> parents)
+	{
+		var at = entityId;
+		do
+		{
+			if (!parents.TryGet(at, out var row))
+				return 0;
+			var (_, parent) = row;
+			at = parent.Ref.Id;
+		}
+		while (!TryGetElementBoundingBox(at, out _));
+		return at;
+	}
 
 	/// <summary>Whether the mouse is not over the UI's window: then nothing is under it, wherever it was last.
 	/// Host-fed, with the pointer.</summary>

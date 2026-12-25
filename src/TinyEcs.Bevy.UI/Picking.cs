@@ -42,6 +42,9 @@ public delegate bool UiPixelHitTest(ulong entity, object? customData, Vector2 po
 
 public static class UiPick
 {
+	/// <summary>The <see cref="ComputedNode.PaintOrder"/> of a node that <see cref="Visibility"/> hides.</summary>
+	internal const int NotPainted = int.MinValue;
+
 	/// <summary>Topmost painted element at <paramref name="pos"/>, without overflow-clip /
 	/// hidden-ancestor pruning. Prefer the full overload (or <see cref="UiGesturePick"/>).</summary>
 	public static UiHit Topmost(
@@ -81,7 +84,7 @@ public static class UiPick
 		{
 			if (node.Ref.Display == Display.None) continue;
 			ref readonly var bb = ref computed.Ref;
-			if (bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below || bb.Camera != camera) continue;
+			if (bb.PaintOrder == NotPainted || bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below || bb.Camera != camera) continue;
 			bool boundsOnly = bounds != null && bounds.Contains(ent.Ref);
 			if (!boundsOnly && !custom.IsValid() && !bg.IsValid() && !text.IsValid()) continue;
 			if (boundsOnly || pixelHit == null)
@@ -134,7 +137,7 @@ public static class UiPick
 			if (!clipped || !rendered.TryGet(cur, out var renderedRow)) continue;
 			var (_, comp, node, _, _, _) = renderedRow;
 			if (!node.Ref.Clips) continue;
-			if (!comp.Ref.Contains(pos))
+			if (!comp.Ref.ClipContains(pos))
 				return true;
 		}
 		return false;
@@ -336,7 +339,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	}
 
 	/// <summary>Whether a pointer could get to it: it has a box, which <see cref="Display.None"/> takes away, and is not behind an open <see cref="UiModal"/>.</summary>
-	internal bool IsInReach(ulong entity, UiLayoutContext layout) => layout.TryGetElementBoundingBox(entity, out _) && InertUnder(entity) == 0;
+	internal bool IsInReach(ulong entity, UiLayoutContext layout) => layout.TryGetElementBoundingBox(entity, out _) && !layout.IsHidden(entity) && InertUnder(entity) == 0;
 
 	// A hit outside every modal becomes the modal's root (above all): it blocks, and no gesture finds what is behind.
 	private UiHit UnderModal(UiHit hit)
@@ -460,12 +463,11 @@ internal sealed class UiNodeScale : ISystemParam
 		if (_context is { Engine: not null } context && context.TryGetElementBoundingBox(entity, out var laidOut))
 		{
 			box = new(laidOut.X / Boxes, laidOut.Y / Boxes, laidOut.Width / Boxes, laidOut.Height / Boxes);
-			if (parents.TryGet(entity, out var row))
+			if (context.ParentOf(entity, parents) is not 0 and var parent)
 			{
-				var (_, parent) = row;
-				if (context.TryGetElementBoundingBox(parent.Ref.Id, out var around))
+				if (context.TryGetElementBoundingBox(parent, out var around))
 				{
-					var (left, top, _, _) = BorderOf(parent.Ref.Id);
+					var (left, top, _, _) = BorderOf(parent);
 					box = box with { X = box.X - around.X / Boxes - left, Y = box.Y - around.Y / Boxes - top };
 				}
 			}

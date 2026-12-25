@@ -31,6 +31,9 @@ public struct ElementDeclaration
     /// <summary>Over the background colour, the first on top.</summary>
     public Gradient[]? Gradients;
 
+    /// <summary>Over the <see cref="Border"/>, the first on top.</summary>
+    public Gradient[]? BorderGradients;
+
     /// <summary>
     /// Image configuration (if this is an image element).
     /// </summary>
@@ -71,6 +74,16 @@ public struct ElementDeclaration
     /// Shadow configuration.
     /// </summary>
     public ShadowConfig? Shadow;
+
+    /// <summary>Shadows behind that one, each behind those before it, in px, and how many units of the layout one is.</summary>
+    public BoxShadow[]? MoreShadows;
+    public float ShadowScale;
+
+    /// <summary>Whether it and its text are not painted. Its children say it for themselves.</summary>
+    public bool IsHidden;
+
+    /// <summary>Where it is cut when it clips, in units of the layout.</summary>
+    public OverflowClipMargin ClipMargin;
 
     /// <summary>
     /// Standard deviation of the blur of what is behind the element (0: none).

@@ -36,6 +36,11 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<TextSpacing>> TextSpacings;
 	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
 	public readonly Query<Data<UiTargetCamera>> Cameras;
+	public readonly Query<Data<BorderGradient>> BorderGradients;
+	public readonly Query<Data<Read<Visibility>>, Filter<With<Node>>> Visibilities;
+	public readonly Query<Data<Read<Visibility>>, Filter<With<GhostNode>>> GhostVisibilities;
+	public readonly Query<Empty, Filter<With<GhostNode>>> Ghosts;
+	public readonly Query<View<GhostNode>, Filter<Without<Node>, Without<TinyEcs.Parent>>> GhostRoots;
 
 	/// The camera whose surface a root is on, 0 for that of all.
 	internal ulong CameraOf(ulong root)
@@ -75,6 +80,11 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		TextSpacings    = Add(new Query<Data<TextSpacing>>());
 		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
 		Cameras         = Add(new Query<Data<UiTargetCamera>>());
+		BorderGradients = Add(new Query<Data<BorderGradient>>());
+		Visibilities    = Add(new Query<Data<Read<Visibility>>, Filter<With<Node>>>());
+		GhostVisibilities = Add(new Query<Data<Read<Visibility>>, Filter<With<GhostNode>>>());
+		Ghosts          = Add(new Query<Empty, Filter<With<GhostNode>>>());
+		GhostRoots      = Add(new Query<View<GhostNode>, Filter<Without<Node>, Without<TinyEcs.Parent>>>());
 	}
 }
 
@@ -239,6 +249,9 @@ public sealed class LayoutCache
 	internal readonly HashSet<ulong> DirtyRoots = new();
 	internal readonly List<ulong> Prune = new();
 	internal uint Pass;
+	internal readonly List<ulong> RootIds = new();
+	// What each Visibility was at the last look: it is written in place, without a mark.
+	internal readonly Dictionary<ulong, Visibility> Visibilities = new();
 
 	// Entity -> the style its last walk built, reused while its Node, its grid, its parent's display,
 	// axis and sizing, and the scale are unchanged: a re-walked root hands the engine the same instances.
@@ -299,6 +312,7 @@ internal static class LayoutSystem
 		// InteractionSystem.PostLayout (hover/click) and RenderSystem.Publish
 		// read those every frame regardless, so pointer picking stays live.
 		var textVersion = c.Engine.Measurer.Version;
+		FindShownAndHidden(q, cache.Visibilities, c.DirtyEntities);
 		var cameras = surface.Value.Cameras;
 		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || !System.Runtime.InteropServices.CollectionsMarshal.AsSpan(cameras).SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(c.LastCameras)) || c.LastScale != s || c.LastTextVersion != textVersion;
 		// Scroll frames only need the engine to run (every root can replay); ForceRelayout
@@ -380,15 +394,19 @@ internal static class LayoutSystem
 		var walkStart = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
 		var pass = ++cache.Pass;
+		cache.RootIds.Clear();
+		foreach (var (entityId, _) in roots)
+			cache.RootIds.Add(entityId.Ref);
+		foreach (var (entityId, _) in q.GhostRoots)
+			cache.RootIds.Add(entityId.Ref);
 		// The surface of all, then that of each camera.
 		for (var at = -1; at < cameras.Count; at++)
 		{
 		var (camera, size) = at < 0 ? (0, surface.Value.LogicalSize) : (cameras[at].Camera, cameras[at].LogicalSize);
 		if (at >= 0)
 			engine.OpenSurface(camera, new Dimensions(size.X * s, size.Y * s));
-		foreach (var (entityId, node) in roots)
+		foreach (var rootId in cache.RootIds)
 		{
-			var rootId = entityId.Ref;
 			if (q.CameraOf(rootId) != camera)
 				continue;
 			if (profiler.Enabled)
@@ -407,7 +425,7 @@ internal static class LayoutSystem
 				Forget(cache, rec, rootId);
 			rec.Ops.Clear();
 			rec.Seen = pass;
-			EmitNode(rootId, in node.Ref, in s_viewport, c, q, size, s, new Layer(), rec.Ops, cache, profiler);
+			EmitTree(rootId, in s_viewport, c, q, size, s, new Layer(), false, rec.Ops, cache, profiler);
 			foreach (var op in rec.Ops)
 				if (op.Kind == LayoutCache.OpKind.Open)
 					cache.RootOf[op.Entity] = rootId;
@@ -491,6 +509,32 @@ internal static class LayoutSystem
 		}
 	}
 
+	private static void FindShownAndHidden(UiLayoutQueries q, Dictionary<ulong, Visibility> known, HashSet<ulong> dirty)
+	{
+		var count = 0;
+		foreach (var (entity, visibility) in q.Visibilities)
+			Look(entity.Ref, visibility.Ref.Value);
+		foreach (var (entity, visibility) in q.GhostVisibilities)
+			Look(entity.Ref, visibility.Ref.Value);
+		if (known.Count <= count)
+			return;
+		// Some are gone: those of a component that is removed are marked by its observer.
+		known.Clear();
+		foreach (var (entity, visibility) in q.Visibilities)
+			known[entity.Ref] = visibility.Ref.Value;
+		foreach (var (entity, visibility) in q.GhostVisibilities)
+			known[entity.Ref] = visibility.Ref.Value;
+
+		void Look(ulong entity, Visibility now)
+		{
+			count++;
+			ref var was = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(known, entity, out _);
+			if (was != now)
+				dirty.Add(entity);
+			was = now;
+		}
+	}
+
 	private static void MarkDirtyRoots(LayoutCache cache, HashSet<ulong> structural, UiLayoutChanged changed, Query<Data<TinyEcs.Parent>> parents)
 	{
 		var dirty = cache.Dirty;
@@ -550,7 +594,28 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, Vector2 surface, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	// A node with all below it, or what is below a ghost, as if it were in `parent`.
+	private static void EmitTree(ulong entityId, in Node parent, UiLayoutContext c, UiLayoutQueries q, Vector2 surface, float scale, in Layer inheritedZ, bool isHidden, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	{
+		var isNode = q.Nodes.TryGet(entityId, out var nodeData);
+		if (!isNode && !q.Ghosts.Contains(entityId))
+			return;
+		if (cache.Visibilities.Count > 0 && cache.Visibilities.TryGetValue(entityId, out var visibility) && visibility != Visibility.Inherited)
+			isHidden = visibility == Visibility.Hidden;
+		if (isNode)
+		{
+			var (_, nodePtr) = nodeData;
+			EmitNode(entityId, in nodePtr.Ref, in parent, c, q, surface, scale, inheritedZ, isHidden, rec, cache, profiler);
+		}
+		else if (q.Children.TryGet(entityId, out var childrenData))
+		{
+			var (_, children) = childrenData;
+			foreach (var childId in children.Ref)
+				EmitTree(childId, in parent, c, q, surface, scale, inheritedZ, isHidden, rec, cache, profiler);
+		}
+	}
+
+	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, Vector2 surface, float scale, in Layer inheritedZ, bool isHidden, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
 		InPx(ref node, surface);
@@ -575,6 +640,7 @@ internal static class LayoutSystem
 		var resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
 		var decl = BuildDecl(entityId, in node, q, surface, scale, resolvedZ);
+		decl.IsHidden = isHidden;
 		var style = CachedStyle(cache, entityId, in node, GridOf(entityId, in node, in parent, q), in parent, scale);
 		if (profiler.Enabled)
 			profiler.LayoutBuildTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tBuild;
@@ -633,12 +699,7 @@ internal static class LayoutSystem
 			var (_, childrenPtr) = childrenData;
 			ref var children = ref childrenPtr.Ref;
 			foreach (var childId in children)
-			{
-				if (!q.Nodes.TryGet(childId, out var childNodeData))
-					continue;
-				var (_, childNodePtr) = childNodeData;
-				EmitNode(childId, in childNodePtr.Ref, in node, c, q, surface, scale, resolvedZ, rec, cache, profiler);
-			}
+				EmitTree(childId, in node, c, q, surface, scale, resolvedZ, isHidden, rec, cache, profiler);
 		}
 
 		ctx.CloseElement();
@@ -924,6 +985,7 @@ internal static class LayoutSystem
 			Id = UiElementId.Of(entityId),
 			// The box is the style's (NodeStyle); the declaration only paints.
 			Layout = new LayoutConfig { ClipContent = node.Clips },
+			ClipMargin = node.OverflowClipMargin.WithMargin(node.OverflowClipMargin.Margin * scale),
 		};
 
 		if (node.ScrollsX || node.ScrollsY)
@@ -957,6 +1019,13 @@ internal static class LayoutSystem
 			};
 		}
 
+		if (q.BorderGradients.TryGet(entityId, out var bdg))
+		{
+			var (_, p) = bdg;
+			decl.BorderGradients = p.Ref.Value;
+			decl.Border ??= new BorderConfig { Width = LayoutMap.ToBorderWidth(node.Border, scale) };
+		}
+
 		if (q.Outlines.TryGet(entityId, out var ol))
 		{
 			var (_, p) = ol;
@@ -980,6 +1049,7 @@ internal static class LayoutSystem
 				BlurRadius = p.Ref.BlurRadius * scale,
 				SpreadRadius = p.Ref.SpreadRadius * scale,
 			};
+			(decl.MoreShadows, decl.ShadowScale) = (p.Ref.More, scale);
 		}
 
 		if (q.Backdrops.TryGet(entityId, out var bd))

@@ -263,7 +263,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var elementId = UiElementId.Of(ent.Ref).Id;
 			var data = ctx.Value.GetScrollContainerData(elementId);
 			if (!data.Found) continue;
-			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
+			if (ctx.Value.IsHidden(ent.Ref) || !ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
 			var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(ent.Ref));
 			var camera = ctx.Value.CameraOf(ent.Ref);
 			var paintOrder = int.MaxValue;

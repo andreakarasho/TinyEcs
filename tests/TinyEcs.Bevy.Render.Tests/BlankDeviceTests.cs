@@ -1150,6 +1150,10 @@ public sealed class BlankDeviceTests
 			Add(50, 5, 20, 20).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 4 }).Set(UiTransform.FromRotation(0.5f));
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
 			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });
+			var framed = Add(20, 30).Set(new BorderGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Blue)] }])).Set(new BoxShadow { Color = UiColor.Black, More = [new() { Color = UiColor.Red, BlurRadius = 3 }] });
+			framed.Get<UiNode>().Border = UiRect.All(3);
+			(framed.Get<UiNode>().Overflow, framed.Get<UiNode>().OverflowClipMargin) = (Overflow.Clip, OverflowClipMargin.ContentBox.WithMargin(2));
+			Add(30, 30).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden);
 			Add(20, 40).Set(new UiImage { ImageData = photo });
 			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
 			Add(20, 60).Set(new UiCustom { Data = _painter });

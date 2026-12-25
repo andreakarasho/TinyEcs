@@ -64,12 +64,11 @@ public sealed class PopoverPlugin : IPlugin
 			var p = Compute(pop.Ref, aPos, aSize, size, min, max);
 
 			// Absolute offsets are relative to the parent's box, inside a border in the layout.
-			if (parents.TryGet(ent.Ref, out var parentRow))
+			if (layout.ParentOf(ent.Ref, parents) is not 0 and var parent)
 			{
-				var (_, parent) = parentRow;
-				if (layout.TryGetElementBoundingBox(parent.Ref.Id, out var pb))
+				if (layout.TryGetElementBoundingBox(parent, out var pb))
 					p -= new Vector2(pb.X, pb.Y) / scale;
-				var border = layout.Engine.InsetsOf(UiElementId.Of(parent.Ref.Id), false);
+				var border = layout.Engine.InsetsOf(UiElementId.Of(parent), false);
 				p -= new Vector2(border.Left, border.Top) / scale;
 			}
 

@@ -60,7 +60,7 @@ internal struct UiQuad
 	[FieldOffset(48)] public Vector4 RightColor;
 	[FieldOffset(64)] public Vector4 BottomColor;
 	[FieldOffset(80)] public Vector4 LeftColor;
-	/// <summary>A border's top, right, bottom, left.</summary>
+	/// <summary>A border's top, right, bottom, left. A gradient with any is only seen in that ring.</summary>
 	[FieldOffset(96)] public Vector4 Widths;
 	/// <summary>
 	/// Where a point <c>p</c>, from the box's top left, lies among the stops. Linear: <c>dot(p, xy) + z</c>.
@@ -264,6 +264,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images)
 					AddBorder(command, null);
 					break;
 				case RenderCommandType.Gradient:
+				case RenderCommandType.BorderGradient:
 					AddGradient(command);
 					break;
 				case RenderCommandType.Shadow:
@@ -460,7 +461,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images)
 	private void AddGradient(in RenderCommand command)
 	{
 		var gradient = command.Gradient.Gradient;
-		if (gradient.Stops.Length == 0 || !TryShape(command.BoundingBox, command.Gradient.CornerRadius, out var quad))
+		var widths = Widths(command.Border.Width);
+		if (gradient.Stops.Length == 0 || command.CommandType == RenderCommandType.BorderGradient && widths == Vector4.Zero || !TryShape(command.BoundingBox, command.Gradient.CornerRadius, out var quad))
 			return;
 
 		// The formulas of Gradient.ColorAt, split into what a box has and what a pixel has.
@@ -486,6 +488,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images)
 			quad.Gradient = new(direction, 0.5f - Vector2.Dot(size / 2, direction), 0);
 		}
 
+		quad.Widths = widths;
 		quad.FirstStop = (uint)Stops.Count;
 		quad.StopCount = (uint)gradient.Stops.Length;
 		foreach (var (at, color) in gradient.Stops)

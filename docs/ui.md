@@ -222,7 +222,8 @@ new Node
 | `BorderRadius`    | Per-corner radius. Use `BorderRadius.All(r)` for uniform. |
 | `Outline`         | A line around the node, `Offset` px outside of the border. Takes no room, follows `BorderRadius`, and the node's own clip does not cut it. `Width` 0 shows nothing. |
 | `UiGradient`      | Gradients over the background, the first on top: linear, `Radial` or `Conic`. |
-| `BoxShadow`       | Drop shadow (offset / blur / spread).                     |
+| `BorderGradient`  | Gradients in the border, over the `BorderColor` or without one. The width comes from `Node.Border`. |
+| `BoxShadow`       | Drop shadow (offset / blur / spread). `More` has further ones, each behind those before it. |
 | `BackdropBlur`    | Blurs what is painted behind the node, inside its box.    |
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
@@ -273,6 +274,39 @@ size. `new UiTransform()` changes nothing; `default(UiTransform)` has scale 0, a
 - Another renderer finds the same in `RenderCommand.Transform`, also of a `ScissorStart`.
 - A `UiMaterial` is cut by a turned box around it only when its shader asks `ui_shape`. An `IUiPainter` gets the upright box around its node
   and does not turn. Popovers and dragged windows go by the layout.
+
+### `Visibility`
+
+```csharp
+commands.Entity(panel).Insert(Visibility.Hidden);
+```
+
+The same component as in the world. A hidden node keeps its room, but nothing of it is painted, and no pointer, no Tab and no screen reader finds it. Nor what is in it, but for a node that
+is `Visible` itself. Write it in place: no `SetChanged` is needed. `Display.None` takes the room away as well.
+The `ComputedNode` of a hidden node has its box, and `int.MinValue` as its `PaintOrder`.
+
+### `GhostNode`
+
+An entity in the tree that the layout passes over: the nodes below it are laid out as if they were children of the node above it. It keeps together what comes and goes, without a box:
+
+```csharp
+var results = commands.Spawn().Insert(new GhostNode());   // no Node
+commands.AddChild(list, results.Id);                      // its children are rows of the list
+```
+
+A `Visibility` on it counts for all of them. Under a ghost without a parent they are roots, on the surface of its `UiTargetCamera`.
+In Bevy it is behind a feature that is off by default.
+
+### `OverflowClipMargin`
+
+A field of `Node`: where a node with an `Overflow` cuts what is in it.
+
+```csharp
+new Node { Overflow = Overflow.Clip, OverflowClipMargin = OverflowClipMargin.ContentBox.WithMargin(4) }
+```
+
+It is counted from the inside of the border (`PaddingBox`, the default), from the inside of the padding (`ContentBox`), or from the edge of the node (`BorderBox`). A border that is paint only,
+as it is without `BorderInLayout`, takes no room: then the default is the edge of the node. What shows in the margin is under the pointer, too.
 
 ### `UiTargetCamera`
 
@@ -1022,6 +1056,7 @@ What `bevy_ui` has under another name or in another shape:
 |---|---|
 | `UiGlobalTransform` | `ComputedNode.Transform`. |
 | `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB, premultiplied, as in CSS (Bevy's default is Oklab). |
+| `BoxShadow` with a list | `BoxShadow`, with the others in `More`. Of Bevy's the last is on top, here the first, as in CSS. |
 | `BorderColor` with four sides | `BorderColor`, and `BorderSideColors` where they differ. |
 | `BorderRadius` in `Node` | A component, in px, round only. |
 | `ImageNode`, `NodeImageMode` | `UiImage` with a `UiImageDraw`. |
@@ -1032,9 +1067,9 @@ What `bevy_ui` has under another name or in another shape:
 Not there:
 
 - `IsDefaultUiCamera`: what names no camera is painted to `UiRenderPlugin.Target`.
-- `BorderGradient`, more than one `BoxShadow`, other colour spaces for gradients, elliptic corners, `OuterColor`.
+- Other colour spaces for gradients, elliptic corners, `OuterColor`.
 - `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
-- `OverflowClipMargin`, `GhostNode`, `Visibility` on a node (`Display.None` hides and takes no room).
+- One axis that is clipped alone: a clip cuts both. In markup pages: `overflow-clip-margin`, and more than the first `box-shadow`.
 - Text that is underlined, struck through or has a background; images in a text.
 - Widgets in the UI of a camera that a `ViewportNode` shows: that UI gets the events of picking alone.
 

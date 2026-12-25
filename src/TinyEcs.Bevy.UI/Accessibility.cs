@@ -152,8 +152,8 @@ public sealed class UiAccessibilityPlugin : IPlugin
 		app.AddResource(tree);
 		var reader = new AccessibilityReader(app.GetWorld(), tree);
 
-		app.AddSystem((Query<View<Node>, Without<Parent>> roots, Query<View<CheckboxLabel>> captions, Res<InputFocus> focus, Res<UiLayoutContext> layout)
-				=> reader.Read(roots, captions, focus.Value.Entity, layout.Value))
+		app.AddSystem((Query<View<Node>, Without<Parent>> roots, Query<View<GhostNode>, Filter<Without<Node>, Without<Parent>>> ghosts, Query<View<CheckboxLabel>> captions, Res<InputFocus> focus, Res<UiLayoutContext> layout)
+				=> reader.Read(roots, ghosts, captions, focus.Value.Entity, layout.Value))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.RenderSet).InSet(UpdateSet).RunIf((Res<AccessibilityRequested> requested) => requested.Value.Value)
 			.SingleThreaded().Build();
 
@@ -208,7 +208,7 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 	private readonly Dictionary<ulong, string> _names = [];
 	private readonly Dictionary<ulong, ulong> _captions = [], _openMenus = [];
 
-	public void Read(Query<View<Node>, Without<Parent>> roots, Query<View<CheckboxLabel>> captions, ulong focus, UiLayoutContext layout)
+	public void Read(Query<View<Node>, Without<Parent>> roots, Query<View<GhostNode>, Filter<Without<Node>, Without<Parent>>> ghosts, Query<View<CheckboxLabel>> captions, ulong focus, UiLayoutContext layout)
 	{
 		(tree.Now, tree.Before) = (tree.Before, tree.Now);
 		tree.Now.Clear();
@@ -219,11 +219,13 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 		_roots.Clear();
 		foreach (var (entity, _) in roots)
 			_roots.Add(entity.Ref);
+		foreach (var (entity, _) in ghosts)
+			_roots.Add(entity.Ref);
 		_roots.Sort();
 		_openMenus.Clear();
 		// Menus are often no children of their buttons: those that are open are known first.
 		foreach (var root in _roots)
-			FindMenus(root);
+			FindMenus(root, layout);
 		foreach (var root in _roots)
 			Walk(root, 0, layout);
 
@@ -240,17 +242,18 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 			_names.Clear();
 	}
 
-	private bool IsShown(ulong entity) => world.Exists(entity) && world.Has<Node>(entity) && world.Get<Node>(entity).Display != Display.None;
+	// Or goes through it, for a ghost.
+	private bool IsShown(ulong entity) => world.Exists(entity) && (world.Has<Node>(entity) ? world.Get<Node>(entity).Display != Display.None : world.Has<GhostNode>(entity));
 
-	private void FindMenus(ulong entity)
+	private void FindMenus(ulong entity, UiLayoutContext layout)
 	{
 		if (!IsShown(entity))
 			return;
-		if (world.Has<MenuPopup>(entity))
+		if (world.Has<MenuPopup>(entity) && !layout.IsHidden(entity))
 			_openMenus[world.Get<MenuPopup>(entity).Owner] = entity;
 		if (world.Has<Children>(entity))
 			foreach (var child in world.Get<Children>(entity))
-				FindMenus(child);
+				FindMenus(child, layout);
 	}
 
 	private void Walk(ulong entity, ulong parent, UiLayoutContext layout)
@@ -258,7 +261,7 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 		if (!IsShown(entity))
 			return;
 		var role = RoleOf(entity, out var isThere);
-		if (isThere)
+		if (isThere && world.Has<Node>(entity) && !layout.IsHidden(entity))
 		{
 			tree.Now.Add(Element(entity, parent, role, layout));
 			parent = entity;

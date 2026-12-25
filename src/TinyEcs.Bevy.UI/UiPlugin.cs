@@ -152,6 +152,11 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<UiTransform>>(app);
 		DirtyOn<OnInsert<UiTargetCamera>>(app);
 		DirtyOn<OnRemove<UiTargetCamera>>(app);
+		DirtyOn<OnInsert<GhostNode>>(app);
+		DirtyOn<OnRemove<GhostNode>>(app);
+		DirtyOn<OnRemove<Visibility>>(app);
+		DirtyOn<OnInsert<BorderGradient>>(app);
+		DirtyOn<OnRemove<BorderGradient>>(app);
 		DirtyOn<OnInsert<UiGradient>>(app);
 		DirtyOn<OnRemove<UiGradient>>(app);
 		DirtyOn<OnInsert<TextJustify>>(app);

@@ -80,6 +80,8 @@ public sealed partial class TaffyLayout
 	private readonly Dictionary<uint, Matrix3x2> _worlds = new();
 	/// Element id -> the camera of its viewport, of those in one that has one.
 	private readonly Dictionary<uint, ulong> _cameras = new();
+	private readonly HashSet<uint> _hidden = new();
+	private readonly Dictionary<uint, Vector4> _clipReaches = new();
 	private readonly Dictionary<ulong, (Dimensions Size, Style Style)> _surfaces = new();
 	private ulong _pointerCamera;
 	/// Kept in declaration order of the last layout (inner containers after outer ones).
@@ -205,9 +207,18 @@ public sealed partial class TaffyLayout
 		_boxes.Clear();
 		_worlds.Clear();
 		_cameras.Clear();
+		_hidden.Clear();
+		_clipReaches.Clear();
 		foreach (var e in Elems)
 		{
 			_boxes[e.Id] = e.BBox;
+			if (e.Decl.IsHidden)
+				_hidden.Add(e.Id);
+			if (e.Decl.ClipMargin != default && Clips(e))
+			{
+				var (box, clip) = (e.BBox, ClipBox(e));
+				_clipReaches[e.Id] = new(box.X - clip.X, box.Y - clip.Y, clip.Right - box.Right, clip.Bottom - box.Bottom);
+			}
 			if (e.Surface > 0)
 				_cameras[e.Id] = Elems[e.Surface].Camera;
 			// A parent comes before its children.
@@ -236,6 +247,12 @@ public sealed partial class TaffyLayout
 		var (b, p) = (layout.Border, withPadding ? layout.Padding : default);
 		return (b.Left + p.Left, b.Top + p.Top, b.Right + p.Right, b.Bottom + p.Bottom);
 	}
+
+	/// <summary>The elements that are in the layout but not painted.</summary>
+	internal HashSet<uint> Hidden => _hidden;
+
+	/// <summary>How much further than its box an element shows what is in it: left, top, right, bottom. 0 without a <see cref="OverflowClipMargin"/>.</summary>
+	internal Vector4 ClipReachOf(ElementId id) => _clipReaches.GetValueOrDefault(id.Id);
 
 	/// <summary>Where the transforms put an element; null without any.</summary>
 	public Matrix3x2? TransformOf(ElementId id) => _worlds.Count > 0 && _worlds.TryGetValue(id.Id, out var world) ? world : null;

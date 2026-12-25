@@ -74,6 +74,9 @@ public record struct Node
 	public readonly (Overflow X, Overflow Y) OverflowAxes
 		=> (OverflowX ?? (Overflow == Overflow.Scroll ? Overflow.Clip : Overflow), OverflowY ?? Overflow);
 
+	/// <summary>Where what is in the node is cut, when it is. See <see cref="Clips"/>.</summary>
+	public OverflowClipMargin OverflowClipMargin;
+
 	public readonly bool ScrollsX => OverflowX == Overflow.Scroll;
 	public readonly bool ScrollsY => (OverflowY ?? Overflow) == Overflow.Scroll;
 
@@ -100,6 +103,42 @@ public record struct Node
 	};
 }
 
+/// <summary>Which edge of a node a clip goes by.</summary>
+public enum VisualBox : byte
+{
+	/// <summary>The inside of its border. A border that is paint only takes no room: then it is the edge of the node.</summary>
+	PaddingBox,
+	/// <summary>The inside of its padding, and of a scrollbar in the layout.</summary>
+	ContentBox,
+	/// <summary>The edge of the node.</summary>
+	BorderBox,
+}
+
+/// <summary>How far a node shows what sticks out of it before it cuts it: see <see cref="Node.OverflowClipMargin"/>.</summary>
+public record struct OverflowClipMargin
+{
+	/// <summary>The edge that it is counted from.</summary>
+	public VisualBox VisualBox;
+	/// <summary>How many px further out, on each side. Less than 0 is 0.</summary>
+	public float Margin;
+
+	/// <summary>At the inside of the border: what a node does without any.</summary>
+	public static OverflowClipMargin PaddingBox => default;
+	/// <summary>At the inside of the padding.</summary>
+	public static OverflowClipMargin ContentBox => new() { VisualBox = VisualBox.ContentBox };
+	/// <summary>At the edge of the node.</summary>
+	public static OverflowClipMargin BorderBox => new() { VisualBox = VisualBox.BorderBox };
+
+	/// <summary>The same with another <see cref="Margin"/>.</summary>
+	public readonly OverflowClipMargin WithMargin(float margin) => this with { Margin = margin };
+}
+
+/// <summary>
+/// Component of an entity without a <see cref="Node"/> that is in the tree of the UI, but not in its layout: the nodes below it are laid out as if they were children of the node above it, or roots.
+/// A <see cref="Visibility"/>, and on a root a <see cref="UiTargetCamera"/>, count for them all.
+/// </summary>
+public struct GhostNode;
+
 public struct BackgroundColor { public UiColor Value; public BackgroundColor(UiColor c) => Value = c; }
 public struct BorderColor     { public UiColor Value; public BorderColor(UiColor c)     => Value = c; }
 
@@ -110,6 +149,11 @@ public record struct BorderSideColors { public UiColor Top, Right, Bottom, Left;
 /// <summary><c>background-image</c> gradients, the first on top, over the <see cref="BackgroundColor"/>.
 /// Replace it with an Insert: an in-place write doesn't relayout.</summary>
 public struct UiGradient { public Gradient[] Value; public UiGradient(Gradient[] v) => Value = v; }
+
+/// <summary>Gradients in the <see cref="Node.Border"/>, the first on top, over the <see cref="BorderColor"/>. They reach over the
+/// whole box, of which the border shows its part.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
+public struct BorderGradient { public Gradient[] Value; public BorderGradient(Gradient[] v) => Value = v; }
 
 public record struct BorderRadius
 {
@@ -146,6 +190,8 @@ public record struct BoxShadow
 	public UiColor Color;
 	public float OffsetX, OffsetY;
 	public float BlurRadius, SpreadRadius;
+	/// <summary>Further ones, each behind those before it. Null for none; what is in <see cref="More"/> of these does not count.</summary>
+	public BoxShadow[]? More;
 }
 
 /// <summary>Blurs what is painted behind the node, inside its box (<c>backdrop-filter: blur()</c>): the radius is the
@@ -269,6 +315,8 @@ public struct ComputedNode
 
 	/// <summary>The camera on whose surface <see cref="Position"/> is, as a <see cref="UiTargetCamera"/> says; 0 for the surface of all others.</summary>
 	public ulong Camera;
+	// How much further than the box its own clip goes on each side: left, top, right, bottom.
+	internal Vector4 ClipReach;
 
 	/// <summary>A point of the surface in the space of this box, that is without its <see cref="Transform"/>. Not a number when nothing
 	/// is left of the box.</summary>
@@ -276,6 +324,10 @@ public struct ComputedNode
 
 	/// <summary>Whether a point of the surface is in this box, where it is shown.</summary>
 	public readonly bool Contains(Vector2 pos) => ContainsLocal(ToLocal(pos));
+
+	// Whether it is where the clip of this box shows something.
+	internal readonly bool ClipContains(Vector2 pos)
+		=> (this with { Position = Position - new Vector2(ClipReach.X, ClipReach.Y), Size = Size + new Vector2(ClipReach.X + ClipReach.Z, ClipReach.Y + ClipReach.W) }).Contains(pos);
 
 	private readonly bool ContainsLocal(Vector2 pos)
 		=> pos.X >= Position.X && pos.Y >= Position.Y
