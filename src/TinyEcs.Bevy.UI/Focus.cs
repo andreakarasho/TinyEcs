@@ -216,9 +216,7 @@ public sealed class UiFocusPlugin : IPlugin
 			return; // the characters are read all the same: a reader keeps none
 		var target = focus.Value.Entity;
 		var k = kb.Value;
-		// Nobody means a widget that is hidden or behind a modal. A text or an element of the app's own may be so and still take keys.
-		if (target == 0 || !commands.Exists(target)
-			|| stops.IsOutOfReach(target) && !editables.Contains(target) && !passthrough.Contains(target) && WidgetKeys(target, keyCapture, stops.Parents) != UiKeys.None)
+		if (target == 0 || !commands.Exists(target))
 		{
 			foreach (var _ in chars.Read()) { }
 			NavigateTab(k, focus.Value, passthrough, stops);
@@ -346,7 +344,6 @@ public sealed class TabStops : CompositeSystemParam
 	private readonly Query<Data<Widgets.Tab>> _tabs;
 	private readonly Query<Data<Checked>> _checked;
 	private readonly Query<Data<Selected>> _selected;
-	private readonly Query<Data<UiModal>> _modals;
 
 	public TabStops()
 	{
@@ -362,7 +359,6 @@ public sealed class TabStops : CompositeSystemParam
 		_tabs = Add(new Query<Data<Widgets.Tab>>());
 		_checked = Add(new Query<Data<Checked>>());
 		_selected = Add(new Query<Data<Selected>>());
-		_modals = Add(new Query<Data<UiModal>>());
 	}
 
 	private readonly record struct Stop(ulong Entity, ulong Group, int GroupOrder, int Index, int[] Path);
@@ -407,9 +403,6 @@ public sealed class TabStops : CompositeSystemParam
 	/// <summary>Whether an entity is shown, enabled and in a modal group, if there is one.</summary>
 	internal bool IsReachable(ulong entity, ulong modalGroup)
 		=> !_disabled.Contains(entity) && !Hidden(entity) && (modalGroup == 0 || GroupOf(entity, out _) == modalGroup);
-
-	/// <summary>Whether it is hidden, or behind an open <see cref="UiModal"/>.</summary>
-	internal bool IsOutOfReach(ulong entity) => Hidden(entity) || UiGesturePick.InertUnder(entity, _modals, Parents) != 0;
 
 	internal ulong ParentOf(ulong entity)
 	{
@@ -456,7 +449,7 @@ public sealed class TabStops : CompositeSystemParam
 		return group;
 	}
 
-	private bool Hidden(ulong entity)
+	internal bool Hidden(ulong entity)
 	{
 		var e = entity;
 		for (var depth = 0; depth < 64 && e != 0; depth++, e = ParentOf(e))

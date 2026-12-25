@@ -111,8 +111,8 @@ public sealed class Touches
 	internal Touch? GetHeld(in Touch touch) => GetPressed(touch.Id) is { } held && held.Number == touch.Number ? held : null;
 	/// <summary>Whether this very finger was lost in this frame.</summary>
 	internal bool WasLost(in Touch touch) => Get(_justCanceled, touch.Id) is { } lost && lost.Number == touch.Number;
-	/// <summary>This very finger, or the last one with its id, when it was lifted in this frame.</summary>
-	internal Touch? GetLifted(in Touch touch) => GetReleased(touch.Id) is { } lifted && lifted.Number >= touch.Number && !WasLost(touch) ? lifted : null;
+	/// <summary>This very finger, when it was lifted in this frame. As it is given, when another one with its id was lifted after it: where it was itself nobody knows any more.</summary>
+	internal Touch? GetLifted(in Touch touch) => GetReleased(touch.Id) is { } lifted && lifted.Number >= touch.Number && !WasLost(touch) ? lifted.Number == touch.Number ? lifted : touch : null;
 
 	/// <summary>Takes a finger as lifted for the rest of the frame and after, until it is put down again.</summary>
 	public void Release(ulong id)
@@ -200,7 +200,12 @@ public sealed class Touches
 	private static void Put(List<Touch> touches, in Touch touch)
 	{
 		if (Find(touches, touch.Id) is >= 0 and var at)
+		{
+			// One that nobody put down is not in the way of a known one.
+			if (touch.Number == 0 && touches[at].Number != 0)
+				return;
 			touches.RemoveAt(at);
+		}
 		touches.Add(touch);
 	}
 
