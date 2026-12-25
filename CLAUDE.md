@@ -458,6 +458,13 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
 
+**What the UI has of its own** (`docs/ui.md`):
+- `UiMaterial.cs` in `UI.Render`: `IUiMaterial<T>`, drawn as a step of the paint list. `@group(0)` is that of the quads, so a node is a `UiQuad`; `GpuMaterials.ViewLayout` says so.
+- The layout allocates nothing anew for flex boxes, absolute elements and texts (`UiLayoutAllocations`): styles and lists are used again, so a new field of `Style` belongs in `CopyFrom`. Grids and blocks still allocate.
+- `BidiText.cs` (UAX 9) and `LineBreaker.CanBreak` (UAX 14 for Chinese and Japanese) are compared with the ICU of Windows in `BidiTests`. Who draws text goes through the letters as stored and asks `BidiText` for their places. Fields do not: their caret counts widths. No shaping: Arabic is not joined.
+- Who walks a text skips `LineBreaker.IsInvisible`, or widths and places differ.
+- `Accessibility.cs` makes `AccessibilityTree` when `AccessibilityRequested`; no backend reads it yet. A new widget needs its role in `RoleOf`.
+
 ## Animation (`docs/animation.md`)
 
 Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
