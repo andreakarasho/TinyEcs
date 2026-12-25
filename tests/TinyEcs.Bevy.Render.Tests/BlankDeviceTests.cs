@@ -994,6 +994,8 @@ public sealed class BlankDeviceTests
 			Faces();
 			Cubes(photo, picture);
 			Lights(hasPointShadows);
+			_h.Spawn(Screenshot.PrimaryWindow());
+			_h.Spawn(Screenshot.Image(_page));
 			_h.Spawn(new Quad());
 			_h.Spawn(new Quad { Image = small, Phase = QuadPhase.Opaque });
 			Ui(photo, picture);

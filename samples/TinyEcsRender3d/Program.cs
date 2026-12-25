@@ -19,7 +19,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	return 1;
 }
 var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos) = options;
-if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+if (screenshot is not null && !ScreenshotFile.TryWrite(screenshot, () => ScreenshotFile.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
 if (skyPath is not null)
@@ -112,7 +112,7 @@ if (!complete)
 else if (screenshot is not null)
 {
 	var pixels = app.GetResource<RenderApp>().ReadImage(target.Image);
-	complete = Png.TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+	complete = ScreenshotFile.TryWrite(screenshot, () => Image.FromPixels((int)(size.X * scale), (int)(size.Y * scale), pixels).SavePng(screenshot));
 }
 Close();
 return complete ? 0 : 1;

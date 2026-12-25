@@ -1,10 +1,22 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace TinyEcsRender;
+namespace TinyEcs.Bevy.Render;
+
+public sealed partial class Image
+{
+	/// <summary>Writes a picture as a PNG file, with its alpha and its bytes as they are: <see cref="FromFile"/> gives the same ones. A file of that name is replaced.</summary>
+	/// <exception cref="InvalidOperationException">It is no picture of four bytes for each pixel, or has no <see cref="Data"/>, as a render target: <see cref="Screenshot"/> gives an image that has.</exception>
+	public void SavePng(string path)
+	{
+		if (IsCube || ArrayLayers is not null || Width <= 0 || Height <= 0 || Data?.Length != (long)Width * Height * 4 || Format is not (ImageFormat.Rgba8UnormSrgb or ImageFormat.Rgba8Unorm))
+			throw new InvalidOperationException("Only a picture with four bytes for each pixel, and with all of them in its Data, can be written as PNG.");
+		Png.Write(path, Data, Width);
+	}
+}
 
 /// <summary>Writes RGBA8 pixels as a PNG file.</summary>
-static class Png
+internal static class Png
 {
 	public static void Write(string path, byte[] rgba, int width)
 	{
@@ -29,29 +41,6 @@ static class Png
 		}
 		Chunk(file, "IDAT"u8, packed.ToArray());
 		Chunk(file, "IEND"u8, []);
-	}
-
-	/// <summary>False when <paramref name="write"/> cannot write the screenshot, which is printed.</summary>
-	public static bool TryWrite(string path, Action write)
-	{
-		try
-		{
-			write();
-			return true;
-		}
-		catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-		{
-			Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
-			return false;
-		}
-	}
-
-	/// <summary>Throws when the file could not be written. What it holds stays, and a new one is not left behind.</summary>
-	public static void CheckWritable(string path)
-	{
-		var exists = File.Exists(path);
-		File.OpenHandle(path, exists ? FileMode.Open : FileMode.CreateNew, FileAccess.Write, FileShare.None,
-			exists ? FileOptions.None : FileOptions.DeleteOnClose).Dispose();
 	}
 
 	private static void Chunk(Stream file, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)

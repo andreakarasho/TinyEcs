@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 }
 var (maxFrames, count, screenshot, scale) = options;
 var size = new Vector2(1280, 720);
-if (screenshot is not null && !Png.TryWrite(screenshot, () => Png.CheckWritable(screenshot)))
+if (screenshot is not null && !ScreenshotFile.TryWrite(screenshot, () => ScreenshotFile.CheckWritable(screenshot)))
 	return 1;
 
 var app = new App();
@@ -69,7 +69,7 @@ if (!complete)
 else if (screenshot is not null)
 {
 	var pixels = render.ReadImage(target.Image);
-	complete = Png.TryWrite(screenshot, () => Png.Write(screenshot, pixels, (int)(size.X * scale)));
+	complete = ScreenshotFile.TryWrite(screenshot, () => Image.FromPixels((int)(size.X * scale), (int)(size.Y * scale), pixels).SavePng(screenshot));
 }
 render.Dispose();
 app.GetResource<SdlWindow>().Dispose();

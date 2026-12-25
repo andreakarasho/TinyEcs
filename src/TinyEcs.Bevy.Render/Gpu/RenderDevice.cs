@@ -341,7 +341,15 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="width">Its width.</param>
 	/// <param name="height">Its height.</param>
 	public byte[]? ReadTexture(TextureId texture, int width, int height)
-		=> texture.IsNull || width <= 0 || height <= 0 || _isDisposed || Errors.Lost is not null || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
+		=> CanRead(texture, width, height) ? Read(texture, width, height) : null;
+
+	/// <summary>As <see cref="ReadTexture"/>, without waiting for the GPU: ask what it gives in later frames. The pixels are those of now. Not within a frame.</summary>
+	/// <returns>Never null: one that has ended without pixels when it could not begin.</returns>
+	public TextureRead BeginReadTexture(TextureId texture, int width, int height)
+		=> CanRead(texture, width, height) ? BeginRead(texture, width, height) : new EndedRead(null);
+
+	private bool CanRead(TextureId texture, int width, int height)
+		=> texture.IsNotNull && width > 0 && height > 0 && !_isDisposed && Errors.Lost is null && (long)width * height * 4 <= Array.MaxLength;
 
 	/// <summary>Begins a frame: what is recorded goes to the GPU with <see cref="SubmitFrame"/>. A device that was lost says so here.</summary>
 	public void BeginFrame()
@@ -585,6 +593,9 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Does what <see cref="ReadTexture"/> says. The texture is never none, and the size never empty.</summary>
 	protected abstract byte[]? Read(TextureId texture, int width, int height);
+
+	/// <summary>Does what <see cref="BeginReadTexture"/> says, for the same textures as <see cref="Read"/>. Without an override it waits for the GPU after all.</summary>
+	protected virtual TextureRead BeginRead(TextureId texture, int width, int height) => new EndedRead(Read(texture, width, height));
 
 	/// <summary>Does what <see cref="BeginFrame"/> says. No frame has begun.</summary>
 	protected abstract void StartFrame();

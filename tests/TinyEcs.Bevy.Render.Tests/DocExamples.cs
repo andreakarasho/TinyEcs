@@ -2566,4 +2566,47 @@ public class DocExamples
 		Assert.Equal(5, app.GetWorld().Get<GlobalTransform>(entity).Translation.X);
 		Assert.Equal(0, changes);
 	}
+
+	[Fact]
+	public void Screenshots()
+	{
+		using var h = new RenderHarness(device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new InputPlugin());
+		var before = Directory.GetCurrentDirectory();
+		var folder = Directory.CreateTempSubdirectory("doc").FullName;
+		app.GetWorld().Entity().Set(new Window { LogicalSize = new(20, 10), Handle = new(WindowSystem.Win32, 1, 1) }).Set<PrimaryWindow>();
+		var minimap = h.Target;
+		var average = -1.0;
+		try
+		{
+			Directory.SetCurrentDirectory(folder);
+			app.AddSystem((Res<KeyboardInput> keyboard, Commands commands) =>
+			{
+				if (keyboard.Value.IsPressedOnce(KeyCode.F12))
+					commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe(Screenshot.SaveToDisk("shot.png"));
+			})
+			.InStage(Stage.Update).Build();
+			app.RunSystemOnce((Commands commands) =>
+			{
+				commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCaptured> captured) =>
+				{
+					var image = captured.Event.Image;
+					average = image.Data!.Average(value => value);
+				});
+			});
+			app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.F12], true);
+			app.GetResource<KeyboardInput>().Update(0);
+			h.Frame();
+			h.Frame();
+			Assert.Equal(0, average);
+			Assert.Equal((20, 10), (Image.FromFile("shot.png").Width, Image.FromFile("shot.png").Height));
+			Assert.Empty(h.Errors);
+		}
+		finally
+		{
+			Directory.SetCurrentDirectory(before);
+			Directory.Delete(folder, true);
+		}
+	}
 }

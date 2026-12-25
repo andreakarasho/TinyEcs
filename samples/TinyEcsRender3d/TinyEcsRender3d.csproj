@@ -21,7 +21,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<Compile Include="..\TinyEcsRender\Png.cs" Link="Png.cs" />
+		<Compile Include="..\TinyEcsRender\ScreenshotFile.cs" Link="ScreenshotFile.cs" />
 		<Compile Include="..\TinyEcsRender\FrameTimes.cs" Link="FrameTimes.cs" />
 		<Content Include="..\TinyEcsGame\Content\fonts\**\*.*" LinkBase="Content\fonts" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>

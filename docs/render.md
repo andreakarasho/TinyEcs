@@ -1173,7 +1173,7 @@ commands.Spawn().Insert(new Sprite { Image = screen });    // on layer 0, for th
 
 A camera that sees the image it draws to gets the picture from before it drew. One pixel of
 an image is one logical pixel, whatever the scale of the window. `RenderApp.ReadImage(screen)`
-gives the pixels, and waits for the GPU: it is for screenshots and tests.
+gives the pixels, and waits for the GPU: it is for tests. A [screenshot](#screenshots) does not wait.
 
 ### From the cursor to the world
 
@@ -1790,6 +1790,39 @@ and does what `SdlWindowPlugin` does:
   Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
   go of it, and so does `RenderApp.Dispose`.
 
+## Tools for developers
+
+What helps while a game is made. Screenshots come with the renderer; each of the others is a plugin, and costs nothing unless you add it.
+
+### Screenshots
+
+Spawn a `Screenshot`, and its entity gets a `ScreenshotCaptured` with the picture. `Screenshot.SaveToDisk` is an observer that writes it as a PNG file:
+
+```csharp
+app.AddSystem((Res<KeyboardInput> keyboard, Commands commands) =>
+{
+    if (keyboard.Value.IsPressedOnce(KeyCode.F12))
+        commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe(Screenshot.SaveToDisk("shot.png"));
+})
+.InStage(Stage.Update).Build();
+
+commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCaptured> captured) =>
+{
+    var image = captured.Event.Image;      // its pixels are in image.Data
+    average = image.Data!.Average(value => value);
+});
+```
+
+- `Screenshot.PrimaryWindow()` and `Screenshot.Window(entity)` show a window as the frame does, with its UI. `Screenshot.Image(handle)` is an image, also one that a camera draws to:
+  `new Screenshot { Target = camera.Target }` is what a camera draws to, whichever it is.
+- It is the picture of the frame in which you spawn it. The event comes a frame or a few later, in `Stage.First`, as nothing waits for the GPU. Then the entity is despawned.
+- **What is not there is waited for**: a window that is minimised or has no handle yet, an image that is still being loaded. Despawn the entity to give up. An image that is no picture of four bytes for each pixel
+  is reported.
+- `SaveToDisk` writes `.png` alone, without alpha, and replaces a file of that name. It writes in the frame of the event. `Image.SavePng(path)` writes any such image that has its pixels, with its alpha.
+- `EasyScreenshotPlugin` takes one of the primary window with the key `Trigger`, `PrintScreen` by default, and writes `title-milliseconds.png` in the current directory.
+
+What differs from Bevy: two screenshots of one target in one frame are both taken, there is no other format than PNG, and the game is not recorded as a film.
+
 ## I see nothing
 
 Look in this order. What is marked *silent* is not reported, as it can be meant:
@@ -2059,6 +2092,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 | `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawToWindows` | Say what the GPU is. The last six are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
+| `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
 | `MakeComputePipeline`, its `Free`, `StartComputePass` | The same for compute shaders: only with `CanCompute`, and not abstract, so you can leave them out. |
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |

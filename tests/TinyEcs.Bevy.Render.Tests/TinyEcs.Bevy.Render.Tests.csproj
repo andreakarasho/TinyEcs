@@ -31,7 +31,6 @@
     <Compile Include="..\..\samples\TinyEcsRender3d\Model.cs" Link="Model.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Scene.cs" Link="Scene.cs" />
     <Compile Include="..\..\samples\TinyEcsRender\FrameTimes.cs" Link="FrameTimes.cs" />
-    <Compile Include="..\..\samples\TinyEcsRender\Png.cs" Link="Support\Png.cs" />
     <Content Include="..\..\samples\TinyEcsGame\Content\**\*.*" LinkBase="Content" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

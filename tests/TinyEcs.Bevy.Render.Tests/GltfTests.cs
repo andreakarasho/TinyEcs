@@ -3,7 +3,6 @@ using System.Numerics;
 using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Pbr;
-using TinyEcsRender;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
