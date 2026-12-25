@@ -56,6 +56,9 @@ public static class PbrTypes
 			.RegisterType(nameof(ParallaxCorrection), json.ParallaxCorrection)
 			.RegisterType(nameof(IrradianceVolume), json.IrradianceVolume)
 			.RegisterType(nameof(DistanceFog), json.DistanceFog)
+			.RegisterType(nameof(VolumetricFog), json.VolumetricFog)
+			.RegisterType(nameof(VolumetricLight), json.VolumetricLight)
+			.RegisterType(nameof(FogVolume), json.FogVolume)
 			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
 			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
@@ -105,6 +108,9 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(ParallaxCorrection))]
 [JsonSerializable(typeof(IrradianceVolume))]
 [JsonSerializable(typeof(DistanceFog))]
+[JsonSerializable(typeof(VolumetricFog))]
+[JsonSerializable(typeof(VolumetricLight))]
+[JsonSerializable(typeof(FogVolume))]
 [JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
 [JsonSerializable(typeof(TemporalAntiAliasing))]
 [JsonSerializable(typeof(MotionBlur))]

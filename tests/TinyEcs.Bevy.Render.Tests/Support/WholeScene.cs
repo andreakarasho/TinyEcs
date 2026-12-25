@@ -109,9 +109,10 @@ internal static class WholeScene
 		// Behind the cameras: its shadow is in view.
 		Add<StandardMaterial>(Mesh.Cuboid(), Color.Green, new(-2, 5, 5.5f));
 
-		world.Entity().Set(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true });
-		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true }).Set(Shines).Set(new AnimatedBy { Player = plays });
-		world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true });
+		EntityView[] lights = [
+			world.Entity().Set(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true }),
+			world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true }).Set(Shines).Set(new AnimatedBy { Player = plays }),
+			world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true })];
 		// More than the 64 that there was room for once.
 		for (var i = 0; i < 100; i++)
 			world.Entity().Set(Transform.FromXYZ(i % 10 - 4.5f, 0.3f, i / 10 - 4.5f)).Set(new PointLight { Intensity = 1000, Range = 1.5f, Color = Color.Srgb(i % 3 / 2f, i % 4 / 3f, 1) });
@@ -130,6 +131,12 @@ internal static class WholeScene
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
 			sprites.Set(new Bloom());
+			main.Set(new VolumetricFog { StepCount = 8 });
+			above.Set(new VolumetricFog { StepCount = 8, Jitter = 1 });
+			foreach (var light in lights)
+				light.Set<VolumetricLight>();
+			world.Entity().Set(new Transform { Translation = new(0, 1, 0), Scale = new(5, 2, 5) }).Set(new FogVolume { DensityFactor = 0.2f });
+			world.Entity().Set(Transform.FromXYZ(1, 1, 2)).Set(new FogVolume { DensityTexture = images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3, Data = [.. Enumerable.Range(0, 48).Select(i => (byte)(i * 5))] }) });
 			main.Set(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.Low });
 			StandardMaterial glass = new() { SpecularTransmission = 0.9f, DiffuseTransmission = 0.5f, Thickness = 0.3f, AttenuationDistance = 0.5f, AttenuationColor = Color.Green, PerceptualRoughness = 0.2f };
 			Add(Mesh.UvSphere(0.4f), glass, new(0.2f, 0.9f, 2.2f));

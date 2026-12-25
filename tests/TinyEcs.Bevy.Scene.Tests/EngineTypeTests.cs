@@ -120,6 +120,9 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new MotionBlur { Samples = 4 });
 		ComesBack(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 		ComesBack(new Lightmap(), new Lightmap { UvRect = new Rect { Min = new(0.5f, 0), Max = new(1, 0.25f) }, BicubicSampling = true });
+		ComesBack(new VolumetricFog { StepCount = 9 });
+		ComesBack(new VolumetricLight());
+		ComesBack(new FogVolume { DensityTextureOffset = new(1, 2, 3) });
 		ComesBack(new LightProbe { Falloff = new(0.1f, 0.2f, 0.3f) });
 		ComesBack(ParallaxCorrection.None, ParallaxCorrection.Custom(new(1, 2, 3)));
 		ComesBack(new ScreenSpaceTransmission { Steps = 3, Quality = ScreenSpaceTransmissionQuality.Ultra });

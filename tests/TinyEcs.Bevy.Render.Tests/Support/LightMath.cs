@@ -184,6 +184,23 @@ internal static class LightMath
 		Vector3 Share(Vector3 density) => Vector3.One - Vector3.Exp(-distance * density);
 	}
 
+	/// <summary>What is seen through a <see cref="FogVolume"/> as thick everywhere, whose light is the same everywhere.</summary>
+	/// <param name="fog">The volume.</param>
+	/// <param name="camera">What shows it.</param>
+	/// <param name="behind">The light behind it.</param>
+	/// <param name="metres">How long the way through it is.</param>
+	/// <param name="light">What lights it: of lamps times the falloff, and of suns times <see cref="Phase"/>.</param>
+	public static Vector3 FogVolume(in FogVolume fog, in VolumetricFog camera, Vector3 behind, float metres, Vector3 light)
+	{
+		var extinction = fog.Absorption + fog.Scattering;
+		var left = MathF.Exp(-metres * fog.DensityFactor * extinction);
+		var shines = light * Exposure * Linear(fog.LightTint) * fog.LightIntensity * fog.Scattering / extinction + Linear(camera.AmbientColor) * camera.AmbientIntensity;
+		return behind * left + shines * Linear(fog.FogColor) * (1 - left);
+	}
+
+	/// <summary>How much light of a sun a fog sends on, by the cosine of the angle that it turns.</summary>
+	public static float Phase(float asymmetry, float cosine) => (1 - asymmetry * asymmetry) / (4 * MathF.PI * MathF.Pow(1 + asymmetry * asymmetry - 2 * asymmetry * cosine, 1.5f));
+
 	/// <summary>The light of a sun in a fog that nothing shadows.</summary>
 	public static Vector3 SunInFog(in DistanceFog fog, Vector3 way, in DirectionalLight light, in Transform at)
 		=> MathF.Pow(MathF.Max(Vector3.Dot(Vector3.Normalize(way), -at.Forward), 0), fog.DirectionalLightExponent) * light.Illuminance * Exposure

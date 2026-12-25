@@ -22,6 +22,8 @@ internal struct ExtractedLight
 	public float Reach;
 	public RenderLayers Layers;
 	public bool CastsShadows;
+	/// <summary>Whether it has a <see cref="VolumetricLight"/>.</summary>
+	public bool IsVolumetric;
 	/// <summary>Whether it is no spot light.</summary>
 	public readonly bool IsPoint => ConeScale == 0;
 	/// <summary>Of a light that does.</summary>
@@ -93,6 +95,8 @@ internal struct ExtractedDirectionalLight
 	public Vector3 Color;
 	public RenderLayers Layers;
 	public bool CastsShadows;
+	/// <summary>Whether it has a <see cref="VolumetricLight"/>.</summary>
+	public bool IsVolumetric;
 	public float ShadowDepthBias, ShadowNormalBias;
 	/// <summary>Of a light that casts shadows: it has bounds.</summary>
 	public CascadeShadowConfig Cascades;
@@ -129,7 +133,7 @@ internal sealed class ExtractedLights
 		Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 		Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
 		Query<View<AmbientLight>> ambient, GlobalAmbientLight global, Query<View<DistanceFog>> fogs,
-		Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, Query<View<ScreenSpaceTransmission>> transmissions, DirectionalLightShadowMap shadowMap,
+		Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, Query<View<ScreenSpaceTransmission>> transmissions, Query<Empty, With<VolumetricLight>> volumetric, DirectionalLightShadowMap shadowMap,
 		PointLightShadowMap pointShadowMap)
 	{
 		HasFlatShadows = HasPointShadows = false;
@@ -142,15 +146,15 @@ internal sealed class ExtractedLights
 		}
 
 		Lights.Clear();
-		foreach (var (light, at, shown, layers) in points)
+		foreach (var (entity, light, at, shown, layers) in points)
 		{
 			if (shown.Ref.Value)
-				Add(ExtractedLight.From(light.Ref, at.Ref.Value, layers.IsValid() ? layers.Ref : new()));
+				Add(ExtractedLight.From(light.Ref, at.Ref.Value, layers.IsValid() ? layers.Ref : new()) with { IsVolumetric = volumetric.Contains(entity.Ref) });
 		}
-		foreach (var (light, at, shown, layers) in spots)
+		foreach (var (entity, light, at, shown, layers) in spots)
 		{
 			if (shown.Ref.Value)
-				Add(ExtractedLight.From(light.Ref, at.Ref.Value, layers.IsValid() ? layers.Ref : new()));
+				Add(ExtractedLight.From(light.Ref, at.Ref.Value, layers.IsValid() ? layers.Ref : new()) with { IsVolumetric = volumetric.Contains(entity.Ref) });
 		}
 
 		Directional.Clear();
@@ -162,6 +166,7 @@ internal sealed class ExtractedLights
 				ToLight = -ExtractedLight.ForwardOf(at.Ref.Value),
 				Color = light.Ref.Color.ToLinear().AsVector3() * light.Ref.Illuminance,
 				Layers = layers.IsValid() ? layers.Ref : new(),
+				IsVolumetric = volumetric.Contains(entity.Ref),
 				CastsShadows = light.Ref.ShadowMapsEnabled && cascades.IsValid() && cascades.Ref.Bounds is { Length: > 0 }
 					&& float.IsFinite(light.Ref.ShadowDepthBias + light.Ref.ShadowNormalBias),
 				ShadowDepthBias = light.Ref.ShadowDepthBias,
@@ -442,6 +447,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly List<BindGroupId> _ofView = [];
 	// The same with the picture behind, of the views that need it. Made anew in each frame: it costs little, and nothing has to notice that a texture was replaced.
 	private readonly List<BindGroupId> _withBehind = [];
+	private readonly List<(int First, int Count)> _pointsOf = [];
 	private bool _reportedDevice;
 	/// <summary>How many indices each camera has at most. Less for tests.</summary>
 	internal int MaxIndices = ClusterLists.MaxIndices;
@@ -535,6 +541,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_points.Clear();
 		_clusters.Clear();
 		_indices.Clear();
+		_pointsOf.Clear();
 		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0);
 		if (Parts.Has(LightParts.Rects))
 			_rects.Begin();
@@ -544,6 +551,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 			if (!view.Is3d)
 			{
 				_uniforms.Add(default);
+				_pointsOf.Add(default);
 				continue;
 			}
 			var transmission = lights.TransmissionOf(view.Camera);
@@ -651,6 +659,9 @@ internal sealed unsafe class LightUniforms : IDisposable
 		}
 	}
 
+	/// <summary>Where the point and spot lights of a view begin in the shader, and how many of <see cref="LightChoices.PointsOf"/>, the first ones, are there.</summary>
+	public (int First, int Count) PointsOf(int view) => _pointsOf[view];
+
 	/// <summary>Whether <see cref="TryBind"/> will be true.</summary>
 	public bool CanBind(int view) => view < _ofView.Count && _ofView[view].IsNotNull;
 
@@ -755,6 +766,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		(uniform.ClusterFromWorld, uniform.ClusterSlices, uniform.ClusterIsOrthographic) = (grid.FromWorld, grid.Slices, grid.IsOrthographic ? 1 : 0);
 		(uniform.ClusterColumns, uniform.ClusterRows, uniform.ClusterDepth, uniform.FirstCluster) = (grid.X, grid.Y, grid.Z, _clusters.Count);
 		var (firstPoint, firstIndex) = (_points.Count, _indices.Count);
+		_pointsOf.Add((firstPoint, count));
 		var clusters = CollectionsMarshal.AsSpan(_lists.Clusters);
 		var to = _clusters.AddRange(clusters.Length);
 		for (var i = 0; i < to.Length; i++)
@@ -847,8 +859,8 @@ internal static class LightPlugin
 			Query<View<SpotLight, GlobalTransform, InheritedVisibility, RenderLayers>, Optional<RenderLayers>> spots,
 			Query<View<DirectionalLight, GlobalTransform, InheritedVisibility, RenderLayers, CascadeShadowConfig>, Filter<Optional<RenderLayers>, Optional<CascadeShadowConfig>>> directional,
 			Query<View<AmbientLight>> ambient, Res<GlobalAmbientLight> global, Query<View<DistanceFog>> fogs,
-			Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, Query<View<ScreenSpaceTransmission>> transmissions, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
-			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, fogs, filters, clusters, transmissions, shadowMap.Value, pointShadowMap.Value))
+			Query<View<ShadowFilteringMethod>> filters, Query<View<ClusterConfig>> clusters, Query<View<ScreenSpaceTransmission>> transmissions, Query<Empty, With<VolumetricLight>> volumetric, Res<DirectionalLightShadowMap> shadowMap, Res<PointLightShadowMap> pointShadowMap,
+			RenderRes<ExtractedLights> extracted) => extracted.Value.Extract(points, spots, directional, ambient, global.Value, fogs, filters, clusters, transmissions, volumetric, shadowMap.Value, pointShadowMap.Value))
 			.InStage(RenderStages.Extract).InSet(Extracted).Build();
 		render.App.AddSystem((Res<ExtractedLights> lights, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<LightChoices> choices, Res<ShadowMaps> maps) =>
 			{

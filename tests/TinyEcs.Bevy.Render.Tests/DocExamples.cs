@@ -646,6 +646,29 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void FogInABox()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new VolumetricFog { AmbientIntensity = 0 })
+				.Insert(Transform.FromXYZ(0, 1, 5));
+			commands.Spawn()
+				.Insert(new FogVolume { DensityFactor = 0.3f })
+				.Insert(new Transform { Translation = new(0, 1, 0), Scale = new(6, 3, 6) });     // 6 metres wide and deep, 3 high
+			commands.Spawn()
+				.Insert(new DirectionalLight { ShadowMapsEnabled = true })
+				.Insert(new VolumetricLight())
+				.Insert(Transform.FromXYZ(3, 5, -4).LookingAt(Vector3.Zero, Vector3.UnitY));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 60, $"{h.Pixel(32, 32)}");
+	}
+
+	[GpuFact]
 	public void Rectangles()
 	{
 		using var h = New3d();

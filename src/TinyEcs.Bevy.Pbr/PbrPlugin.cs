@@ -32,6 +32,7 @@ public struct PbrPlugin : IPlugin
 		TemporalRender.AddTo(app);
 		MotionBlurRender.AddTo(app);
 		DepthOfFieldRender.AddTo(app);
+		VolumetricFogRender.AddTo(app);
 		SkyboxDrawer.AddTo(app);
 
 		var shaders = app.GetResource<Assets<Shader>>();

@@ -702,6 +702,33 @@ commands.Spawn()
 - `FogEnabled = false` on a `StandardMaterial` takes the fog off it. An `Unlit` one has fog too.
 - An `Add` material fades to nothing in the fog, and a `Premultiplied` one takes as much fog as its alpha says. In Bevy both glow.
 
+### Fog in a box, and shafts of light
+
+A `FogVolume` is a box of fog: the unit cube of its `Transform`. What has a `VolumetricLight` shines in it, and with shadow maps what stands in the light leaves shafts of it. Only cameras with `VolumetricFog` show any.
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new VolumetricFog { AmbientIntensity = 0 })
+    .Insert(Transform.FromXYZ(0, 1, 5));
+commands.Spawn()
+    .Insert(new FogVolume { DensityFactor = 0.3f })
+    .Insert(new Transform { Translation = new(0, 1, 0), Scale = new(6, 3, 6) });     // 6 metres wide and deep, 3 high
+commands.Spawn()
+    .Insert(new DirectionalLight { ShadowMapsEnabled = true })
+    .Insert(new VolumetricLight())
+    .Insert(Transform.FromXYZ(3, 5, -4).LookingAt(Vector3.Zero, Vector3.UnitY));
+```
+
+- `DensityFactor`, 0.1, is how thick it is, `Absorption` and `Scattering` say what becomes of light in it. `ScatteringAsymmetry`, 0.5, sends the light of the sun on: the fog is brightest where a camera looks towards it.
+- `DensityTexture` makes clouds of it: an image with a layer for each step from back to front, of which red counts. Move `DensityTextureOffset` for wind, with an image that repeats.
+- `StepCount`, 64, is how often the light is looked up on the way through a volume. With few steps shafts have stripes: a `Jitter` of 1 makes noise of them, which `TemporalAntiAliasing` smooths.
+- Volumes lie over all else that is in front of them, by how far away their middles are. What blends does not end them, as it writes no depth: smoke in fog looks as if it were behind it. Glass does.
+- Of point and spot lights the 16 that are nearest to the camera shine in a volume; more are reported once.
+- **It costs**: a prepass, as `DepthOfField` does, and for each pixel of a volume `StepCount` looks into the shadow map of each light. Make the boxes as small as they may be.
+- With `Hdr` the light adds up as it should. Without it each volume has the tone curve by itself.
+- Bevy differs in three things: its `AmbientIntensity` is added at full strength also where there is hardly any fog, few steps are darker there, and only lights with shadow maps shine in a volume.
+
 ### StandardMaterial
 
 `BaseColor`, `PerceptualRoughness` and `Metallic` say most of it. A colour or an image stands for a material that has it as its base colour.
@@ -2525,9 +2552,10 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::skybox` | none | both |
 | `tinyecs::environment_filter` | none or `DIFFUSE` | both |
 | `tinyecs::irradiance_volumes` | none | both |
+| `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur` or `depth_of_field` when it is the vertex shader of that | both |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
