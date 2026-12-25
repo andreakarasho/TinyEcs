@@ -105,6 +105,39 @@ public sealed class VisibilityRangeTests : Scene3d
 		EachPixelIsOfOneOfTwo(kind, isOnGpu: true, hasPrepass: false);
 	}
 
+	// So do pictures that are stamped on things, and transparency in order.
+	[GpuTheory]
+	[InlineData(Kind.Usual)]
+	[InlineData(Kind.Mask)]
+	[InlineData(Kind.Bent)]
+	[InlineData(Kind.Lightmapped)]
+	[InlineData(Kind.Blend)]
+	[InlineData(Kind.Glass)]
+	public void EachPixelIsOfOneOfTwoWithDecalsAndLists(Kind kind)
+	{
+		var clear = _h.Images.Add(new Image { Width = 1, Height = 1, Format = ImageFormat.Rgba8UnormSrgb, Data = new byte[4] });
+		World.Entity().Set(new ClusteredDecal { BaseColorTexture = clear }).Set(new Transform { Rotation = Quaternion.Identity, Scale = new(100) });
+		World.Entity(_camera).Set(Msaa.Off).Set(new OrderIndependentTransparencySettings());
+		EachPixelIsOfOneOfTwo(kind, isOnGpu: true, hasPrepass: false);
+	}
+
+	[GpuTheory]
+	[BothWays]
+	public void APictureOnTheGroundFadesToo(bool isOnGpu)
+	{
+		_h.CullsOnGpu(isOnGpu);
+		var materials = _h.App.GetResource<Assets<StandardMaterial>>();
+		Wall(Color.Red, new() { EndMargin = new(1000, 1000) }, Kind.Usual);
+		World.Entity().Set<ForwardDecal>().Set(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColor = Color.Green, Unlit = true, DepthFadeFactor = 1000 }) })
+			.Set(new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2), Scale = new(200) }).Set(Fading(0, 0, 10, 26));
+		foreach (var (distance, green) in new[] { (9.9f, 64 * 64), (18, 64 * 64 / 2), (26.1f, 0) })
+		{
+			Look(distance);
+			Frame();
+			Assert.Equal((distance, green, 64 * 64 - green), (distance, Count(Green), Count(Red)));
+		}
+	}
+
 	// What its prepass has and its picture has not would be a hole in all that is behind it.
 	[GpuTheory]
 	[InlineData(Kind.Usual)]

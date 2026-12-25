@@ -88,7 +88,7 @@ public sealed class OcclusionCullingTests : IDisposable
 		private readonly List<(ulong Entity, Vector3 Way, Vector3 Turn)> _things = [];
 		private readonly Handle<Mesh>[] _meshes;
 		private readonly List<Handle<StandardMaterial>> _materials = [];
-		private readonly Handle<Mesh> _bar, _face, _plastered;
+		private readonly Handle<Mesh> _bar, _face, _plastered, _square;
 		private readonly Handle<Image> _holes;
 		private readonly ulong[] _cameras;
 		private readonly bool _isOrthographic;
@@ -97,14 +97,14 @@ public sealed class OcclusionCullingTests : IDisposable
 		private World World => _h.App.GetWorld();
 		private Assets<StandardMaterial> Assets => _h.App.GetResource<Assets<StandardMaterial>>();
 
-		public Scene(RenderHarness h, int seed, bool hides, Msaa msaa, bool hasEffects, bool hasAir)
+		public Scene(RenderHarness h, int seed, bool hides, Msaa msaa, bool hasEffects, bool hasAir, bool hasLayers)
 		{
 			(_h, _random, _hides) = (h, new(seed), hides);
 			_meshes = [Add(h, Mesh.Cuboid()), Add(h, Mesh.UvSphere(0.6f)), Add(h, Mesh.Torus(0.3f, 0.6f)), Add(h, Mesh.Rectangle(1, 1))];
 			(_bar, _face) = (Add(h, SkinScene.Bar()), Add(h, SkinScene.Face(SkinScene.Bar(), hasJoints: false)));
 			var plastered = Mesh.Cuboid();
 			plastered.Uvs1 = plastered.Uvs;
-			_plastered = Add(h, plastered);
+			(_plastered, _square) = (Add(h, plastered), Add(h, Mesh.Plane3d()));
 			_holes = h.Images.Add(new Image { Width = 4, Height = 4, Format = ImageFormat.Rgba8UnormSrgb, Data = [.. Enumerable.Range(0, 64).Select(i => (byte)(i % 4 == 3 && i / 4 % 3 == 0 ? 0 : 255))] });
 			_isOrthographic = _random.Next(3) == 0;
 			var sun = World.Entity().Set(Transform.FromXYZ(2, 5, 3).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { ShadowMapsEnabled = true });
@@ -121,6 +121,10 @@ public sealed class OcclusionCullingTests : IDisposable
 					World.Entity(camera).Set<OcclusionCulling>();
 				if (hasAir)
 					World.Entity(camera).Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings()).Set(new Exposure { Ev100 = 13 });
+				if (hasLayers)
+					World.Entity(camera).Set<Hdr>().Set(new AutoExposure());
+				if (hasLayers && msaa == Msaa.Off)
+					World.Entity(camera).Set(new ScreenSpaceReflections()).Set(new OrderIndependentTransparencySettings());
 			}
 			if (hasAir)
 			{
@@ -137,6 +141,18 @@ public sealed class OcclusionCullingTests : IDisposable
 				Spawn(_meshes[_random.Next(2)], new() { BaseColor = AnyColor() }, isLarge: true);
 			for (var i = 0; i < 150; i++)
 				SpawnAny();
+			for (var i = 0; hasLayers && i < 12; i++)
+			{
+				// What mirrors, panes, pictures on what is behind them, and what fades below pictures.
+				Spawn(_meshes[_random.Next(2)], new() { BaseColor = AnyColor(), Metallic = 1, PerceptualRoughness = 0.1f + 0.3f * _random.NextSingle() }, isLarge: i < 3);
+				Spawn(_meshes[_random.Next(_meshes.Length)], new() { BaseColor = AnyColor() with { A = _random.NextSingle() }, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None });
+				var decal = Spawn(_square, new() { BaseColor = AnyColor(), BaseColorTexture = _holes, DepthFadeFactor = 2 * _random.NextSingle() }, isLarge: true).Set<ForwardDecal>();
+				if (i % 3 == 0)
+					decal.Set(new VisibilityRange { StartMargin = new(3, 6), EndMargin = new(10, 14) });
+				Spawn(_meshes[_random.Next(2)], new() { BaseColor = AnyColor() }).Set(new VisibilityRange { StartMargin = new(2, 7), EndMargin = new(8, 16) });
+				if (i % 4 == 0)
+					_lights.Add(World.Entity().Set(new ClusteredDecal { BaseColorTexture = _holes }).Set(new Transform { Translation = AnyWhere(4), Rotation = Quaternion.CreateFromYawPitchRoll(Any(3), Any(3), 0), Scale = new(6) }).ID);
+			}
 			MoveCameras(jumps: true);
 		}
 
@@ -267,21 +283,25 @@ public sealed class OcclusionCullingTests : IDisposable
 				World.Entity(light).Delete();
 			foreach (var material in _materials)
 				Assets.Remove(material);
-			foreach (var mesh in (Handle<Mesh>[])[.. _meshes, _bar, _face, _plastered])
+			foreach (var mesh in (Handle<Mesh>[])[.. _meshes, _bar, _face, _plastered, _square])
 				_h.App.GetResource<Assets<Mesh>>().Remove(mesh);
 			_h.Images.Remove(_holes);
 		}
 	}
 
 	[GpuTheory]
-	[InlineData(1, Msaa.Off, false, false)]
-	[InlineData(2, Msaa.Sample4, false, false)]
-	[InlineData(3, Msaa.Off, true, false)]
-	[InlineData(4, Msaa.Off, true, true)]
-	[InlineData(5, Msaa.Sample4, false, true)]
-	public void ThePictureIsTheSame(int seed, Msaa msaa, bool hasEffects, bool hasAir)
+	[InlineData(1, Msaa.Off, false, false, false)]
+	[InlineData(2, Msaa.Sample4, false, false, false)]
+	[InlineData(3, Msaa.Off, true, false, false)]
+	[InlineData(4, Msaa.Off, true, true, false)]
+	[InlineData(5, Msaa.Sample4, false, true, false)]
+	[InlineData(6, Msaa.Off, true, true, true)]
+	[InlineData(7, Msaa.Off, false, false, true)]
+	[InlineData(8, Msaa.Sample4, false, false, true)]
+	public void ThePictureIsTheSame(int seed, Msaa msaa, bool hasEffects, bool hasAir, bool hasLayers)
 	{
 		_both.AddRange([Create(), Create()]);
+		_both.ForEach(h => h.App.AddResource(new Time { Frame = 1 / 60f }));
 		var (seen, late, all) = (0, 0, 0);
 		// With 4 samples DX12 draws a few pixels of glass anew in each frame, at random and also without occlusion culling. What is hidden wrongly differs each time.
 		var tries = msaa == Msaa.Off ? 1 : 5;
@@ -295,7 +315,7 @@ public sealed class OcclusionCullingTests : IDisposable
 
 		string? Play(int i)
 		{
-			Scene[] scenes = [.. _both.Select((h, at) => new Scene(h, (seed + Seed) * 1000 + i, at == 0, msaa, hasEffects, hasAir))];
+			Scene[] scenes = [.. _both.Select((h, at) => new Scene(h, (seed + Seed) * 1000 + i, at == 0, msaa, hasEffects, hasAir, hasLayers))];
 			string? difference = null;
 			for (var frame = 0; frame < 12 && difference is null; frame++)
 			{

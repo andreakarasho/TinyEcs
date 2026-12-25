@@ -132,7 +132,7 @@ public class Sample3dTests
 		Assert.Equal(new(1280, 720), Options.Parse([], out _)!.Value.Size);
 		Assert.False(options.Gizmos);
 		Assert.Equal((true, 3), Options.Parse(["--gizmos", "--frames", "3"], out _) is { } some ? (some.Gizmos, some.Frames) : default);
-		Assert.Equal((true, true), Options.Parse(["--city", "--stress", "3", "--occlusion"], out _) is { } houses ? (houses.City, houses.Occlusion) : default);
+		Assert.Equal((true, true), Options.Parse(["--city", "--stress", "3", "--occlusion"], out _) is { } houses ? (houses.City, houses.Effects == Effects.Occlusion) : default);
 		Assert.Null(Options.Parse(["--city"], out _));
 		Assert.Null(Options.Parse(["--occlusion"], out _));
 		foreach (var wrong in new[] { "", "1920", "0x5", "5x-1", "5x5x5", "x" })
@@ -757,6 +757,7 @@ public class Sample3dTests
 	[InlineData(Effects.MotionBlur, Msaa.Sample4)]
 	[InlineData(Effects.Dof, Msaa.Sample4)]
 	[InlineData(Effects.Ssr, Msaa.Off)]
+	[InlineData(Effects.Occlusion, Msaa.Sample4)]
 	[InlineData(Effects.All, Msaa.Off)]
 	public void EffectsWithAPrepass(object on, Msaa msaa)
 	{
@@ -765,8 +766,8 @@ public class Sample3dTests
 		h.App.AddPlugin(new EffectsPlugin { On = effects, Visibility = 80 });
 		var camera = h.App.GetWorld().Entity().Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
 		h.Frame();
-		Assert.Equal((effects.HasFlag(Effects.Ssao), effects.HasFlag(Effects.Taa), effects.HasFlag(Effects.MotionBlur), effects.HasFlag(Effects.Dof), msaa),
-			(camera.Has<ScreenSpaceAmbientOcclusion>(), camera.Has<TemporalAntiAliasing>(), camera.Has<MotionBlur>(), camera.Has<DepthOfField>(), camera.Get<Msaa>()));
+		Assert.Equal((effects.HasFlag(Effects.Ssao), effects.HasFlag(Effects.Taa), effects.HasFlag(Effects.MotionBlur), effects.HasFlag(Effects.Dof), msaa, effects.HasFlag(Effects.Occlusion)),
+			(camera.Has<ScreenSpaceAmbientOcclusion>(), camera.Has<TemporalAntiAliasing>(), camera.Has<MotionBlur>(), camera.Has<DepthOfField>(), camera.Get<Msaa>(), camera.Has<OcclusionCulling>()));
 		Assert.Equal(effects != Effects.Fxaa, h.Render.App.GetResource<Prepasses>().IsWanted);
 		Assert.Empty(h.Errors);
 	}
@@ -811,7 +812,7 @@ public class Sample3dTests
 		h.Frame();
 		var (seen, height) = (Effects.None, Height());
 		Assert.InRange(height, 200, 720);
-		for (var i = 0; i < 21; i++)
+		for (var i = 0; i < 23; i++)
 		{
 			var chosen = active.Chosen;
 			Assert.False(seen.HasFlag(chosen));

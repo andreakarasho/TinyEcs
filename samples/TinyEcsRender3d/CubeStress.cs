@@ -34,8 +34,6 @@ sealed class CubeStress : IPlugin
 	public bool Still;
 	/// <summary>The cubes are houses along streets, and the camera stands in one of these: most of what is before it is hidden.</summary>
 	public bool City;
-	/// <summary>Whether the camera has <see cref="OcclusionCulling"/>.</summary>
-	public bool Hides;
 
 	public void Build(App app)
 	{
@@ -47,8 +45,6 @@ sealed class CubeStress : IPlugin
 				.Insert(new Camera3d())
 				.Insert(new Camera { Target = Target })
 				.Insert(City ? Transform.FromXYZ(Side / 2 - MathF.Ceiling(Side / Block / 2) * Block, 1.7f, Side / 2).LookingAt(new(Side / 10, 8, 0), Vector3.UnitY) : Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
-			if (Hides)
-				camera.Insert(new OcclusionCulling());
 			if (Tonemapping is { } curve)
 				camera.Insert(curve);
 			commands.Spawn()

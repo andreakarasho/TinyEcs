@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcsRender3d;
 
 /// <summary>The arguments of the program.</summary>
-readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, bool City, bool Occlusion, int Detail, float? Sun)
+readonly record struct Options(int Frames, int? Stress, string? Screenshot, float Scale, string? Model, Tonemapping? Tonemapping, string? Sky, Effects Effects, Vector2 Size, int Lights, float Range, bool Still, int Meshes, int Materials, int Characters, bool Faces, bool Gizmos, bool City, int Detail, float? Sun)
 {
 	// What the scene has on without --effects.
 	private const Effects OfTheScene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
@@ -24,14 +24,14 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --range R          how far each of them reaches, in metres; 20 unless given
 		  --still            the cubes do not turn, and the figures stand
 		  --city             the cubes of --stress are houses along streets, and the camera stands in one of these
-		  --occlusion        with --stress: the camera does not draw what is hidden
+		  --occlusion        with --stress: the camera does not draw what is hidden, as with --effects occlusion
 		  --tonemapping NAME the tone curve of the cubes, such as ReinhardLuminance, to compare what they cost
 		  --screenshot PATH  draws into an image instead of the window, and writes its last frame as PNG: the same one each time
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres, and plays its first animation; the key N goes to the next
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
 		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,
-		                     ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, or all, or none, as --stress has; the first five unless given. With fxaa, smaa, ssao, taa, ssr or oit
+		                     ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp,occlusion,fade, or all, or none, as --stress has; the first five unless given. With fxaa, smaa, ssao, taa, ssr or oit
 		                     there is no MSAA. A --sky needs sky or light. air is an atmosphere in place of the picture of the sky, shafts are of light through planks in haze, rect is a panel that
 		                     shines on the figure, and probes give the metal balls and what is left of them a room of their own; --stress has nothing of the last three to show
 		  --sun DEGREES      how high the sun stands, 0 to 90, behind the scene instead of beside it: 2 with air is a sunset. Not with --stress
@@ -154,7 +154,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value.Replace("-", ""), ignoreCase: true, out Effects some))
 						effects = some;
 					else
-						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, or all or none";
+						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp,occlusion,fade, or all or none";
 					break;
 				case "--size":
 					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0
@@ -187,6 +187,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		}
 
 		var on = effects ?? (stress is null ? OfTheScene : sky is null ? Effects.None : Effects.Sky | Effects.Light);
+		on |= occlusion ? Effects.Occlusion : 0;
 		var picture = (size ??= new(1280, 720)) * (scale ?? 1);
 		wrong = scale is not null && screenshot is null ? "--scale needs --screenshot" : stress is not null && model is not null ? "--stress shows no --model"
 			: stress is not null && sun is not null ? "--stress has a --sun of its own"
@@ -198,6 +199,6 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 			: sky is not null && (on & (Effects.Sky | Effects.Light)) == 0 ? "--sky needs sky or light in --effects"
 			: Math.Min(picture.X, picture.Y) < 1 || Math.Max(picture.X, picture.Y) > 16384
 				? FormattableString.Invariant($"--size times --scale is {picture.X}x{picture.Y}: each side needs 1 to 16384 pixels") : "";
-		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, city, occlusion, detail ?? 1, sun) : null;
+		return wrong is "" ? new(frames ?? (screenshot is null ? int.MaxValue : 120), stress, screenshot, scale ?? 1, model, tonemapping, sky, on, size.Value, lights ?? 16, range ?? 20, still, meshes ?? 1, materials ?? 10, characters ?? 0, faces, gizmos, city, detail ?? 1, sun) : null;
 	}
 }
