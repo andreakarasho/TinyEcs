@@ -3,6 +3,8 @@ using System.Numerics;
 using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
+using TinyEcs.Bevy.UI;
+using TinyEcs.Bevy.UI.Render;
 using TinyEcsRender;
 using TinyEcsRender3d;
 
@@ -17,7 +19,8 @@ public class Sample3dTests
 		static Effects? Of(params string[] args) => Options.Parse(args, out _)?.Effects;
 		const Effects Scene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 		Assert.Equal((Scene, Effects.None), (Of(), Of("--stress", "10")));
-		Assert.Equal((Effects)8191, Effects.All);
+		Assert.Equal(Effects.All, Enum.GetValues<Effects>().Where(effect => effect != Effects.All).Aggregate((all, one) => all | one));
+		Assert.Equal(Effects.Ssr | Effects.Grading | Effects.AutoExposure, Of("--effects", "ssr,grading,auto-exposure"));
 		Assert.Equal(Effects.Ssao | Effects.Taa | Effects.MotionBlur | Effects.Dof, Of("--effects", "ssao,taa,motion-blur,dof"));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
 		Assert.Equal(Effects.Air | Effects.Shafts | Effects.Rect | Effects.Probes, Of("--effects", "air,shafts,rect,probes"));
@@ -753,6 +756,7 @@ public class Sample3dTests
 	[InlineData(Effects.Fxaa, Msaa.Off)]
 	[InlineData(Effects.MotionBlur, Msaa.Sample4)]
 	[InlineData(Effects.Dof, Msaa.Sample4)]
+	[InlineData(Effects.Ssr, Msaa.Off)]
 	[InlineData(Effects.All, Msaa.Off)]
 	public void EffectsWithAPrepass(object on, Msaa msaa)
 	{
@@ -764,6 +768,70 @@ public class Sample3dTests
 		Assert.Equal((effects.HasFlag(Effects.Ssao), effects.HasFlag(Effects.Taa), effects.HasFlag(Effects.MotionBlur), effects.HasFlag(Effects.Dof), msaa),
 			(camera.Has<ScreenSpaceAmbientOcclusion>(), camera.Has<TemporalAntiAliasing>(), camera.Has<MotionBlur>(), camera.Has<DepthOfField>(), camera.Get<Msaa>()));
 		Assert.Equal(effects != Effects.Fxaa, h.Render.App.GetResource<Prepasses>().IsWanted);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void EveryEffectIsReachedByHandAndShown()
+	{
+		var device = new BlankDevice();
+		using var h = new RenderHarness(1280, 720, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device);
+		var (world, keyboard) = (h.App.GetWorld(), new KeyboardInput());
+		h.App.AddResource(keyboard);
+		h.App.AddResource(new ModelAnimation { Name = "Walk" });
+		h.App.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target }, DefaultFont = FontTests.Roboto });
+		h.App.AddPlugin(new EffectsPlugin { Visibility = 80 }).AddPlugin(new EffectKeysPlugin()).AddPlugin(new OverlayPlugin());
+		world.Entity().Set(new Camera3d()).Set(new Camera { Target = new() { Image = h.Target } });
+		var active = h.App.GetResource<ActiveEffects>();
+		void Press(KeyCode key)
+		{
+			keyboard.SetSnapshot([key]);
+			keyboard.Update(0);
+			h.Frame();
+			keyboard.SetSnapshot([]);
+			keyboard.Update(0);
+			h.Frame();
+		}
+		string[] Lines()
+		{
+			List<string> lines = [];
+			foreach (var (_, text, _) in world.Query<Data<Text, EffectLabel>>())
+				lines.Add(text.Ref.Value);
+			return [.. lines];
+		}
+		float Height()
+		{
+			var lowest = 0f;
+			foreach (var (_, node) in world.Query<Data<ComputedNode>>())
+				lowest = MathF.Max(lowest, node.Ref.Position.Y + node.Ref.Size.Y);
+			return lowest;
+		}
+
+		h.Frame();
+		h.Frame();
+		var (seen, height) = (Effects.None, Height());
+		Assert.InRange(height, 200, 720);
+		for (var i = 0; i < 21; i++)
+		{
+			var chosen = active.Chosen;
+			Assert.False(seen.HasFlag(chosen));
+			seen |= chosen;
+			Assert.Single(Lines(), line => line.StartsWith("> ") && line.Contains(" off"));
+			Press(KeyCode.Enter);
+			Assert.Equal(chosen, active.Value);
+			Assert.Single(Lines(), line => line.StartsWith("> ") && line.Contains(" on"));
+			Press(KeyCode.Enter);
+			Assert.Equal((Effects.None, height), (active.Value, Height()));
+			Press(KeyCode.Down);
+		}
+		Assert.Equal((Effects.All, Effects.Sky), (seen, active.Chosen));
+		Press(KeyCode.Up);
+		Assert.Equal(Effects.Lens, active.Chosen);
+		// A key of its own shows its page.
+		Press(KeyCode.D7);
+		Assert.Equal((Effects.Taa, Effects.Taa), (active.Value, active.Chosen));
+		Assert.Contains("> TAA on (7)", Lines());
+		Assert.Contains("MSAA is off, for one of them", Lines());
 		Assert.Empty(h.Errors);
 	}
 

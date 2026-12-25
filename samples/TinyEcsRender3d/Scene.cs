@@ -70,6 +70,8 @@ sealed class ScenePlugin : IPlugin
 
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);
 			SpawnBalls(commands, meshes.Value, materials.Value);
+			SpawnPaint(commands, images.Value, materials.Value);
+			SpawnPanes(commands, meshes.Value, materials.Value);
 			SpawnLights(commands, meshes.Value, materials.Value, Sun);
 			SpawnSurroundings(commands, images.Value);
 			commands.Spawn()
@@ -98,6 +100,7 @@ sealed class ScenePlugin : IPlugin
 	{
 		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
 		Show(Mesh.Plane3d(1600, 1600), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(800) }, new()) // to where the fog or the air hides it
+			.Insert<Ground>()
 			.Insert(new Pickable { IsHoverable = false }); // the mouse is nearly always over it
 
 		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
@@ -125,6 +128,28 @@ sealed class ScenePlugin : IPlugin
 			.Insert(new Mesh3d { Mesh = meshes.Add(mesh) })
 			.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(material) })
 			.Insert(at);
+	}
+
+	// A target on the ground and on what stands there, and a crack in the ground.
+	private static void SpawnPaint(Commands commands, Assets<Image> images, Assets<StandardMaterial> materials)
+	{
+		var rings = images.Add(Paint(128, (x, y) => Vector2.Distance(new(x, y), new(63.5f)) is var far && far < 60 ? (int)(far / 12) % 2 == 0 ? Color.FromHex(0xC02020FF) : Color.White : default));
+		var crack = images.Add(Paint(128, (x, y) => Color.FromHex(0x101010FF) with { A = MathF.Abs(y - 64 - 14 * MathF.Sin(x * 0.11f) - 6 * MathF.Sin(x * 0.37f)) < 5 - MathF.Abs(x - 64) * 0.075f ? 1 : 0 }));
+		var down = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
+		foreach (var (x, z, size) in new[] { (-4.1f, 1.1f, 2f), (0.5f, 1.2f, 1.6f), (4f, 1.8f, 1.2f) })
+			commands.Spawn().Insert(new ClusteredDecal { BaseColorTexture = rings }).Insert(new Transform { Translation = new(x, 0.4f, z), Rotation = down, Scale = new(size) }).Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Decals });
+		commands.Spawn().Insert(new ForwardDecal()).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 0.3f }) })
+			.Insert(new Transform { Translation = new(-1.5f, 0.05f, 3), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f), Scale = new(3) }).Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Decals });
+	}
+
+	// Two panes that go through each other: only in order pixel by pixel each is in front on one side.
+	private static void SpawnPanes(Commands commands, Assets<Mesh> meshes, Assets<StandardMaterial> materials)
+	{
+		var pane = meshes.Add(Mesh.Rectangle(1.6f, 1));
+		foreach (var (color, turned) in new[] { (Color.FromHex(0xE0503080), 0.7f), (Color.FromHex(0x3070E080), -0.7f) })
+			commands.Spawn().Insert(new Mesh3d { Mesh = pane }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Add(new() { BaseColor = color, AlphaMode = AlphaMode.Blend, CullMode = CullMode.None, DoubleSided = true }) })
+				.Insert(new Transform { Translation = new(2.4f, 0.5f, 2.6f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turned), Scale = Vector3.One })
+				.Insert<NotShadowCaster>().Insert(Visibility.Hidden).Insert(new OfEffect { Effect = Effects.Oit });
 	}
 
 	// Rougher to the right: copper, gold and silver, which show little but what is around them.

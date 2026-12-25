@@ -474,6 +474,42 @@ public class Text2dDrawTests : IDisposable
 		Assert.Equal([left, right, left], new[] { Justify.Start, Justify.End, Justify.Justified }.Select(LeftOf));
 	}
 
+	// Roboto has no letters that go from right to left, but U+202E turns those it has.
+	[GpuFact]
+	public void TextFromRightToLeft()
+	{
+		var text = Spawn(new("(H L)\nHI"));
+		Child(text, new("L") { Color = Color.Srgb(1, 0, 0) });
+		Frame();
+		var (left, lines) = (Reds(), Words(12));
+		text.Get<Text2d>().Value = "\u202E(L H)\n\u202E";
+		foreach (var child in text.Get<Children>())
+			_h.App.GetWorld().Entity(child).Get<Text2dSpan>() = new("L") { Color = Color.Srgb(1, 0, 0) };
+		Child(text, new("IH"));
+		Frame();
+		Assert.Equal(lines, Words(12));
+		Assert.Equal(left, Reds());
+		Assert.Empty(_h.Errors);
+	}
+
+	// U+200F has no picture and says that its paragraph begins at the right.
+	[GpuFact]
+	public void StartIsAtTheRightWhereTextBeginsThere()
+	{
+		var text = Spawn(new("HHH\n\u200FI!")).Set(new TextBounds { Width = 60 });
+		(int, int)[] Of(Justify justify)
+		{
+			text.Get<Text2d>().Justify = justify;
+			Frame();
+			return [Words(12)[0], Words(32)[0]];
+		}
+		var (left, right) = (Of(Justify.Left), Of(Justify.Right));
+		Assert.True(left[1].Item1 < right[1].Item1);
+		Assert.Equal([left[0], right[1]], Of(Justify.Start));
+		Assert.Equal([right[0], left[1]], Of(Justify.End));
+		Assert.Equal([left[0], right[1]], Of(Justify.Justified));
+	}
+
 	/// <summary>Where ink begins and ends in 20 rows, by its gaps of more than 3 pixels.</summary>
 	private (int From, int To)[] Words(int top)
 	{

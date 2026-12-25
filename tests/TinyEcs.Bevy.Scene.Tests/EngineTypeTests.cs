@@ -93,6 +93,14 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(Msaa.Off, Msaa.Sample4);
 		ComesBack(Bloom.OldSchool, Bloom.Anamorphic);
 		ComesBack(new Fxaa { Enabled = false, EdgeThreshold = Sensitivity.Extreme });
+		ComesBack(new ColorGrading { Global = new() { Exposure = 1, MidtonesRange = new(0.1f, 0.5f) }, Shadows = new() { Lift = 0.1f }, Highlights = new() { Gamma = 2 } });
+		ComesBack(new Smaa { Preset = SmaaPreset.Ultra });
+		ComesBack(new ContrastAdaptiveSharpening { SharpeningStrength = 0.3f, Denoise = true });
+		ComesBack(DebandDither.Enabled);
+		ComesBack(new AutoExposure { Range = new(-4, 4), SpeedDarken = 2 });
+		ComesBack(new ChromaticAberration { Intensity = 0.1f, MaxSamples = 4 });
+		ComesBack(new LensDistortion { Intensity = -0.2f, Multiplier = new(1, 0), EdgeCurvature = 0.3f });
+		ComesBack(new Vignette { Center = new(0.4f, 0.6f), Color = Color.Red });
 		ComesBack(new Camera2d());
 		ComesBack(new Camera3d());
 		ComesBack(new Hdr());
@@ -119,9 +127,13 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });
 		ComesBack(new ScreenSpaceAmbientOcclusion { Radius = 2, QualityLevel = ScreenSpaceAmbientOcclusionQualityLevel.Ultra });
+		ComesBack(new ScreenSpaceReflections { Thickness = 2, UseSecant = false });
 		ComesBack(new TemporalAntiAliasing { Reset = false });
 		ComesBack(new MotionBlur { Samples = 4 });
 		ComesBack(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+		ComesBack(new OrderIndependentTransparencySettings { FragmentsPerPixelAverage = 2.5f, AlphaThreshold = 0.1f });
+		ComesBack(new ForwardDecal());
+		ComesBack(new ClusteredDecal { Tag = 3 });
 		ComesBack(new Lightmap(), new Lightmap { UvRect = new Rect { Min = new(0.5f, 0), Max = new(1, 0.25f) }, BicubicSampling = true });
 		ComesBack(new VolumetricFog { StepCount = 9 });
 		ComesBack(new VolumetricLight());

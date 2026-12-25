@@ -135,6 +135,9 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 			_device.Errors.Add(typeof(T).Name, "The plugin of this material has no FragmentShader: nothing with it is drawn.");
 	}
 
+	/// <summary>Of <c>@group(0)</c>, where that is not the view of a camera.</summary>
+	public BindGroupLayoutId ViewLayout { init => _viewLayout = value; }
+
 	/// <summary>For <see cref="PipelineKey.Defines"/>, by <see cref="AlphaKind"/>: what the shaders of a material get, and <paramref name="more"/>.</summary>
 	public int[] AddDefines(params string[] more) =>
 	[

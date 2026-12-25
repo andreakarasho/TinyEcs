@@ -406,6 +406,12 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
 
+**Effects on the finished picture** (`FinalPass.cs`, `FinalEffects.cs`, `EdgeShaders.cs`) **and what is drawn for them**:
+- Grading, the later curves, dithering, exposure, aberration and vignette are defines of one last pass (`FinalParts`): a camera without them keeps the old shader and layout. FXAA, SMAA and sharpening follow it on 8 bits.
+- What some lit scenes only have is a `LightParts` flag: a define, bindings of `@group(3)` (free from 25 on) and nothing without it. `FinalEffectsTests.WithoutTheEffectsNothingOfThem` lists defines and labels of all: add yours.
+- `ForwardDecal` is a mesh whose `DepthFadeFactor` puts it on the copied depth (`SceneDepths`); `ClusteredDecal` goes by a second set of clusters after that of the lamps.
+- `OrderIndependentTransparency.cs` needs `RenderDevice.CanWriteInFragments`. The GPU runs overlapping fragments in another order each frame: nothing may depend on it.
+
 **Text and gizmos** (`Text/`, `Gizmos/` of `Render`; neither records anything while there is none):
 - Letters of a `Text2d` are made in the size a camera shows them in (`Text2dDrawer.GlyphSize`), for each camera anew, and upright ones begin at whole pixels: `LettersAreAsTheFontMakesThem` compares them with the font.
 - A `Gizmos<T>` has a list of its own that no other thread writes, and tells `GizmoConfigStore` of it at the first line of a frame; `ExtractedGizmos` empties them all. They are drawn in the order the parameters were made.
@@ -439,7 +445,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
 
 **Picking** (`Render/Picking`, `Pbr/MeshPicking.cs`, `Pbr/MeshRayCast.cs`, `docs/render.md` "Picking"):
-- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `PickingSystems.Backend` fills `PointerHits` → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events. The UI's backend is in `UiRenderPlugin`, and runs when there are `PointerHits`.
+- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `Ui` (in `UiRenderPlugin`, when there are `PointerHits`), which adds the rays through a `ViewportNode` → `PickingSystems.Backend` fills `PointerHits`, with the `Node` of the ray → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events.
 - `RayMesh` tests triangles with one number per edge, the same from both sides of it but for its sign: no `Vector3.Cross`, no fused multiplications there, or rays fall between triangles (`NoRayFallsBetweenTwoTriangles`).
 - `MeshCaster` bends as the shader does, joints and faces: when `SkinRender.cs`, `MorphRender.cs` or `mesh3d_vertex` change, change it too (`BentByJointsAndWithAFace`).
 
@@ -464,11 +470,19 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes, --sun 2, --size 1920x1080, --gizmos
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, --sun 2, --size 1920x1080, --gizmos
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000, and --city --occlusion
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
+
+**What the UI has of its own** (`docs/ui.md`):
+- `UiMaterial.cs` in `UI.Render`: `IUiMaterial<T>`, drawn as a step of the paint list. `@group(0)` is that of the quads, so a node is a `UiQuad`; `GpuMaterials.ViewLayout` says so.
+- The layout allocates nothing anew for flex boxes, absolute elements and texts (`UiLayoutAllocations`): styles and lists are used again, so a new field of `Style` belongs in `CopyFrom`. Grids and blocks still allocate.
+- `BidiText.cs` (UAX 9) and `LineBreaker.CanBreak` (UAX 14 for Chinese and Japanese) are compared with the ICU of Windows in `BidiTests`. Who draws text goes through the letters as stored and asks `BidiText` for their places. Fields do not: their caret counts widths. No shaping: Arabic is not joined.
+- `UiTransform` is applied in `TaffyLayout.Emit` (`Elem.World`): boxes stay those of the layout, and who compares one with the pointer takes `ToElement` or `ComputedNode.ToLocal`. In the paint list it is a "place", an entry in the buffer of the quads; `UiQuad` says how.
+- `UiTargetCamera`: a further viewport in the one tree (`TaffyLayout.OpenSurface`), with boxes from its own top left: who looks for something by its place compares `Camera` too. What `Visibility` hides has `UiPick.NotPainted` as its `PaintOrder`; who looks by place without a pick asks `UiLayoutContext.IsHidden`. A parent may be a `GhostNode`: `UiLayoutContext.ParentOf`. Who walks a text skips `LineBreaker.IsInvisible`.
+- `Accessibility.cs` makes `AccessibilityTree` when `AccessibilityRequested`; no backend reads it yet. A new widget needs its role in `RoleOf`.
 
 ## Animation (`docs/animation.md`)
 

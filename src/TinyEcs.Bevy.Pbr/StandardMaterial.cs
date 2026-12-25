@@ -76,10 +76,11 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		LightmapExposure = 16384,
 		SpecularTexture = 32768,
 		SpecularTintTexture = 65536,
+		ForwardDecal = 131072,
 	}
 
 	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING",
-		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE", "LIGHTMAP_EXPOSURE", "SPECULAR_TEXTURE", "SPECULAR_TINT_TEXTURE"];
+		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE", "LIGHTMAP_EXPOSURE", "SPECULAR_TEXTURE", "SPECULAR_TINT_TEXTURE", "FORWARD_DECAL"];
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
@@ -173,6 +174,11 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public Color AttenuationColor;
 	/// <summary>Multiplies the light of a <see cref="Lightmap"/>, which is taken as it is in the image: in cd/m² with 1. 1.</summary>
 	public float LightmapExposure;
+	/// <summary>
+	/// Above 0 it is the material of a <see cref="ForwardDecal"/>, laid over what is under its square: how far above or below the square, in metres, that is fully gone. Bevy takes 8. It blends then,
+	/// also when the <see cref="AlphaMode"/> says that it is opaque. 0, for any other thing. Do not let it get there or away while playing, as with <see cref="Clearcoat"/>.
+	/// </summary>
+	public float DepthFadeFactor;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -196,6 +202,9 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 
 	/// <inheritdoc/>
 	public AlphaMode AlphaMode { readonly get; set; }
+
+	// One that is not blended would hide what it lies on.
+	readonly AlphaMode IMaterial<StandardMaterial>.AlphaMode => DepthFadeFactor > 0 && AlphaMode.Kind is (AlphaKind.Opaque or AlphaKind.Mask) ? AlphaMode.Blend : AlphaMode;
 
 	/// <inheritdoc/>
 	public CullMode CullMode { readonly get; set; }
@@ -223,6 +232,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		{
 			// As in Bevy the base colour is moved without light too.
 			var used = DepthMap == default ? 0 : ParallaxMappingMethod.IsRelief ? Features.DepthMap | Features.ReliefMapping : Features.DepthMap;
+			if (DepthFadeFactor > 0)
+				used |= Features.ForwardDecal;
 			if (Unlit)
 				return used;
 			if (Clearcoat > 0)
@@ -234,7 +245,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 				used |= Features.Anisotropy | (AnisotropyTexture != default ? Features.AnisotropyTexture : 0);
 			if (DiffuseTransmission > 0)
 				used |= Features.Transmission | Features.DiffuseTransmission | (DiffuseTransmissionTexture != default ? Features.DiffuseTransmissionTexture : 0);
-			if (SpecularTransmission > 0)
+			if (SpecularTransmission > 0 && !(DepthFadeFactor > 0))
 				used |= Features.Transmission | Features.SpecularTransmission | (SpecularTransmissionTexture != default ? Features.SpecularTransmissionTexture : 0);
 			if ((used & Features.Transmission) != 0 && ThicknessTexture != default)
 				used |= Features.ThicknessTexture;
@@ -296,6 +307,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		BindIf(ref builder, used, Features.ThicknessTexture, 26, ThicknessTexture);
 		BindIf(ref builder, used, Features.SpecularTexture, 28, SpecularTexture);
 		BindIf(ref builder, used, Features.SpecularTintTexture, 30, SpecularTintTexture);
+		if ((used & Features.ForwardDecal) != 0)
+			builder.Uniform(32, 1 / MathF.Max(DepthFadeFactor, 0.001f));
 	}
 
 	// Per metre, by Beer's law: after the distance there is the colour left. Of black that much that nothing is infinite.

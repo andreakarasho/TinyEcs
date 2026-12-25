@@ -37,7 +37,7 @@ public class UiTextTests
 		public UiPiece[] Paint(RenderCommand command, float scale = 1, TextSpan[]? spans = null, UiScissor? clip = null)
 		{
 			Quads.Clear();
-			Text.Text(command, spans, Overlay, Space(scale), clip ?? All, Quads);
+			Text.Text(command, spans, default, Overlay, false, Space(scale), clip ?? All, Quads);
 			return Quads.ToArray();
 		}
 
@@ -744,7 +744,7 @@ public class UiTextTests
 				before = GC.GetAllocatedBytesForCurrentThread();
 			p.Atlas.BeginFrame();
 			p.Quads.Clear();
-			p.Text.Text(command, spans, o, Space(1.5f), All, p.Quads);
+			p.Text.Text(command, spans, default, o, false, Space(1.5f), All, p.Quads);
 			p.Text.Multiline(field, new TextFont { Size = 20 }, UiColor.White, new BoundingBox(0, 0, 60, 80), 1, Space(1.5f), All, p.Quads);
 			foreach (var page in p.Atlas.Pages)
 				page.TakeChanged();

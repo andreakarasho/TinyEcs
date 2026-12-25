@@ -580,8 +580,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	{
 		var traits = material.Traits;
 		var hasDepth = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask;
-		// Where the prepass has something else, the occlusion is of that.
-		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && (traits.Refracts || !TryGetPrepass(material, mirrored, fades, samples, out _));
+		// Where the prepass has something else, the occlusion and the reflections are of that.
+		var isLeftOut = hasDepth && _prepasses[view] is { Occlusion: not null } or { Reflections: not null } && (traits.Refracts || !TryGetPrepass(material, mirrored, fades, samples, out _));
 		var (lit, layout) = LitOf(VariantOf(material, fades), material, hasLightmap, fades);
 		var defines = lit[(isUnshadowed ? 1 : 0) + (isLeftOut ? 2 : 0)];
 		// apply_alpha_mode multiplies by alpha, whatever the mode.

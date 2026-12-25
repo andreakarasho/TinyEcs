@@ -318,6 +318,18 @@ public class UiFingerTests
 	}
 
 	[Fact]
+	public void AFingerGoesByWhereABoxIsTurnedTo()
+	{
+		var list = List(10, 10).Set(UiTransform.FromRotation(MathF.PI / 2));
+		Frame();
+		Frame();
+		Assert.Contains("row1 down", Frame(Down(30, 10)));
+		// What was up is to the right now.
+		Frame(Move(45, 11));
+		Assert.Equal(15, Scrolled(list), 0.01f);
+	}
+
+	[Fact]
 	public void DraggingWhatIsInABoxScrollsIt()
 	{
 		var list = List(10, 10);

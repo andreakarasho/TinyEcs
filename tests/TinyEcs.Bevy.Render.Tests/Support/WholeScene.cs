@@ -30,6 +30,7 @@ internal static class WholeScene
 		app.FewThings = 1;
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
+		app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
 		// The graph alone: a new number is a new string.
 		app.AddPlugin(new FpsOverlayPlugin { Config = new() { Enabled = false, TextConfig = new() { Size = 4 } } });
 		app.AddPlugin(new WireframePlugin());
@@ -142,11 +143,12 @@ internal static class WholeScene
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
-			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
-			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
+			app.AddResource(new Time { Frame = 1 / 60f });
+			main.Set(new Bloom()).Set(new AutoExposure { CompensationCurve = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -2), new(8, 1))) }).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+			above.Set(Msaa.Off).Set(new Smaa()).Set(new ContrastAdaptiveSharpening()).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
 			if (isLarge)
 				above.Set<OcclusionCulling>();
-			sprites.Set(new Bloom());
+			sprites.Set(new ChromaticAberration { ColorLut = photo }).Set(new LensDistortion()).Set(new Vignette()).Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
 			main.Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings());
 			world.Entity().Set(new Atmosphere());
 			world.Entity().Set(new LightProbe()).Set(Transform.FromXYZ(2, 0, 0)).Set(new AtmosphereEnvironmentMapLight());
@@ -163,6 +165,11 @@ internal static class WholeScene
 				world.Entity().Set(new Transform { Translation = at, Scale = scale }).Set(new LightProbe { Falloff = new(0.2f) }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
 			world.Entity().Set(new Transform { Translation = new(0, 0.5f, 1), Scale = new(4) }).Set(new LightProbe { Falloff = new(0.5f) })
 				.Set(new IrradianceVolume { Voxels = images.Add(new() { Width = 4, Height = 4, ArrayLayers = 6, Data = [.. Enumerable.Range(0, 384).Select(i => (byte)(i * 7))] }) });
+			world.Entity().Set(new Transform { Translation = new(1, 0.05f, 2.5f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f), Scale = new(1.5f) }).Set<ForwardDecal>()
+				.Set(new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColorTexture = photo, DepthFadeFactor = 1 }) });
+			for (var i = 0; i < 3; i++)
+				world.Entity().Set(new Transform { Translation = new(i - 1, 0.3f, 2), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(0.8f) })
+					.Set(new ClusteredDecal { BaseColorTexture = photo, NormalMapTexture = i > 0 ? bumps : default, MetallicRoughnessTexture = i > 1 ? surface : default, EmissiveTexture = i == 0 ? screen : default });
 			world.Entity().Set(Transform.FromXYZ(-2, 2, 2).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new RectLight { Intensity = 50_000, Color = Color.Srgb(1, 0.4f, 0.8f) });
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
@@ -187,7 +194,21 @@ internal static class WholeScene
 			gizmos.Line(new(0, 0, 20), new(0, 0.5f, -5), Color.Red); // from behind the camera
 		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
-			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D \u05D0(\u05D1) \u6F22\u5B57")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White))
+			.Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1, Offset = 1 })
+			.Set(new Underline()).Set(new Strikethrough()).Set(new StrikethroughColor(UiColor.Red)).Set(new TextBackgroundColor(UiColor.Black));
+		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(50), Top = Val.Px(4), Width = Val.Px(12), Height = Val.Px(12) })
+			.Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = app.GetResource<Assets<DocExamples.CooldownMaterial>>().Add(new() { Color = Color.Red, Left = 0.7f }) });
+		var turned = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(64), Top = Val.Px(4), Width = Val.Px(14), Height = Val.Px(10), Overflow = Overflow.Clip })
+			.Set(new BackgroundColor(UiColor.Blue)).Set(new UiTransform { Rotation = 0.4f, Scale = new(1.2f) });
+		world.Entity().Set(UiNode.Default with { Width = Val.Percent(50), Height = Val.Px(8) }).Set(new BackgroundColor(UiColor.Green)).Set(new Text("own")).Set(new TextFont { Size = 8 })
+			.Set(new UiTargetCamera(above.ID));
+		var ghost = world.Entity().Set(new GhostNode());
+		turned.AddChild(ghost.ID);
+		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(5), Height = Val.Px(6), Border = UiRect.All(1) }).Set(new BorderGradient([new() { ColorSpace = TinyEcs.Bevy.UI.Paint.InterpolationColorSpace.OklchaLong, Stops = [(0, UiColor.Red), (1, UiColor.Green)] }]))
+			.Set(new BoxShadow { Color = UiColor.Black, OffsetX = 1, More = [new() { Color = UiColor.Red, OffsetX = 2 }] }).ID);
+		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(2), Height = Val.Px(6) }).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden).ID);
+		turned.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(30), Height = Val.Px(6) }).Set(new Text("turned")).Set(new TextFont { Size = 8 }).ID);
 		return h;
 	}
 }

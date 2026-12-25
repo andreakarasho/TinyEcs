@@ -23,7 +23,7 @@ internal sealed class UiBackdrop : IDisposable
 		}
 
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
-			let quad = quads[in.index];
+			let quad = tinyecs_ui_quads[in.index];
 			let region = quad.gradient;
 			let sigma = max(quad.sigma, 0.01);
 			let reach = 3.0 * sigma;
@@ -52,7 +52,16 @@ internal sealed class UiBackdrop : IDisposable
 				total += weight;
 			}
 		#ifdef ALONG_Y
-			let inside = coverage(in.position.xy, quad.box, quad.radii, quad.radii);
+			var at = in.position.xy;
+			var shown = 1.0;
+			let place = quad.kind >> 8u;
+			if (place != 0u) {
+				let back = tinyecs_ui_quads[place];
+				pixels = back.right_color.zw;
+				shown = tinyecs_ui_clip(at, place);
+				at = tinyecs_ui_moved(at, back.color, back.right_color.xy);
+			}
+			let inside = coverage(at, quad.box, quad.radii, quad.radii) * shown;
 			return mix(textureLoad(sharp, vec2i(p), 0), sum / total, inside);
 		#else
 			return sum / total;

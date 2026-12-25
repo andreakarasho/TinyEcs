@@ -1,3 +1,4 @@
+using System.Numerics;
 using TinyEcs.Bevy;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
@@ -10,15 +11,14 @@ struct AnimationLabel;
 
 struct EffectLabel
 {
-	/// <summary>0 for the first of <see cref="Effects"/>.</summary>
-	public int Index;
+	/// <summary>0 for the name of the group, 1 for its first effect.</summary>
+	public int Line;
 }
 
-/// <summary>A panel over the scene: how long a frame takes, the keys, and which effects are on.</summary>
+/// <summary>A panel over the scene: how long a frame takes, the keys, and which effects of one group are on.</summary>
 sealed class OverlayPlugin : IPlugin
 {
 	private const float SecondsBetween = 0.5f;
-	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA", "Ambient occlusion", "TAA", "Motion blur", "Depth of field", "Atmosphere", "Shafts of light", "Rectangle light", "Light probes"];
 
 	private struct Average
 	{
@@ -45,11 +45,11 @@ sealed class OverlayPlugin : IPlugin
 				.Insert(new BackgroundColor(Color.Rgba(12, 16, 24, 200)))
 				.Insert(BorderRadius.All(8));
 			commands.AddChild(panel, Text(" ", 20).Insert(new FrameTimeLabel()));
-			foreach (var line in (string[])["W A S D: fly", "Q E: down and up", "Shift, wheel: faster", "Right mouse button, M: look around", "G: boxes and axes", "L: edges of triangles", "F11: full screen", "F10: a second window"])
+			foreach (var line in (string[])["W A S D: fly", "Q E: down and up", "Shift, wheel: faster", "Right mouse button, M: look around", "G: boxes and axes", "L: edges of triangles", "F11: full screen", "F10: a second window", "Up, Down: choose an effect", "Enter: turn it on or off"])
 				commands.AddChild(panel, Text(line, 15));
-			for (var i = 0; i < s_effects.Length; i++)
-				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Index = i }));
-			commands.AddChild(panel, Text("5, 6 or 7 on: no MSAA", 15));
+			// As many lines as the longest group has, so that the panel keeps its height, and one for MSAA.
+			for (var i = 0; i < EffectGroups.All.Max(group => group.Effects.Length) + 2; i++)
+				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Line = i }));
 			if (app.HasResource<ModelAnimation>())
 				commands.AddChild(panel, Text(" ", 15).Insert(new AnimationLabel()));
 
@@ -60,17 +60,26 @@ sealed class OverlayPlugin : IPlugin
 				.Insert(new TextColor(Color.White));
 		}).InStage(Stage.Startup).Build();
 
-		app.AddSystem((Query<Data<Text, EffectLabel>> labels, Res<ActiveEffects> active, Local<Effects?> shown) =>
+		app.AddSystem((Query<Data<Text, EffectLabel>> labels, Res<ActiveEffects> active, Local<(Effects, Effects)?> shown) =>
 		{
-			var on = active.Value.Value;
-			if (shown.Value == on)
+			var (on, chosen) = (active.Value.Value, active.Value.Chosen);
+			if (shown.Value == (on, chosen))
 				return;
-			shown.Value = on;
-			foreach (var (label, text, effect) in labels)
+			shown.Value = (on, chosen);
+			var number = Array.FindIndex(EffectGroups.All, group => group.Effects.Any(one => one.Effect == chosen));
+			var (name, effects) = EffectGroups.All[number];
+			foreach (var (label, text, line) in labels)
 			{
-				var i = effect.Ref.Index;
-				text.Ref.Value = $"{EffectKeysPlugin.Keys[i].Name}: {s_effects[i]} {(on.HasFlag((Effects)(1 << i)) ? "on" : "off")}";
+				var i = line.Ref.Line;
+				text.Ref.Value = i == 0 ? $"{name}, {number + 1} of {EffectGroups.All.Length}:" : i <= effects.Length ? LineOf(effects[i - 1].Effect, effects[i - 1].Name)
+					: i == effects.Length + 1 ? (on & EffectsPlugin.WithoutMsaa) == 0 ? "MSAA is on" : "MSAA is off, for one of them" : " ";
 				labels.SetChanged<Text>(label.Ref);
+			}
+
+			string LineOf(Effects effect, string its)
+			{
+				var key = BitOperations.TrailingZeroCount((uint)effect);
+				return $"{(effect == chosen ? "> " : "   ")}{its} {(on.HasFlag(effect) ? "on" : "off")}{(key < EffectKeysPlugin.Keys.Length ? $" ({EffectKeysPlugin.Keys[key].Name})" : "")}";
 			}
 		}).InStage(Stage.Update).Build();
 

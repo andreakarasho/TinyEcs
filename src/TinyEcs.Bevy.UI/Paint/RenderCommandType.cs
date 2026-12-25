@@ -58,5 +58,15 @@ public enum RenderCommandType : byte
     /// <summary>
     /// Blur what is already painted inside the bounding box.
     /// </summary>
-    Backdrop = 10
+    Backdrop = 10,
+
+    /// <summary>
+    /// The outline of an element: a <see cref="Border"/>, with the same data, whose bounding box is grown to its outer edge.
+    /// </summary>
+    Outline = 11,
+
+    /// <summary>
+    /// A gradient over the bounding box, of which only the border shows: a <see cref="Gradient"/>, with the width as in <see cref="Border"/>.
+    /// </summary>
+    BorderGradient = 12
 }

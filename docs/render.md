@@ -309,7 +309,7 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 |---|---|
 | `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
-| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` and `End` are left and right, as text is only written from left to right so far. |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` is at the right for a paragraph that begins with a letter from right to left, as in Hebrew, else at the left; `End` is the other side. |
 
 A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
 
@@ -343,7 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: text from right to left, another way to break lines, shadows, a background, and a line height or letter spacing.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: another way to break lines, shadows, a background, lines under or through the letters, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -892,6 +892,39 @@ commands.Spawn()
 - In a [material of your own](#a-3d-material-of-your-own) that is lit, this line shows it: `pbr_input.lightmap_light = tinyecs_lightmap_light(in, exposure);`, between `#ifdef LIGHTMAP` and `#endif`. A vertex shader of yours that reads the `previous_` axes does not compile in the
   prepass for what has a lightmap, which is then left out of it.
 
+### Decals
+
+A decal is a picture that lies on whatever is there, such as a crack, a bullet hole or a warning sign. There are two kinds:
+
+```csharp
+// Shines through a box of a metre each way, along its -Z: here down onto the ground.
+commands.Spawn()
+    .Insert(new ClusteredDecal { BaseColorTexture = sign })
+    .Insert(new Transform { Translation = new(-1, 0, 0), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(2) });
+
+// A square of a metre that faces up, laid over what is under it.
+commands.Spawn()
+    .Insert(new ForwardDecal())
+    .Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 1 }) })
+    .Insert(new Transform { Translation = new(1, 0.1f, 0), Scale = new(2) });
+```
+
+**`ClusteredDecal`** changes the surface before it is lit, so it takes shadows, fog and reflections as that does.
+
+- `BaseColorTexture` covers the colour by its alpha, `MetallicRoughnessTexture` and `NormalMapTexture` count by the same alpha, and `EmissiveTexture` adds light. Each may be left out; metallic and roughness need a base colour.
+- It is on every lit `StandardMaterial` in its box, on the back of things too, and on what moves through it. Unlit ones have none. Two that overlap are both there, in no promised order.
+- In a [material of your own](#a-3d-material-of-your-own) that is lit, these lines show it, before `apply_pbr_lighting`: `#ifdef CLUSTERED_DECALS`, `tinyecs_apply_decals(&pbr_input);`, `#endif`. `Tag` is a number for such a shader.
+- **A camera shows 1024 at most**, as in Bevy, and all of them together have 64 different images at most: what is beyond that is left out, which is reported once. With `ClusterConfig.None` there are none.
+- All images are copied into one texture, so they cost a shader one of its [16](#a-3d-material-of-your-own), however many there are. Each copy is as large as the largest image, and 1024 by 1024 pixels at most: 64 of those take 350 MB. The copy is made when
+  an image comes or changes, not when a camera draws into it. **All of them are copied anew then**, into a new texture: an image that changes in every frame costs that in every frame.
+
+**`ForwardDecal`** is a mesh with a material of its own, which can have all that a `StandardMaterial` has.
+
+- `DepthFadeFactor` makes the material that of a decal: it fades with the distance between the square and what is under it, or sticks out of it, and is gone at that many metres. Bevy takes 8. Without it the square is drawn as any other mesh.
+- Nothing is shown beyond the edges of the square, whose picture is moved straight down onto what is there.
+- Each one is drawn by itself, as something transparent: ten of them that cover the picture cost ten times. It takes no part in shadows.
+- While there is one, every 3D camera draws [its depth first](#the-prepass), and a shader of such a material has one texture more. A GPU that cannot do that shows none, which is reported once.
+
 ### A 3D material of your own
 
 It is an `IMaterial<T>` with a `MaterialPlugin<T>`, as in 2D. Its shader imports `tinyecs::mesh3d`, or
@@ -940,8 +973,8 @@ that shadow. Without one, all of the mesh casts. It also cuts the holes in the [
 - One that changes the `world_position` afterwards is taken to have moved it as far in the last frame. So the mesh has no motion of its own in the first frame in which it is moved, and to turn or scale it, change the
   input instead. If you know where the point was, set `previous_world_position` too: it is used as it is.
 - **A mesh that joints bend**, or that has a [face](animation.md#faces), needs nothing of your vertex shader but that it calls `mesh3d_vertex`: see [here](animation.md#a-shader-of-your-own).
-- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1 and an atmosphere 1:
-  with all of them 6 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
+- WebGPU promises 16 textures to a fragment shader. The lights use 6 of them, and one more in what [refracts](#glass-and-leaves), so a lit material has 10 for itself. Light probes take 2 of these while there are any, irradiance volumes 1, an atmosphere 1, [reflections](#reflections) 1 and `ClusteredDecal`s 1:
+  with all of them 4 are left. A `StandardMaterial` always has 5, and one more for each texture of clearcoat, anisotropy, glass and leaves and for a lightmap. **With too many for the GPU** what has that material is not drawn, which is reported; all else is. GPUs of
   desktops take far more than 16, and the engine asks for all there are.
 
 ### Many things
@@ -1313,11 +1346,60 @@ commands.Spawn().Insert(new Camera3d()).Insert<Hdr>();
 | `ReinhardLuminance` | By the brightness: colours stay. |
 | `AcesFitted` | That of film: more contrast. |
 | `TonyMcMapface` | Neutral; the brighter a colour is, the nearer it comes to white. What a `Camera3d` has, as in Bevy. |
+| `Linear` | None, but [colour grading](#colour-grading) and what is below it there work. |
+| `AgX` | Neutral and rather pale. |
+| `SomewhatBoringDisplayTransform` | Between the two of Reinhard. |
+| `KhronosPbrNeutral` | For goods in a shop: what is not bright keeps its colour. |
 
 - A `Camera2d` has a curve only with `Hdr`, unlike in Bevy.
+- A camera with one of the last three is drawn as with `Hdr`, whether it has it or not.
+- `AgX` is computed by its formula, where Bevy reads a table made with it: a colour may differ by a step or two of 255. `BlenderFilmic` is missing: it is a table of measured values, and none is shipped.
 - `TonyMcMapface` does not leave black quite black. Over another camera, what is black and partly transparent, as a painted shadow, gets up to one step of 255 lighter, and so
   does what is dark below a transparent camera with `Bloom`.
 - The table of `TonyMcMapface`, about 440 KB inside `TinyEcs.Bevy.Render.dll`, is under the MIT licence, whose notice your game ships along: it is `tony_mc_mapface.LICENSE-MIT.txt` in the package.
+
+### Colour grading
+
+`ColorGrading`, on a camera, changes the colours of the finished picture before the tone curve: all of it by `Global`, and by themselves what is dark, bright and between. It brings `Hdr`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new ColorGrading
+    {
+        Global = new() { Exposure = 0.5f, Temperature = 0.02f, PostSaturation = 0.9f },   // half a stop brighter, a little warmer and paler
+        Shadows = new() { Lift = 0.01f },
+        Highlights = new() { Gain = 0.9f, Contrast = 0.95f },
+    })
+    .Insert(DebandDither.Enabled);
+```
+
+- `DebandDither` spreads what is between two steps of the 8 bits of a screen over neighbouring pixels, so that a dark sky shows no bands. In Bevy each 3D camera has it; here you ask for it, as it needs `Hdr`.
+- `Tonemapping.None` given to a camera turns both off, as in Bevy 0.20: a `Camera2d` has no curve by itself, and grades. To have no curve in a `Camera3d` that grades, give it `Tonemapping.Linear`.
+- Bevy grades cameras without `Hdr` too, in the shader of each material. Here `Hdr` is needed, and stays when you remove the component.
+- `Lift` also makes the edge of a transparent picture lighter, as the colour is not divided by its alpha first.
+
+### Auto exposure
+
+`AutoExposure`, on a camera, makes the picture brighter or darker by itself, bit by bit, as an eye gets used to a dark cellar. It brings `Hdr`, goes by the `Time` of the game, and adds to the exposure of the grading:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new AutoExposure
+    {
+        Range = new(-6, 4),                        // what is told apart, as powers of 2: 1 is 0, and 0.25 is -2
+        SpeedDarken = 2,                           // stops a second towards the dark
+        CompensationCurve = curves.Value.Add(AutoExposureCompensationCurve.FromPoints(new(-6, -3), new(0, 0))),
+    });
+```
+
+- By itself it makes the mean light of the picture 1 before the tone curve, whatever it was, as in Bevy. The curve, an asset in `Assets<AutoExposureCompensationCurve>`, says by how many stops to leave it brighter or darker, for each mean light as a power of 2. Here a
+  dark place stays 3 stops darker, so that it looks dark.
+- `Filter` leaves out the darkest and the brightest tenth of the pixels, and `MeteringMask`, an image that is stretched over the picture, says by its red how much each place counts.
+- A lamp or a sun in the picture can be 1000 times as bright as the rest: then lower the end of `Range`.
+- It needs compute shaders that write buffers. Without them it is left out, and that is reported once.
+- The curve has straight lines only; Bevy takes any of its curves.
 
 ### Bloom
 
@@ -1349,6 +1431,25 @@ commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8))
   the sides, and `ScreenBlur` blurs everything.
 - `Hdr` stays when you remove the `Bloom`: remove both.
 
+### Faults of a lens
+
+`ChromaticAberration` pulls the colours apart towards the edges of the picture, `LensDistortion` bends it, and `Vignette` darkens its corners. All are for any camera, bring `Hdr`, and cost no pass of their own:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new ChromaticAberration { Intensity = 0.05f })
+    .Insert(new LensDistortion { Intensity = 0.3f, Scale = 1.1f })
+    .Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
+```
+
+- For a hit, let `Intensity` of any fall to 0 within a moment: with 0 nothing is computed.
+- `ColorLut` is an image of one row with other colours for the `ChromaticAberration`. `MaxSamples`, 8, is what a pixel costs at most; where colours are farther apart than that many pixels, they show steps.
+- `EdgeCompensation` of a `Vignette`, 1, makes it as wide as the picture. With 0 it is round.
+- A `LensDistortion` above 0 lets straight lines bulge outwards, and stretches the pixels of the border into the corners: a `Scale` above 1 cuts them off. Below 0 lines bend inwards. `Multiplier` is how
+  much of it there is across and down, and `EdgeCurvature` how much more far from the `Center`. Only the picture is bent: [picking](#picking) and the UI over it go on as if it were straight.
+- All come after the [bloom](#bloom) and before the tone curve, also with `Tonemapping.None`. A camera over others keeps what is transparent as it was: only its own picture gets dark.
+
 ### FXAA
 
 `Fxaa`, on a camera, smooths edges by a filter over the finished picture. It needs less memory than `Msaa`, and also finds edges within textures, of shadows and of bright
@@ -1360,6 +1461,24 @@ commands.Spawn().Insert(new Camera3d()).Insert(new Fxaa()).Insert(Msaa.Off);
 
 Use one or the other: `Fxaa` does not turn `Msaa` off, and together you pay for both and see little more. `EdgeThreshold` and `EdgeThresholdMin` say how small a difference is an edge: `Low` is the
 sharpest picture, `Extreme` the smoothest. The UI is painted later and stays sharp.
+
+### SMAA, and a sharper picture
+
+`Smaa`, on a camera, smooths the edges of the finished picture by their shape: it follows each edge to its ends and draws the line that was meant. It is sharper than `Fxaa`, takes three passes where that
+takes one, and two more textures of 8 bits in the size of the picture. `ContrastAdaptiveSharpening` makes a picture sharper, such as one that `Fxaa` or [TAA](#taa) made soft:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)
+    .Insert(new Smaa { Preset = SmaaPreset.High })
+    .Insert(new ContrastAdaptiveSharpening { SharpeningStrength = 0.4f });
+```
+
+- `Low` and `Medium` follow an edge for 8 and 16 pixels each way and know no diagonals. `High`, the default, goes 32 pixels, smooths diagonals, and leaves corners alone. `Ultra` also takes weak edges, and goes 64.
+- A camera with `Fxaa` too has only the `Smaa`. Neither needs `Hdr`, and both also find the edge of a picture that is transparent.
+- `SharpeningStrength` goes from 0 to 1. It comes after what smooths. With `Denoise` grain is not made stronger.
+- What Bevy looks up in two images is computed here, for the pixels at edges.
 
 ### TAA
 
@@ -1398,6 +1517,48 @@ commands.Spawn()
   `High`, and 16% with `Low`; more of a dark one. More samples make it fainter, as `Custom(9, 16)`, and take longer.
 - It needs a GPU with compute shaders. Without them it is left out, and that is reported once.
 
+### Reflections
+
+`ScreenSpaceReflections`, on a `Camera3d`, lets smooth things mirror what else is in the picture, such as a wet street or a polished floor. It brings `Hdr`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)                                  // with several samples it is left out
+    .Insert(new ScreenSpaceReflections());
+commands.Spawn()
+    .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) })
+    .Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.15f }) });
+```
+
+- **It mirrors only what the camera sees.** What is behind something, or beyond the edge, is not there: such a place shows its environment map, or nothing without one. `EdgeFadeout` lets it fade towards the edge.
+- By default only a `PerceptualRoughness` from 0.08 to 0.6 gets it. `MinPerceptualRoughness` and `MaxPerceptualRoughness` are the two ends, each with where it begins to fade; where both of its numbers are the same it ends at once. For a perfect mirror give `MinPerceptualRoughness = default`.
+- `LinearSteps`, 10, is at how many places a ray is compared with the picture: more find what is thin. `Thickness` is how thick things are taken to be, in metres.
+- What is mirrored is the picture of the last frame, moved to where it is now, and without what is made after the main pass: volumetric fog, blur and bloom. In the first frame there is none.
+- Bevy has it only with its deferred renderer, which TinyEcs lacks. What is opaque or has holes mirrors here, also with a material of yours that is lit; what blends does not. A clearcoat mirrors only its environment map.
+- Rough things get a blur by their roughness alone, however far away what they mirror is. In Bevy each pixel asks a few rays, which needs TAA to be smooth.
+- Each camera with it keeps two more pictures in its size, at 8 bytes a pixel, one with its smaller levels.
+
+### What is transparent in order
+
+What blends is drawn mesh by mesh, from the farthest to the nearest. Where two of them go through each other, or a mesh has several layers, that is wrong somewhere. `OrderIndependentTransparencySettings`, on a
+`Camera3d`, puts it in order pixel by pixel:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)                                  // with several samples it is left out
+    .Insert(new OrderIndependentTransparencySettings());
+```
+
+- `SortedFragmentMaxCount`, 8, is how many layers of a pixel are in order, the nearest ones, and 32 at most. Those behind them hide as much as they should, and have their mean colour.
+- `FragmentsPerPixelAverage`, 4, is for how many layers there is room, on average over the picture. Each takes 16 bytes: 133 MB in 1920x1080 for each such camera, where Bevy takes 12. What finds no room is drawn as without it.
+- `AlphaThreshold`, 0, leaves out what has less alpha.
+- It is for what is lit: `StandardMaterial`, and a [material of your own](#a-3d-material-of-your-own) with these lines last in its fragment shader, for a colour multiplied by its alpha: `#ifdef ORDER_INDEPENDENT_TRANSPARENCY`,
+  `color = tinyecs_keep_fragment(in.position, color);`, `#endif`. Sprites, gizmos, a `ForwardDecal` and other materials are drawn as always, below all that is kept.
+- **It is dear where much blends**: four panes over a picture of 5120x2880 took 13 ms more on Vulkan, and 15 ms on DirectX 12, on an RTX 4080. Also what is hidden behind something solid is kept until the end, and takes room.
+- It needs a GPU whose fragment shaders write buffers. Without that it is left out, and that is reported once.
+
 ### Motion blur
 
 `MotionBlur`, on a `Camera3d`, smears what moves across the picture, as a film does: things that move, and all of it when the camera turns.
@@ -1434,7 +1595,7 @@ commands.Spawn()
 
 ### The prepass
 
-The last four effects, and [`OcclusionCulling`](#what-is-hidden), work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
+The last five effects, and [`OcclusionCulling`](#what-is-hidden), work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
 
 - The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
   [How fast](#the-render-app).
@@ -1703,6 +1864,94 @@ Pages of markup load their images from files, next to the page, unless you set
 `MarkupHooks.Image`. More on both is in [ui.md](ui.md#painted-by-uirenderplugin). `ImageFit` is in
 the namespace `TinyEcs.Bevy.UI.Markup`.
 
+### A camera in a node
+
+`ViewportNode` shows what a camera draws, for example a model in a window of the game. The camera needs an image as its
+target, of any size: it gets that of the node.
+
+```csharp
+var image = images.Value.Add(Image.NewRenderTarget(1, 1));
+var camera = commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new Camera { Target = new() { Image = image }, Order = -1 })
+    .Insert(Transform.FromXYZ(0, 0, 5));
+
+commands.Spawn()
+    .Insert(new Node { Width = Val.Percent(50), Height = Val.Percent(50) })
+    .Insert(new ViewportNode { Camera = camera.Id });
+```
+
+Give the camera a `RenderLayers` of its own when it is not to show what the others do. After the node changed its size, the camera is
+one frame behind.
+
+With [picking](#picking) the pointer reaches what the camera shows, meshes, sprites and texts, and hears of the node first: add `UiContainsByBounds` or a `BackgroundColor` to the
+node, or the pointer goes through it. All cameras that draw to the image count, as in a window. The `Position` and `Delta` of an event stay those in the window;
+`Hit` says where it is in the world. Bevy has a pointer of its own for that, with places in the image.
+
+- The [UI of such a camera](ui.md#uitargetcamera) gets the events of picking, `PointerClick` and the others, but not `UiClick`, `Interaction` or the wheel: a `Button` does not work there.
+- A `ViewportNode` that is shown in another one does not pass the pointer on.
+
+### A material for a node
+
+`MaterialNode<T>` paints a node with a shader of your own, over its background and under its children. The material is a
+struct with `IUiMaterial<T>`, and `UiMaterialPlugin<T>` makes it usable. Here is what a cooldown over an icon can be:
+
+```csharp
+var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = CooldownMaterial.Shader });
+app.AddPlugin(new UiMaterialPlugin<CooldownMaterial> { FragmentShader = shader });   // after UiRenderPlugin
+
+app.AddSystem((Commands commands, ResMut<Assets<CooldownMaterial>> materials) =>
+{
+    commands.Spawn()
+        .Insert(new Node { Width = Val.Px(40), Height = Val.Px(40) })
+        .Insert(BorderRadius.All(8))
+        .Insert(new BackgroundColor(UiColor.White))
+        .Insert(new MaterialNode<CooldownMaterial>
+        {
+            Material = materials.Value.Add(new CooldownMaterial { Color = Color.Black with { A = 0.7f }, Left = 0.25f }),
+        });
+})
+.InStage(Stage.Startup).Build();
+
+struct CooldownMaterial : IUiMaterial<CooldownMaterial>
+{
+    public Color Color;
+    public float Left;   // 1 to 0
+
+    public readonly void Bind(ref BindGroupBuilder builder)
+    {
+        builder.Uniform(0, Color.ToLinear());
+        builder.Uniform(1, Left);
+    }
+
+    public const string Shader = """
+        #import tinyecs::ui_material
+        @group(2) @binding(0) var<uniform> color: vec4f;
+        @group(2) @binding(1) var<uniform> left: f32;
+
+        @fragment fn fragment(in: UiVertexOutput) -> @location(0) vec4f {
+            let from_center = in.uv - 0.5;
+            let turn = atan2(-from_center.x, from_center.y) / 6.2831853 + 0.5;   // 0 at the top, clockwise
+            return ui_color(vec4f(color.rgb, color.a * step(1.0 - left, turn) * ui_shape(in)));
+        }
+        """;
+}
+```
+
+`Bind`, and how to change a material, are as for [meshes](#a-material-of-your-own). `#import tinyecs::ui_material` gives the shader:
+
+- `UiVertexOutput`: `uv`, `size` in pixels, `border_radius_x` and `border_radius_y` in pixels (top left, top right, bottom
+  right, bottom left; both the same here), and `border_widths` (left, right, top, bottom) as parts of the size.
+- `ui_color(color)`: what `fragment` returns. It takes a linear colour that is not premultiplied, as Bevy's shaders return, and gives what the
+  UI blends, which is sRGB. Without it colours are too dark and transparency is off.
+- `ui_shape(in)`: how much of the pixel is inside the rounded corners, and inside the boxes around it that a [`UiTransform`](ui.md#uitransform) turns. A material fills the whole box unless its shader
+  asks, as in Bevy.
+- `ui_material_vertex(corner, node)`: for a `VertexShader` of your own, which gets the two as `vertex_index` and `instance_index`.
+
+Nodes next to each other in the painting order with the same material are one draw. A node has one `UiCustom` or one material,
+the one that was inserted last. Unlike in Bevy the material is `@group(2)`, not 1, and there are no `globals` with the
+time: put it into the material.
+
 ### Your own drawing
 
 An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, over its background and
@@ -1727,7 +1976,19 @@ painter with a buffer of its own.
   number gives smaller letters than in a browser.
 - A character the font lacks shows as the font's missing glyph, mostly a box. An emoji is one.
 - Text wraps at spaces, and breaks at `\n` and `\r\n`. A word wider than the box breaks
-  between letters. There is no shaping for complex scripts and no right-to-left text.
+  between letters.
+- **Other scripts.** This goes for `Text2d` too. A `Font` shows the letters it has and a box for others: there is no other font that it falls back to.
+
+  | Script | |
+  |---|---|
+  | Latin, Greek, Cyrillic | Right, with the kerning of the font; without ligatures. Letters and accents as one character, as `é`, not as two. |
+  | Chinese, Japanese | Right. Lines also break between letters, and no line begins with a `。` or ends with a `「` (UAX 14). From the top down is not there. |
+  | Korean | Right, in whole syllables. Lines break at spaces. |
+  | Hebrew | Right without vowel points: letters, numbers and brackets stand in their order (UAX 9), also among Latin words. Points are not put in their places. |
+  | Thai and others without spaces | Lines break where you put a zero width space, `\u200B`. Marks are not put in their places. |
+  | Arabic, Persian, Indic scripts | Not right: they need shaping, by which a letter takes another form beside others. Arabic stands in its order, but its letters are not joined. |
+
+  Text begins at the left unless you align it: give Hebrew `TextJustify.Right`. An editable field shows letters in the order they are typed in, from left to right, whatever they are.
 
 ## Picking
 
@@ -1762,7 +2023,7 @@ system parameters.
 | `PointerClick` | It went down and up over the same entity, also after a drag |
 | `PointerDragStart`, `PointerDrag`, `PointerDragEnd` | The pointer moved with a button down, wherever it is now. They go to what was pressed |
 | `PointerDragEnter`, `PointerDragOver`, `PointerDragLeave`, `PointerDragDrop` | Something is dragged over an entity, or dropped on it. They go to that, and name what is dragged |
-| `PointerCancel` | A button was lost, as when the window loses the focus: there will be no click and no drop |
+| `PointerCancel` | A button was lost, as when the window loses the focus, or the camera of a `ViewportNode` or a `UiTargetCamera` that showed what was pressed is gone: there will be no click and no drop |
 
 Each has the `Pointer`, the `Position` in the window, in logical pixels, Y down, and the `Hit`: the camera, the point and the normal in the world, and how far away it is. Those of a drag have the hit of the press.
 So this moves a sprite with the mouse, where a unit is a pixel:
@@ -1794,10 +2055,10 @@ tap may have another id.
 - **Texts** are hit in the box of their lines, also between the letters, and with their spans as one: the `Text2d` hears. Where `TextBounds` are empty they are not. Bevy does not pick a `Text2d`. At the same Z a text counts as in front of a sprite, and a sprite as in front of a tile map. Give a label `Pickable.Ignore` if a click is
   to go through it to what it names, or make it a child of that, to which the click goes up.
 - **Tile maps** are hit where they have a tile, by its alpha as a sprite; an `Opaque` one all over, but for what has no alpha. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
-- **The UI** needs `UiRenderPlugin` alone, and only in a window, not in an image. It is in front of the world: nothing under a node with a
+- **The UI** needs `UiRenderPlugin` alone, and is hit in windows and through a [`ViewportNode`](#a-camera-in-a-node), not where an image is shown otherwise. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
-  `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
+  `ClearColorConfig.None`, as it does to show it. One that draws into an image is looked through only where a [`ViewportNode`](#a-camera-in-a-node) shows it.
 
 ### What can be picked
 
@@ -1948,7 +2209,7 @@ app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Qu
 - **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
 - **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
   The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
-- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there, and the keys only while no other window of the program has the focus. A press in another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus. There is no second layout for another window.
+- **The UI** is in the primary window or that of `UiRenderPlugin.Target`, and in each window where a camera draws that a root names with [`UiTargetCamera`](ui.md#uitargetcamera). It hears the mouse only while it is in one of them, and the keys only while no other window of the program has the focus. A press in such another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus.
 - **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
 - A window that cannot be opened is reported once and not tried again.
 
@@ -2484,6 +2745,28 @@ shadows, `Hdr`, the median of five runs of 300 frames. In a run alone the times 
 
 The first of each kind compiles the lit materials that are in view anew: 1.1 to 1.6 seconds for each on DirectX 12 with FXC, less than a tenth of one on Vulkan. The first camera that sees an atmosphere takes about 1.2 seconds more there, the first volume of fog 0.2.
 
+The other effects, in the same way and the same scene, on another day: compare the rows of one table.
+
+| What the camera has | Vulkan | DirectX 12 |
+|---|---|---|
+| none of it | 1.13 ms | 2.18 ms |
+| [`ColorGrading`](#colour-grading) | 1.22 ms | 2.24 ms |
+| `DebandDither` | 1.19 ms | 2.18 ms |
+| `Tonemapping.AgX` | 1.24 ms | 2.16 ms |
+| [`AutoExposure`](#auto-exposure) | 1.43 ms | 2.40 ms |
+| [`ChromaticAberration`](#faults-of-a-lens) | 1.34 ms | 2.36 ms |
+| `LensDistortion`, measured later: 1.01 ms where none of it took 0.99 ms, and 2.07 ms where that took as much | 0.02 ms more | no more |
+| `Vignette` | 1.16 ms | 2.19 ms |
+| [`Fxaa`](#fxaa) | 1.35 ms | 2.38 ms |
+| [`Smaa`](#smaa-and-a-sharper-picture): `Low`, `High`, `Ultra` | 1.48, 1.59, 1.68 ms | 2.56, 2.67, 2.71 ms |
+| `ContrastAdaptiveSharpening` | 1.27 ms | 2.34 ms |
+| a [prepass](#the-prepass) alone | 1.48 ms | 2.25 ms |
+| [`ScreenSpaceReflections`](#reflections), with a prepass, all of the floor mirrors | 4.53 ms | 4.98 ms |
+| 16 [`ClusteredDecal`s](#decals) that cover the floor | 1.57 ms | 2.57 ms |
+| 16 `ForwardDecal`s that do, with a prepass | 1.86 ms | 3.18 ms |
+| four panes in front of each other, over most of the picture | 2.47 ms | 4.98 ms |
+| the same with [`OrderIndependentTransparencySettings`](#what-is-transparent-in-order) | 15.0 ms | 20.2 ms |
+
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
 object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: about a second on
@@ -2540,6 +2823,8 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   which later dispatches and passes of the frame read. The GPU has to take four such textures in one shader.
 - Good to have, for what `CanDrawIndirect` promises, so that the GPU culls 3D meshes: compute shaders that write storage buffers, with eight storage buffers in one shader and workgroups of 64 along one axis, and
   indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
+- Good to have, for `CanWriteInFragments`: fragment shaders that write a storage buffer with atomics, with eight storage buffers in one shader, which the next pass reads and writes. Without it nothing puts
+  [what is transparent in order](#what-is-transparent-in-order).
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows, and light probes mirror nothing.
 - Good to have, for `CanDrawLines`: a pipeline that draws the edges of its triangles instead of filling them, with a depth bias by the slope of the triangle. Without it there are no wireframes.
@@ -2548,7 +2833,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; only Vulkan and Direct3D 12 were tried. Lines for `CanDrawLines` are not in the standard of WebGPU: wgpu adds them on the other three. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; and `CanWriteInFragments` with eight storage buffers in a shader, if the device takes such a layout; only Vulkan and Direct3D 12 were tried. Lines for `CanDrawLines` are not in the standard of WebGPU: wgpu adds them on the other three. |
 | Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. Indirect draws are one at a time or partly there: say false for `CanDrawIndirect` if in doubt, and the CPU culls. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
@@ -2577,7 +2862,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanWriteInFragments`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last eight are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray` or `CubeTextureArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` for compute shaders and no indirect draw. Without `CanWriteInFragments` you get none for fragment shaders. Without `CanDrawLines` you get no pipeline with `Lines`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
@@ -2619,6 +2904,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 - **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.
 - **With `CanDrawIndirect`** what a dispatch wrote into a buffer is read by later passes of the frame as the numbers of indirect draws and as vertex buffers, and what the CPU wrote before is there for the
   dispatch. A library that does not keep track of who writes puts the barriers itself.
+- **With `CanWriteInFragments`** what the fragment shaders of a pass wrote into a buffer is there for the next pass, which reads and writes it, and for the next frame.
 - **A pipeline with a `CustomBlend`** blends by its factors and uses depth as its `DepthUse` says: its `BlendMode` then says nothing.
 - **Bind groups and buffers may be set before any pipeline**, and stay set when the pipeline changes. A library that needs the pipeline's layout to bind a group,
   or its stride to bind a buffer, waits for the draw.
@@ -2674,6 +2960,10 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::prepass` | `PREPASS` and `OPAQUE` | fragment, of the prepass, for opaque materials without a shader for it |
 | `tinyecs::prepass_sky` | none | both |
 | `tinyecs::ssao_depth`, `tinyecs::ssao`, `tinyecs::ssao_denoise` | none | compute |
+| `tinyecs::screen_space_reflections` | none | fragment; the vertex shader is that of `tinyecs::blit` |
+| `tinyecs::scene_depth` | none or `MULTISAMPLED` | fragment; the vertex shader is that of `tinyecs::blit` |
+| `tinyecs::decal_images` | none | the same |
+| `tinyecs::order_independent_transparency` | none | the same, only with `CanWriteInFragments` |
 | `tinyecs::taa` | none, `RESET`, `HDR` or both | fragment |
 | `tinyecs::motion_blur` | none or `MULTISAMPLED` | fragment |
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
@@ -2684,9 +2974,13 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED`, `ATMOSPHERE` with `MORE_LIGHT` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `smaa`, `contrast_adaptive_sharpening`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
+| the same, with [more](#colour-grading) to do | `EFFECTS`, the curve, and what of `BLOOM`, `CHROMATIC_ABERRATION`, `COLOR_LUT` with that, `VIGNETTE`, `GRADED`, `AUTO_EXPOSURE` and `DEBAND_DITHER` the camera has. The curve is one of those above, or `LATER_CURVE` with `AGX`, `SOMEWHAT_BORING_DISPLAY_TRANSFORM` or `KHRONOS_PBR_NEUTRAL` | fragment |
+| `tinyecs::auto_exposure` | none or `COUNT` | compute, only with `CanDrawIndirect` |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
+| `tinyecs::smaa` | one of `LOW`, `MEDIUM`, `HIGH` and `ULTRA`; `HIGH_OR_MORE` with the last two; and `EDGES`, `WEIGHTS` or neither | fragment |
+| `tinyecs::contrast_adaptive_sharpening` | none or `DENOISE` | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
 | `tinyecs::mesh_culling_mark`, `_rank`, `_sum`, `_write`, `_draws` | none; the first also `RANGES`, for lists with a [range](#coarser-from-afar) | compute, only with `CanDrawIndirect`; without your own version of one the CPU culls, which is reported |
@@ -2702,8 +2996,8 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, and `19` a texture of the air. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, `SCENE_DEPTH`, `CLUSTERED_DECALS`, `ORDER_INDEPENDENT_TRANSPARENCY`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, `20` what is mirrored, `21` the depth that a `ForwardDecal` lies on, `22` the `ClusteredDecal`s in a storage buffer, `23` their images, and `24` the buffer that keeps what blends. The clusters of those follow the ones with the lamps of the same camera. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
@@ -2711,7 +3005,7 @@ All three are there for each such mesh: one without a face has an empty list, an
 
 **Meshes that fade** have `VISIBILITY_RANGE_DITHER` in both shaders, lit and in the prepass, but not in shadow maps, and one more input for the vertex shader, the range at `@location(15)`. The fragment shader leaves pixels out as `tinyecs_visibility_range_dither` in `Mesh3dShader.cs` does.
 
-**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE` and `LIGHTMAP_EXPOSURE`,
+**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE`, `LIGHTMAP_EXPOSURE` and `FORWARD_DECAL`,
 and `MORE_OF_IT` with any of them. `StandardMaterial.cs` has the list. With `SPECULAR_TRANSMISSION` there is `@group(3) @binding(13)`, the picture so far. A mesh that shows a [lightmap](#lightmaps) has `LIGHTMAP`, the image and its sampler at `@group(1)`, `@binding(1)` and `2`, and where they
 are lit three more inputs for the vertex shader, from `@location(9)` on. A version of your own that finds a define it does not know should say so.
 
@@ -2917,7 +3211,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- The UI is in one window. No output for HDR screens: the window has 8 bits for each colour.
+- No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

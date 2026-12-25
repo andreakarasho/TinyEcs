@@ -539,6 +539,7 @@ public sealed class BlankDeviceTests
 		{ "late: a bind group with 18 bytes of a storage buffer at binding 0, not a multiple of 4", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.ReadBuffer()]), [new(0, b.Device.CreateBuffer("odd", BufferUsage.Storage, 256 + 18), 256)]) },
 		{ "late: a layout with a StorageWrite for Vertex, which CanDrawIndirect does not promise", b => b.Device.CreateLayout("late", [Bench.WrittenBuffer() with { Stages = ShaderStages.Vertex }]) },
 		{ "late: a layout with a StorageWrite for Compute, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
+		{ "late: a layout with a StorageWrite for Fragment, without CanWriteInFragments", b => { b.Device.HasFragmentWrites = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer() with { Stages = ShaderStages.Fragment }]); } },
 		{ "late: a layout with a StorageWrite for Compute, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
 		{ "late: a buffer for Vertex, Indirect, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateBuffer("late", BufferUsage.Vertex | BufferUsage.Indirect, 16); } },
 	};
@@ -954,6 +955,7 @@ public sealed class BlankDeviceTests
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
 			app.AddPlugin(new FpsOverlayPlugin());
 			app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
 			app.GetResource<WireframeConfig>().Global = app.GetResource<Wireframe2dConfig>().Global = true;
@@ -971,23 +973,25 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(new Camera2d());
 			_second = World.Entity().Set(new Window { LogicalSize = new(100, 80), Handle = new(WindowSystem.Win32, 2, 1) }).ID;
 			World.Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Window = _second } });
-			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
+			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Smaa()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
 			{
 				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur()).Set(new VolumetricFog()).Set(new AtmosphereSettings())
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
-					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
 				if (asksGpuToCull && device.CanDrawIndirect)
 					camera.Set<OcclusionCulling>();
 			}
-			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new LensDistortion()).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
-			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(new Fxaa()).Set(sky)
+			var last = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(DebandDither.Enabled).Set(new Fxaa()).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog { DirectionalLightColor = Color.White })
 				.Set(new Camera { Order = 6, ClearColor = ClearColorConfig.None, Viewport = new() { Width = 50, Height = 40 } });
+			if (device.HasIndirect) // or it is reported
+				last.Set(new AutoExposure());
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
@@ -1000,7 +1004,7 @@ public sealed class BlankDeviceTests
 			Faces();
 			Cubes(photo, picture);
 			Ranges();
-			Lights(hasPointShadows);
+			Lights(photo, small, hasPointShadows);
 			Probes(sky.Image, hasMaps: hasPointShadows);
 			_h.Spawn(Screenshot.PrimaryWindow());
 			_h.Spawn(Screenshot.Image(_page));
@@ -1135,7 +1139,7 @@ public sealed class BlankDeviceTests
 			}
 		}
 
-		private void Lights(bool hasPointShadows)
+		private void Lights(Handle<Image> photo, Handle<Image> small, bool hasPointShadows)
 		{
 			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
 			Add(new PointLight { ShadowMapsEnabled = hasPointShadows });
@@ -1146,6 +1150,9 @@ public sealed class BlankDeviceTests
 			for (var i = 1; i < 4; i++)
 				World.Entity(_things[^i]).Set<VolumetricLight>();
 			Add(new RectLight());
+			Add(new ClusteredDecal { BaseColorTexture = photo, NormalMapTexture = small });
+			Add(new ForwardDecal());
+			World.Entity(_things[^1]).Set(new MeshMaterial3d<StandardMaterial> { Material = _h.App.GetResource<Assets<StandardMaterial>>().Add(new() { DepthFadeFactor = 8 }) });
 			Add(new FogVolume());
 			Add(new Atmosphere { Medium = _h.App.GetResource<Assets<ScatteringMedium>>().Add(ScatteringMedium.Earth) });
 			Add(new FogVolume { DensityTexture = _h.Images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3, Data = new byte[48] }) });
@@ -1177,13 +1184,23 @@ public sealed class BlankDeviceTests
 				return node;
 			}
 			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
-			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White)).Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1 })
+				.Set(new Underline()).Set(new UnderlineColor(UiColor.Red)).Set(new Strikethrough()).Set(new TextBackgroundColor(UiColor.Blue));
+			var viewport = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8)));
+			Add(70, 10).Set(new ViewportNode { Camera = viewport });
+			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 2 }).Set(new Text("Own")).Set(new UiTargetCamera(viewport));
 			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
+			Add(50, 5, 20, 20).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 4 }).Set(UiTransform.FromRotation(0.5f));
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
 			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });
+			var framed = Add(20, 30).Set(new BorderGradient([new Gradient { ColorSpace = InterpolationColorSpace.Oklaba, Stops = [(0, UiColor.Red), (1, UiColor.Blue)] }])).Set(new BoxShadow { Color = UiColor.Black, More = [new() { Color = UiColor.Red, BlurRadius = 3 }] });
+			framed.Get<UiNode>().Border = UiRect.All(3);
+			(framed.Get<UiNode>().Overflow, framed.Get<UiNode>().OverflowClipMargin) = (Overflow.Clip, OverflowClipMargin.ContentBox.WithMargin(2));
+			Add(30, 30).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden);
 			Add(20, 40).Set(new UiImage { ImageData = photo });
 			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
 			Add(20, 60).Set(new UiCustom { Data = _painter });
+			Add(20, 60).Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = Assets<DocExamples.CooldownMaterial>().Add(new() { Left = 0.5f }) });
 			var field = Add(20, 80).Set(new Text("Field")).Set(new TextFont { Size = 16 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction());
 			_h.App.GetResource<InputFocus>().Entity = field.ID;
 		}
@@ -1339,9 +1356,10 @@ public sealed class BlankDeviceTests
 		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("occlusion culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
-		Assert.Equal(["atmosphere", "blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "irradiance volumes", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter", "volumetric fog"], scene.Passes.Order());
+		Assert.Equal(hasIndirect, scene.Passes.Remove("auto exposure"));
+		Assert.Equal(["atmosphere", "blit pass", "bloom pass", "camera pass", "clear pass", "decal images", "depth of field", "environment filter", "irradiance volumes", "mipmap", "motion blur", "prepass", "reflections", "scene depth", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "transparency", "ui", "ui backdrop", "ui painter", "volumetric fog"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::wireframe2d", "tinyecs::wireframe", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "tinyecs::screen_space_reflections", "tinyecs::scene_depth", "tinyecs::decal_images", "tinyecs::order_independent_transparency", "tinyecs::smaa", "tinyecs::contrast_adaptive_sharpening", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Labels); // in the last frame too
 		// Only where there is a near plane that is in the way.
@@ -1366,7 +1384,7 @@ public sealed class BlankDeviceTests
 			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
-			"camera pass", "blit pass", "ui", "ui painter",
+			"camera pass", "blit pass", "ui" /* that of a camera */, "ui", "ui painter",
 		], device.PassesBut(isOnGpu));
 	}
 

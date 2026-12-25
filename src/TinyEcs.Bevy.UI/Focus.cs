@@ -337,6 +337,7 @@ public sealed class TabStops : CompositeSystemParam
 	internal readonly Query<Data<TinyEcs.Parent>> Parents;
 	private readonly Query<Data<TinyEcs.Children>> _children;
 	private readonly Query<Data<Node>> _nodes;
+	private readonly Query<Data<ComputedNode>> _computed;
 	private readonly Query<Data<InteractionDisabled>> _disabled;
 	private readonly Query<Data<Widgets.RadioGroup>> _radioGroups;
 	private readonly Query<Data<Widgets.TabList>> _tabLists;
@@ -352,6 +353,7 @@ public sealed class TabStops : CompositeSystemParam
 		Parents = Add(new Query<Data<TinyEcs.Parent>>());
 		_children = Add(new Query<Data<TinyEcs.Children>>());
 		_nodes = Add(new Query<Data<Node>>());
+		_computed = Add(new Query<Data<ComputedNode>>());
 		_disabled = Add(new Query<Data<InteractionDisabled>>());
 		_radioGroups = Add(new Query<Data<Widgets.RadioGroup>>());
 		_tabLists = Add(new Query<Data<Widgets.TabList>>());
@@ -451,6 +453,11 @@ public sealed class TabStops : CompositeSystemParam
 
 	internal bool Hidden(ulong entity)
 	{
+		if (_computed.TryGet(entity, out var own))
+		{
+			var (_, computed) = own;
+			if (computed.Ref.PaintOrder == UiPick.NotPainted) return true;
+		}
 		var e = entity;
 		for (var depth = 0; depth < 64 && e != 0; depth++, e = ParentOf(e))
 			if (_nodes.TryGet(e, out var row))

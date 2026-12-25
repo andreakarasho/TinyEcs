@@ -162,9 +162,10 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 
 	private ulong Nearest(ulong current, CompassOctant direction)
 	{
-		if (!_layout.Value.TryGetElementBoundingBox(current, out var from))
+		if (!_layout.Value.TryGetElementBounds(current, out var from))
 			return 0;
 		var group = _stops.ModalGroupOf(current);
+		var camera = _layout.Value.CameraOf(current);
 		var (best, bestScore) = (0ul, (float.PositiveInfinity, float.PositiveInfinity));
 		foreach (var (entity, _) in _marked)
 			Consider(entity.Ref);
@@ -177,7 +178,7 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 
 		void Consider(ulong entity)
 		{
-			if (entity == current || !_layout.Value.TryGetElementBoundingBox(entity, out var box) || !(box.Width > 0 && box.Height > 0))
+			if (entity == current || _layout.Value.CameraOf(entity) != camera || !_layout.Value.TryGetElementBounds(entity, out var box) || !(box.Width > 0 && box.Height > 0))
 				return;
 			var score = Score(from, box, direction, _config.Value, _pick.Scale.Boxes);
 			if (score.CompareTo(bestScore) >= 0 || !_stops.IsReachable(entity, group) || _pick.InertUnder(entity) != 0
@@ -237,7 +238,7 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 			if (!_pick.Nodes.TryGet(above, out row))
 				continue;
 			var (_, node) = row;
-			if (node.Ref.Clips && _layout.Value.TryGetElementBoundingBox(above, out var view)
+			if (node.Ref.Clips && _layout.Value.TryGetElementBounds(above, out var view)
 				&& (box.X >= view.X + view.Width || box.Y >= view.Y + view.Height || box.X + box.Width <= view.X || box.Y + box.Height <= view.Y))
 				return true;
 		}

@@ -24,6 +24,9 @@ internal struct PrepassView
 	/// <summary>Whether it has <see cref="OcclusionCulling"/>, and there is all that takes.</summary>
 	public bool Hides;
 	public VolumetricFog? Fog;
+	public ScreenSpaceReflections? Reflections;
+	/// <summary>Whether something in the world is a <see cref="ForwardDecal"/>.</summary>
+	public bool HasDecals;
 	/// <summary>What is kept of the camera from frame to frame.</summary>
 	public CameraRecord Record;
 
@@ -131,6 +134,8 @@ internal static class PrepassSets
 	public static readonly SystemSet Wanted = new("extract:prepass");
 	/// <summary>Writes each <see cref="PreviousTransform"/>, for the next frame.</summary>
 	public static readonly SystemSet Remembered = new("extract:previous transforms");
+	/// <summary>Within <see cref="ViewSets.Cameras"/>: settles <see cref="ExtractedView.HasPrepass"/>.</summary>
+	public static readonly SystemSet Prepared = new("views:prepass");
 	/// <summary>Not there, but within <see cref="Core3dSets.Prepass"/>: draws the prepass. What is made from it comes after.</summary>
 	public static readonly SystemSet Drawn = new("prepass:drawn");
 }
@@ -138,6 +143,8 @@ internal static class PrepassSets
 /// <summary>The effects that read the prepass and change the picture of a camera, within <see cref="Core3dSets.PostProcess"/> and in this order, before the bloom.</summary>
 internal static class EffectSets
 {
+	/// <summary>What was drawn last into the picture itself.</summary>
+	public static readonly SystemSet Transparency = new("core3d:transparency");
 	public static readonly SystemSet Fog = new("effects:fog"), Temporal = new("effects:temporal"), MotionBlur = new("effects:motion blur"), DepthOfField = new("effects:depth of field");
 }
 
@@ -258,7 +265,7 @@ internal sealed unsafe class Prepasses : IDisposable
 	private readonly List<(ulong Camera, PrepassView Effects)> _wanted = [];
 	private readonly List<PrepassView> _views = [];
 	private readonly List<Targets> _targets = [];
-	private bool _reportedDevice, _reportedOcclusion, _reportedTaa, _reportedCompute, _reportedHiding;
+	private bool _reportedDevice, _reportedOcclusion, _reportedTaa, _reportedReflections, _reportedCompute, _reportedHiding;
 	private readonly GpuCulling _culling;
 
 	private Prepasses(RenderApp render, Handle<Shader> skyShader)
@@ -299,9 +306,9 @@ internal sealed unsafe class Prepasses : IDisposable
 		render.Own(new Prepasses(render, shaders.Add(new() { ImportName = "tinyecs::prepass_sky", Source = SkyShader })));
 		app.ConfigureSets(PrepassSets.Wanted, PrepassSets.Remembered).Chain();
 		app.AddSystem((
-				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog>,
-					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>>> cameras,
-				Query<Empty, With<OcclusionCulling>> hiding, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, hiding, commands))
+				Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
+					Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
+				Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Query<Empty, With<OcclusionCulling>> hiding, Commands commands, RenderRes<Prepasses> prepasses) => prepasses.Value.Extract(cameras, decals, hiding, commands))
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Wanted).Build();
 		app.AddSystem((
 				Query<Data<Read<GlobalTransform>, Read<InheritedVisibility>, PreviousTransform>, With<Mesh3d>> meshes,
@@ -309,24 +316,28 @@ internal sealed unsafe class Prepasses : IDisposable
 			.InStage(RenderStages.Extract).InSet(PrepassSets.Remembered).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<TemporalRender> temporal)
 				=> prepasses.Value.Prepare(views.Value.Views, textures.Value, temporal.Value))
-			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).Build();
+			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).After(ViewSets.Kept).InSet(PrepassSets.Prepared).Build();
 		render.App.AddSystem((Res<Prepasses> prepasses, Res<CurrentView> current, Res<ExtractedViews> views, Res<CameraTextures> textures, Res<ViewUniforms> uniforms,
 				Res<RenderPhases> phases, Res<PassState> state)
 				=> prepasses.Value.Draw(current.Value.Index, views.Value.Views, textures.Value, uniforms.Value, phases.Value, state.Value))
 			.InStage(RenderSteps.Core3d).InSet(Core3dSets.Prepass).InSet(PrepassSets.Drawn).Build();
-		render.App.ConfigureSets(EffectSets.Fog, EffectSets.Temporal, EffectSets.MotionBlur, EffectSets.DepthOfField).Chain().InSet(Core3dSets.PostProcess).Before(BloomSets.Bloom);
+		render.App.ConfigureSets(EffectSets.Transparency, EffectSets.Fog, EffectSets.Temporal, EffectSets.MotionBlur, EffectSets.DepthOfField).Chain().InSet(Core3dSets.PostProcess).Before(BloomSets.Bloom);
 	}
 
 	private void Extract(
-		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog>,
-			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>>> cameras, Query<Empty, With<OcclusionCulling>> hiding, Commands commands)
+		Query<View<Camera, Msaa, ScreenSpaceAmbientOcclusion, TemporalAntiAliasing, MotionBlur, DepthOfField, VolumetricFog, ScreenSpaceReflections>,
+			Filter<Optional<Msaa>, Optional<ScreenSpaceAmbientOcclusion>, Optional<TemporalAntiAliasing>, Optional<MotionBlur>, Optional<DepthOfField>, Optional<VolumetricFog>, Optional<ScreenSpaceReflections>>> cameras,
+		Query<View<InheritedVisibility>, With<ForwardDecal>> decals, Query<Empty, With<OcclusionCulling>> hiding, Commands commands)
 	{
+		var hasDecals = false;
+		foreach (var (_, shown) in decals)
+			hasDecals |= shown.Ref.Value;
 		_isLost = _images.FramesSent == _sent;
 		_sent = _images.FramesSent;
 		_frame += _isLost ? 2u : 1;
 		_wanted.Clear();
 		_culling.ForgetRefused(hiding);
-		foreach (var (entity, camera, msaa, occlusion, taa, motionBlur, depthOfField, fog) in cameras)
+		foreach (var (entity, camera, msaa, occlusion, taa, motionBlur, depthOfField, fog, reflections) in cameras)
 		{
 			if (!camera.Ref.Is3d || !camera.Ref.Draws)
 				continue;
@@ -339,6 +350,8 @@ internal sealed unsafe class Prepasses : IDisposable
 				DepthOfField = depthOfField.IsValid() && depthOfField.Ref.IsOn && camera.Ref.ClipFromView.M34 != 0 ? depthOfField.Ref : null,
 				Hides = hiding.Contains(entity.Ref),
 				Fog = fog.IsValid() && fog.Ref.IsOn ? fog.Ref : null,
+				Reflections = reflections.IsValid() && reflections.Ref.IsOn ? reflections.Ref : null,
+				HasDecals = hasDecals,
 			};
 			if (effects.Hides && !(_device.CanPrepass && _device.DrawsIndirectly))
 			{
@@ -353,7 +366,9 @@ internal sealed unsafe class Prepasses : IDisposable
 					ReportSamples(nameof(ScreenSpaceAmbientOcclusion), ref _reportedOcclusion);
 				if (effects.HasTaa)
 					ReportSamples(nameof(TemporalAntiAliasing), ref _reportedTaa);
-				(effects.Occlusion, effects.HasTaa) = (null, false);
+				if (effects.Reflections is not null)
+					ReportSamples(nameof(ScreenSpaceReflections), ref _reportedReflections);
+				(effects.Occlusion, effects.HasTaa, effects.Reflections) = (null, false, null);
 			}
 			if (_device.CanPrepass && !_device.CanCompute && effects.Occlusion is not null)
 			{
@@ -361,7 +376,7 @@ internal sealed unsafe class Prepasses : IDisposable
 					_device.Errors.Add("cameras", $"This GPU has no compute shaders, which {nameof(ScreenSpaceAmbientOcclusion)} needs: it is left out.");
 				(_reportedCompute, effects.Occlusion) = (true, null);
 			}
-			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && !effects.Hides)
+			if (effects.Occlusion is null && !effects.HasTaa && effects.MotionBlur is null && effects.DepthOfField is null && effects.Fog is null && effects.Reflections is null && !effects.HasDecals && !effects.Hides)
 				continue;
 			if (_device.CanPrepass)
 			{
@@ -374,7 +389,7 @@ internal sealed unsafe class Prepasses : IDisposable
 				continue;
 			}
 			if (!_reportedDevice)
-				_device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)}, {nameof(DepthOfField)} and {nameof(VolumetricFog)} need: they are left out.");
+				_device.Errors.Add("cameras", $"This GPU cannot draw the prepass that {nameof(ScreenSpaceAmbientOcclusion)}, {nameof(TemporalAntiAliasing)}, {nameof(MotionBlur)}, {nameof(DepthOfField)}, {nameof(VolumetricFog)}, {nameof(ScreenSpaceReflections)} and {nameof(ForwardDecal)} need: they are left out.");
 			_reportedDevice = true;
 		}
 	}

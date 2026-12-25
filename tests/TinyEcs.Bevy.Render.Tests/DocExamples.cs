@@ -814,6 +814,53 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void GradesColours()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new ColorGrading
+				{
+					Global = new() { Exposure = 0.5f, Temperature = 0.02f, PostSaturation = 0.9f },   // half a stop brighter, a little warmer and paler
+					Shadows = new() { Lift = 0.01f },
+					Highlights = new() { Gain = 0.9f, Contrast = 0.95f },
+				})
+				.Insert(DebandDither.Enabled)
+				.Insert(new Camera { ClearColor = ClearColorConfig.Custom(Color.Srgb(0.5f, 0.5f, 0.5f)) });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(r > g + 5 && r > b + 5 && g > 128, $"{(r, g, b)}");
+	}
+
+	[GpuFact]
+	public void GetsUsedToTheDark()
+	{
+		using var h = New3d();
+		h.App.AddResource(new Time { Frame = 10 });
+		h.App.AddSystem((Commands commands, ResMut<Assets<AutoExposureCompensationCurve>> curves) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new AutoExposure
+				{
+					Range = new(-6, 4),                        // what is told apart, as powers of 2: 1 is 0, and 0.25 is -2
+					SpeedDarken = 2,                           // stops a second towards the dark
+					CompensationCurve = curves.Value.Add(AutoExposureCompensationCurve.FromPoints(new(-6, -3), new(0, 0))),
+				})
+				.Insert(new Camera { ClearColor = ClearColorConfig.Custom(Color.Srgb(0.194f, 0.194f, 0.194f)) });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// Light of 1 / 32: 5 stops up and 2.5 down.
+		var r = h.Pixel(32, 32).R;
+		Assert.InRange(r, 90, 130);
+	}
+
+	[GpuFact]
 	public void SmoothEdges()
 	{
 		using var h = New3d();
@@ -847,6 +894,118 @@ public class DocExamples
 		TwoFrames(h);
 		// High on the wall, and just above the floor.
 		Assert.True(h.Pixel(32, 10).R > h.Pixel(32, 43).R + 5, $"{h.Pixel(32, 10)}, {h.Pixel(32, 43)}");
+	}
+
+	[GpuFact]
+	public void PicturesThatLieOnTheGround()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Image>> images, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var (sign, crack) = (images.Value.Add(Image.FromPixels(1, 1, [255, 0, 0, 255])), images.Value.Add(Image.FromPixels(1, 1, [0, 0, 255, 255])));
+			// Shines through a box of a metre each way, along its -Z: here down onto the ground.
+			commands.Spawn()
+				.Insert(new ClusteredDecal { BaseColorTexture = sign })
+				.Insert(new Transform { Translation = new(-1, 0, 0), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(2) });
+
+			// A square of a metre that faces up, laid over what is under it.
+			commands.Spawn()
+				.Insert(new ForwardDecal())
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColorTexture = crack, DepthFadeFactor = 1 }) })
+				.Insert(new Transform { Translation = new(1, 0.1f, 0), Scale = new(2) });
+
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0, 5, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.Spawn().Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) }).Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new()) });
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 1000 });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		h.Frame();
+		var ((r, _, b, _), (r2, _, b2, _), ground) = (h.Pixel(16, 32), h.Pixel(48, 32), h.Pixel(32, 4));
+		Assert.True(r > b + 80 && b2 > r2 + 80 && ground.R == ground.B, $"{(r, b)} {(r2, b2)} {ground}");
+	}
+
+	[GpuFact]
+	public void MirrorsThePicture()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)                                  // with several samples it is left out
+				.Insert(new ScreenSpaceReflections());
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.15f }) })
+				.Insert(Transform.FromXYZ(0, -1, 0));
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Rectangle(20, 20)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColor = Color.Black, Emissive = new(0, 1, 0) }) })
+				.Insert(Transform.FromXYZ(0, 0, -6));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		h.Frame();
+		var (r, g, _, _) = h.Pixel(32, 48);
+		Assert.True(g > r + 50, $"{(r, g)}");
+	}
+
+	[GpuFact]
+	public void PutsWhatIsTransparentInOrder()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)                                  // with several samples it is left out
+				.Insert(new OrderIndependentTransparencySettings());
+		})
+		.InStage(Stage.Startup).Build();
+		foreach (var (color, turned) in new[] { (Color.Red, 0.6f), (Color.Green, -0.6f) })
+			Add3d(h, Mesh.Rectangle(3, 3), new() { BaseColor = color with { A = 0.5f }, Unlit = true, AlphaMode = AlphaMode.Blend }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turned) });
+		TwoFrames(h);
+		var ((r, g, _, _), (r2, g2, _, _)) = (h.Pixel(26, 32), h.Pixel(38, 32));
+		Assert.True(r > g + 15 && g2 > r2 + 15, $"{(r, g)} {(r2, g2)}");
+	}
+
+	[GpuFact]
+	public void FaultsOfALens()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new ChromaticAberration { Intensity = 0.05f })
+				.Insert(new LensDistortion { Intensity = 0.3f, Scale = 1.1f })
+				.Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(9, 9), new() { Unlit = true }, Transform.FromXYZ(0, 0, -5));
+		TwoFrames(h);
+		var (middle, corner) = (h.Pixel(32, 32), h.Pixel(1, 1));
+		Assert.True(middle.G > 180 && corner.G < middle.G - 60 && corner.R > corner.G, $"{middle} {corner}");
+	}
+
+	[GpuFact]
+	public void SmoothByShapeAndSharp()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)
+				.Insert(new Smaa { Preset = SmaaPreset.High })
+				.Insert(new ContrastAdaptiveSharpening { SharpeningStrength = 0.4f });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 2), new() { Unlit = true }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
+		TwoFrames(h);
+		var (dark, bright) = (h.Pixel(2, 2).R, h.Pixel(32, 32).R);
+		Assert.InRange(Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).R is var r && r > dark + 10 && r < bright - 10), 30, 200);
 	}
 
 	[GpuFact]
@@ -2967,6 +3126,91 @@ public class DocExamples
 		app.Update();
 		Assert.Equal(5, app.GetWorld().Get<GlobalTransform>(entity).Translation.X);
 		Assert.Equal(0, changes);
+	}
+
+	public struct CooldownMaterial : IUiMaterial<CooldownMaterial>
+	{
+		public Color Color;
+		public float Left;   // 1 to 0
+
+		public readonly void Bind(ref BindGroupBuilder builder)
+		{
+			builder.Uniform(0, Color.ToLinear());
+			builder.Uniform(1, Left);
+		}
+
+		public const string Shader = """
+			#import tinyecs::ui_material
+			@group(2) @binding(0) var<uniform> color: vec4f;
+			@group(2) @binding(1) var<uniform> left: f32;
+
+			@fragment fn fragment(in: UiVertexOutput) -> @location(0) vec4f {
+			    let from_center = in.uv - 0.5;
+			    let turn = atan2(-from_center.x, from_center.y) / 6.2831853 + 0.5;   // 0 at the top, clockwise
+			    return ui_color(vec4f(color.rgb, color.a * step(1.0 - left, turn) * ui_shape(in)));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void MaterialForANode()
+	{
+		using var h = new RenderHarness(40, 40);
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target } });
+		var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = CooldownMaterial.Shader });
+		app.AddPlugin(new UiMaterialPlugin<CooldownMaterial> { FragmentShader = shader });   // after UiRenderPlugin
+
+		app.AddSystem((Commands commands, ResMut<Assets<CooldownMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Node { Width = Val.Px(40), Height = Val.Px(40) })
+				.Insert(BorderRadius.All(8))
+				.Insert(new BackgroundColor(UiColor.White))
+				.Insert(new MaterialNode<CooldownMaterial>
+				{
+					Material = materials.Value.Add(new CooldownMaterial { Color = Color.Black with { A = 0.7f }, Left = 0.25f }),
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		// The last quarter of the turn, 30% of the white under it.
+		Assert.InRange(h.Pixel(10, 10).R, 76, 77);
+		Assert.Equal(255, h.Pixel(30, 10).R);
+		Assert.Equal(255, h.Pixel(10, 30).R);
+		Assert.Equal(0, h.Pixel(0, 0).R);
+	}
+
+	[GpuFact]
+	public void CameraInANode()
+	{
+		using var h = new RenderHarness(80, 60);
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target } });
+		Handle<Image> made = default;
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var image = images.Value.Add(Image.NewRenderTarget(1, 1));
+			var camera = commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new Camera { Target = new() { Image = image }, Order = -1 })
+				.Insert(Transform.FromXYZ(0, 0, 5));
+
+			commands.Spawn()
+				.Insert(new Node { Width = Val.Percent(50), Height = Val.Percent(50) })
+				.Insert(new ViewportNode { Camera = camera.Id });
+			made = image;
+		})
+		.InStage(Stage.Startup).Build();
+		app.GetResource<ClearColor>().Value = Color.Red;
+		for (var i = 0; i < 4; i++)
+			h.Frame();
+		Assert.Empty(h.Errors);
+		Assert.True(h.Images.TryGet(made, out var shown));
+		Assert.Equal((40, 30), (shown.Width, shown.Height));
+		Assert.Equal((255, 0, 0, 255), h.Pixel(39, 29));
 	}
 
 	[Fact]

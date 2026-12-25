@@ -85,7 +85,7 @@ internal sealed class SpritePicker
 	public void AddTo(PointerHits hits, in PointerRays.Entry through)
 	{
 		for (var i = _hits.Count - 1; i >= 0; i--)
-			hits.Add(through.Pointer, _hits[i].Entity, _hits[i].Hit, through.Order, through.Turn, _hits[i].Depth);
+			hits.Add(through.Pointer, _hits[i].Entity, _hits[i].Hit, through.Order, through.Turn, _hits[i].Depth, through.Node);
 		_hits.Clear();
 	}
 

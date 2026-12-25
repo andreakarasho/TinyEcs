@@ -1,8 +1,10 @@
+using System.Runtime.InteropServices;
+
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>
 /// Resource of the render app: the last pass of a camera, which draws its texture over its output. With <see cref="Hdr"/> it mixes in the <see cref="Bloom"/> and applies the tone curve.
-/// With <see cref="Fxaa"/> that goes into a texture of 8 bits first, and one more pass smooths it on its way to the output.
+/// With <see cref="Fxaa"/>, <see cref="Smaa"/> or <see cref="ContrastAdaptiveSharpening"/> that goes into a texture of 8 bits first, and more passes work on it on its way to the output.
 /// </summary>
 internal sealed class FinalPass : IDisposable
 {
@@ -70,6 +72,9 @@ internal sealed class FinalPass : IDisposable
 		@group(0) @binding(0) var picture: texture_2d<f32>;
 		@group(0) @binding(1) var tone_table: texture_2d<f32>;
 		@group(0) @binding(2) var tone_sampler: sampler;
+		#ifdef EFFECTS
+		#import tinyecs::final_effects
+		#endif
 		#ifdef BLOOM
 		#import tinyecs::bloom_light
 		@group(0) @binding(3) var glow: texture_2d<f32>;
@@ -79,16 +84,35 @@ internal sealed class FinalPass : IDisposable
 		@fragment fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
 			var color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
 			color = vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a);
+		#ifdef OTHER_PLACES
+			color = seen_at(uv, color.a);
+		#else
 		#ifdef BLOOM
 			// The alpha stays: the glow is light, and covers nothing of what is below the camera.
 			let light = enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + color.rgb * (1 - bloom.cover);
 			color = vec4f(min(light, vec3f(tinyecs_most_light)), color.a);
 		#endif
+		#endif
 			// Where nothing was drawn, and nothing glows: the table has a little light for black too, which would be added to what is below.
 			if (all(color == vec4f(0))) {
 				return color;
 			}
+		#ifdef VIGNETTE
+			color = vignetted(color, uv);
+		#endif
+		#ifdef GRADED
+			color = vec4f(graded(color.rgb, exposure_of()), color.a);
+		#endif
+		#ifdef EFFECTS
+		#ifdef LATER_CURVE
+			color = vec4f(later_curve(max(color.rgb, vec3f(0))), color.a);
+		#else
+			color = tinyecs_tone_mapping(curve, color, tone_table, tone_sampler);
+		#endif
+			return vec4f(after_curve(color.rgb, uv), color.a);
+		#else
 			return tinyecs_tone_mapping(curve, color, tone_table, tone_sampler);
+		#endif
 		}
 		""";
 
@@ -241,20 +265,37 @@ internal sealed class FinalPass : IDisposable
 	private readonly PipelineCache _pipelines;
 	private readonly Blitter _blitter;
 	private readonly ToneTable _table;
-	private readonly Handle<Shader> _vertex, _fragment, _fxaa;
+	private readonly GpuImages _images;
+	private readonly Handle<Shader> _vertex, _fragment, _fxaa, _smaa, _sharpening;
 	// By the number of the Tonemapping.
 	private readonly int[] _curves, _curvesWithBloom;
+	// By FinalParts and the number of the Tonemapping. Few are ever asked for.
+	private readonly Dictionary<(FinalParts Parts, uint Curve), int> _defines = [];
+	private readonly GpuBuffer<FinalUniform> _uniforms = new("final effects", BufferUsage.Uniform);
 	// By the numbers of EdgeThreshold and EdgeThresholdMin.
 	private readonly int[][] _sensitivities;
 	private readonly int _layout, _layoutWithBloom, _layoutOfFxaa;
-	private BindGroupLayoutId _group, _groupWithBloom, _groupOfFxaa;
+	private int _layoutWithEffects, _layoutWithExposure, _layoutOfSmaa, _layoutOfSharpening, _denoise;
+	private BindGroupLayoutId _group, _groupWithBloom, _groupOfFxaa, _groupWithEffects, _groupWithExposure, _groupOfSmaa, _groupOfSharpening;
+	// The strength for each view, by its index.
+	private readonly GpuBuffer<SharpeningUniform> _strengths = new("sharpening", BufferUsage.Uniform);
+	private readonly int[] _presets = new int[3 * 4];
+
+	[StructLayout(LayoutKind.Sequential, Size = 256)]
+	private struct SharpeningUniform
+	{
+		public float Strength;
+	}
 
 	/// <param name="vertex">The shader of the <paramref name="blitter"/>.</param>
 	/// <param name="fragment"><see cref="ShaderSource"/>.</param>
 	/// <param name="fxaa"><see cref="FxaaSource"/>.</param>
-	public FinalPass(RenderDevice device, PipelineCache pipelines, Blitter blitter, ToneTable table, Handle<Shader> vertex, Handle<Shader> fragment, Handle<Shader> fxaa)
+	/// <param name="smaa">That of <see cref="SmaaShader"/>.</param>
+	/// <param name="sharpening">That of <see cref="SharpeningShader"/>.</param>
+	public FinalPass(RenderDevice device, PipelineCache pipelines, Blitter blitter, ToneTable table, GpuImages images, Handle<Shader> vertex, Handle<Shader> fragment, Handle<Shader> fxaa, Handle<Shader> smaa,
+		Handle<Shader> sharpening)
 	{
-		(_device, _pipelines, _blitter, _table, _vertex, _fragment, _fxaa) = (device, pipelines, blitter, table, vertex, fragment, fxaa);
+		(_device, _pipelines, _blitter, _table, _images, _vertex, _fragment, _fxaa, _smaa, _sharpening) = (device, pipelines, blitter, table, images, vertex, fragment, fxaa, smaa, sharpening);
 		string[] curves = ["NONE", "REINHARD", "REINHARD_LUMINANCE", "ACES_FITTED", "TONY_MC_MAPFACE"];
 		_curves = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve));
 		_curvesWithBloom = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve, "BLOOM"));
@@ -268,25 +309,125 @@ internal sealed class FinalPass : IDisposable
 		(_layout, _layoutWithBloom, _layoutOfFxaa) = (pipelines.AddLayout([_group]), pipelines.AddLayout([_groupWithBloom]), pipelines.AddLayout([_groupOfFxaa]));
 	}
 
+	/// <summary>Sends what the effects of the views are to be like. The place of each is that of its view.</summary>
+	public void Prepare(List<ExtractedView> views)
+	{
+		_uniforms.Clear();
+		var last = views.FindLastIndex(static view => PartsOf(view) != 0);
+		for (var i = 0; i <= last; i++)
+			_uniforms.Add(PartsOf(views[i]) != 0 ? FinalUniform.Of(views[i]) : default);
+		_uniforms.Upload(_device);
+
+		_strengths.Clear();
+		last = views.FindLastIndex(static view => view.Sharpening.Strength > 0);
+		for (var i = 0; i <= last; i++)
+			_strengths.Add(new() { Strength = views[i].Sharpening.Strength });
+		_strengths.Upload(_device);
+		if (last >= 0 && _groupOfSharpening.IsNull)
+		{
+			_groupOfSharpening = _device.CreateLayout("sharpening", [new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Uniform, ShaderStages.Fragment, 16)]);
+			_layoutOfSharpening = _pipelines.AddLayout([_groupOfSharpening]);
+			_denoise = _pipelines.AddDefines("DENOISE");
+		}
+		if (_groupOfSmaa.IsNull && views.Exists(static view => view.Smaa is not null))
+		{
+			_groupOfSmaa = _device.CreateLayout("smaa", [new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Sampler, ShaderStages.Fragment), new(2, BindingKind.Texture, ShaderStages.Fragment)]);
+			_layoutOfSmaa = _pipelines.AddLayout([_groupOfSmaa]);
+			string[] presets = ["LOW", "MEDIUM", "HIGH", "ULTRA"];
+			for (var i = 0; i < presets.Length; i++)
+			{
+				string[] defines = i < 2 ? [presets[i]] : [presets[i], "HIGH_OR_MORE"];
+				(_presets[i], _presets[4 + i], _presets[8 + i]) = (_pipelines.AddDefines(["EDGES", .. defines]), _pipelines.AddDefines(["WEIGHTS", .. defines]), _pipelines.AddDefines(defines));
+			}
+		}
+	}
+
+	private static FinalParts PartsOf(in ExtractedView view)
+		=> view.Final.On | (view.Tonemapping > Tonemapping.Linear && Enum.IsDefined(view.Tonemapping) ? FinalParts.LaterCurve : 0);
+
 	/// <summary>Records the pass, or two: all of <paramref name="from"/> over the viewport, which has its size.</summary>
 	/// <param name="glow">What it mixes in, if anything. When the GPU refuses that, the picture is drawn without it.</param>
+	/// <param name="exposure">That of an <see cref="AutoExposure"/>, if there is one.</param>
 	/// <param name="format">Of the <paramref name="target"/>.</param>
-	public void Draw(in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId target, TextureFormat format, in Viewport viewport)
+	public void Draw(int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, in Viewport viewport)
 	{
-		if (view.Fxaa.Enabled && TrySmooth(view, from, glow, target, format, viewport))
+		if (view.Sharpening.Strength > 0 && TrySharpen(index, view, from, glow, exposure, target, format, viewport))
+			return;
+		if (TrySmooth(index, view, from, glow, exposure, target, format, BlendMode.Blend, LoadOp.Load, viewport))
 			return;
 		if (view.IsHdr)
-			TryFinish(view, from, glow, target, format, BlendMode.Blend, LoadOp.Load, viewport);
+			TryFinish(index, view, from, glow, exposure, target, format, BlendMode.Blend, LoadOp.Load, viewport);
 		else
 			_blitter.Draw(from.View, target, format, BlendMode.Blend, LoadOp.Load, viewport);
 	}
 
-	// False when the GPU refuses any of it, which was reported: nothing was drawn over the target then.
-	private bool TrySmooth(in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId target, TextureFormat format, in Viewport viewport)
+	// As TrySmooth.
+	private unsafe bool TrySharpen(int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, in Viewport viewport)
+	{
+		if (!_pipelines.TryGet(new(_vertex, _sharpening, view.Sharpening.Denoise ? _denoise : 0, _layoutOfSharpening, format, 1, BlendMode.Blend), out var pipeline) || _strengths.Buffer.IsNull)
+			return false;
+		Viewport all = new() { Width = from.Width, Height = from.Height };
+		TextureViewId picture = default;
+		if (view.Smaa is not null || view.Fxaa.Enabled)
+		{
+			picture = from.Smoothed();
+			if (picture.IsNotNull && !TrySmooth(index, view, from, glow, exposure, picture, CameraTexture.FinishedFormat, BlendMode.Replace, LoadOp.Clear, all))
+				picture = default;
+		}
+		if (picture.IsNull)
+		{
+			picture = view.IsHdr ? from.Finished() : from.View;
+			if (picture.IsNull || (view.IsHdr && !TryFinish(index, view, from, glow, exposure, picture, CameraTexture.FinishedFormat, BlendMode.Replace, LoadOp.Clear, all)))
+				return false;
+		}
+		var group = _device.CreateBindGroup("sharpening", _groupOfSharpening, [new(0, picture), new(1, _strengths.Buffer, (ulong)(index * sizeof(SharpeningUniform)), 16)]);
+		if (group.IsNull)
+			return false;
+		_blitter.Draw(pipeline, group, target, LoadOp.Load, viewport);
+		_device.Release(group);
+		return true;
+	}
+
+	// False without anything that smooths, and when the GPU refuses any of it, which was reported: nothing was drawn over the target then.
+	private bool TrySmooth(int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
+		=> (view.Smaa is { } preset && TrySmaa(preset, index, view, from, glow, exposure, target, format, blend, load, viewport))
+			|| (view.Fxaa.Enabled && TryFxaa(index, view, from, glow, exposure, target, format, blend, load, viewport));
+
+	private bool TrySmaa(SmaaPreset preset, int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
+	{
+		// A number that is no preset is the highest.
+		var number = Math.Min((int)preset, 3);
+		if (!_pipelines.TryGet(new(_vertex, _smaa, _presets[number], _layoutOfFxaa, CameraTexture.EdgesFormat, 1, BlendMode.Replace), out var finding)
+			|| !_pipelines.TryGet(new(_vertex, _smaa, _presets[4 + number], _layoutOfFxaa, CameraTexture.EdgesFormat, 1, BlendMode.Replace), out var weighing)
+			|| !_pipelines.TryGet(new(_vertex, _smaa, _presets[8 + number], _layoutOfSmaa, format, 1, blend), out var blending))
+			return false;
+		var picture = view.IsHdr ? from.Finished() : from.View;
+		var (edges, weights) = from.Edges();
+		if (picture.IsNull || edges.IsNull || weights.IsNull)
+			return false;
+		var ofPicture = _device.CreateBindGroup("smaa", _groupOfFxaa, [new(0, picture), new(1, _table.Sampler)]);
+		var ofEdges = _device.CreateBindGroup("smaa", _groupOfFxaa, [new(0, edges), new(1, _table.Sampler)]);
+		var ofBoth = _device.CreateBindGroup("smaa", _groupOfSmaa, [new(0, picture), new(1, _table.Sampler), new(2, weights)]);
+		Viewport all = new() { Width = from.Width, Height = from.Height };
+		var isThere = ofPicture.IsNotNull && ofEdges.IsNotNull && ofBoth.IsNotNull
+			&& (!view.IsHdr || TryFinish(index, view, from, glow, exposure, picture, CameraTexture.FinishedFormat, BlendMode.Replace, LoadOp.Clear, all));
+		if (isThere)
+		{
+			_blitter.Draw(finding, ofPicture, edges, LoadOp.Clear, all);
+			_blitter.Draw(weighing, ofEdges, weights, LoadOp.Clear, all);
+			_blitter.Draw(blending, ofBoth, target, load, viewport);
+		}
+		_device.Release(ofPicture);
+		_device.Release(ofEdges);
+		_device.Release(ofBoth);
+		return isThere;
+	}
+
+	private bool TryFxaa(int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
 	{
 		// A number that is no sensitivity is the highest.
 		var defines = _sensitivities[Math.Min((int)view.Fxaa.EdgeThreshold, _sensitivities.Length - 1)][Math.Min((int)view.Fxaa.EdgeThresholdMin, _sensitivities.Length - 1)];
-		if (!_pipelines.TryGet(new(_vertex, _fxaa, defines, _layoutOfFxaa, format, 1, BlendMode.Blend), out var pipeline))
+		if (!_pipelines.TryGet(new(_vertex, _fxaa, defines, _layoutOfFxaa, format, 1, blend), out var pipeline))
 			return false;
 		var picture = view.IsHdr ? from.Finished() : from.View;
 		if (picture.IsNull)
@@ -294,18 +435,20 @@ internal sealed class FinalPass : IDisposable
 		var group = _device.CreateBindGroup("fxaa", _groupOfFxaa, [new(0, picture), new(1, _table.Sampler)]);
 		if (group.IsNull)
 			return false;
-		var isThere = !view.IsHdr || TryFinish(view, from, glow, picture, CameraTexture.FinishedFormat, BlendMode.Replace, LoadOp.Clear, new() { Width = from.Width, Height = from.Height });
+		var isThere = !view.IsHdr || TryFinish(index, view, from, glow, exposure, picture, CameraTexture.FinishedFormat, BlendMode.Replace, LoadOp.Clear, new() { Width = from.Width, Height = from.Height });
 		if (isThere)
-			_blitter.Draw(pipeline, group, target, LoadOp.Load, viewport);
+			_blitter.Draw(pipeline, group, target, load, viewport);
 		_device.Release(group);
 		return isThere;
 	}
 
 	// With Hdr: the bloom and the tone curve. False when the GPU refuses it, which was reported.
-	private bool TryFinish(in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
+	private bool TryFinish(int index, in ExtractedView view, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
 	{
 		// A number that is no curve is none, as in the shader of a material.
 		var curve = _table.CurveOf(view.Tonemapping);
+		if (PartsOf(view) is not 0 and var parts && _uniforms.Buffer.IsNotNull && TryFinishWithEffects(index, view, parts, curve, from, glow, exposure, target, format, blend, load, viewport))
+			return true;
 		if (curve >= _curves.Length)
 			curve = 0;
 		PipelineId pipeline = default;
@@ -322,8 +465,56 @@ internal sealed class FinalPass : IDisposable
 		return true;
 	}
 
+	private unsafe bool TryFinishWithEffects(int index, in ExtractedView view, FinalParts parts, uint curve, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
+	{
+		if (glow.View.IsNotNull)
+			parts |= FinalParts.Bloom;
+		// Only a GPU with compute shaders has the binding for it.
+		var isMetered = exposure.IsNotNull;
+		if (!isMetered)
+			parts &= ~FinalParts.AutoExposure;
+		var lut = _table.View;
+		if ((parts & FinalParts.Aberration) != 0 && _images.TryGet(view.Final.Aberration.ColorLut, out var image))
+			(parts, lut) = (parts | FinalParts.ColorLut, image.View);
+		ref var layout = ref isMetered ? ref _groupWithExposure : ref _groupWithEffects;
+		if (layout.IsNull)
+		{
+			ReadOnlySpan<BindingLayout> bindings = [
+				new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Texture, ShaderStages.Fragment), new(2, BindingKind.Sampler, ShaderStages.Fragment),
+				new(3, BindingKind.Texture, ShaderStages.Fragment), new(4, BindingKind.Uniform, ShaderStages.Fragment, BloomRender.SettingsSize), new(5, BindingKind.Uniform, ShaderStages.Fragment, FinalUniform.Size),
+				new(7, BindingKind.Texture, ShaderStages.Fragment), new(6, BindingKind.UnfilteredTexture, ShaderStages.Fragment)];
+			layout = _device.CreateLayout("final pass with effects", isMetered ? bindings : bindings[..^1]);
+			if (layout.IsNull)
+				return false;
+			(isMetered ? ref _layoutWithExposure : ref _layoutWithEffects) = _pipelines.AddLayout([layout]);
+		}
+		if (!_defines.TryGetValue((parts, curve), out var defines))
+			_defines.Add((parts, curve), defines = _pipelines.AddDefines(FinalEffectsShader.DefinesOf(parts, curve)));
+		if (!_pipelines.TryGet(new(_vertex, _fragment, defines, isMetered ? _layoutWithExposure : _layoutWithEffects, format, 1, blend), out var pipeline))
+			return false;
+		var offset = (ulong)(index * sizeof(FinalUniform));
+		// Something has to be there for the glow too.
+		ReadOnlySpan<Binding> all = [new(0, from.View), new(1, _table.View), new(2, _table.Sampler),
+			new(3, glow.View.IsNotNull ? glow.View : _table.View), glow.View.IsNotNull ? new(4, glow.Settings, glow.Offset, BloomRender.SettingsSize) : new(4, _uniforms.Buffer, offset, BloomRender.SettingsSize),
+			new(5, _uniforms.Buffer, offset, FinalUniform.Size), new(7, lut), new(6, exposure)];
+		var group = _device.CreateBindGroup("final pass with effects", layout, isMetered ? all : all[..^1]);
+		if (group.IsNull)
+			return false;
+		_blitter.Draw(pipeline, group, target, load, viewport);
+		_device.Release(group);
+		return true;
+	}
+
 	public void Dispose()
 	{
+		_uniforms.Dispose();
+		_strengths.Dispose();
+		_device.Release(_groupOfSmaa);
+		_device.Release(_groupOfSharpening);
+		(_groupOfSmaa, _groupOfSharpening) = (default, default);
+		_device.Release(_groupWithEffects);
+		_device.Release(_groupWithExposure);
+		(_groupWithEffects, _groupWithExposure) = (default, default);
 		_device.Release(_group);
 		_device.Release(_groupWithBloom);
 		_device.Release(_groupOfFxaa);

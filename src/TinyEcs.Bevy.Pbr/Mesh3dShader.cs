@@ -200,7 +200,13 @@ internal static class Mesh3dShader
 		#ifdef TRANSMISSION
 			let across = normalize_or_zero(normals * in.normal);
 		#endif
+		#ifdef FORWARD_DECAL
+			// In front of everything: it is to be seen also where it lies below the ground, and its shader finds out what is there.
+			let nearest = view.clip_from_world * world;
+			return VertexOutput(nearest.xyww, world, normalize_or_zero(normals * in.normal) * side, in.uv,
+		#else
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
+		#endif
 				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,
 		#ifdef PREPASS
 				previous, world.xyz, previous,

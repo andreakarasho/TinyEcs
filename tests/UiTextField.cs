@@ -116,17 +116,39 @@ public class UiTextFieldTests
 		Assert.Equal("hi", Value(app, field));
 	}
 
-	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
-	[Theory]
-	[InlineData(1f)]
-	[InlineData(2f)]
-	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout)
+	/// The caret stays beside the padding, whatever the padding is given in.
+	[Fact]
+	public void The_caret_of_a_field_with_a_padding_in_parts_of_the_surface()
 	{
 		var app = MakeApp();
-		SpawnField(app, initial: "abcdefghij");
+		var field = SpawnField(app, initial: new string('a', 60));
+		ref var node = ref app.GetWorld().Get<UiNode>(field);
+		(node.Padding, node.Border, node.BorderInLayout) = (new(Val.Vw(2), Val.Vw(2), Val.Vw(2), Val.Vw(2)), new(Val.Percent(1), default, default, default), true);
+		app.GetWorld().Entity(field).SetChanged<UiNode>();
+		app.Update();
+		Click(app, 110, 110);
+		PressKey(app, KeyCode.End);
+		// 2% of 800, beside a caret of 2; the text is longer.
+		Assert.Equal(300 - 16 - 2, app.GetResource<SelfEditOverlay>().CaretX);
+	}
+
+	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
+	[Theory]
+	[InlineData(1f, 0)]
+	[InlineData(2f, 0)]
+	[InlineData(1f, MathF.PI)]
+	[InlineData(1f, MathF.PI / 2)]
+	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout, float rotation)
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, initial: "abcdefghij");
+		app.GetWorld().Set(field, UiTransform.FromRotation(rotation));
+		app.Update();
+		// Around the middle of the field.
+		Vector2 At(float x) => Vector2.Transform(new(x, 110), Matrix3x2.CreateRotation(rotation, new(200, 115)));
 		app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(mouseToLayout);
 		var edit = app.GetResource<ActiveTextEdit>();
-		Click(app, 110, 110);
+		Click(app, At(110).X, At(110).Y);
 		var letter = edit.WidthUpTo(1);
 		var left = app.GetResource<SelfEditOverlay>().TextX;
 
@@ -135,7 +157,7 @@ public class UiTextFieldTests
 		void Hold(float x)
 		{
 			var pointer = app.GetResource<UiPointer>();
-			(pointer.Position, pointer.Down) = (new Vector2(x, 110), true);
+			(pointer.Position, pointer.Down) = (At(x), true);
 			var mouse = app.GetResource<MouseInput>();
 			mouse.SetSnapshot(pointer.Position / mouseToLayout, MouseButtons.Left);
 			mouse.Update(time += 16f);
@@ -146,6 +168,27 @@ public class UiTextFieldTests
 		Hold(left + letter * 7.1f);
 
 		Assert.Equal((2, 7), (edit.State.SelectStart, edit.State.SelectEnd));
+	}
+
+	[Fact]
+	public void A_field_on_the_surface_of_a_camera_is_clicked_and_typed_into()
+	{
+		var app = MakeApp();
+		var here = SpawnField(app, "ab");
+		app.GetResource<UiSurface>().Cameras.Add(new(900, new(400, 300)));
+		var world = app.GetWorld();
+		var there = world.Entity().Set(world.Get<UiNode>(here)).Set(new BackgroundColor(UiColor.White)).Set(new Interaction()).Set(new FocusPolicy { Block = true })
+			.Set(new UiText("cd")).Set(new TextInput()).Set(new EditableText()).Set(new UiTargetCamera(900)).ID;
+		app.Update();
+		app.Update();
+		app.GetResource<UiLayoutContext>().PointerCamera = 900;
+		Click(app, 290, 110);
+		Type(app, "x");
+		Assert.Equal(("ab", "cdx"), (Value(app, here), Value(app, there)));
+		app.GetResource<UiLayoutContext>().PointerCamera = 0;
+		Click(app, 290, 110);
+		Type(app, "y");
+		Assert.Equal(("aby", "cdx"), (Value(app, here), Value(app, there)));
 	}
 
 	// A limit trims typing at write-back: the overflow comes off the insert at the caret, not the tail.

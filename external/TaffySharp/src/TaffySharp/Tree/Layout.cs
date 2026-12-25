@@ -297,7 +297,7 @@ public struct OofCandidates : IEquatable<OofCandidates>
 
     public void Push(OofCandidate candidate)
     {
-        _inner ??= new List<OofCandidate>();
+        _inner ??= ListPool<OofCandidate>.Rent();
         _inner.Add(candidate);
     }
 
@@ -331,6 +331,17 @@ public struct OofCandidates : IEquatable<OofCandidates>
 
     public void Clear() => _inner = null;
 
+    /// <summary>Clears this list and gives it back to be used again: only for the one that nothing else holds.</summary>
+    internal void Recycle()
+    {
+        if (_inner is not null)
+        {
+            ListPool<OofCandidate>.Return(_inner);
+        }
+
+        _inner = null;
+    }
+
     /// <summary>Offsets the static positions of all candidates.</summary>
     public readonly void Translate(Point<float> offset)
     {
@@ -351,7 +362,18 @@ public struct OofCandidates : IEquatable<OofCandidates>
     }
 
     /// <summary>A copy with its own list.</summary>
-    public readonly OofCandidates Clone() => _inner is null ? default : new(new List<OofCandidate>(_inner));
+    public readonly OofCandidates Clone()
+    {
+        if (IsEmpty)
+        {
+            return default;
+        }
+
+        // Rented, as Recycle gives it back: else the pool grows by a list with every layout.
+        List<OofCandidate> list = ListPool<OofCandidate>.Rent();
+        list.AddRange(_inner!);
+        return new(list);
+    }
 
     public readonly List<OofCandidate>.Enumerator GetEnumerator() => (_inner ?? EmptyList).GetEnumerator();
 

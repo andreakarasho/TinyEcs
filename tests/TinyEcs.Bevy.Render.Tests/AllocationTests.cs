@@ -3,6 +3,7 @@ using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
+using TinyEcs.Bevy.UI.Render;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 using UiNode = TinyEcs.Bevy.UI.Node;
 
@@ -56,6 +57,11 @@ public sealed class AllocationTests : UiScene
 
 		Node(0, 0, 60, 20).Set(new UiGradient([new Gradient { Stops = [(0, Red), (1, UiColor.Transparent)] }]))
 			.Set(new Text("some text that wraps")).Set(new TextFont { Size = 10 });
+		_h.App.AddPlugin(new UiMaterialPlugin<Tinted> { FragmentShader = _h.App.GetResource<Assets<Shader>>().Add(new Shader { Source = Tinted.Shader }) });
+		for (var i = 0; i < 2; i++)
+			Node(90, i * 5, 10, 5).Set(new MaterialNode<Tinted> { Material = _h.App.GetResource<Assets<Tinted>>().Add(new() { Color = new(1, 0, i, 1) }) });
+		// Lays out anew in every frame.
+		var grows = Node(60, 0, 30, 20).Set(new Text("a word and another one")).Set(new TextFont { Size = 10 });
 		var scroll = Node(0, 40, 40, 30).Set(new ScrollPosition());
 		scroll.Get<UiNode>().Overflow = Overflow.Scroll;
 		for (var i = 0; i < 5; i++)
@@ -66,6 +72,8 @@ public sealed class AllocationTests : UiScene
 		void Frame()
 		{
 			scroll.Get<ScrollPosition>().OffsetY = (scroll.Get<ScrollPosition>().OffsetY + 1) % 50;
+			grows.Get<UiNode>().Width = Val.Px(30 + scroll.Get<ScrollPosition>().OffsetY % 10);
+			grows.SetChanged<UiNode>();
 			_h.App.Update();
 		}
 
@@ -80,7 +88,10 @@ public sealed class AllocationTests : UiScene
 		var before = GC.GetAllocatedBytesForCurrentThread();
 		for (var i = 0; i < 100; i++)
 			Frame();
-		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+		var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+		Assert.Equal(0, bytes);
+		// Laid out in the last of them, so in each.
+		Assert.Equal(grows.Get<UiNode>().Width.Value, grows.Get<ComputedNode>().Size.X);
 		Assert.Empty(_h.Errors);
 	}
 
@@ -122,10 +133,10 @@ public sealed class AllocationTests : UiScene
 		var render = _h.Render.App;
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
-		// Groups of what is opaque: the floor, the crate, the mirrored one, the one with a clearcoat, the two with a lightmap, the stripes, the screen, the bar that bends, the face on a skeleton and the edges of the ring. The other bar, the other face and one more with a lightmap blend, and so do two groups of gizmos; with effects the sky of the air is there too.
+		// Groups of what is opaque: the floor, the crate, the mirrored one, the one with a clearcoat, the two with a lightmap, the stripes, the screen, the bar that bends, the face on a skeleton and the edges of the ring. The other bar, the other face and one more with a lightmap blend, and so do two groups of gizmos; with effects the sky of the air and a decal are there too.
 		// Of what goes by its distance a crate, the ball that takes its place, a bar and one with a lightmap, and one that blends.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 16 : 15, 1, hasEffects ? 10 : 9), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 16 : 15, 1, hasEffects ? 11 : 9), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		var drawn = render.GetResource<EnvironmentMaps>().Filtered;
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));

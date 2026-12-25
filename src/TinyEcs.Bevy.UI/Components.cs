@@ -56,6 +56,7 @@ public record struct Node
 	/// Off: paint only, drawn over the box's edge.</summary>
 	public bool BorderInLayout;
 	/// <summary>What <c>Border</c> takes from each side of the box, as the layout rounds it: 0 when it is paint only.
+	/// Of a border in px: the layout knows what others are.
 	/// An absolute child's offsets start inside it, a <see cref="ComputedNode"/> is the box around it.</summary>
 	public readonly (float Left, float Top, float Right, float Bottom) BorderInsets(float scale = 1f)
 	{
@@ -72,6 +73,9 @@ public record struct Node
 	/// its meaning of a vertical list: y scrolls, x clips (scrolling x takes <c>OverflowX</c>).</summary>
 	public readonly (Overflow X, Overflow Y) OverflowAxes
 		=> (OverflowX ?? (Overflow == Overflow.Scroll ? Overflow.Clip : Overflow), OverflowY ?? Overflow);
+
+	/// <summary>Where what is in the node is cut, when it is. See <see cref="Clips"/>.</summary>
+	public OverflowClipMargin OverflowClipMargin;
 
 	public readonly bool ScrollsX => OverflowX == Overflow.Scroll;
 	public readonly bool ScrollsY => (OverflowY ?? Overflow) == Overflow.Scroll;
@@ -99,6 +103,42 @@ public record struct Node
 	};
 }
 
+/// <summary>Which edge of a node a clip goes by.</summary>
+public enum VisualBox : byte
+{
+	/// <summary>The inside of its border. A border that is paint only takes no room: then it is the edge of the node.</summary>
+	PaddingBox,
+	/// <summary>The inside of its padding, and of a scrollbar in the layout.</summary>
+	ContentBox,
+	/// <summary>The edge of the node.</summary>
+	BorderBox,
+}
+
+/// <summary>How far a node shows what sticks out of it before it cuts it: see <see cref="Node.OverflowClipMargin"/>.</summary>
+public record struct OverflowClipMargin
+{
+	/// <summary>The edge that it is counted from.</summary>
+	public VisualBox VisualBox;
+	/// <summary>How many px further out, on each side. Less than 0 is 0.</summary>
+	public float Margin;
+
+	/// <summary>At the inside of the border: what a node does without any.</summary>
+	public static OverflowClipMargin PaddingBox => default;
+	/// <summary>At the inside of the padding.</summary>
+	public static OverflowClipMargin ContentBox => new() { VisualBox = VisualBox.ContentBox };
+	/// <summary>At the edge of the node.</summary>
+	public static OverflowClipMargin BorderBox => new() { VisualBox = VisualBox.BorderBox };
+
+	/// <summary>The same with another <see cref="Margin"/>.</summary>
+	public readonly OverflowClipMargin WithMargin(float margin) => this with { Margin = margin };
+}
+
+/// <summary>
+/// Component of an entity without a <see cref="Node"/> that is in the tree of the UI, but not in its layout: the nodes below it are laid out as if they were children of the node above it, or roots.
+/// A <see cref="Visibility"/>, and on a root a <see cref="UiTargetCamera"/>, count for them all.
+/// </summary>
+public struct GhostNode;
+
 public struct BackgroundColor { public UiColor Value; public BackgroundColor(UiColor c) => Value = c; }
 public struct BorderColor     { public UiColor Value; public BorderColor(UiColor c)     => Value = c; }
 
@@ -110,24 +150,64 @@ public record struct BorderSideColors { public UiColor Top, Right, Bottom, Left;
 /// Replace it with an Insert: an in-place write doesn't relayout.</summary>
 public struct UiGradient { public Gradient[] Value; public UiGradient(Gradient[] v) => Value = v; }
 
+/// <summary>Gradients in the <see cref="Node.Border"/>, the first on top, over the <see cref="BorderColor"/>. They reach over the
+/// whole box, of which the border shows its part.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
+public struct BorderGradient { public Gradient[] Value; public BorderGradient(Gradient[] v) => Value = v; }
+
 public record struct BorderRadius
 {
 	public float TopLeft, TopRight, BottomLeft, BottomRight;
 	public static BorderRadius All(float r) => new() { TopLeft = r, TopRight = r, BottomLeft = r, BottomRight = r };
 }
 
+/// <summary>A line around the node, outside of its border, that takes no room and is not cut by the node's own
+/// <see cref="Overflow"/>. It follows the <see cref="BorderRadius"/>.
+/// Replace it with an Insert: an in-place write doesn't relayout.</summary>
 public struct Outline
 {
 	public UiColor Color;
+	/// <summary>How thick it is, in px; 0 shows nothing.</summary>
 	public float Width;
+	/// <summary>The px between the node's edge and the line.</summary>
 	public float Offset;
 }
+
+/// <summary>A shadow of the node's <see cref="Text"/>, under it, in one colour and with hard edges. Painted by
+/// <c>UiRenderPlugin</c>, for a <see cref="Text"/> only: not for text fields that wrap.</summary>
+public struct TextShadow
+{
+	/// <summary>Where it lies from the text, in px.</summary>
+	public Vector2 Offset;
+	public UiColor Color;
+
+	/// <summary>Bevy's: 4 px right and down, black at 75%.</summary>
+	public static readonly TextShadow Default = new() { Offset = new(4), Color = new(0, 0, 0, 191.25f) };
+}
+
+/// <summary>A line under the letters of the node's <see cref="Text"/>, as its font has it. Painted by <c>UiRenderPlugin</c>, as are <see cref="Strikethrough"/> and
+/// <see cref="TextBackgroundColor"/>: all of them for a <see cref="Text"/> only, not for text fields that wrap.</summary>
+public struct Underline;
+
+/// <summary>The colour of an <see cref="Underline"/>. Without it that is the <see cref="TextColor"/>.</summary>
+public struct UnderlineColor { public UiColor Value; public UnderlineColor(UiColor v) => Value = v; }
+
+/// <summary>A line through the letters of the node's <see cref="Text"/>, as its font has it.</summary>
+public struct Strikethrough;
+
+/// <summary>The colour of a <see cref="Strikethrough"/>. Without it that is the <see cref="TextColor"/>.</summary>
+public struct StrikethroughColor { public UiColor Value; public StrikethroughColor(UiColor v) => Value = v; }
+
+/// <summary>What is painted behind each line of the node's <see cref="Text"/>, as wide as that line. For the whole node there is <see cref="BackgroundColor"/>.</summary>
+public struct TextBackgroundColor { public UiColor Value; public TextBackgroundColor(UiColor v) => Value = v; }
 
 public record struct BoxShadow
 {
 	public UiColor Color;
 	public float OffsetX, OffsetY;
 	public float BlurRadius, SpreadRadius;
+	/// <summary>Further ones, each behind those before it. Null for none; what is in <see cref="More"/> of these does not count.</summary>
+	public BoxShadow[]? More;
 }
 
 /// <summary>Blurs what is painted behind the node, inside its box (<c>backdrop-filter: blur()</c>): the radius is the
@@ -246,11 +326,56 @@ public struct ComputedNode
 	// draw order and unstable across entity recycling).
 	public int PaintOrder;
 
-	/// <summary>Plain box test against this element's laid-out rect.</summary>
-	public readonly bool Contains(Vector2 pos)
+	/// <summary>Where a <see cref="UiTransform"/>, its own or one above it, puts this box; null without one.</summary>
+	public Matrix3x2? Transform;
+
+	/// <summary>The camera on whose surface <see cref="Position"/> is, as a <see cref="UiTargetCamera"/> says; 0 for the surface of all others.</summary>
+	public ulong Camera;
+	// How much further than the box its own clip goes on each side: left, top, right, bottom.
+	internal Vector4 ClipReach;
+	// Of its corners: top left, top right, bottom right, bottom left.
+	internal Vector4 Radii;
+
+	/// <summary>A point of the surface in the space of this box, that is without its <see cref="Transform"/>. Not a number when nothing
+	/// is left of the box.</summary>
+	public readonly Vector2 ToLocal(Vector2 pos) => Transform is { } to ? Matrix3x2.Invert(to, out var back) ? Vector2.Transform(pos, back) : new(float.NaN) : pos;
+
+	/// <summary>Whether a point of the surface is in this box, where it is shown, and not beyond a rounded corner.</summary>
+	public readonly bool Contains(Vector2 pos) => ContainsLocal(ToLocal(pos));
+
+	// Whether it is where the clip of this box shows something.
+	internal readonly bool ClipContains(Vector2 pos)
+		=> (this with { Position = Position - new Vector2(ClipReach.X, ClipReach.Y), Size = Size + new Vector2(ClipReach.X + ClipReach.Z, ClipReach.Y + ClipReach.W), Radii = default }).Contains(pos);
+
+	private readonly bool ContainsLocal(Vector2 pos)
 		=> pos.X >= Position.X && pos.Y >= Position.Y
-		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y;
+		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y
+		&& (Radii == default || IsInsideCorners(pos - Position));
+
+	private readonly bool IsInsideCorners(Vector2 at)
+	{
+		// As the painter has them: all shrink alike until those of each side fit it.
+		var fit = MathF.Min(1, MathF.Min(
+			Size.X / MathF.Max(Radii.X + Radii.Y, Radii.W + Radii.Z),
+			Size.Y / MathF.Max(Radii.X + Radii.W, Radii.Y + Radii.Z)));
+		var (x, y) = (Size.X - at.X, Size.Y - at.Y);
+		return Is(at, Radii.X) && Is(new(x, at.Y), Radii.Y) && Is(new(x, y), Radii.Z) && Is(new(at.X, y), Radii.W);
+
+		// From its distances to the two sides.
+		bool Is(Vector2 inward, float radius)
+		{
+			radius *= fit;
+			return inward.X >= radius || inward.Y >= radius || Vector2.DistanceSquared(inward, new(radius)) <= radius * radius;
+		}
+	}
 }
+
+/// <summary>
+/// Component of a root node: it and all in it are laid out in the size of what a camera shows, and painted there. Without one the root is on the surface of the app, that of
+/// <c>UiRenderPlugin.Target</c>. On a node with a parent it does nothing. While the camera does not draw the node is not there.
+/// </summary>
+/// <param name="Entity">The camera. 0 is none.</param>
+public record struct UiTargetCamera(ulong Entity);
 
 /// Marker that makes the layout pass emit a Custom render command for this
 /// entity. `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.

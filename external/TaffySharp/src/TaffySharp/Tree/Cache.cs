@@ -23,7 +23,6 @@ public sealed class Cache
     private const ulong SignBit2 = 1UL << 31;
     private const ulong BothSignBitsMask = SignBit1 | SignBit2;
     private const ulong NonSignBitsMask = ~BothSignBitsMask;
-    private const ulong XAxisValueMask = (ulong)uint.MaxValue << 32;
 
     private const byte InherentSizeBit = 0b001;
     private const byte CollapsibleStartMarginBit = 0b010;
@@ -71,7 +70,7 @@ public sealed class Cache
                 input.KnownDimensionsAreDefinite.Height || !input.KnownDimensions.Height.HasValue);
         }
 
-        public ulong XAxisParentSize() => ParentSize & (XAxisValueMask & NonSignBitsMask);
+        public ulong ParentSizeBits() => ParentSize & NonSignBitsMask;
 
         public ulong RequestedAxisBits() => ParentSize & BothSignBitsMask;
 
@@ -129,7 +128,9 @@ public sealed class Cache
                     CacheKey entryKey = _measureKeys[index];
                     if (entryKey.KdAvailableSpace == key.KdAvailableSpace
                         && entryKey.KnownDimensionsAreDefinite == key.KnownDimensionsAreDefinite
-                        && entryKey.XAxisParentSize() == key.XAxisParentSize()
+                        // Taffy compares the width only (cache.rs, v0.15.1). A percent height is then taken from another
+                        // parent height, and a tree that is kept lays out as no new one does.
+                        && entryKey.ParentSizeBits() == key.ParentSizeBits()
                         && entryKey.SizeIsValidFor(key))
                     {
                         _recentlyUsedEntries |= (ushort)(1 << index);

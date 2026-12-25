@@ -57,18 +57,25 @@ public enum Justify : byte
 	Center,
 	/// <summary>They end at the right.</summary>
 	Right,
-	/// <summary>From the left to the right: the spaces of a line are widened. The last line of a paragraph, and one of a single word, begins at the left as it is. Only text that wraps in <see cref="TextBounds"/> has others.</summary>
+	/// <summary>From the left to the right: the spaces of a line are widened. The last line of a paragraph, and one of a single word, is as with <see cref="Start"/>. Only text that wraps in <see cref="TextBounds"/> has others.</summary>
 	Justified,
-	/// <summary>Where the text begins: at the left, as all text is written from left to right so far.</summary>
+	/// <summary>Where the text begins: at the right for a paragraph whose first letter goes from right to left, as in Hebrew, else at the left.</summary>
 	Start,
-	/// <summary>Where the text ends: at the right.</summary>
+	/// <summary>Where the text ends: on the other side.</summary>
 	End,
 }
 
 internal static class JustifyExtensions
 {
 	/// <summary>Where a line begins that leaves so much room in the width; below 0 it is wider.</summary>
-	public static float Shift(this Justify justify, float room) => room * justify switch { Justify.Center => 0.5f, Justify.Right or Justify.End => 1, _ => 0 };
+	public static float Shift(this Justify justify, float room, bool isRightToLeft) => room * justify switch
+	{
+		Justify.Center => 0.5f,
+		Justify.Right => 1,
+		Justify.End => isRightToLeft ? 0 : 1,
+		Justify.Start or Justify.Justified => isRightToLeft ? 1 : 0,
+		_ => 0,
+	};
 }
 
 /// <summary>
@@ -107,6 +114,7 @@ internal sealed class TextLines
 	/// <summary>Another one after each <see cref="LayOut"/>. A text that this did not reach, as it lost a component or got one back later, has an older one.</summary>
 	public int Frame { get; private set; }
 	private readonly List<TextLine> _own = [];
+	private readonly BidiText _bidi = new();
 	private bool _reported;
 	// Of the text that is laid out: a font is not there.
 	private bool _waits;
@@ -153,13 +161,16 @@ internal sealed class TextLines
 				high += lines[count].Height;
 			}
 			lines = lines[..count];
+			if (_bidi.Resolve(letters))
+				foreach (ref var line in lines)
+					line.IsRightToLeft = line.Length > 0 && _bidi.IsRightToLeft(line.Start);
 
 			var size = Vector2.Max(new(width ?? widest, height ?? high), Vector2.Zero);
 			var corner = new Vector2(-0.5f, 0.5f) * size - anchor.Ref.Value.Value * size;
 			Bounds2d written = new() { Min = new(float.PositiveInfinity, corner.Y - high), Max = new(float.NegativeInfinity, corner.Y) };
 			foreach (ref readonly var line in lines)
 			{
-				var left = corner.X + text.Justify.Shift(size.X - line.Width);
+				var left = corner.X + text.Justify.Shift(size.X - line.Width, line.IsRightToLeft);
 				written.Min.X = MathF.Min(written.Min.X, left);
 				written.Max.X = MathF.Max(written.Max.X, text.Justify == Justify.Justified && line.IsWrapped ? corner.X + size.X : left + line.Width);
 			}

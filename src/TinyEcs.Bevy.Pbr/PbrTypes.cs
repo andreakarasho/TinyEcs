@@ -66,11 +66,15 @@ public static class PbrTypes
 			.RegisterType(nameof(AtmosphereEnvironmentMapLight), json.AtmosphereEnvironmentMapLight)
 			.RegisterType(nameof(SunDisk), json.SunDisk)
 			.RegisterType(nameof(ScreenSpaceAmbientOcclusion), json.ScreenSpaceAmbientOcclusion)
+			.RegisterType(nameof(ScreenSpaceReflections), json.ScreenSpaceReflections)
+			.RegisterType(nameof(OrderIndependentTransparencySettings), json.OrderIndependentTransparencySettings)
 			.RegisterType(nameof(TemporalAntiAliasing), json.TemporalAntiAliasing)
 			.RegisterType(nameof(MotionBlur), json.MotionBlur)
 			.RegisterType(nameof(DepthOfField), json.DepthOfField)
 			.RegisterType(nameof(ClusterConfig), json.ClusterConfig)
 			.RegisterType(nameof(Lightmap), json.Lightmap)
+			.RegisterType(nameof(ForwardDecal), json.ForwardDecal)
+			.RegisterType(nameof(ClusteredDecal), json.ClusteredDecal)
 			.RegisterType(nameof(ScreenSpaceTransmission), json.ScreenSpaceTransmission)
 			.RegisterResourceType(nameof(GlobalAmbientLight), json.GlobalAmbientLight);
 	}
@@ -124,11 +128,15 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(AtmosphereEnvironmentMapLight))]
 [JsonSerializable(typeof(SunDisk))]
 [JsonSerializable(typeof(ScreenSpaceAmbientOcclusion))]
+[JsonSerializable(typeof(ScreenSpaceReflections))]
+[JsonSerializable(typeof(OrderIndependentTransparencySettings))]
 [JsonSerializable(typeof(TemporalAntiAliasing))]
 [JsonSerializable(typeof(MotionBlur))]
 [JsonSerializable(typeof(DepthOfField))]
 [JsonSerializable(typeof(ClusterConfig))]
 [JsonSerializable(typeof(Lightmap))]
+[JsonSerializable(typeof(ForwardDecal))]
+[JsonSerializable(typeof(ClusteredDecal))]
 [JsonSerializable(typeof(ScreenSpaceTransmission))]
 [JsonSerializable(typeof(GlobalAmbientLight))]
 internal sealed partial class PbrJson : JsonSerializerContext;

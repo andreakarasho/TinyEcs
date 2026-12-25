@@ -59,5 +59,14 @@ public struct BoundingBox
         => X < other.Right && Right > other.X &&
            Y < other.Bottom && Bottom > other.Y;
 
+    /// <summary>The upright box around this one once it is moved, turned and scaled.</summary>
+    public readonly BoundingBox Transformed(in Matrix3x2 by)
+    {
+        Vector2 a = Vector2.Transform(new(X, Y), by), b = Vector2.Transform(new(Right, Y), by), c = Vector2.Transform(new(X, Bottom), by), d = Vector2.Transform(new(Right, Bottom), by);
+        var min = Vector2.Min(Vector2.Min(a, b), Vector2.Min(c, d));
+        var size = Vector2.Max(Vector2.Max(a, b), Vector2.Max(c, d)) - min;
+        return new(min.X, min.Y, size.X, size.Y);
+    }
+
     public override string ToString() => $"({X}, {Y}, {Width}, {Height})";
 }
