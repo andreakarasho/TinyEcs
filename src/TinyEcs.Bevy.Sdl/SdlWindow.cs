@@ -140,7 +140,7 @@ public sealed unsafe class SdlWindow : IDisposable
 				case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN or SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP when _touch && e.button.which == SDL_TOUCH_MOUSEID:
 					break;
 				case SDL_EventType.SDL_EVENT_FINGER_DOWN or SDL_EventType.SDL_EVENT_FINGER_MOTION or SDL_EventType.SDL_EVENT_FINGER_UP or SDL_EventType.SDL_EVENT_FINGER_CANCELED:
-					if (_touch && e.tfinger.touchID != SDL_MOUSE_TOUCHID)
+					if (_touch && e.tfinger.touchID is not (SDL_MOUSE_TOUCHID or SDL_PEN_TOUCHID)) // a pen moves the mouse
 						Touch(e.Type, in e.tfinger, touches);
 					break;
 				case SDL_EventType.SDL_EVENT_MOUSE_MOTION:

@@ -232,8 +232,9 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 3, 0.5f, 0.25f);
 		Push(new() { motion = new() { type = SDL_EventType.SDL_EVENT_MOUSE_MOTION, x = 200, y = 50, which = SDL_TOUCH_MOUSEID } });
 		Push(new() { button = new() { type = SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN, button = (byte)SDLButton.SDL_BUTTON_LEFT, down = true, which = SDL_TOUCH_MOUSEID } });
-		// And of a mouse, where it is asked to, this.
+		// And of a mouse, where it is asked to, and of a pen, these.
 		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 9, 0, 0, device: SDL_MOUSE_TOUCHID);
+		PushFinger(SDL_EventType.SDL_EVENT_FINGER_DOWN, 10, 0, 0, device: SDL_PEN_TOUCHID);
 		_app.Update();
 		Assert.Equal((touch ? 1 : 0, !touch), (Touches.Iter().Length, Mouse.IsPressedOnce(MouseButton.Left)));
 		Assert.Equal(touch ? Vector2.Zero : new(200, 50), Mouse.Position);
