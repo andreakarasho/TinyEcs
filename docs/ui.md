@@ -1121,11 +1121,12 @@ Percents were parts of what gaps and siblings with a size left, and a text in a 
 | Was | Is | For the old look |
 |---|---|---|
 | 50 % beside a side bar: half of the rest | half of the whole parent | half of the rest: put the percent in a box with `Width = Val.Grow` |
-| two of 30 % with a gap: 30 % of what the gap leaves | 30 % of the parent | the same |
+| two of 30 % with a gap of 40 px in 400 px: 108 px, 30 % of what the gap leaves | 120 px, 30 % of the parent | a smaller percent or a `Width` in px: a `Grow` box around both does not help |
+| two of 50 % with an `AspectRatio` of 1 and that gap: 180 x 180 | 180 x 200: they shrink, and Taffy keeps the height of before | percents that fit, here 45 % |
 | rows of 50 % in a list that scrolls: 50 % each, the list scrolls | they shrink into the list | `FlexShrink = 0` |
 | a node's own text beside its button: as wide as the row, the button over the edge | wraps, the button is inside | a `Width` in px for the text |
 | a wrapped text in a row: as wide as its widest line, so `JustifyContent.Center` puts it in the middle | as wide as what it wraps to | `TextJustify` for the lines |
-| 20 % of a row as wide as its content: nothing | 20 % of that row | the same |
+| 20 % of a row as wide as its content: nothing | 20 % of that row | `Val.Px(0)` |
 | 100 % of a parent with no size: could keep a size from before, or that of the surface | the size of the content | give the parent a size |
 | a root of 100 % beside another: the second off the surface | half each | `PositionType.Absolute` for one that lies over the other |
 
