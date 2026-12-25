@@ -70,7 +70,7 @@ public struct WorldSerializationPlugin : IPlugin
 		app.AddStage(SpawnScene).After(Stage.Update).Before(Stage.PostUpdate);
 		// So a root that was despawned before in the stage is gone.
 		app.AddSystem(new ApplyDeferred()).InStage(SpawnScene).Build();
-		app.AddSystem((Query<Data<Read<DynamicWorldRoot>, RootState>> roots, Res<Assets<DynamicWorld>> worlds, Commands commands) => Spawn(app, roots, worlds.Value, commands))
+		app.AddSystem((Query<Data<Read<DynamicWorldRoot>, RootState>> roots, Query<Data<Read<RootState>>> states, Res<Assets<DynamicWorld>> worlds, Commands commands) => Spawn(app, roots, states, worlds.Value, commands))
 			.InStage(SpawnScene).Chain().Build();
 	}
 
@@ -82,8 +82,11 @@ public struct WorldSerializationPlugin : IPlugin
 	}
 
 	// Every root every frame: a write through .Ref leaves no mark, and there are few.
-	private static void Spawn(App app, Query<Data<Read<DynamicWorldRoot>, RootState>> roots, Assets<DynamicWorld> worlds, Commands commands)
+	private static void Spawn(App app, Query<Data<Read<DynamicWorldRoot>, RootState>> roots, Query<Data<Read<RootState>>> states, Assets<DynamicWorld> worlds, Commands commands)
 	{
+		// Made when something is to be spawned.
+		Dictionary<ulong, Spawner>? spawners = null;
+		List<ulong>? replaced = null;
 		foreach (var (entity, root, statePtr) in roots)
 		{
 			var (id, handle) = (entity.Ref, root.Ref.Value.World);
@@ -93,13 +96,12 @@ public struct WorldSerializationPlugin : IPlugin
 			state.Tried = handle;
 			try
 			{
-				CheckNesting(app.GetWorld(), id, handle);
+				var path = app.GetResource<TypeRegistry>().PathOf(handle);
+				CheckNesting(spawners ??= FindSpawners(states), id, path);
 				var entities = world.WriteToWorld(commands, id);
 				commands.Entity(id).Insert(new WorldInstance(entities));
-				// Last, as a file may name the root itself here.
-				foreach (var old in state.Entities ?? [])
-					commands.Entity(old).Despawn();
-				state = new() { Tried = handle, World = handle, Path = app.GetResource<TypeRegistry>().PathOf(handle), Entities = [.. entities.Values], Roots = world.RootsIn(entities) };
+				(replaced ??= []).AddRange(state.Entities ?? []);
+				state = new() { Tried = handle, World = handle, Path = path, Entities = [.. entities.Values], Roots = world.RootsIn(entities) };
 			}
 			catch (InvalidDataException e)
 			{
@@ -107,20 +109,43 @@ public struct WorldSerializationPlugin : IPlugin
 				app.ReportError(nameof(DynamicWorldRoot), new InvalidDataException($"{name} could not be spawned: {e.Message}", e));
 			}
 		}
+		// Last, so that what a root among them has spawned just now goes with it. A file may also name the root itself.
+		if (replaced is null)
+			return;
+		foreach (var old in replaced)
+			commands.Entity(old).Despawn();
 	}
 
-	// A file that names itself, or another one that names it, would never end.
-	private static void CheckNesting(World world, ulong entity, Handle<DynamicWorld> handle)
+	/// <summary>The root that has spawned another one.</summary>
+	/// <param name="Root">Its entity.</param>
+	/// <param name="Path">The file that this came from.</param>
+	/// <param name="Named">The file that is named there for the other one.</param>
+	private readonly record struct Spawner(ulong Root, string? Path, string Named);
+
+	private static Dictionary<ulong, Spawner> FindSpawners(Query<Data<Read<RootState>>> states)
 	{
-		var count = 0;
-		for (var above = world.GetParent(entity); above != 0; above = world.GetParent(above))
+		Dictionary<ulong, Spawner> spawners = [];
+		foreach (var (root, statePtr) in states)
 		{
-			if (!world.Has<RootState>(above))
-				continue;
-			if (world.Get<RootState>(above).World == handle)
+			ref readonly var state = ref statePtr.Ref.Value;
+			foreach (var (entity, named) in state.Roots ?? [])
+				spawners[entity] = new(root.Ref, state.Path, named);
+		}
+		return spawners;
+	}
+
+	// A file that names itself, or another one that names it, would never end. Not by the hierarchy: the game may put any root below any other, and move those of a file.
+	// Nor does a root count that has another file by now than the one that names it: that was the game.
+	private static void CheckNesting(Dictionary<ulong, Spawner> spawners, ulong entity, string? path)
+	{
+		var (file, count) = (path, 0);
+		while (spawners.TryGetValue(entity, out var spawner) && spawner.Named == file)
+		{
+			if (spawner.Path == path)
 				throw new InvalidDataException("It is not spawned inside of itself.");
 			if (++count == MaxNesting)
 				throw new InvalidDataException($"It is in {MaxNesting} others, one in the other, and more are not spawned.");
+			(entity, file) = (spawner.Root, spawner.Path);
 		}
 	}
 }
