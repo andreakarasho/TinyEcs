@@ -921,6 +921,36 @@ Companions:
   `SetSize`, `HideChildren`, `ShowChildren`, `Hidden`) that mark
   `SetChanged<Node>` only on a real change.
 
+## Accessibility (`UiAccessibilityPlugin`)
+
+What a screen reader needs to know of the UI, as Bevy has it from AccessKit. **There is no backend yet that speaks to a screen
+reader**: this is the part before one, and for tools and tests that look for an element by its name.
+
+```csharp
+app.AddPlugin(new UiAccessibilityPlugin());
+app.GetResource<AccessibilityRequested>().Value = true;   // a backend does this when somebody listens
+
+commands.Spawn().Insert(new Node()).Insert(new Button()).Insert(new UiImage { ImageData = cog })
+    .Insert(new AccessibleLabel("Settings"));                                       // a picture says nothing by itself
+commands.Spawn().Insert(new Node()).Insert(new Text("Level 3")).Insert(new Label());   // read on its own
+commands.Spawn().Insert(new Node()).Insert(new AccessibleLabel("Health"))
+    .Insert(new AccessibilityNode { Role = AccessibilityRole.ProgressIndicator, Value = "70%" });
+```
+
+`AccessibilityTree.Elements` lists what there is after each layout, each element before those in it: entity, parent, role, label, value,
+states, box, and the numbers of a slider. `Version` goes on when something of it changed, `Focus` is the element with the keyboard.
+Nothing of it is made while `AccessibilityRequested` is false, and a frame without a change allocates nothing.
+
+- **What is in it** without your help: the widgets, `Button`, text fields, dialogs (`UiModal`), and what has one of the three components
+  above. Else a `Node` is left out, and what is in it belongs to the next one above. So is all under `Display.None`.
+- **Its name** is its `AccessibleLabel`, else the text of its `CheckboxLabel`, else, for what is pressed, the texts in it. A page takes
+  `aria-label`, then `<label>`, `alt` of an `<img>`, `title` and `placeholder`.
+- **Password fields** have no value.
+- **What a screen reader asks for** comes as an event: `ActionRequest { Target, Action, Value }`. `Click` is a `UiClick`, `Focus` sets the
+  `InputFocus`, and `Increment`, `Decrement` and `SetValue` are a `ValueChange<float>` of a slider, as from its keys.
+- **Unlike in Bevy** the tree is one resource and not a component of AccessKit on each entity; pictures without a name are left out;
+  `AccessibleLabel` needs no `AccessibilityNode`.
+
 ## Compared with Bevy 0.20
 
 What `bevy_ui` has under another name or in another shape:

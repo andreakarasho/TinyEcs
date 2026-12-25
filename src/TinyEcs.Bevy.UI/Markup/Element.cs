@@ -96,6 +96,8 @@ internal sealed class Element
 
 	/// The label's control.
 	public Element? LabelTarget;
+	/// What its AccessibleLabel says.
+	public string? Name;
 
 	public Element(Page page, DomNode dom, ulong handle)
 	{

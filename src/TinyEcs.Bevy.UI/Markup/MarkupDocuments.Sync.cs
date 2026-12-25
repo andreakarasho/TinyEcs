@@ -110,6 +110,7 @@ public sealed partial class MarkupDocuments
 		}
 		if (p.LinksDirty)
 			Link(p, commands);
+		NameElements(p, commands);
 		p.Full = p.StatesMoved = p.LinksDirty = false;
 	}
 
@@ -367,6 +368,30 @@ public sealed partial class MarkupDocuments
 
 	/// `label`s: a click on one acts on its control (`for=`, or the one inside). Radio buttons: one group per
 	/// `name`, on the nearest element holding them all.
+	/// How controls and pictures are called: as their attributes say, else as their label, else by what a browser takes then.
+	private static void NameElements(Page p, Commands commands)
+	{
+		Dictionary<Element, string>? labels = null;
+		foreach (var e in p.Order)
+			if (e.LabelTarget is { } target)
+				(labels ??= new()).TryAdd(target, e.Dom.TextContent().Trim());
+		foreach (var e in p.Order)
+		{
+			if (e == p.Html)
+				continue;
+			var name = e.Dom.Attr("aria-label") ?? labels?.GetValueOrDefault(e) ?? (e.Dom.Tag == "img" ? e.Dom.Attr("alt") : null)
+				?? (e.Interactive ? e.Dom.Attr("title") : null) ?? e.Dom.Attr("placeholder");
+			if (string.IsNullOrWhiteSpace(name))
+				name = null;
+			if (name == e.Name)
+				continue;
+			e.Name = name;
+			var c = commands.Entity(e.FocusTarget);
+			if (name != null) c.Insert(new AccessibleLabel(name));
+			else c.Remove<AccessibleLabel>();
+		}
+	}
+
 	private void Link(Page p, Commands commands)
 	{
 		static bool Labelable(Element? e) => e is { Kind: ElementKind.TextInput } or { Dom.Tag: "input" };
