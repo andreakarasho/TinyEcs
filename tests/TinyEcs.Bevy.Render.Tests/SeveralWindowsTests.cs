@@ -382,6 +382,7 @@ public sealed class KeyboardInWindowsTests
 		Ui();
 		Press(150, 10, _primary); // the roots lie beside each other
 		Assert.Equal(_field, Focus);
+		Give(_other);
 		Press(150, 10, _other);
 		Assert.Equal(0ul, Focus);
 	}
@@ -413,16 +414,18 @@ public sealed class KeyboardInWindowsTests
 		Assert.Equal((_field, "a"), (Focus, Text));
 	}
 
+	// Nobody knows which window shows the image.
 	[Fact]
-	public void AUiInAnImageGoesByThePrimaryWindow()
+	public void AUiInAnImageIsTypedInWhateverWindowHasTheFocus()
 	{
 		_app.AddResource(new Assets<Image>());
 		Ui(new() { Image = _app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(200, 100)) });
 		Type('a');
 		Assert.Equal("a", Text);
 		Give(_other);
+		Press(150, 10, _other);
 		Type('b');
-		Assert.Equal("a", Text);
+		Assert.Equal(("ab", _field), (Text, Focus));
 	}
 
 	[Theory]

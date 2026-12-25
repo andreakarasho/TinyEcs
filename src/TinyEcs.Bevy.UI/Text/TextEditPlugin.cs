@@ -232,7 +232,7 @@ public sealed class UiTextEditPlugin : IPlugin
                 var down = pointer.Value.Down;
                 var edge = down && !prevDown.Value;
                 prevDown.Value = down;
-                if (ctx.Value.IsMouseOutside ? mouse.Value.IsPressedOnce(MouseButton.Left) : edge && ctx.Value.PressedEntity == 0)
+                if (ctx.Value.IsMouseOutside ? focused.Value.IsKeyboardElsewhere && mouse.Value.IsPressedOnce(MouseButton.Left) : edge && ctx.Value.PressedEntity == 0)
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)

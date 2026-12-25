@@ -93,7 +93,7 @@ public sealed class UiRenderPlugin : IPlugin
 			if (TargetSize(target, windows, primary, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
 			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
-			// That of an image goes by the primary window, with the keyboard too.
+			// That of an image goes by the primary window.
 			var isOutside = !mouse.Value.IsInside || !RenderTarget.IsSameWindow(target.Window, mouse.Value.Window, PickingPlugin.PrimaryOf(primary));
 			context.Value.IsMouseOutside = isOutside;
 			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
@@ -212,9 +212,10 @@ public sealed class UiRenderPlugin : IPlugin
 	}
 
 	// Whether another window than that of the UI has the focus. When none has, another program has it, and there are no keys at all.
+	// Never for an image: any window may show it.
 	private static bool IsKeyboardElsewhere(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary)
 	{
-		if (target.TryGetWindow(windows, primary, out var own) && own.Focused)
+		if (target.Image != default || (target.TryGetWindow(windows, primary, out var own) && own.Focused))
 			return false;
 		foreach (var (_, window) in windows)
 		{
