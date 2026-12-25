@@ -1124,7 +1124,7 @@ Percents were parts of what gaps and siblings with a size left, and a text in a 
 | two of 30 % with a gap: 30 % of what the gap leaves | 30 % of the parent | the same |
 | rows of 50 % in a list that scrolls: 50 % each, the list scrolls | they shrink into the list | `FlexShrink = 0` |
 | a node's own text beside its button: as wide as the row, the button over the edge | wraps, the button is inside | a `Width` in px for the text |
-| a wrapped text, as in a tooltip with `MaxWidth` 200: as wide as its widest line, 192 | as wide as what it wraps to, 200 | a `Width` in px |
+| a wrapped text in a row: as wide as its widest line, so `JustifyContent.Center` puts it in the middle | as wide as what it wraps to | `TextJustify` for the lines |
 | 20 % of a row as wide as its content: nothing | 20 % of that row | the same |
 | 100 % of a parent with no size: could keep a size from before, or that of the surface | the size of the content | give the parent a size |
 | a root of 100 % beside another: the second off the surface | half each | `PositionType.Absolute` for one that lies over the other |
