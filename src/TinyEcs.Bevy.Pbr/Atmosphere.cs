@@ -103,6 +103,16 @@ public struct ScatteringTerm
 	public Falloff Falloff;
 	/// <summary>Where it sends the light: to all sides alike.</summary>
 	public PhaseFunction Phase;
+
+	/// <summary>Whether the shader makes numbers of it, in air of a thickness.</summary>
+	internal readonly bool IsRight(float thickness)
+	{
+		// Of more than that nothing is left after a few steps, and the formulas have no digits left.
+		var most = 1e6f / thickness;
+		return IsWithin(Absorption, most) && IsWithin(Scattering, most) && Falloff.IsRight && Phase.IsRight;
+	}
+
+	internal static bool IsWithin(Vector3 value, float most) => value.X >= 0 && value.Y >= 0 && value.Z >= 0 && value.X <= most && value.Y <= most && value.Z <= most;
 }
 
 /// <summary>How thick something in the air is, from 1 on the ground to where the air ends.</summary>
@@ -113,15 +123,16 @@ public readonly record struct Falloff
 	internal Mode Kind { get; init; }
 	internal float A { get; init; }
 	internal float B { get; init; }
+	internal bool IsRight => Kind switch { Mode.Exponential => A is >= 1e-4f and <= 1000, Mode.Tent => float.IsFinite(A) && B is >= 1e-4f and < float.PositiveInfinity, _ => true };
 
 	/// <summary>Straight down to none.</summary>
 	public static Falloff Linear => default;
 	/// <summary>Each step up leaves the same share, and at the end there is none.</summary>
-	/// <param name="scale">How far up, of all the air, a third of it is left.</param>
+	/// <param name="scale">How far up, of all the air, a third of it is left: 0.0001 to 1000.</param>
 	public static Falloff Exponential(float scale) => new() { Kind = Mode.Exponential, A = scale };
 	/// <summary>Thickest at one height.</summary>
 	/// <param name="center">Which one: 0 the end of the air and 1 the ground, as in Bevy.</param>
-	/// <param name="width">Of all of it.</param>
+	/// <param name="width">Of all of it: 0.0001 or more.</param>
 	public static Falloff Tent(float center, float width) => new() { Kind = Mode.Tent, A = center, B = width };
 }
 
@@ -132,12 +143,13 @@ public readonly record struct PhaseFunction
 
 	internal Mode Kind { get; init; }
 	internal float Asymmetry { get; init; }
+	internal bool IsRight => Kind != Mode.Mie || Asymmetry is >= -0.999f and <= 0.999f;
 
 	/// <summary>To all sides alike.</summary>
 	public static PhaseFunction Isotropic => default;
 	/// <summary>As much ahead as back, and less to the side: what is much smaller than a wave of light.</summary>
 	public static PhaseFunction Rayleigh => new() { Kind = Mode.Rayleigh };
 	/// <summary>Most of it ahead: dust and drops.</summary>
-	/// <param name="asymmetry">From -1, all back, to 1, all ahead.</param>
+	/// <param name="asymmetry">From -0.999, nearly all back, to 0.999, nearly all ahead.</param>
 	public static PhaseFunction Mie(float asymmetry) => new() { Kind = Mode.Mie, Asymmetry = asymmetry };
 }

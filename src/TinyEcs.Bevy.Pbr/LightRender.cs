@@ -619,7 +619,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
 		{
-			if (_environment.Has(_groups[i].Map))
+			// One that was refused is tried again with the next version of the image.
+			if (_environment.Has(_groups[i].Map) && !(_groups[i].Group.IsNull && _environment.IsFiltered(_groups[i].Map)))
 				continue;
 			_device.Release(_groups[i].Group);
 			_groups.RemoveAt(i);

@@ -274,6 +274,64 @@ public sealed class AtmosphereTests : LitScene
 		Assert.True(Pixel().B < with.B - 20, $"{Pixel()}");
 	}
 
+	// While the sun sets, a white floor that the sky alone lights gets darker and jumps nowhere, with an exposure that shows it well each time.
+	[GpuTheory]
+	[InlineData(20, 15)]
+	[InlineData(8, 13)]
+	[InlineData(3, 11)]
+	[InlineData(0, 10)]
+	[InlineData(-3, 8)]
+	[InlineData(-6, 5)]
+	[InlineData(-9, 1)]
+	[InlineData(-12, -2)]
+	[InlineData(-16, -6)]
+	public void TheLightOfTheSkyGoesWithoutSteps(float elevation, float ev)
+	{
+		World.Entity().Set(new Atmosphere());
+		var sun = Sun(elevation);
+		Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), Standard.Add(new() { BaseColor = Color.White, PerceptualRoughness = 1, Reflectance = 0 }), new Transform { Translation = new(0, 100, 0) }.LookingAt(new(0, 99, 0), Vector3.UnitZ));
+		Look(-Vector3.UnitY, ev).Set(new Transform { Translation = new(0, 104, 0) }.LookingAt(new(0, 100, 0), Vector3.UnitZ)).Set(new AtmosphereEnvironmentMapLight());
+		Frame();
+		var (before, most) = (Pixel(), 0);
+		Assert.True(before.R is > 100 and < 230, $"{before}");
+		for (var i = 1; i <= 60; i++)
+		{
+			var angle = (elevation - i * 0.01f) * MathF.PI / 180;
+			sun.Set(new Transform().LookingAt(new Vector3(0, -MathF.Sin(angle), MathF.Cos(angle)), Vector3.UnitX));
+			_h.Frame();
+			var pixel = Pixel();
+			most = Math.Max(most, Math.Max(Math.Abs(pixel.R - before.R), Math.Max(Math.Abs(pixel.G - before.G), Math.Abs(pixel.B - before.B))));
+			before = pixel;
+		}
+		Assert.InRange(most, 0, 4);
+		// High up it would be waste.
+		Assert.True(elevation < 10 || Air.Arounds <= 4, $"{Air.Arounds}");
+	}
+
+	// Its box may stand as the room does: what is up there stays up.
+	[GpuFact]
+	public void ATurnedProbeMirrorsTheSameSky()
+	{
+		World.Entity().Set(new Atmosphere());
+		Sun(60, 130_000);
+		// It mirrors what is overhead.
+		Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), Standard.Add(new() { BaseColor = Color.White, Metallic = 1, PerceptualRoughness = 0 }),
+			new Transform { Translation = new(0, 100, -4), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 4) });
+		Look(-Vector3.UnitZ);
+		Transform box = new() { Translation = new(0, 100, 0), Scale = new(50) };
+		var probe = World.Entity().Set(box).Set(new LightProbe()).Set(new AtmosphereEnvironmentMapLight());
+		Frame();
+		var expected = Pixel();
+		Assert.True(expected.B > expected.R + 40, $"{expected}");
+		foreach (var angle in new[] { MathF.PI, 1 })
+		{
+			probe.Set(box with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle) });
+			Frame();
+			var pixel = Pixel();
+			Assert.True(Math.Abs(pixel.R - expected.R) <= 1 && Math.Abs(pixel.G - expected.G) <= 1 && Math.Abs(pixel.B - expected.B) <= 1, $"{angle}: {pixel}, not {expected}");
+		}
+	}
+
 	[GpuFact]
 	public void OnlyCamerasThatAskForItSeeIt()
 	{
@@ -307,6 +365,45 @@ public sealed class AtmosphereTests : LitScene
 	}
 
 	[GpuFact]
+	public void NonsenseInAMediumIsLeftOutAndTheLastSenseIsSeen()
+	{
+		var air = World.Entity().Set(new Atmosphere());
+		Sun(60);
+		Look(Along(120), ev: 10);
+		ScatteringTerm dust = new() { Scattering = new(1e-5f), Absorption = new(1e-6f) };
+		foreach (var good in new[]
+		{
+			dust with { Falloff = Falloff.Exponential(1e-4f) }, dust with { Falloff = Falloff.Exponential(1000) }, dust with { Falloff = Falloff.Tent(0.9f, 1e-4f) }, dust with { Falloff = Falloff.Tent(1, 1e30f) },
+			dust with { Phase = PhaseFunction.Mie(0.999f) }, dust with { Phase = PhaseFunction.Mie(-0.999f) },
+			dust with { Scattering = new(10) }, dust with { Absorption = new(5), Scattering = new(5) },
+		})
+		{
+			// No light comes through that to the ground: from the end of the air it is a white floor.
+			if (good.Scattering.X > 1)
+				Look(Along(-60), ev: 10, height: 99_990);
+			air.Set(new Atmosphere { Medium = Media.Add(new(dust, good)) });
+			Frame();
+			Assert.True(Air.IsSeen);
+			Assert.True(Pixel().R > 5, $"{good.Falloff}, {good.Phase}, {good.Scattering}: {Pixel()}");
+		}
+		foreach (var wrong in new[]
+		{
+			dust with { Falloff = Falloff.Exponential(0) }, dust with { Falloff = Falloff.Exponential(float.NaN) }, dust with { Falloff = Falloff.Exponential(-1) }, dust with { Falloff = Falloff.Exponential(1e9f) },
+			dust with { Falloff = Falloff.Tent(1, 0) }, dust with { Falloff = Falloff.Tent(1, -1) }, dust with { Falloff = Falloff.Tent(float.NaN, 1) }, dust with { Falloff = Falloff.Tent(0, float.PositiveInfinity) },
+			dust with { Phase = PhaseFunction.Mie(float.NaN) }, dust with { Phase = PhaseFunction.Mie(1) }, dust with { Phase = PhaseFunction.Mie(-2) },
+			dust with { Scattering = new(-1e-5f) }, dust with { Scattering = new(1e10f) }, dust with { Absorption = new(-1e-5f, 0, 0) }, dust with { Absorption = new(1e10f) },
+		})
+		{
+			air.Set(new Atmosphere { Medium = Media.Add(new(dust, wrong)) });
+			_h.Frame();
+			Assert.False(Air.IsSeen, $"{wrong.Falloff}, {wrong.Phase}, {wrong.Scattering}, {wrong.Absorption}");
+			Assert.Equal(Black, Pixel());
+		}
+		Assert.Contains("makes no sense", Assert.Single(_h.Errors).Error.Message);
+		_h.Errors.Clear();
+	}
+
+	[GpuFact]
 	public void WaitsForItsMediumAndIsLeftOutWhenItMakesNoSense()
 	{
 		var media = Media;
@@ -325,6 +422,7 @@ public sealed class AtmosphereTests : LitScene
 			air.Set(wrong);
 			_h.Frame();
 			Assert.Equal(Black, Pixel());
+			Assert.False(Air.IsSeen);
 		}
 		Assert.Contains("makes no sense", Assert.Single(_h.Errors).Error.Message);
 		_h.Errors.Clear();

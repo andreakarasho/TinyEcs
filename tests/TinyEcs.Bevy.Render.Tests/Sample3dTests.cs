@@ -21,6 +21,7 @@ public class Sample3dTests
 		Assert.Equal(Effects.Ssr | Effects.Grading | Effects.AutoExposure, Of("--effects", "ssr,grading,auto-exposure"));
 		Assert.Equal(Effects.Ssao | Effects.Taa | Effects.MotionBlur | Effects.Dof, Of("--effects", "ssao,taa,motion-blur,dof"));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
+		Assert.Equal(Effects.Air | Effects.Shafts | Effects.Rect | Effects.Probes, Of("--effects", "air,shafts,rect,probes"));
 		Assert.Equal((Effects.All, Effects.None), (Of("--stress", "10", "--effects", "all"), Of("--effects", "none")));
 		Assert.Equal((Scene, Effects.Sky | Effects.Light), (Of("--sky", "a.hdr"), Of("--stress", "10", "--sky", "a.hdr")));
 		Assert.Equal(Effects.Light | Effects.Bloom, Of("--sky", "a.hdr", "--effects", "light,bloom"));
@@ -33,6 +34,64 @@ public class Sample3dTests
 		{
 			Assert.Null(Options.Parse(["--effects", wrong], out var message));
 			Assert.Contains("bloom", message);
+		}
+	}
+
+	[Fact]
+	public void SunOfTheArguments()
+	{
+		Assert.Equal((null, 2.5f), (Options.Parse([], out _)!.Value.Sun, Options.Parse(["--sun", "2.5"], out _)!.Value.Sun));
+		foreach (var wrong in new[] { "", "-1", "91", "x" })
+			Assert.Null(Options.Parse(["--sun", wrong], out _));
+		Assert.Null(Options.Parse(["--stress", "1", "--sun", "2"], out var message));
+		Assert.Equal("--stress has a --sun of its own", message);
+	}
+
+	// Their keys, what is seen of each in the scene, and how bright the sun is.
+	[Fact]
+	public void LightsOfTheSceneComeAndGo()
+	{
+		using var h = new RenderHarness(camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var (world, keyboard) = (h.App.GetWorld(), new KeyboardInput());
+		h.App.AddResource(keyboard);
+		h.App.AddPlugin(new AnimationPlugin()).AddPlugin(new EffectsPlugin { On = Effects.Sky | Effects.Light, Visibility = 80 }).AddPlugin(new EffectKeysPlugin())
+			.AddPlugin(new ScenePlugin { Target = new() { Image = h.Target }, Sun = 45 });
+		h.Frame();
+		foreach (var (key, effect, count) in new[] { (KeyCode.D0, Effects.Air, 0), (KeyCode.T, Effects.Shafts, 14), (KeyCode.R, Effects.Rect, 2), (KeyCode.P, Effects.Probes, 2) })
+		{
+			Assert.Equal((Effects.None, 0, 2000), State());
+			Press(key);
+			Assert.Equal((effect, count, effect == Effects.Air ? 8000 : 2000), State());
+			Press(key);
+		}
+		Assert.Equal((Effects.None, 0, 2000), State());
+		Assert.Empty(h.Errors);
+
+		(Effects On, int Seen, int Lux) State()
+		{
+			var (on, seen, lux) = (Effects.None, 0, 0f);
+			foreach (var (camera, _) in world.Query<Data<FreeCamera>>())
+			{
+				var it = world.Entity(camera.Ref);
+				on |= it.Has<AtmosphereSettings>() && it.Has<AtmosphereEnvironmentMapLight>() && !it.Has<Skybox>() && !it.Has<GeneratedEnvironmentMapLight>() ? Effects.Air : 0;
+				on |= it.Has<VolumetricFog>() ? Effects.Shafts : 0;
+			}
+			foreach (var (_, of, visible) in world.Query<Data<OfEffect, InheritedVisibility>>())
+			{
+				seen += visible.Ref.Value ? 1 : 0;
+				on |= visible.Ref.Value ? of.Ref.Effect : 0;
+			}
+			foreach (var (_, sun) in world.Query<Data<DirectionalLight>>())
+				lux = sun.Ref.Illuminance;
+			return (on, seen, (int)MathF.Round(lux));
+		}
+		void Press(KeyCode key)
+		{
+			keyboard.SetSnapshot([key]);
+			keyboard.Update(0);
+			h.Frame();
+			keyboard.SetSnapshot([]);
+			keyboard.Update(0);
 		}
 	}
 

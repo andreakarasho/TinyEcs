@@ -531,10 +531,10 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 			}
 			var world = at.IsValid() ? at.Ref.Value : Matrix4x4.CreateTranslation(0, -it.InnerRadius, 0);
 			var scale = new Vector3(world.M11, world.M12, world.M13).Length();
-			var isRight = it.InnerRadius > 0 && it.OuterRadius > it.InnerRadius && scale > 0 && ExtractedLight.IsFinite(it.GroundAlbedo) && ExtractedLight.IsFinite(world.Translation + new Vector3(it.OuterRadius * scale))
+			var isRight = it.InnerRadius > 0 && it.OuterRadius > it.InnerRadius && scale > 0 && ScatteringTerm.IsWithin(it.GroundAlbedo, 1) && ExtractedLight.IsFinite(world.Translation + new Vector3(it.OuterRadius * scale))
 				&& medium.Terms.Length <= MaxTerms;
 			foreach (ref readonly var term in medium.Terms.AsSpan())
-				isRight &= ExtractedLight.IsFinite(term.Absorption) && ExtractedLight.IsFinite(term.Scattering);
+				isRight &= term.IsRight(it.OuterRadius - it.InnerRadius);
 			if (!isRight && !_reported)
 			{
 				_reported = true;
@@ -659,25 +659,29 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 	private static Quaternion ToAir(Vector3 up)
 		=> up.Y < -0.99999f ? new(1, 0, 0, 0) : Quaternion.Normalize(new(Vector3.Cross(up, Vector3.UnitY), 1 + up.Y));
 
-	// A cube of the sky costs a filter of 60 passes: it is made anew when a sun moved by a quarter of a degree or is 2 percent brighter, or the camera is a twentieth higher.
+	// A cube of the sky costs a filter of 60 passes: it is made anew when its light is another one by about 2 percent, by where the suns are, how bright they are, and how high the camera is.
 	private bool MustDrawAround()
 	{
+		const float Farthest = 0.25f * MathF.PI / 180;
 		if (!_environment.Uses(Around))
 			return false;
 		ref readonly var now = ref _uniforms.Items[0];
-		var isSame = _aroundView.IsNotNull && _aroundIn != _images.FramesSent && IsMade() && now.SunCount == _aroundOf.Count && IsNear(_seen[0].Up, _aroundOf.Up)
-			&& MathF.Abs(now.Radius - _aroundOf.Radius) <= 0.05f * (now.Radius - now.Inner + 100);
+		var isSame = _aroundView.IsNotNull && _aroundIn != _images.FramesSent && IsMade() && now.SunCount == _aroundOf.Count && IsNear(_seen[0].Up, _aroundOf.Up, Farthest)
+			&& MathF.Abs(now.Radius - _aroundOf.Radius) <= MathF.Min(0.05f * (now.Radius - now.Inner + 100), (now.Outer - now.Inner) / 1000);
 		for (var i = 0; isSame && i < now.SunCount; i++)
 		{
 			var (a, b) = (now.Suns[i], _aroundOf.Suns[i]);
-			isSame = IsNear(a.Direction, b.Direction) && Vector3.Distance(a.Color, b.Color) <= 0.02f * a.Color.Length() && a.Size == b.Size;
+			isSame = IsNear(a.Direction, b.Direction, StepOf(a.Direction.Y)) && Vector3.Distance(a.Color, b.Color) <= 0.02f * a.Color.Length() && a.Size == b.Size;
 		}
 		if (!isSame)
 			_aroundOf = (now.Radius, now.SunCount, now.Suns, _seen[0].Up);
 		return !isSame;
 
-		// The square of 0.25 degrees. By the difference, as a cosine is not exact enough.
-		static bool IsNear(Vector3 a, Vector3 b) => Vector3.DistanceSquared(a, b) < 1.9e-5f;
+		// By the difference, as a cosine is not exact enough.
+		static bool IsNear(Vector3 a, Vector3 b, float most) => Vector3.DistanceSquared(a, b) < most * most;
+
+		// How far a sun may move: the lower it is, the faster the light goes. Farther than 18 degrees below the ground there is none left.
+		static float StepOf(float height) => height < -0.31f ? Farthest : Math.Clamp(0.015f * height, 0.01f * MathF.PI / 180, Farthest);
 	}
 
 	// Each side of a cube as a picture that the first camera takes.

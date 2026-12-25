@@ -692,6 +692,23 @@ public sealed class EnvironmentMapResourceTests : IDisposable
 		Assert.Equal(0, Frame());
 	}
 
+	[Fact]
+	public void ChangedIsFilteredIntoTheSameTextures()
+	{
+		Frame();
+		Assert.True(Maps.TryGet(_image, out var before));
+		_h.Images.GetMut(_image);
+		Assert.NotEqual(0, Frame());
+		Assert.True(Maps.TryGet(_image, out var after));
+		Assert.Equal(before, after);
+		// One with more pixels needs others.
+		_h.Images.Insert(_image, EnvironmentMapTests.CubeBy(128, direction => direction));
+		Assert.Equal(6 * 8 + 6, Frame());
+		Assert.True(Maps.TryGet(_image, out after));
+		Assert.Equal((8, false), (after.Levels, before.Specular == after.Specular));
+		Assert.Equal(0, Frame());
+	}
+
 	// Its smaller levels came a frame late, and the light is made from those.
 	[Fact]
 	public void MadeAgainWithItsMipmaps()

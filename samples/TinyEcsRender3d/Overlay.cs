@@ -18,7 +18,7 @@ struct EffectLabel
 sealed class OverlayPlugin : IPlugin
 {
 	private const float SecondsBetween = 0.5f;
-	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA", "Ambient occlusion", "TAA", "Motion blur", "Depth of field"];
+	private static readonly string[] s_effects = ["Sky", "Light of the sky", "Fog", "Bloom", "FXAA", "Ambient occlusion", "TAA", "Motion blur", "Depth of field", "Atmosphere", "Shafts of light", "Rectangle light", "Light probes"];
 
 	private struct Average
 	{
@@ -69,7 +69,7 @@ sealed class OverlayPlugin : IPlugin
 			foreach (var (label, text, effect) in labels)
 			{
 				var i = effect.Ref.Index;
-				text.Ref.Value = $"{i + 1}: {s_effects[i]} {(on.HasFlag((Effects)(1 << i)) ? "on" : "off")}";
+				text.Ref.Value = $"{EffectKeysPlugin.Keys[i].Name}: {s_effects[i]} {(on.HasFlag((Effects)(1 << i)) ? "on" : "off")}";
 				labels.SetChanged<Text>(label.Ref);
 			}
 		}).InStage(Stage.Update).Build();

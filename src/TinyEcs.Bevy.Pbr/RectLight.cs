@@ -96,6 +96,9 @@ internal sealed class RectLights(RenderDevice device) : IDisposable
 				Range = light.Ref.Range,
 				Layers = layers.IsValid() ? layers.Ref : new(),
 			};
+			// The shader takes it to shine to the other side of their cross product, which a mirrored one has in front.
+			if (Vector3.Dot(Vector3.Cross(rect.Right, rect.Up), new(world.M31, world.M32, world.M33)) < 0)
+				rect.Right = -rect.Right;
 			var area = 4 * rect.Right.Length() * rect.Up.Length();
 			rect.Color = light.Ref.Color.ToLinear().AsVector3() * (light.Ref.Intensity / (area * MathF.PI));
 			if (shown.Ref.Value && area > 0 && rect.Range > 0 && ExtractedLight.IsFinite(rect.Color) && ExtractedLight.IsFinite(rect.Center + rect.Right + rect.Up))

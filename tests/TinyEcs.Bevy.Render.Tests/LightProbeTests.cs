@@ -117,6 +117,20 @@ public sealed class LightProbeTests : LitScene
 		}
 	}
 
+	// Turned below a parent that is stretched: the picture turns with the box as far as a turn can say it, to where the far side of the box is.
+	[GpuFact]
+	public void TurnsInAStretchedParentToo()
+	{
+		Wall(s_mirror);
+		var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4);
+		var probe = Probe(_h.Images.Add(EnvironmentMapTests.CubeBy(64, ColorOf)), new() { Rotation = turn, Scale = new(40) }).Set(ParallaxCorrection.None);
+		World.Entity().Set(new Transform { Scale = new(3, 1, 1) }).AddChild(probe.ID);
+		Frame();
+		var turned = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan(3));
+		foreach (var (x, y) in new[] { (32, 32), (10, 20), (50, 44) })
+			Shows(ColorOf(Vector3.Transform(RayOf(x, y) with { Z = -RayOf(x, y).Z }, Quaternion.Conjugate(turned))), 0.02f, x, y);
+	}
+
 	// The same light from the camera and from a probe around everything, in every place that reads it.
 	[GpuTheory]
 	[InlineData("plain")]
@@ -349,6 +363,26 @@ public sealed class LightProbeResourceTests : IDisposable
 		Assert.Equal(0, LiveOf(Maps));
 		// But for the images, the layouts and the buffers.
 		Assert.DoesNotContain(_device.Live.Except(before), name => name.Contains(" lights") || name.Contains("environment map of"));
+	}
+
+	// With all places taken, another picture has the place of the one that it is there instead of, and no other is drawn again.
+	[Theory]
+	[InlineData(4)]
+	[InlineData(42)]
+	public void AnotherPictureTakesThePlaceOfTheLast(int count)
+	{
+		var probes = Enumerable.Range(0, count).Select(_ => Probe()).ToArray();
+		Frame(Filter);
+		var before = _device.Live.Count(name => name.StartsWith(Maps));
+		var maps = _h.Render.App.GetResource<EnvironmentMaps>();
+		var room = maps.Probes;
+		_h.Images.GetMut(World.Get<GeneratedEnvironmentMapLight>(probes[2].ID).EnvironmentMap);
+		Assert.Equal(6 * 9 + 6, Frame(Filter));
+		World.Get<GeneratedEnvironmentMapLight>(probes[1].ID).EnvironmentMap = Sky();
+		Assert.Equal(6 * 9 + 6, Frame(Filter));
+		Assert.Equal(0, Frame(Filter));
+		Assert.Equal((room, before), (maps.Probes, _device.Live.Count(name => name.StartsWith(Maps))));
+		Assert.All(probes, probe => Assert.True(maps.TryGetSlot(probe.ID, out _, out _)));
 	}
 
 	[Fact]

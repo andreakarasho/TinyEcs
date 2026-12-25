@@ -93,6 +93,13 @@ public sealed class RectLightTests : LitScene
 		light.Set(Transform.FromXYZ(0, 0, 2).LookingAt(new(0, 0, 9), Vector3.UnitY)); // away
 		Frame();
 		Assert.Equal(Black, Pixel());
+		// Mirrored it shines to where its -Z points still.
+		light.Set(Transform.FromXYZ(0, 0, 2) with { Scale = new(-1, 1, 1) });
+		Frame();
+		Assert.Equal(lit, Pixel());
+		light.Set(Transform.FromXYZ(0, 0, 2) with { Scale = new(1, 1, -1) });
+		Frame();
+		Assert.Equal(Black, Pixel());
 		light.Set(Transform.FromXYZ(0, 0, 2)).Set(Visibility.Hidden);
 		Frame();
 		Assert.Equal(Black, Pixel());

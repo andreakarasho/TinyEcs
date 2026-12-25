@@ -488,8 +488,9 @@ app.GetResource<SdlWindow>().Dispose();
 - What is translucent is drawn from the farthest to the nearest, by the middle of each mesh. Two that go through each other, or a large one around
   a small one, can come out in the wrong order.
 
-The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
+The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9, 0, T, R and P turn its effects on and off, and so
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes` with those you name, or `all`: `air` is an [atmosphere](#atmosphere), `shafts` are of [light in haze](#fog-in-a-box-and-shafts-of-light), `rect` is a [panel that shines](#light-from-rectangles)
+and `probes` are [surroundings of a place](#light-probes). `--effects air,light,bloom --sun 3` is a sunset, with the sun 3 degrees high. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -526,6 +527,7 @@ commands.Spawn()
 - It is not seen itself, and casts no shadow. Put a `Rectangle` with an `Emissive` material there, a little behind it.
 - The 16 that are nearest to a camera and reach into its view shine for it; more are reported once. Unlike lamps, each of them costs something in every pixel that is lit, however short its `Range` is.
 - As in Bevy, anisotropy does not bend what they mirror, and they do not shine through leaves and other thin things. The reflection is an approximation: seen from aside, in what is neither smooth nor rough, it is a few hundredths off.
+  Rough metal is darker under them than under a lamp of the same light: the part that is mirrored more than once, which lamps, probes and the sky have, is missing, as in Bevy.
 
 ### Many lamps
 
@@ -662,7 +664,7 @@ commands.Spawn()
   the distance. The picture is taken from the middle of the box, and turns with it.
 - The picture is a cube, as [the sky](#a-sky-and-the-light-from-it) has: made from a panorama, or by a program. The engine does not take it by itself, and neither does Bevy.
 - Of all probes the 8 nearest that a camera sees count, and each costs a little in every pixel that is lit. On a GPU that cannot read arrays of cubes they mirror nothing, which is reported.
-- All of them share maps of 256 pixels a side, about 4 MB for each picture, and there can be 42 different pictures: the others are left out, which is reported.
+- All of them share maps of 256 pixels a side, about 4 MB for each picture, and there can be 42 different pictures: the others are left out, which is reported. A GPU without the memory for them reports that too, and then none of the probes shines.
 - What the first probe adds to the shaders is compiled when it comes, for each kind of material: on DirectX 12 that takes about a second again. A probe that is there from the start, however small or far away, avoids it later. Without one nothing is added.
 - Other than in Bevy, a probe without a camera's map fades to nothing at its side, and it does not bend what it mirrors where the box is longer than wide.
 
@@ -749,16 +751,19 @@ commands.Spawn()
 - **Daylight is bright**: give the sun 130,000 lux and the camera an `Exposure` of 12 to 15 by day and 6 to 9 at dusk. With the default of both the sky is nearly black.
 - `SunDisk`, beside a `DirectionalLight`, says how large the sun is in the sky, and how bright. Without one it is as the earth sees it; `SunDisk.Off` leaves it out.
 - `AtmosphereEnvironmentMapLight` lights from the sky, where [an image](#a-sky-and-the-light-from-it) does otherwise, on a camera or a [light probe](#light-probes). All of them have the sky at the place of the first camera with `AtmosphereSettings`. It is made
-  anew when a sun has moved by a quarter of a degree, which costs a filter of 60 small passes; with a sun that stands still, nothing.
+  anew as soon as its light is about 2% another one: when a high sun has moved by a quarter of a degree, and down to a hundredth of one while it is low or has just set, so that dusk has no steps. Each time costs a filter of 60 small passes, 1 to 2
+  milliseconds. A day of 20 minutes pays that in every third frame of dusk, and every 50 frames at noon; a sun that stands still pays nothing.
+- On a light probe the sky stays above however its box is turned. In Bevy it turns with the box.
 - Where the ground ends the view and no mesh is, it has the `GroundAlbedo`. A [`Skybox`](#a-sky-and-the-light-from-it) of the camera is seen through the air: stars at night.
 - **Another air**: a `ScatteringMedium` is an asset with up to 8 terms, each with how much it swallows and sends elsewhere per metre, a `Falloff` by height and a `PhaseFunction`. `ScatteringMedium.Earth.WithDensityMultiplier(3)` is that of the earth, but thicker.
-  Give it to `Atmosphere.Earth(medium)` or `Atmosphere.Mars(medium)`. For a change add another one: that is noticed.
+  Give it to `Atmosphere.Earth(medium)` or `Atmosphere.Mars(medium)`. For a change add another one: that is noticed. One that makes no sense, as with less than nothing of something or a `Falloff.Exponential(0)`, leaves out the
+  whole air, which is reported once.
 - `FogEnabled = false` on a `StandardMaterial` takes the air before it away too. [Volumes of fog](#fog-in-a-box-and-shafts-of-light) lie over the air, and what is drawn in 2D and gizmos have none.
 - Mountains cast no shadows into the air. From above the end of the air it looks as from there. An orthographic camera sees none of it.
 - What lies between the camera and a thing is known up to `AerialViewLutMaxDistance`, 32 kilometres; what is farther away has no more of it.
 - What it adds to the lit shaders is compiled when a camera first sees it, as with light probes. A camera without `AtmosphereSettings` sees none of it, and its suns are as bright as they say.
-- Bevy differs in this: `Hdr` is not needed here, but a sky without it has little to tell between bright and white. There is one `Atmosphere` in a world, that of the lowest entity, where Bevy takes the nearest. The sizes of the tables are fixed, and
-  `AtmosphereMode.Raymarched`, and terms that take their numbers from a curve or a texture, are not there.
+- Bevy differs in this: `Hdr` is not needed here, but a sky without it has little to tell between bright and white. There is one `Atmosphere` in a world, that of the lowest entity, where Bevy takes the nearest. The sizes of the tables are fixed, that of the sky that lights
+  too: 128 pixels a side, which Bevy's `AtmosphereEnvironmentMapLight.Size` says. That sky never lights what has a lightmap, as with `AffectsLightmappedMeshDiffuse` off in Bevy. `AtmosphereMode.Raymarched`, and terms that take their numbers from a curve or a texture, are not there.
 
 ### StandardMaterial
 
@@ -2541,7 +2546,7 @@ The four effects with a [prepass](#the-prepass), on the same machine with .NET 1
 | `ssao,taa` | 6.01 ms | 6.19 ms |
 | `ssao,dof` | 5.70 ms | 5.93 ms |
 | `ssao,taa,motion-blur,dof` | 6.75 ms | 7.02 ms |
-| `all`, the nine | 8.05 ms | 8.54 ms |
+| `sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` | 8.05 ms | 8.54 ms |
 
 In earlier runs `fxaa` took 4.43 and 4.53 ms, and `fxaa,motion-blur` 3.69 and 3.87 ms. `taa` and `fxaa,motion-blur` are faster than `fxaa` alone because the prepass spares the light on what is hidden, about 1.1 ms here. With 10,000 cubes in 2400x1350,
 where the CPU sets the pace, a prepass made no difference that could be told from chance.
