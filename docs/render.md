@@ -1752,7 +1752,8 @@ app.AddSystem((Query<Data<Player, Transform>> players, Query<View<Gamepad>> pads
 - **Rumble.** Rumbles at the same time add up, to 1 at most. `GamepadRumbleRequest.Stop(pad)` ends all of them. A pad without motors ignores them.
 - **A joystick that SDL does not know as a gamepad**, such as a flight stick, is not there. SDL reads the mapping of an unusual pad from the environment variable
   `SDL_GAMECONTROLLERCONFIG`.
-- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights, the battery, and moving the focus of the UI with a pad.
+- Not there: paddles, touchpads and other extra buttons (Bevy's `Other`), an event for each button and axis, sensors, lights and the battery.
+- `DirectionalNavigationPlugin` moves the focus of the UI with a pad: see [ui.md](ui.md#arrows-and-gamepads-directionalnavigationplugin).
 
 A stick at rest is never quite at 0. `GamepadSettings`, on the entity of the pad, says what counts, with the defaults of Bevy:
 

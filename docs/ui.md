@@ -717,6 +717,51 @@ letter) drops the frame's typed text. All marks clear in `Update`. A host whose
 own input adapter owns a `KeyboardInput` registers THAT instance before adding
 the plugin (`InputPlugin` never overwrites one), so consumes are shared both ways.
 
+`InputFocusVisible { Value }`, a resource, says whether to draw a frame around the focused
+element: true once Tab or a direction moved the focus, false again when an element is pressed.
+The library draws none.
+
+### Arrows and gamepads (`DirectionalNavigationPlugin`)
+
+Moves the focus to what lies in a direction, with the arrow keys, the d-pad and the left stick.
+No other plugin adds it: a game that uses arrows and the pad for itself does not want it all the
+time.
+
+```csharp
+app.AddPlugin(new UiFocusPlugin());
+app.AddPlugin(new DirectionalNavigationPlugin());
+
+commands.Spawn().InsertBundle(new UiNodeBundle(node)).InsertBundle(new UiControl())
+    .Insert(new Button()).Insert(new TabIndex(0)).Insert(new AutoFocus());   // the first of the menu
+```
+
+- It goes to every element with a `TabIndex` of 0 or more, or with `AutoDirectionalNavigation`,
+  which Bevy asks of all. Not to hidden and disabled ones, nor out of an open `UiModal` or a modal
+  `TabGroup`. What it finds is scrolled into view.
+- **While nothing has the focus nothing moves**, and the game gets the keys. While an element has
+  it, the arrows are consumed, unless it has `UiFocusPassthrough`; then this plugin does nothing.
+- Held down it goes on after 400 ms, every 100 ms, also while the game is paused.
+- A widget keeps the arrows it uses (`UiKeyCapture`): of a list, a slider, tabs. Tab leaves it. As a
+  pad has no Tab, it moves a slider along its axis and a list or a menu up and down, and leaves them
+  in the other directions.
+- The south button (A) sends a `UiClick`. The east one (B) closes an open menu that has the focus.
+  Otherwise "back" is up to the game, which reads `Gamepad` as always; the pad has no "consume", so a
+  game that also jumps with A asks `InputFocus` first.
+
+The nearest element is found as in Bevy, by the gap between the two and how straight it lies.
+`AutoNavigationConfig` has Bevy's three settings (`MinAlignmentFactor`, `MaxSearchDistance`,
+`PreferAligned`). Where that is not what you want, say the way yourself; it goes first:
+
+```csharp
+map.Value.AddLoopingEdges([play, options, quit], CompassOctant.South);   // ResMut<DirectionalNavigationMap>
+map.Value.BlockEdge(quit, CompassOctant.East);
+```
+
+To move it with other keys, take the system parameter `AutoDirectionalNavigator` and call
+`Navigate(CompassOctant.NorthEast)`: it knows eight directions.
+
+What differs from Bevy: there the keys and buttons are in an example only; here they are in the plugin.
+
 ## Text editing (`UiTextEditPlugin`)
 
 One stb_textedit editor, `ActiveTextEdit`, serves whichever field holds

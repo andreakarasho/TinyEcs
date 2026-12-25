@@ -40,6 +40,14 @@ public sealed class InputFocus
 	public void Clear() => Entity = 0;
 }
 
+/// <summary>Resource: whether to show which element has the <see cref="InputFocus"/>. True once Tab or a direction moved it, false again when an element is pressed. The library shows
+/// nothing by itself: it is for what draws the frame around a <see cref="Focused"/> element.</summary>
+public sealed class InputFocusVisible
+{
+	/// <summary>False unless set.</summary>
+	public bool Value;
+}
+
 /// <summary>A left press on this entity, or on what it holds, gives it <see cref="InputFocus"/>; a press on another
 /// element takes it away again.</summary>
 public struct Focusable;
@@ -128,11 +136,13 @@ public sealed class UiFocusPlugin : IPlugin
 	public void Build(App app)
 	{
 		if (!app.HasResource<InputFocus>()) app.AddResource(new InputFocus());
+		if (!app.HasResource<InputFocusVisible>()) app.AddResource(new InputFocusVisible());
 		app.AddPlugin(new InputPlugin());
 
 		app.AddSystem((
 				Commands commands,
 				ResMut<InputFocus> focus,
+				ResMut<InputFocusVisible> visible,
 				ResMut<KeyboardInput> kb,
 				EventReader<CharInput> chars,
 				Query<Data<EditableText>> editables,
@@ -140,7 +150,11 @@ public sealed class UiFocusPlugin : IPlugin
 				Query<Data<UiFocusPassthrough>> passthrough,
 				TabStops stops,
 				Query<Data<UiKeyCapture>> keyCapture) =>
-				Dispatch(commands, focus, kb, chars, editables, multilines, passthrough, stops, keyCapture))
+			{
+				var before = focus.Value.Entity;
+				Dispatch(commands, focus, kb, chars, editables, multilines, passthrough, stops, keyCapture);
+				visible.Value.Value |= focus.Value.Entity != before; // by Tab
+			})
 			.InStage(Stage.First)
 			.Label(DispatchLabel)
 			.SingleThreaded()
@@ -152,8 +166,9 @@ public sealed class UiFocusPlugin : IPlugin
 			.SingleThreaded()
 			.Build();
 
-		app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, Query<Data<Focusable>>, Query<Data<UiFocusPassthrough>>, Query<Data<TinyEcs.Parent>>>((t, focus, focusables, passthrough, parents) =>
+		app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, ResMut<InputFocusVisible>, Query<Data<Focusable>>, Query<Data<UiFocusPassthrough>>, Query<Data<TinyEcs.Parent>>>((t, focus, visible, focusables, passthrough, parents) =>
 		{
+			visible.Value.Value = false;
 			if (Widgets.WidgetTree.Nearest(t.EntityId, focusables, parents) is var target and not 0)
 				focus.Value.Entity = target;
 			// A text field keeps its own rules.
@@ -237,7 +252,7 @@ public sealed class UiFocusPlugin : IPlugin
 
 	// The focused entity's own capture plus its ancestors': a FocusedKey bubbles,
 	// so a menu item's Up/Down is the menu's to handle (and to claim).
-	private static UiKeys WidgetKeys(ulong target, Query<Data<UiKeyCapture>> keyCapture, Query<Data<TinyEcs.Parent>> parents)
+	internal static UiKeys WidgetKeys(ulong target, Query<Data<UiKeyCapture>> keyCapture, Query<Data<TinyEcs.Parent>> parents)
 	{
 		var keys = UiKeys.None;
 		var e = target;
@@ -317,7 +332,7 @@ public sealed class UiFocusPlugin : IPlugin
 /// none is).</summary>
 public sealed class TabStops : CompositeSystemParam
 {
-	private readonly Query<Data<TabIndex>> _tabbable;
+	internal readonly Query<Data<TabIndex>> Tabbable;
 	private readonly Query<Data<TabGroup>> _groups;
 	internal readonly Query<Data<TinyEcs.Parent>> Parents;
 	private readonly Query<Data<TinyEcs.Children>> _children;
@@ -332,7 +347,7 @@ public sealed class TabStops : CompositeSystemParam
 
 	public TabStops()
 	{
-		_tabbable = Add(new Query<Data<TabIndex>>());
+		Tabbable = Add(new Query<Data<TabIndex>>());
 		_groups = Add(new Query<Data<TabGroup>>());
 		Parents = Add(new Query<Data<TinyEcs.Parent>>());
 		_children = Add(new Query<Data<TinyEcs.Children>>());
@@ -352,18 +367,12 @@ public sealed class TabStops : CompositeSystemParam
 	/// to from <paramref name="current"/>; 0 when there is nowhere to go.</summary>
 	public ulong Next(ulong current, bool back)
 	{
-		var currentGroup = current != 0 ? GroupOf(current, out _) : 0;
-		var modal = false;
-		if (currentGroup != 0 && _groups.TryGet(currentGroup, out var groupRow))
-		{
-			var (_, g) = groupRow;
-			modal = g.Ref.Modal;
-		}
+		var modalGroup = ModalGroupOf(current);
 		var stops = new List<Stop>();
-		foreach (var (ent, idx) in _tabbable)
+		foreach (var (ent, idx) in Tabbable)
 		{
 			var group = GroupOf(ent.Ref, out var order);
-			if (idx.Ref.Value < 0 || modal && group != currentGroup || _disabled.Contains(ent.Ref) || Hidden(ent.Ref) || !RovingStop(ent.Ref))
+			if (idx.Ref.Value < 0 || modalGroup != 0 && group != modalGroup || _disabled.Contains(ent.Ref) || Hidden(ent.Ref) || !RovingStop(ent.Ref))
 				continue;
 			stops.Add(new Stop(ent.Ref, group, order, idx.Ref.Value, PathOf(ent.Ref)));
 		}
@@ -382,7 +391,20 @@ public sealed class TabStops : CompositeSystemParam
 		return stops[(at + (back ? n - 1 : 1)) % n].Entity;
 	}
 
-	private ulong ParentOf(ulong entity)
+	/// <summary>The group around an entity that Tab does not leave; 0 for none.</summary>
+	internal ulong ModalGroupOf(ulong entity)
+	{
+		var group = entity != 0 ? GroupOf(entity, out _) : 0;
+		if (group == 0 || !_groups.TryGet(group, out var row)) return 0;
+		var (_, g) = row;
+		return g.Ref.Modal ? group : 0;
+	}
+
+	/// <summary>Whether an entity is shown, enabled and in a modal group, if there is one.</summary>
+	internal bool IsReachable(ulong entity, ulong modalGroup)
+		=> !_disabled.Contains(entity) && !Hidden(entity) && (modalGroup == 0 || GroupOf(entity, out _) == modalGroup);
+
+	internal ulong ParentOf(ulong entity)
 	{
 		if (!Parents.TryGet(entity, out var row)) return 0;
 		var (_, p) = row;
