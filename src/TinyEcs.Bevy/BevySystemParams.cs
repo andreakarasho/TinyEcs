@@ -413,9 +413,33 @@ public class Commands : ISystemParam
 	// not per-frame hot loops.
 	private TinyEcs.World World => _app!.GetWorld();
 
+	// Set while FindIn runs.
+	[ThreadStatic] private static List<Commands>? _found;
+
+	/// <summary>
+	/// Initializes the parameters of a system or an observer, and returns all <see cref="Commands"/> that were among them: also
+	/// those inside of other parameters, which nobody else could know of. Who runs it applies them afterwards.
+	/// </summary>
+	internal static Commands[] FindIn(Action initialize)
+	{
+		var outer = _found;
+		var found = _found = [];
+		try
+		{
+			initialize();
+		}
+		finally
+		{
+			_found = outer;
+		}
+		return found.ToArray();
+	}
+
 	public void Initialize(App app)
 	{
 		_app = app;
+		if (_found is { } found && !found.Contains(this))
+			found.Add(this);
 	}
 
 	public void Fetch(App app)
@@ -1655,12 +1679,12 @@ public class ParameterizedSystem : ISystem
 		if (!_initialized)
 		{
 			// Initialize all parameters once
-			foreach (var param in _parameters)
+			_commands = Commands.FindIn(() =>
 			{
-				param.Initialize(_app);
-			}
+				foreach (var param in _parameters)
+					param.Initialize(_app!);
+			});
 			_fetch = Array.ConvertAll(_parameters, p => (Action<App>)p.Fetch);
-			_commands = _parameters.OfType<Commands>().ToArray();
 			_initialized = true;
 		}
 

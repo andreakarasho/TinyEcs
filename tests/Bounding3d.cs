@@ -144,6 +144,30 @@ public class Bounding3dTests
 		Assert.True(new RayCast3d(Vector3.Zero, new Vector3(1, 0, 0), 100).Intersects(s));
 	}
 
+	[Theory]
+	[InlineData(1e-45f)]
+	[InlineData(1e-20f)]
+	[InlineData(1e20f)]
+	[InlineData(float.MaxValue)]
+	public void ADirectionMayHaveAnyLength(float length)
+	{
+		var ray = new RayCast3d(Vector3.Zero, new Vector3(length, -length, 0), 100);
+		Near(new Vector3(1, -1, 0) / MathF.Sqrt(2), ray.Direction);
+		Near(4 * MathF.Sqrt(2), ray.AabbIntersectionAt(new(new Vector3(5, -5, 0), Vector3.One))!.Value);
+	}
+
+	// It has no direction and no length: it hits what it is in.
+	[Fact]
+	public void ADefaultRayHitsNothingElsewhere()
+	{
+		var box = new Aabb3d(new Vector3(5, 0, 0), Vector3.One);
+		var round = new BoundingSphere(new Vector3(5, 0, 0), 1);
+		Assert.Null(default(RayCast3d).AabbIntersectionAt(box));
+		Assert.Null(default(RayCast3d).SphereIntersectionAt(round));
+		Assert.Null(default(AabbCast3d).AabbCollisionAt(box));
+		Assert.Equal(0, default(RayCast3d).AabbIntersectionAt(new(Vector3.Zero, Vector3.One)));
+	}
+
 	// Against small steps along the way.
 	[Fact]
 	public void CastsFindWhatStepsFind()

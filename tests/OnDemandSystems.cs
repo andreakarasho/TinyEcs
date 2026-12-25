@@ -276,6 +276,104 @@ public class OnDemandSystemTests
 		Assert.Equal(["1", "2"], app.GetResource<Log>().Lines);
 	}
 
+	private readonly record struct Hit(int Damage);
+
+	[Fact]
+	public void ItSeesTheEventsSentBeforeItWasAskedFor()
+	{
+		var app = NewApp();
+		var forward = app.RegisterSystem((EventReader<Hit> hits, EventWriter<string> names, ResMut<Log> log) =>
+		{
+			foreach (var hit in hits)
+			{
+				log.Value.Lines.Add($"{hit.Damage}");
+				names.Send($"name {hit.Damage}");
+			}
+		});
+		var next = app.RegisterSystem((EventReader<string> names, ResMut<Log> log) => log.Value.Lines.AddRange(names.Read()));
+		var frame = 0;
+		app.AddSystem((EventWriter<Hit> hits, Commands commands) =>
+		{
+			if (frame++ > 0)
+				return;
+			hits.Send(new(7));
+			commands.RunSystem(forward);
+			commands.RunSystem(next);
+		}).InStage(Stage.Update).Build();
+
+		app.Update();
+
+		Assert.Equal(["7", "name 7"], app.GetResource<Log>().Lines);
+	}
+
+	[Fact]
+	public void AnObserverOfADespawnOnExitCanAsk()
+	{
+		var app = NewApp();
+		app.AddState(Screen.Menu);
+		app.GetWorld().Entity().Set(new Health()).Set(new DespawnOnExit<Screen>(Screen.Menu));
+		var id = app.RegisterSystem((ResMut<Log> log) => log.Value.Lines.Add("asked"));
+		app.AddObserver<OnRemove<Health>, Commands>((_, commands) => commands.RunSystem(id));
+		app.AddSystem((ResMut<Log> log) => log.Value.Lines.Add("enter")).OnEnter(Screen.Game).Build();
+		app.Update();
+
+		app.QueueState(Screen.Game);
+		app.Update();
+
+		Assert.Equal(["asked", "enter"], app.GetResource<Log>().Lines);
+	}
+
+	[Fact]
+	public void WhatStartupAsksForRunsInStartup()
+	{
+		var app = NewApp();
+		var id = app.RegisterSystem((ResMut<Log> log) => log.Value.Lines.Add("asked"));
+		app.AddSystem((Commands commands) => commands.RunSystem(id)).InStage(Stage.Startup).Build();
+
+		app.RunStartup();
+
+		Assert.Equal(["asked"], app.GetResource<Log>().Lines);
+	}
+
+	private static void AskedForNow(ResMut<Log> _) => Thread.Sleep(2);
+
+	[Fact]
+	public void TheProfilerHasThem()
+	{
+		var app = NewApp();
+		var report = new SystemProfileReport();
+		app.AddResource(report);
+		var profiler = app.GetResource<SystemProfiler>();
+		profiler.Enabled = true;
+		profiler.ReportIntervalSeconds = 0;
+		profiler.SpikeThresholdMs = 0.001;
+		var id = app.RegisterSystem<ResMut<Log>>(AskedForNow);
+		var ask = true;
+		app.AddSystem((Commands commands) =>
+		{
+			if (ask)
+				commands.RunSystem(id);
+		}).InStage(Stage.Update).Build();
+		string Lines()
+		{
+			app.Update();
+			var text = "";
+			while (report.TryRead(out var line))
+				text += line;
+			return text;
+		}
+
+		const string name = $"{nameof(OnDemandSystemTests)}.{nameof(AskedForNow)}";
+		Lines(); // begins the first window
+		var both = Lines();
+		Assert.Contains($"{name} [on demand]\n", both); // the table
+		Assert.Contains($"{name}[on demand]=", both); // the slow frame, which comes after the table
+		ask = false;
+		Assert.DoesNotContain(name, Lines());
+		ask = true;
+		Assert.Contains($"{name} [on demand]\n", Lines());
+	}
+
 	[Fact]
 	public void AWarmRunAllocatesNothing()
 	{

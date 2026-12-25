@@ -144,6 +144,46 @@ public class Bounding2dTests
 		Assert.True(new RayCast2d(Vector2.Zero, new Vector2(1, 0), 100).Intersects(s));
 	}
 
+	[Theory]
+	[InlineData(1e-45f)]
+	[InlineData(1e-20f)]
+	[InlineData(1e20f)]
+	[InlineData(float.MaxValue)]
+	public void ADirectionMayHaveAnyLength(float length)
+	{
+		var ray = new RayCast2d(Vector2.Zero, new Vector2(length, -length), 100);
+		Near(new Vector2(1, -1) / MathF.Sqrt(2), ray.Direction);
+		Near(4 * MathF.Sqrt(2), ray.AabbIntersectionAt(new(new Vector2(5, -5), Vector2.One))!.Value);
+	}
+
+	// It has no direction and no length: it hits what it is in.
+	[Fact]
+	public void ADefaultRayHitsNothingElsewhere()
+	{
+		var box = new Aabb2d(new Vector2(5, 0), Vector2.One);
+		var round = new BoundingCircle(new Vector2(5, 0), 1);
+		Assert.Null(default(RayCast2d).AabbIntersectionAt(box));
+		Assert.Null(default(RayCast2d).CircleIntersectionAt(round));
+		Assert.Null(default(AabbCast2d).AabbCollisionAt(box));
+		Assert.Equal(0, default(RayCast2d).AabbIntersectionAt(new(Vector2.Zero, Vector2.One)));
+	}
+
+	// The example of the docs, for something that stands still.
+	[Theory]
+	[InlineData(0, null)]
+	[InlineData(100, 1.5f)]
+	public void HowFarABallCanGo(float speed, float? expected)
+	{
+		var (position, velocity, dt) = (Vector2.Zero, new Vector2(speed, 0), 0.1f);
+		var blast = new BoundingCircle(new(5, 0), 3);
+
+		var ball = new BoundingCircle(Vector2.Zero, 0.5f);
+		float? free = velocity == Vector2.Zero ? null
+			: new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
+
+		Assert.Equal(expected, free);
+	}
+
 	// Against small steps along the way.
 	[Fact]
 	public void CastsFindWhatStepsFind()

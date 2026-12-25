@@ -175,8 +175,8 @@ app.AddObserver<On<Drunk>, Commands>((potion, commands) =>
 ```
 
 - `In<T>`, the first parameter, is what the run was given. For several values take a struct or a tuple.
-- `commands.RunSystem` runs it where commands apply: at the end of the stage, or at an `ApplyDeferred`. It sees what was queued
-  until there, runs alone, and the next one asked for sees its commands. One that always asks for itself never ends.
+- `commands.RunSystem` runs it where commands apply: at the end of the stage, or at an `ApplyDeferred`. It sees what was queued and
+  which events were sent until there, runs alone, and the next one asked for sees its commands. One that always asks for itself never ends.
 - Outside of the app's own systems, `app.RunSystem(id)` and `app.RunSystemWith(id, input)` run it at once, with its commands and observers.
 - `app.RunSystemOnce((Query<Data<Health>> all) => ...)` needs no id: for tests and for setting up.
 - `app.UnregisterSystem(id)` takes it away; to run it is an error then.
@@ -420,6 +420,7 @@ app.AddSystem((RemovedComponents<Burning> removed, Commands commands) =>
 - Commands apply at the end of a stage: a later stage sees the removal in the same frame, an earlier one in the next.
 - The entity may be gone, or have the component again. For the value it had, observe `OnRemove<T>`.
 - Types that no system asks for are not recorded.
+- In a parameter of your own that is no `CompositeSystemParam` it sees only what is removed after the first run of its system.
 
 ### States — `Res<State<T>>` / `ResMut<NextState<T>>`
 
@@ -520,9 +521,10 @@ app.AddSystem((PhysicsParams p) =>
 
 Implement `ISystemParam` directly (`Initialize(App)`, `Fetch(App)`,
 `GetAccess()`) only if you need behavior the composite base can't express.
+Pass each of the three on to every inner param: `Commands` apply only if they got their
+`Initialize`, and `GetAccess` keeps two systems that conflict from running at once.
 
-See `samples/MyBattleground/CompositeParamExample.cs` and the widgets in
-`src/TinyEcs.Bevy.UI/Widgets/` for full examples.
+See the widgets in `src/TinyEcs.Bevy.UI/Widgets/` for full examples.
 
 ## Time
 
@@ -677,6 +679,8 @@ var y = ease.Ease(0.5f);
   and `Linear`. A curve has `Position`, `Velocity` and `Acceleration`.
 - A segment takes the time 1 however long it is, so the speed along the way changes from one to the next.
 
+Not as in Bevy: `ElasticIn`, `ElasticOut` and `ElasticInOut` begin at 0 and end at 1 exactly, where Bevy's formulas miss by up to 1/2000.
+
 Not there: NURBS and Bevy's `Curve` trait with its combinators. Curves for animations of models are those of [animation.md](animation.md).
 
 ## Bounding shapes and casts
@@ -693,7 +697,8 @@ float? distance = new RayCast2d(gun, forward, 100).AabbIntersectionAt(player);
 
 // The same for something that has a size itself: how far a ball can go.
 var ball = new BoundingCircle(Vector2.Zero, 0.5f);
-float? free = new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
+float? free = velocity == Vector2.Zero ? null       // a cast needs a direction
+    : new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
 ```
 
 | 2D | 3D |
@@ -710,6 +715,7 @@ float? free = new BoundingCircleCast(ball, position, velocity, velocity.Length()
   entity: `new Aabb3d(aabb.Center, aabb.HalfExtents).TransformedBy(...)`, scaled before. For hits of the triangles see `MeshRayCast` in [render.md](render.md).
 
 It is no physics: nothing keeps things apart. The shapes to draw or to ask (Bevy's primitives) have no `aabb_2d` here.
+Not as in Bevy: `ClosestPoint` of a circle or a sphere is right wherever its center is; Bevy 0.20 gives the right point only for one at the origin.
 
 ## Component bundles
 
@@ -1028,7 +1034,7 @@ entity_count:  212.000000   (avg 210.350000)
 - A value for a path that nobody registered, or whose diagnostic has `IsEnabled = false`, is ignored.
 - Frame times go by the clock of the host (`Time.Real`), also while the game is paused. The host has to write `Time`, see [Time](#time).
 - `LogDiagnosticsPlugin` has `WaitDuration`, `Filter` and `WriteLine`. The first two can be changed later: `ResMut<LogDiagnosticsState>`.
-- How long each system takes: run with the environment variable `TINYECS_PROFILE=1` (`SystemProfiler`).
+- How long each system of a stage and each [on demand](#systems-on-demand) takes: run with the environment variable `TINYECS_PROFILE=1` (`SystemProfiler`).
 
 Not as in Bevy: paths are strings, there is no `Diagnostics` parameter, and nothing about the processor and the memory of the machine.
 

@@ -168,6 +168,8 @@ internal interface IStateChangeDetector
 	void Detect();
 	void Exit();
 	void Enter();
+	/// <summary>Records what was entered as what the next frame compares with. What was set since is a change of that frame.</summary>
+	void Settle();
 }
 
 internal class AppState
@@ -187,7 +189,7 @@ internal class AppState
 	public ConcurrentDictionary<Type, object> PreviousStates { get; } = new();
 	public HashSet<Type> StatesProcessedThisFrame { get; } = new();
 	// Set since the last frame's end, where Previous catches up with Current.
-	public List<Type> StatesSet { get; } = new();
+	public HashSet<Type> StatesSet { get; } = new();
 	public List<IStateChangeDetector> StateChangeDetectors { get; } = new();
 	public Dictionary<Type, IQueuedStateTransition> PendingStateChanges { get; } = new();
 }
@@ -219,6 +221,10 @@ public sealed class State<TState> where TState : struct, Enum
 	/// <summary>False only for a computed state or a sub-state while it is not there.</summary>
 	public bool Exists => _app.HasState<TState>();
 
+	/// <summary>
+	/// What it was before the last change, or its value when there was none. It throws when <see cref="Exists"/> is false,
+	/// but for the frame in which a computed state or a sub-state ends.
+	/// </summary>
 	public TState Previous => _app.GetPreviousState<TState>() ?? _app.GetState<TState>();
 	public bool IsChanged => _app.StateChanged<TState>();
 	public bool IsQueued => _app.HasQueuedState<TState>();
@@ -1465,12 +1471,23 @@ public partial class App
 			if (_app._onExitSystems.TryGetValue((typeof(TState), previous), out var systems))
 				RunTransitionBatch(_app, _app._world, systems);
 			DespawnOnExit<TState>.Despawn(_app._world, previous);
+			_app.RunAskedSystems();
 		}
 
 		public void Enter()
 		{
 			if (_current is { } current && _app._onEnterSystems.TryGetValue((typeof(TState), current), out var systems))
 				RunTransitionBatch(_app, _app._world, systems);
+		}
+
+		public void Settle()
+		{
+			var appState = _app._appState;
+			appState.StatesSet.Remove(typeof(TState));
+			if (_current is { } entered)
+				appState.PreviousStates[typeof(TState)] = entered;
+			else if (_previous != null)
+				appState.PreviousStates.TryRemove(typeof(TState), out _);
 		}
 
 		// One deferred scope per OnExit / OnEnter batch, flushed at its end (Bevy applies
@@ -1566,6 +1583,15 @@ public partial class App
 				accounted += sms;
 				rows.Add((d.ProfName, stage.Name, sms));
 			}
+		}
+		foreach (var asked in _profiledOnDemand)
+		{
+			var d = asked.Descriptor;
+			if (d.ProfFrameId != ProfFrameId || d.ProfFrameTicks == 0)
+				continue;
+			var sms = d.ProfFrameTicks * msPerTick;
+			accounted += sms;
+			rows.Add((d.ProfName, "on demand", sms));
 		}
 		foreach (var list in _onEnterSystems.Values)
 			foreach (var d in list)
@@ -1714,15 +1740,21 @@ public partial class App
 		foreach (var (stage, runtime) in _stageRuntimes)
 		{
 			foreach (var d in runtime.Systems)
-			{
-				if (d.ProfCalls == 0)
-					continue;
-				var total = d.ProfTicks * msPerTick;
-				rows.Add((d.ProfName, stage.Name, total, total / d.ProfCalls, d.ProfMaxTicks * msPerTick, d.ProfCalls));
-				d.ProfTicks = 0;
-				d.ProfCalls = 0;
-				d.ProfMaxTicks = 0;
-			}
+				AddRow(d, stage.Name);
+		}
+		// Those that did not run in this window leave the list, or one that is gone would stay in it for ever.
+		_profiledOnDemand.RemoveAll(asked => !(asked.IsProfiled = AddRow(asked.Descriptor, "on demand")));
+
+		bool AddRow(SystemDescriptor d, string stage)
+		{
+			if (d.ProfCalls == 0)
+				return false;
+			var total = d.ProfTicks * msPerTick;
+			rows.Add((d.ProfName, stage, total, total / d.ProfCalls, d.ProfMaxTicks * msPerTick, d.ProfCalls));
+			d.ProfTicks = 0;
+			d.ProfCalls = 0;
+			d.ProfMaxTicks = 0;
+			return true;
 		}
 		rows.Sort((a, b) => b.total.CompareTo(a.total));
 
@@ -1979,6 +2011,14 @@ public partial class App
 				detector.Enter();
 			foreach (var state in _derivedStates)
 				state.Detector.Enter();
+
+			lock (_appState.SyncRoot)
+			{
+				foreach (var detector in detectors.AsSpan)
+					detector.Settle();
+				foreach (var state in _derivedStates)
+					state.Detector.Settle();
+			}
 		}
 
 		// After processing all state transitions and running OnEnter/OnExit systems,
@@ -1987,10 +2027,7 @@ public partial class App
 		{
 			foreach (var type in _appState.StatesSet)
 			{
-				if (_appState.States.TryGetValue(type, out var state))
-					_appState.PreviousStates[type] = state;
-				else
-					_appState.PreviousStates.TryRemove(type, out _);
+				_appState.PreviousStates[type] = _appState.States[type];
 			}
 			_appState.StatesSet.Clear();
 		}

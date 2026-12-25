@@ -291,6 +291,70 @@ public class DerivedStateTests
 		Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 	}
 
+	// With and without a derived state in the app, which they do not know: the change is never lost.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AStateSetByAnOnEnterSystemIsLeftAndEnteredToo(bool withDerived)
+	{
+		var app = NewApp();
+		app.AddState(Weather.Dry);
+		if (withDerived)
+			WithInGame(app);
+		var log = new List<string>();
+		Record<Screen>(app, log);
+		Record<Weather>(app, log);
+		app.AddSystem(() => app.SetState(Weather.Wet)).OnEnter(Screen.Game).Build();
+		app.Update();
+		log.Clear();
+
+		app.QueueState(Screen.Game);
+		app.Update();
+		app.Update();
+		app.Update();
+
+		Assert.Equal(["-Menu", "+Game", "-Dry", "+Wet"], log);
+		Assert.False(app.GetResource<State<Weather>>().IsChanged);
+	}
+
+	[Fact]
+	public void AStateSetInItsOwnTransitionIsLeftInTheNextFrame()
+	{
+		var app = WithInGame(NewApp());
+		var log = new List<string>();
+		Record<InGame>(app, log);
+		Record<Screen>(app, log);
+		// Twice: what was entered is what is left, not what was there for a moment.
+		app.AddSystem(() => { app.SetState(Screen.Game); app.SetState(Screen.Menu); }).OnEnter(Screen.Paused).Build();
+		app.Update();
+		log.Clear();
+
+		app.QueueState(Screen.Paused);
+		app.Update();
+		Assert.Equal(["-Menu", "+Paused", "+Yes"], log);
+		log.Clear();
+		app.Update();
+		app.Update();
+		Assert.Equal(["-Yes", "-Paused", "+Menu"], log);
+	}
+
+	[Fact]
+	public void ASubStateSetInItsOwnOnEnterIsLeftInTheNextFrame()
+	{
+		var app = WithPhase(NewApp());
+		var log = new List<string>();
+		Record<Phase>(app, log);
+		app.AddSystem(() => app.SetState(Phase.Battle)).OnEnter(Phase.Setup).Build();
+		app.Update();
+
+		app.QueueState(Screen.Game);
+		app.Update();
+		app.Update();
+		app.Update();
+
+		Assert.Equal(["+Setup", "-Setup", "+Battle"], log);
+	}
+
 	// Two states that know nothing of each other: as before there were derived ones, each leaves and enters in turn.
 	[Fact]
 	public void WithoutDerivedStatesTheOrderIsThatOfAlways()

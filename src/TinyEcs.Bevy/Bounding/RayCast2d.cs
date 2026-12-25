@@ -24,9 +24,11 @@ public readonly record struct RayCast2d
 	/// <exception cref="ArgumentException">The direction has no length, or none that is a number.</exception>
 	public RayCast2d(Vector2 origin, Vector2 direction, float max)
 	{
-		if (!float.IsNormal(direction.LengthSquared()))
+		// Divided by it first: the square of a very small or large one is 0 or infinite.
+		var largest = MathF.Max(MathF.Abs(direction.X), MathF.Abs(direction.Y));
+		if (!(largest > 0 && float.IsFinite(largest)))
 			throw RaySlab.NoDirection();
-		(Origin, Direction, Max) = (origin, Vector2.Normalize(direction), max);
+		(Origin, Direction, Max) = (origin, Vector2.Normalize(direction / largest), max);
 		_reciprocal = Vector2.One / Direction;
 	}
 
@@ -98,8 +100,9 @@ internal static class RaySlab
 {
 	public static bool Clip(float origin, float reciprocal, float min, float max, ref float near, ref float far)
 	{
-		// Along the planes: between them all the way, or nowhere. The formula would give infinity or NaN.
-		if (!float.IsFinite(reciprocal))
+		// Along the planes: between them all the way, or nowhere. The formula would give infinity or NaN. 0 is that of a
+		// default ray, which goes nowhere.
+		if (!float.IsNormal(reciprocal))
 			return origin >= min && origin <= max;
 
 		var (a, b) = ((min - origin) * reciprocal, (max - origin) * reciprocal);

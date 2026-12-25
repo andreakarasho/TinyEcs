@@ -24,9 +24,11 @@ public readonly record struct RayCast3d
 	/// <exception cref="ArgumentException">The direction has no length, or none that is a number.</exception>
 	public RayCast3d(Vector3 origin, Vector3 direction, float max)
 	{
-		if (!float.IsNormal(direction.LengthSquared()))
+		// Divided by it first: the square of a very small or large one is 0 or infinite.
+		var largest = MathF.Max(MathF.Max(MathF.Abs(direction.X), MathF.Abs(direction.Y)), MathF.Abs(direction.Z));
+		if (!(largest > 0 && float.IsFinite(largest)))
 			throw RaySlab.NoDirection();
-		(Origin, Direction, Max) = (origin, Vector3.Normalize(direction), max);
+		(Origin, Direction, Max) = (origin, Vector3.Normalize(direction / largest), max);
 		_reciprocal = Vector3.One / Direction;
 	}
 

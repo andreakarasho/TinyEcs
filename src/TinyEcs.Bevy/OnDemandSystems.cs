@@ -34,6 +34,8 @@ internal class OnDemandSystem(App app, SystemDescriptor descriptor)
 	/// <summary>Null once it is unregistered.</summary>
 	public App? App = app;
 	public readonly SystemDescriptor Descriptor = descriptor;
+	/// <summary>Whether it is in the list that the profiler reports.</summary>
+	public bool IsProfiled;
 
 	/// <summary>Each time it is asked for, it takes the input that came with that.</summary>
 	public virtual void TakeInput() { }
@@ -67,6 +69,8 @@ public partial class App
 {
 	// Asked for by commands. No lock: systems with Commands never run at the same time.
 	private readonly Queue<OnDemandSystem> _asked = new();
+	// Those that ran while the profiler was on.
+	private readonly List<OnDemandSystem> _profiledOnDemand = [];
 
 	/// <summary>
 	/// Registers a system that belongs to no stage and runs when it is asked to (bevy_ecs's <c>register_system</c>):
@@ -130,8 +134,6 @@ public partial class App
 		var outerTick = BeginRun();
 		try
 		{
-			foreach (var channel in EventChannels())
-				channel.Publish();
 			AskFor(system);
 			RunAskedSystems();
 		}
@@ -160,7 +162,15 @@ public partial class App
 					throw error;
 				continue;
 			}
+			if (!system.IsProfiled && Profiler is { Enabled: true })
+			{
+				system.IsProfiled = true;
+				_profiledOnDemand.Add(system);
+			}
 
+			// What was sent before it was asked for, as at the start of a stage.
+			foreach (var channel in EventChannels())
+				channel.Publish();
 			_world.BeginDeferred();
 			try
 			{
