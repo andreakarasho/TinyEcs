@@ -2390,6 +2390,23 @@ where the CPU sets the pace, a prepass made no difference that could be told fro
 
 Depth of field costs more, the wider the blur. With every pixel at the widest, beside `ssao`, in one run each: `Bokeh` of 64 pixels 11.8 and 12.0 ms, `Bokeh` of 256 pixels 29.2 and 30.5 ms, `Gaussian` of 256 pixels 13.7 and 14.3 ms.
 
+[Probes, volumes, rectangles](#light-probes), [fog in a box](#fog-in-a-box-and-shafts-of-light) and the [atmosphere](#atmosphere), on the same machine with .NET 10, in 5120x2880 pixels: 400 balls on a floor, a sun with
+shadows, `Hdr`, the median of five runs of 300 frames. In a run alone the times differ by up to a millisecond.
+
+| What is there | Vulkan | DirectX 12 |
+|---|---|---|
+| none of it | 1.4 ms | 2.6 ms |
+| 8 light probes over each other | 3.1 ms | 5.2 ms |
+| 8 irradiance volumes over each other | 2.4 ms | 3.7 ms |
+| 1 rectangle | 1.5 ms | 2.8 ms |
+| 16 rectangles | 7.9 ms | 10.8 ms |
+| a `FogVolume` around all, 64 steps, one sun with shadows | 8.6 ms | 10.8 ms |
+| an atmosphere | 1.4 ms | 2.6 ms |
+| with its light from all around too | 1.5 ms | 2.8 ms |
+| all of these, with 4 rectangles | 16.3 ms | 21.0 ms |
+
+The first of each kind compiles the lit materials that are in view anew: 1.1 to 1.6 seconds for each on DirectX 12 with FXC, less than a tenth of one on Vulkan. The first camera that sees an atmosphere takes about 1.2 seconds more there, the first volume of fog 0.2.
+
 **The first time is slow on DirectX 12.** A shader is compiled when something is first drawn with it, and the frame waits. For a lit material that took about a
 second there with FXC, the compiler that is part of Windows, and less than a tenth of one on Vulkan: once for each `AlphaMode` of `StandardMaterial`, and for each `MaterialPlugin<T>` of your own that is lit. The first
 object with `NotShadowReceiver` compiles one more, in about 0.15 seconds on DirectX 12. The first mesh that [joints bend](animation.md#meshes-with-joints), or that has a [face](animation.md#faces), compiles a whole one, also when something else is drawn with its material already: about a second on

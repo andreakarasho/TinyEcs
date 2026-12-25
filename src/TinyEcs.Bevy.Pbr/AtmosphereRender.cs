@@ -89,6 +89,9 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 			exposure: f32,
 			// As view.tonemapping.
 			curve: u32,
+			// 64 and 20, for the table of what goes to and fro. Not in the shader: the compiler of Direct3D would unroll the loops, for a second.
+			bounce_directions: u32,
+			bounce_steps: u32,
 		}
 		#ifdef SKY
 		#import tinyecs::tonemapping
@@ -266,28 +269,29 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 			let r = mix(air.ends.x, air.ends.y, clamp(at.y, 0.0001, 0.9999));
 			var second = vec3f(0);
 			var again = vec3f(0);
-			for (var i = 0u; i < 64; i++) {
-				let y = 1 - (f32(i) + 0.5) / 32;
+			for (var i = 0u; i < air.bounce_directions; i++) {
+				let y = 1 - (f32(i) + 0.5) * 2 / f32(air.bounce_directions);
 				let around = f32(i) * 2.39996323;
 				let direction = vec3f(sqrt(1 - y * y) * cos(around), y, sqrt(1 - y * y) * sin(around));
 				let t = way_of(r, y);
 				var through = vec3f(1);
-				for (var step = 0u; step < 20; step++) {
-					let place = vec3f(0, r, 0) + direction * t * (f32(step) + 0.5) / 20;
+				for (var step = 0u; step < air.bounce_steps; step++) {
+					let place = vec3f(0, r, 0) + direction * t * (f32(step) + 0.5) / f32(air.bounce_steps);
 					let far = length(place);
 					let medium = medium_at(far);
-					let left = exp(-medium.extinction * t / 20);
+					let left = exp(-medium.extinction * t / f32(air.bounce_steps));
 					let sent = through * medium.scattering * (1 - left) / max(medium.extinction, vec3f(1e-12));
-					again += sent / 64;
-					second += sent * sun_at(clamp(far, air.ends.x, air.ends.y), dot(place, sun) / far, 0.0093) / (4 * PI) / 64;
+					again += sent;
+					second += sent * sun_at(clamp(far, air.ends.x, air.ends.y), dot(place, sun) / far, 0.0093) / (4 * PI);
 					through *= left;
 				}
 				if (tinyecs_air_meets_ground(air.ends, r, y)) {
 					let mu = dot(normalize(vec3f(0, r, 0) + direction * t), sun);
-					second += through * sun_at(air.ends.x, mu, 0.0093) * max(mu, 0) * air.albedo / PI / 64;
+					second += through * sun_at(air.ends.x, mu, 0.0093) * max(mu, 0) * air.albedo / PI;
 				}
 			}
-			return vec4f(second / max(1 - again, vec3f(0.01)), 1);
+			let count = f32(air.bounce_directions);
+			return vec4f(second / count / max(1 - again / count, vec3f(0.01)), 1);
 		#endif
 		#ifdef SKY_VIEW
 			let at = (in.position.xy - 0.5) / (SKY_SIZE - 1) * 2 - 1;
@@ -368,6 +372,7 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 		public int NearSamples;
 		public float Exposure;
 		public uint Curve;
+		public int BounceDirections, BounceSteps;
 	}
 
 	/// <summary>A camera that sees the air, in this frame or in the last one.</summary>
@@ -388,6 +393,7 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 	/// <summary>Terms that a <see cref="ScatteringMedium"/> has at most.</summary>
 	public const int MaxTerms = 8;
 
+	// The cube has no smaller levels: a sky without its sun has nothing small in it that a rough surface could miss.
 	private const int AirSize = 608, ThroughWidth = 256, ThroughHeight = 128, BounceSize = 32, SkyWidth = 400, SkyHeight = 200, Slice = 32, Slices = 32, AroundWidth = 128, MaxSamples = 256;
 	private const TextureFormat Format = TextureFormat.Rgba16Float;
 	private const string Label = "atmosphere";
@@ -607,6 +613,8 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 			NearSamples = Math.Min(settings.AerialViewLutSamples, MaxSamples),
 			Exposure = view.Exposure,
 			Curve = view.IsHdr ? 0 : _table.CurveOf(view.Tonemapping),
+			BounceDirections = 64,
+			BounceSteps = 20,
 		};
 		for (var i = 0; i < medium.Terms.Length; i++)
 		{
