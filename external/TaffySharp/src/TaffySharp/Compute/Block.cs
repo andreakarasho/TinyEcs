@@ -862,15 +862,21 @@ public static partial class Compute
                     // The margins of a float never collapse
                     Line.False);
 
-                LayoutOutput floatLayout = tree.PerformChildLayout(
-                    item.NodeId,
-                    new Size<float?>(itemKnownWidth, itemKnownHeight),
-                    parentSize,
-                    new Size<AvailableSpace>(itemAvailableWidth, AvailableSpace.MaxContent),
-                    SizingMode.InherentSize,
+                LayoutOutput floatLayout = tree.ComputeChildLayout(item.NodeId, new LayoutInput
+                {
+                    KnownDimensions = new Size<float?>(itemKnownWidth, itemKnownHeight),
+                    KnownDimensionsAreDefinite = new(true, true),
+                    ParentSize = parentSize,
+                    AvailableSpace = new Size<AvailableSpace>(itemAvailableWidth, AvailableSpace.MaxContent),
+                    SizingMode = SizingMode.InherentSize,
+                    Axis = RequestedAxis.Both,
+                    // Taffy lays a float out also when the block is only measured (v0.15.1). When the layout of the
+                    // block then comes from the cache, what is in the float stays as it was measured.
+                    RunMode = runMode,
                     // A float establishes a new block formatting context: its margins do not
                     // collapse with the margins of its children
-                    Line.False);
+                    VerticalMarginsAreCollapsible = Line.False,
+                });
                 item.OofCandidates = floatLayout.OofCandidates.Take();
 
                 Size<float> marginBox = floatLayout.Size.Add(itemNonAutoMargin.SumAxes());

@@ -159,11 +159,13 @@ public sealed class Cache
             _mode = mode;
         }
 
+        // Also when nothing is stored below, which Taffy leaves out (v0.15.1): the caches of the parents have the size in them,
+        // and a node that is marked as dirty does not tell its parent when its own cache is empty.
+        _isEmpty = false;
         CacheKey key = new(input);
         switch (input.RunMode)
         {
             case RunMode.PerformLayout:
-                _isEmpty = false;
                 _hasFinalLayoutEntry = true;
                 _finalLayoutKey = key;
                 _finalLayoutContent = layoutOutput.Clone();
@@ -179,7 +181,6 @@ public sealed class Cache
                     return;
                 }
 
-                _isEmpty = false;
                 for (int index = 0; index < CacheSize; index++)
                 {
                     if (_hasMeasureEntry[index] && _measureKeys[index].Equals(key))
