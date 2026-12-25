@@ -115,6 +115,38 @@ internal static class LightMath
 		}
 	}
 
+	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform, Vector3?)"/>
+	/// <remarks>The shader has an approximation: this adds up the light of many small parts.</remarks>
+	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in RectLight light, in Transform at)
+	{
+		var (right, up) = (Vector3.Transform(Vector3.UnitX, at.Rotation) * light.Width * at.Scale.X, Vector3.Transform(Vector3.UnitY, at.Rotation) * light.Height * at.Scale.Y);
+		var area = right.Length() * up.Length();
+		if (Vector3.Dot(at.Forward, p - at.Translation) <= 0)
+			return Vector3.Zero;
+		var bright = Linear(light.Color) * light.Intensity / (area * MathF.PI) * Exposure;
+		// With n as z, and v in the plane of x and z.
+		var x = Vector3.Normalize(Vector3.Cross(Vector3.Cross(n, v + new Vector3(1e-5f)), n));
+		var y = Vector3.Cross(n, x);
+		Vector3 To(Vector3 w) => new(Vector3.Dot(w, x), Vector3.Dot(w, y), Vector3.Dot(w, n));
+		double alpha = Alpha(m), alphaOfCoat = Alpha(m.ClearcoatPerceptualRoughness);
+		var (diffuse, mirrored, coat, toView) = (0.0, 0.0, 0.0, To(v));
+		const int Count = 300;
+		for (var i = 0; i < Count * Count; i++)
+		{
+			var part = at.Translation + right * ((i % Count + 0.5f) / Count - 0.5f) + up * ((i / Count + 0.5f) / Count - 0.5f) - p;
+			var l = To(Vector3.Normalize(part));
+			var size = area / (Count * Count) * Vector3.Dot(at.Forward, -Vector3.Normalize(part)) / part.LengthSquared();
+			diffuse += Saturate(l.Z) / MathF.PI * size;
+			mirrored += LtcFit.Ggx(alpha, toView, l) * size;
+			coat += LtcFit.Ggx(alphaOfCoat, toView, l) * size;
+		}
+		var (f0, ab, abOfCoat) = (F0(m), Fab(m.PerceptualRoughness, ToView(n, v)), Fab(m.ClearcoatPerceptualRoughness, ToView(n, v)));
+		var far = (at.Translation - p).LengthSquared() / (light.Range * light.Range);
+		return bright * MathF.Pow(Saturate(1 - far * far), 2) * Layers(DiffuseColor(m) * (float)diffuse,
+			(f0 * ab.X + new Vector3(ab.Y)) * F90(f0) * (float)(mirrored / LtcFit.MeanOf(alpha, toView).All), 1 - BelowCoat(m, n, v),
+			m.Clearcoat * (0.04f * abOfCoat.X + abOfCoat.Y) * (float)(coat / LtcFit.MeanOf(alphaOfCoat, toView).All));
+	}
+
 	/// <summary>What goes straight through a surface, of light that comes from behind it.</summary>
 	public static Vector3 Glass(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 behind)
 	{

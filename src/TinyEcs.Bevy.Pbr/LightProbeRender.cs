@@ -13,6 +13,7 @@ internal enum LightParts : byte
 	Volumes = 2,
 	/// <summary>Either: what lights from all around is asked by its place.</summary>
 	Surroundings = Probes | Volumes,
+	Rects = 4,
 }
 
 internal static class LightPartsExtensions
@@ -43,6 +44,7 @@ internal struct MoreLight
 	public int FirstProbe, Probes, Volumes;
 	/// <summary>Of the map of the camera, while the one in <c>Lights</c> is 1.</summary>
 	public float EnvironmentIntensity;
+	public int FirstRect, Rects;
 }
 
 /// <summary>

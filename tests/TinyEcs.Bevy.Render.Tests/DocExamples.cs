@@ -646,6 +646,25 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void Rectangles()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(Transform.FromXYZ(0, 5, 0).LookingAt(Vector3.Zero, -Vector3.UnitZ));
+			commands.InsertResource(new GlobalAmbientLight { Brightness = 0 });
+
+			commands.Spawn()
+				.Insert(new RectLight { Width = 2, Height = 1, Intensity = 200_000, Range = 10 })
+				.Insert(Transform.FromXYZ(0, 3, 0).LookingAt(Vector3.Zero, Vector3.UnitZ));
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(9, 9), new(), new Transform { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2) });
+		TwoFrames(h);
+		Assert.True(h.Pixel(32, 32).R > 60 && h.Pixel(32, 32).R > h.Pixel(2, 2).R + 10, $"{h.Pixel(32, 32)}, {h.Pixel(2, 2)}");
+	}
+
+	[GpuFact]
 	public void Rooms()
 	{
 		using var h = New3d();

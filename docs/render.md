@@ -499,6 +499,7 @@ picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many 
 | `DirectionalLight` | Along its -Z, everywhere the same: the sun | `Illuminance`, in lux: 10,000 |
 | `PointLight` | From its place in every direction | `Intensity`, in lumens: 1,000,000 |
 | `SpotLight` | From its place along its -Z, in a cone | The same. `OuterAngle` is from the middle to the edge, 45 degrees; the light fades from `InnerAngle` on |
+| [`RectLight`](#light-from-rectangles) | From a rectangle, to where its -Z points | `Intensity`, in lumens: 1,000,000 |
 | `AmbientLight`, on a camera | From everywhere | `Brightness`: 80 |
 
 - Without an `AmbientLight` a camera takes the resource `GlobalAmbientLight`, white with a brightness of 80. Set that to 0 for none.
@@ -510,6 +511,21 @@ picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many 
 - **Too dark or too bright?** The numbers are those of real lights, and the camera's `Exposure` brings them to the screen: `Ev100` is 9.7
   by default, good for a sun of a few thousand lux. For real ones, say 7 indoors with bulbs of 1,000 lumens, and 15 for a sun of 100,000 lux.
 - `Tonemapping`, on the camera too, bends what is brighter than white back into the picture: see [tone curves](#tone-curves).
+
+### Light from rectangles
+
+A `RectLight` is a window, a screen or a panel in the ceiling. The larger it is, the softer its light, and what is smooth mirrors its shape.
+
+```csharp
+commands.Spawn()
+    .Insert(new RectLight { Width = 2, Height = 1, Intensity = 200_000, Range = 10 })
+    .Insert(Transform.FromXYZ(0, 3, 0).LookingAt(Vector3.Zero, Vector3.UnitZ));
+```
+
+- It is `Width` by `Height` metres, 1 by 1, times the scale of its `Transform`. `Intensity` is all that leaves it: a larger one is not brighter.
+- It is not seen itself, and casts no shadow. Put a `Rectangle` with an `Emissive` material there, a little behind it.
+- The 16 that are nearest to a camera and reach into its view shine for it; more are reported once. Unlike lamps, each of them costs something in every pixel that is lit, however short its `Range` is.
+- As in Bevy, anisotropy does not bend what they mirror, and they do not shine through leaves and other thin things. The reflection is an approximation: seen from aside, in what is neither smooth nor rough, it is a few hundredths off.
 
 ### Many lamps
 
@@ -2352,7 +2368,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
 
 - Views of a texture in another format: one RGBA8 texture is drawn into as sRGB by cameras, and as plain bytes by the UI.
 - Views of one mip level, and a pass that draws into it while it reads another level of the same texture: that is how mipmaps and the glow of `Bloom` are made.
-- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend or that have a face, and the fragment shader of a lit 3D material, each of which has three at once. WebGPU promises eight for each stage.
+- Storage buffers that shaders read: the vertex and the fragment shader of the UI, the vertex shader of 3D meshes that joints bend or that have a face, and the fragment shader of a lit 3D material, each of which has three at once, and five with [light probes](#light-probes) and [rectangles](#light-from-rectangles). WebGPU promises eight for each stage.
 - An instance index that counts from the first instance of the draw.
 - Vertex attributes in each `VertexFormat`. `Uint16x4` and `Unorm16x4`, four numbers of 16 bits, are for meshes with joints or morph targets.
 - Bind groups, one buffer of which gets its offset when the group is set.
@@ -2526,8 +2542,8 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, and `17` the light of the volumes. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, and `18` the rectangles in a storage buffer. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

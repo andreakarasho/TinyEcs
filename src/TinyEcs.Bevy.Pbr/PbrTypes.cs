@@ -37,6 +37,7 @@ public static class PbrTypes
 			.RegisterType(nameof(PointLight), json.PointLight)
 			.RegisterType(nameof(SpotLight), json.SpotLight)
 			.RegisterType(nameof(DirectionalLight), json.DirectionalLight)
+			.RegisterType(nameof(RectLight), json.RectLight)
 			.RegisterType(nameof(AmbientLight), json.AmbientLight)
 			.RegisterType(nameof(CascadeShadowConfig), json.CascadeShadowConfig)
 			.RegisterType(nameof(NotShadowCaster), json.NotShadowCaster)
@@ -85,6 +86,7 @@ internal record struct ClusterConfigData(ClusterConfig.Mode Kind, int Total, int
 [JsonSerializable(typeof(PointLight))]
 [JsonSerializable(typeof(SpotLight))]
 [JsonSerializable(typeof(DirectionalLight))]
+[JsonSerializable(typeof(RectLight))]
 [JsonSerializable(typeof(AmbientLight))]
 [JsonSerializable(typeof(CascadeShadowConfig))]
 [JsonSerializable(typeof(NotShadowCaster))]

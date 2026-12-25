@@ -95,6 +95,9 @@ internal static class PbrShader
 			volume_count: u32,
 			// With MORE_SURROUNDINGS of the map of the camera, while lights.environment_intensity is 1.
 			environment_intensity: f32,
+			// In tinyecs_rects.
+			first_rect: u32,
+			rect_count: u32,
 		}
 		#endif
 		@group(3) @binding(0) var<uniform> lights: Lights;
@@ -135,6 +138,23 @@ internal static class PbrShader
 		#endif
 		#ifdef IRRADIANCE_VOLUMES
 		@group(3) @binding(17) var tinyecs_volumes: texture_2d<f32>;
+		#endif
+
+		#ifdef RECT_LIGHTS
+		struct tinyecs_RectLight {
+			position: vec3f,
+			inverse_square_range: f32,
+			// From the middle to its sides. It shines to where their cross product does not point.
+			right: vec3f,
+			up: vec3f,
+			color: vec3f,
+		}
+		struct tinyecs_Rects {
+			// 8 by 8, by the perceptual roughness and by the square root of 1 less NdotV: RectLights in RectLight.cs says of what.
+			fit: array<vec4f, 64>,
+			lights: array<tinyecs_RectLight>,
+		}
+		@group(3) @binding(18) var<storage, read> tinyecs_rects: tinyecs_Rects;
 		#endif
 
 		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
@@ -490,6 +510,97 @@ internal static class PbrShader
 			return (diffuse + specular(input, derived, input.roughness, 1)) * derived.NdotL * (*light).color;
 		#endif
 		}
+
+		#ifdef RECT_LIGHTS
+		// ltc.wesl and rect_light of pbr_lighting.wesl in bevy_pbr/src/render of Bevy 0.20 (MIT or Apache-2.0, bevy.org), after "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" by Heitz, Dupuy, Hill and
+		// Neubelt. Written anew. (own) The transform is kept as widths and angles, of which 64 do.
+		fn tinyecs_rect_fit(perceptual_roughness: f32, NdotV: f32) -> vec4f {
+			let at = vec2f(saturate((perceptual_roughness - 0.089) / 0.911), sqrt(1 - saturate(NdotV))) * 7;
+			let first = min(vec2u(at), vec2u(6));
+			let part = at - vec2f(first);
+			let i = first.y * 8 + first.x;
+			return mix(mix(tinyecs_rects.fit[i], tinyecs_rects.fit[i + 1], part.x), mix(tinyecs_rects.fit[i + 8], tinyecs_rects.fit[i + 9], part.x), part.y);
+		}
+
+		// What an edge of a polygon adds to the light from it, by a cosine around z: both ends on the ball around the surface.
+		fn tinyecs_rect_edge(a: vec3f, b: vec3f) -> f32 {
+			let x = dot(a, b);
+			let y = abs(x);
+			// The angle between them over its sine, and over 2 pi.
+			let v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+			return cross(a, b).z * select(0.5 * inverseSqrt(max(1 - x * x, 1e-7)) - v, v, x > 0);
+		}
+
+		// The share of what a surface sends to V that comes from where the light is, 0 to 1: by a cosine that is bent as `fit` has it.
+		fn tinyecs_rect_seen(light: tinyecs_RectLight, input: LightingInput, N: vec3f, fit: vec4f, roughness: f32) -> f32 {
+			var T = input.V - N * dot(N, input.V);
+			// Straight from above any will do.
+			T = select(cross(N, select(vec3f(1, 0, 0), vec3f(0, 1, 0), abs(N.x) > 0.7)), T, dot(T, T) > 1e-6);
+			T = normalize(T);
+			let B = cross(N, T);
+			let lean = vec2f(cos(fit.w), sin(fit.w));
+			let center = light.position - input.P;
+			var corners = array<vec3f, 4>(center - light.right - light.up, center + light.right - light.up, center + light.right + light.up, center - light.right + light.up);
+			for (var i = 0u; i < 4; i++) {
+				let L = vec3f(dot(corners[i], T), dot(corners[i], B), dot(corners[i], N));
+				let z = lean.y * L.x + lean.x * L.z;
+				corners[i] = vec3f((lean.x * L.x - lean.y * L.z - fit.z * z) / max(fit.x * roughness, 1e-6), L.y / max(fit.y * roughness, 1e-6), z);
+			}
+			// Only what is above the horizon counts: at most one edge goes below it, and one comes up again.
+			var sum = 0.0;
+			var down = vec3f(0);
+			var up = vec3f(0);
+			for (var i = 0u; i < 4; i++) {
+				var a = corners[i];
+				var b = corners[(i + 1) % 4];
+				if (a.z <= 0 && b.z <= 0) {
+					continue;
+				}
+				if (a.z <= 0) {
+					a = mix(a, b, a.z / (a.z - b.z));
+					up = normalize(a);
+				} else if (b.z <= 0) {
+					b = mix(a, b, a.z / (a.z - b.z));
+					down = normalize(b);
+				}
+				sum += tinyecs_rect_edge(normalize(a), normalize(b));
+			}
+			if (any(down != vec3f(0)) && any(up != vec3f(0))) {
+				sum += tinyecs_rect_edge(down, up);
+			}
+			return saturate(abs(sum));
+		}
+
+		fn tinyecs_rect_lights(input: LightingInput, perceptual_roughness: f32) -> vec3f {
+			var light = vec3f(0);
+			let fit = tinyecs_rect_fit(perceptual_roughness, input.NdotV);
+		#ifdef CLEARCOAT
+			let coat_roughness = sqrt(input.clearcoat_roughness);
+			let coat_fit = tinyecs_rect_fit(coat_roughness, input.clearcoat_NdotV);
+			let coat = input.clearcoat * EnvBRDFApprox(vec3f(0.04), F_AB(coat_roughness, input.clearcoat_NdotV)).x;
+		#endif
+			// (own) F_AB is what Bevy has in a second table.
+			let mirrored = EnvBRDFApprox(input.F0, input.F_ab) * F90(input.F0);
+			for (var i = 0u; i < lights.more.rect_count; i++) {
+				let rect = tinyecs_rects.lights[lights.more.first_rect + i];
+				let way = rect.position - input.P;
+				let far = dot(way, way) * rect.inverse_square_range;
+				if (far >= 1 || dot(cross(rect.right, rect.up), way) <= 0) {
+					continue;
+				}
+				var seen = input.diffuse_color * tinyecs_rect_seen(rect, input, input.N, vec4f(1, 1, 0, 0), 1);
+				let glance = mirrored * tinyecs_rect_seen(rect, input, input.N, fit, input.roughness);
+		#ifdef CLEARCOAT
+				seen = (seen + glance * input.below_clearcoat) * input.below_clearcoat + coat * tinyecs_rect_seen(rect, input, input.clearcoat_N, coat_fit, input.clearcoat_roughness);
+		#else
+				seen += glance;
+		#endif
+				let fade = 1 - far * far;
+				light += seen * rect.color * fade * fade;
+			}
+			return light;
+		}
+		#endif
 
 		fn ambient_light(input: LightingInput, occlusion: vec3f) -> vec3f {
 			let diffuse = EnvBRDFApprox(input.diffuse_color, F_AB(1, input.NdotV));
@@ -992,6 +1103,9 @@ internal static class PbrShader
 		#endif
 				light += shone;
 			}
+		#ifdef RECT_LIGHTS
+			light += tinyecs_rect_lights(input, in.material.perceptual_roughness);
+		#endif
 		#ifdef CLEARCOAT
 			let emissive = in.material.emissive.rgb * base_color.a * mix(1.0, view.exposure, in.material.emissive.a) * input.below_clearcoat;
 		#else

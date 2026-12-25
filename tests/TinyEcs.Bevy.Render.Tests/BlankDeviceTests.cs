@@ -1128,6 +1128,7 @@ public sealed class BlankDeviceTests
 			Add(new PointLight { ShadowMapsEnabled = hasPointShadows });
 			Add(new SpotLight { ShadowMapsEnabled = true });
 			Add(new DirectionalLight { ShadowMapsEnabled = true });
+			Add(new RectLight());
 			World.Entity(_things[^4]).Set<NotShadowReceiver>();
 			World.Entity(_things[^5]).Set<NotShadowCaster>();
 		}

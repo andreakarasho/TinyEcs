@@ -105,6 +105,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new PointLight { Color = Color.Green, ShadowMapsEnabled = true, Range = 3 });
 		ComesBack(new SpotLight { InnerAngle = 0.1f });
 		ComesBack(new DirectionalLight { Illuminance = 5 });
+		ComesBack(new RectLight { Width = 2 });
 		ComesBack(new AmbientLight { Brightness = 2 });
 		ComesBack(new NotShadowCaster());
 		ComesBack(new MeshPickingCamera());

@@ -439,9 +439,9 @@ public sealed class LightProbeResourceTests : IDisposable
 			h.Frame();
 		Assert.Empty(h.Errors);
 		Assert.Contains("OPAQUE", device.Defines);
-		string[] defines = ["MORE_LIGHT", "MORE_SURROUNDINGS", "LIGHT_PROBES", "IRRADIANCE_VOLUMES"];
+		string[] defines = ["MORE_LIGHT", "MORE_SURROUNDINGS", "LIGHT_PROBES", "IRRADIANCE_VOLUMES", "RECT_LIGHTS"];
 		Assert.Empty(device.Defines.Intersect(defines));
-		Assert.DoesNotContain(device.Live, name => name.Contains(Maps) || name == Volumes + " view" || name == "light probes" || name.StartsWith("lights with "));
+		Assert.DoesNotContain(device.Live, name => name.Contains(Maps) || name == Volumes + " view" || name is "light probes" or "rect lights" || name.StartsWith("lights with "));
 		var lit = device.Shaders.Where(code => code.Contains("fn tinyecs_environment_map_light")).ToArray();
 		Assert.NotEmpty(lit);
 		Assert.All(lit, code =>

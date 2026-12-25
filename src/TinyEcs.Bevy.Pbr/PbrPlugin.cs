@@ -21,6 +21,7 @@ public struct PbrPlugin : IPlugin
 		Mesh3dBounds.AddTo(app, boxes);
 		EnvironmentMaps.AddTo(app);
 		LightProbes.AddTo(app);
+		RectLights.AddTo(app);
 		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
 		GpuCulling.AddTo(app);

@@ -138,6 +138,7 @@ internal static class WholeScene
 				world.Entity().Set(new Transform { Translation = at, Scale = scale }).Set(new LightProbe { Falloff = new(0.2f) }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
 			world.Entity().Set(new Transform { Translation = new(0, 0.5f, 1), Scale = new(4) }).Set(new LightProbe { Falloff = new(0.5f) })
 				.Set(new IrradianceVolume { Voxels = images.Add(new() { Width = 4, Height = 4, ArrayLayers = 6, Data = [.. Enumerable.Range(0, 384).Select(i => (byte)(i * 7))] }) });
+			world.Entity().Set(Transform.FromXYZ(-2, 2, 2).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new RectLight { Intensity = 50_000, Color = Color.Srgb(1, 0.4f, 0.8f) });
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
 			app.AddSystem((Query<Data<Transform>> all) =>

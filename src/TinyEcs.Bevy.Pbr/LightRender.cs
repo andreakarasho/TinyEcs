@@ -431,9 +431,10 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly EnvironmentMaps _environment;
 	private readonly AmbientOcclusion _occlusion;
 	private readonly LightProbes _probes;
+	private readonly RectLights _rects;
 	private (BufferId Uniforms, BufferId Points, BufferId Clusters, BufferId Indices, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
 	// The same of the LightParts.
-	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes) _boundMore;
+	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects) _boundMore;
 	private readonly BindingLayout[] _bindings = [];
 	private readonly Dictionary<(LightParts Parts, bool WithBehind), BindGroupLayoutId> _layouts = [];
 	// One for each map of the surroundings that is in use, by its version, and each ambient occlusion, and that of each view: none when it is not 3D.
@@ -453,6 +454,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_environment = render.App.GetResource<EnvironmentMaps>();
 		_occlusion = render.App.GetResource<AmbientOcclusion>();
 		_probes = render.App.GetResource<LightProbes>();
+		_rects = render.App.GetResource<RectLights>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -505,6 +507,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings.AddRange([new(15, BindingKind.CubeTextureArray, ShaderStages.Fragment), new(16, BindingKind.CubeTextureArray, ShaderStages.Fragment)]);
 		if (Parts.Has(LightParts.Volumes))
 			bindings.Add(new(17, BindingKind.Texture, ShaderStages.Fragment));
+		if (Parts.Has(LightParts.Rects))
+			bindings.Add(new(18, BindingKind.Storage, ShaderStages.Fragment, RectLights.BufferSize));
 		_layouts.Add((Parts, withBehind), layout = _device.CreateLayout($"lights with {Parts}", CollectionsMarshal.AsSpan(bindings)));
 		return layout;
 	}
@@ -519,6 +523,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			names.Add("LIGHT_PROBES");
 		if (parts.Has(LightParts.Volumes))
 			names.Add("IRRADIANCE_VOLUMES");
+		if (parts.Has(LightParts.Rects))
+			names.Add("RECT_LIGHTS");
 		return [.. names];
 	}
 
@@ -529,7 +535,9 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_points.Clear();
 		_clusters.Clear();
 		_indices.Clear();
-		Parts = _probes.Parts;
+		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0);
+		if (Parts.Has(LightParts.Rects))
+			_rects.Begin();
 		for (var i = 0; i < views.Count; i++)
 		{
 			ref var view = ref CollectionsMarshal.AsSpan(views)[i];
@@ -556,12 +564,12 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_points.Upload(_device);
 		_clusters.Upload(_device);
 		_indices.Upload(_device);
-		var hasMore = !Parts.Has(LightParts.Surroundings) || _probes.Upload();
+		var hasMore = (!Parts.Has(LightParts.Surroundings) || _probes.Upload()) & (!Parts.Has(LightParts.Rects) || _rects.Upload());
 
 		_ofView.Clear();
 		ReleaseWithBehind();
 		var current = (_uniforms.Buffer, _points.Buffer, _clusters.Buffer, _indices.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
-		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version);
+		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer);
 		if (current != _bound || more != _boundMore)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -598,7 +606,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 	{
 		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: (ulong)(Parts == 0 ? LightsSize : sizeof(Uniform))), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
 			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(10, _points.Buffer), new(11, _clusters.Buffer), new(12, _indices.Buffer),
-			default, default, default, default, default, default, default];
+			default, default, default, default, default, default, default, default];
 		var count = 11;
 		if (_maps.Cubes is { } cubes)
 			bindings[count++] = new(3, cubes.All);
@@ -612,6 +620,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			(bindings[count++], bindings[count++]) = (new(15, _environment.Probes.Diffuse), new(16, _environment.Probes.Specular));
 		if (Parts.Has(LightParts.Volumes))
 			bindings[count++] = new(17, _probes.Atlas);
+		if (Parts.Has(LightParts.Rects))
+			bindings[count++] = new(18, _rects.Buffer);
 		return _device.CreateBindGroup(label, layout, bindings[..count]);
 	}
 
@@ -697,6 +707,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			// 0 levels would say that there is nothing around at all.
 			(uniform.More.EnvironmentIntensity, uniform.EnvironmentIntensity, uniform.EnvironmentLevels) = (environment.Levels > 0 ? surroundings.Intensity : 0, 1, Math.Max(environment.Levels, 1));
 		}
+		if (Parts.Has(LightParts.Rects))
+			_rects.AddTo(ref uniform.More, seen);
 		var maps = CollectionsMarshal.AsSpan(_maps.Views);
 		foreach (var index in choices.DirectionalOf(view))
 		{
