@@ -32,15 +32,17 @@ internal sealed class GltfFile
 	/// </summary>
 	/// <exception cref="InvalidDataException">The file is damaged or needs what is not read; the message names file and place.</exception>
 	/// <exception cref="IOException">The file, or one it names, cannot be read.</exception>
-	public static GltfFile Read(string path) => Read(path, GltfResources.ReadFile(path));
+	/// <param name="path">The file.</param>
+	/// <param name="reading">Gets the full path of each file that it names before that is read.</param>
+	public static GltfFile Read(string path, Action<string>? reading = null) => Read(path, GltfResources.ReadFile(path), reading);
 
-	/// <summary>As <see cref="Read(string)"/>, for a file whose bytes are read already.</summary>
-	public static GltfFile Read(string path, byte[] bytes)
+	/// <summary>As the other, for a file whose bytes are read already.</summary>
+	public static GltfFile Read(string path, byte[] bytes, Action<string>? reading = null)
 	{
 		var name = Path.GetFileName(path);
 		try
 		{
-			return new GltfReader(new(path)).Read(bytes);
+			return new GltfReader(new(path, reading: reading)).Read(bytes);
 		}
 		catch (InvalidDataException e)
 		{

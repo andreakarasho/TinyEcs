@@ -104,6 +104,9 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 	// Null where one was released: a MeshPlace keeps the index of its own.
 	private readonly List<Shared?> _buffers = [];
 
+	/// <summary>Goes on when a buffer was made or released, for who binds them.</summary>
+	public int Version { get; private set; }
+
 	/// <param name="buffer">The <see cref="MeshPlace.Buffer"/>.</param>
 	/// <param name="part">Of the vertex.</param>
 	public BufferId this[int buffer, int part] => _buffers[buffer]!.Parts[part];
@@ -143,11 +146,12 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 		ReleaseEmpty();
 	}
 
-	/// <summary>Writes from the beginning of a place on.</summary>
+	/// <summary>Writes into a place.</summary>
 	/// <param name="place">Where.</param>
 	/// <param name="part">Of the vertex.</param>
 	/// <param name="data">What.</param>
-	public void Write(in MeshPlace place, int part, ReadOnlySpan<byte> data) => device.WriteBuffer(this[place.Buffer, part], (ulong)place.First * (ulong)parts[part].Stride, data);
+	/// <param name="from">The first one that is written, counted from the beginning of the place.</param>
+	public void Write(in MeshPlace place, int part, ReadOnlySpan<byte> data, int from = 0) => device.WriteBuffer(this[place.Buffer, part], ((ulong)place.First + (ulong)from) * (ulong)parts[part].Stride, data);
 
 	public void Dispose()
 	{
@@ -212,6 +216,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 			_buffers.Add(null);
 		}
 		_buffers[at] = shared;
+		Version++;
 		var taken = Math.Min(wanted, room);
 		shared.Free.TryTake(taken, out var first);
 		place = new(at, first, taken);
@@ -232,6 +237,7 @@ internal sealed class MeshBuffers(RenderDevice device, BufferUsage usage, params
 				continue;
 			Release(empty.Parts);
 			_buffers[i] = null;
+			Version++;
 		}
 	}
 

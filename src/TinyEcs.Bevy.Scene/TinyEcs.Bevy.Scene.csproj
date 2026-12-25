@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>preview</LangVersion>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>TinyEcs.Bevy.Scene</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Scene.Tests" />
+    <InternalsVisibleTo Include="TinyEcs.Bevy.Gltf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TinyEcs.Bevy\TinyEcs.Bevy.csproj" />
+  </ItemGroup>
+</Project>

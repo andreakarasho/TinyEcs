@@ -19,33 +19,54 @@ internal struct Output
 internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedViews views) : IDisposable
 {
 	private readonly List<RenderTarget> _cleared = [];
-	private Output _window;
-	private bool _hasWindow;
+	// Of the windows, by their entity. The first is that of the primary one, also when there is none.
+	private readonly List<(ulong Entity, Output Output, bool IsShown)> _windows = [default];
 
-	/// <summary>Starts a frame: the window's texture follows its size, and a new image that no camera draws to has the clear colour.</summary>
-	public void Begin(ExtractedWindow window)
+	/// <summary>Starts a frame: the texture of each window follows its size, and a new image that no camera draws to has the clear colour.</summary>
+	public void Begin(ExtractedWindows windows)
 	{
 		_cleared.Clear();
-		_hasWindow = window.IsShown;
-		if (_hasWindow && (_window.Width != window.Width || _window.Height != window.Height))
+		for (var i = _windows.Count - 1; i > 0; i--)
 		{
-			ReleaseWindow();
-			var texture = device.CreateTexture("window", new(window.Width, window.Height, TextureFormat.Rgba8UnormSrgb,
-				TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
-			_window = new()
-			{
-				Texture = texture,
-				Srgb = device.CreateView("window view", texture, new(TextureFormat.Rgba8UnormSrgb)),
-				Unorm = device.CreateView("window view", texture, new(TextureFormat.Rgba8Unorm)),
-				Width = window.Width,
-				Height = window.Height,
-			};
-			if (_window.Srgb.IsNull || _window.Unorm.IsNull)
-				ReleaseWindow(); // tried again in the next frame
+			if (windows.Has(_windows[i].Entity) && _windows[i].Entity != windows.List[0].Entity)
+				continue;
+			Release(_windows[i].Output);
+			_windows.RemoveAt(i);
+		}
+		for (var i = 0; i < windows.List.Count; i++)
+		{
+			var window = windows.List[i];
+			var place = i == 0 ? 0 : 1;
+			while (i > 0 && place < _windows.Count && _windows[place].Entity != window.Entity)
+				place++;
+			if (place == _windows.Count)
+				_windows.Add(default);
+			_windows[place] = (window.Entity, Follow(_windows[place].Output, window), window.IsShown);
 		}
 
 		foreach (var image in images.NewTargets)
 			TryGet(new() { Image = image }, out _);
+	}
+
+	private Output Follow(in Output output, in ExtractedWindow window)
+	{
+		if (!window.IsShown || (output.Width == window.Width && output.Height == window.Height))
+			return output;
+		Release(output);
+		var texture = device.CreateTexture("window", new(window.Width, window.Height, TextureFormat.Rgba8UnormSrgb,
+			TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
+		Output made = new()
+		{
+			Texture = texture,
+			Srgb = device.CreateView("window view", texture, new(TextureFormat.Rgba8UnormSrgb)),
+			Unorm = device.CreateView("window view", texture, new(TextureFormat.Rgba8Unorm)),
+			Width = window.Width,
+			Height = window.Height,
+		};
+		if (made.Srgb.IsNotNull && made.Unorm.IsNotNull)
+			return made;
+		Release(made); // tried again in the next frame
+		return default;
 	}
 
 	/// <summary>False when the output is not there: the window has no size or handle, or the image is missing.</summary>
@@ -61,9 +82,12 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	{
 		if (!Find(target, out output))
 			return false;
+		// The primary window has two names, and an image goes before a window.
+		if (target.Window == _windows[0].Entity || target.Image != default)
+			target.Window = 0;
 		foreach (var cleared in _cleared)
 		{
-			if (cleared.Image == target.Image)
+			if (cleared.Image == target.Image && cleared.Window == target.Window)
 				return true;
 		}
 		_cleared.Add(target);
@@ -75,8 +99,15 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	{
 		if (target.Image == default)
 		{
-			output = _window;
-			return _hasWindow && _window.Texture.IsNotNull;
+			foreach (var (entity, ofWindow, isShown) in _windows)
+			{
+				if (target.Window != entity && target.Window != 0)
+					continue;
+				output = ofWindow;
+				return isShown && ofWindow.Texture.IsNotNull;
+			}
+			output = default;
+			return false;
 		}
 
 		output = default;
@@ -91,14 +122,18 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 		return true;
 	}
 
-	public void Dispose() => ReleaseWindow();
-
-	private void ReleaseWindow()
+	public void Dispose()
 	{
-		device.Release(_window.Srgb);
-		device.Release(_window.Unorm);
-		device.Release(_window.Texture);
-		_window = default;
+		foreach (var window in _windows)
+			Release(window.Output);
+		_windows.Clear();
+	}
+
+	private void Release(in Output output)
+	{
+		device.Release(output.Srgb);
+		device.Release(output.Unorm);
+		device.Release(output.Texture);
 	}
 }
 

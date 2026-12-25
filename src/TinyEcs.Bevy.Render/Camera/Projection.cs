@@ -94,10 +94,10 @@ public struct Projection
 /// <summary>How the area a <see cref="Projection"/> shows follows the size of the viewport. The default is <see cref="WindowSize"/>.</summary>
 public struct ScalingMode
 {
-	private enum Kind : byte { WindowSize, Fixed, AutoMin, AutoMax, FixedVertical, FixedHorizontal }
+	internal enum Kind : byte { WindowSize, Fixed, AutoMin, AutoMax, FixedVertical, FixedHorizontal }
 
-	private Kind _kind;
-	private Vector2 _size;
+	internal Kind _kind;
+	internal Vector2 _size;
 
 	/// <summary>One world unit per logical pixel.</summary>
 	public static ScalingMode WindowSize => default;

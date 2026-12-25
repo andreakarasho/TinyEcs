@@ -18,6 +18,8 @@ internal sealed class GltfMaterials
 	/// <summary>Two pictures may have the same bytes, which are decoded once; null when they cannot be.</summary>
 	private readonly Dictionary<ReadOnlyMemory<byte>, Image?> _decoded = [];
 	private readonly HashSet<int> _leftOut = [];
+	/// <summary>What the textures are called as parts of the file. One that is a colour and data too is two images, and the second has its format in the label.</summary>
+	private readonly Dictionary<string, Use> _labels = [];
 
 	/// <param name="file">The file, which gets the warnings.</param>
 	/// <param name="room">The bytes that the pictures may take, which are taken off. What finds no room is left out.</param>
@@ -55,32 +57,44 @@ internal sealed class GltfMaterials
 					return;
 				if (UvTransformOf(slot) != moved)
 					file.Warnings.Add($"materials[{i}].{name}: is shown with the KHR_texture_transform of the base colour, as only that is used");
-				if (UseOf(slot, format) is { } use && !_images.ContainsKey(use))
+				if (UseOf(slot, format) is not { } use)
+					return;
+				if (!_images.ContainsKey(use))
 					_images[use] = Make(use, ref room);
+				var label = GltfAssetLabel.Texture(slot.Texture).ToString();
+				if (!_labels.TryAdd(label, use) && _labels[label] != use)
+					_labels.TryAdd($"{label}/{format}", use);
 			}
 		}
 	}
 
 	/// <summary>Adds the images; before <see cref="AddMaterials"/>.</summary>
-	public List<GltfImage> AddImages(Assets<Image> images)
+	public List<GltfImage> AddImages(Assets<Image> images, LoadContext? context)
 	{
 		List<GltfImage> result = [];
-		foreach (var (use, image) in _images)
+		foreach (var (label, use) in _labels)
 		{
-			if (image is null)
+			if (_images[use] is not { } image)
 				continue;
-			_handles[use] = images.Add(image);
+			if (_handles.ContainsKey(use))
+			{
+				context?.AddLabeledAsset(label, image);
+				continue;
+			}
+			_handles[use] = images.Add(context, label, image);
 			result.Add(new(_file.Images[use.Picture].Name, _handles[use]));
 		}
 		return result;
 	}
 
 	/// <summary>Adds the materials, and the default one of the format after them if <paramref name="withDefault"/>.</summary>
-	public List<GltfMaterial> AddMaterials(Assets<StandardMaterial> materials, bool withDefault)
+	public List<GltfMaterial> AddMaterials(Assets<StandardMaterial> materials, bool withDefault, LoadContext? context)
 	{
-		var result = _file.Materials.ConvertAll(m => new GltfMaterial(m.Name, materials.Add(Convert(m))));
+		List<GltfMaterial> result = [];
+		foreach (var material in _file.Materials)
+			result.Add(new(material.Name, materials.Add(context, GltfAssetLabel.Material(result.Count).ToString(), Convert(material))));
 		if (withDefault)
-			result.Add(new(null, materials.Add(Convert(new()))));
+			result.Add(new(null, materials.Add(context, GltfAssetLabel.DefaultMaterial.ToString(), Convert(new()))));
 		return result;
 	}
 

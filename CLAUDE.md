@@ -15,6 +15,10 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
 - `src/TinyEcs.Bevy.Animation/` — clips, graphs and players that move `Transform`s; knows no renderer (see "Animation")
+- `src/TinyEcs.Bevy.Scene/` — entities and resources to JSON and back; `docs/scene.md`, its examples are `DocExamples.cs` in `tests/TinyEcs.Bevy.Scene.Tests`: change both. It references `TinyEcs.Bevy` only.
+  A new component that belongs in savegames and levels goes into `RegisterRenderTypes`, `RegisterPbrTypes` or `RegisterAudioTypes` of its own project (`RenderTypes.cs` ...), with a value in `EngineTypeTests`:
+  with a converter when it has private fields, with a `MapEntities` when it names entities. No plugin calls these methods, as a NativeAOT program without scenes would carry them.
+  A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned. `WorldSerializationPlugin.SpawnAnew` lets a root replace its instance.
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
@@ -367,7 +371,8 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `UiZoom`, `UiImageDraw`, `IUiPainter`.
-- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`. `SdlNativeWindow._has` is a `Window` as the real one is: a field of the component that differs is a request (`Apply`), then what is real is written back (`WriteTo`). What the system may refuse belongs into both.
+- Several windows (`WindowSurface.cs`): the primary one is shown in the frame that draws, each other one in a small frame after it, so a program with one window records what it did. `RenderTarget.Window` 0 is the primary one: compare with `RenderTarget.IsSameWindow`. A closed window lives one frame longer than its entity, until the renderer let go of it.
 
 ```csharp
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
@@ -383,6 +388,9 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs`, `MeshRender.cs` and `Mesh3dRender.cs` are the examples.
 - Meshes, 2D and 3D, lie in a few shared buffers (`Mesh2d/MeshBuffers.cs`): draw with a first index and base vertex, which `vertex_index` includes.
 - `MeshList.cs` keeps every 3D mesh of a material type, seen or not, in drawing order (`MeshGroups` finds the places, as a stable sort would). Each frame compares all of them with the world, as a write through `.Ref` leaves no mark; moves, hiding, layers and boxes change the `MeshTable` in place and only marked blocks are sent (`TakeChanges`). It is made anew (`Remakes`) when the entity, mesh, material, mirroring or `NotShadowReceiver` at a place of the walk differs (spawn, despawn, archetype move), the count differs, `ListVersion` of `GpuMeshes` or `GpuMaterials` went on, or a prepass begins.
+- Tiles (`Tilemap/`): a chunk is one quad whose fragment shader finds the tile, with gradients of the whole chunk, or a line shows at each tile. `TilemapDrawer` compares the tiles in view with its copy and sends the runs that differ.
+  A tileset is an image with `ArrayLayers`. `textureNumLayers` returns the number of mipmaps on DX12: give a shader the number of layers.
+- A `Text2d` with its `Text2dSpan` children is one text of several `TextRun`s: `LineBreaker` breaks both this and the texts of the UI, which are one run. `TextLines` keeps letters, runs and lines of the frame.
 - One `PhaseItem` per batch (same material and buffers; mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are batches of their own) and view in `Opaque` and `AlphaMask`, a draw per group (mesh) in it; what blends is one item per mesh.
 - Culling (`MeshCulling.cs`): the same five steps in C# and in WGSL, line by line in one file: change both. `GpuCulling.cs` chooses: the GPU from 5,000 things and 25 per indirect call (`CullingSettings`; `TINYECS_GPU_CULLING` 0 never, 1 always). `ViewVisibility` is not read for 3D. Tests set `CullingSettings.Mode`, `FewThings`, `ThingsPerCall`, or take `[BothWays]`; `Mesh3dDrawer<T>.IsOnGpu` says who culled.
 - What only some materials use is a bit of `IMaterial.Features` (`StandardMaterial.Used`): each combination is a `MaterialVariant` with its defines, bindings of its own from 11 on (`More`, `MoreOfIt`) and its pipelines. What is not used is in no shader:
@@ -455,6 +463,10 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - A `Step` has the mask of its node and of all above it, and says whether its blend adds up and whether it is itself added. `Blend` in `AnimationPlugin.cs` mixes poses, `DifferenceOf` differences with the reference beside each: both are mixed by the same weights, or a fade jumps at its end. `Blend` has to be inlined, or it costs a tenth more.
 - The reference of a clip is the first key of each curve, set by `AddCurve`; `RelativeTo` sets another. It takes the place of a base that does not move a property.
 - Events are found with the players, and triggered by a system of its own after `TransformSystems.Propagate`: `Commands` run observers as soon as their system ends, and those would see the pose of the last frame. No events without a part. A warm frame without an event allocates nothing.
+- Any other component (`AnimatedField.cs`): `AnimatedComponentPlugin<C>` is one system for each `C`, after `AnimationPlugin.Moved`, as the scheduler has to know what is written. It mixes one field at a time, by `Blended` and `Difference` as `Blend` does: change both, `FieldsAreMixedAsATransformIs` compares them to the bit.
+- An `AnimatedField` made of a `ref` is an offset in the component, so it is the same wherever it is made, and no code of the game runs in the parts. One of `get` and `set` is known by its two delegates.
+- These writes are marked for `Changed<T>` in the parts, with the tick of the system, when the value differs. A `Transform` is not marked.
+- Events for a target (`AddEventToTarget`) find it by going through all targets, only in a frame that has such an event.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
 - A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.
@@ -493,6 +505,10 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    #
 - A plugin brings a loader with `RegisterAssetLoader`. What a loader does on its thread may touch no `Assets<T>`; the form that returns a function does that part on the thread of the app (`GltfPlugin`).
 - A handle whose file is not there yet must be waited for without an error by all that takes one: `AssetServerTests` of the renderer and of audio. `Assets<T>.Count` leaves reserved handles out.
 - The gate of the server is never held while a loader runs. Tests: `tests/AssetServer.cs`; the examples of the docs are in `AssetServerTests.TheExamplesOfTheDocs`.
+- Each file and each part of one (`file#label`) is a `Request` (`AssetRequests.cs`) with one handle that stays when the file is read again: `Assets<T>.Put` replaces the value. What keeps something made of an asset must notice that, by `DrainChanges` or by comparing the object (`DynamicWorldRoot`, `GltfSceneRoot`).
+- A loader with parts is `RegisterLabeledAssetLoader`; `LoadContext.AddLabeledAsset` runs on the thread of the app. A second file that a loader reads goes to `AddLoaderDependency` before it is read, or it is not watched.
+- Watching: the `FileSystemWatcher` only calls `Touch`; `ReloadTouched(now)` is the logic, and tests call both without a watcher.
+- `AssetEvent<T>` is only made while somebody reads it (`Assets.IsHeard`).
 
 ## Important Implementation Details
 

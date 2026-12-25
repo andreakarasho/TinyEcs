@@ -26,6 +26,7 @@ public class DocExamples
 	private struct Waving { public bool IsOn; public float Share; }
 	private struct Footstep { public bool IsLeft; }
 	private struct Dust;
+	private struct Swing;
 	private sealed class Sound;
 
 	private sealed class OsClipboard : IClipboardBackend
@@ -233,6 +234,49 @@ public class DocExamples
 		Assert.Equal((255, 255, 255, 255), h.Pixel(15, 180));
 	}
 
+	[GpuFact]
+	public void Tiles()
+	{
+		using var h = new RenderHarness(200, 200);
+		var app = h.App;
+		byte[] colors = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]; // red, green, blue, white: four tiles of 16x16
+		var file = Image.FromPixels(64, 16, [.. Enumerable.Range(0, 64 * 16).SelectMany(i => colors.AsSpan(i % 64 / 16 * 4, 4).ToArray())]);
+		app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+		{
+			var tiles = file.GridToArray(16, 16);   // numbered from the top left, row by row
+			tiles.Filter = ImageFilter.Nearest;     // for pixel art
+			TileData grass = new(1), water = new(2), none = default;
+			TileData slope = new(3) { Orientation = TileOrientation.MirrorH };
+
+			commands.Spawn()
+				.Insert(new TilemapChunk { ChunkSize = new(4, 2), TileDisplaySize = new(16, 16), Tileset = images.Value.Add(tiles) })
+				.Insert(TilemapChunkTileData.FromYDownTiles(new(4, 2),
+				[
+					none, none, slope, grass,
+					grass, water, water, grass,
+				]));
+		})
+		.InStage(Stage.Startup).Build();
+		var digs = false;
+		app.AddSystem((Query<Data<Read<TilemapChunk>, TilemapChunkTileData, Read<GlobalTransform>>> chunks) =>
+		{
+			var point = new Vector2(24, -8);
+			foreach (var (chunk, data, at) in chunks)
+				if (Matrix4x4.Invert(at.Ref.Value.Value, out var toChunk) && chunk.Ref.Value.TryGetTilePos(Vector2.Transform(point, toChunk), out var tile))
+					data.Ref.Tiles[tile.Y * chunk.Ref.Value.ChunkSize.X + tile.X] = default;   // dug away
+		})
+		.InStage(Stage.Update).RunIf(_ => digs).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		(int, int, int, int) black = (0, 0, 0, 255), green = (0, 255, 0, 255), blue = (0, 0, 255, 255), white = (255, 255, 255, 255);
+		Assert.Equal((black, black, white, green), (h.Pixel(76, 92), h.Pixel(92, 92), h.Pixel(108, 92), h.Pixel(124, 92)));
+		Assert.Equal((green, blue, blue, green), (h.Pixel(76, 108), h.Pixel(92, 108), h.Pixel(108, 108), h.Pixel(124, 108)));
+		digs = true;
+		h.Frame();
+		Assert.Equal(black, h.Pixel(124, 108));
+	}
+
 	private struct PhysicsGizmos;
 
 	private struct Speed
@@ -321,6 +365,12 @@ public class DocExamples
 				.Insert(new TextBounds { Width = 150, Height = 60 })
 				.Insert(Anchor.TopCenter)
 				.Insert(Transform.FromXY(0, -20));
+
+			var sign = commands.Spawn()
+				.Insert(new Text2d("Press ") { Font = roboto, FontSize = 16 })
+				.Insert(Transform.FromXY(0, 80));
+			sign.AddChild(commands.Spawn().Insert(new Text2dSpan("Enter") { Color = Color.Red, FontSize = 24 }));
+			sign.AddChild(commands.Spawn().Insert(new Text2dSpan(" to begin")));
 		})
 		.InStage(Stage.Startup).Build();
 		app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
@@ -338,6 +388,8 @@ public class DocExamples
 		bool Has(int x0, int y0, int x1, int y1, Func<(int R, int G, int B, int A), bool> of)
 			=> Enumerable.Range(x0, x1 - x0).Any(x => Enumerable.Range(y0, y1 - y0).Any(y => of(h.Pixel(x, y))));
 		Assert.True(Has(70, 48, 130, 72, p => p is { G: > 200, R: 0 }));
+		Assert.True(Has(90, 8, 120, 32, p => p is { R: > 200, G: 0 }));
+		Assert.True(Has(120, 8, 180, 32, p => p is { R: > 200, G: > 200 }));
 		foreach (var top in new[] { 120, 140, 160 })
 			Assert.True(Has(25, top, 175, top + 20, p => p.R > 200));
 		Assert.False(Has(0, 180, 200, 200, p => p.R > 0) || Has(0, 120, 25, 200, p => p.R > 0) || Has(176, 120, 200, 200, p => p.R > 0));
@@ -1353,7 +1405,7 @@ public class DocExamples
 	[Fact]
 	public void StepsThatRaiseDust()
 	{
-		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0)]));
+		WriteKnight("Content/knight.glb", ("Walk", [(0, 0, 0), (1, 0, 0)]));
 		using var h = NewAnimated();
 		var app = h.App;
 		app.AddSystem((Commands commands, GltfLoader gltf, ResMut<Assets<AnimationClip>> clips) =>
@@ -1363,6 +1415,7 @@ public class DocExamples
 			var walk = clips.Value.GetMut(knight.Clip("Walk"));
 			walk.AddEvent(0.1f, new Footstep { IsLeft = true });
 			walk.AddEvent(0.6f, new Footstep());
+			walk.AddEventToTarget(knight.Targets("RightArm")[0], 0.1f, new Swing());
 
 			AnimationPlayer player = new();
 			player.Play(knight.Animation("Walk")).Repeat();
@@ -1377,6 +1430,9 @@ public class DocExamples
 			commands.Spawn().Insert(new Dust()).Insert(new Transform { Translation = Vector3.Transform(new(side, 0, 0), place.Ref.Value) });
 		});
 
+		List<ulong> swings = [];
+		app.AddObserver<On<Swing>>(swing => swings.Add(swing.EntityId));
+
 		foreach (var expected in new[] { "7.1", "7.1", "7.1 6.9", "7.1 6.9", "7.1 6.9 7.1" })
 		{
 			app.GetResource<Time>().Frame = 0.25f;
@@ -1384,6 +1440,8 @@ public class DocExamples
 			List<float> places = [];
 			foreach (var (at, _) in app.GetWorld().Query<Data<Transform, Dust>>())
 				places.Add(at.Ref.Translation.X);
+			Assert.All(swings, swing => Assert.Equal(Named(app, "RightArm"), swing));
+			Assert.Equal(expected.Length > 7 ? 2 : 1, swings.Count);
 			Assert.Equal(expected.Split(' ').Order(), places.Select(x => x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Order());
 		}
 		File.Delete("Content/knight.glb");
@@ -1459,6 +1517,109 @@ public class DocExamples
 			var at = h.Get<Transform>(Only<Sprite>(app));
 			Assert.Equal((y, 1f), (MathF.Round(at.Translation.Y, 3), MathF.Round(MathF.Abs(Quaternion.Dot(at.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle))), 5)));
 		}
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void LampThatShines()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		app.AddPlugin(new AnimatedComponentPlugin<PointLight>());
+
+		app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+		{
+			AnimatedField<PointLight, float> intensity = new((ref PointLight light) => ref light.Intensity);
+			AnimatedField<PointLight, Color> color = new((ref PointLight light) => ref light.Color);
+
+			var id = AnimationTargetId.FromNames("Lamp");
+			var clip = new AnimationClip();
+			clip.AddCurve(id, AnimationCurve.Field(intensity, [0, 1, 2], [0, 800_000, 0]).Eased(EaseFunction.SineInOut));
+			clip.AddCurve(id, AnimationCurve.Field(color, [0, 2], [Color.Red, Color.White]));
+
+			var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+			AnimationPlayer player = new();
+			player.Play(node).Repeat();
+
+			var lamp = commands.Spawn()
+				.Insert(new PointLight())
+				.Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+				.Insert(player)
+				.Insert(id);
+			lamp.Insert(new AnimatedBy { Player = lamp.Id });
+		})
+		.InStage(Stage.Startup).Build();
+
+		foreach (var (intensity, green) in new[] { (400_000f, 0.25f), (800_000, 0.5f), (400_000, 0.75f), (0, 0) })
+		{
+			app.GetResource<Time>().Frame = 0.5f;
+			app.Update();
+			var light = h.Get<PointLight>(Only<PointLight>(app));
+			Assert.Equal(intensity, light.Intensity, 0.1f);
+			Assert.Equal(green, light.Color.G, 1e-5f);
+		}
+		Assert.Empty(h.Errors);
+	}
+
+	private static readonly AnimatedField<TextFont, float> FontSize = new(font => font.Size, (ref TextFont font, float size) => font.Size = (ushort)size);
+	private static readonly AnimatedField<Sprite, float> SpriteFrame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) =>
+	{
+		if (sprite.Atlas is { } atlas)
+			sprite.Atlas = atlas with { Index = (int)index };
+	});
+
+	private struct Heat { public float Value; }
+
+	/// <summary>The two fields of functions, the way of a camera, and a value that a system writes into a material.</summary>
+	[Fact]
+	public void OtherThingsThatClipsMove()
+	{
+		using var h = NewAnimated();
+		var app = h.App;
+		var world = app.GetWorld();
+		app.AddPlugin(new AnimatedComponentPlugin<TextFont>()).AddPlugin(new AnimatedComponentPlugin<Sprite>());
+		app.AddPlugin(new AnimatedComponentPlugin<Heat>());
+
+		app.AddSystem((Query<View<Heat, MeshMaterial3d<StandardMaterial>>, Changed<Heat>> irons, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			foreach (var (_, heat, material) in irons)
+				materials.Value.GetMut(material.Ref.Material).Emissive = new Vector3(1, 0.2f, 0) * heat.Ref.Value;
+		})
+		.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Build();
+
+		var id = AnimationTargetId.FromNames("All");
+		var clip = new AnimationClip();
+		clip.AddCurve(id, AnimationCurve.Field(FontSize, [0, 4], [10, 20]));
+		clip.AddCurve(id, AnimationCurve.Field(SpriteFrame, [0, 1, 2], [0, 1, 2], Interpolation.Step));
+		clip.AddCurve(id, AnimationCurve.Field(new AnimatedField<Heat, float>((ref Heat heat) => ref heat.Value), [0, 4], [0, 4]));
+
+		var road = CubicCurve.CatmullRom<Vector3>([new(0, 1, 9), new(5, 2, 5), new(9, 1, 0)]);
+		float[] times = [0, 1, 4];   // when it is at each point
+		clip.AddCurve(id, AnimationCurve.Translation(times, road.ToKeys(times), Interpolation.CubicSpline));
+		clip.AddCurve(id, AnimationCurve.Rotation([0, 4], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.5f)]).Eased(EaseFunction.CubicInOut));
+
+		var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
+		AnimationPlayer player = new();
+		player.Play(node);
+		var materials = app.GetResource<Assets<StandardMaterial>>();
+		var material = materials.Add(new StandardMaterial());
+		var all = world.Entity().Set(new Transform()).Set(new TextFont()).Set(new Sprite { Atlas = new TextureAtlas() }).Set(new Heat())
+			.Set(new MeshMaterial3d<StandardMaterial> { Material = material })
+			.Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).Set(player).Set(id);
+		all.Set(new AnimatedBy { Player = all.ID });
+		var plain = world.Entity().Set(new Sprite()).Set(id).Set(new AnimatedBy { Player = all.ID });
+		foreach (var (seconds, size, index, place, turn) in new[] { (1, 12, 1, new Vector3(5, 2, 5), 1.5f / 16), (1, 15, 2, road.Position(4 / 3f), 0.75f), (2, 20, 2, new(9, 1, 0), 1.5f) })
+		{
+			app.GetResource<Time>().Frame = seconds;
+			app.Update();
+			var at = all.Get<Transform>();
+			Assert.Equal((size, index), (all.Get<TextFont>().Size, all.Get<Sprite>().Atlas!.Value.Index));
+			Assert.True(Vector3.Distance(place, at.Translation) < 1e-3f, $"{at.Translation}");
+			Assert.Equal(turn, 2 * MathF.Asin(at.Rotation.Y), 1e-4f);
+			Assert.Equal(new Vector3(1, 0.2f, 0) * all.Get<Heat>().Value, materials.GetMut(material).Emissive);
+		}
+		Assert.Null(plain.Get<Sprite>().Atlas);
+		Assert.Equal(4, all.Get<Heat>().Value);
 		Assert.Empty(h.Errors);
 	}
 
@@ -2270,8 +2431,9 @@ public class DocExamples
 			{
 				window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
 				if (keyboard.Value.IsPressedOnce(KeyCode.F11))
-					window.Ref.LogicalSize = new Vector2(1920, 1080);
-				window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+					window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+				window.Ref.CursorGrabMode = mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+				window.Ref.CursorIcon = mouse.Value.IsPressed(MouseButton.Left) ? SystemCursorIcon.Grabbing : SystemCursorIcon.Default;
 			}
 		})
 		.InStage(Stage.Update).Build();
@@ -2292,8 +2454,70 @@ public class DocExamples
 		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
 		{
 			Assert.StartsWith("0 s, cursor", window.Ref.Title);
-			Assert.Equal(new Vector2(1920, 1080), window.Ref.LogicalSize);
+			Assert.Equal(WindowMode.BorderlessFullscreen, window.Ref.Mode);
 		}
+	}
+
+	[Fact]
+	public void WindowFromTheStart()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin
+		{
+			Title = "Game",
+			Window = new Window { Mode = WindowMode.BorderlessFullscreen, ResizeConstraints = new() { MinWidth = 640, MinHeight = 360 } },
+		});
+		using var sdl = app.GetResource<SdlWindow>();
+		var image = Image.FromPixels(2, 2, new byte[16]);
+		foreach (var (_, window) in app.GetWorld().Query<Data<Window>, With<PrimaryWindow>>())
+		{
+			Assert.Equal(("Game", WindowMode.BorderlessFullscreen), (window.Ref.Title, window.Ref.Mode));
+			window.Ref.Icon = new WindowIcon(image.Width, image.Height, image.Data!);
+		}
+		app.Update();
+	}
+
+	[Fact]
+	public void SeveralWindows()
+	{
+		UseDummyVideo();
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new SdlWindowPlugin { Title = "Game" });
+		using var sdl = app.GetResource<SdlWindow>();
+		app.AddSystem((Commands commands) =>
+		{
+			var map = commands.Spawn().Insert(new Window { Title = "Map", LogicalSize = new(400, 300) });
+			commands.Spawn()
+				.Insert(new Camera2d())
+				.Insert(new Camera { Target = new RenderTarget { Window = map.Id } });
+		})
+		.InStage(Stage.Startup).Build();
+
+		app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Query<View<Window>, Without<PrimaryWindow>> others) =>
+		{
+			foreach (var request in requests)
+			{
+				if (others.Contains(request.Window))
+					commands.Entity(request.Window).Despawn();
+			}
+		})
+		.InStage(Stage.Update).Build();
+		(ulong, string)[] Windows()
+		{
+			List<(ulong, string)> all = [];
+			foreach (var (entity, window) in app.GetWorld().Query<Data<Window>>())
+				all.Add((entity.Ref, window.Ref.Title));
+			return [.. all.OrderBy(window => window.Item2)];
+		}
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game", "Map"], Windows().Select(window => window.Item2));
+		foreach (var (entity, _) in Windows())
+			app.SendEvent(new WindowCloseRequested(entity));
+		app.Update();
+		app.Update();
+		Assert.Equal(["Game"], Windows().Select(window => window.Item2));
 	}
 
 	private struct Player { public ulong Pad; }

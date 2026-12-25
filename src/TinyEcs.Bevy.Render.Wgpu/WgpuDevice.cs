@@ -37,7 +37,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	internal readonly WgpuErrors Calls;
 
 	/// <summary>What it draws to a window with.</summary>
-	internal readonly WgpuWindow Window;
+	private readonly List<WgpuWindow> _windows = [];
+	/// <summary>The one that was configured last.</summary>
+	internal WgpuWindow? Window { get; private set; }
 
 	private readonly WgpuFrame _frame;
 
@@ -133,7 +135,6 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	{
 		Calls = new(Errors);
 		_frame = new(this);
-		Window = new(this);
 		Instance = CreateInstance(dxc, out var unknown);
 		if (unknown is not null)
 			Errors.Add(BackendVariable, $"ignored: '{unknown}' is not vulkan, dx12, metal or gl");
@@ -514,6 +515,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 					};
 					break;
 				case BindingKind.Texture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2D }; break;
+				case BindingKind.TextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension._2DArray }; break;
 				case BindingKind.DepthTextureArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension._2DArray }; break;
 				case BindingKind.DepthCubeArray: entry.texture = new() { sampleType = WGPUTextureSampleType.Depth, viewDimension = WGPUTextureViewDimension.CubeArray }; break;
 				case BindingKind.CubeTexture: entry.texture = new() { sampleType = WGPUTextureSampleType.Float, viewDimension = WGPUTextureViewDimension.Cube }; break;
@@ -648,16 +650,54 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	protected override void Drop() => _frame.Drop();
 
 	/// <inheritdoc/>
-	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format) => Window.Configure(window, width, height, mode, out format);
+	protected override bool Configure(WindowHandle window, int width, int height, PresentMode mode, out TextureFormat format)
+	{
+		Window = null;
+		foreach (var known in _windows)
+		{
+			if (known.Handle == window)
+				Window = known;
+		}
+		if (Window is null)
+			_windows.Add(Window = new(this, window));
+		return Window.Configure(width, height, mode, out format);
+	}
 
 	/// <inheritdoc/>
-	protected override bool Acquire(out TextureViewId view) => Window.Acquire(out view);
+	protected override bool Acquire(out TextureViewId view)
+	{
+		view = default;
+		return Window is { } window && window.Acquire(out view);
+	}
 
 	/// <inheritdoc/>
-	protected override void Present() => Window.Present();
+	protected override void Present() => Window?.Present();
 
 	/// <inheritdoc/>
-	protected override void FreeWindow() => Window.Release();
+	protected override void FreeWindow()
+	{
+		foreach (var window in _windows)
+			window.Release();
+		_windows.Clear();
+		Window = null;
+	}
+
+	/// <inheritdoc/>
+	public override bool CanDrawToWindows => true;
+
+	/// <inheritdoc/>
+	protected override void FreeWindow(WindowHandle window)
+	{
+		for (var i = _windows.Count - 1; i >= 0; i--)
+		{
+			if (_windows[i].Handle != window)
+				continue;
+			if (Window == _windows[i])
+				Window = null;
+			_windows[i].Release();
+			_windows.RemoveAt(i);
+		}
+	}
 
 	/// <inheritdoc/>
 	protected override void Free(BufferId buffer) => wgpuBufferRelease(Native(buffer));

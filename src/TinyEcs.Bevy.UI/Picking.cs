@@ -239,13 +239,18 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <summary><see cref="UiLayoutContext.MouseToLayout"/>; (1, 1) in an app without a layout, where gestures run too.</summary>
 	internal Vector2 MouseToLayout { get; private set; } = Vector2.One;
 
+	/// <summary><see cref="UiLayoutContext.IsMouseOutside"/>.</summary>
+	internal bool IsMouseOutside { get; private set; }
+
 	/// <summary>What the raw mouse is multiplied by to be in the px of a <see cref="Node"/>.</summary>
 	internal Vector2 MouseToNode => MouseToLayout / Scale.Mouse;
 
 	public override void Fetch(App app)
 	{
 		base.Fetch(app);
-		MouseToLayout = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>().MouseToLayout : Vector2.One;
+		var context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
+		MouseToLayout = context?.MouseToLayout ?? Vector2.One;
+		IsMouseOutside = context?.IsMouseOutside ?? false;
 	}
 
 	public override SystemParamAccess GetAccess()
@@ -298,9 +303,12 @@ public sealed class UiGesturePick : CompositeSystemParam
 	}
 
 	/// <summary>Topmost painted, visible element under <paramref name="pos"/>. Served
-	/// from the cache when it was computed at this position for the current layout.</summary>
+	/// from the cache when it was computed at this position for the current layout. None while
+	/// the mouse is not over the window (<see cref="UiLayoutContext.IsMouseOutside"/>): <see cref="Compute"/> does not ask that.</summary>
 	public UiHit Topmost(Vector2 pos)
 	{
+		if (IsMouseOutside)
+			return UiHit.None;
 		var c = Cache.Value;
 		return c.Valid && c.Pos == pos ? c.Hit : Compute(pos);
 	}
@@ -311,6 +319,8 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <summary>The movable window root under the cursor (0 if none).</summary>
 	public ulong TopmostMovable(Vector2 pos)
 	{
+		if (IsMouseOutside)
+			return 0;
 		var c = Cache.Value;
 		return c.Valid && c.Pos == pos ? c.Window : MovableRoot(Topmost(pos).Entity);
 	}
@@ -319,7 +329,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <paramref name="entity"/>, not one stacked over it? For gesture areas found by
 	/// a bounds test that are not themselves pickable.</summary>
 	public bool IsTopmostWindow(Vector2 pos, ulong entity)
-		=> MovableRoot(entity) == TopmostMovable(pos);
+		=> !IsMouseOutside && MovableRoot(entity) == TopmostMovable(pos);
 
 	/// <summary>The entity matching <paramref name="widgets"/> at or above the topmost
 	/// hit (0 if none): how a widget gesture finds its widget. The widget must be a

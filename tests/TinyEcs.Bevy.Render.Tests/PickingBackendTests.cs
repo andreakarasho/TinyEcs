@@ -18,6 +18,8 @@ public class PickingBackendTests
 		_app.AddPlugin(new CameraPlugin());
 		_app.AddResource(new Assets<Image>());
 		SpritePlugin.AddBounds(_app);
+		TilemapPlugin.AddBounds(_app);
+		Text2dPlugin.AddBounds(_app);
 		Mesh2dPlugin.AddBounds(_app);
 		Mesh3dBounds.AddTo(_app, new JointBoxes());
 		_app.AddResource(new Assets<StandardMaterial>());
@@ -58,6 +60,180 @@ public class PickingBackendTests
 
 	private Handle<Image> Picture(int width, int height, params byte[] alphas)
 		=> _app.GetResource<Assets<Image>>().Add(Image.FromPixels(width, height, [.. alphas.SelectMany(alpha => new byte[] { 255, 255, 255, alpha })]));
+
+	private EntityView Text(string value, Transform at)
+		=> World.Entity().Set(at).Set(new Text2d(value) { Font = _app.GetResource<Assets<Font>>().Add(FontTests.Roboto) });
+
+	[Fact]
+	public void TextsByTheBoxOfTheirLines()
+	{
+		Camera2();
+		var text = Text("wide\nI", Transform.FromXYZ(20, 10, 2)).Set(Anchor.TopLeft);
+		var (entity, hit) = Assert.Single(Under(125, 45));
+		Assert.Equal(text.ID, entity);
+		IsNear(new(25, 5, 2), hit.Position);
+		IsNear(Vector3.UnitZ, hit.Normal);
+		// Also between the letters and beside a short line, and nowhere else.
+		Assert.Equal(text.ID, Front(150, 75));
+		Assert.Equal((0ul, 0ul, 0ul), (Front(118, 45), Front(125, 38), Front(125, 82)));
+		// What reaches out of the bounds is hit too.
+		text.Set(new TextBounds { Width = 0 });
+		Assert.Equal(text.ID, Front(125, 45));
+		text.Unset<TextBounds>();
+
+		// A span is a part of it, and widens the box.
+		Assert.Equal(0ul, Front(190, 65));
+		var span = World.Entity().Set(new Text2dSpan(" and more")).ID;
+		text.AddChild(span);
+		Assert.Equal(text.ID, Front(190, 65));
+		text.Get<Text2d>().Value = "";
+		text.Get<Transform>().Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2);
+		Assert.Equal((text.ID, 0ul), (Front(110, 80), Front(150, 45)));
+
+		World.Get<Text2dSpan>(span).Value = "";
+		Assert.Empty(Under(120, 40));
+	}
+
+	// Of large bounds only where the lines are, and all of a line that reaches out of small ones.
+	[Fact]
+	public void EmptyBoundsOfATextAreNotHit()
+	{
+		Camera2();
+		var text = Text("I\nI", new()).Set(new TextBounds { Width = 180, Height = 90 });
+		// The box goes from 10 to 190 and from 5 to 95, and two lines are 40 high.
+		foreach (var (justify, x) in new[] { (Justify.Left, 12), (Justify.Center, 100), (Justify.Right, 188), (Justify.Justified, 12) })
+		{
+			text.Get<Text2d>().Justify = justify;
+			foreach (var at in new[] { 12, 100, 188 })
+				Assert.Equal((justify, at, at == x ? text.ID : 0), (justify, at, Front(at, 40)));
+			Assert.Equal(0ul, Front(x, 50));
+		}
+		text.Get<TextBounds>() = new() { Height = 5 };
+		Assert.Equal(text.ID, Front(100, 60));
+		// A line that is widened reaches both sides.
+		text.Get<Text2d>().Value = "I I " + new string('I', 40);
+		text.Get<TextBounds>() = new() { Width = 180, Height = 90 };
+		Assert.Equal(text.ID, Front(188, 10));
+	}
+
+	[Fact]
+	public void TextsAmongSprites()
+	{
+		Camera2();
+		var text = Text("wide", Transform.FromXYZ(0, 0, 1)).ID;
+		var sprite = Sprite(Transform.FromXYZ(0, 0, 1), new(100, 100));
+		// At the same Z it is on it, as a name on a card.
+		Assert.Equal(text, Front(100, 50));
+		sprite.Get<Transform>().Translation.Z = 2;
+		Assert.Equal(sprite.ID, Front(100, 50));
+		sprite.Get<Transform>().Translation.Z = 0;
+		World.Set(text, Pickable.Ignore);
+		Assert.Equal(sprite.ID, Front(100, 50));
+		World.Set(text, new Pickable());
+		World.Set(text, RenderLayers.Layer(1));
+		Assert.Equal(sprite.ID, Front(100, 50));
+		World.Set(text, RenderLayers.Layer(0));
+		Assert.Equal(text, Front(100, 50));
+		World.Set(text, Visibility.Hidden);
+		Assert.Equal(sprite.ID, Front(100, 50));
+	}
+
+	// Three by two tiles of 20 a side, whose corner at the bottom left is in the middle of the window.
+	private EntityView Chunk(AlphaMode2d alpha, params TileData[] tiles)
+	{
+		// Layer 0 is opaque; of layer 1 only the top left pixel is; layer 2 is half there.
+		byte[] alphas = [255, 255, 255, 255, 255, 0, 0, 0, 128, 128, 128, 128];
+		var tileset = _app.GetResource<Assets<Image>>().Add(new Image { Width = 2, Height = 2, ArrayLayers = 3, Data = [.. alphas.SelectMany(a => new byte[] { 255, 255, 255, a })] });
+		return World.Entity().Set(Transform.FromXYZ(30, 20, 1)).Set(new TilemapChunk { ChunkSize = new(3, 2), TileDisplaySize = new(20), Tileset = tileset, AlphaMode = alpha })
+			.Set(new TilemapChunkTileData { Tiles = tiles });
+	}
+
+	[Fact]
+	public void ChunksWhereTheyHaveATile()
+	{
+		Camera2();
+		var chunk = Chunk(AlphaMode2d.Blend, new(0), new(1), default, new(1) { Orientation = TileOrientation.Rotate90 }, new(3), new(0) { Visible = false }).ID;
+		var (entity, hit) = Assert.Single(Under(105, 45));
+		Assert.Equal(chunk, entity);
+		IsNear(new(5, 5, 1), hit.Position);
+		IsNear(Vector3.UnitZ, hit.Normal);
+		// The second: its top left quarter alone.
+		Assert.Equal((chunk, 0ul, 0ul), (Front(125, 35), Front(135, 35), Front(125, 45)));
+		// Turned to the left, what was there is at the bottom left.
+		Assert.Equal((0ul, chunk), (Front(105, 15), Front(105, 25)));
+		// Empty, not in the set, not visible, and beside the chunk.
+		Assert.Equal((0ul, 0ul, 0ul, 0ul), (Front(150, 45), Front(130, 15), Front(150, 15), Front(95, 45)));
+
+		_app.GetResource<SpritePickingSettings>().PickingMode = SpritePickingMode.BoundingBox;
+		Assert.Equal((chunk, 0ul, 0ul), (Front(135, 35), Front(150, 45), Front(130, 15)));
+		World.Get<Visibility>(chunk) = Visibility.Hidden;
+		Assert.Empty(Under(105, 45));
+	}
+
+	[Fact]
+	public void ChunksByTheirAlpha()
+	{
+		Camera2();
+		var chunk = Chunk(AlphaMode2d.Mask(0.4f), new(2), new(2) { Color = Color.White with { A = 0.5f } }, new(1), new(2), new(2), new(2));
+		Assert.Equal((chunk.ID, 0ul), (Front(105, 45), Front(130, 45)));
+		// Opaque, all is covered that has any alpha.
+		chunk.Get<TilemapChunk>().AlphaMode = AlphaMode2d.Opaque;
+		_app.GetResource<SpritePickingSettings>().PickingMode = SpritePickingMode.AlphaThreshold(0.9f);
+		Assert.Equal((chunk.ID, 0ul), (Front(130, 45), Front(155, 45)));
+		// But for what its colour hides: that is not drawn either.
+		chunk.Get<TilemapChunkTileData>().Tiles[1].Color = Color.White with { A = 0 };
+		Assert.Equal(0ul, Front(130, 45));
+		// Wrong, or without a set, nothing is drawn, and nothing hit.
+		var tiles = chunk.Get<TilemapChunkTileData>().Tiles;
+		chunk.Get<TilemapChunkTileData>().Tiles = tiles[..5];
+		Assert.Equal(0ul, Front(105, 45));
+		chunk.Get<TilemapChunkTileData>().Tiles = null!;
+		Assert.Equal(0ul, Front(105, 45));
+		chunk.Get<TilemapChunkTileData>().Tiles = tiles;
+		Assert.Equal(chunk.ID, Front(105, 45));
+		_app.GetResource<Assets<Image>>().Remove(chunk.Get<TilemapChunk>().Tileset);
+		Assert.Equal(0ul, Front(105, 45));
+	}
+
+	/// <summary>The mouse goes away, and leaves its place as it was.</summary>
+	private int CountWithoutTheMouse(float x, float y)
+	{
+		var mouse = _app.GetResource<MouseInput>();
+		mouse.SetSnapshot(new(x, y), default, inside: false);
+		mouse.Update(_now += 16);
+		_app.Update();
+		return _app.GetResource<HoverMap>().Hovered.Length;
+	}
+
+	[Fact]
+	public void NothingIsUnderAMouseThatLeft()
+	{
+		Camera2();
+		var sprite = Sprite(Transform.FromXY(90, 0), new(20, 20));
+		var outs = 0;
+		_app.AddObserver<On<PointerOut>>(_ => outs++);
+		Assert.Equal(sprite.ID, Front(199, 50));
+		Assert.Equal((0, 1), (CountWithoutTheMouse(199, 50), outs));
+		Assert.Equal((0, 1), (CountWithoutTheMouse(199, 50), outs));
+		Assert.Equal(sprite.ID, Front(199, 50));
+	}
+
+	[Fact]
+	public void HoverOfTheUiEndsWhenTheMouseLeaves()
+	{
+		var button = World.Entity().Set(UI.Node.Default with { Width = Val.Px(200), Height = Val.Px(100) }).Set(new BackgroundColor(UI.Paint.Color.Red)).Set(new Interaction());
+		var log = new List<string>();
+		_app.AddObserver<On<UiOver>>(_ => log.Add("over"));
+		_app.AddObserver<On<UiOut>>(_ => log.Add("out"));
+		Front(199, 50);
+		Assert.Equal(button.ID, Front(199, 50));
+		Assert.Equal(Interaction.Hovered, Of<Interaction>(button));
+		Assert.Equal(0, CountWithoutTheMouse(199, 50));
+		Assert.Equal(Interaction.None, Of<Interaction>(button));
+		Assert.Equal(["over", "out"], log);
+		Front(199, 50);
+		Assert.Equal(["over", "out", "over"], log);
+	}
 
 	[Fact]
 	public void SpritesWhereTheyAre()

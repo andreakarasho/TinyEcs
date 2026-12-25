@@ -17,8 +17,11 @@ public readonly ref struct BindGroupBuilder
 	public void Uniform<T>(uint binding, in T value) where T : unmanaged
 		=> _groups.AddUniform(binding, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
 
-	/// <summary>A <c>texture_2d&lt;f32&gt;</c>. A cube is none: it is reported, and what it is for is not drawn.</summary>
+	/// <summary>A <c>texture_2d&lt;f32&gt;</c>. A cube or an array is none: it is reported, and what it is for is not drawn.</summary>
 	public void Texture(uint binding, Handle<Image> image) => _groups.Add(binding, BindingKind.Texture, image);
+
+	/// <summary>A <c>texture_2d_array&lt;f32&gt;</c>: an image with <see cref="Image.ArrayLayers"/>. Another one is reported, and what it is for is not drawn.</summary>
+	public void TextureArray(uint binding, Handle<Image> image) => _groups.Add(binding, BindingKind.TextureArray, image);
 
 	/// <summary>A <c>sampler</c>, as the image asks to be sampled.</summary>
 	public void Sampler(uint binding, Handle<Image> image) => _groups.Add(binding, BindingKind.Sampler, image);
@@ -66,7 +69,7 @@ internal sealed class BoundGroup : IDisposable
 	{
 		foreach (var (handle, version) in Images)
 		{
-			if ((images.TryGet(handle, out var image) ? image.Version : 0) != version)
+			if ((images.TryGetAny(handle, out var image) ? image.Version : 0) != version)
 				return false;
 		}
 		return true;
@@ -84,6 +87,57 @@ internal sealed class BoundGroup : IDisposable
 	{
 		Device?.Release(Group);
 		Group = default;
+	}
+}
+
+/// <summary>For a drawer: a bind group with one image and its sampler, for each image that it draws.</summary>
+/// <param name="kind">Of the image.</param>
+internal sealed class ImageGroups(BindGroups groups, BindGroupShape shape, BindingKind kind = BindingKind.Texture) : IDisposable
+{
+	// By index: a handle that was removed is not extracted, so no two of one index meet.
+	private readonly Dictionary<uint, BoundGroup> _groups = [];
+
+	/// <summary>By the index of the handle, after <see cref="Bind"/>. Null when it cannot be drawn.</summary>
+	public BindGroupId this[uint image] => _groups[image].Group;
+
+	/// <summary>In each frame: what is bound for an image keeps its texture alive, also when nothing shows it any more.</summary>
+	public void Forget(ExtractedAssets<Image> images)
+	{
+		foreach (var image in images.Removed)
+		{
+			if (_groups.Remove(image.Index, out var group))
+				group.Dispose();
+		}
+		foreach (var image in images.Changed)
+		{
+			if (_groups.TryGetValue(image.Index, out var group))
+				group.Dispose();
+		}
+	}
+
+	/// <summary>False while the image is not there: what shows it is skipped.</summary>
+	public bool Bind(Handle<Image> image)
+	{
+		if (!_groups.TryGetValue(image.Index, out var group))
+			_groups.Add(image.Index, group = new());
+		var builder = groups.Begin();
+		if (kind == BindingKind.TextureArray)
+			builder.TextureArray(0, image);
+		else
+			builder.Texture(0, image);
+		builder.Sampler(1, image);
+		if (groups.End(shape, group))
+			return true;
+		group.Dispose();
+		return false;
+	}
+
+	public void Dispose()
+	{
+		foreach (var group in _groups.Values)
+			group.Dispose();
+		_groups.Clear();
+		shape.Dispose();
 	}
 }
 
@@ -182,9 +236,10 @@ internal sealed class BindGroups(RenderDevice device, GpuImages images) : IDispo
 				continue;
 			}
 
-			ready &= images.TryGet(handle, out var image);
+			var isThere = images.TryGetAny(handle, out var image);
 			group.Images.Add((handle, image.Version));
-			entries[i] = kind == BindingKind.Texture ? new(binding, image.IsUi && shape.UiAsBytes ? image.Unorm : image.View) : new(binding, image.Sampler);
+			ready &= isThere && (kind == BindingKind.Sampler || images.TryGet(handle, kind == BindingKind.TextureArray ? ViewKind.Array : ViewKind.Single, out image));
+			entries[i] = kind == BindingKind.Sampler ? new(binding, image.Sampler) : new(binding, image.IsUi && shape.UiAsBytes ? image.Unorm : image.View);
 		}
 		group.Device = device;
 		if (ready)

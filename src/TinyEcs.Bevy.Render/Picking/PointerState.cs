@@ -30,6 +30,7 @@ internal sealed class PointerState
 	private List<Place> _over = [], _wasOver = [], _within = [], _wasWithin = [];
 	private Vector2 _position;
 	private bool _hasPosition;
+	private ulong _window;
 	private World _world = null!;
 	private Commands _commands = null!;
 
@@ -39,9 +40,9 @@ internal sealed class PointerState
 		Hover(settings.IsEnabled ? hits : null, map, pickables, parents);
 		hits.Entries.Clear();
 
-		// In the first frame it came from nowhere.
-		var delta = _hasPosition ? mouse.Position - _position : Vector2.Zero;
-		(_position, _hasPosition) = (mouse.Position, true);
+		// In the first frame it came from nowhere, and from another window there is no way.
+		var delta = _hasPosition && _window == mouse.Window ? mouse.Position - _position : Vector2.Zero;
+		(_position, _hasPosition, _window) = (mouse.Position, true, mouse.Window);
 		foreach (var button in _buttons)
 			DropGone(button);
 		SendHover();

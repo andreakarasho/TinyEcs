@@ -186,6 +186,8 @@ public enum BindingKind : byte
 	UintTexture,
 	/// <summary>A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone. Only when <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
 	StorageWrite,
+	/// <summary>A <c>texture_2d_array&lt;f32&gt;</c>.</summary>
+	TextureArray,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -193,7 +195,7 @@ public enum ViewKind : byte
 {
 	/// <summary>One of them: any texture of a shader that is no array and no cube, also one of depth or with several samples, or what a pass draws into.</summary>
 	Single,
-	/// <summary>All of them: a <c>texture_depth_2d_array</c>.</summary>
+	/// <summary>All of them: a <c>texture_depth_2d_array</c> or, of colours, a <c>texture_2d_array&lt;f32&gt;</c>.</summary>
 	Array,
 	/// <summary>
 	/// All of them, six for each cube: a <c>texture_depth_cube_array</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has

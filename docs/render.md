@@ -10,7 +10,7 @@ rest. Two programs show it whole: `samples/TinyEcsRender` in 2D, and `samples/Ti
 |---|---|---|
 | `TinyEcs.Bevy` | `Assets<T>`, `Transform`, required components, schedules | .NET 9.0 / 10.0 / 11.0 |
 | `TinyEcs.Bevy.Windowing` | `Window`, `PrimaryWindow`, `WindowEvents`: a window without a renderer | .NET 10.0 / 11.0 |
-| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Render` | Cameras, visibility, sprites, tile maps, text, meshes, materials, the render app; no graphics library | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Render.Wgpu` | Draws it with wgpu | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | 3D meshes, lights and materials | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Loads glTF models | .NET 10.0 / 11.0 |
@@ -234,6 +234,55 @@ var panel = new Sprite
   anchors the fitted image.
 - An image that is missing, was removed or is not there yet draws nothing, without an error.
 
+## Tile maps
+
+A `TilemapChunk` is a grid of tiles that is drawn as one thing: all of a small map, or a part of a large one. Its `TilemapChunkTileData` has a `TileData` for each place.
+
+```csharp
+app.AddSystem((Commands commands, ResMut<Assets<Image>> images) =>
+{
+    var tiles = Image.FromFile("Content/tiles.png").GridToArray(16, 16);   // numbered from the top left, row by row
+    tiles.Filter = ImageFilter.Nearest;     // for pixel art
+    TileData grass = new(1), water = new(2), none = default;
+    TileData slope = new(3) { Orientation = TileOrientation.MirrorH };
+
+    commands.Spawn()
+        .Insert(new TilemapChunk { ChunkSize = new(4, 2), TileDisplaySize = new(16, 16), Tileset = images.Value.Add(tiles) })
+        .Insert(TilemapChunkTileData.FromYDownTiles(new(4, 2),
+        [
+            none, none, slope, grass,
+            grass, water, water, grass,
+        ]));
+})
+.InStage(Stage.Startup).Build();
+```
+
+| Field of `TilemapChunk` | |
+|---|---|
+| `ChunkSize` | Columns and rows. |
+| `TileDisplaySize` | The size of a tile in world units, whatever that of its picture is. |
+| `Tileset` | An image with a tile in each of its `ArrayLayers`, as `GridToArray` cuts them out of a picture. From an [`AssetServer`](bevy.md#loading-files--assetserver): `server.Value.Load<Image>("tiles.png", image => image.GridToArray(16, 16))`. |
+| `AlphaMode` | `Opaque` (default), `Mask(threshold)`, or `Blend` for tiles that are half there. `Opaque` leaves out only what has no alpha at all. |
+
+A `TileData` has the `TilesetIndex`, a `Color` that multiplies the picture, an `Orientation`, and `Visible`. `new TileData(3)` is a tile as it is, `default` an empty place. `Tiles` goes from the bottom left, row by
+row, as Y goes up; `FromYDownTiles` turns rows that begin at the top. Change tiles in place, without `SetChanged`. This one removes the tile at a point of the world:
+
+```csharp
+foreach (var (chunk, data, at) in chunks)   // Query<Data<Read<TilemapChunk>, TilemapChunkTileData, Read<GlobalTransform>>>
+    if (Matrix4x4.Invert(at.Ref.Value.Value, out var toChunk) && chunk.Ref.Value.TryGetTilePos(Vector2.Transform(point, toChunk), out var tile))
+        data.Ref.Tiles[tile.Y * chunk.Ref.Value.ChunkSize.X + tile.X] = default;   // dug away
+```
+
+- **A chunk lies around its `Transform`**, whose Z says what it is in front of. `CalculateTileTransform` is the place of a tile in it, for a child that is to stand there.
+- **No lines between tiles**, at any zoom, angle and filter: a tile never shows a pixel of another one, nor of what is behind the chunk. For chunks beside each other that holds too, if their places
+  are a whole number of tiles apart. Leave the `AddressMode` of the tileset at `ClampToEdge`: with another one, a smooth tile mixes in its own opposite edge. Set `Mipmaps` on the tileset if the map is also shown much smaller than it is.
+- **Large maps** are many chunks, as of 64 by 64 tiles: one out of view costs its culling and nothing else. Those with the same tileset and alpha mode are one draw while nothing lies between them in depth.
+- **What changes cost:** the tiles of the chunks in view are compared with those of the last frame, and only what differs is sent, 8 bytes for a tile. 256 chunks in view, a million tiles, take about 1 ms of the CPU, and 10,000 more out of view another 0.5 ms (.NET 10, the best frames of two runs, on the machine under [How fast](#the-render-app)).
+- A number of tiles other than that of the chunk is reported once, and nothing is drawn. A `TilesetIndex` that the tileset does not have draws nothing.
+- **Not together with a `Sprite`, a `Mesh2d` or a `Text2d`** on one entity, as each has bounds of its own.
+- **Unlike in Bevy** `TileDisplaySize` may be a fraction, an empty place is a `default(TileData)` instead of `None`, and the colour of a tile has 8 bits for each channel.
+  As in Bevy there are no hexagons, no animated tiles and no layers in one chunk: write the index of what moves, and give each layer a chunk.
+
 ## Text in the world
 
 A `Text2d` is text that lies among sprites and meshes, as the name above a head: 2D cameras show it, with its `Transform`, `Visibility` and `RenderLayers`, and
@@ -260,7 +309,20 @@ app.AddSystem((Commands commands, ResMut<Assets<Font>> fonts) =>
 |---|---|
 | `Font` | A handle of `Assets<Font>`. There is no default as in Bevy: a text without one is not drawn, which is reported once. |
 | `FontSize` | The height of a line in world units, 20 unless set, as the UI [measures it](#fonts). |
-| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. |
+| `Justify` | `Left` (default), `Center` or `Right`: where a line lies that is shorter than the widest. `Justified` widens the spaces of lines that wrap, so that they reach both sides. `Start` and `End` are left and right, as text is only written from left to right so far. |
+
+A `Text2dSpan` on a child goes on with the text in a `Font`, `FontSize` and `Color` of its own. What is null is as in its parent, which may be another span:
+
+```csharp
+var sign = commands.Spawn()
+    .Insert(new Text2d("Press ") { Font = roboto, FontSize = 16 })
+    .Insert(Transform.FromXY(0, 80));
+sign.AddChild(commands.Spawn().Insert(new Text2dSpan("Enter") { Color = Color.Red, FontSize = 24 }));
+sign.AddChild(commands.Spawn().Insert(new Text2dSpan(" to begin")));
+```
+
+All of it is one text: it wraps as one, letters of any size stand on one height in a line, and a line is as high as the largest of them needs. A span needs no `Transform`, and has none of its own. Until the
+fonts of all its parts are there nothing of a text is drawn.
 
 `TextBounds` is a box to stay in. With a `Width` lines wrap, and with a `Height` those that begin below it are left out. The `Anchor`, the centre unless
 set, is a point of this box, or of the text itself. Write a text in place, without `SetChanged`; a frame allocates nothing but the string that you make:
@@ -281,8 +343,7 @@ app.AddSystem((Query<Data<Text2d, Read<Score>>, Changed<Score>> texts) =>
 - **`TextLayoutInfo.Size`** is the size of the box, for a plate behind the text. Read it in `Stage.PostUpdate`, after `VisibilitySystems.CalculateBounds`.
 - **Not together with a `Sprite` or a `Mesh2d`** on one entity, as each has bounds of its own: make the text a child, with [`AddChild`](#transforms).
 - **What it costs:** every text is laid out in every frame. 10,000 letters in view take about 1.5 ms of the CPU, and out of view about a third of that. The letters of one font and size, and of others beside them, are one draw while nothing lies between them in depth.
-- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. Not there yet: parts of a text with a font or colour of their own (`TextSpan`), `Justify.Justified`, `Start` and `End`,
-  another way to break lines, shadows, a background, and a line height or letter spacing.
+- **Unlike in Bevy** font, size, colour and `Justify` are fields of `Text2d`, not components of their own. A `TextSpan` is called `Text2dSpan`, as the UI has another `TextSpan`, and what it does not set is that of its parent, not a default. Not there yet: text from right to left, another way to break lines, shadows, a background, and a line height or letter spacing.
 
 ## Meshes and materials
 
@@ -830,7 +891,19 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
 - **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
-  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks. A [part of a model](bevy.md#parts-of-a-file) is loaded by its label.
+- **A scene that spawns itself** once its file is there, as Bevy's `WorldAssetRoot` does:
+
+  ```csharp
+  commands.Spawn()
+      .Insert(new GltfSceneRoot { Scene = server.Value.Load<GltfScene>(GltfAssetLabel.Scene(0).FromAsset("tree.glb")) })
+      .Insert(Transform.FromXYZ(-2, 0, 0));
+  ```
+
+  Another scene in the component replaces what it has spawned. For a model with animations the entity gets an `AnimationPlayer` and the graph, but keeps those that you gave it. It can be [saved](scene.md#assets), with `app.RegisterGltfTypes()`.
+- **When the file is [read again](bevy.md#files-that-change)**, all handles stay, and what is spawned shows the new meshes, materials, pictures and animations. A `GltfSceneRoot` spawns its nodes anew as well: what you added to those is lost, and its player goes on. What
+  `Spawn` has spawned keeps the nodes that it had. When a mesh has other joints or morph targets than before, use a `GltfSceneRoot`. Animations that were added by `gltf.LoadAnimations` are gone from the model then: add them in the function that `Load` takes, with `AddAnimations`,
+  and they are read again too. A mesh, material or animation that the new file does not have any more stays until `Unload`.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
 - **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a third set of UVs and a second one of vertex colours (`TEXCOORD_2`,
@@ -871,7 +944,7 @@ images.Remove(handle);
 - Handles are not counted: an asset stays until you `Remove` it, used or not.
 - A handle to a removed asset names nothing, also after its place is taken by another.
   `default(Handle<T>)` is "no asset".
-- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed.
+- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed. An `EventReader<AssetEvent<Image>>` [tells](bevy.md#events-of-assets) what was added, changed and removed.
 - The reference `GetMut` returns is valid until the next `Add`. Do not keep it.
 
 ### Images
@@ -894,6 +967,8 @@ cannot be decoded throws `InvalidDataException`.
   `server.Value.Load<Image>("pepe.png")`. Load only files you trust; the decoder is not made for malicious ones.
 - A `.hdr` file of 16384x8192 ("16K") is refused, as the decoder does not take it: 8K works, and for a [sky](#a-sky-and-the-light-from-it) 4K is enough.
 - `Image.IsCube` is six square pictures in one, as `PanoramaToCube` makes them. It is for skies and their light: on a sprite or in a material it is reported and not drawn.
+- `ArrayLayers` is a number of pictures of one size in one image, one after the other in `Data`: for a [tile map](#tile-maps), or for a `texture_2d_array` in a material of your own, bound with
+  `BindGroupBuilder.TextureArray`. On a sprite it is reported and not drawn. The GPU has room for 2048 at most, and some for fewer.
 - An image shown much smaller than it is shimmers. On a mesh, `Mipmaps = true` stops that: smaller
   copies of it are made on the GPU, for a third more memory. Sprites and the UI do not use them.
   A smooth image with mipmaps stays sharp on floors and walls seen at a flat angle too (anisotropic filtering, 16 samples).
@@ -1201,7 +1276,7 @@ commands.Spawn()
   something draws into it. That is what shows where no camera draws.
 - `IsActive = false` turns a camera off.
 
-A camera can draw into an image instead of the window. Give it a lower `Order` than the
+A camera can draw into [another window](#several-windows), or into an image. Give one with an image a lower `Order` than the
 camera that shows the image:
 
 ```csharp
@@ -1394,7 +1469,7 @@ app.GetResource<UiZoom>().Value = 1.5f;   // everything half as large again, and
 - A line is as high as the size of its text. `Font.FromFile(path, lineGap: 2)` puts space between lines, and
   `font.Heavier()` is the font with thicker strokes, for a family without a bold one.
 - The UI follows the scale of the display by itself. Zoom it with `UiZoom`.
-- `Target` paints it into an image instead of the window, which then also gives the layout its
+- `Target` paints it into [another window](#several-windows), or into an image, which then also gives the layout its
   size. It is painted after the last camera that draws to the image, or before all cameras when none does,
   so a camera of a higher `Order` shows it in the same frame. The other way round, an image that the UI
   shows is that of the last frame when its camera draws after the UI is painted.
@@ -1462,7 +1537,7 @@ Events for what is under the mouse: a mesh, a sprite or a node of the UI hears w
 needed:
 
 ```csharp
-app.AddPlugin(new SpritePickingPlugin());   // Sprite and Mesh2d, after RenderPlugin or WgpuPlugin
+app.AddPlugin(new SpritePickingPlugin());   // Sprite, Text2d, Mesh2d and TilemapChunk, after RenderPlugin or WgpuPlugin
 app.AddPlugin(new MeshPickingPlugin());     // Mesh3d, after PbrPlugin; in TinyEcs.Bevy.Pbr
 ```
 
@@ -1513,7 +1588,10 @@ Without events, `Res<HoverMap>` says what the pointer is over, the one in front 
   `Mesh2d` is hit from both sides.
 - **Sprites** are hit where the alpha of their image is above 0.1. `SpritePickingSettings.PickingMode` sets another cutoff, or takes the whole rectangle.
   At the same Z the later one counts as in front, and a sprite before a `Mesh2d`. What is opaque or a mask is drawn behind what blends there, so give them different Z.
-- **The UI** needs `UiRenderPlugin` alone, and only in the window, not in an image. It is in front of the world: nothing under a node with a
+- **Texts** are hit in the box of their lines, also between the letters, and with their spans as one: the `Text2d` hears. Where `TextBounds` are empty they are not. Bevy does not pick a `Text2d`. At the same Z a text counts as in front of a sprite, and a sprite as in front of a tile map. Give a label `Pickable.Ignore` if a click is
+  to go through it to what it names, or make it a child of that, to which the click goes up.
+- **Tile maps** are hit where they have a tile, by its alpha as a sprite; an `Opaque` one all over, but for what has no alpha. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
+- **The UI** needs `UiRenderPlugin` alone, and only in a window, not in an image. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
   `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
@@ -1531,7 +1609,7 @@ commands.Entity(smoke).Insert(Pickable.Ignore);                             // a
 With `RequireMarkers` in `MeshPickingSettings` or `SpritePickingSettings`, only entities with a `Pickable` can be hit, and only through cameras with a `MeshPickingCamera` or `SpritePickingCamera`.
 `PickingSettings.IsEnabled` turns all of it off, as while a cut scene plays.
 
-Something else to hit, as a tile map: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
+Something else to hit: a system in `PickingPlugin.PickingStage`, `.InSet(PickingSystems.Backend)`, that calls `Add` of `ResMut<PointerHits>`. It has to find
 out by itself which cameras show its things at the pointer.
 
 ### Casting a ray
@@ -1569,15 +1647,15 @@ What the stage costs each frame on one core of the machine under [How fast](#the
 Boxes come first, then triangles, the nearest box first; only characters whose box the ray meets are bent. A mesh whose triangles are in no order costs more: 13 ms for 1,000,000 that were shuffled.
 Frames without an event allocate nothing.
 
-What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer, a `Text2d`, a `PointerOut` when the mouse leaves the window,
+What differs from Bevy: it looks where things are in this frame, not in the last; cameras that clear hide what is behind them; characters are hit as they are bent. Not there: touch and more than one pointer,
 an event for the wheel, selecting with a rectangle, handles that move things, and `SimplifiedMesh`.
 
 ## The window
 
 The types of a window are in `TinyEcs.Bevy.Windowing`, which knows no renderer and no window
 library. `SdlWindowPlugin` opens the window as you add it, and throws when it cannot. The window
-is an entity with a `Window` and a `PrimaryWindow`; write `Title`, `LogicalSize` or
-`CursorVisible` in place and the real window follows at the start of the next frame:
+is an entity with a `Window` and a `PrimaryWindow`; write a field in place and the real window
+follows at the start of the next frame:
 
 ```csharp
 app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInput> keyboard, Res<MouseInput> mouse, Res<Time> time) =>
@@ -1586,15 +1664,17 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
     {
         window.Ref.Title = $"{time.Value.Total / 1000:F0} s, cursor {mouse.Value.Position}";
         if (keyboard.Value.IsPressedOnce(KeyCode.F11))
-            window.Ref.LogicalSize = new Vector2(1920, 1080);
-        window.Ref.CursorVisible = !mouse.Value.IsPressed(MouseButton.Right);
+            window.Ref.Mode = window.Ref.Mode == WindowMode.Windowed ? WindowMode.BorderlessFullscreen : WindowMode.Windowed;
+        window.Ref.CursorGrabMode = mouse.Value.IsPressed(MouseButton.Right) ? CursorGrabMode.Locked : CursorGrabMode.None;
+        window.Ref.CursorIcon = mouse.Value.IsPressed(MouseButton.Left) ? SystemCursorIcon.Grabbing : SystemCursorIcon.Default;
     }
 })
 .InStage(Stage.Update).Build();
 ```
 
 - Sizes are in logical pixels; `PhysicalSize` is that times `ScaleFactor`. The plugin
-  keeps `LogicalSize`, `ScaleFactor` and `Handle` as the real window has them.
+  keeps `LogicalSize`, `ScaleFactor`, `Position`, `Mode`, `Maximized`, `CursorGrabMode`, `Focused` and `Handle` as the
+  real window has them, and puts back what the system refused.
 - `WindowEvents` says what happened: `CloseRequested`, and `Resized` with the last new
   size. Both stay until you reset them. Closing is up to you: the plugin only tells.
 - `PresentMode` is `AutoVsync` unless you set `AutoNoVsync`, on the plugin or in place. Where a display
@@ -1603,6 +1683,72 @@ app.AddSystem((Query<Data<Window>, With<PrimaryWindow>> windows, Res<KeyboardInp
 - Add the plugin on the thread that calls `App.Update`, and dispose `SdlWindow` on it
   after the last one, once the `RenderApp` is disposed.
 
+| Field | Default | |
+|---|---|---|
+| `Title`, `LogicalSize`, `PresentMode`, `CursorVisible` | "App", 1280x720, with vertical sync, visible | |
+| `Mode` | `Windowed` | `BorderlessFullscreen` fills the display that the window is on. Back in `Windowed` it has the size and place from before. |
+| `Position` | where the system puts it | `WindowPosition.At(x, y)` is the top left corner, with the title bar, in physical pixels of the desktop; `Centered` the middle of the display. Read it with `Position.Corner`. Wayland tells and takes no position. |
+| `Maximized` | false | Needs `Resizable`. |
+| `Decorations`, `Resizable` | true | A title bar and a border; whether the user can change the size. |
+| `ResizeConstraints` | none | `MinWidth`, `MinHeight`, `MaxWidth`, `MaxHeight` in logical pixels; 0 is no limit. |
+| `Icon` | that of the system | `new WindowIcon(width, height, rgba)`. From an `Image` with 8 bits a colour: `new WindowIcon(image.Width, image.Height, image.Data!)`. |
+| `CursorIcon` | `Default` | The names of Bevy, as `Pointer`, `Text`, `Crosshair` or `EwResize`. SDL has 20 pictures for the 34 names: the others show the nearest. |
+| `CursorGrabMode` | `None` | `Confined` keeps the mouse in the window. `Locked` holds it still and hides it, to look around with. |
+
+To open the window that way, rather than change it in the first frame, give the plugin a `Window`:
+
+```csharp
+app.AddPlugin(new SdlWindowPlugin
+{
+    Title = "Game",
+    Window = new Window { Mode = WindowMode.BorderlessFullscreen, ResizeConstraints = new() { MinWidth = 640, MinHeight = 360 } },
+});
+```
+
+- **A locked mouse** keeps its `MouseInput.Position`, and `PositionOffset` still says how far it moved, as the mouse counts, without the
+  acceleration of the system. When you let go of it, the cursor is back where it was. A mouse that was not over the window is locked in its middle. Without the focus the
+  mouse is free, and it is held again when the focus is back.
+- **When the mouse leaves the window**, `MouseInput.IsInside` is false: nothing is under it any more, for the [picking](#picking) and for the UI. `Position` stays where it
+  left. While a button is held that went down in the window, the mouse still belongs to it.
+- **What differs from Bevy.** There is no exclusive full screen, which changes the resolution of the display, and no choice of the display: put the window there first. `CursorVisible`
+  and `CursorGrabMode` are fields of `Window`, not of `CursorOptions`, and `CursorIcon` is one too, not a component. Without `ResizeConstraints` there is no least size, where Bevy has 180x120. Not there: a cursor from a
+  picture, minimizing from code, transparent windows, and windows above all others.
+
+### Several windows
+
+An entity with a `Window` opens one at the start of the next frame, and despawning it, or removing its `Window`, closes it. A camera draws into it when its `Target` names that entity:
+
+```csharp
+app.AddSystem((Commands commands) =>
+{
+    var map = commands.Spawn().Insert(new Window { Title = "Map", LogicalSize = new(400, 300) });
+    commands.Spawn()
+        .Insert(new Camera2d())
+        .Insert(new Camera { Target = new RenderTarget { Window = map.Id } });
+})
+.InStage(Stage.Startup).Build();
+
+app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Query<View<Window>, Without<PrimaryWindow>> others) =>
+{
+    foreach (var request in requests)
+    {
+        if (others.Contains(request.Window))
+            commands.Entity(request.Window).Despawn();
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+- **`PrimaryWindow`** marks the main one, which `SdlWindowPlugin` opens. A camera, a UI or a `WindowHandle` that names no window means this one. `RenderTarget.Window` may name its entity too: that is the same.
+- **Closing.** `WindowCloseRequested` comes for each window that the user asks to close, also the primary one. The plugin closes none by itself, where Bevy does. `WindowEvents` is about the primary window alone, but for `CloseRequested`,
+  which the end of the whole program sets too, as when the user closes the last window that shows. A camera whose window is gone draws nothing.
+- **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
+- **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
+  The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
+- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there, and the keys only while no other window of the program has the focus. A press in another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus. There is no second layout for another window.
+- **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
+- A window that cannot be opened is reported once and not tried again.
+
 ### Input, text and time
 
 The plugin feeds these before `Stage.First`, so every stage of the frame sees them:
@@ -1610,7 +1756,7 @@ The plugin feeds these before `Stage.First`, so every stage of the frame sees th
 | | |
 |---|---|
 | `Res<KeyboardInput>` | `IsPressedOnce` in the frame a key goes down, `IsPressed` in the frames after, `IsReleased` in the one it goes up. Keys are places on a US keyboard. |
-| `Res<MouseInput>` | The same for buttons, `Position` in logical pixels from the top left, `Wheel`. |
+| `Res<MouseInput>` | The same for buttons, `Position` in logical pixels from the top left, `PositionOffset`, `IsInside`, `Wheel`. |
 | `EventReader<CharInput>` | Typed text, one UTF-16 `char` at a time; an emoji is two. Backspace comes as `'\b'`, repeats included. |
 | `Res<Time>` | `Frame`, the seconds since the last frame, and `Total`, milliseconds since the first. |
 
@@ -1739,17 +1885,20 @@ and does what `SdlWindowPlugin` does:
   that can present to that window.
 - Each frame, do what follows in one `.SingleThreaded()` system in `InputPlugin.FeedStage`, in
   `InputPlugin.FeedSet`, added on the thread that calls `App.Update`.
-- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize` or
-  `CursorVisible` to the real window. Do it before you write the real size back, or a resize the
-  game asked for is lost.
+- Follow what the game writes into the `Window`: apply a new `Title`, `LogicalSize`, `Mode` and so on
+  to the real window. Do it before you write the real size back, or a resize the
+  game asked for is lost. For what your library cannot do, write back what the window has.
 - Feed input: add `InputPlugin`, call `SetSnapshot` and then `Update` on `MouseInput` and
   `KeyboardInput`, and send `CharInput`, `'\b'` for backspace. The mouse position is in logical
-  pixels; pass `active: false` to `SetSnapshot` while the window has no focus. Write `Time` too
+  pixels; pass `active: false` to `SetSnapshot` while the window has no focus, `inside: false` while the
+  mouse is not over it, and, while it is locked, the same position with the way it moved as `motion`. Write `Time` too
   (`TimePlugin`).
 - Feed gamepads through `GamepadInput`: `Connect` gives a number, `Set` and `Disconnect` take it, in the order things
   happen; then call `Update` once a frame. In a system `.After(InputPlugin.GamepadSet)`, hand `Rumble(number)` to the
   motors. The entities, dead zones and edges are made from that.
-- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it.
+- Add the `WindowEvents` resource, and write `CloseRequested` and `Resized` into it. Send a `WindowCloseRequested` too.
+- For several windows, open one for each further entity with a `Window`, and pass the entity of the window that the mouse is in as `window` to `SetSnapshot`. When an entity is gone,
+  close its window one frame later: the renderer lets go of it in the frame in which it finds the entity gone.
 - Fill `Handle`, and keep it, `LogicalSize`, `ScaleFactor` and `Focused` as the real window has them, also
   after the game inserts a new `Window`; call `SetChanged<Window>` when you write one in place.
   A window that only your own `RenderDevice` can draw to has the system `WindowSystem.Other`.
@@ -1982,6 +2131,7 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   layers with a sampler that compares.
 - For skies and the light from them: textures of `Rgba16Float` with six layers, each written on its own, a pass that draws into one level of one layer, and a shader
   that reads the six as a cube (`texture_cube`) with a linear filter, also between the levels. Every graphics library has cubes.
+- For tile maps: textures with many layers that a shader reads as a `texture_2d_array<f32>`, `BindingKind.TextureArray`, with the gradients given, and a storage buffer in the fragment shader.
 - Good to have, for what `CanPrepass` promises: passes and pipelines with a second colour target of another format; depth that is kept in a pass with colours, and that a later pass
   goes on with and shaders read; shaders that load single samples of textures with 4; and `Rg16Float` and `Rgb10a2Unorm` as targets, with 4 samples too.
 - Good to have, for what `CanCompute` promises: compute shaders with workgroups of 8 x 8, that write up to four textures at once in `R32Float` or `R32Uint`, or four levels of one,
@@ -2024,7 +2174,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect` | Say what the GPU is. The last five are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawToWindows` | Say what the GPU is. The last six are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -2109,6 +2259,7 @@ These are the names that a stage can have, and what is defined for it:
 | Name | Defines | Stages |
 |---|---|---|
 | `tinyecs::sprite` | none, `OPAQUE` or `MASK` | both |
+| `tinyecs::tilemap_chunk` | none, `OPAQUE` or `MASK` | both |
 | `tinyecs::mesh2d_vertex` | those of the material | vertex |
 | `tinyecs::color_material` | none, `OPAQUE` or `MASK` | fragment |
 | `tinyecs::mesh3d_vertex` | those of the fragment shader; `SKINNED` changes what it has to do, see below | vertex |
@@ -2157,6 +2308,9 @@ The functions are called `vertex`, `fragment` and `compute`. The numbers of `@gr
 `Configure` gets a `WindowHandle` with the handles of the operating system, which is what Vulkan, Direct3D and Metal take: `SdlWindowPlugin` works with those as it is. A
 library that needs the window made in its own way, as OpenGL does, or that wants its own object, as SDL_GPU does, comes with its own
 window plugin: see [Another window library](#another-window-library). A device that only draws into images returns false from `Configure` and `Acquire`.
+
+For [several windows](#several-windows) say true for `CanDrawToWindows`, and keep what you make for each `WindowHandle` until `FreeWindow` names it. `Configure` says which window `Acquire` and `Present` that follow are about; there is one frame for each window. A device
+that leaves it false needs no change: it shows the primary window, and the renderer reports once that it cannot show the others.
 
 ### Check it
 
@@ -2346,7 +2500,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- One window. No output for HDR screens: the window has 8 bits for each colour.
+- The UI is in one window. No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

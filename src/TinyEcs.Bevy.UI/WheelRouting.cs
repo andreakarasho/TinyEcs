@@ -63,7 +63,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		float step)
 	{
 		var wheel = mouse.Value.Wheel;
-		if (Math.Abs(wheel) < 0.001f) return;
+		if (Math.Abs(wheel) < 0.001f || pick.IsMouseOutside) return;
 
 		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
 

@@ -25,7 +25,7 @@ public sealed class UiRenderPlugin : IPlugin
 	public Font? DefaultFont;
 
 	/// <summary>
-	/// Where the UI is painted, the primary window by default. An image also gives the layout its size,
+	/// Where the UI is painted, the primary window by default: all of it in one place. In another window it follows the mouse while that is there. An image also gives the layout its size,
 	/// one unit per pixel, and the position of the mouse in the window is then taken as pixels of the image.
 	/// It is painted after the last camera that draws to the image, or before all cameras when none does, so a camera of
 	/// a higher <see cref="Camera.Order"/> shows it in the same frame. What the UI shows of another camera's image is of
@@ -73,24 +73,32 @@ public sealed class UiRenderPlugin : IPlugin
 			app.AddResource(new ScrollbarOverlays());
 		if (!app.HasResource<SelfEditOverlay>())
 			app.AddResource(new SelfEditOverlay());
+		if (!app.HasResource<InputFocus>())
+			app.AddResource(new InputFocus());
 
 		var target = Target;
 		app.AddSystem((
-			Query<View<Window>, With<PrimaryWindow>> windows,
+			Query<View<Window>> windows,
+			Query<View<Window>, With<PrimaryWindow>> primary,
 			Res<Assets<Image>> images,
 			Res<MouseInput> mouse,
 			Res<UiScale> scale,
 			Res<UiZoom> zoom,
 			ResMut<UiSurface> surface,
 			ResMut<UiPointer> pointer,
+			ResMut<InputFocus> focus,
 			ResMut<UiLayoutContext> context) =>
 		{
 			var zoomed = UiSpace.Usable(zoom.Value.Value);
-			if (TargetSize(target, windows, images.Value) is { } size)
+			if (TargetSize(target, windows, primary, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
 			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
-			Feed(mouse.Value, context.Value.MouseToLayout, pointer.Value);
-			context.Value.ScrollDelta = new(0, mouse.Value.Wheel);
+			// That of an image goes by the primary window.
+			var isOutside = !mouse.Value.IsInside || !RenderTarget.IsSameWindow(target.Window, mouse.Value.Window, PickingPlugin.PrimaryOf(primary));
+			context.Value.IsMouseOutside = isOutside;
+			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
+			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary);
+			context.Value.ScrollDelta = new(0, isOutside ? 0 : mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).Build();
 
 		if (target.Image == default)
@@ -187,7 +195,7 @@ public sealed class UiRenderPlugin : IPlugin
 	}
 
 	// Null while there is nothing to fit to: a removed image, a window that is minimised or was just replaced.
-	private static (Vector2 Logical, Vector2 Physical)? TargetSize(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
+	private static (Vector2 Logical, Vector2 Physical)? TargetSize(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, Assets<Image> images)
 	{
 		if (target.Image != default)
 		{
@@ -197,24 +205,36 @@ public sealed class UiRenderPlugin : IPlugin
 			return (size, size);
 		}
 
-		foreach (var (_, window) in windows)
-		{
-			var (width, height) = window.Ref.PhysicalSize;
-			return window.Ref.Handle.System != WindowSystem.None && width > 0 && height > 0
-				? (window.Ref.LogicalSize, new(width, height))
-				: null;
-		}
-		return null;
+		if (!target.TryGetWindow(windows, primary, out var window))
+			return null;
+		var (width, height) = window.PhysicalSize;
+		return window.Handle.System != WindowSystem.None && width > 0 && height > 0 ? (window.LogicalSize, new(width, height)) : null;
 	}
 
-	private static void Feed(MouseInput mouse, Vector2 toLayout, UiPointer pointer)
+	// Whether another window than that of the UI has the focus. When none has, another program has it, and there are no keys at all.
+	// Never for an image: any window may show it.
+	private static bool IsKeyboardElsewhere(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary)
 	{
-		pointer.Position = mouse.Position * toLayout;
+		if (target.Image != default || (target.TryGetWindow(windows, primary, out var own) && own.Focused))
+			return false;
+		foreach (var (_, window) in windows)
+		{
+			if (window.Ref.Focused)
+				return true;
+		}
+		return false;
+	}
+
+	private static void Feed(MouseInput mouse, bool isOutside, Vector2 toLayout, UiPointer pointer)
+	{
+		// Outside it stays where it left: the place may be one in another window.
+		if (!isOutside)
+			pointer.Position = mouse.Position * toLayout;
 		pointer.Down = IsDown(MouseButton.Left, pointer.Down);
 		pointer.RightDown = IsDown(MouseButton.Right, pointer.RightDown);
 
 		// Down only from a press on: a button held when the window gets the focus is pressed, but its press was not ours.
-		bool IsDown(MouseButton button, bool wasDown) => mouse.IsPressedOnce(button) || (wasDown && mouse.IsPressed(button));
+		bool IsDown(MouseButton button, bool wasDown) => (mouse.IsPressedOnce(button) && !isOutside) || (wasDown && mouse.IsPressed(button));
 	}
 }
 

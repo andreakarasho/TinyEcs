@@ -265,7 +265,7 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		_app.AddPlugin(new SdlWindowPlugin { Hidden = true });
 		_app.AddPlugin(new RenderPlugin { Device = device });
 		using var render = _app.GetResource<RenderApp>();
-		var surface = render.App.GetResource<WindowSurface>();
+		var surface = render.App.GetResource<WindowSurfaces>().Primary;
 		_app.Update();
 		var handle = Primary().Window.Handle;
 		Assert.Equal((WindowSystem.Win32, 1), (handle.System, surface.Presented));
@@ -304,6 +304,283 @@ public sealed unsafe class SdlWindowTests : IDisposable
 		Change(default);
 		Assert.Equal(new Vector2(1280, 720), Primary().Window.LogicalSize);
 		Assert.Equal(1, Primary().Window.ScaleFactor);
+	}
+
+	private ref Window Window => ref _app.GetWorld().Get<Window>(Primary().Entity);
+
+	private SDL_WindowFlags Flags => SDL_GetWindowFlags(Native);
+
+	[Fact]
+	public void PluginOpensTheWindowAsAsked()
+	{
+		var icon = new WindowIcon(2, 1, new byte[8]);
+		Open(new() { Title = "Game", Window = new Window { Title = "not this", LogicalSize = new(300, 200), Mode = WindowMode.BorderlessFullscreen, Position = WindowPosition.At(30, 40), CursorIcon = SystemCursorIcon.Text, Icon = icon } });
+		var window = Primary().Window;
+		Assert.Equal(("Game", WindowMode.BorderlessFullscreen, SystemCursorIcon.Text, icon), (window.Title, window.Mode, window.CursorIcon, window.Icon));
+		Assert.True((Flags & SDL_WindowFlags.SDL_WINDOW_FULLSCREEN) != 0);
+		Window.Mode = WindowMode.Windowed;
+		_app.Update();
+		Assert.Equal((new Vector2(300, 200), WindowPosition.At(30, 40)), (Window.LogicalSize, Window.Position));
+	}
+
+	[Fact]
+	public void FullScreenAndBackToTheSizeFromBefore()
+	{
+		Open(new() { Size = new(640, 360) });
+		Assert.Equal(WindowMode.Windowed, Window.Mode);
+		Window.Mode = WindowMode.BorderlessFullscreen;
+		_app.Update();
+		Assert.Equal(WindowMode.BorderlessFullscreen, Window.Mode);
+		Assert.True((Flags & SDL_WindowFlags.SDL_WINDOW_FULLSCREEN) != 0);
+		SDL_Rect display;
+		SDL_GetDisplayBounds(SDL_GetDisplayForWindow(Native), &display);
+		Assert.Equal(new Vector2(display.w, display.h), Window.LogicalSize);
+		Assert.Equal(Window.LogicalSize, Events.Resized);
+		_app.Update();
+
+		Window.Mode = WindowMode.Windowed;
+		_app.Update();
+		Assert.Equal((WindowMode.Windowed, new Vector2(640, 360)), (Window.Mode, Window.LogicalSize));
+		Assert.False((Flags & SDL_WindowFlags.SDL_WINDOW_FULLSCREEN) != 0);
+	}
+
+	[Fact]
+	public void WindowedWithANewSize()
+	{
+		Open(new() { Size = new(640, 360) });
+		Window.Mode = WindowMode.BorderlessFullscreen;
+		_app.Update();
+		(Window.Mode, Window.LogicalSize) = (WindowMode.Windowed, new(500, 400));
+		_app.Update();
+		Assert.Equal((WindowMode.Windowed, new Vector2(500, 400)), (Window.Mode, Window.LogicalSize));
+	}
+
+	// A hidden window is maximized when it is shown, and the dummy driver cannot: what SDL would do here is seen by hand.
+	[Fact]
+	public void MaximizedThatIsRefusedIsPutBack()
+	{
+		Open();
+		Window.Resizable = false;
+		Window.Maximized = true;
+		_app.Update();
+		Assert.False(Window.Maximized);
+		Assert.Equal(new Vector2(1280, 720), Window.LogicalSize);
+	}
+
+	[Fact]
+	public void PositionGoesBothWays()
+	{
+		Open();
+		Window.Position = WindowPosition.At(50, 60);
+		_app.Update();
+		int x, y;
+		SDL_GetWindowPosition(Native, &x, &y);
+		Assert.Equal((50, 60), (x, y));
+		Assert.Equal(WindowPosition.At(50, 60), Window.Position);
+
+		SDL_SetWindowPosition(Native, 70, 80);
+		_app.Update();
+		Assert.Equal((70, 80), Window.Position.Corner);
+
+		// No request: it stays, and is told again.
+		Window.Position = WindowPosition.Automatic;
+		_app.Update();
+		Assert.Equal((70, 80), Window.Position.Corner);
+
+		Window.Position = WindowPosition.Centered;
+		_app.Update();
+		SDL_Rect display;
+		SDL_GetDisplayBounds(SDL_GetDisplayForWindow(Native), &display);
+		Assert.Equal((display.x + (display.w - 1280) / 2, display.y + (display.h - 720) / 2), Window.Position.Corner);
+		_changed.Clear();
+		_app.Update();
+		Assert.Empty(_changed);
+	}
+
+	[Fact]
+	public void LimitsOfTheSize()
+	{
+		Open(new() { Size = new(400, 300) });
+		Window.ResizeConstraints = new() { MinWidth = 500, MinHeight = 100, MaxWidth = 600, MaxHeight = float.PositiveInfinity };
+		_app.Update();
+		int width, height;
+		SDL_GetWindowMinimumSize(Native, &width, &height);
+		Assert.Equal((500, 100), (width, height));
+		SDL_GetWindowMaximumSize(Native, &width, &height);
+		Assert.Equal((600, 0), (width, height));
+		Assert.Equal(new Vector2(500, 300), Window.LogicalSize);
+
+		Window.LogicalSize = new(1000, 1000);
+		_app.Update();
+		Assert.Equal(new Vector2(600, 1000), Window.LogicalSize);
+
+		// Both above what they were.
+		Window.ResizeConstraints = new() { MinWidth = 700, MaxWidth = 800 };
+		_app.Update();
+		SDL_GetWindowMinimumSize(Native, &width, &height);
+		Assert.Equal((700, 0), (width, height));
+		Assert.Equal(700, Window.LogicalSize.X);
+
+		Window.ResizeConstraints = new() { MinWidth = float.NaN, MaxWidth = -5 };
+		_app.Update();
+		SDL_GetWindowMinimumSize(Native, &width, &height);
+		Assert.Equal((0, 0), (width, height));
+		SDL_GetWindowMaximumSize(Native, &width, &height);
+		Assert.Equal((0, 0), (width, height));
+	}
+
+	[Theory]
+	[InlineData(0, 1, 0)]
+	[InlineData(2, 2, 15)]
+	[InlineData(-1, -1, 4)]
+	public void IconOfTheWrongSizeThrows(int width, int height, int bytes)
+		=> Assert.Throws<ArgumentException>(() => new WindowIcon(width, height, new byte[bytes]));
+
+	// The dummy driver has no cursors.
+	[WindowsGpuFact]
+	public void CursorIconReachesSdl()
+	{
+		UseDriver("windows"u8);
+		Open(new() { Hidden = true });
+		var arrow = (nint)SDL_GetCursor();
+		Window.CursorIcon = SystemCursorIcon.Text;
+		_app.Update();
+		var text = (nint)SDL_GetCursor();
+		Assert.NotEqual(arrow, text);
+		Window.CursorIcon = SystemCursorIcon.Crosshair;
+		_app.Update();
+		Window.CursorIcon = SystemCursorIcon.Text;
+		_app.Update();
+		Assert.Equal(text, (nint)SDL_GetCursor()); // made once
+	}
+
+	[Fact]
+	public void EveryCursorIconHasOneOfSdl()
+	{
+		var plain = Enum.GetValues<SystemCursorIcon>().Where(icon => SdlWindow.Nearest(icon) == SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT);
+		Assert.Equal([SystemCursorIcon.Default, SystemCursorIcon.ContextMenu, SystemCursorIcon.Help, SystemCursorIcon.Alias, SystemCursorIcon.Copy, SystemCursorIcon.ZoomIn, SystemCursorIcon.ZoomOut], plain);
+	}
+
+	private static void PushMotion(float x, float y, float byX = 0, float byY = 0)
+		=> Push(new() { motion = new() { type = SDL_EventType.SDL_EVENT_MOUSE_MOTION, x = x, y = y, xrel = byX, yrel = byY } });
+
+	[Fact]
+	public void LockedMouseStandsStillAndStillMoves()
+	{
+		Open();
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+		PushMotion(30, 40);
+		_app.Update();
+		Window.CursorGrabMode = CursorGrabMode.Locked;
+		_app.Update();
+		PushMotion(35, 41, 5, 1);
+		PushMotion(38, 41, 3, 0);
+		_app.Update();
+		Assert.True(SDL_GetWindowRelativeMouseMode(Native));
+		Assert.Equal(CursorGrabMode.Locked, Window.CursorGrabMode);
+		Assert.Equal((new Vector2(30, 40), new Vector2(8, 1)), (Mouse.Position, Mouse.PositionOffset));
+		_app.Update();
+		Assert.Equal((new Vector2(30, 40), Vector2.Zero), (Mouse.Position, Mouse.PositionOffset));
+
+		Window.CursorGrabMode = CursorGrabMode.None;
+		_app.Update();
+		Assert.False(SDL_GetWindowRelativeMouseMode(Native));
+		Assert.Equal((new Vector2(30, 40), Vector2.Zero), (Mouse.Position, Mouse.PositionOffset));
+		PushMotion(31, 40, 1, 0);
+		_app.Update();
+		Assert.Equal((new Vector2(31, 40), new Vector2(1, 0)), (Mouse.Position, Mouse.PositionOffset));
+	}
+
+	[Fact]
+	public void MouseThatWasNowhereIsLockedInTheMiddle()
+	{
+		Open(new() { Size = new(400, 300) });
+		Assert.False(Mouse.IsInside);
+		Window.CursorGrabMode = CursorGrabMode.Locked;
+		_app.Update();
+		Assert.Equal((new Vector2(200, 150), true), (Mouse.Position, Mouse.IsInside));
+	}
+
+	// To the middle, but nobody moved it.
+	[Fact]
+	public void MouseThatLeftIsLockedInTheMiddleWithoutALeap()
+	{
+		Open(new() { Size = new(400, 300) });
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+		PushMotion(2, 3);
+		_app.Update();
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE);
+		_app.Update();
+		Window.CursorGrabMode = CursorGrabMode.Locked;
+		_app.Update();
+		Assert.Equal((new Vector2(200, 150), Vector2.Zero), (Mouse.Position, Mouse.PositionOffset));
+		PushMotion(0, 0, 4, 5);
+		_app.Update();
+		Assert.Equal((new Vector2(200, 150), new Vector2(4, 5)), (Mouse.Position, Mouse.PositionOffset));
+	}
+
+	[Fact]
+	public void ConfinedMouse()
+	{
+		Open();
+		Window.CursorGrabMode = CursorGrabMode.Confined;
+		_app.Update();
+		Assert.True(SDL_GetWindowMouseGrab(Native));
+		Assert.False(SDL_GetWindowRelativeMouseMode(Native));
+		Window.CursorGrabMode = CursorGrabMode.Locked;
+		_app.Update();
+		Assert.False(SDL_GetWindowMouseGrab(Native));
+		Assert.True(SDL_GetWindowRelativeMouseMode(Native));
+		Window.CursorGrabMode = CursorGrabMode.None;
+		_app.Update();
+		Assert.False(SDL_GetWindowMouseGrab(Native) || SDL_GetWindowRelativeMouseMode(Native));
+	}
+
+	[Fact]
+	public void MouseLeavesAndComesBack()
+	{
+		Open();
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+		PushMotion(0, 40);
+		_app.Update();
+		Assert.True(Mouse.IsInside);
+		PushWindow(SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE);
+		_app.Update();
+		Assert.Equal((false, new Vector2(0, 40)), (Mouse.IsInside, Mouse.Position));
+		PushMotion(5, 40);
+		_app.Update();
+		Assert.True(Mouse.IsInside);
+	}
+
+	// The dummy driver knows no borders. Never shown: SDL keeps what a hidden window is to be for later.
+	[WindowsGpuFact]
+	public void BordersOfAHiddenWindow()
+	{
+		UseDriver("windows"u8);
+		Open(new() { Hidden = true, Size = new(400, 300) });
+		var size = Window.LogicalSize;
+		Window.Position = WindowPosition.At(100, 100);
+		_app.Update();
+		Assert.Equal((100, 100), Window.Position.Corner);
+		int x, y;
+		SDL_GetWindowPosition(Native, &x, &y);
+		Assert.True(x >= 100 && y > 110, $"{x}, {y}"); // the title bar is above
+
+		(Window.Decorations, Window.Resizable) = (false, false);
+		_app.Update();
+		Assert.True((Flags & SDL_WindowFlags.SDL_WINDOW_BORDERLESS) != 0);
+		Assert.False((Flags & SDL_WindowFlags.SDL_WINDOW_RESIZABLE) != 0);
+		SDL_GetWindowPosition(Native, &x, &y);
+		Assert.Equal((x, y), Window.Position.Corner);
+		Assert.Equal(size, Window.LogicalSize);
+		(Window.Decorations, Window.Resizable) = (true, true);
+		_app.Update();
+		Assert.False((Flags & SDL_WindowFlags.SDL_WINDOW_BORDERLESS) != 0);
+		Assert.True((Flags & SDL_WindowFlags.SDL_WINDOW_RESIZABLE) != 0);
+
+		Window.Icon = new(16, 16, new byte[1024]);
+		_app.Update();
+		Assert.True((Flags & SDL_WindowFlags.SDL_WINDOW_HIDDEN) != 0);
 	}
 
 	[Fact]
