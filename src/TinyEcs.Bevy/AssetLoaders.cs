@@ -90,6 +90,8 @@ public sealed class LoadContext
 	internal readonly List<string> Files;
 	/// <summary>What the loader has asked the server for.</summary>
 	internal readonly HashSet<AssetServer.Request> Dependencies = [];
+	/// <summary>Those of the parts that were added, by their types.</summary>
+	internal readonly HashSet<(Type, string)> Labels = [];
 	/// <summary>The parts that were added, by what they are.</summary>
 	internal readonly Dictionary<object, AssetServer.Request> Added = new(ReferenceEqualityComparer.Instance);
 	/// <summary>Whether <see cref="AddLabeledAsset"/> may be called now: in what the loader has returned, and in the function that <see cref="AssetServer.Load{T}(string, Action{T}, AssetGroup)"/> got.</summary>
@@ -110,7 +112,9 @@ public sealed class LoadContext
 	/// </summary>
 	/// <param name="label">Such as "Mesh0". Only one part of a type has it.</param>
 	/// <param name="asset">The part. The same object under two labels is one asset with two names, unless both were asked for before.</param>
-	/// <returns>Its handle, which is the same each time the file is read.</returns>
+	/// <returns>
+	/// Its handle, which is the same each time the file is read. When one asset with two names is two in the new file, the one that is added first keeps the handle, and the other gets a new one.
+	/// </returns>
 	/// <exception cref="InvalidOperationException">It was not called by what the loader has returned, or the app has no <see cref="Assets{T}"/> of this type.</exception>
 	public Handle<T> AddLabeledAsset<T>(string label, T asset) where T : notnull
 	{

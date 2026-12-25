@@ -38,7 +38,8 @@ public struct GltfPlugin : IPlugin
 		app.RequireComponent<GltfSceneRoot, Transform>(() => new Transform());
 		app.RequireComponent<GltfSceneRoot, Visibility>(() => Visibility.Inherited);
 		app.RequireComponent<GltfSceneRoot, GltfSceneState>();
-		// After the server has put in what is ready: that system was added before.
+		// After the server has put in what is ready: that system was added before. And a root that was despawned before in the stage is gone.
+		app.AddSystem(new ApplyDeferred()).InStage(Stage.PreUpdate).Build();
 		app.AddSystem((Query<Data<Read<GltfSceneRoot>, GltfSceneState>> roots, Res<Assets<GltfScene>> scenes, Commands commands) => GltfScenes.Spawn(app.GetWorld(), roots, scenes.Value, commands))
 			.InStage(Stage.PreUpdate).SingleThreaded().Build();
 	}

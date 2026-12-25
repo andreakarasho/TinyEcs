@@ -798,7 +798,7 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
       .Insert(Transform.FromXYZ(-2, 0, 0));
   ```
 
-  Another scene in the component replaces what it has spawned. For a model with animations the entity gets an `AnimationPlayer` and the graph, but keeps those that you gave it.
+  Another scene in the component replaces what it has spawned. For a model with animations the entity gets an `AnimationPlayer` and the graph, but keeps those that you gave it. It can be [saved](scene.md#assets), with `app.RegisterGltfTypes()`.
 - **When the file is [read again](bevy.md#files-that-change)**, all handles stay, and what is spawned shows the new meshes, materials, pictures and animations. A `GltfSceneRoot` spawns its nodes anew as well: what you added to those is lost, and its player goes on. What
   `Spawn` has spawned keeps the nodes that it had. When a mesh has other joints or morph targets than before, use a `GltfSceneRoot`. Animations that were added by `gltf.LoadAnimations` are gone from the model then: add them in the function that `Load` takes, with `AddAnimations`,
   and they are read again too. A mesh, material or animation that the new file does not have any more stays until `Unload`.

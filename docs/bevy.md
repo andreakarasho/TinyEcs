@@ -1021,6 +1021,9 @@ Handle<StandardMaterial> bark = server.Value.Load<StandardMaterial>(GltfAssetLab
 | `Animation0` | `AnimationClip` |
 
 - The file is read once, for all its parts and for `Load<Gltf>("tree.glb")`, and all that is in it comes with it. `Unload` of that `Gltf` frees all of them.
+- When several primitives of a file are the same mesh, or textures the same picture, their labels are one asset with one handle. If they are not the same any more when the file is read again, one label keeps the handle, and the others get new ones:
+  what had the handle from another label shows the wrong one until you `Load` that label again. This does not happen to a label that was asked for before the file was there.
+- A file whose name has a `#` goes first: `Load<Image>("a.glb#b.png")` is that file when it exists.
 - `GetPath` of a material of a model gives such a path, so a [scene](scene.md) can be saved with it.
 - A label that is not in the file fails, and the message says which there are.
 - Nodes, meshes and skins, which are assets in Bevy, are lists of the `Gltf` here. `Material0` is what Bevy calls `Material0/std`.
@@ -1054,7 +1057,8 @@ app.AddSystem((EventReader<AssetEvent<Image>> events) =>
 ```
 
 `Added`, `Modified` and `Removed` tell of every asset in the `Assets<T>` of the app, whether a file brought it or your code: `GetMut` is `Modified`, each time. `LoadedWithDependencies` tells of files alone,
-and again after each time they are read. As any event they are read from the next stage on. A system that begins to read later gets `Added` for all that is there already, which Bevy does not do.
+and again after each time they are read. As any event they are read from the next stage on. The first system that reads the events of a type gets `Added` for all that is there already, which Bevy does not do;
+one that is added to the app later than that does not.
 Bevy's `Unused` is not there, as handles are not counted. While nothing reads the events of a type they are not made.
 
 ### A loader of your own

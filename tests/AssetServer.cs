@@ -757,6 +757,43 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Empty(_errors);
 	}
 
+	// As one that a program is just writing into the folder.
+	[Fact]
+	public void ANewFileThatIsLockedIsTriedAgainWhileTheServerWatches()
+	{
+		Write("a.txt", "A");
+		var app = NewWatchingApp(threads: false);
+		var server = ServerOf(app);
+		Handle<Note> a, missing;
+		using (new FileStream(Path.Combine(_folder, "a.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			a = server.Load<Note>("a.txt");
+			missing = server.Load<Note>("missing.txt");
+			app.Update();
+			Assert.Equal((LoadState.Loading, LoadState.Failed), (server.GetLoadState(a), server.GetLoadState(missing)));
+			Assert.Contains("missing.txt", Assert.Single(_errors).Message);
+		}
+		server.ReloadTouched(Environment.TickCount64 + AssetServer.Quiet);
+		app.Update();
+		Assert.Equal("A", TextOf(app, a));
+		Assert.Single(_errors);
+	}
+
+	[Fact]
+	public void AFileIsFollowedWhenOnlyTheCaseOfItsNameChanges()
+	{
+		if (OperatingSystem.IsLinux())
+			return;
+		Write("a.txt", "A");
+		var app = NewApp();
+		var a = ServerOf(app).Load<Note>("a.txt");
+		app.Update();
+		Write("a.txt", "B");
+		HasChanged(app, "A.txt");
+		app.Update();
+		Assert.Equal("B", TextOf(app, a));
+	}
+
 	[Fact]
 	public void AFolderThatIsNotThereCannotBeWatched()
 		=> Assert.Throws<ArgumentException>(() => new App(ThreadingMode.Single).AddPlugin(new AssetPlugin { FilePath = Path.Combine(_folder, "none"), WatchForChanges = true }));
@@ -962,6 +999,157 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Empty(_errors);
 	}
 
+	// As two textures of a model that show the same picture, when its materials name them the other way round.
+	[Fact]
+	public void LabelsOfOnePartMayComeInAnotherOrder()
+	{
+		Write("a.book", "one=red\ntwo=red");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		var one = server.Load<Word>("a.book#one");
+		app.Update();
+		foreach (var text in new[] { "two=green\none=green", "one=blue\ntwo=blue", "two=black\none=white", "one=red\ntwo=red", "two=pink\none=pink" })
+		{
+			Write("a.book", text);
+			server.Reload("a.book");
+			app.Update();
+			Assert.Empty(_errors);
+			foreach (var line in text.Split('\n'))
+				Assert.Equal(line[4..], WordOf(app, server.Load<Word>($"a.book#{line[..3]}")));
+		}
+		server.Unload(server.Load<Note>("a.book"));
+		app.Update();
+		Assert.Equal((LoadState.NotLoaded, 0), (server.GetLoadState(one), app.GetResource<Assets<Word>>().Count));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFileThatIsMendedWhileItFailsAtLastIsLoaded(bool isThere)
+	{
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		List<string> failed = [];
+		app.AddSystem((EventReader<AssetLoadFailedEvent<Note>> books, EventReader<AssetLoadFailedEvent<Word>> words) =>
+		{
+			foreach (var e in books)
+				failed.Add(e.Path);
+			foreach (var e in words)
+				failed.Add(e.Path);
+		}).InStage(Stage.Update).Build();
+		Write("a.book", "one=red");
+		var mends = !isThere;
+		var book = server.Load<Note>("a.book", _ =>
+		{
+			if (!mends)
+				return;
+			mends = false;
+			Write("a.book", "one=blue");
+			server.Reload("a.book");
+			throw new InvalidDataException("at last");
+		});
+		var one = server.Load<Word>("a.book#one");
+		if (isThere)
+		{
+			app.Update();
+			Assert.Equal("red", WordOf(app, one));
+			mends = true;
+			server.Reload("a.book");
+		}
+		app.Update();
+		Assert.Equal((isThere ? LoadState.Loaded : LoadState.Loading, isThere ? "red" : null), (server.GetLoadState(one), WordOf(app, one)));
+		app.Update();
+		app.Update();
+		Assert.Equal((LoadState.Loaded, LoadState.Loaded, "blue"), (server.GetLoadState(book), server.GetLoadState(one), WordOf(app, one)));
+		Assert.Empty(failed);
+		Assert.Empty(_errors);
+	}
+
+	// As a model whose last step reads the animations of another file.
+	[Fact]
+	public void AFileThatIsLockedAtTheLastStepIsTriedAgain()
+	{
+		Write("a.book", "one=red");
+		Write("more.bin", "1");
+		var more = Path.Combine(_folder, "more.bin");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		var book = server.Load<Note>("a.book", note => { note.Text = File.ReadAllText(more); });
+		var one = server.Load<Word>("a.book#one");
+		app.Update();
+		Write("more.bin", "2");
+		Write("a.book", "one=blue");
+		using (new FileStream(more, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			HasChanged(app, "a.book");
+			app.Update();
+			Assert.Equal(("1", "red"), (TextOf(app, book), WordOf(app, one)));
+		}
+		server.ReloadTouched(Environment.TickCount64 + AssetServer.Quiet);
+		app.Update();
+		Assert.Equal(("2", "blue"), (TextOf(app, book), WordOf(app, one)));
+		Assert.Empty(_errors);
+	}
+
+	[Fact]
+	public void FilesThatAreSavedTogetherAreReadOnce()
+	{
+		Write("a.book", "one=red\n+more.bin");
+		Write("more.bin", "1");
+		var app = NewAppWithBooks();
+		var one = ServerOf(app).Load<Word>("a.book#one");
+		app.Update();
+		ServerOf(app).Touch(Path.Combine(_folder, "more.bin"));
+		HasChanged(app, "a.book");
+		app.Update();
+		app.Update();
+		Assert.Equal(["a.book", "a.book"], _read);
+		Assert.True(ServerOf(app).IsLoaded(one));
+	}
+
+	[Fact]
+	public void WhatWaitsForAnotherFileTellsOnceThatAllIsThere()
+	{
+		var app = NewApp();
+		app.RegisterAssetLoader(_ =>
+		{
+			ServerOf(app).Load<Note>("b.txt");
+			return new Kit();
+		}, "kit");
+		List<AssetEvent<Kit>> events = [];
+		Track(app, events);
+		var kit = ServerOf(app).Load<Kit>("a.kit");
+		for (var i = 0; i < 4; i++)
+		{
+			app.Update();
+			ServerOf(app).Reload("a.kit");
+		}
+		app.Update();
+		Assert.DoesNotContain(events, e => e.Kind == AssetEventKind.LoadedWithDependencies);
+		Write("b.txt", "B");
+		ServerOf(app).Reload("b.txt");
+		app.Update();
+		app.Update();
+		Assert.Single(events, e => e.Kind == AssetEventKind.LoadedWithDependencies);
+	}
+
+	[Fact]
+	public void AFileThatIsRemovedFromTheAssetsTakesItsParts()
+	{
+		Write("a.book", "one=red\ntwo=blue");
+		var app = NewAppWithBooks();
+		var server = ServerOf(app);
+		var one = server.Load<Word>("a.book#one");
+		app.Update();
+		Assert.True(NotesOf(app).Remove(server.Load<Note>("a.book")));
+		app.Update();
+		Assert.Equal((LoadState.NotLoaded, 0, 0), (server.GetLoadState(one), app.GetResource<Assets<Word>>().Count, app.GetResource<Assets<Count>>().Count));
+		one = server.Load<Word>("a.book#one");
+		app.Update();
+		Assert.Equal(("red", 2, 1), (WordOf(app, one), app.GetResource<Assets<Word>>().Count, NotesOf(app).Count));
+		Assert.Empty(_errors);
+	}
+
 	[Fact]
 	public void AFileThatFailsFailsItsParts()
 	{
@@ -1065,6 +1253,8 @@ public sealed class AssetServerTests : IDisposable
 	{
 		Write("a#1.txt", "A");
 		Write("b#/a.book", "one=red");
+		Write("c.book", "x.txt=red");
+		Write("c.book#x.txt", "C");
 		var app = NewAppWithBooks();
 		var server = ServerOf(app);
 		var a = server.Load<Note>("a#1.txt");
@@ -1073,6 +1263,9 @@ public sealed class AssetServerTests : IDisposable
 		app.Update();
 		Assert.Equal(("A", "one=red", "red"), (TextOf(app, a), TextOf(app, b), WordOf(app, one)));
 		Assert.Equal("a#1.txt", server.GetPath(a));
+		var c = server.Load<Note>("c.book#x.txt");
+		app.Update();
+		Assert.Equal("C", TextOf(app, c));
 		Assert.True(server.Reload("a#1.txt"));
 
 		var no = server.Load<Note>("a.txt#one");

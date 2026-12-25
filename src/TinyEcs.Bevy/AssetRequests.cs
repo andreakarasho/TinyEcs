@@ -15,6 +15,8 @@ public sealed partial class AssetServer
 		public List<string> Files = [];
 		/// <summary>It waits for a thread or for the app, or is read.</summary>
 		public bool IsOnItsWay;
+		/// <summary>It was taken from those that wait, so its reader may have seen the old file.</summary>
+		public bool HasBegun;
 		/// <summary>It is to be read once more after that.</summary>
 		public bool IsStale;
 		/// <summary>How often it was found locked since it changed; -1 when it is not to be tried again.</summary>
@@ -52,6 +54,8 @@ public sealed partial class AssetServer
 		/// <summary>Holding the gate, on the thread of the app: its file was read, or not.</summary>
 		/// <returns>What to report.</returns>
 		public abstract Exception? EndReading(AssetServer server, Exception? error);
+		/// <summary>Of a part, holding the gate: what the last step of its file has put in goes, and the old one is there again.</summary>
+		public abstract void Undo();
 		/// <summary>Of a part that was forgotten: removes its asset.</summary>
 		public abstract void Drop();
 		/// <summary>Of a part that was forgotten: gives back its handle, which has no asset.</summary>
@@ -106,7 +110,8 @@ public sealed partial class AssetServer
 				ArriveLate(server);
 				return;
 			}
-			var (finish, error, context) = (_finish, _error ?? Error, _context);
+			// What cannot be read has its error from the beginning. Any other is that of an earlier reading.
+			var (finish, error, context) = (_finish, _error ?? (Files.Count == 0 ? Error : null), _context);
 			(_finish, _error, _context) = (null, null, null);
 			lock (server._gate)
 			{
@@ -122,7 +127,7 @@ public sealed partial class AssetServer
 					if (error is not null)
 						return;
 				}
-				if (error is IOException && server.TryLater(this))
+				if (server.TryLater(this, error))
 					return;
 				Reading++;
 			}
@@ -152,6 +157,13 @@ public sealed partial class AssetServer
 			{
 				// Unloaded by what has just run, or by another thread meanwhile.
 				isWanted = State != LoadState.NotLoaded;
+				// The next reading tells how it is.
+				if (isWanted && error is not null && (IsOnItsWay || server.TryLater(this, error)))
+				{
+					foreach (var part in Parts ?? [])
+						part.Undo();
+					return;
+				}
 				isNew = State == LoadState.Loading;
 				if (isWanted)
 				{
@@ -222,34 +234,36 @@ public sealed partial class AssetServer
 			(Reading, Error, State) = (Owner!.Reading, null, LoadState.Loaded);
 		}
 
+		public override void Undo()
+		{
+			if (State != LoadState.Loaded || Reading != Owner!.Reading)
+				return;
+			if (_hasOld)
+				Assets.Put(Id, _old!);
+			else
+			{
+				Assets.TakeBack(Id);
+				State = LoadState.Loading;
+			}
+			(_hasOld, _old) = (false, default);
+		}
+
 		public override Exception? EndReading(AssetServer server, Exception? error)
 		{
 			var isMissing = false;
-			if (State == LoadState.Loaded)
+			if (error is not null)
+				Undo();
+			else if (State == LoadState.Loaded && Reading == Owner!.Reading)
 			{
-				if (Reading != Owner!.Reading)
-					return null;
-				var (hadOld, old) = (_hasOld, _old);
+				if (IsWanted && !_hasOld)
+					server._app.SendEvent(new AssetLoadedEvent<T>(Id, Path));
+				if (Assets.IsHeard)
+					Assets.Send(AssetEventKind.LoadedWithDependencies, Id);
 				(_hasOld, _old) = (false, default);
-				if (error is null)
-				{
-					if (IsWanted && !hadOld)
-						server._app.SendEvent(new AssetLoadedEvent<T>(Id, Path));
-					if (Assets.IsHeard)
-						Assets.Send(AssetEventKind.LoadedWithDependencies, Id);
-					return null;
-				}
-				// The last step has failed after it: as if it had not been.
-				if (hadOld)
-				{
-					Assets.Put(Id, old!);
-					return null;
-				}
-				Assets.TakeBack(Id);
 			}
-			else if (State != LoadState.Loading)
+			if (State != LoadState.Loading)
 				return null;
-			else if (error is null)
+			if (error is null)
 			{
 				isMissing = true;
 				error = new KeyNotFoundException($"The file has no {typeof(T).Name} with this label. {Known()}");
@@ -370,7 +384,7 @@ public sealed partial class AssetServer
 			var any = false;
 			foreach (var request in ByHandle.Values)
 			{
-				if (!request.Files.Contains(fullPath))
+				if (!request.Files.Contains(fullPath, s_paths))
 					continue;
 				any = true;
 				server.Reload(request, tries);

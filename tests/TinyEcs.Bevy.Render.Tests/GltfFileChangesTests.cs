@@ -213,6 +213,87 @@ public sealed class GltfFileChangesTests : IDisposable
 		Assert.Empty(_h.Errors);
 	}
 
+	// The outer one replaces the node that the inner one is below, in the frame in which that spawns too.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ARootBelowANodeOfAnotherLeavesNothing(bool innerFirst)
+	{
+		Write([255, 0, 0, 255], moves: false);
+		Write([255, 0, 0, 255], name: "other");
+		Start(new BlankDevice());
+		var (outer, inner) = (World.Entity().ID, World.Entity().ID);
+		if (!innerFirst)
+		{
+			// With the same components as the other: then the query finds them in this order.
+			World.AddChild(World.Entity().ID, outer);
+			World.AddChild(inner, World.Entity().ID);
+		}
+		World.Set(outer, new GltfSceneRoot { Scene = Server.Load<GltfScene>("model.gltf#Scene0") });
+		Frames();
+		foreach (var (node, _) in World.Query<Data<GltfName>>())
+			World.AddChild(node.Ref, inner);
+		World.Set(inner, new GltfSceneRoot { Scene = Server.Load<GltfScene>("other.gltf#Scene0") });
+		Server.Reload("model.gltf");
+		Frames();
+		Assert.False(World.Exists(inner));
+		Assert.Equal(1, Squares());
+		Assert.Empty(_h.Errors);
+	}
+
+	[Fact]
+	public void ARootThatIsDespawnedInTheSameStageLeavesNothing()
+	{
+		Write([255, 0, 0, 255]);
+		var root = 0ul;
+		_h = new(camera: false, plugins: app =>
+		{
+			app.AddPlugin(new AssetPlugin { FilePath = _folder });
+			app.AddPlugin(new PbrPlugin());
+			app.AddPlugin(new AnimationPlugin());
+			app.AddSystem((Commands commands) =>
+			{
+				if (root != 0)
+					commands.Entity(root).Despawn();
+			}).InStage(Stage.PreUpdate).Build();
+			app.AddPlugin(new GltfPlugin());
+		}, device: new BlankDevice());
+		root = World.Entity().Set(new GltfSceneRoot { Scene = Server.Load<GltfScene>("model.gltf#Scene0") }).ID;
+		Frames();
+		Assert.False(World.Exists(root));
+		Assert.Equal(0, Squares());
+		Assert.Empty(_h.Errors);
+	}
+
+	[Fact]
+	public void TexturesOfOnePictureMayChangePlaces()
+	{
+		void Swap(int first, int second)
+		{
+			using var gltf = new GltfBuilder();
+			gltf.Images.Add("""{"uri":"model.png"}""");
+			gltf.Textures.AddRange(["""{"source":0}""", """{"source":0}"""]);
+			foreach (var texture in new[] { first, second })
+				gltf.Materials.Add("""{"pbrMetallicRoughness":{"baseColorTexture":{"index":N}}}""".Replace("N", $"{texture}"));
+			File.Copy(gltf.WriteGltf(name: "swap.gltf"), Path.Combine(_folder, "swap.gltf"), overwrite: true);
+		}
+		Write([255, 0, 0, 255]);
+		Swap(0, 1);
+		Start(new BlankDevice());
+		Server.Load<Gltf>("swap.gltf");
+		Frames();
+		var image = Server.Load<Image>("swap.gltf#Texture1");
+		var counts = Counts;
+		foreach (var (first, second) in new[] { (1, 0), (0, 1), (1, 0) })
+		{
+			Swap(first, second);
+			Server.Reload("swap.gltf");
+			Frames();
+			Assert.Empty(_h.Errors);
+			Assert.Equal((counts[0], true), (Counts[0], Server.IsLoaded(image)));
+		}
+	}
+
 	[Fact]
 	public void ARootKeepsTheGraphAndThePlayerThatTheGameGaveIt()
 	{

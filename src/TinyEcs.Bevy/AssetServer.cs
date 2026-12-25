@@ -118,6 +118,8 @@ public sealed partial class AssetServer
 	internal const int Quiet = 300;
 	/// <summary>How often a changed file that is locked is tried again.</summary>
 	private const int MaxTries = 10;
+	/// <summary>A file system without upper and lower case tells of a change by the name of now.</summary>
+	private static readonly StringComparer s_paths = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
 	private readonly App _app;
 	/// <summary>Held for all that follows, and for the lists of each store. Never while a loader runs or an error is reported.</summary>
@@ -127,7 +129,7 @@ public sealed partial class AssetServer
 	private readonly Dictionary<string, Store> _byExtension = new(StringComparer.OrdinalIgnoreCase);
 	private readonly Queue<Request> _waiting = new(), _ready = new(), _unloaded = new();
 	/// <summary>Those that were put in, and whose dependencies are not there yet. Only while somebody reads the events.</summary>
-	private readonly List<Request> _incomplete = [];
+	private readonly HashSet<Request> _incomplete = [];
 	private readonly Predicate<Request> _tryComplete;
 	private int _walks;
 	private FileSystemWatcher? _watcher;
@@ -377,8 +379,12 @@ public sealed partial class AssetServer
 	{
 		lock (_gate)
 		{
-			if (TryGetRequest(handle, out var request))
-				request.Forget(this);
+			if (!TryGetRequest(handle, out var request))
+				return;
+			request.Forget(this);
+			// Its asset is gone, but not those of its parts.
+			if (request.Parts is { Count: > 0 })
+				_unloaded.Enqueue(request);
 		}
 	}
 
@@ -407,7 +413,7 @@ public sealed partial class AssetServer
 			var extension = ExtensionOf(fullPath);
 			if (loader is null && !store.Loaders.TryGetValue(extension, out loader))
 				error ??= new NotSupportedException($"No loader for {typeof(T).Name} reads '.{extension}', only: {string.Join(", ", store.Loaders.Keys)}.");
-			request = new(path, AssetsOf<T>(), loader, then) { Error = error };
+			request = new(path, AssetsOf<T>(), loader, then) { Error = error, Tries = _watcher is null ? -1 : 0 };
 			if (error is null)
 				request.Files.Add(fullPath);
 			Add(store, request, fullPath);
@@ -423,7 +429,7 @@ public sealed partial class AssetServer
 	private Request<T>? LoadPart<T>(Store<T> store, string path, Func<T, T>? then) where T : notnull
 	{
 		var end = path.LastIndexOf('#');
-		if (end <= 0)
+		if (end <= 0 || (Find(path, out var whole) is null && File.Exists(whole)))
 			return null;
 		Request? file = null;
 		foreach (var other in _stores.Values)
@@ -461,19 +467,23 @@ public sealed partial class AssetServer
 	{
 		var file = context.File;
 		var name = $"{file.Names[0]}#{label}";
+		if (!context.Labels.Add((typeof(T), label)))
+			throw new ArgumentException($"There are two parts with the label '{label}'.", nameof(label));
 		lock (_gate)
 		{
 			var store = StoreOf<T>();
 			// When the file was unloaded meanwhile the parts are only kept to be removed.
 			var part = file.State == LoadState.NotLoaded ? null : store.ByName.GetValueOrDefault(name);
-			var isTaken = part?.Reading == file.Reading;
-			if (isTaken && part!.Names[0] == name)
-				throw new ArgumentException($"There are two parts with the label '{label}'.", nameof(label));
-			if (part is null || isTaken)
+			var one = !typeof(T).IsValueType && context.Added.TryGetValue(asset, out var same) ? same as Request<T> : null;
+			// Two labels were one asset, and still are.
+			if (part is not null && part == one)
+				return part.Id;
+			// Or they are not any more, and the other one has it.
+			if (part is null || part.Reading == file.Reading)
 			{
-				// Two labels were one asset, and may not be any more: all paths to this one.
+				// All paths to this one.
 				part?.Names.RemoveAll(other => other.AsSpan(other.LastIndexOf('#') + 1).SequenceEqual(label) && store.ByName.Remove(other));
-				if (!typeof(T).IsValueType && context.Added.TryGetValue(asset, out var same) && same is Request<T> one)
+				if (one is not null)
 				{
 					if (file.State != LoadState.NotLoaded)
 					{
@@ -512,7 +522,7 @@ public sealed partial class AssetServer
 
 	private void Enqueue(Request request)
 	{
-		request.IsOnItsWay = true;
+		(request.IsOnItsWay, request.HasBegun) = (true, false);
 		_waiting.Enqueue(request);
 		if (_readers < MaxReaders && HasThreads)
 		{
@@ -526,7 +536,7 @@ public sealed partial class AssetServer
 		request.Tries = tries;
 		if (request.IsOnItsWay)
 		{
-			request.IsStale = true;
+			request.IsStale |= request.HasBegun;
 			return;
 		}
 		if (request.State == LoadState.Failed)
@@ -656,10 +666,13 @@ public sealed partial class AssetServer
 			_touched[fullPath] = (Environment.TickCount64, 0);
 	}
 
-	/// <summary>Whether a changed file that could not be opened is tried again later: who writes it may still have it.</summary>
-	private bool TryLater(Request request)
+	/// <summary>Whether a new or changed file that could not be opened is tried again later: who writes it may still have it.</summary>
+	private bool TryLater(Request request, Exception? error)
 	{
-		if (request.Tries is < 0 or >= MaxTries)
+		if (error is not IOException || request.Tries is < 0 or >= MaxTries)
+			return false;
+		// One that never was there: the system tells when it comes.
+		if (error is FileNotFoundException or DirectoryNotFoundException && request.State == LoadState.Loading)
 			return false;
 		lock (_touched)
 			_touched.TryAdd(request.Files[0], (Environment.TickCount64, request.Tries + 1));
@@ -681,8 +694,12 @@ public sealed partial class AssetServer
 			}
 		}
 		if (quiet is not null)
-			foreach (var (path, tries) in quiet)
-				ReloadFile(path, tries);
+		{
+			// No reader begins in between: what is made of two of them is read once.
+			lock (_gate)
+				foreach (var (path, tries) in quiet)
+					ReloadFile(path, tries);
+		}
 		if (_missed is { } missed)
 		{
 			_missed = null;
@@ -703,6 +720,7 @@ public sealed partial class AssetServer
 					_readers--;
 					return;
 				}
+				request.HasBegun = true;
 			}
 			request.Read(this);
 			lock (_gate)
@@ -724,12 +742,16 @@ public sealed partial class AssetServer
 		while (count-- > 0 && TryTake(from, out var request))
 		{
 			if (from == _waiting)
+			{
+				lock (_gate)
+					request.HasBegun = true;
 				request.Read(this);
+			}
 			request.Arrive(this);
 		}
 		if (_incomplete.Count > 0)
 			lock (_gate)
-				_incomplete.RemoveAll(_tryComplete);
+				_incomplete.RemoveWhere(_tryComplete);
 	}
 
 	private bool TryTake(Queue<Request> from, [MaybeNullWhen(false)] out Request request)

@@ -107,6 +107,36 @@ public class InstanceTests : SceneHarness
 		Assert.Equal(before, app.GetWorld().Get<WorldInstance>(house).Entities[1]);
 	}
 
+	// The outer one replaces the entity that the inner one is below, in the frame in which that spawns too.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ARootBelowAnotherLeavesNothingWhenBothFilesAreReadAgain(bool innerFirst)
+	{
+		const string One = """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 1 } } } ] }""";
+		WriteFile("a.scn", One);
+		WriteFile("b.scn", One);
+		var app = NewApp();
+		var (world, server) = (app.GetWorld(), app.GetResource<AssetServer>());
+		var first = SpawnRoot(app, innerFirst ? "b.scn" : "a.scn");
+		var second = SpawnRoot(app, innerFirst ? "a.scn" : "b.scn");
+		var (outer, inner) = innerFirst ? (second, first) : (first, second);
+		// With the same components: then the query finds them in this order.
+		world.AddChild(world.Entity().ID, first);
+		app.Update();
+		app.Update();
+		world.AddChild(world.Get<WorldInstance>(outer).Entities[1], inner);
+		if (outer == second)
+			world.AddChild(world.Entity().ID, outer);
+		server.Reload("a.scn");
+		server.Reload("b.scn");
+		app.Update();
+		app.Update();
+		Assert.False(world.Exists(inner));
+		Assert.Equal([1], HealthOf(app));
+		Assert.Empty(Errors);
+	}
+
 	[Fact]
 	public void ARootWithoutATransformGetsOne()
 	{

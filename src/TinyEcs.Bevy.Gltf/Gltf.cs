@@ -392,10 +392,10 @@ public sealed class Gltf
 	}
 
 	/// <summary>Spawns the nodes of a scene below an entity.</summary>
-	/// <returns>The roots of the scene.</returns>
+	/// <returns>All that was spawned.</returns>
 	internal ulong[] SpawnBelow(Commands commands, EntityCommands root, int index)
 	{
-		List<ulong> tops = [];
+		List<ulong> spawned = [];
 		// Of the nodes; and what is to be bent, when the joints are there.
 		var entities = Skins.Count > 0 ? new ulong[Nodes.Count] : [];
 		List<(ulong Shape, int Skin)> skinned = [];
@@ -406,25 +406,24 @@ public sealed class Gltf
 		{
 			foreach (var node in next.Nodes)
 			{
-				var entity = SpawnNode(commands, Nodes[node], skinned);
+				var entity = SpawnNode(commands, Nodes[node], skinned, spawned);
 				if (_targets.Length > 0 && _targets[node] is { } target)
 					commands.Entity(entity).Insert(target).Insert(new AnimatedBy { Player = root.Id });
 				if (entities.Length > 0)
 					entities[node] = entity;
 				commands.AddChild(next.Parent, entity);
-				if (next.Parent == root.Id)
-					tops.Add(entity);
 				if (Nodes[node].Children.Count > 0)
 					open.Push((entity, Nodes[node].Children));
 			}
 		}
 		GltfSkins.Insert(commands, Skins, skinned, entities);
-		return [.. tops];
+		return [.. spawned];
 	}
 
-	private ulong SpawnNode(Commands commands, GltfNode node, List<(ulong Shape, int Skin)> skinned)
+	private ulong SpawnNode(Commands commands, GltfNode node, List<(ulong Shape, int Skin)> skinned, List<ulong> spawned)
 	{
 		var entity = commands.Spawn().Insert(node.Transform).Insert(Visibility.Inherited);
+		spawned.Add(entity.Id);
 		if (node.Name is { } name)
 			entity.Insert(new GltfName { Value = name });
 		if (node.Camera is { } camera)
@@ -441,6 +440,7 @@ public sealed class Gltf
 					.Insert(new Mesh3d { Mesh = primitive.Mesh })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = primitive.Material });
 				entity.AddChild(shape);
+				spawned.Add(shape.Id);
 				if (primitive.HasTargets)
 					shape.Insert(new MeshMorphWeights { Reference = entity.Id });
 				if (primitive.HasJoints && node.Skin is { } skin)

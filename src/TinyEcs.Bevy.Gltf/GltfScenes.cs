@@ -1,6 +1,8 @@
+using System.Text.Json.Serialization;
 using TinyEcs.Bevy.Animation;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
+using TinyEcs.Bevy.Scene;
 
 namespace TinyEcs.Bevy.Gltf;
 
@@ -47,6 +49,26 @@ public struct GltfSceneRoot
 	public Handle<GltfScene> Scene;
 }
 
+/// <summary>Lets a <see cref="DynamicWorld"/> have the components of models.</summary>
+public static class GltfTypes
+{
+	/// <summary>
+	/// Registers what <see cref="PbrTypes.RegisterPbrTypes"/> does, and the <see cref="GltfSceneRoot"/>. What that has spawned is not saved with it, as its file brings it again. To load such a scene
+	/// the app needs a <see cref="GltfPlugin"/>.
+	/// </summary>
+	public static App RegisterGltfTypes(this App app)
+	{
+		app.RegisterPbrTypes().RegisterAssetType<GltfScene>().RegisterType(nameof(GltfSceneRoot), GltfSceneJson.Default.GltfSceneRoot);
+		var (world, registry) = (app.GetWorld(), app.GetResource<TypeRegistry>());
+		registry.Spawners[typeof(GltfSceneRoot)] = entity =>
+			world.Has<GltfSceneRoot>(entity) && world.Has<GltfSceneState>(entity) && registry.PathOf(world.Get<GltfSceneRoot>(entity).Scene) is not null ? world.Get<GltfSceneState>(entity).Entities : null;
+		return app;
+	}
+}
+
+[JsonSerializable(typeof(GltfSceneRoot))]
+internal sealed partial class GltfSceneJson : JsonSerializerContext;
+
 /// <summary>Component: what a <see cref="GltfSceneRoot"/> has spawned.</summary>
 internal struct GltfSceneState
 {
@@ -65,13 +87,14 @@ internal static class GltfScenes
 	/// <summary>Every root every frame: a write through .Ref leaves no mark, and there are few.</summary>
 	public static void Spawn(World world, Query<Data<Read<GltfSceneRoot>, GltfSceneState>> roots, Assets<GltfScene> scenes, Commands commands)
 	{
+		// Made when something is replaced.
+		List<ulong>? replaced = null;
 		foreach (var (entity, root, state) in roots)
 		{
 			if (!scenes.TryGet(root.Ref.Value.Scene, out var scene) || ReferenceEquals(scene, state.Ref.Spawned))
 				continue;
 			state.Ref.Spawned = scene;
-			foreach (var old in state.Ref.Entities ?? [])
-				commands.Entity(old).Despawn();
+			(replaced ??= []).AddRange(state.Ref.Entities ?? []);
 			var (model, index) = scene.Place;
 			var below = commands.Entity(entity.Ref);
 			if (model.AnimationGraph is { } graph)
@@ -89,5 +112,10 @@ internal static class GltfScenes
 			}
 			state.Ref.Entities = model.SpawnBelow(commands, below, index);
 		}
+		// Last, so that what a root below one of them has spawned just now goes with it.
+		if (replaced is null)
+			return;
+		foreach (var old in replaced)
+			commands.Entity(old).Despawn();
 	}
 }

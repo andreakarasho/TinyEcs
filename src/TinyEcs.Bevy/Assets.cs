@@ -42,8 +42,8 @@ public enum AssetEventKind
 }
 
 /// <summary>
-/// Event: something happened to an asset in the <see cref="Assets{T}"/> of the app, whoever did it. It may be read from the next stage on. Who begins to read gets
-/// <see cref="AssetEventKind.Added"/> for all that is there already.
+/// Event: something happened to an asset in the <see cref="Assets{T}"/> of the app, whoever did it. It may be read from the next stage on. The first reader of a type gets
+/// <see cref="AssetEventKind.Added"/> for all that is there already; one that is added to the app later does not.
 /// </summary>
 /// <param name="Kind">What.</param>
 /// <param name="Handle">Of the asset.</param>
@@ -206,7 +206,7 @@ public sealed class Assets<T> : IAddedResource where T : notnull
 		return ref _slots[handle.Index].Value;
 	}
 
-	/// <summary>Removes an asset; false when the handle names none, as while an <see cref="AssetServer"/> loads it: that has <see cref="AssetServer.Unload"/>.</summary>
+	/// <summary>Removes an asset; false when the handle names none, as while an <see cref="AssetServer"/> loads it: that has <see cref="AssetServer.Unload"/>. The labeled parts of a file go a frame later.</summary>
 	public bool Remove(Handle<T> handle)
 	{
 		if (!Contains(handle))
