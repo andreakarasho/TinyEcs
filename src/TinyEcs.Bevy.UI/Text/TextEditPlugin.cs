@@ -356,7 +356,7 @@ public sealed class UiTextEditPlugin : IPlugin
         UiNodeScale? scale)
     {
         var a = edit.Value;
-        var pos = mouse.Position * selfEdit.Value.MouseToLayout;
+        var pos = mouse.Position * selfEdit.Value.MouseToLayout - selfEdit.Value.MouseOrigin;
         // Recorded whether or not a field is focused: the press that matters for a
         // seeded caret (see SeedClickFrames) lands BEFORE the field exists.
         if (mouse.IsPressedOnce(MouseButton.Left) && !selfEdit.Value.IsMouseOutside)

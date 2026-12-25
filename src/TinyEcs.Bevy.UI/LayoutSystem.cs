@@ -35,6 +35,16 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<TextJustify>> TextJustifies;
 	public readonly Query<Data<TextSpacing>> TextSpacings;
 	public readonly Query<Empty, Filter<With<UiSizedByContent>>> SizedByContent;
+	public readonly Query<Data<UiTargetCamera>> Cameras;
+
+	/// The camera whose surface a root is on, 0 for that of all.
+	internal ulong CameraOf(ulong root)
+	{
+		if (!Cameras.TryGet(root, out var row))
+			return 0;
+		var (_, camera) = row;
+		return camera.Ref.Entity;
+	}
 
 	public UiLayoutQueries()
 	{
@@ -64,6 +74,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		TextJustifies   = Add(new Query<Data<TextJustify>>());
 		TextSpacings    = Add(new Query<Data<TextSpacing>>());
 		SizedByContent  = Add(new Query<Empty, Filter<With<UiSizedByContent>>>());
+		Cameras         = Add(new Query<Data<UiTargetCamera>>());
 	}
 }
 
@@ -288,7 +299,8 @@ internal static class LayoutSystem
 		// InteractionSystem.PostLayout (hover/click) and RenderSystem.Publish
 		// read those every frame regardless, so pointer picking stays live.
 		var textVersion = c.Engine.Measurer.Version;
-		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || c.LastScale != s || c.LastTextVersion != textVersion;
+		var cameras = surface.Value.Cameras;
+		var surfaceDirty = c.LastSurfaceSize != surface.Value.LogicalSize || !System.Runtime.InteropServices.CollectionsMarshal.AsSpan(cameras).SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(c.LastCameras)) || c.LastScale != s || c.LastTextVersion != textVersion;
 		// Scroll frames only need the engine to run (every root can replay); ForceRelayout
 		// (host escape hatch) and surface / scale re-walk every root.
 		var rewalkAll = c.ForceRelayout || surfaceDirty;
@@ -329,6 +341,8 @@ internal static class LayoutSystem
 		}
 		c.DirtyEntities.Clear();
 		c.LastSurfaceSize = surface.Value.LogicalSize;
+		c.LastCameras.Clear();
+		c.LastCameras.AddRange(cameras);
 		c.LastScale = s;
 		c.LastTextVersion = textVersion;
 		if (profiler.Enabled)
@@ -366,9 +380,17 @@ internal static class LayoutSystem
 		var walkStart = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
 		var pass = ++cache.Pass;
+		// The surface of all, then that of each camera.
+		for (var at = -1; at < cameras.Count; at++)
+		{
+		var (camera, size) = at < 0 ? (0, surface.Value.LogicalSize) : (cameras[at].Camera, cameras[at].LogicalSize);
+		if (at >= 0)
+			engine.OpenSurface(camera, new Dimensions(size.X * s, size.Y * s));
 		foreach (var (entityId, node) in roots)
 		{
 			var rootId = entityId.Ref;
+			if (q.CameraOf(rootId) != camera)
+				continue;
 			if (profiler.Enabled)
 				profiler.LayoutRoots++;
 			if (cache.Roots.TryGetValue(rootId, out var rec) && !cache.DirtyRoots.Contains(rootId))
@@ -385,10 +407,13 @@ internal static class LayoutSystem
 				Forget(cache, rec, rootId);
 			rec.Ops.Clear();
 			rec.Seen = pass;
-			EmitNode(rootId, in node.Ref, in s_viewport, c, q, s, new Layer(), rec.Ops, cache, profiler);
+			EmitNode(rootId, in node.Ref, in s_viewport, c, q, size, s, new Layer(), rec.Ops, cache, profiler);
 			foreach (var op in rec.Ops)
 				if (op.Kind == LayoutCache.OpKind.Open)
 					cache.RootOf[op.Entity] = rootId;
+		}
+		if (at >= 0)
+			engine.CloseElement();
 		}
 		cache.DirtyRoots.Clear();
 		if (cache.Styles.Count > cache.RootOf.Count)
@@ -525,10 +550,10 @@ internal static class LayoutSystem
 		}
 	}
 
-	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
+	private static void EmitNode(ulong entityId, in Node own, in Node parent, UiLayoutContext c, UiLayoutQueries q, Vector2 surface, float scale, in Layer inheritedZ, List<LayoutCache.Op> rec, LayoutCache cache, SystemProfiler profiler)
 	{
 		var node = q.SizedByContent.Contains(entityId) ? own with { Width = Val.Auto, Height = Val.Auto } : own;
-		InPx(ref node, c.LastSurfaceSize);
+		InPx(ref node, surface);
 		if (node.Display == Display.None)
 		{
 			if (profiler.Enabled)
@@ -549,7 +574,7 @@ internal static class LayoutSystem
 		var tBuild = profiler.Enabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 		var resolvedZ = ResolveZ(entityId, q, inheritedZ);
 
-		var decl = BuildDecl(entityId, in node, q, c.LastSurfaceSize, scale, resolvedZ);
+		var decl = BuildDecl(entityId, in node, q, surface, scale, resolvedZ);
 		var style = CachedStyle(cache, entityId, in node, GridOf(entityId, in node, in parent, q), in parent, scale);
 		if (profiler.Enabled)
 			profiler.LayoutBuildTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tBuild;
@@ -612,7 +637,7 @@ internal static class LayoutSystem
 				if (!q.Nodes.TryGet(childId, out var childNodeData))
 					continue;
 				var (_, childNodePtr) = childNodeData;
-				EmitNode(childId, in childNodePtr.Ref, in node, c, q, scale, resolvedZ, rec, cache, profiler);
+				EmitNode(childId, in childNodePtr.Ref, in node, c, q, surface, scale, resolvedZ, rec, cache, profiler);
 			}
 		}
 

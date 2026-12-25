@@ -150,6 +150,8 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnInsert<Outline>>(app);
 		DirtyOn<OnRemove<Outline>>(app);
 		DirtyOn<OnRemove<UiTransform>>(app);
+		DirtyOn<OnInsert<UiTargetCamera>>(app);
+		DirtyOn<OnRemove<UiTargetCamera>>(app);
 		DirtyOn<OnInsert<UiGradient>>(app);
 		DirtyOn<OnRemove<UiGradient>>(app);
 		DirtyOn<OnInsert<TextJustify>>(app);

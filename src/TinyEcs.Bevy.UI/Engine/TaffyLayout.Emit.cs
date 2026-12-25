@@ -12,11 +12,13 @@ public sealed partial class TaffyLayout
 	private Vector2 _window;
 	/// And as <see cref="RenderCommand.Transform"/>.
 	private Matrix3x2? _world;
+	/// And as <see cref="RenderCommand.Camera"/>.
+	private ulong _camera;
 
 	private Vector2 WindowOf(int i)
 	{
 		if (i <= 0) return default;
-		while (Elems[i].Parent > 0) i = Elems[i].Parent;
+		while (Elems[i].Parent > Elems[i].Surface) i = Elems[i].Parent;
 		return new Vector2(Elems[i].BBox.X, Elems[i].BBox.Y);
 	}
 
@@ -97,7 +99,7 @@ public sealed partial class TaffyLayout
 		foreach (var (r, z, _) in _roots)
 		{
 			var e = Elems[r];
-			_window = WindowOf(r);
+			(_window, _camera) = (WindowOf(r), Elems[e.Surface].Camera);
 			_world = null;
 			if (r == 0 || e.Decl.Floating?.ClipTo != FloatingClipTo.AttachedParent || !TryClipChain(r, out var clip, out var moves))
 			{
@@ -162,7 +164,7 @@ public sealed partial class TaffyLayout
 		var e = Elems[i];
 		var box = e.BBox;
 		var painted = Reach(box, e.Decl);
-		if (Outside(painted, e.World, new(0, 0, _dimensions.Width, _dimensions.Height), null))
+		if (Outside(painted, e.World, e.Surface > 0 ? Elems[e.Surface].BBox : new(0, 0, _dimensions.Width, _dimensions.Height), null))
 			return;
 		if (hasClip && Outside(painted, e.World, clip, clipWorld))
 			return;

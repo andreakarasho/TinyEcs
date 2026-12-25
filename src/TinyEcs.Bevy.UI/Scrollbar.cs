@@ -89,6 +89,8 @@ public struct ScrollbarBar
 	public UiScrollbarColors? Colors;
 	/// <summary>The container's paint order: the bar draws right after its content.</summary>
 	public int PaintOrder;
+	/// <summary>The one on whose surface it is, as <see cref="ComputedNode.Camera"/>.</summary>
+	public ulong Camera;
 	public ushort ThumbArt;
 	/// <summary>Arrows sit just outside the track: [TrackY - ArrowUp, TrackY) and
 	/// [TrackY + TrackHeight, + ArrowDown). 0 = no arrows.</summary>
@@ -263,6 +265,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			if (!data.Found) continue;
 			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var box)) continue;
 			var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(ent.Ref));
+			var camera = ctx.Value.CameraOf(ent.Ref);
 			var paintOrder = int.MaxValue;
 			var node = default(Node);
 			if (pick.Rendered.TryGet(ent.Ref, out var cnRow))
@@ -299,13 +302,13 @@ public sealed class UiScrollbarPlugin : IPlugin
 				{
 					var flat = new ScrollbarBar
 					{
-						Entity = ent.Ref, WindowZ = windowZ, PaintOrder = paintOrder, Horizontal = true, Transform = transform,
+						Entity = ent.Ref, WindowZ = windowZ, PaintOrder = paintOrder, Horizontal = true, Transform = transform, Camera = camera,
 						TrackX = trackLeft, TrackY = box.Y + box.Height - width - border.Bottom, TrackWidth = trackLength, TrackHeight = width,
 						ThumbTop = trackLeft + thumbLeft, ThumbHeight = thumbLength,
 						MaxScroll = data.MaxScrollX, PageHeight = data.ScrollContainerDimensions.Width,
 						Style = UiScrollbarStyle.Flat, Colors = barColors,
 					};
-					flat.ThumbHovered = flat.OverThumb(pointer.Value.Position) && OwnsPress(pick, pointer.Value.Position, ent.Ref, paintOrder);
+					flat.ThumbHovered = flat.OverThumb(pointer.Value.Position) && camera == pick.Camera && OwnsPress(pick, pointer.Value.Position, ent.Ref, paintOrder);
 					store.HorizontalByElementId[elementId] = flat;
 					store.Bars.Add(flat);
 				}
@@ -349,6 +352,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				Entity = ent.Ref,
 				WindowZ = windowZ,
 				PaintOrder = paintOrder,
+				Camera = camera,
 				Transform = transform,
 				TrackX = trackX,
 				TrackY = trackY,
@@ -365,7 +369,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				ArrowPressed = store.PressedArrowEntity == ent.Ref ? store.PressedArrowDir : (sbyte)0,
 				Colors = barColors,
 			};
-			entry.ThumbHovered = entry.OverThumb(pos) && OwnsPress(pick, pos, ent.Ref, paintOrder);
+			entry.ThumbHovered = entry.OverThumb(pos) && camera == pick.Camera && OwnsPress(pick, pos, ent.Ref, paintOrder);
 			store.ByElementId[elementId] = entry;
 			store.Bars.Add(entry);
 		}
@@ -409,7 +413,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * pick.MouseToLayout;
+		var pos = pick.ToLayout(mouse.Value.Position);
 		if (mouse.Value.IsPressedOnce(MouseButton.Left))
 			Latch(pos, gate.Value, overlays.Value, ref anchor.Value, pick, scrollQ);
 
@@ -466,7 +470,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 			var (from, span, cross, crossLength) = b.Spans();
 			if (!(across >= cross && across < cross + crossLength)) continue;
 			if (!(at >= from - b.ArrowUp && at < from + span + b.ArrowDown)) continue;
-			if (b.WindowZ < hitZ) continue;
+			if (b.WindowZ < hitZ || b.Camera != pick.Camera) continue;
 			if (!OwnsPress(pick, pos, b.Entity, b.PaintOrder)) continue;
 			hit = i;
 			hitZ = b.WindowZ;

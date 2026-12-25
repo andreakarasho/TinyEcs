@@ -63,6 +63,7 @@ public static class UiPick
 	// like the renderer draws it. Without that query every ancestor clips.
 	// `bounds`: UiContainsByBounds elements hit anywhere in their box (no hook).
 	// `below`: only elements painted before this PaintOrder.
+	// `camera`: only elements on its surface (UiTargetCamera), 0 for that of all others.
 	public static UiHit Topmost(
 		Vector2 pos,
 		Query<Data<ComputedNode, Node, UiCustom, BackgroundColor, Text>, Filter<Optional<UiCustom>, Optional<BackgroundColor>, Optional<Text>>> rendered,
@@ -72,14 +73,15 @@ public static class UiPick
 		UiPixelHitTest? pixelHit = null,
 		Query<Data<ClipToParent>>? clipToParent = null,
 		Query<Data<UiPointerEventsNone>>? passThrough = null,
-		int below = int.MaxValue)
+		int below = int.MaxValue,
+		ulong camera = 0)
 	{
 		var hit = UiHit.None;
 		foreach (var (ent, computed, node, custom, bg, text) in rendered)
 		{
 			if (node.Ref.Display == Display.None) continue;
 			ref readonly var bb = ref computed.Ref;
-			if (bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below) continue;
+			if (bb.PaintOrder < hit.PaintOrder || bb.PaintOrder >= below || bb.Camera != camera) continue;
 			bool boundsOnly = bounds != null && bounds.Contains(ent.Ref);
 			if (!boundsOnly && !custom.IsValid() && !bg.IsValid() && !text.IsValid()) continue;
 			if (boundsOnly || pixelHit == null)
@@ -244,8 +246,13 @@ public sealed class UiGesturePick : CompositeSystemParam
 	/// <summary><see cref="UiLayoutContext.IsMouseOutside"/>.</summary>
 	internal bool IsMouseOutside { get; private set; }
 
-	/// <summary>What the raw mouse is multiplied by to be in the px of a <see cref="Node"/>.</summary>
-	internal Vector2 MouseToNode => MouseToLayout / Scale.Mouse;
+	/// <summary><see cref="UiLayoutContext.PointerCamera"/>: every pick that is not told one is on its surface.</summary>
+	internal ulong Camera { get; private set; }
+
+	private Vector2 _origin;
+
+	/// <summary><see cref="UiLayoutContext.ToLayout"/>.</summary>
+	internal Vector2 ToLayout(Vector2 mouse) => mouse * MouseToLayout - _origin;
 
 	public override void Fetch(App app)
 	{
@@ -253,6 +260,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		var context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
 		MouseToLayout = context?.MouseToLayout ?? Vector2.One;
 		IsMouseOutside = context?.IsMouseOutside ?? false;
+		(Camera, _origin) = (context?.PointerCamera ?? 0, context?.MouseOrigin ?? default);
 	}
 
 	public override SystemParamAccess GetAccess()
@@ -284,8 +292,35 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public UiHit Compute(Vector2 pos) => Below(pos, int.MaxValue);
 
 	/// <summary>The same for what is behind an element: only what was painted before <paramref name="paintOrder"/>.</summary>
-	public UiHit Below(Vector2 pos, int paintOrder)
-		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents, PassThrough, paintOrder));
+	public UiHit Below(Vector2 pos, int paintOrder) => Below(pos, paintOrder, Camera);
+
+	/// <summary>The same on the surface of a camera, 0 for that of all without a <see cref="UiTargetCamera"/>.</summary>
+	public UiHit Below(Vector2 pos, int paintOrder, ulong camera)
+		=> UnderModal(UiPick.Topmost(pos, Rendered, Parents, Bounds, Nodes, Cache.Value.PixelHitTest, ClipToParents, PassThrough, paintOrder, camera));
+
+	/// <summary>
+	/// The surface that a pointer in a window is on: of those of the cameras there the topmost with something at that place, or else that of all without a <see cref="UiTargetCamera"/>. Null
+	/// when there is none.
+	/// </summary>
+	/// <param name="surface">All of them.</param>
+	/// <param name="window">The entity of the window.</param>
+	/// <param name="mouse">The place in it, as <see cref="TinyEcs.Bevy.Input.MouseInput.Position"/>.</param>
+	/// <param name="isOfAll">Whether that of all is in this window. It is the one with a <see cref="UiCameraSurface.Camera"/> of 0.</param>
+	public UiCameraSurface? SurfaceAt(UiSurface surface, ulong window, Vector2 mouse, bool isOfAll)
+	{
+		UiCameraSurface? top = null;
+		for (var i = surface.Cameras.Count - 1; i >= 0; i--)
+		{
+			var one = surface.Cameras[i];
+			var at = mouse - one.Position;
+			if (one.Window != window || window == 0 || !(at.X >= 0 && at.Y >= 0 && at.X < one.MouseSize.X && at.Y < one.MouseSize.Y))
+				continue;
+			top ??= one;
+			if (TopmostAt(at * MouseToLayout, one.Camera) is { Found: true, ModalBlock: false })
+				return one;
+		}
+		return isOfAll ? new(0, surface.LogicalSize, surface.PhysicalSize) : top;
+	}
 
 	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
 	/// <paramref name="entity"/> is inside one).</summary>
@@ -328,10 +363,13 @@ public sealed class UiGesturePick : CompositeSystemParam
 	public UiHit Topmost(Vector2 pos) => IsMouseOutside ? UiHit.None : TopmostAt(pos);
 
 	/// <summary>The same for any pointer that is over the window, wherever the mouse is.</summary>
-	public UiHit TopmostAt(Vector2 pos)
+	public UiHit TopmostAt(Vector2 pos) => TopmostAt(pos, Camera);
+
+	/// <summary>The same on the surface of a camera, 0 for that of all without a <see cref="UiTargetCamera"/>.</summary>
+	public UiHit TopmostAt(Vector2 pos, ulong camera)
 	{
 		var c = Cache.Value;
-		return c.Valid && c.Pos == pos ? c.Hit : Compute(pos);
+		return c.IsAt(pos, camera) ? c.Hit : Below(pos, int.MaxValue, camera);
 	}
 
 	public ulong MovableRoot(ulong entity)
@@ -343,7 +381,7 @@ public sealed class UiGesturePick : CompositeSystemParam
 		if (IsMouseOutside)
 			return 0;
 		var c = Cache.Value;
-		return c.Valid && c.Pos == pos ? c.Window : MovableRoot(Topmost(pos).Entity);
+		return c.IsAt(pos, Camera) ? c.Window : MovableRoot(Topmost(pos).Entity);
 	}
 
 	/// <summary>Does a press at <paramref name="pos"/> land on the window owning
@@ -468,6 +506,8 @@ public sealed class UiPickCache
 	public Vector2 Pos;
 	public UiHit Hit;
 	public ulong Window;
+	internal ulong Camera;
+	internal bool IsAt(Vector2 pos, ulong camera) => Valid && Pos == pos && Camera == camera;
 	// Mirrored from UiLayoutContext.PixelHitTest on every refresh so a pick param
 	// needs no access to the layout context.
 	public UiPixelHitTest? PixelHitTest;
@@ -484,7 +524,7 @@ public sealed class UiPickCache
 		var pos = pointer.Value.Position;
 		c.Hit = pick.Compute(pos);
 		c.Window = pick.MovableRoot(c.Hit.Entity);
-		c.Pos = pos;
+		(c.Pos, c.Camera) = (pos, pick.Camera);
 		c.Valid = true;
 	}
 }

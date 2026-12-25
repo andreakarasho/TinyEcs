@@ -1143,7 +1143,9 @@ public sealed class BlankDeviceTests
 			}
 			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
 			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White)).Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1 });
-			Add(70, 10).Set(new ViewportNode { Camera = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8))) });
+			var viewport = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8)));
+			Add(70, 10).Set(new ViewportNode { Camera = viewport });
+			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 2 }).Set(new Text("Own")).Set(new UiTargetCamera(viewport));
 			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
 			Add(50, 5, 20, 20).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 4 }).Set(UiTransform.FromRotation(0.5f));
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
@@ -1332,7 +1334,7 @@ public sealed class BlankDeviceTests
 			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
-			"camera pass", "blit pass", "ui", "ui painter",
+			"camera pass", "blit pass", "ui" /* that of a camera */, "ui", "ui painter",
 		], device.PassesBut(isOnGpu));
 	}
 

@@ -138,8 +138,7 @@ internal struct UiStep
 /// The UI as steps to paint one after the other, in the order the layout published it. Built anew each frame, in
 /// lists that keep their room.
 /// </summary>
-/// <param name="target">The image it is painted to, which it cannot show.</param>
-internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> target = default)
+internal sealed class UiPaintList(UiText text, GpuImages images)
 {
 	private const float Epsilon = 1e-7f; // as Gradient.ColorAt
 	private const float Far = 1 << 24; // pixels: past any output, and still a whole number as a float and an int
@@ -152,7 +151,10 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	public readonly List<UiStop> Stops = new();
 	public readonly List<UiStep> Steps = new();
 
-	/// <summary>From the layout's space to the output of the last <see cref="Build"/>.</summary>
+	/// <summary>What of all that is painted to which part of an output, in the order of <see cref="Add"/>. <c>Backdrops</c> are those of the steps before it.</summary>
+	public readonly List<(int First, int Count, int Backdrops, UiScissor Part, Vector2 PixelsPerUnit)> Surfaces = new();
+
+	/// <summary>From the layout's space to the output of the last <see cref="Add"/>.</summary>
 	public Vector2 PixelsPerUnit { get; private set; }
 
 	/// <summary>Whether an element of the last <see cref="Build"/> was to show the image it is painted to.</summary>
@@ -170,27 +172,68 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	private Matrix3x2 _toOutput, _fromOutput;
 	private (uint Index, Matrix3x2 ToOutput, uint Clip) _lastPlace;
 	private Vector2 _windowOffset;
+	// Where the surface begins on the output, and the image it is painted to, which it cannot show.
+	private Vector2 _origin;
+	private Handle<Image> _target;
+	private int _firstStep;
 	private float _maxSigma;
 
-	/// <summary>Lays <paramref name="ui"/> over an output of this size, in pixels.</summary>
+	/// <summary>Lays what no camera has of <paramref name="ui"/> over an output of this size, in pixels, and nothing else.</summary>
 	public void Build(ExtractedUi ui, int width, int height)
+	{
+		Begin();
+		Add(ui, 0, ui.LogicalSize, new(0, 0, width, height), default);
+		End();
+	}
+
+	/// <summary>Starts a frame.</summary>
+	public void Begin()
 	{
 		Quads.Clear();
 		Places.Clear();
-		(_turnedClip, _lastPlace) = (0, default);
 		Stops.Clear();
 		Steps.Clear();
-		_clips.Clear();
+		Surfaces.Clear();
 		ShowsTarget = false;
-		_clip = new(0, 0, width, height);
-		_maxSigma = Math.Max(width, height);
-		PixelsPerUnit = UiSpace.From(ui.LogicalSize, new(width, height), ui.UiScale).PixelsPerUnit;
+	}
+
+	/// <summary>Lays one surface over a part of an output, in pixels.</summary>
+	/// <param name="ui">All that is painted.</param>
+	/// <param name="camera">The one whose it is, 0 for what has none.</param>
+	/// <param name="logical">What it was laid out in.</param>
+	/// <param name="part">Where it is painted, not outside of the output.</param>
+	/// <param name="target">The image it is painted to, which it cannot show.</param>
+	public void Add(ExtractedUi ui, ulong camera, Vector2 logical, UiScissor part, Handle<Image> target)
+	{
+		_firstStep = Steps.Count;
+		(_origin, _target) = (new(part.X, part.Y), target);
+		(_turnedClip, _lastPlace) = (0, default);
+		_clips.Clear();
+		_clip = part;
+		_maxSigma = Math.Max(part.Width, part.Height);
+		PixelsPerUnit = UiSpace.From(logical, new(part.Width, part.Height), ui.UiScale).PixelsPerUnit;
+		var backdrops = 0;
+		if (Surfaces.Count > 0)
+		{
+			var before = Surfaces[^1];
+			backdrops = before.Backdrops;
+			foreach (ref readonly var step in CollectionsMarshal.AsSpan(Steps).Slice(before.First, before.Count))
+				backdrops += step.Kind == UiStepKind.Backdrop ? 1 : 0;
+		}
+		Paint(ui, camera);
+		Surfaces.Add((_firstStep, Steps.Count - _firstStep, backdrops, part, PixelsPerUnit));
+	}
+
+	private void Paint(ExtractedUi ui, ulong camera)
+	{
 		if (!(PixelsPerUnit is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
 			return;
 
 		for (var i = 0; i < ui.Count; i++)
 		{
 			ref readonly var command = ref ui.Commands[i];
+			if (command.Camera != camera)
+				continue;
 			// Nothing shows under an empty clip.
 			if ((_clip.Width <= 0 || _clip.Height <= 0) && command.CommandType is not (RenderCommandType.ScissorStart or RenderCommandType.ScissorEnd))
 				continue;
@@ -264,7 +307,11 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 				AddPieces();
 			}
 		}
+	}
 
+	/// <summary>Ends a frame.</summary>
+	public void End()
+	{
 		if (Places.Count == 0)
 			return;
 		// Index 0 is that of no place.
@@ -293,6 +340,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		_windowOffset = Whole(onlyMoves ? window + to.Translation * PixelsPerUnit : window) - window;
 		if (!float.IsFinite(_windowOffset.X + _windowOffset.Y))
 			_windowOffset = default;
+		_windowOffset += _origin;
 		(_place, _localClip, _toOutput) = (0, _clip, Matrix3x2.Identity);
 		if (onlyMoves && _turnedClip == 0)
 			return true;
@@ -390,7 +438,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	{
 		if (!materials.TryGet(command.Id, out var item) || !TryShape(command.BoundingBox, item.Radius, out var quad))
 			return;
-		if (target != default && materials.Shows(item.Material, target))
+		if (_target != default && materials.Shows(item.Material, _target))
 		{
 			ShowsTarget = true;
 			return;
@@ -494,7 +542,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		var handle = UiImages.HandleOf(command.Image.ImageData);
 		if (handle == default || !images.TryGet(handle, out var image) || !TryShape(command.BoundingBox, command.Image.CornerRadius, out var quad))
 			return;
-		if (handle == target)
+		if (handle == _target)
 		{
 			ShowsTarget = true;
 			return;
@@ -582,7 +630,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	private void Add(in UiQuad quad, UiTexture? texture = null, UiMaterials? materials = null, uint material = 0)
 	{
 		Quads.Add(quad with { Kind = quad.Kind + _place * (uint)PlaceUnit });
-		if (Steps.Count > 0)
+		if (Steps.Count > _firstStep)
 		{
 			ref var last = ref CollectionsMarshal.AsSpan(Steps)[^1];
 			if (last.Kind == UiStepKind.Quads && last.Scissor == _clip && last.Materials == materials && last.Material == material && (texture is null || last.Texture is null || last.Texture == texture))

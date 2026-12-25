@@ -41,6 +41,9 @@ public struct RenderCommand
     /// </summary>
     public System.Numerics.Matrix3x2? Transform;
 
+    /// <summary>The <see cref="UiTargetCamera"/> of its root, on whose surface it is to be painted; 0 for that of all others.</summary>
+    public ulong Camera;
+
     // Type-specific render data (only one is valid based on CommandType)
     public RectangleRenderData Rectangle;
     public GradientRenderData Gradient;

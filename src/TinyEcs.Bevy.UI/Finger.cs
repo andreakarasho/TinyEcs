@@ -48,7 +48,7 @@ public sealed class UiFinger
 
 	private enum Phase : byte { None, Down, Scrolling, Lifted }
 
-	/// <summary>The window of the UI, whose fingers count. Host-fed; <c>UiRenderPlugin</c> does it.</summary>
+	/// <summary>The window of the UI, whose fingers count, beside those of <see cref="UiSurface.Cameras"/>. Host-fed; <c>UiRenderPlugin</c> does it.</summary>
 	public ulong Window;
 	/// <summary>The primary one, for a <see cref="TouchInput.Window"/> of 0. Host-fed.</summary>
 	public ulong PrimaryWindow;
@@ -150,7 +150,7 @@ public sealed class UiFinger
 		Touch? first = null;
 		foreach (ref readonly var touch in touches.IterJustPressed())
 		{
-			if (!IsInWindow(touch) || touches.WasLost(touch))
+			if (!IsInWindow(touch, queries) || touches.WasLost(touch))
 				continue;
 			if (IsOnUi(touch.Id))
 				return touches.GetLifted(touch) ?? touch;
@@ -159,7 +159,11 @@ public sealed class UiFinger
 		return first;
 	}
 
-	private bool IsInWindow(in Touch touch) => (touch.Window == 0 ? PrimaryWindow : touch.Window) == Window;
+	private ulong WindowOf(in Touch touch) => touch.Window == 0 ? PrimaryWindow : touch.Window;
+
+	private bool IsInWindow(in Touch touch, UiFingerQueries queries) => WindowOf(touch) == Window || queries.HasSurfaceIn(WindowOf(touch));
+
+	private UiHit HitAt(in Touch touch, UiFingerQueries queries) => queries.HitAt(touch.StartPosition, WindowOf(touch), WindowOf(touch) == Window);
 
 	private void FindThoseOnUi(Touches touches, UiFingerQueries queries)
 	{
@@ -173,14 +177,14 @@ public sealed class UiFinger
 		}
 		foreach (ref readonly var touch in touches.IterJustPressed())
 		{
-			if (IsInWindow(touch) && queries.HitAt(touch.StartPosition).Found)
+			if (IsInWindow(touch, queries) && HitAt(touch, queries).Found)
 				_onUi.Add((touch.Id, touches.GetPressed(touch.Id) is null));
 		}
 	}
 
 	private void Begin(in Touch finger, bool isUp, UiFingerQueries queries)
 	{
-		var hit = queries.HitAt(finger.StartPosition);
+		var hit = HitAt(finger, queries);
 		(IsActive, _phase, _finger, _isUp, _isOnElement) = (true, Phase.Down, finger, isUp, hit.Found);
 		_at = finger.StartPosition;
 		_hit = hit.Found && !hit.ModalBlock && !queries.NeedsDrag(hit.Entity) ? hit.Entity : 0;
@@ -204,6 +208,7 @@ internal sealed class UiFingerQueries : CompositeSystemParam
 {
 	public readonly UiGesturePick Picks;
 	private readonly Res<UiLayoutContext> _layout;
+	private readonly Res<UiSurface> _surface;
 	private readonly Res<InputFocus> _focus;
 	private readonly Query<Data<ScrollPosition>> _scrolls;
 	private readonly Query<Data<Slider>> _sliders;
@@ -214,6 +219,7 @@ internal sealed class UiFingerQueries : CompositeSystemParam
 	{
 		Picks = Add(new UiGesturePick());
 		_layout = Add(new Res<UiLayoutContext>());
+		_surface = Add(new Res<UiSurface>());
 		_focus = Add(new Res<InputFocus>());
 		_scrolls = Add(new Query<Data<ScrollPosition>>());
 		_sliders = Add(new Query<Data<Slider>>());
@@ -222,7 +228,16 @@ internal sealed class UiFingerQueries : CompositeSystemParam
 	}
 
 	// By the layout of the last frame, which is what the user sees.
-	public UiHit HitAt(Vector2 position) => Picks.Compute(position * Picks.MouseToLayout);
+	public UiHit HitAt(Vector2 position, ulong window, bool isOfAll)
+		=> Picks.SurfaceAt(_surface.Value, window, position, isOfAll) is { } on ? Picks.Below((position - on.Position) * Picks.MouseToLayout, int.MaxValue, on.Camera) : UiHit.None;
+
+	public bool HasSurfaceIn(ulong window)
+	{
+		foreach (var surface in _surface.Value.Cameras)
+			if (surface.Window == window)
+				return true;
+		return false;
+	}
 
 	/// <summary>Whether a drag there is for the element: a slider, or the text that is being edited.</summary>
 	public bool NeedsDrag(ulong entity)

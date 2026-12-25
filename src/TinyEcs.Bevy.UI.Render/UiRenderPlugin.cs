@@ -94,22 +94,26 @@ public sealed class UiRenderPlugin : IPlugin
 			ResMut<UiSurface> surface,
 			ResMut<UiPointer> pointer,
 			ResMut<InputFocus> focus,
-			ResMut<UiLayoutContext> context) =>
+			ResMut<UiLayoutContext> context,
+			UiGesturePick pick) =>
 		{
 			var zoomed = UiSpace.Usable(zoom.Value.Value);
 			if (TargetSize(target, windows, primary, images.Value) is { } size)
 				(surface.Value.LogicalSize, surface.Value.PhysicalSize) = (size.Logical / zoomed, size.Physical);
 			context.Value.MouseToLayout = new(UiSpace.Usable(scale.Value.Value) / zoomed);
-			// That of an image goes by the primary window.
-			var isOutside = !mouse.Value.IsInside || !RenderTarget.IsSameWindow(target.Window, mouse.Value.Window, PickingPlugin.PrimaryOf(primary));
+			var isOutside = !Follow(mouse.Value, surface.Value, context.Value, pointer.Value, pick, PickingPlugin.PrimaryOf(primary), target);
 			context.Value.IsMouseOutside = isOutside;
-			Feed(mouse.Value, isOutside, context.Value.MouseToLayout, pointer.Value);
-			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary);
+			Feed(mouse.Value, isOutside, context.Value, pointer.Value);
+			focus.Value.IsKeyboardElsewhere = IsKeyboardElsewhere(target, windows, primary, surface.Value);
 			context.Value.ScrollDelta = new(0, isOutside ? 0 : mouse.Value.Wheel);
 		}).InStage(InputPlugin.FeedStage).After(InputPlugin.FeedSet).After(UiFingerPlugin.Set).Build();
 
-		if (target.Image == default)
-			AddPicking(app, target);
+		// After the cameras have their sizes, before the layout.
+		app.AddSystem((Query<View<UiTargetCamera>, Filter<With<Node>, Without<Parent>>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
+			Query<View<Window>, With<PrimaryWindow>> primary, Res<UiZoom> zoom, ResMut<UiSurface> surface, Local<List<(int Order, int Spawned, UiCameraSurface Surface)>> found) =>
+			FindCameras(roots, cameras, PickingPlugin.PrimaryOf(primary), UiSpace.Usable(zoom.Value.Value), surface.Value.Cameras, found.Value))
+			.InStage(UiPlugin.UiStage).Before(UiPlugin.PreLayoutSet).Build();
+		AddPicking(app, target);
 		ViewportNode.AddTo(app, RenderAppOf(app)?.Device.MaxTextureSize ?? int.MaxValue, Target.Image);
 
 		// Each frame, as pages and hooks may come later than this plugin.
@@ -131,19 +135,52 @@ public sealed class UiRenderPlugin : IPlugin
 			}).InStage(Stage.Startup).Build();
 	}
 
+	private static void FindCameras(Query<View<UiTargetCamera>, Filter<With<Node>, Without<Parent>>> roots, Query<View<Camera, CameraSpawned>, Optional<CameraSpawned>> cameras,
+		ulong primary, float zoom, List<UiCameraSurface> surfaces, List<(int Order, int Spawned, UiCameraSurface Surface)> found)
+	{
+		found.Clear();
+		foreach (var (_, on) in roots)
+		{
+			var entity = on.Ref.Entity;
+			if (entity == 0 || IsKnown(entity) || !cameras.TryGet(entity, out var row))
+				continue;
+			row.Deconstruct(out _, out var ptr, out var spawned);
+			ref readonly var camera = ref ptr.Ref;
+			if (!camera.Draws || camera.Kind == Camera.Marker.None)
+				continue;
+			var (part, target) = (camera.PhysicalViewport, camera.Target);
+			found.Add((camera.Order, spawned.IsValid() ? spawned.Ref.Number : 0, new(entity, camera.LogicalViewportSize / zoom, new(part.Width, part.Height),
+				target.Image != default ? 0 : target.Window == 0 ? primary : target.Window, camera.LogicalViewportOffset, camera.LogicalViewportSize)));
+		}
+		// As they draw.
+		found.Sort(static (a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Spawned.CompareTo(b.Spawned));
+		surfaces.Clear();
+		foreach (var one in found)
+			surfaces.Add(one.Surface);
+
+		bool IsKnown(ulong camera)
+		{
+			foreach (var one in found)
+				if (one.Surface.Camera == camera)
+					return true;
+			return false;
+		}
+	}
+
 	// For a PickingPlugin, whenever it is added: without one there are no PointerHits.
 	private static void AddPicking(App app, RenderTarget target)
 	{
 		app.AddStage(PickingPlugin.PickingStage).After(UiPlugin.UiStage).Before(Stage.Last);
 		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Query<View<Window>, With<PrimaryWindow>> primary, Res<PointerLocations> pointers, Res<UiLayoutContext> context,
-			ResMut<PointerHits> hits) =>
+			Res<UiSurface> surface, ResMut<PointerHits> hits) =>
 		{
 			foreach (ref readonly var pointer in pointers.Value.Iter())
 			{
-				if (!RenderTarget.IsSameWindow(target.Window, pointer.Window, PickingPlugin.PrimaryOf(primary)))
+				var window = pointer.Window == 0 ? PickingPlugin.PrimaryOf(primary) : pointer.Window;
+				if (pick.SurfaceAt(surface.Value, window, pointer.Position, target.Image == default && RenderTarget.IsSameWindow(target.Window, window, PickingPlugin.PrimaryOf(primary))) is not { } on)
 					continue;
-				var at = pointer.Position * context.Value.MouseToLayout;
-				var hit = pick.TopmostAt(at);
+				var at = (pointer.Position - on.Position) * context.Value.MouseToLayout;
+				var hit = pick.TopmostAt(at, on.Camera);
 				for (var depth = 0; hit.Found; depth++)
 				{
 					// Outside of a modal nothing is hit, but nothing behind it either.
@@ -153,7 +190,7 @@ public sealed class UiRenderPlugin : IPlugin
 					row.Deconstruct(out PtrRO<Pickable> pickable);
 					if (pickable.Ref.ShouldBlockLower)
 						break;
-					hit = pick.Below(at, hit.PaintOrder);
+					hit = pick.Below(at, hit.PaintOrder, on.Camera);
 				}
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).RunIfResourceExists<PointerHits>().Build();
@@ -180,34 +217,31 @@ public sealed class UiRenderPlugin : IPlugin
 			Query<View<TextShadow>> shadows,
 			Query<View<Text>, With<TextInput>> edited,
 			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
-			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields))
+			Query<View<Camera>> cameras,
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields, cameras))
 			.InStage(RenderStages.Extract).Build();
+
+		render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.PaintWindows(ui.Value, outputs.Value)).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Label("ui:cameras")
+			.RunIf((Res<ExtractedUi> ui) => ui.Value.Cameras.Count > 0).Build();
+		foreach (var schedule in new[] { RenderSteps.Core2d, RenderSteps.Core3d })
+			render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs, Res<ExtractedViews> views, Res<CurrentView> current) => painter.PaintImages(ui.Value, outputs.Value, views.Value, current.Value.Index))
+				.InStage(schedule).After(Core2d.Composited).RunIf((Res<ExtractedUi> ui) => ui.Value.Cameras.Count > 0).Build();
 
 		var paint = (Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.Paint(ui.Value, outputs.Value);
 		if (target.Image == default)
 		{
-			render.App.AddSystem(paint).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Build();
+			render.App.AddSystem(paint).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Before("ui:cameras").Build();
 			return;
 		}
 		// Asked of all views, also those that turn out not to fit: the image is cleared before that is known.
-		render.App.AddSystem((Res<GpuImages> images, Res<ExtractedViews> views) => images.Value.SetIsUi(target.Image, LastViewOf(target, views.Value) < 0))
+		render.App.AddSystem((Res<GpuImages> images, Res<ExtractedViews> views) => images.Value.SetIsUi(target.Image, views.Value.LastOf(target.Image) < 0))
 			.InStage(RenderSteps.PrepareAssets).Build();
 		// An image is painted before a later camera shows it: after the last that draws to it, or before all when none does.
 		render.App.AddSystem(paint).InStage(RenderSteps.Prepare).After(PrepareSets.Phases)
-			.RunIf((Res<ExtractedViews> views) => LastViewOf(target, views.Value) < 0).Build();
+			.RunIf((Res<ExtractedViews> views) => views.Value.LastOf(target.Image) < 0).Build();
 		foreach (var schedule in new[] { RenderSteps.Core2d, RenderSteps.Core3d })
 			render.App.AddSystem(paint).InStage(schedule).After(Core2d.Composited)
-				.RunIf((Res<ExtractedViews> views, Res<CurrentView> current) => LastViewOf(target, views.Value) == current.Value.Index).Build();
-	}
-
-	private static int LastViewOf(RenderTarget target, ExtractedViews views)
-	{
-		for (var i = views.Views.Count - 1; i >= 0; i--)
-		{
-			if (views.Views[i].Target.Image == target.Image)
-				return i;
-		}
-		return -1;
+				.RunIf((Res<ExtractedViews> views, Res<CurrentView> current) => views.Value.LastOf(target.Image) == current.Value.Index).Build();
 	}
 
 	// Null while there is nothing to fit to: a removed image, a window that is minimised or was just replaced.
@@ -227,25 +261,53 @@ public sealed class UiRenderPlugin : IPlugin
 		return window.Handle.System != WindowSystem.None && width > 0 && height > 0 ? (window.LogicalSize, new(width, height)) : null;
 	}
 
-	// Whether another window than that of the UI has the focus. When none has, another program has it, and there are no keys at all.
+	// Finds the surface that the mouse is on; while a button is down it stays the one where that was pressed. False when the mouse is outside of it.
+	private static bool Follow(MouseInput mouse, UiSurface surface, UiLayoutContext context, UiPointer pointer, UiGesturePick pick, ulong primary, RenderTarget target)
+	{
+		var window = mouse.Window == 0 ? primary : mouse.Window;
+		// The one in an image goes by the primary window.
+		var isOfAll = RenderTarget.IsSameWindow(target.Window, window, primary);
+		UiCameraSurface? on = null;
+		if (pointer.Down || pointer.RightDown)
+		{
+			var held = surface.Of(context.PointerCamera);
+			if (held.Camera == context.PointerCamera && (held.Camera == 0 ? isOfAll : held.Window == window))
+				on = held;
+		}
+		else if (mouse.IsInside)
+			on = pick.SurfaceAt(surface, window, mouse.Position, isOfAll);
+		if (on is { } found)
+			(context.PointerCamera, context.MouseOrigin) = (found.Camera, found.Position * context.MouseToLayout);
+		return mouse.IsInside && on is not null;
+	}
+
+	// Whether another window than those of the UI has the focus. When none has, another program has it, and there are no keys at all.
 	// Never for an image: any window may show it.
-	private static bool IsKeyboardElsewhere(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary)
+	private static bool IsKeyboardElsewhere(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, UiSurface surface)
 	{
 		if (target.Image != default || (target.TryGetWindow(windows, primary, out var own) && own.Focused))
 			return false;
-		foreach (var (_, window) in windows)
+		foreach (var (entity, window) in windows)
 		{
 			if (window.Ref.Focused)
-				return true;
+				return !Has(entity.Ref);
 		}
 		return false;
+
+		bool Has(ulong window)
+		{
+			foreach (var own in surface.Cameras)
+				if (own.Window == window)
+					return true;
+			return false;
+		}
 	}
 
-	private static void Feed(MouseInput mouse, bool isOutside, Vector2 toLayout, UiPointer pointer)
+	private static void Feed(MouseInput mouse, bool isOutside, UiLayoutContext context, UiPointer pointer)
 	{
 		// Outside it stays where it left: the place may be one in another window.
 		if (!isOutside)
-			pointer.Position = mouse.Position * toLayout;
+			pointer.Position = context.ToLayout(mouse.Position);
 		pointer.Down = IsDown(MouseButton.Left, pointer.Down);
 		pointer.RightDown = IsDown(MouseButton.Right, pointer.RightDown);
 

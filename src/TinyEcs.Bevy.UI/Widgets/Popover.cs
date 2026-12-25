@@ -45,7 +45,6 @@ public sealed class PopoverPlugin : IPlugin
 		UiLayoutContext layout,
 		Query<Data<TinyEcs.Parent>> parents)
 	{
-		var bounds = surface.Value.LogicalSize;
 		foreach (var (ent, pop, node) in popovers)
 		{
 			// The engine's boxes: an anchor that paints nothing has no ComputedNode.
@@ -56,7 +55,7 @@ public sealed class PopoverPlugin : IPlugin
 				? new Vector2(own.Width, own.Height) / scale : new Vector2(Px(node.Ref.Width), Px(node.Ref.Height));
 
 			var min = Vector2.Zero;
-			var max = bounds;
+			var max = surface.Value.Of(layout.CameraOf(pop.Ref.Anchor)).LogicalSize;
 			if (pop.Ref.Within != 0 && layout.TryGetElementBoundingBox(pop.Ref.Within, out var wb))
 			{
 				min = new Vector2(wb.X, wb.Y) / scale;

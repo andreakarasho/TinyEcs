@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Paint;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
 
@@ -29,6 +30,11 @@ internal sealed class ExtractedUi
 	public Vector2 LogicalSize;
 	public float UiScale = 1;
 
+	/// <summary>The surfaces of <see cref="UiTargetCamera"/>s: what each is laid out in, and the part of an output it is painted to.</summary>
+	public readonly List<(ulong Camera, Vector2 LogicalSize, RenderTarget Target, Viewport Part)> Cameras = [];
+	/// <summary>Whether the painter has not seen this frame yet.</summary>
+	public bool IsNew;
+
 	/// <summary>The bars along the right and the bottom edge, by the id of their container's commands.</summary>
 	public readonly Dictionary<uint, ScrollbarBar> Scrollbars = new(), HorizontalScrollbars = new();
 	/// <summary>By the id of the element's border command.</summary>
@@ -47,11 +53,20 @@ internal sealed class ExtractedUi
 
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
 		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited,
-		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields)
+		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields, Query<View<Camera>> cameras)
 	{
 		Copy(commands.Span, ref Commands, ref Count);
 		LogicalSize = surface.LogicalSize;
 		UiScale = scale.Value;
+		IsNew = true;
+		Cameras.Clear();
+		foreach (var own in surface.Cameras)
+		{
+			if (!cameras.TryGet(own.Camera, out var row))
+				continue;
+			row.Deconstruct(out PtrRO<Camera> camera);
+			Cameras.Add((own.Camera, own.LogicalSize, camera.Ref.Target, camera.Ref.PhysicalViewport));
+		}
 
 		Copy(bars.ByElementId, Scrollbars);
 		Copy(bars.HorizontalByElementId, HorizontalScrollbars);

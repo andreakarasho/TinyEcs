@@ -267,6 +267,9 @@ public struct ComputedNode
 	/// <summary>Where a <see cref="UiTransform"/>, its own or one above it, puts this box; null without one.</summary>
 	public Matrix3x2? Transform;
 
+	/// <summary>The camera on whose surface <see cref="Position"/> is, as a <see cref="UiTargetCamera"/> says; 0 for the surface of all others.</summary>
+	public ulong Camera;
+
 	/// <summary>A point of the surface in the space of this box, that is without its <see cref="Transform"/>. Not a number when nothing
 	/// is left of the box.</summary>
 	public readonly Vector2 ToLocal(Vector2 pos) => Transform is { } to ? Matrix3x2.Invert(to, out var back) ? Vector2.Transform(pos, back) : new(float.NaN) : pos;
@@ -278,6 +281,13 @@ public struct ComputedNode
 		=> pos.X >= Position.X && pos.Y >= Position.Y
 		&& pos.X < Position.X + Size.X && pos.Y < Position.Y + Size.Y;
 }
+
+/// <summary>
+/// Component of a root node: it and all in it are laid out in the size of what a camera shows, and painted there. Without one the root is on the surface of the app, that of
+/// <c>UiRenderPlugin.Target</c>. On a node with a parent it does nothing. While the camera does not draw the node is not there.
+/// </summary>
+/// <param name="Entity">The camera. 0 is none.</param>
+public record struct UiTargetCamera(ulong Entity);
 
 /// Marker that makes the layout pass emit a Custom render command for this
 /// entity. `Data` is passed through to `TinyEcs.Bevy.UI.Paint.RenderCommand.Custom.CustomData`.

@@ -59,7 +59,7 @@ public sealed class UiResizablePlugin : IPlugin
 			return;
 		}
 
-		var surface = mouse.Value.Position * pick.MouseToLayout;
+		var surface = pick.ToLayout(mouse.Value.Position);
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
 		{
 			foreach (var (ent, node, rs) in windowsQ)

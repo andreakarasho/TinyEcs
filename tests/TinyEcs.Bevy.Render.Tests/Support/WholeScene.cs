@@ -164,6 +164,8 @@ internal static class WholeScene
 			.Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = app.GetResource<Assets<DocExamples.CooldownMaterial>>().Add(new() { Color = Color.Red, Left = 0.7f }) });
 		var turned = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(64), Top = Val.Px(4), Width = Val.Px(14), Height = Val.Px(10), Overflow = Overflow.Clip })
 			.Set(new BackgroundColor(UiColor.Blue)).Set(new UiTransform { Rotation = 0.4f, Scale = new(1.2f) });
+		world.Entity().Set(UiNode.Default with { Width = Val.Percent(50), Height = Val.Px(8) }).Set(new BackgroundColor(UiColor.Green)).Set(new Text("own")).Set(new TextFont { Size = 8 })
+			.Set(new UiTargetCamera(above.ID));
 		turned.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(30), Height = Val.Px(6) }).Set(new Text("turned")).Set(new TextFont { Size = 8 }).ID);
 		return h;
 	}

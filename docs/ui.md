@@ -274,6 +274,30 @@ size. `new UiTransform()` changes nothing; `default(UiTransform)` has scale 0, a
 - A `UiMaterial` is cut by a turned box around it only when its shader asks `ui_shape`. An `IUiPainter` gets the upright box around its node
   and does not turn. Popovers and dragged windows go by the layout.
 
+### `UiTargetCamera`
+
+A root node with it is laid out in the size of what that camera shows, and painted there; its children go with it. So a UI is in a second window, in one half of a
+split screen, or in an image. It needs `UiRenderPlugin`.
+
+```csharp
+var right = commands.Spawn().Insert(new Camera2d())
+    .Insert(new Camera { Order = 1, Target = new() { Window = secondWindow } }).Id;
+commands.Spawn()
+    .Insert(new Node { Width = Val.Percent(100), Height = Val.Px(30) })   // as wide as the second window
+    .Insert(new UiTargetCamera(right));
+```
+
+- **Without one** a root is painted over all of `UiRenderPlugin.Target`, whichever cameras draw there. Bevy takes a default camera and its viewport.
+- **Places** are from the top left of what the camera shows: `ComputedNode.Position` with `ComputedNode.Camera`, and `RenderCommand.Camera` for a renderer of your own.
+  `Vw` and `Vh` are parts of it. `UiScale` and `UiZoom` are for all. The media queries of a page go by the size of the main surface.
+- **The mouse and the fingers** are on the UI of the window that they are in. Where two of them lie over each other, the camera of the higher `Order` with something at
+  that place has the pointer, then the UI without a camera; until a button that went down there is up it stays. There is one hovered element, and one focus. The arrows
+  move the focus only inside of one surface, Tab through all.
+- **The UI of a camera that draws to an image** is under no pointer.
+- All UI of a window is painted after its last camera, and that with a camera after that without one. In Bevy a camera of a higher order covers it. That of an image is painted after the last camera that draws to it.
+- While the camera is not active, or gone, or its window has no size, the nodes are not there.
+- **A host of its own** fills `UiSurface.Cameras` before the layout, and sets `UiLayoutContext.PointerCamera` and `MouseOrigin` with the pointer.
+
 ## Bundles
 
 Convenience aggregates that insert a common set of components:
@@ -609,6 +633,7 @@ public struct ComputedNode
     public uint    ElementId;
     public int     PaintOrder;
     public Matrix3x2? Transform;   // of a UiTransform, else null
+    public ulong   Camera;         // of a UiTargetCamera, else 0
 }
 ```
 
@@ -1006,7 +1031,7 @@ What `bevy_ui` has under another name or in another shape:
 
 Not there:
 
-- `UiTargetCamera`: the UI is painted in one place, `UiRenderPlugin.Target`, and not per camera.
+- `IsDefaultUiCamera`: what names no camera is painted to `UiRenderPlugin.Target`.
 - `BorderGradient`, more than one `BoxShadow`, other colour spaces for gradients, elliptic corners, `OuterColor`.
 - `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
 - `OverflowClipMargin`, `GhostNode`, `Visibility` on a node (`Display.None` hides and takes no room).

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Input;
 
 namespace TinyEcs.Bevy.UI;
@@ -268,6 +269,7 @@ public sealed class UiSurfaceBoundsPlugin : IPlugin
 	private static void ClampToSurface(
 		Res<UiSurface> surface,
 		Local<Vector2> lastSize,
+		Local<List<UiCameraSurface>> lastCameras,
 		UiNodeScale scale,
 		Query<Data<Node, ComputedNode>, Filter<With<UiMovable>>> movables)
 	{
@@ -275,22 +277,23 @@ public sealed class UiSurfaceBoundsPlugin : IPlugin
 		// Idempotent, but only walk the windows on an actual change. lastSize starts
 		// (0,0), so the first frame runs the pass once and then goes quiet.
 		if (MathF.Abs(size.X - lastSize.Value.X) < 0.5f
-			&& MathF.Abs(size.Y - lastSize.Value.Y) < 0.5f)
+			&& MathF.Abs(size.Y - lastSize.Value.Y) < 0.5f
+			&& CollectionsMarshal.AsSpan(surface.Value.Cameras).SequenceEqual(CollectionsMarshal.AsSpan(lastCameras.Value)))
 			return;
 		lastSize.Value = size;
-
-		float sw = size.X;
-		float sh = size.Y;
+		lastCameras.Value.Clear();
+		lastCameras.Value.AddRange(surface.Value.Cameras);
 
 		foreach (var (ent, node, comp) in movables)
 		{
+			var room = surface.Value.Of(comp.Ref.Camera).LogicalSize;
 			float w = comp.Ref.Size.X / scale.Boxes;
 			float h = comp.Ref.Size.Y / scale.Boxes;
 
 			if (node.Ref.Left.Type == ValType.Px)
 			{
 				float left = node.Ref.Left.Value;
-				float clamped = Math.Clamp(left, 0f, MathF.Max(0f, sw - w));
+				float clamped = Math.Clamp(left, 0f, MathF.Max(0f, room.X - w));
 				if (clamped != left)
 				{
 					node.Ref.Left = Val.Px(clamped);
@@ -300,7 +303,7 @@ public sealed class UiSurfaceBoundsPlugin : IPlugin
 			if (node.Ref.Top.Type == ValType.Px)
 			{
 				float top = node.Ref.Top.Value;
-				float clamped = Math.Clamp(top, 0f, MathF.Max(0f, sh - h));
+				float clamped = Math.Clamp(top, 0f, MathF.Max(0f, room.Y - h));
 				if (clamped != top)
 				{
 					node.Ref.Top = Val.Px(clamped);

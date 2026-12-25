@@ -14,7 +14,29 @@ public sealed class UiSurface
 {
 	public Vector2 LogicalSize = new(1280, 720);
 	public Vector2 PhysicalSize = new(1280, 720);
+
+	/// <summary>The surfaces of the cameras that a <see cref="UiTargetCamera"/> may name, each once, the topmost last. Host-fed before the layout;
+	/// <c>UiRenderPlugin</c> does it.</summary>
+	public readonly List<UiCameraSurface> Cameras = [];
+
+	/// <summary>The surface of a camera; that of the others for 0, and for a camera that has none.</summary>
+	public UiCameraSurface Of(ulong camera)
+	{
+		foreach (var surface in Cameras)
+			if (surface.Camera == camera)
+				return surface;
+		return new(0, LogicalSize, PhysicalSize);
+	}
 }
+
+/// <summary>What the UI of one camera is laid out in.</summary>
+/// <param name="Camera">Its entity.</param>
+/// <param name="LogicalSize">As <see cref="UiSurface.LogicalSize"/>.</param>
+/// <param name="PhysicalSize">As <see cref="UiSurface.PhysicalSize"/>.</param>
+/// <param name="Window">The window it is in; 0 for none, where no pointer is.</param>
+/// <param name="Position">Its top left in that window, in the pixels of <see cref="TinyEcs.Bevy.Input.MouseInput.Position"/>.</param>
+/// <param name="MouseSize">Its size in those.</param>
+public readonly record struct UiCameraSurface(ulong Camera, Vector2 LogicalSize, Vector2 PhysicalSize = default, ulong Window = 0, Vector2 Position = default, Vector2 MouseSize = default);
 
 public sealed class UiPointer
 {
@@ -103,6 +125,21 @@ public sealed class UiLayoutContext
 	/// and close, text selection) go by it. Host-fed, with the pointer.</summary>
 	public Vector2 MouseToLayout = Vector2.One;
 
+	/// <summary>The camera whose surface the pointer is on, 0 for that of all without a <see cref="UiTargetCamera"/>. Host-fed, with the pointer.</summary>
+	public ulong PointerCamera;
+
+	/// <summary>Where that surface begins in the window, in the layout's space. Host-fed, with the pointer.</summary>
+	public Vector2 MouseOrigin;
+
+	/// <summary>A <see cref="TinyEcs.Bevy.Input.MouseInput.Position"/> in the layout's space.</summary>
+	public Vector2 ToLayout(Vector2 mouse) => mouse * MouseToLayout - MouseOrigin;
+
+	/// <summary>The camera on whose surface an element is, 0 for that of all others.</summary>
+	public ulong CameraOf(ulong entityId) => Engine.CameraOf(UiElementId.Of(entityId));
+
+	/// <summary>Whether an element is on the surface that the pointer is on.</summary>
+	internal bool IsAtPointer(ulong entityId) => CameraOf(entityId) == PointerCamera;
+
 	/// <summary>Whether the mouse is not over the UI's window: then nothing is under it, wherever it was last.
 	/// Host-fed, with the pointer.</summary>
 	public bool IsMouseOutside;
@@ -116,6 +153,7 @@ public sealed class UiLayoutContext
 	// RESOURCES, not components, so the Changed<T> relayout gate can't see
 	// them — they get a stored-last compare instead.
 	internal Vector2 LastSurfaceSize;
+	internal readonly List<UiCameraSurface> LastCameras = [];
 	internal float LastScale;
 	internal int LastTextVersion;
 	internal bool ForceRelayout = true;

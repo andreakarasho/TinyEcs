@@ -82,8 +82,8 @@ public sealed class UiMaterialPlugin<T> : IPlugin where T : struct, IUiMaterial<
 				}
 			commands.Entity(removed.EntityId).Remove<UiCustom>();
 		});
-		app.AddSystem((Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, Res<UiScale> scale, Res<UiSurface> surface, RenderRes<UiMaterials<T>> to)
-			=> to.Value.Extract(nodes, UiSpace.Usable(scale.Value.Value), surface.Value.LogicalSize)).InStage(RenderStages.Extract).Build();
+		app.AddSystem((Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, Res<UiScale> scale, Res<UiSurface> surface, Res<UiLayoutContext> layout, RenderRes<UiMaterials<T>> to)
+			=> to.Value.Extract(nodes, UiSpace.Usable(scale.Value.Value), surface.Value, layout.Value)).InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<ExtractedAssets<T>> changed) => materials.Prepare(changed.Value)).InStage(RenderSteps.Queue).Build();
 
 		bool IsOurs(Query<View<UiCustom>> customs, ulong entity)
@@ -141,13 +141,13 @@ internal sealed class UiMaterials<T> : UiMaterials, IDisposable where T : struct
 		(_fragment, _vertex) = (fragment, vertex == default ? render.GetResource<UiPainter>().MaterialVertex : vertex);
 	}
 
-	public void Extract(Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, float scale, Vector2 surface)
+	public void Extract(Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, float scale, UiSurface surface, UiLayoutContext layout)
 	{
 		_nodes.Clear();
 		foreach (var (entity, material, node, radius) in nodes)
 		{
 			var corners = radius.IsValid() ? radius.Ref : default;
-			var border = node.Ref.Border.InPx(surface);
+			var border = node.Ref.Border.InPx(surface.Of(layout.CameraOf(entity.Ref)).LogicalSize);
 			_nodes[SelfEditGeometry.NodeElementId(entity.Ref)] = (material.Ref.Material, new()
 			{
 				Radius = new(corners.TopLeft * scale, corners.TopRight * scale, corners.BottomLeft * scale, corners.BottomRight * scale),

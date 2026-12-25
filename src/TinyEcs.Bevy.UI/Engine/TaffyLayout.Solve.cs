@@ -242,6 +242,7 @@ public sealed partial class TaffyLayout
 						k = scroll.Count - 1;
 					}
 					var s = scroll[k];
+					s.Camera = Elems[e.Surface].Camera;
 					s.Horizontal = sc.Horizontal;
 					s.Vertical = sc.Vertical;
 					s.Container = e.BBox;

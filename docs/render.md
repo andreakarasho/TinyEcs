@@ -1850,7 +1850,7 @@ app.AddSystem((Commands commands, EventReader<WindowCloseRequested> requests, Qu
 - **Everything of the table above** is there for each window. The cursor is that of the window that it is over.
 - **The mouse** is in one window at a time: `MouseInput.Window` is its entity, and `Position` is a place in it. From one window to another there is no `PositionOffset`.
   The [picking](#picking) sees the cameras of that window only. The keyboard belongs to the program while any of its windows has the focus: `Window.Focused` says which.
-- **The UI** is in one window, the primary one or that of `UiRenderPlugin.Target`, and hears the mouse only while it is there, and the keys only while no other window of the program has the focus. A press in another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus. There is no second layout for another window.
+- **The UI** is in the primary window or that of `UiRenderPlugin.Target`, and in each window where a camera draws that a root names with [`UiTargetCamera`](ui.md#uitargetcamera). It hears the mouse only while it is in one of them, and the keys only while no other window of the program has the focus. A press in such another window blurs a text field. A UI in an image hears the mouse of the primary window, and the keys whichever window has the focus.
 - **What it costs.** Each further window that shows is copied to and presented in a small frame of its own, after the one that draws everything. With vertical sync each waits for its display: give `AutoNoVsync` to all but one if they hold up each other.
 - A window that cannot be opened is reported once and not tried again.
 
@@ -2789,7 +2789,7 @@ One name moved when there was [text in the world](#text-in-the-world): `Font` is
   them on your own machine.
 - **Pace.** Vertical sync is what paces the loop, on Windows for a minimised window too. While there is no
   window to draw to, or one of no size, nothing does: wait in your loop, or it takes a core and more.
-- The UI is in one window. No output for HDR screens: the window has 8 bits for each colour.
+- No output for HDR screens: the window has 8 bits for each colour.
 - **3D.** A mesh that is flat, with a scale of 0 on one axis, and mirrored on another can only be seen from behind. The limits of lights, shadows, skies, fog and
   models are named where [these are](#3d-and-light), those of `Hdr` and the effects at the [cameras](#light-above-white).
 - Linux: the tests that need no GPU pass there, and most of the others with the software Vulkan of Mesa. No window and no real GPU was tried. macOS: written for, never run.

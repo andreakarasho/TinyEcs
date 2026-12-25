@@ -12,7 +12,7 @@ internal static class InteractionSystem
 	{
 		ref readonly var p = ref pointer.Value;
 		ref var c = ref ctx.Value;
-		c.Engine.SetPointerState(p.Position);
+		c.Engine.SetPointerState(p.Position, c.PointerCamera);
 
 		// Reset interactions; PostLayout re-applies Hovered/Pressed for the topmost entity.
 		// Compare first: an unconditional store dirties the whole Interaction
@@ -344,11 +344,12 @@ internal static class InteractionSystem
 		var size = new Vector2(box.Width, box.Height);
 		var pos = new Vector2(box.X, box.Y);
 		var transform = ctx.Value.Engine.TransformOf(UiElementId.Of(entityId));
+		var camera = ctx.Value.CameraOf(entityId);
 		if (computed.TryGet(entityId, out var computedData))
 		{
 			var (_, cn) = computedData;
 			if (cn.Ref.Size != size || cn.Ref.Position != pos
-				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform)
+				|| cn.Ref.ElementId != elementId || cn.Ref.PaintOrder != paintOrder || cn.Ref.Transform != transform || cn.Ref.Camera != camera)
 			{
 				var resized = cn.Ref.Size != size;
 				cn.Ref.Size = size;
@@ -356,6 +357,7 @@ internal static class InteractionSystem
 				cn.Ref.ElementId = elementId;
 				cn.Ref.PaintOrder = paintOrder;
 				cn.Ref.Transform = transform;
+				cn.Ref.Camera = camera;
 				computed.SetChanged<ComputedNode>(entityId);
 				// ComputedNode is layout OUTPUT, but BuildDecl reads the
 				// PARENT's ComputedNode for Right/Bottom anchoring — the
@@ -374,6 +376,7 @@ internal static class InteractionSystem
 				ElementId = elementId,
 				PaintOrder = paintOrder,
 				Transform = transform,
+				Camera = camera,
 			});
 			// Same feedback loop: an anchored child laid out before its
 			// parent had a ComputedNode needs one more pass.

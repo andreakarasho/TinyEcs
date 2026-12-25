@@ -83,7 +83,7 @@ public sealed class UiWindowPlugin : IPlugin
 		ulong hitEntity = 0;
 		if (left)
 		{
-			var hit = pick.Topmost(mouse.Value.Position * pick.MouseToLayout);
+			var hit = pick.Topmost(pick.ToLayout(mouse.Value.Position));
 			hitEntity = hit.Found ? hit.Entity : 0UL;
 		}
 
@@ -137,7 +137,7 @@ public sealed class UiWindowPlugin : IPlugin
 
 		if (!once && !held && !released && pressTarget.Value == 0)
 			return;
-		var pos = mouse.Value.Position * pick.MouseToLayout;
+		var pos = pick.ToLayout(mouse.Value.Position);
 
 		// Press: latch the window under the cursor (don't close yet) and consume so
 		// world systems don't see the right press — EXCEPT for windows that own a
@@ -249,7 +249,7 @@ public sealed class UiWindowPlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * pick.MouseToNode;
+		var pos = pick.ToLayout(mouse.Value.Position) / pick.Scale.Mouse;
 
 		// Forced drag: a window spawned mid-gesture asks to ride the cursor without
 		// a fresh press. Latch it the frame its entity materialises (spawn is
@@ -274,7 +274,7 @@ public sealed class UiWindowPlugin : IPlugin
 		}
 
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
-			TryLatch(mouse.Value.Position * pick.MouseToLayout, pos, mouse.ScrollBox, gate.Value, zCounter.Value, mods.Value, layout.Value,
+			TryLatch(pick.ToLayout(mouse.Value.Position), pos, mouse.ScrollBox, gate.Value, zCounter.Value, mods.Value, layout.Value,
 				ref anchor.Value, pick, yieldQ, noDragQ, noWindowDragBoundsQ);
 
 		if (!anchor.Value.Active) return;
@@ -356,7 +356,7 @@ public sealed class UiWindowPlugin : IPlugin
 		foreach (var (e, nd) in noWindowDragBoundsQ)
 		{
 			if (nd.Ref.Display == Display.None) continue;
-			if (!layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
+			if (!layout.IsAtPointer(e.Ref) || !layout.TryGetElementBoundingBox(e.Ref, out var b)) continue;
 			var at = layout.ToElement(e.Ref, pos);
 			if (!(at.X >= b.X && at.X < b.X + b.Width && at.Y >= b.Y && at.Y < b.Y + b.Height)) continue;
 			// A control taller than its scroll viewport keeps its FULL box in the layout

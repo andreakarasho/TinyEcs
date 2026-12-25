@@ -88,6 +88,8 @@ public readonly record struct AccessibilityElement
 	public AccessibilityStates States { get; init; }
 	/// <summary>Where it is, as <see cref="ComputedNode.Position"/>.</summary>
 	public Vector2 Position { get; init; }
+	/// <summary>On whose surface that is, as <see cref="ComputedNode.Camera"/>.</summary>
+	public ulong Camera { get; init; }
 	/// <summary>How large it is, as <see cref="ComputedNode.Size"/>.</summary>
 	public Vector2 Size { get; init; }
 	/// <summary>The value, the least, the most and the step of a slider; null for all else.</summary>
@@ -338,6 +340,7 @@ internal sealed class AccessibilityReader(World world, AccessibilityTree tree)
 		return new()
 		{
 			Entity = entity, Parent = parent, Role = role, Label = label, Value = value, States = states, Position = new(box.X, box.Y), Size = new(box.Width, box.Height), Number = number,
+			Camera = layout.CameraOf(entity),
 		};
 	}
 

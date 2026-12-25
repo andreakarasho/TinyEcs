@@ -81,6 +81,17 @@ public sealed class ExtractedViews
 	/// <summary>The same for what has <see cref="GpuImage.IsUi"/>: sRGB values times alpha.</summary>
 	internal Vector4 ClearColorOfUi;
 
+	/// <summary>The index of the last one that draws to an image; -1 when none does.</summary>
+	internal int LastOf(Handle<Image> target)
+	{
+		for (var i = Views.Count - 1; i >= 0; i--)
+		{
+			if (Views[i].Target.Image == target)
+				return i;
+		}
+		return -1;
+	}
+
 	internal static Vector4 Premultiplied(Color color)
 	{
 		var linear = color.ToLinear();

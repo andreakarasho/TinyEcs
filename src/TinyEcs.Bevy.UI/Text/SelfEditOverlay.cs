@@ -45,7 +45,7 @@ public sealed class SelfEditOverlay
     public ulong Entity;
 
     // UiLayoutContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
-    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One;
+    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One, MouseOrigin;
     // UiLayoutContext.IsMouseOutside, for the same.
     internal bool IsMouseOutside;
 
@@ -181,7 +181,7 @@ public static class SelfEditOverlaySystem
         o.SelOn = false;
         o.SelRectCount = 0;
         o.Multiline = false;
-        o.MouseToLayout = ctx.Value.MouseToLayout;
+        (o.MouseToLayout, o.MouseOrigin) = (ctx.Value.MouseToLayout, ctx.Value.MouseOrigin);
         o.IsMouseOutside = ctx.Value.IsMouseOutside;
 
         var entity = focused.Value.Entity;

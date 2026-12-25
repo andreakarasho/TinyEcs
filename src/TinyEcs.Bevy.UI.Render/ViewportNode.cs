@@ -40,7 +40,8 @@ public struct ViewportNode
 				// A node that shows nothing yet has none.
 				if (!computed.IsValid())
 					continue;
-				var size = computed.Ref.Value.Size * UiSpace.From(surface.Value.LogicalSize, surface.Value.PhysicalSize, scale.Value.Value).PixelsPerUnit;
+				var shownOn = surface.Value.Of(computed.Ref.Value.Camera);
+				var size = computed.Ref.Value.Size * UiSpace.From(shownOn.LogicalSize, shownOn.PhysicalSize, scale.Value.Value).PixelsPerUnit;
 				// Without a window to be shown in.
 				if (!(size is { X: > 0 and < float.PositiveInfinity, Y: > 0 and < float.PositiveInfinity }))
 					continue;

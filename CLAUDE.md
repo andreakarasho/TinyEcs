@@ -463,7 +463,7 @@ With `--screenshot` the 3D sample has a fixed clock: the same frame gives the sa
 - The layout allocates nothing anew for flex boxes, absolute elements and texts (`UiLayoutAllocations`): styles and lists are used again, so a new field of `Style` belongs in `CopyFrom`. Grids and blocks still allocate.
 - `BidiText.cs` (UAX 9) and `LineBreaker.CanBreak` (UAX 14 for Chinese and Japanese) are compared with the ICU of Windows in `BidiTests`. Who draws text goes through the letters as stored and asks `BidiText` for their places. Fields do not: their caret counts widths. No shaping: Arabic is not joined.
 - `UiTransform` is applied in `TaffyLayout.Emit` (`Elem.World`): boxes stay those of the layout, and who compares one with the pointer takes `ToElement` or `ComputedNode.ToLocal`. In the paint list it is a "place", an entry in the buffer of the quads; `UiQuad` says how.
-- Who walks a text skips `LineBreaker.IsInvisible`, or widths and places differ.
+- `UiTargetCamera`: a further viewport in the one tree (`TaffyLayout.OpenSurface`), with boxes from its own top left: who looks for something by its place compares `Camera` too. Who walks a text skips `LineBreaker.IsInvisible`.
 - `Accessibility.cs` makes `AccessibilityTree` when `AccessibilityRequested`; no backend reads it yet. A new widget needs its role in `RoleOf`.
 
 ## Animation (`docs/animation.md`)
