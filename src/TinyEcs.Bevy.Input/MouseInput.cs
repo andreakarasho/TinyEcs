@@ -22,6 +22,9 @@ public sealed class MouseInput
 	private MouseButtons _pendingDown;
 	private float _pendingWheel;
 	private bool _pendingActive = true;
+	private bool _pendingInside = true;
+	private Vector2 _pendingMotion, _motion;
+	private ulong _pendingWindow;
 
 	private Vector2 _oldPos, _newPos;
 	private MouseButtons _oldDown, _newDown;
@@ -47,9 +50,12 @@ public sealed class MouseInput
 	/// the window-focus gate: while false, edge checks report nothing, the wheel
 	/// reads zero and Position freezes (state still advances so no stale edges
 	/// fire on refocus). <paramref name="wheelDelta"/> is this frame's scroll in
-	/// notches.
+	/// notches. <paramref name="inside"/> is false while the cursor is not over the window
+	/// (<see cref="IsInside"/>). <paramref name="motion"/> is how far the mouse moved while the
+	/// cursor stood still, as when it is locked: <see cref="PositionOffset"/> has it too.
+	/// <paramref name="window"/> is the entity of the window that the position is in, for a host of several.
 	/// </summary>
-	public void SetSnapshot(Vector2 position, MouseButtons down, float wheelDelta = 0f, bool active = true)
+	public void SetSnapshot(Vector2 position, MouseButtons down, float wheelDelta = 0f, bool active = true, bool inside = true, Vector2 motion = default, ulong window = 0)
 	{
 		_pendingPos = position;
 		_pendingDown = down;
@@ -57,8 +63,13 @@ public sealed class MouseInput
 		// on Windows ("scroll inactive windows"), and accumulating them would
 		// dump the whole spin into the first focused frame.
 		if (active)
+		{
 			_pendingWheel += wheelDelta;
+			_pendingMotion += motion;
+		}
 		_pendingActive = active;
+		_pendingInside = inside;
+		_pendingWindow = window;
 	}
 
 	/// <summary>Advance one frame. <paramref name="totalTimeMs"/> is a monotonic clock in milliseconds.</summary>
@@ -78,6 +89,11 @@ public sealed class MouseInput
 		Wheel = _pendingWheel;
 		WheelRaw = _pendingWheel;
 		_pendingWheel = 0f;
+		_motion = _pendingMotion;
+		_pendingMotion = Vector2.Zero;
+		// Without the focus Position is frozen: what comes back over the window then is not there.
+		if (_active || !_pendingInside)
+			IsInside = _pendingInside;
 		_currentTime = totalTimeMs;
 
 		// Focus regained: the click that raised the window (and any key/button
@@ -90,10 +106,21 @@ public sealed class MouseInput
 		{
 			_oldDown = _newDown;
 			_oldPos = _newPos;
+			_motion = Vector2.Zero;
 		}
 
 		if (_active)
+		{
+			// Two places in two windows have no distance, and no double click.
+			if (Window != _pendingWindow)
+			{
+				_oldPos = _newPos;
+				_motion = Vector2.Zero;
+				_lastClickButtons[0] = _lastClickButtons[1] = null;
+			}
+			Window = _pendingWindow;
 			_lastActivePos = _newPos;
+		}
 
 		for (var button = MouseButton.None + 1; button < MouseButton.Count; button++)
 		{
@@ -133,7 +160,13 @@ public sealed class MouseInput
 
 	/// <summary>Cursor position, frozen at its last focused value while the window is inactive.</summary>
 	public Vector2 Position => _active ? _newPos : _lastActivePos;
-	public Vector2 PositionOffset => _active ? _newPos - _oldPos : Vector2.Zero;
+	/// <summary>Whether the cursor is over the window, or belongs to it, as while a button that went down there is held.
+	/// While false, nothing is under <see cref="Position"/>, which stays where the cursor left. True for a host that does not tell.</summary>
+	public bool IsInside { get; private set; } = true;
+	/// <summary>The entity of the window that <see cref="Position"/> is in. 0, as for a host that does not tell, is the primary one.</summary>
+	public ulong Window { get; private set; }
+	/// <summary>How far the mouse moved since the last frame: also while the cursor is locked and <see cref="Position"/> stands still.</summary>
+	public Vector2 PositionOffset => _active ? _newPos - _oldPos + _motion : Vector2.Zero;
 	/// <summary>Offset from the position of the last button press. Zero-anchored after release.</summary>
 	public Vector2 DraggingOffset => _active ? _newPos - _lastClickPosition : Vector2.Zero;
 

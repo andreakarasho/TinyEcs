@@ -59,7 +59,11 @@ public static class RenderTypes
 			.RegisterType(nameof(TextBounds), json.TextBounds)
 			.RegisterType(nameof(TilemapChunk), json.TilemapChunk)
 			.RegisterType(nameof(TilemapChunkTileData), json.TilemapChunkTileData)
-			.RegisterType(nameof(Camera), json.Camera)
+			.RegisterType(nameof(Camera), json.Camera, (camera, map) =>
+			{
+				camera.Target.Window = map(camera.Target.Window);
+				return camera;
+			})
 			.RegisterType(nameof(Camera2d), json.Camera2d)
 			.RegisterType(nameof(Camera3d), json.Camera3d)
 			.RegisterType(nameof(Projection), json.Projection)

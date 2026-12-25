@@ -103,6 +103,13 @@ public abstract class RenderDevice : IDisposable
 	/// </summary>
 	public virtual bool CanDrawIndirect => false;
 
+	/// <summary>
+	/// Whether it holds on to several windows, and draws to one after the other, each in a frame of its own. Then <see cref="ConfigureWindow"/> with another window leaves the ones before as they are, until
+	/// <see cref="ReleaseWindow(WindowHandle)"/>. False unless the implementation says otherwise; it stays the same. Without it the renderer draws to the primary window alone. One that says so overrides
+	/// <see cref="FreeWindow(WindowHandle)"/>.
+	/// </summary>
+	public virtual bool CanDrawToWindows => false;
+
 	/// <summary>What <see cref="CanDrawIndirect"/> counts as.</summary>
 	internal bool DrawsIndirectly => CanCompute && CanDrawIndirect;
 
@@ -442,7 +449,7 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Makes ready to draw to a window of that size; the same one again costs nothing. False when it cannot be drawn to, and unless
 	/// <see cref="CheckFrame"/> was true in this frame.</summary>
-	/// <param name="window">The window, which exists. Another one than before lets go of that.</param>
+	/// <param name="window">The window, which exists. Another one than before lets go of that, unless the device <see cref="CanDrawToWindows"/>. What follows is about this one.</param>
 	/// <param name="width">In pixels.</param>
 	/// <param name="height">In pixels.</param>
 	/// <param name="mode">Whether it waits for the screen.</param>
@@ -462,7 +469,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Gives the view that the window shows next. False without an error when there is none in this frame, as while
 	/// it is being resized, and as for <see cref="ConfigureWindow"/>, which comes first.</summary>
 	/// <param name="view">Gets the view, as large as the window. It is the device's, until <see cref="PresentWindow"/>. Until then, this, <see cref="ConfigureWindow"/> and
-	/// <see cref="ReleaseWindow"/> give it back as that does, which in the same frame is a mistake.</param>
+	/// <see cref="ReleaseWindow()"/> give it back as that does, which in the same frame is a mistake.</param>
 	public bool AcquireWindow(out TextureViewId view)
 	{
 		PresentWindow();
@@ -489,11 +496,24 @@ public abstract class RenderDevice : IDisposable
 		Present();
 	}
 
-	/// <summary>Lets go of the window, before it is closed. It can be configured again.</summary>
+	/// <summary>Lets go of the window, before it is closed, and of all of them when there are several. It can be configured again.</summary>
 	public void ReleaseWindow()
 	{
 		PresentWindow();
 		if (!_isDisposed)
+			FreeWindow();
+	}
+
+	/// <summary>Lets go of one window, before it is closed, and keeps the others. Without <see cref="CanDrawToWindows"/> it is the same as <see cref="ReleaseWindow()"/>.</summary>
+	/// <param name="window">What <see cref="ConfigureWindow"/> got. One that it never got does nothing.</param>
+	public void ReleaseWindow(WindowHandle window)
+	{
+		PresentWindow();
+		if (_isDisposed)
+			return;
+		if (CanDrawToWindows)
+			FreeWindow(window);
+		else
 			FreeWindow();
 	}
 
@@ -598,8 +618,11 @@ public abstract class RenderDevice : IDisposable
 	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so: when that is why nothing was shown, it has said so afterwards.</summary>
 	protected abstract void Present();
 
-	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
+	/// <summary>Does what <see cref="ReleaseWindow()"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
 	protected abstract void FreeWindow();
+
+	/// <summary>Does what <see cref="ReleaseWindow(WindowHandle)"/> says, also for a window that it does not know: as the other one, and only with <see cref="CanDrawToWindows"/>.</summary>
+	protected virtual void FreeWindow(WindowHandle window) { }
 
 	/// <summary>Closes the device: the last call that it gets, once, with no frame, pass or window. It may be lost.
 	/// <see cref="GraphicsApi"/> and <see cref="MaxTextureSize"/> are still read after it.</summary>

@@ -117,6 +117,38 @@ public sealed unsafe class SdlGamepadTests : IDisposable
 	}
 
 	[Fact]
+	public void AButtonStaysDownWhenTheFocusGoesToAnotherOfOurWindows()
+	{
+		var second = _app.GetWorld().Entity().Set(new Windowing.Window()).ID;
+		var (_, joystick) = Plug();
+		_app.Update();
+		var sdl = _app.GetResource<SdlWindow>();
+		void Focus(SDL_Window* window, bool gained)
+		{
+			var e = new SDL_Event { window = new() { type = gained ? SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST, windowID = SDL_GetWindowID(window) } };
+			Assert.True(SDL_PushEvent(&e));
+		}
+		Focus(sdl.NativeOf(second), false);
+		Focus(sdl.Native, true);
+		_app.Update();
+		_app.Update();
+		Press(joystick, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_SOUTH, true);
+		_app.Update();
+		Assert.True(Pad.JustPressed(GamepadButton.South));
+
+		Focus(sdl.Native, false);
+		Focus(sdl.NativeOf(second), true);
+		_app.Update();
+		Assert.True(Pad.Pressed(GamepadButton.South));
+
+		// To another program and back is not the same.
+		Focus(sdl.NativeOf(second), false);
+		Focus(sdl.NativeOf(second), true);
+		_app.Update();
+		Assert.False(Pad.Pressed(GamepadButton.South));
+	}
+
+	[Fact]
 	public void EveryButtonHasItsPlace()
 	{
 		var (_, joystick) = Plug();

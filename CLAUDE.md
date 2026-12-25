@@ -371,7 +371,8 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `UiZoom`, `UiImageDraw`, `IUiPainter`.
-- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`. `SdlNativeWindow._has` is a `Window` as the real one is: a field of the component that differs is a request (`Apply`), then what is real is written back (`WriteTo`). What the system may refuse belongs into both.
+- Several windows (`WindowSurface.cs`): the primary one is shown in the frame that draws, each other one in a small frame after it, so a program with one window records what it did. `RenderTarget.Window` 0 is the primary one: compare with `RenderTarget.IsSameWindow`. A closed window lives one frame longer than its entity, until the renderer let go of it.
 
 ```csharp
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
@@ -458,6 +459,10 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - A `Step` has the mask of its node and of all above it, and says whether its blend adds up and whether it is itself added. `Blend` in `AnimationPlugin.cs` mixes poses, `DifferenceOf` differences with the reference beside each: both are mixed by the same weights, or a fade jumps at its end. `Blend` has to be inlined, or it costs a tenth more.
 - The reference of a clip is the first key of each curve, set by `AddCurve`; `RelativeTo` sets another. It takes the place of a base that does not move a property.
 - Events are found with the players, and triggered by a system of its own after `TransformSystems.Propagate`: `Commands` run observers as soon as their system ends, and those would see the pose of the last frame. No events without a part. A warm frame without an event allocates nothing.
+- Any other component (`AnimatedField.cs`): `AnimatedComponentPlugin<C>` is one system for each `C`, after `AnimationPlugin.Moved`, as the scheduler has to know what is written. It mixes one field at a time, by `Blended` and `Difference` as `Blend` does: change both, `FieldsAreMixedAsATransformIs` compares them to the bit.
+- An `AnimatedField` made of a `ref` is an offset in the component, so it is the same wherever it is made, and no code of the game runs in the parts. One of `get` and `set` is known by its two delegates.
+- These writes are marked for `Changed<T>` in the parts, with the tick of the system, when the value differs. A `Transform` is not marked.
+- Events for a target (`AddEventToTarget`) find it by going through all targets, only in a frame that has such an event.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
 - A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.

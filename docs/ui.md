@@ -68,6 +68,8 @@ foreach (var (e, node) in nodes)
 }
 ```
 
+[Animations](animation.md#any-other-component) of a layout component mark it themselves.
+
 Structural edits ticks cannot see are covered by observers the plugin
 registers: `OnRemove<Node>`, `OnRemove<T>` for every other layout component,
 and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its
@@ -442,7 +444,11 @@ one to the other, when it feeds the pointer; it is `(1, 1)` by default:
 ```csharp
 ctx.MouseToLayout = new Vector2(uiScale.Value);
 pointer.Position  = mouse.Position * ctx.MouseToLayout;
+ctx.IsMouseOutside = !mouse.IsInside;   // nothing is under the mouse then, and hover ends
 ```
+
+A host with several windows also sets `InputFocus.IsKeyboardElsewhere` while another of them than the UI's has the keyboard: the UI then gets no keys and no characters, and the focused
+entity stays focused. A press in another window blurs a text field, as one on the bare canvas does.
 
 `UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it
 in `InputPlugin.FeedStage`; if it feeds in `Stage.First`, set `UiScale` before that, not after it.

@@ -426,6 +426,95 @@ public class InstanceTests : SceneHarness
 		Assert.Equal(after, HealthOf(app));
 	}
 
+	// The city names the town and not the other way round, so this ends, wherever the game puts it.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ACityBelowATownHasItsTown(bool isMovedLater)
+	{
+		WriteFile("town.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 3 } } } ] }""");
+		WriteFile("city.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 10 }, "DynamicWorldRoot": { "World": "town.scn" } } } ] }""");
+		var app = NewApp();
+		var (town, city) = (SpawnRoot(app, "town.scn"), SpawnRoot(app, "city.scn"));
+		for (var i = 0; i < 6; i++)
+		{
+			if (i == (isMovedLater ? 3 : 0))
+				app.GetWorld().AddChild(town, city);
+			app.Update();
+		}
+		Assert.Equal([3, 3, 10], HealthOf(app));
+		for (var round = 0; round < 3; round++)
+		{
+			var scene = Take(app, [town, city, .. EveryOne(app, town)]).Build();
+			Assert.Empty(scene.Warnings);
+			(app, var entities) = Move(scene);
+			(town, city) = (entities[1], entities[2]);
+			for (var i = 0; i < 4; i++)
+				app.Update();
+			Assert.Equal([3, 3, 10], HealthOf(app));
+			Assert.Equal(town, app.GetWorld().GetParent(city));
+		}
+		Assert.Empty(Errors);
+	}
+
+	// The game may give a root of a file the file that this one is of. That is its own doing, and ends.
+	[Fact]
+	public void AFileThatTheGameHasPutInItselfIsSpawned()
+	{
+		var (app, root) = NewHouse();
+		var world = app.GetWorld();
+		world.Set(world.Get<WorldInstance>(root).Entities[1], world.Get<DynamicWorldRoot>(root));
+		for (var i = 0; i < 5; i++)
+			app.Update();
+		Assert.Equal([1, 1, 2, 2], HealthOf(app));
+		Assert.Empty(Errors);
+	}
+
+	[Theory]
+	[InlineData("a.scn", 1)]
+	[InlineData("b.scn", 2)]
+	public void AFileThatNamesItselfEndsAlsoWhenTheGameMovesTheRoots(string inner, int count)
+	{
+		static string With(string path) => $$"""{ "entities": [ { "id": 1, "components": { "Health": {}, "DynamicWorldRoot": { "World": "{{path}}" }, "WorldInstance": { "Entities": [] } } } ] }""";
+		WriteFile("a.scn", With(inner));
+		WriteFile("b.scn", With("a.scn"));
+		var app = NewApp();
+		app.AddObserver<OnInsert<WorldInstance>>(ready => app.GetWorld().RemoveChild(ready.Component.Entities[1]));
+		SpawnRoot(app, "a.scn");
+		for (var i = 0; i < 30; i++)
+			app.Update();
+		Assert.Equal(count, HealthOf(app).Count);
+		Assert.Contains("a.scn could not be spawned: It is not spawned inside of itself.", Assert.Single(Errors));
+	}
+
+	// Both have something to spawn in the same frame, and the inner one goes with it.
+	// Whichever comes first: that depends on their archetypes, so the inner one may be made to look like the outer one.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ARootThatIsReplacedSpawnsNothingMore(bool isInnerLast)
+	{
+		WriteFile("house.scn", House);
+		WriteFile("b.scn", """{ "entities": [ { "id": 9, "components": { "Health": { "Value": 9 } } } ] }""");
+		WriteFile("town.scn", """{ "entities": [ { "id": 1, "components": { "DynamicWorldRoot": { "World": "b.scn" } } } ] }""");
+		var app = NewApp();
+		var root = SpawnRoot(app, "town.scn");
+		var world = app.GetWorld();
+		var server = app.GetResource<AssetServer>();
+		var (house, other) = (server.Load<DynamicWorld>("house.scn"), server.Load<DynamicWorld>("b.scn"));
+		app.Update();
+		app.Update();
+		var inner = world.Get<WorldInstance>(root).Entities[1];
+		if (isInnerLast)
+			world.RemoveChild(inner);
+		world.Get<DynamicWorldRoot>(inner).World = house;
+		world.Get<DynamicWorldRoot>(root).World = other;
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Equal([9], HealthOf(app));
+		Assert.Empty(Errors);
+	}
+
 	[Fact]
 	public void ARootThatWasThereBeforeThePluginSpawns()
 	{
