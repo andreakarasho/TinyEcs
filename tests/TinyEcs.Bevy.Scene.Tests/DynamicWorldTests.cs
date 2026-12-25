@@ -426,4 +426,25 @@ public class DynamicWorldTests : SceneHarness
 		Assert.Equal(before, app.GetWorld().EntityCount);
 		Assert.False(app.HasResource<Weather>());
 	}
+
+	// The same for what maps the entities, which runs when their new ids are known.
+	[Fact]
+	public void NothingIsLeftWhenAnEntityCannotBeMapped()
+	{
+		var app = NewApp();
+		var isBroken = false;
+		app.RegisterType("Turret", TestJson.Default.Turret, (turret, map) => isBroken ? throw new FormatException("broken") : turret);
+		var scene = Read(app, """{ "resources": { "Weather": {} }, "entities": [ { "id": 1, "components": { "Health": {} } }, { "id": 2, "components": { "Turret": {} } } ] }""");
+		app.Update();
+		isBroken = true;
+		var inserted = 0;
+		app.AddObserver<OnInsert<Health>>(_ => inserted++);
+		var before = app.GetWorld().EntityCount;
+		Exception? thrown = null;
+		app.AddSystem((Commands commands) => { thrown ??= Record.Exception(() => scene.WriteToWorld(commands)); }).InStage(Stage.Update).Build();
+		app.Update();
+		Assert.Contains("The entity 2, Turret: broken", Assert.IsType<InvalidDataException>(thrown).Message);
+		Assert.Equal((before, 0), (app.GetWorld().EntityCount, inserted));
+		Assert.False(app.HasResource<Weather>());
+	}
 }

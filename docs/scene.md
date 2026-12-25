@@ -210,7 +210,7 @@ When an entity with a `DynamicWorldRoot` is taken, what that has spawned is left
 
 A savegame comes from anywhere. `Deserialize` and the `AssetServer` read all of it before anything is spawned, and throw or report an `InvalidDataException` that says where the damage is:
 `entities[3] has the component 'Helth', which is not registered`, or `The entity 4, game.Health: The JSON value could not be converted to System.Int32. Path: $.Value`.
-Nothing is half spawned: `WriteToWorld` makes every value before the first entity.
+Nothing is half spawned: `WriteToWorld` makes every value before the first component is there.
 
 - A file has 64 MiB at most (`MaxFileSize` of the plugin), and a component is 64 levels deep at most.
 - Only registered types are made, never one that the file names by itself.

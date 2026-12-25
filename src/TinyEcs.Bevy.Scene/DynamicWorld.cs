@@ -204,12 +204,17 @@ public sealed class DynamicWorld
 		var ids = _entities.Select(entity => entity.Id).ToHashSet();
 		var values = ReadValues(out var resources);
 		ulong Check(ulong id) => id == 0 || id <= int.MaxValue && ids.Contains((int)id) ? id : throw new InvalidDataException($"It names the entity {id}, which is not in the file.");
+		MapValues(resources, values, Check);
+	}
+
+	private void MapValues(SceneValue[] resources, SceneValue[][] values, Func<ulong, ulong> map)
+	{
 		foreach (var value in resources)
-			Within("resources", value.Type, value, value => { value.Map(Check); return 0; });
+			Within("resources", value.Type, value, value => { value.Map(map); return 0; });
 		for (var i = 0; i < _entities.Length; i++)
 		{
 			foreach (var value in values[i])
-				Within($"The entity {_entities[i].Id}", value.Type, value, value => { value.Map(Check); return 0; });
+				Within($"The entity {_entities[i].Id}", value.Type, value, value => { value.Map(map); return 0; });
 		}
 	}
 
@@ -239,8 +244,8 @@ public sealed class DynamicWorld
 	}
 
 	/// <summary>
-	/// Spawns the entities, and puts the resources in the place of those that are there. The components are there with the next flush of commands, all of them at once. It throws before anything
-	/// is spawned, or not at all.
+	/// Spawns the entities, and puts the resources in the place of those that are there. The components are there with the next flush of commands, all of them at once. When it
+	/// throws, nothing of it is left.
 	/// </summary>
 	/// <param name="commands">Of the system.</param>
 	/// <returns>The new entities, by their ids in the file.</returns>
@@ -258,14 +263,22 @@ public sealed class DynamicWorld
 		var entities = new Dictionary<int, ulong>(_entities.Length);
 		foreach (var entity in _entities)
 			entities.Add(entity.Id, commands.Spawn().Id);
-		Func<ulong, ulong> map = id => id == 0 ? 0 : entities[(int)id];
+		ulong Map(ulong id) => id == 0 ? 0 : entities[(int)id];
+		try
+		{
+			MapValues(resources, values, Map);
+		}
+		catch (InvalidDataException)
+		{
+			foreach (var id in entities.Values)
+				commands.Entity(id).Despawn();
+			throw;
+		}
+
 		for (var i = 0; i < _entities.Length; i++)
 		{
 			foreach (var value in values[i])
-			{
-				value.Map(map);
 				value.Insert(commands, entities[_entities[i].Id]);
-			}
 		}
 		foreach (var (id, parent, _) in _entities)
 		{
@@ -273,10 +286,7 @@ public sealed class DynamicWorld
 				commands.AddChild(parent != 0 ? entities[parent] : root, entities[id]);
 		}
 		foreach (var value in resources)
-		{
-			value.Map(map);
 			value.Insert(commands, 0);
-		}
 		return entities;
 	}
 }
