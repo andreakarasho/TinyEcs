@@ -17,7 +17,7 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 		var box = s_box ??= default(T);
 		Unsafe.Unbox<T>(box) = material;
 		var alpha = box.AlphaMode;
-		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents };
+		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents, Lines = typeof(T) == typeof(WireframeMaterial) };
 	}
 
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
@@ -413,14 +413,15 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		};
 		// apply_alpha_mode multiplies by alpha, whatever the mode.
 		return new(_vertexShader, _fragmentShader, defines, _skins is null ? _materials.Layout : _litLayout,
-			format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias);
+			format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias, Lines: traits.Lines);
 	}
 
 	private bool TryGetShadow(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, in RenderPass pass, out PipelineId pipeline)
 	{
 		var traits = material.Traits;
+		pipeline = default;
 		// An opaque one has nothing to leave out of its shadow.
-		return _materials.TryGetPipeline(new(_vertexShader, traits.Alpha == AlphaKind.Opaque ? default : _prepassFragmentShader, _usual[(int)traits.Alpha], _skins is null ? _materials.DepthLayout : _depthLayout,
+		return !traits.Lines && _materials.TryGetPipeline(new(_vertexShader, traits.Alpha == AlphaKind.Opaque ? default : _prepassFragmentShader, _usual[(int)traits.Alpha], _skins is null ? _materials.DepthLayout : _depthLayout,
 			pass.Format, pass.Samples, BlendMode.DepthOnly, traits.Cull, mirrored, ClampsDepth: pass.ClampsDepth), out pipeline);
 	}
 
@@ -428,8 +429,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	private bool TryGetPrepass(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, int samples, out PipelineId pipeline)
 	{
 		pipeline = default;
-		// Refused by the GPU.
-		if (BufferOfBefore.IsNull)
+		// Lines, and what the GPU refused.
+		if (material.Traits.Lines || BufferOfBefore.IsNull)
 			return false;
 		var traits = material.Traits;
 		var (shader, defines) = (_prepassFragmentShader, _prepass[(int)traits.Alpha]);

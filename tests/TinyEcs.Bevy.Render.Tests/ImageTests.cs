@@ -8,6 +8,35 @@ namespace TinyEcs.Bevy.Render.Tests;
 public class ImageTests
 {
 	[Fact]
+	public void SavePngWritesWhatFromFileReads()
+	{
+		var path = Path.GetTempFileName();
+		try
+		{
+			byte[] pixels = [1, 2, 3, 0, 255, 254, 253, 252, 9, 8, 7, 255, 0, 0, 0, 1, 50, 60, 70, 80, 255, 255, 255, 255];
+			foreach (var format in new[] { ImageFormat.Rgba8UnormSrgb, ImageFormat.Rgba8Unorm })
+			{
+				Image.FromPixels(3, 2, [.. pixels], format).SavePng(path);
+				var read = Image.FromFile(path);
+				Assert.Equal((3, 2), (read.Width, read.Height));
+				Assert.Equal(pixels, read.Data);
+			}
+			var before = File.ReadAllBytes(path);
+			foreach (var wrong in new[] { Image.NewRenderTarget(3, 2), Image.FromPixels(4, 6, pixels, ImageFormat.R8Unorm), Image.FromPixels(3, 2, pixels).GridToArray(1, 1), new Image { Width = 3, Height = 3, Data = pixels } })
+				Assert.Throws<InvalidOperationException>(() => wrong.SavePng(path));
+			Assert.Equal(before, File.ReadAllBytes(path));
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
+	// The check value of this CRC, of the PNG specification.
+	[Fact]
+	public void ThePartsOfAPngHaveTheirSum() => Assert.Equal(0xCBF43926, ~Png.Crc(uint.MaxValue, "123456789"u8));
+
+	[Fact]
 	public void DecodesPng()
 	{
 		var path = Path.Combine(AppContext.BaseDirectory, "Content", "pepe.png");

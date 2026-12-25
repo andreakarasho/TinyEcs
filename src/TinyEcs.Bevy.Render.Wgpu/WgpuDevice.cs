@@ -63,6 +63,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	public override bool CanClampDepth { get; }
 
 	/// <inheritdoc/>
+	public override bool CanDrawLines { get; }
+
+	/// <inheritdoc/>
 	public override bool CanReadCubeArrays { get; }
 
 	/// <inheritdoc/>
@@ -166,12 +169,16 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		// Many draws in one call need no feature: where the GPU has none, wgpu makes them one by one.
 		CanDrawIndirect = CanCompute && limits.maxStorageBuffersPerShaderStage >= 8 && Backend is not (WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
 			&& wgpuAdapterHasFeature(Adapter, WGPUFeatureName.IndirectFirstInstance);
-		var features = stackalloc WGPUFeatureName[2];
+		const WGPUFeatureName LineMode = (WGPUFeatureName)WGPUNativeFeature.PolygonModeLine;
+		CanDrawLines = wgpuAdapterHasFeature(Adapter, LineMode);
+		var features = stackalloc WGPUFeatureName[3];
 		var featureCount = 0u;
 		if (CanClampDepth)
 			features[featureCount++] = WGPUFeatureName.DepthClipControl;
 		if (CanDrawIndirect)
 			features[featureCount++] = WGPUFeatureName.IndirectFirstInstance;
+		if (CanDrawLines)
+			features[featureCount++] = LineMode;
 		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = features, requiredFeatureCount = featureCount };
 		Calls.Attach(ref descriptor);
 		WGPUDevice device = default;
@@ -372,7 +379,7 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		return new(MakeBuffer(label, native, size).Handle);
 	}
 
-	private WGPUBuffer MakeBuffer(string label, WGPUBufferUsage usage, ulong size)
+	internal WGPUBuffer MakeBuffer(string label, WGPUBufferUsage usage, ulong size)
 	{
 		var name = stackalloc byte[LabelSize];
 		WGPUBufferDescriptor descriptor = new() { label = Label(label, name), usage = usage, size = size };
@@ -588,45 +595,14 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	/// <inheritdoc/>
 	protected override byte[]? Read(TextureId texture, int width, int height)
 	{
-		// wgpu copies rows that start at multiples of 256 bytes.
-		var row = width * 4;
-		var stride = (row + 255) / 256 * 256;
-		var size = (nuint)stride * (nuint)height;
-		var buffer = MakeBuffer("image readback", WGPUBufferUsage.MapRead | WGPUBufferUsage.CopyDst, size);
-		if (buffer.IsNull)
-			return null;
-		try
-		{
-			var encoder = wgpuDeviceCreateCommandEncoder(Device, (WGPUCommandEncoderDescriptor*)null);
-			WGPUTexelCopyTextureInfo from = new() { texture = Native(texture), aspect = WGPUTextureAspect.All };
-			WGPUTexelCopyBufferInfo to = new() { buffer = buffer, layout = new() { bytesPerRow = (uint)stride, rowsPerImage = (uint)height } };
-			WGPUExtent3D extent = new((uint)width, (uint)height, 1);
-			wgpuCommandEncoderCopyTextureToBuffer(encoder, &from, &to, &extent);
-
-			var mapped = false;
-			var commands = WgpuFrame.Finish(this, encoder, "image readback");
-			if (commands.IsNotNull)
-			{
-				wgpuQueueSubmit(Queue, 1, &commands);
-				wgpuCommandBufferRelease(commands);
-				wgpuBufferMapAsync(buffer, WGPUMapMode.Read, 0, size, new WGPUBufferMapCallbackInfo { mode = WGPUCallbackMode.AllowProcessEvents, callback = &OnMapped, userdata1 = &mapped });
-				wgpuDevicePoll(Device, true, null);
-			}
-			if (!mapped)
-				return null;
-
-			var pixels = new byte[row * height];
-			var data = (byte*)wgpuBufferGetConstMappedRange(buffer, 0, size);
-			for (var y = 0; y < height; y++)
-				new ReadOnlySpan<byte>(data + (long)y * stride, row).CopyTo(pixels.AsSpan(y * row));
-			wgpuBufferUnmap(buffer);
-			return pixels;
-		}
-		finally
-		{
-			wgpuBufferRelease(buffer);
-		}
+		using var read = new WgpuRead(this, texture, width, height);
+		wgpuDevicePoll(Device, true, null);
+		read.IsDone(out var pixels);
+		return pixels;
 	}
+
+	/// <inheritdoc/>
+	protected override TextureRead BeginRead(TextureId texture, int width, int height) => new WgpuRead(this, texture, width, height);
 
 	/// <inheritdoc/>
 	protected override void StartFrame() => _frame.Begin();
@@ -744,9 +720,6 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	[UnmanagedCallersOnly]
 	private static void OnScope(WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* isGood, void* _)
 		=> *(bool*)isGood = status == WGPUPopErrorScopeStatus.Success && type == WGPUErrorType.NoError;
-
-	[UnmanagedCallersOnly]
-	private static void OnMapped(WGPUMapAsyncStatus status, WGPUStringView message, void* mapped, void* _) => *(bool*)mapped = status == WGPUMapAsyncStatus.Success;
 
 	[UnmanagedCallersOnly]
 	private static void OnAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* result, void* _) => *(WGPUAdapter*)result = adapter;

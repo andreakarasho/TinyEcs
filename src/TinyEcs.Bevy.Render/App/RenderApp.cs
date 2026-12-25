@@ -106,7 +106,7 @@ public sealed class RenderApp : IDisposable
 		ObjectDisposedException.ThrowIf(IsDisposed, this);
 		if (!App.GetResource<GpuImages>().TryGetAny(image, out var source))
 			throw new ArgumentException("The image is not on the GPU: it was removed, or not drawn a frame since it was added.", nameof(image));
-		if (source.Kind != ViewKind.Single || source.Format is not (TextureFormat.Rgba8Unorm or TextureFormat.Rgba8UnormSrgb))
+		if (!source.IsRgba8)
 			throw new ArgumentException("The image is no RGBA8 picture.", nameof(image));
 
 		return Device.ReadTexture(source.Texture, source.Width, source.Height) ?? throw new InvalidOperationException("The GPU did not give the pixels of the image.");

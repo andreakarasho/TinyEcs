@@ -63,7 +63,7 @@ sealed class ScenePlugin : IPlugin
 			commands.Spawn()
 				.Insert(new Camera3d())
 				.Insert(new Camera { Target = Target })
-				.Insert(new FlyCamera())
+				.Insert(new FreeCamera())
 				.Insert(Transform.FromXYZ(0, 3, 8.5f).LookingAt(new(0, 1.1f, 0), Vector3.UnitY));
 
 			SpawnShapes(commands, images.Value, meshes.Value, materials.Value);

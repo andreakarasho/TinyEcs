@@ -72,7 +72,7 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	/// <summary>False when the output is not there: the window has no size or handle, or the image is missing.</summary>
 	public bool TryGetSize(RenderTarget target, out int width, out int height)
 	{
-		var found = Find(target, out var output);
+		var found = TryFind(target, out var output);
 		(width, height) = (output.Width, output.Height);
 		return found;
 	}
@@ -80,7 +80,7 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	/// <summary>The output, cleared when this is the first use in the frame. False as for <see cref="TryGetSize"/>.</summary>
 	public bool TryGet(RenderTarget target, out Output output)
 	{
-		if (!Find(target, out output))
+		if (!TryFind(target, out output))
 			return false;
 		// The primary window has two names, and an image goes before a window.
 		if (target.Window == _windows[0].Entity || target.Image != default)
@@ -95,7 +95,8 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 		return true;
 	}
 
-	private bool Find(RenderTarget target, out Output output)
+	/// <summary>The output as it is, without a use of it. False as for <see cref="TryGetSize"/>.</summary>
+	public bool TryFind(RenderTarget target, out Output output)
 	{
 		if (target.Image == default)
 		{

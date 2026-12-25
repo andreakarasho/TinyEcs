@@ -1,4 +1,5 @@
 using TinyEcs.Bevy.Audio;
+using TinyEcs.Bevy.Input;
 using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.Render;
 
@@ -61,6 +62,9 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new Pickable(), Pickable.Ignore, new Pickable { IsHoverable = false });
 		ComesBack(Visibility.Inherited, Visibility.Hidden, Visibility.Visible);
 		ComesBack(new RenderLayers(), RenderLayers.Layer(31));
+		ComesBack(new Wireframe2d());
+		ComesBack(new NoWireframe2d());
+		ComesBack(new Wireframe2dColor { Color = Color.Srgb(0.1f, 0.2f, 0.3f, 0.4f) });
 	}
 
 	[Fact]
@@ -91,6 +95,8 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new Camera2d());
 		ComesBack(new Camera3d());
 		ComesBack(new Hdr());
+		ComesBack(new FreeCamera(), new FreeCamera { Sensitivity = 1, KeyForward = KeyCode.Up, KeyRun = KeyCode.None, MouseKeyCursorGrab = MouseButton.Middle, VerticalMovementAxis = VerticalMovementAxis.Local });
+		ComesBack(new PanCamera(), new PanCamera { Enabled = false, ZoomFactor = 2, ZoomTarget = ZoomTarget.Cursor, KeyZoomIn = KeyCode.PageUp, MousePanSettings = new() { Enabled = false, Button = MouseButton.Right } });
 	}
 
 	[Fact]
@@ -102,6 +108,9 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new AmbientLight { Brightness = 2 });
 		ComesBack(new NotShadowCaster());
 		ComesBack(new MeshPickingCamera());
+		ComesBack(new Wireframe());
+		ComesBack(new NoWireframe());
+		ComesBack(new WireframeColor { Color = Color.Green });
 		ComesBack(new NotShadowReceiver());
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });

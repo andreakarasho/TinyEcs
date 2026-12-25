@@ -489,7 +489,7 @@ app.GetResource<SdlWindow>().Dispose();
   a small one, can come out in the wrong order.
 
 The sample has all eight shapes and a light of each kind to fly around, under a sky that metal balls mirror. A small ball flies around them all, and a figure walks, waves and leaves footprints. The keys 1 to 9 turn its effects on and off, and so
-does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), `--screenshot out.png` writes a
+does `--effects sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof` with those you name, or `all`. `--sky meadow.hdr` shows a sky of yours, `--model tree.glb` a model, whose animations the key N goes through, `--gizmos` or the key G shows [boxes and axes](#gizmos), the key L the [edges of all triangles](#wireframes), `--screenshot out.png` writes a
 picture, and `--stress 10000` measures: with `--lights 1000 --range 5` for many small lamps, `--characters 1000` for figures that walk, and `--still` for cubes and figures that do not move. `--meshes 2000` gives the cubes that many different meshes, and `--materials 50` that many materials, for [what many things cost](#many-things).
 
 ### Lights
@@ -955,7 +955,7 @@ yourself, in pixels from the image's top left.
 ## Cameras
 
 An entity with `Camera2d` is a camera, and so is one with [`Camera3d`](#3d-and-light). It gets a `Camera`, a `Projection`, `Msaa` (4
-samples) and a `Transform` when it has none; move the camera by its `Transform`.
+samples) and a `Transform` when it has none; move the camera by its `Transform`, or let [one that is ready](#cameras-to-look-around-with) follow keys and mouse.
 
 ```csharp
 commands.Spawn()
@@ -1185,7 +1185,7 @@ commands.Spawn().Insert(new Sprite { Image = screen });    // on layer 0, for th
 
 A camera that sees the image it draws to gets the picture from before it drew. One pixel of
 an image is one logical pixel, whatever the scale of the window. `RenderApp.ReadImage(screen)`
-gives the pixels, and waits for the GPU: it is for screenshots and tests.
+gives the pixels, and waits for the GPU: it is for tests. A [screenshot](#screenshots) does not wait.
 
 ### From the cursor to the world
 
@@ -1871,6 +1871,123 @@ and does what `SdlWindowPlugin` does:
   Set `Handle` to `default` before you destroy the window; the second `App.Update` after that lets
   go of it, and so does `RenderApp.Dispose`.
 
+## Tools for developers
+
+What helps while a game is made. Screenshots come with the renderer; each of the others is a plugin, and costs nothing unless you add it.
+
+### Screenshots
+
+Spawn a `Screenshot`, and its entity gets a `ScreenshotCaptured` with the picture. `Screenshot.SaveToDisk` is an observer that writes it as a PNG file:
+
+```csharp
+app.AddSystem((Res<KeyboardInput> keyboard, Commands commands) =>
+{
+    if (keyboard.Value.IsPressedOnce(KeyCode.F12))
+        commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe(Screenshot.SaveToDisk("shot.png"));
+})
+.InStage(Stage.Update).Build();
+
+commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCaptured> captured) =>
+{
+    var image = captured.Event.Image;      // its pixels are in image.Data
+    average = image.Data!.Average(value => value);
+});
+```
+
+- `Screenshot.PrimaryWindow()` and `Screenshot.Window(entity)` show a window as the frame does, with its UI. `Screenshot.Image(handle)` is an image, also one that a camera draws to:
+  `new Screenshot { Target = camera.Target }` is what a camera draws to, whichever it is.
+- It is the picture of the frame in which you spawn it. The event comes a frame or a few later, in `Stage.First`, as nothing waits for the GPU. Then the entity is despawned.
+- **What is not there is waited for**: a window that is minimised or has no handle yet, an image that is still being loaded. Despawn the entity to give up. An image that is no picture of four bytes for each pixel
+  is reported.
+- Where a target is translucent, the image has the colour itself and its alpha, as a picture that you load has, not the colour times alpha, as the target has.
+- `SaveToDisk` writes `.png` alone, without alpha, so as over black, and replaces a file of that name. It writes in the frame of the event. A file that cannot be written is [reported](#errors) and does not end the game. `Image.SavePng(path)` writes any such image that has its pixels, with its alpha.
+- `EasyScreenshotPlugin` takes one of the primary window with the key `Trigger`, `PrintScreen` by default, and writes `title-milliseconds.png` in the current directory.
+
+What differs from Bevy: two screenshots of one target in one frame are both taken, there is no other format than PNG, and the game is not recorded as a film.
+
+### Cameras to look around with
+
+A `FreeCamera` flies through a 3D world, and a `PanCamera` moves over a 2D one. Add the plugin and the component:
+
+```csharp
+app.AddPlugin(new FreeCameraPlugin()).AddPlugin(new PanCameraPlugin());
+
+commands.Spawn().Insert(new Camera3d()).Insert(new FreeCamera { WalkSpeed = 10 }).Insert(Transform.FromXYZ(0, 2, 8));
+commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = ZoomTarget.Cursor });
+```
+
+| `FreeCamera` | Default |
+|---|---|
+| `KeyForward`, `KeyBack`, `KeyLeft`, `KeyRight`, `KeyUp`, `KeyDown` | W, S, A, D, E, Q. Up is that of the world, or of the view with `VerticalMovementAxis.Local`. |
+| `WalkSpeed`, `RunSpeed`, `KeyRun` | 5 and 15 units per second, the left Shift. The wheel changes both, by `ScrollFactor`. |
+| `MouseKeyCursorGrab`, `KeyboardKeyToggleCursorGrab`, `Sensitivity` | Looks around and locks the cursor while the right button is held, or from one M to the next. |
+| `AxisFront`, `AxisRight`, `AxisTop`, `KeySnapReverse` | 1, 3 and 7 of the number pad turn it to look along -Z, +X and +Y, and with the left Ctrl the other way. |
+| `Friction`, `RotationSpeed` | How fast it stops, and how fast it turns to an axis. |
+
+| `PanCamera` | Default |
+|---|---|
+| `KeyUp`, `KeyDown`, `KeyLeft`, `KeyRight`, `PanSpeed` | W, S, A, D, 500 units per second along its own axes |
+| `KeyRotateCcw`, `KeyRotateCw`, `RotationSpeed` | Q, E, half a turn in a second |
+| `ZoomFactor`, `MinZoom`, `MaxZoom` | 1, 0.1, 5. It is the X and Y of the `Scale` of the `Transform`: 2 shows twice the width. |
+| `KeyZoomIn`, `KeyZoomOut`, `ZoomSpeed` | `=` and `-`. The wheel does it too, 0.1 for each notch. `ZoomTarget` says what stays in its place: the `Center`, or what is under the `Cursor`. |
+| `MousePanSettings` | The left button drags the world, also when it went down over a button of the UI. |
+
+- They move in `Stage.PreUpdate` and by the real time, so also while the game is paused. `FreeCameraState.Enabled` and `PanCamera.Enabled` turn them off.
+- `KeyCode.None` turns a key off. The keys go to every camera with one of the two, the mouse to those that draw to the window it is in.
+- Write the `Transform` whenever you like: they go on from there. Only the `Scale` of a `PanCamera` belongs to its `ZoomFactor`, which writes it in each frame: write that instead.
+- When a `FreeCamera` lets the cursor go, `Window.CursorGrabMode` is again what it was before.
+
+What differs from Bevy: several cameras may have one, where Bevy then moves none; `FreeCameraState` has no pitch and yaw, as they are read from the `Transform`; the zoom keys go by the time they are held, not by
+frames, and `=` shows less, as the wheel does; the zoom leaves the Z of the scale at 1, where Bevy scales it too and what lies far in front is then cut off; a `FreeCamera` does not look around by touch.
+
+### The frame rate
+
+`FpsOverlayPlugin` shows in the top left corner how many frames there are in a second, and a graph of the last 120:
+
+```csharp
+app.AddPlugin(new FpsOverlayPlugin
+{
+    Config = new FpsOverlayConfig
+    {
+        TextConfig = new TextFont { Size = 24 },
+        FrameTimeGraphConfig = FrameTimeGraphConfig.Target(144),
+    },
+});
+
+app.GetResource<FpsOverlayConfig>().Enabled = false;    // the text; the graph has an Enabled of its own
+```
+
+- Add it after `UiRenderPlugin`: it is a part of that UI, over all else of it, and the pointer goes through it. The text has the font with the id 0 unless `TextConfig` names another.
+- Each bar is a frame, the newest at the right. One that took longer is higher, wider and more red: at `TargetFps` times 1.2 it has no height, and at `MinFps`, half of the target by default, the full one.
+- The number is the smoothed one of `FrameTimeDiagnosticsPlugin`, which it adds. It is written anew every `RefreshInterval`, 100 ms, which allocates a string and lays out the UI; the graph does neither.
+- In Bevy `min_fps` is 30 whatever the target is: for that, set `MinFps` after `Target`.
+- To see more than that, `LogDiagnosticsPlugin` writes all diagnostics to the console.
+
+### Wireframes
+
+The edges of the triangles of a mesh, one pixel wide, over it:
+
+```csharp
+app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
+
+commands.Entity(tree).Insert<Wireframe>().Insert(new WireframeColor { Color = Color.Green });
+
+var config = app.GetResource<WireframeConfig>();
+config.Global = true;                              // every Mesh3d but those with a NoWireframe
+config.DefaultColor = Color.Srgb(1, 1, 0);         // of those without a WireframeColor; white by default
+```
+
+- For a `Mesh2d` the same is called `Wireframe2dPlugin`, `Wireframe2d`, `NoWireframe2d`, `Wireframe2dColor` and `Wireframe2dConfig`. Sprites, text and tile maps have none.
+- A mesh needs no material for it. Joints and faces bend the edges as they bend the mesh, and what is in front hides them. The edges of what is seen from behind are left out.
+- The edges are where the built-in vertex shader puts them: what a `VertexShader` of your own does, they do not follow.
+- They have no light, cast no shadow and are not in the [prepass](#the-prepass). Bloom, TAA and the tone curve of a camera with `Hdr` change them as anything else.
+- In 2D the edges lie a least step in front of their mesh, so they show through another mesh or a sprite that covers it at the same Z. Give what is to cover them a higher Z.
+- In 3D they lie 128 steps of depth in front, so a `DepthBias` of a material below that does not hide them.
+- Each colour is a material of its own: do not animate it on many meshes.
+- They need a GPU that draws lines, `RenderDevice.CanDrawLines`. Vulkan, Direct3D 12 and Metal do, a phone may not. Where it does not, the plugins report that and do nothing.
+
+What differs from Bevy: no width of lines, no edges through what is in front, and no `WireframeTopology` that leaves out the diagonal of two triangles.
+
 ## I see nothing
 
 Look in this order. What is marked *silent* is not reported, as it can be meant:
@@ -2103,12 +2220,13 @@ each method gets. `WgpuDevice` shows what each has to do. The comments of `Rende
   indexed draws whose numbers are read from a buffer, each with a first index, a base vertex and a first instance.
 - Good to have: anisotropic filtering. Without it, floors and walls are blurred at a flat angle.
 - Good to have: a shader that reads the layers of such a texture as cubes, six for each. Without it point lights cast no shadows.
+- Good to have, for `CanDrawLines`: a pipeline that draws the edges of its triangles instead of filling them, with a depth bias by the slope of the triangle. Without it there are no wireframes.
 - Good to have: a pipeline that clamps depth instead of cutting off what is in front of the near plane. Without it, what casts a shadow from more than 1,000 metres in front
   of the camera's view casts none.
 
 | | |
 |---|---|
-| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; only Vulkan and Direct3D 12 were tried. |
+| Vulkan, Direct3D 12, Metal, WebGPU | Have all of it. `WgpuDevice` says true for `CanPrepass` on each of them and on OpenGL, and for `CanCompute` where the GPU takes four storage textures in a shader; and `CanDrawIndirect` if it says `CanCompute`, the adapter has eight storage buffers in a shader and `IndirectFirstInstance`, and it is not OpenGL; only Vulkan and Direct3D 12 were tried. Lines for `CanDrawLines` are not in the standard of WebGPU: wgpu adds them on the other three. |
 | Direct3D 11, OpenGL 4.3 and later | Have the means, with some work in the implementation. Indirect draws are one at a time or partly there: say false for `CanDrawIndirect` if in doubt, and the CPU culls. |
 | SDL_GPU | Has no views in another format: it would have to copy between two textures at each change between camera and UI. Possible, not a good fit. |
 | FNA, MonoGame, Raylib | Show too little of the GPU. A renderer of the game's own, on the same components, is the way. |
@@ -2137,9 +2255,10 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawToWindows` | Say what the GPU is. The last six are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect`, `CanDrawLines`, `CanDrawToWindows` | Say what the GPU is. The last seven are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. Without `CanDrawLines` you get no pipeline with `Lines`. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
+| `BeginRead` | As `Read`, without waiting for the GPU: you give a `TextureRead` that is asked in later frames whether it is done. Not abstract: without it a screenshot waits. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
 | `MakeComputePipeline`, its `Free`, `StartComputePass` | The same for compute shaders: only with `CanCompute`, and not abstract, so you can leave them out. |
 | `Configure`, `Acquire`, `Present`, `FreeWindow` | Draw to a window: its size, the next picture of it, showing that, and letting go of it. |
@@ -2276,7 +2395,7 @@ that leaves it false needs no change: it shows the primary window, and the rende
 In tests of your own, `new RenderHarness(device: yours)` draws into an image with your device, and `ReadImage` gives its pixels. The renderer's own tests share one
 `WgpuDevice`, so they do not test yours.
 `SceneKeepsTheRules` in `BlankDeviceTests.cs` has one of everything that is drawn. `BlankDevice` also finds what a drawer or painter of your own
-does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasCubeArrays`, `HasPrepass`, `HasCompute` or `HasIndirect` false it is a GPU without that. A compute pipeline that writes more than four textures is a mistake too. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
+does wrong, without a GPU, and lists it in `Mistakes`. With `HasDepthClamp`, `HasLines`, `HasCubeArrays`, `HasPrepass`, `HasCompute` or `HasIndirect` false it is a GPU without that. A compute pipeline that writes more than four textures is a mistake too. It does not look at sizes, the samples of targets and pipelines, shaders, whether a pass has the depth that its pipelines use, and
 what buffers and textures were made for, except textures that are copied, read or written by a shader.
 
 ## Required components

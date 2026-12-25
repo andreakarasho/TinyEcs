@@ -404,6 +404,11 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `vertex` in `GizmoRender.cs` cuts a line at the near plane before it divides by w. Gizmos have a Z of infinity in `Transparent`: the last of a pass.
 - `AabbGizmoConfigGroup.DrawAll` shows the boxes things are culled by; in the 3D sample the key G or `--gizmos`.
 
+**Tools for developers** (`docs/render.md`; each is a plugin that costs nothing without it, but for `Screenshot`):
+- `App/Screenshot.cs`: `Extract` finds what is wanted, `Present` begins a `TextureRead` after the frame was sent, `Stage.First` delivers it. `RenderDevice.BeginReadTexture` is the read that waits for nothing.
+- `Camera/FreeCamera.cs`, `PanCamera.cs`: by `Time.Real`, in `Stage.PreUpdate`. `UI.Render/FpsOverlay.cs`: a text and an `IUiPainter` for the graph.
+- Wireframes (`Mesh2d/Wireframe2d.cs`, which has `Wires` for both, and `Pbr/Wireframe.cs`) are a second material on the entity, `MaterialTraits.Lines`, and so go through list, culling, joints and faces as any other. They need `CanDrawLines`. In the 3D sample the key L.
+
 **Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
 - A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
 - `ClusterGrid.ClusterOf` in C# and `tinyecs_cluster_of` in `PbrShader.cs` are the same formula, line by line: change both.

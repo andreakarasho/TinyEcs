@@ -45,7 +45,7 @@ sealed class OverlayPlugin : IPlugin
 				.Insert(new BackgroundColor(Color.Rgba(12, 16, 24, 200)))
 				.Insert(BorderRadius.All(8));
 			commands.AddChild(panel, Text(" ", 20).Insert(new FrameTimeLabel()));
-			foreach (var line in (string[])["W A S D: fly", "Q E: down and up", "Shift: faster", "Right mouse button: look around", "G: boxes and axes", "F11: full screen", "F10: a second window"])
+			foreach (var line in (string[])["W A S D: fly", "Q E: down and up", "Shift, wheel: faster", "Right mouse button, M: look around", "G: boxes and axes", "L: edges of triangles", "F11: full screen", "F10: a second window"])
 				commands.AddChild(panel, Text(line, 15));
 			for (var i = 0; i < s_effects.Length; i++)
 				commands.AddChild(panel, Text(" ", 15).Insert(new EffectLabel { Index = i }));

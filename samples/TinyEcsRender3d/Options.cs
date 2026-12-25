@@ -31,7 +31,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		                     there is no MSAA. A --sky needs sky or light
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		  --gizmos           the box of everything, and the axes of what turns, as with the key G
-		Keys: W A S D to fly, Q and E down and up, Shift faster, the right mouse button to look around, 1 to 9 to turn each effect on and off, G the gizmos, F11 full screen, F10 a second window
+		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9 to turn each effect on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>

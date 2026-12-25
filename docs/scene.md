@@ -201,8 +201,8 @@ What the second argument of `Load` does to an asset is not in the file: load it 
 | Call | Registers | in |
 |---|---|---|
 | none | `Transform`, `DynamicWorldRoot` | `TinyEcs.Bevy.Scene` |
-| `app.RegisterRenderTypes()` | `Sprite`, `Anchor`, `Mesh2d`, `MeshMaterial2d<ColorMaterial>`, `Text2d`, `Text2dSpan`, `TextBounds`, `TilemapChunk`, `TilemapChunkTileData`, `Camera`, `Camera2d`, `Camera3d`, `Projection`, `Exposure`, `Tonemapping`, `Msaa`, `Hdr`, `Bloom`, `Fxaa`, `RenderLayers`, `Visibility`, `NoFrustumCulling`, `Pickable`, `SpritePickingCamera`; the resource `ClearColor` | `TinyEcs.Bevy.Render` |
-| `app.RegisterPbrTypes()` | those above, `PointLight`, `SpotLight`, `DirectionalLight`, `AmbientLight`, `CascadeShadowConfig`, `NotShadowCaster`, `NotShadowReceiver`, `ShadowFilteringMethod`, `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `MeshPickingCamera`, `Skybox`, `GeneratedEnvironmentMapLight`, `DistanceFog`, `ScreenSpaceAmbientOcclusion`, `TemporalAntiAliasing`, `MotionBlur`, `DepthOfField`, `ClusterConfig`; the resource `GlobalAmbientLight` | `TinyEcs.Bevy.Pbr` |
+| `app.RegisterRenderTypes()` | `Sprite`, `Anchor`, `Mesh2d`, `MeshMaterial2d<ColorMaterial>`, `Text2d`, `Text2dSpan`, `TextBounds`, `TilemapChunk`, `TilemapChunkTileData`, `Camera`, `Camera2d`, `Camera3d`, `Projection`, `Exposure`, `Tonemapping`, `Msaa`, `Hdr`, `Bloom`, `Fxaa`, `RenderLayers`, `Visibility`, `NoFrustumCulling`, `Pickable`, `SpritePickingCamera`, `FreeCamera`, `PanCamera`, `Wireframe2d`, `NoWireframe2d`, `Wireframe2dColor`; the resource `ClearColor` | `TinyEcs.Bevy.Render` |
+| `app.RegisterPbrTypes()` | those above, `PointLight`, `SpotLight`, `DirectionalLight`, `AmbientLight`, `CascadeShadowConfig`, `NotShadowCaster`, `NotShadowReceiver`, `ShadowFilteringMethod`, `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `MeshPickingCamera`, `Wireframe`, `NoWireframe`, `WireframeColor`, `Skybox`, `GeneratedEnvironmentMapLight`, `DistanceFog`, `ScreenSpaceAmbientOcclusion`, `TemporalAntiAliasing`, `MotionBlur`, `DepthOfField`, `ClusterConfig`; the resource `GlobalAmbientLight` | `TinyEcs.Bevy.Pbr` |
 | `app.RegisterGltfTypes()` | those of `RegisterPbrTypes`, `GltfSceneRoot` | `TinyEcs.Bevy.Gltf` |
 | `app.RegisterAudioTypes()` | `AudioPlayer`, `PlaybackSettings`, `SpatialListener`; the resources `GlobalVolume`, `DefaultSpatialScale` | `TinyEcs.Bevy.Audio` |
 
@@ -229,7 +229,7 @@ What the engine computes, as `GlobalTransform`, is not saved: it comes back by i
 
 A `Window` is not registered, as it belongs to the computer and not to the level. A camera whose window is not in the scene draws to the primary one when it comes back, with a warning at the save.
 
-Not there: the UI, windows, animation players, skeletons and faces, `DespawnOnExit<T>`, the resources `DirectionalLightShadowMap` and `PointLightShadowMap`, and the names of `world.Entity("name")`, as those are unique in a world. For a name of your own, register a component with a `string`.
+Not there: the UI, windows, animation players, skeletons and faces, `FreeCameraState`, `DespawnOnExit<T>`, the resources `DirectionalLightShadowMap`, `PointLightShadowMap`, `WireframeConfig` and `Wireframe2dConfig`, and the names of `world.Entity("name")`, as those are unique in a world. For a name of your own, register a component with a `string`.
 
 ## Saving less
 

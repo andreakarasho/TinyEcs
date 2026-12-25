@@ -99,6 +99,8 @@ public sealed class BlankDevice : RenderDevice
 
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
+	/// <summary>What it says of <see cref="RenderDevice.CanDrawLines"/>.</summary>
+	public bool HasLines = true;
 
 	/// <summary>What it says of <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
 	public bool HasCubeArrays = true;
@@ -175,6 +177,7 @@ public sealed class BlankDevice : RenderDevice
 	public override ulong MaxBufferSize => LargestBuffer;
 
 	public override bool CanClampDepth => HasDepthClamp;
+	public override bool CanDrawLines => HasLines;
 
 	public override bool CanReadCubeArrays => HasCubeArrays;
 
@@ -463,6 +466,30 @@ public sealed class BlankDevice : RenderDevice
 	{
 		Called();
 		return Find(texture.Value, "read of a texture") is null ? null : new byte[width * height * 4];
+	}
+
+	/// <summary>Those that were begun and not disposed.</summary>
+	public readonly List<TextureRead> Reads = [];
+
+	/// <summary>Whether reads end that were begun. While it is false, the pixels are on their way.</summary>
+	public bool ReadsEnd = true;
+
+	private sealed class BlankRead(BlankDevice device, byte[]? pixels) : TextureRead
+	{
+		public override bool IsDone(out byte[]? result)
+		{
+			result = device.ReadsEnd ? pixels : null;
+			return device.ReadsEnd;
+		}
+
+		public override void Dispose() => Assert.True(device.Reads.Remove(this));
+	}
+
+	protected override TextureRead BeginRead(TextureId texture, int width, int height)
+	{
+		BlankRead read = new(this, Read(texture, width, height));
+		Reads.Add(read);
+		return read;
 	}
 
 	protected override void StartFrame()

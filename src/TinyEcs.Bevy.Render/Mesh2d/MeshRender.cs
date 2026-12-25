@@ -314,7 +314,7 @@ internal readonly struct Kind2d<T> : IMaterialKind<T> where T : struct, IMateria
 	public static MaterialTraits Traits(in T material)
 	{
 		var alpha = material.AlphaMode;
-		return new() { Alpha = (AlphaKind)alpha.Kind, Threshold = alpha.Threshold };
+		return new() { Alpha = (AlphaKind)alpha.Kind, Threshold = alpha.Threshold, Lines = typeof(T) == typeof(Wireframe2dMaterial) };
 	}
 
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
@@ -382,7 +382,8 @@ internal sealed class MaterialDrawer<T> : IDrawer, IDisposable where T : struct,
 		var material = _materials[(uint)(batch[0].Group >> 32)];
 		var blend = material.Traits.Alpha == AlphaKind.Blend ? BlendMode.BlendStraightWithDepth : BlendMode.Opaque;
 		if (_instances.Buffer.IsNull || !_materials.TryGetPipeline(
-			new(_vertexShader, _fragmentShader, _materials.Defines[(int)material.Traits.Alpha], _materials.Layout, pass.Format, pass.Samples, blend), out var pipeline))
+			new(_vertexShader, _fragmentShader, _materials.Defines[(int)material.Traits.Alpha], _materials.Layout, pass.Format, pass.Samples, blend,
+				DepthBias: material.Traits.Lines ? 1 : 0, Lines: material.Traits.Lines), out var pipeline))
 			return;
 
 		pass.State.SetPipeline(pipeline);

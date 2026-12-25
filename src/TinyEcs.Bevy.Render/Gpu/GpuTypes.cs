@@ -388,7 +388,7 @@ public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexA
 /// <param name="Defines">What was defined for <c>#ifdef</c>.</param>
 public readonly record struct ShaderStage(string Label, string? Name, string Source, string[] Defines);
 
-/// <summary>A pipeline to make. It draws triangles into one colour target or two, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
+/// <summary>A pipeline to make. It draws triangles, or their edges, into one colour target or two, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
 /// <param name="Vertex">The vertex shader.</param>
 /// <param name="Fragment">The fragment shader. With <see cref="BlendMode.DepthOnly"/> it only discards, if anything, and may return a sample mask; <c>default</c> is none.</param>
 /// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
@@ -402,9 +402,10 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 /// <param name="ClampsDepth">Whether what is in front of the near plane or beyond the far one is drawn with the depth of that plane, not cut off. Only when <see cref="RenderDevice.CanClampDepth"/>.</param>
 /// <param name="Custom">Used instead of <paramref name="Blend"/>, which only says then that there is a colour target.</param>
 /// <param name="SecondFormat">Format of <see cref="PassDescriptor.Second"/>, which gets <c>@location(1)</c> and never blends; <see cref="TextureFormat.None"/> without one. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
+/// <param name="Lines">Whether only the edges of its triangles are drawn, one pixel wide, and moved towards the camera by the slope of the triangle beside <paramref name="DepthBias"/>. Only when <see cref="RenderDevice.CanDrawLines"/>.</param>
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
 	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false,
-	CustomBlend? Custom = null, TextureFormat SecondFormat = TextureFormat.None);
+	CustomBlend? Custom = null, TextureFormat SecondFormat = TextureFormat.None, bool Lines = false);
 
 /// <summary>A pipeline with a compute shader to make.</summary>
 /// <param name="Shader">The shader.</param>

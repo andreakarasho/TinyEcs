@@ -2744,4 +2744,114 @@ public class DocExamples
 		Assert.Equal(5, app.GetWorld().Get<GlobalTransform>(entity).Translation.X);
 		Assert.Equal(0, changes);
 	}
+
+	[Fact]
+	public void Screenshots()
+	{
+		using var h = new RenderHarness(device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new InputPlugin());
+		var before = Directory.GetCurrentDirectory();
+		var folder = Directory.CreateTempSubdirectory("doc").FullName;
+		app.GetWorld().Entity().Set(new Window { LogicalSize = new(20, 10), Handle = new(WindowSystem.Win32, 1, 1) }).Set<PrimaryWindow>();
+		var minimap = h.Target;
+		var average = -1.0;
+		try
+		{
+			Directory.SetCurrentDirectory(folder);
+			app.AddSystem((Res<KeyboardInput> keyboard, Commands commands) =>
+			{
+				if (keyboard.Value.IsPressedOnce(KeyCode.F12))
+					commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe(Screenshot.SaveToDisk("shot.png"));
+			})
+			.InStage(Stage.Update).Build();
+			app.RunSystemOnce((Commands commands) =>
+			{
+				commands.Spawn().Insert(Screenshot.Image(minimap)).Observe((On<ScreenshotCaptured> captured) =>
+				{
+					var image = captured.Event.Image;
+					average = image.Data!.Average(value => value);
+				});
+			});
+			app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.F12], true);
+			app.GetResource<KeyboardInput>().Update(0);
+			h.Frame();
+			h.Frame();
+			Assert.Equal(0, average);
+			Assert.Equal((20, 10), (Image.FromFile("shot.png").Width, Image.FromFile("shot.png").Height));
+			Assert.Empty(h.Errors);
+		}
+		finally
+		{
+			Directory.SetCurrentDirectory(before);
+			Directory.Delete(folder, true);
+		}
+	}
+
+	[Fact]
+	public void CamerasToLookAroundWith()
+	{
+		var app = NewApp();
+		app.AddPlugin(new FreeCameraPlugin()).AddPlugin(new PanCameraPlugin());
+		app.RunSystemOnce((Commands commands) =>
+		{
+			commands.Spawn().Insert(new Camera3d()).Insert(new FreeCamera { WalkSpeed = 10 }).Insert(Transform.FromXYZ(0, 2, 8));
+			commands.Spawn().Insert(new Camera2d()).Insert(new PanCamera { ZoomTarget = ZoomTarget.Cursor });
+		});
+		app.GetResource<Time>().Frame = 0.1f;
+		app.GetResource<KeyboardInput>().SetSnapshot([KeyCode.W], true);
+		app.GetResource<KeyboardInput>().Update(0);
+		app.Update();
+		Assert.Equal(new(0, 2, 7), app.GetWorld().Get<Transform>(Only<FreeCamera>(app)).Translation);
+		Assert.Equal(new(0, 50, 0), app.GetWorld().Get<Transform>(Only<PanCamera>(app)).Translation);
+	}
+
+	[Fact]
+	public void TheFrameRate()
+	{
+		using var h = new RenderHarness(device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto });
+		app.AddPlugin(new FpsOverlayPlugin
+		{
+			Config = new FpsOverlayConfig
+			{
+				TextConfig = new TextFont { Size = 24 },
+				FrameTimeGraphConfig = FrameTimeGraphConfig.Target(144),
+			},
+		});
+		app.GetResource<Time>().Frame = 0.01f;
+		h.Frame();
+		h.Frame();
+		foreach (var (_, text) in app.GetWorld().Query<Data<Text>>())
+			Assert.Equal("FPS: 100.00", text.Ref.Value);
+		app.GetResource<FpsOverlayConfig>().Enabled = false;
+		h.Frame();
+		foreach (var (_, node) in app.GetWorld().Query<Data<UI.Node>, With<Text>>())
+			Assert.Equal(Display.None, node.Ref.Display);
+		Assert.Empty(h.Errors);
+	}
+
+	[Fact]
+	public void Wireframes()
+	{
+		using var h = new RenderHarness(plugins: with => with.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
+		var mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid());
+		var tree = h.Spawn(new Mesh3d { Mesh = mesh });
+		var other = h.Spawn(new Mesh3d { Mesh = mesh });
+		app.AddSystem((Commands commands) => { commands.Entity(tree).Insert<Wireframe>().Insert(new WireframeColor { Color = Color.Green }); }).InStage(Stage.Startup).Build();
+		h.Frame();
+		Color ColorOf(ulong entity) => app.GetResource<Assets<WireframeMaterial>>().TryGet(h.Get<MeshMaterial3d<WireframeMaterial>>(entity).Material, out var material) ? material.Color : default;
+		Assert.Equal(Color.Green, ColorOf(tree));
+		Assert.False(app.GetWorld().Has<MeshMaterial3d<WireframeMaterial>>(other));
+
+		var config = app.GetResource<WireframeConfig>();
+		config.Global = true;
+		config.DefaultColor = Color.Srgb(1, 1, 0);
+		h.Frame();
+		Assert.Equal((Color.Green, Color.Srgb(1, 1, 0)), (ColorOf(tree), ColorOf(other)));
+		Assert.Empty(h.Errors);
+	}
 }

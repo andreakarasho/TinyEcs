@@ -1,11 +1,26 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace TinyEcsRender;
+namespace TinyEcs.Bevy.Render;
+
+public sealed partial class Image
+{
+	/// <summary>Writes a picture as a PNG file, with its alpha and its bytes as they are: <see cref="FromFile"/> gives the same ones. A file of that name is replaced.</summary>
+	/// <exception cref="InvalidOperationException">It is no picture of four bytes for each pixel, or has no <see cref="Data"/>, as a render target: <see cref="Screenshot"/> gives an image that has.</exception>
+	public void SavePng(string path)
+	{
+		if (IsCube || ArrayLayers is not null || Width <= 0 || Height <= 0 || Data?.Length != (long)Width * Height * 4 || Format is not (ImageFormat.Rgba8UnormSrgb or ImageFormat.Rgba8Unorm))
+			throw new InvalidOperationException("Only a picture with four bytes for each pixel, and with all of them in its Data, can be written as PNG.");
+		Png.Write(path, Data, Width);
+	}
+}
 
 /// <summary>Writes RGBA8 pixels as a PNG file.</summary>
-static class Png
+internal static class Png
 {
+	// Of each byte, for the CRC.
+	private static readonly uint[] s_sums = Sums();
+
 	public static void Write(string path, byte[] rgba, int width)
 	{
 		var row = width * 4;
@@ -31,29 +46,6 @@ static class Png
 		Chunk(file, "IEND"u8, []);
 	}
 
-	/// <summary>False when <paramref name="write"/> cannot write the screenshot, which is printed.</summary>
-	public static bool TryWrite(string path, Action write)
-	{
-		try
-		{
-			write();
-			return true;
-		}
-		catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-		{
-			Console.Error.WriteLine($"Cannot write the screenshot '{path}': {e.Message}");
-			return false;
-		}
-	}
-
-	/// <summary>Throws when the file could not be written. What it holds stays, and a new one is not left behind.</summary>
-	public static void CheckWritable(string path)
-	{
-		var exists = File.Exists(path);
-		File.OpenHandle(path, exists ? FileMode.Open : FileMode.CreateNew, FileAccess.Write, FileShare.None,
-			exists ? FileOptions.None : FileOptions.DeleteOnClose).Dispose();
-	}
-
 	private static void Chunk(Stream file, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
 	{
 		Span<byte> number = stackalloc byte[4];
@@ -65,14 +57,23 @@ static class Png
 		file.Write(number);
 	}
 
-	private static uint Crc(uint crc, ReadOnlySpan<byte> data)
+	internal static uint Crc(uint crc, ReadOnlySpan<byte> data)
 	{
 		foreach (var b in data)
-		{
-			crc ^= b;
-			for (var bit = 0; bit < 8; bit++)
-				crc = (crc & 1) != 0 ? crc >> 1 ^ 0xEDB88320 : crc >> 1;
-		}
+			crc = crc >> 8 ^ s_sums[(byte)(crc ^ b)];
 		return crc;
+	}
+
+	private static uint[] Sums()
+	{
+		var sums = new uint[256];
+		for (var i = 0u; i < 256; i++)
+		{
+			var sum = i;
+			for (var bit = 0; bit < 8; bit++)
+				sum = (sum & 1) != 0 ? sum >> 1 ^ 0xEDB88320 : sum >> 1;
+			sums[i] = sum;
+		}
+		return sums;
 	}
 }
