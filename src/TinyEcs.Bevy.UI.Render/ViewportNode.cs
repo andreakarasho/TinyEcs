@@ -6,7 +6,7 @@ namespace TinyEcs.Bevy.UI.Render;
 /// <summary>
 /// Component: a <see cref="Node"/> that shows what a camera draws to an image. The image gets the size of the node, in pixels of the output, and
 /// the node a <see cref="UiImage"/> with it. A camera without an image as its <see cref="Camera.Target"/> is left alone. The camera sees another
-/// size a frame after the node got it. Of several nodes with one camera, the last whose size changed gives it. The pointer over the node is not passed on to what the camera shows.
+/// size a frame after the node got it. Of several nodes with one camera, the last whose size changed gives it. What the camera shows is under the pointer too, after the node: see <see cref="PickingPlugin"/>.
 /// </summary>
 public struct ViewportNode
 {

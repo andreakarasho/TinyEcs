@@ -106,6 +106,8 @@ public sealed class PointerHits
 		/// <summary>The <see cref="HitData.Depth"/>, or what it was before it was rounded.</summary>
 		public double Depth;
 		public int Number;
+		/// <summary>The <see cref="PointerRays.Entry.Node"/> that it is seen through.</summary>
+		public ulong Node;
 	}
 
 	internal readonly List<Entry> Entries = [];
@@ -121,8 +123,8 @@ public sealed class PointerHits
 	/// <param name="order">What has a higher one is in front of all with a lower one. That of the world is the <see cref="Camera.Order"/>, that of the UI is above all.</param>
 	public void Add(PointerId pointer, ulong entity, in HitData hit, float order) => Add(pointer, entity, hit, order, 0, hit.Depth);
 
-	internal void Add(PointerId pointer, ulong entity, in HitData hit, float order, int turn, double depth)
-		=> Entries.Add(new() { Pointer = pointer, Entity = entity, Hit = hit, Order = order, Turn = turn, Depth = depth, Number = Entries.Count });
+	internal void Add(PointerId pointer, ulong entity, in HitData hit, float order, int turn, double depth, ulong node = 0)
+		=> Entries.Add(new() { Node = node, Pointer = pointer, Entity = entity, Hit = hit, Order = order, Turn = turn, Depth = depth, Number = Entries.Count });
 
 	// Of equal ones the first added is in front.
 	internal void Sort() => Entries.Sort(static (a, b) => a.Order != b.Order ? b.Order.CompareTo(a.Order)
@@ -185,6 +187,8 @@ public static class PickingSystems
 {
 	/// <summary>Finds the cameras that the pointer is over.</summary>
 	internal static readonly SystemSet Rays = new("picking:rays");
+	/// <summary>The UI, which adds rays for the cameras that its nodes show.</summary>
+	internal static readonly SystemSet Ui = new("picking:ui");
 	/// <summary>Fills <see cref="PointerHits"/>.</summary>
 	public static readonly SystemSet Backend = new("picking:backend");
 	/// <summary>Settles the <see cref="HoverMap"/>, and sends the events.</summary>
@@ -214,9 +218,10 @@ public struct PickingPlugin : IPlugin
 			app.AddResource(new PickingSettings());
 
 		app.AddStage(PickingStage).After(Stage.PostUpdate).Before(Stage.Last);
-		app.ConfigureSets(PickingSystems.Rays, PickingSystems.Backend, PickingSystems.Hover).Chain();
+		app.ConfigureSets(PickingSystems.Rays, PickingSystems.Ui, PickingSystems.Backend, PickingSystems.Hover).Chain();
 		// A chain does not reach across a set without systems.
-		app.ConfigureSets(PickingSystems.Rays).Before(PickingSystems.Hover);
+		app.ConfigureSets(PickingSystems.Rays).Before(PickingSystems.Backend).Before(PickingSystems.Hover);
+		app.ConfigureSets(PickingSystems.Ui).Before(PickingSystems.Hover);
 
 		app.AddSystem((
 			Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
@@ -226,7 +231,7 @@ public struct PickingPlugin : IPlugin
 			pointers.Value.Update(mouse.Value, touches.Value, settings.Value.IsEnabled);
 			rays.Value.Entries.Clear();
 			foreach (ref readonly var pointer in pointers.Value.Iter())
-				rays.Value.Find(cameras, pointer, PrimaryOf(primary), clear.Value.Value);
+				rays.Value.Find(cameras, pointer.Pointer, new() { Window = pointer.Window }, pointer.Position, PrimaryOf(primary), clear.Value.Value);
 		})
 			.InStage(PickingStage).InSet(PickingSystems.Rays).Build();
 
@@ -253,6 +258,8 @@ internal sealed class PointerRays
 	{
 		public PointerId Pointer;
 		public ulong Camera;
+		/// <summary>The <c>ViewportNode</c> through which the pointer gets there; 0 when it is over what is drawn to the window.</summary>
+		public ulong Node;
 		public int Order, Spawned;
 		/// <summary>How many cameras of the same order draw before it.</summary>
 		public int Turn;
@@ -271,22 +278,26 @@ internal sealed class PointerRays
 
 	/// <param name="cameras">All.</param>
 	/// <param name="pointer">One of them.</param>
-	/// <param name="primary">The primary one, or 0.</param>
+	/// <param name="target">What it is over: a window, or an image that a node shows.</param>
+	/// <param name="at">Where in that, in logical pixels.</param>
+	/// <param name="primary">The primary window, or 0.</param>
 	/// <param name="clear">Of cameras that do not choose their own.</param>
-	public void Find(Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras, in PointerLocations.Location pointer, ulong primary, Color clear)
+	/// <param name="node">That node.</param>
+	public void Find(Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras, PointerId pointer, in RenderTarget target, Vector2 at,
+		ulong primary, Color clear, ulong node = 0)
 	{
-		var (at, first) = (pointer.Position, Entries.Count);
+		var first = Entries.Count;
 		foreach (var (entity, cameraPtr, global, layers, spawned) in cameras)
 		{
 			ref readonly var camera = ref cameraPtr.Ref;
 			var within = at - camera.LogicalViewportOffset;
-			if (!camera.Draws || camera.Kind == Camera.Marker.None || camera.Target.Image != default || !RenderTarget.IsSameWindow(camera.Target.Window, pointer.Window, primary)
+			if (!camera.Draws || camera.Kind == Camera.Marker.None || camera.Target.Image != target.Image || target.Image == default && !RenderTarget.IsSameWindow(camera.Target.Window, target.Window, primary)
 				|| !(within.X >= 0 && within.Y >= 0 && within.X < camera.LogicalViewportSize.X && within.Y < camera.LogicalViewportSize.Y)
 				|| camera.ViewportToWorld(global.Ref, at, out var length) is not { } ray)
 				continue;
 			Entries.Add(new()
 			{
-				Pointer = pointer.Pointer, Camera = entity.Ref, Order = camera.Order, Spawned = spawned.IsValid() ? spawned.Ref.Number : 0,
+				Pointer = pointer, Node = node, Camera = entity.Ref, Order = camera.Order, Spawned = spawned.IsValid() ? spawned.Ref.Number : 0,
 				Ray = ray, Length = length, Layers = layers.IsValid() ? layers.Ref : new(), Frustum = camera.Frustum, Is3d = camera.Is3d,
 				Covers = camera.ClearColor.Kind switch { ClearColorConfig.Mode.None => false, ClearColorConfig.Mode.Custom => camera.ClearColor.Color.A >= 1, _ => clear.A >= 1 },
 			});

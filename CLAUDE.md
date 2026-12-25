@@ -427,7 +427,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
 
 **Picking** (`Render/Picking`, `Pbr/MeshPicking.cs`, `Pbr/MeshRayCast.cs`, `docs/render.md` "Picking"):
-- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `PickingSystems.Backend` fills `PointerHits` → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events. The UI's backend is in `UiRenderPlugin`, and runs when there are `PointerHits`.
+- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `Ui` (in `UiRenderPlugin`, when there are `PointerHits`), which adds the rays through a `ViewportNode` → `PickingSystems.Backend` fills `PointerHits`, with the `Node` of the ray → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events.
 - `RayMesh` tests triangles with one number per edge, the same from both sides of it but for its sign: no `Vector3.Cross`, no fused multiplications there, or rays fall between triangles (`NoRayFallsBetweenTwoTriangles`).
 - `MeshCaster` bends as the shader does, joints and faces: when `SkinRender.cs`, `MorphRender.cs` or `mesh3d_vertex` change, change it too (`BentByJointsAndWithAFace`).
 

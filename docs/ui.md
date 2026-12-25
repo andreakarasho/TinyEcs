@@ -293,7 +293,7 @@ commands.Spawn()
 - **The mouse and the fingers** are on the UI of the window that they are in. Where two of them lie over each other, the camera of the higher `Order` with something at
   that place has the pointer, then the UI without a camera; until a button that went down there is up it stays. There is one hovered element, and one focus. The arrows
   move the focus only inside of one surface, Tab through all.
-- **The UI of a camera that draws to an image** is under no pointer.
+- **The UI of a camera that draws to an image** is under no pointer, but for the events of picking in a [`ViewportNode`](render.md#a-camera-in-a-node).
 - All UI of a window is painted after its last camera, and that with a camera after that without one. In Bevy a camera of a higher order covers it. That of an image is painted after the last camera that draws to it.
 - While the camera is not active, or gone, or its window has no size, the nodes are not there.
 - **A host of its own** fills `UiSurface.Cameras` before the layout, and sets `UiLayoutContext.PointerCamera` and `MouseOrigin` with the pointer.
@@ -1036,7 +1036,7 @@ Not there:
 - `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
 - `OverflowClipMargin`, `GhostNode`, `Visibility` on a node (`Display.None` hides and takes no room).
 - Text that is underlined, struck through or has a background; images in a text.
-- The pointer in a `ViewportNode` does not reach what its camera shows.
+- Widgets in the UI of a camera that a `ViewportNode` shows: that UI gets the events of picking alone.
 
 ## Upgrading: renamed names
 

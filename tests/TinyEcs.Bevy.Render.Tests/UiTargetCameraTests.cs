@@ -1,5 +1,6 @@
 using System.Numerics;
 using TinyEcs.Bevy.Input;
+using TinyEcs.Bevy.Pbr;
 using TinyEcs.Bevy.UI;
 using TinyEcs.Bevy.UI.Paint;
 using TinyEcs.Bevy.UI.Render;
@@ -204,5 +205,168 @@ public sealed class UiTargetCameraPointerTests
 		Assert.Equal([there.ID], clicked);
 		Tap(20, 0);
 		Assert.Equal([there.ID, here.ID], clicked);
+	}
+}
+
+/// <summary>The mouse over a <see cref="ViewportNode"/> of 100 by 50 at (40, 20), whose camera sees 200 by 100, as the window has two pixels in a unit.</summary>
+public sealed class ViewportNodePointerTests
+{
+	private readonly App _app = new(new World(), ThreadingMode.Single);
+	private readonly ulong _camera;
+	private readonly EntityView _node, _behind;
+	private float _now;
+
+	public ViewportNodePointerTests()
+	{
+		World.Entity().Set(new Window { LogicalSize = new(200, 100), ScaleFactor = 2, Handle = new(WindowSystem.Win32, 1, 1) }).Set<PrimaryWindow>();
+		_app.AddPlugin(new CameraPlugin());
+		_app.AddResource(new Assets<Image>());
+		SpritePlugin.AddBounds(_app);
+		Mesh2dPlugin.AddBounds(_app);
+		Mesh3dBounds.AddTo(_app, new JointBoxes());
+		_app.AddResource(new Assets<StandardMaterial>());
+		MeshCaster.AddMaterial<StandardMaterial>(_app);
+		_app.AddPlugin(new SpritePickingPlugin());
+		_app.AddPlugin(new MeshPickingPlugin());
+		_app.AddPlugin(new UiRenderPlugin());
+		var image = _app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(1, 1));
+		// What the main camera sees is hidden by the node.
+		World.Entity().Set(new Camera2d());
+		World.Entity().Set(new Transform()).Set(Sprite.FromColor(Color.White, new(1000)));
+		_camera = World.Entity().Set(new Camera2d()).Set(new Camera { Order = -1, Target = new() { Image = image } }).Set(RenderLayers.Layer(1)).ID;
+		_behind = World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Width = Val.Px(200), Height = Val.Px(100) }).Set(new BackgroundColor(UiColor.Red));
+		_node = World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(40), Top = Val.Px(20), Width = Val.Px(100), Height = Val.Px(50) })
+			.Set(new GlobalZIndex(1)).Set(new BackgroundColor(UiColor.Blue)).Set(new ViewportNode { Camera = _camera });
+	}
+
+	private World World => _app.GetWorld();
+
+	private ulong Sprite_(float x, float y, float z = 0)
+		=> World.Entity().Set(Transform.FromXYZ(x, y, z)).Set(Sprite.FromColor(Color.White, new(20))).Set(RenderLayers.Layer(1)).ID;
+
+	private ulong[] Move(float x, float y, MouseButtons buttons = default)
+	{
+		for (var i = _now == 0 ? 4 : 1; i > 0; i--)
+		{
+			var mouse = _app.GetResource<MouseInput>();
+			mouse.SetSnapshot(new(x, y), buttons);
+			mouse.Update(_now += 16);
+			_app.Update();
+		}
+		return [.. _app.GetResource<HoverMap>().Hovered.ToArray().Select(hit => hit.Entity)];
+	}
+
+	[Fact]
+	public void WhatTheCameraShowsIsUnderThePointerWithTheNode()
+	{
+		// 60 to the right of the middle and 20 up, in pixels: 30 and 10 of the window.
+		var (sprite, below) = (Sprite_(60, 20, 1), Sprite_(70, 20));
+		Move(0, 0);
+		Assert.True(_app.GetResource<Assets<Image>>().TryGet(World.Get<Camera>(_camera).Target.Image, out var image));
+		Assert.Equal((200, 100), (image.Width, image.Height));
+		Assert.Equal([_node.ID, sprite], Move(90 + 30, 45 - 10));
+		Assert.True(_app.GetResource<HoverMap>().TryGet(sprite, out var hit));
+		Assert.Equal(_camera, hit.Camera);
+		Assert.Equal(60, hit.Position!.Value.X, 0.001f);
+		Assert.Equal(20, hit.Position!.Value.Y, 0.001f);
+		Assert.Equal([_node.ID, below], Move(90 + 37, 45 - 10));
+		// Nothing there, and nothing of what is behind the node.
+		Assert.Equal([_node.ID], Move(90, 45));
+		Assert.Equal([_behind.ID], Move(10, 10));
+
+		// One that is not to be there itself, and that shows what is behind it where its camera shows nothing.
+		_node.Set(Pickable.Ignore);
+		Assert.Equal([sprite], Move(90 + 30, 45 - 10));
+		Assert.Equal([_behind.ID], Move(90, 45));
+		// Turned: what was to the right is below.
+		_node.Unset<Pickable>();
+		_node.Set(new UiTransform { Rotation = MathF.PI / 2 });
+		Move(0, 0);
+		Assert.Equal([_node.ID, sprite], Move(90 + 10, 45 + 30));
+	}
+
+	[Fact]
+	public void ItIsClicked()
+	{
+		var sprite = Sprite_(0, 0);
+		var clicked = new List<ulong>();
+		_app.AddObserver<On<PointerClick>>(trigger => clicked.Add(trigger.EntityId));
+		Move(90, 45);
+		Move(90, 45, MouseButtons.Left);
+		Move(90, 45);
+		Assert.Equal([_node.ID, sprite], clicked);
+	}
+
+	[Fact]
+	public void TheUiOfTheCameraIsInFrontOfWhatItShows()
+	{
+		var sprite = Sprite_(0, 0);
+		var node = World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(80), Top = Val.Px(40), Width = Val.Px(20), Height = Val.Px(20) })
+			.Set(new BackgroundColor(UiColor.Red)).Set(new UiTargetCamera(_camera));
+		var pressed = 0;
+		_app.AddObserver<On<PointerPress>>(trigger => pressed += trigger.EntityId == node.ID ? 1 : 0);
+		Assert.Equal([_node.ID, node.ID], Move(88, 43));
+		Move(88, 43, MouseButtons.Left);
+		Assert.Equal(1, pressed);
+		Assert.Equal([_node.ID, sprite], Move(92, 47));
+	}
+
+	[Fact]
+	public void AMeshBehindASpriteOfTheSameImage()
+	{
+		var target = World.Get<Camera>(_camera).Target;
+		World.Get<Camera>(_camera).ClearColor = ClearColorConfig.None;
+		World.Entity().Set(Transform.FromXYZ(0, 0, 10)).Set(new Camera3d()).Set(new Camera { Order = -2, Target = target }).Set(RenderLayers.Layer(1));
+		var mesh = World.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = _app.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid(4, 4, 1)) }).Set(RenderLayers.Layer(1)).ID;
+		var sprite = Sprite_(0, 0);
+		Assert.Equal([_node.ID, sprite], Move(90, 45));
+		World.Set(sprite, new Pickable { ShouldBlockLower = false });
+		Assert.Equal([_node.ID, sprite, mesh], Move(90, 45));
+		Assert.Equal([_node.ID, mesh], Move(97, 45));
+	}
+
+	// As every node that has no background: programs of today click through it.
+	[Fact]
+	public void ANodeThatIsNoSurfaceForThePointerPassesNothingOn()
+	{
+		var sprite = Sprite_(0, 0);
+		_node.Unset<BackgroundColor>();
+		Assert.Equal([_behind.ID], Move(90, 45));
+		_node.Set(new UiContainsByBounds());
+		Move(90, 45);
+		Assert.Equal([_node.ID, sprite], Move(90, 45));
+	}
+
+	[Fact]
+	public void WarmFramesAllocateNothing()
+	{
+		Sprite_(0, 0);
+		World.Entity().Set(UiNode.Default with { Width = Val.Px(50), Height = Val.Px(50) }).Set(new BackgroundColor(UiColor.Red)).Set(new UiTargetCamera(_camera));
+		// At rest: each event of one that moves is made anew.
+		Move(90, 45);
+		Assert.Equal(0, WorkerBytes.OfWarmFrames(_app));
+		Assert.Equal(2, _app.GetResource<HoverMap>().Hovered.Length);
+	}
+
+	// A node on the UI of the very camera that it shows.
+	[Fact]
+	public void ANodeThatShowsItselfEnds()
+	{
+		var inner = World.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Width = Val.Percent(100), Height = Val.Percent(100) })
+			.Set(new BackgroundColor(UiColor.Red)).Set(new ViewportNode { Camera = _camera }).Set(new UiTargetCamera(_camera));
+		_node.Set(new UiTargetCamera(_camera));
+		Assert.Equal([_behind.ID], Move(90, 45));
+		_node.Unset<UiTargetCamera>();
+		Move(90, 45);
+		Assert.Equal([_node.ID, inner.ID], Move(90, 45));
+	}
+
+	[Fact]
+	public void ACameraThatIsGoneShowsNothing()
+	{
+		Sprite_(0, 0);
+		Move(90, 45);
+		World.Delete(_camera);
+		Assert.Equal([_node.ID], Move(90, 45));
 	}
 }

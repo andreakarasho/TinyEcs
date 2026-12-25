@@ -209,28 +209,36 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 		(_over, _wasOver, _within, _wasWithin) = (_wasOver, _over, _wasWithin, _within);
 		_over.Clear();
 		_within.Clear();
-		foreach (var entry in frame.Hits.Entries)
-		{
-			if (entry.Pointer != Pointer)
-				continue;
-			if (entry.Entity == 0)
-				break;
-			if (!_world.Exists(entry.Entity))
-				continue;
-			var pickable = pickables.TryGet(entry.Entity, out var row) ? Of(row) : default;
-			if (pickable.IsHoverable && Find(_over, entry.Entity) < 0)
-			{
-				_over.Add(new(entry.Entity, entry.Hit));
-				map.Entries.Add((entry.Entity, entry.Hit));
-				// What is there already has all above it there too.
-				for (var entity = entry.Entity; entity != 0 && Find(_within, entity) < 0; entity = ParentOf(entity))
-					_within.Add(new(entity, entry.Hit));
-			}
-			if (pickable.ShouldBlockLower)
-				break;
-		}
+		HoverIn(frame.Hits, 0);
 		if (map.Entries.Count > first)
 			map.Pointers.Add((Pointer, first, map.Entries.Count - first));
+
+		// What is seen through a node, or with 0 what is not; whether that hides what is behind the node.
+		bool HoverIn(PointerHits hits, ulong node)
+		{
+			foreach (var entry in hits.Entries)
+			{
+				if (entry.Pointer != Pointer || entry.Node != node)
+					continue;
+				if (entry.Entity == 0)
+					return true;
+				if (!_world.Exists(entry.Entity))
+					continue;
+				var pickable = pickables.TryGet(entry.Entity, out var row) ? Of(row) : default;
+				if (pickable.IsHoverable && Find(_over, entry.Entity) < 0)
+				{
+					_over.Add(new(entry.Entity, entry.Hit));
+					map.Entries.Add((entry.Entity, entry.Hit));
+					// What is there already has all above it there too.
+					for (var entity = entry.Entity; entity != 0 && Find(_within, entity) < 0; entity = ParentOf(entity))
+						_within.Add(new(entity, entry.Hit));
+				}
+				// Not from one node into the next: it may show itself.
+				if (node == 0 && HoverIn(hits, entry.Entity) || pickable.ShouldBlockLower)
+					return true;
+			}
+			return false;
+		}
 
 		static Pickable Of(View<Pickable> row)
 		{

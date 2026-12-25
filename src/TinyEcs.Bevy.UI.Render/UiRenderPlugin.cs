@@ -172,7 +172,8 @@ public sealed class UiRenderPlugin : IPlugin
 	{
 		app.AddStage(PickingPlugin.PickingStage).After(UiPlugin.UiStage).Before(Stage.Last);
 		app.AddSystem((UiGesturePick pick, Query<View<Pickable>> pickables, Query<View<Window>, With<PrimaryWindow>> primary, Res<PointerLocations> pointers, Res<UiLayoutContext> context,
-			Res<UiSurface> surface, ResMut<PointerHits> hits) =>
+			Res<UiSurface> surface, Query<View<ViewportNode, ComputedNode>> viewports, Query<View<Camera, GlobalTransform, RenderLayers, CameraSpawned>, Filter<Optional<RenderLayers>, Optional<CameraSpawned>>> cameras,
+			Res<ClearColor> clear, Res<Assets<Image>> images, ResMut<PointerRays> rays, ResMut<PointerHits> hits) =>
 		{
 			foreach (ref readonly var pointer in pointers.Value.Iter())
 			{
@@ -180,20 +181,59 @@ public sealed class UiRenderPlugin : IPlugin
 				if (pick.SurfaceAt(surface.Value, window, pointer.Position, target.Image == default && RenderTarget.IsSameWindow(target.Window, window, PickingPlugin.PrimaryOf(primary))) is not { } on)
 					continue;
 				var at = (pointer.Position - on.Position) * context.Value.MouseToLayout;
-				var hit = pick.TopmostAt(at, on.Camera);
-				for (var depth = 0; hit.Found; depth++)
+				AddHits(pointer.Pointer, on.Camera, at, 0);
+
+				void AddHits(PointerId pointer, ulong camera, Vector2 at, ulong node)
 				{
-					// Outside of a modal nothing is hit, but nothing behind it either.
-					hits.Value.Add(pointer.Pointer, hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity);
-					if (hit.ModalBlock || !pickables.TryGet(hit.Entity, out var row))
-						break;
-					row.Deconstruct(out PtrRO<Pickable> pickable);
-					if (pickable.Ref.ShouldBlockLower)
-						break;
-					hit = pick.Below(at, hit.PaintOrder, on.Camera);
+					var hit = pick.TopmostAt(at, camera);
+					for (var depth = 0; hit.Found; depth++)
+					{
+						// Outside of a modal nothing is hit, but nothing behind it either.
+						hits.Value.Add(pointer, hit.ModalBlock ? 0 : hit.Entity, new() { Depth = depth }, float.PositiveInfinity, 0, depth, node);
+						if (hit.ModalBlock)
+							break;
+						// Not from one node into the next: it may show itself.
+						if (node == 0 && viewports.TryGet(hit.Entity, out var shown))
+						{
+							shown.Deconstruct(out PtrRO<ViewportNode> viewport, out var box);
+							Enter(pointer, hit.Entity, viewport.Ref.Camera, (box.Ref.ToLocal(at) - box.Ref.Position) / box.Ref.Size);
+						}
+						if (!pickables.TryGet(hit.Entity, out var row))
+							break;
+						row.Deconstruct(out PtrRO<Pickable> pickable);
+						if (pickable.Ref.ShouldBlockLower)
+							break;
+						hit = pick.Below(at, hit.PaintOrder, camera);
+					}
+				}
+
+				// Where in the node: 0 to 1.
+				void Enter(PointerId pointer, ulong node, ulong camera, Vector2 part)
+				{
+					if (ImageOf(camera) is not { } image || !images.Value.TryGet(image, out var picture))
+						return;
+					var at = part * new Vector2(picture.Width, picture.Height);
+					rays.Value.Find(cameras, pointer, new() { Image = image }, at, 0, clear.Value.Value, node);
+					// The first that has something there, as in a window.
+					var before = hits.Value.Entries.Count;
+					for (var i = surface.Value.Cameras.Count - 1; i >= 0 && hits.Value.Entries.Count == before; i--)
+					{
+						var one = surface.Value.Cameras[i];
+						var within = at - one.Position;
+						if (ImageOf(one.Camera) == image && within.X >= 0 && within.Y >= 0 && within.X < one.MouseSize.X && within.Y < one.MouseSize.Y)
+							AddHits(pointer, one.Camera, within / one.MouseSize * one.LogicalSize, node);
+					}
 				}
 			}
-		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).RunIfResourceExists<PointerHits>().Build();
+
+			Handle<Image>? ImageOf(ulong camera)
+			{
+				if (!cameras.TryGet(camera, out var row))
+					return null;
+				row.Deconstruct(out PtrRO<Camera> of, out _, out _, out _);
+				return of.Ref.Target.Image == default ? null : of.Ref.Target.Image;
+			}
+		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Ui).RunIfResourceExists<PointerHits>().Build();
 	}
 
 	// One that is disposed is none: RenderPlugin leaves it so when it throws, and a game that has stopped drawing.

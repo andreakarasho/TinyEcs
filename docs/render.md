@@ -1532,6 +1532,13 @@ commands.Spawn()
 Give the camera a `RenderLayers` of its own when it is not to show what the others do. After the node changed its size, the camera is
 one frame behind.
 
+With [picking](#picking) the pointer reaches what the camera shows, meshes, sprites and texts, and hears of the node first: add `UiContainsByBounds` or a `BackgroundColor` to the
+node, or the pointer goes through it. All cameras that draw to the image count, as in a window. The `Position` and `Delta` of an event stay those in the window;
+`Hit` says where it is in the world. Bevy has a pointer of its own for that, with places in the image.
+
+- The [UI of such a camera](ui.md#uitargetcamera) gets the events of picking, `PointerClick` and the others, but not `UiClick`, `Interaction` or the wheel: a `Button` does not work there.
+- A `ViewportNode` that is shown in another one does not pass the pointer on.
+
 ### A material for a node
 
 `MaterialNode<T>` paints a node with a shader of your own, over its background and under its children. The material is a
@@ -1696,10 +1703,10 @@ tap may have another id.
 - **Texts** are hit in the box of their lines, also between the letters, and with their spans as one: the `Text2d` hears. Where `TextBounds` are empty they are not. Bevy does not pick a `Text2d`. At the same Z a text counts as in front of a sprite, and a sprite as in front of a tile map. Give a label `Pickable.Ignore` if a click is
   to go through it to what it names, or make it a child of that, to which the click goes up.
 - **Tile maps** are hit where they have a tile, by its alpha as a sprite; an `Opaque` one all over, but for what has no alpha. `TilemapChunk.TryGetTilePos` [says which](#tile-maps) for the `Position` of the hit.
-- **The UI** needs `UiRenderPlugin` alone, and only in a window, not in an image. It is in front of the world: nothing under a node with a
+- **The UI** needs `UiRenderPlugin` alone, and is hit in windows and through a [`ViewportNode`](#a-camera-in-a-node), not where an image is shown otherwise. It is in front of the world: nothing under a node with a
   `BackgroundColor`, a `Text`, a `UiCustom` or `UiContainsByBounds` is hit. Any other lets the pointer through, also one with nothing but a `UiImage` or a border: give it `UiContainsByBounds`. So does one with `UiPointerEventsNone`. Its own events, such as `UiClick`, stay as they are.
 - **Cameras** count by their `Order`, viewport and `RenderLayers`. One that clears its viewport with an opaque colour hides what cameras before it drew there, so a `Camera2d` over a 3D world needs
-  `ClearColorConfig.None`, as it does to show it. One that draws into an image is not looked through.
+  `ClearColorConfig.None`, as it does to show it. One that draws into an image is looked through only where a [`ViewportNode`](#a-camera-in-a-node) shows it.
 
 ### What can be picked
 
