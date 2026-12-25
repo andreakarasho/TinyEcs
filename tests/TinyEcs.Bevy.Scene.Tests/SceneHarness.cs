@@ -23,6 +23,9 @@ public struct Closed { public int Value; public int Level { get; private set; } 
 public struct Half { public int Value; private int _code; public static Half Of(int code) => new() { _code = code }; public override readonly string ToString() => $"{_code}"; }
 public struct Holder { public List<string>? Items; public readonly List<string> Notes; public Holder(List<string> notes) => Notes = notes; }
 public struct Computed { public int Value; public float Rest; public readonly bool IsLow => Value < 9; public readonly int[] Parts => [Value]; public readonly int Broken => throw new NotSupportedException(); }
+public struct Quiet { public int Value; [JsonIgnore] public int Cache; [JsonIgnore] public int Level { get; private set; } public static Quiet Of(int level) => new() { Cache = level, Level = level }; }
+public struct Bag { public int Value; public List<string> Items { get; } = []; public Bag() { } }
+public struct Picky { public int Value; }
 public struct Nest { private List<Nest>? _inner; public static Nest Of(List<Nest>? inner) => new() { _inner = inner }; public readonly List<Nest>? Get() => _inner; }
 public struct NestData { public List<Nest>? Inner; }
 public struct Tree { public List<Tree>? Branches; }
@@ -48,6 +51,9 @@ public sealed class Picture { public string Text = ""; }
 [JsonSerializable(typeof(Holder))]
 [JsonSerializable(typeof(Computed))]
 [JsonSerializable(typeof(Nest))]
+[JsonSerializable(typeof(Quiet))]
+[JsonSerializable(typeof(Bag))]
+[JsonSerializable(typeof(Picky))]
 [JsonSerializable(typeof(NestData))]
 [JsonSerializable(typeof(Score))]
 [JsonSerializable(typeof(Weather))]

@@ -184,7 +184,6 @@ public sealed class DynamicWorldBuilder
 	private void LeaveOutInstances()
 	{
 		_kept.Clear();
-		var worlds = _registry.App.HasResource<Assets<DynamicWorld>>() ? _registry.App.GetResource<Assets<DynamicWorld>>() : null;
 		// The outer ones first: they say what becomes of those in them.
 		var open = new PriorityQueue<ulong, int>();
 		HashSet<ulong> comeBack = [];
@@ -195,24 +194,24 @@ public sealed class DynamicWorldBuilder
 		}
 		while (open.TryDequeue(out var root, out _))
 		{
-			// The file brings the entity, but not this root.
-			if (_leftOut.Contains(root) && !comeBack.Contains(root))
+			// The file brings the entity, but not what this root has spawned.
+			var comesBack = comeBack.Contains(root);
+			if (_leftOut.Contains(root) && !comesBack)
 				continue;
 			if (!_world.Exists(root) || !_world.Has<RootState>(root) || _world.Get<RootState>(root) is not { Entities: { } instance } state)
 				continue;
-			// Another handle than that which it came from, or one without a file, does not bring it back.
-			if (_world.Get<DynamicWorldRoot>(root).World != state.World || _registry.PathOf(state.World) is null || worlds is null || !worlds.TryGet(state.World, out var world))
+			// The root is saved as it is now. Another handle than that which its instance came from, or one without a file, does not bring that back.
+			if (!comesBack && (_world.Get<DynamicWorldRoot>(root).World != state.World || _registry.PathOf(state.World) is null))
 			{
 				_kept.Add(root);
 				continue;
 			}
-			for (var i = 0; i < instance.Length; i++)
+			foreach (var entity in instance)
 			{
-				var entity = instance[i];
 				_leftOut.Add(entity);
 				_entities.Remove(entity);
-				// It may have spawned another one, which comes back if it was the file that said so and not the game.
-				if (_world.Exists(entity) && _world.Has<DynamicWorldRoot>(entity) && world.RootAt(i) == _world.Get<DynamicWorldRoot>(entity).World)
+				// It may have spawned another one. That comes back if it is of the file that is named in this one, whatever the game has done to the root since.
+				if (state.Roots is not null && state.Roots.TryGetValue(entity, out var file) && _world.Exists(entity) && _world.Has<RootState>(entity) && _world.Get<RootState>(entity).Path == file)
 				{
 					comeBack.Add(entity);
 					open.Enqueue(entity, DepthOf(entity));

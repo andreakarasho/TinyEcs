@@ -29,8 +29,12 @@ internal struct RootState
 {
 	/// <summary>The one that was spawned last, or could not be.</summary>
 	[JsonIgnore] public Handle<DynamicWorld> Tried;
-	/// <summary>The one that <see cref="Entities"/> came from, in its order.</summary>
+	/// <summary>The one that <see cref="Entities"/> came from.</summary>
 	[JsonIgnore] public Handle<DynamicWorld> World;
+	/// <summary>Its file, if it has one. The server forgets it when that is unloaded.</summary>
+	[JsonIgnore] public string? Path;
+	/// <summary>Those of <see cref="Entities"/> that the file makes a root, with the file that each names there.</summary>
+	[JsonIgnore] public Dictionary<ulong, string>? Roots;
 	public ulong[]? Entities;
 }
 
@@ -56,6 +60,12 @@ public struct WorldSerializationPlugin : IPlugin
 		app.RegisterAssetLoader(path => DynamicWorld.FromFile(path, registry), "scn", "json");
 		app.RequireComponent<DynamicWorldRoot, Transform>(() => new Transform());
 		app.RequireComponent<DynamicWorldRoot, RootState>();
+		// Those that are there already.
+		List<ulong> early = [];
+		foreach (var (entity, _) in app.GetWorld().Query<Data<DynamicWorldRoot>, Without<RootState>>())
+			early.Add(entity.Ref);
+		foreach (var root in early)
+			app.GetWorld().Set(root, new RootState());
 		app.AddObserver<OnInsert<DynamicWorldRoot>>(inserted => SpawnAnew(app.GetWorld(), inserted.EntityId));
 		app.AddStage(SpawnScene).After(Stage.Update).Before(Stage.PostUpdate);
 		// So a root that was despawned before in the stage is gone.
@@ -89,7 +99,7 @@ public struct WorldSerializationPlugin : IPlugin
 				// Last, as a file may name the root itself here.
 				foreach (var old in state.Entities ?? [])
 					commands.Entity(old).Despawn();
-				(state.World, state.Entities) = (handle, [.. entities.Values]);
+				state = new() { Tried = handle, World = handle, Path = app.GetResource<TypeRegistry>().PathOf(handle), Entities = [.. entities.Values], Roots = world.RootsIn(entities) };
 			}
 			catch (InvalidDataException e)
 			{

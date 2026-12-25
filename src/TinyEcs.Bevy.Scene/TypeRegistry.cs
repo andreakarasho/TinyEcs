@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using System.Collections;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -94,8 +94,6 @@ public sealed class TypeRegistry
 
 	// What a handle or an entity that cannot be written is reported to, while a thread writes.
 	[ThreadStatic] internal static Action<string>? Warn;
-	/// <summary>Set when a converter wrote something. It may leave out what it likes, as whether a timer has just finished.</summary>
-	[ThreadStatic] internal static bool Converted;
 
 	private readonly App _app;
 	private readonly HashSet<Type> _tags = [];
@@ -200,29 +198,44 @@ public sealed class TypeRegistry
 			throw new InvalidOperationException($"Nothing of {info.Type.Name} would be written, as it has no public fields: call {nameof(TypeRegistryExtensions.RegisterConverter)} for it, or the method that registers the types of its library.");
 	}
 
-	/// <summary>What of a value was not in the JSON that its copy was read from; null when nothing is known to be lost. There is no other way to see it without reflection.</summary>
+	/// <summary>
+	/// A public member that a copy, read from the JSON of a value, has lost; null when there is none. Only what can be seen without reflection and without crying wolf: not private fields, and not what
+	/// is in the members.
+	/// </summary>
 	internal string? FindLoss<T>(T value, T copy) where T : notnull
 	{
 		List<JsonPropertyInfo>? unset;
 		lock (_converters)
 			_unset.TryGetValue(typeof(T), out unset);
-		try
+		foreach (var member in unset ?? [])
 		{
-			foreach (var member in unset ?? [])
+			try
 			{
-				var (before, after) = (member.Get!(value), member.Get(copy));
-				if (before is not null && (after is null || before is ValueType or string && !before.Equals(after)))
+				if (IsLost(member.Get!(value), member.Get(copy)))
 					return $"its {member.Name} does not come back: a member needs a public setter or a parameter of the constructor";
 			}
-			// Two copies of a list are never equal.
-			if (!Converted && !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && !EqualityComparer<T>.Default.Equals(value, copy))
-				return "it does not come back as it was. A private field is not written";
-		}
-		catch (Exception)
-		{
-			// A property that throws, or a type that cannot be compared.
+			catch (Exception)
+			{
+				// A property that throws.
+			}
 		}
 		return null;
+	}
+
+	private static bool IsLost(object? before, object? after) => before switch
+	{
+		null => false,
+		ValueType or string => !before.Equals(after),
+		// Two lists are never equal, and one that is computed may be another each time.
+		IEnumerable items => HasAny(items) && !(after is IEnumerable others && HasAny(others)),
+		_ => after is null,
+	};
+
+	private static bool HasAny(IEnumerable items)
+	{
+		foreach (var _ in items)
+			return true;
+		return false;
 	}
 
 	internal string? PathOf<T>(Handle<T> handle) where T : notnull
@@ -250,12 +263,7 @@ internal sealed class DataConverter<T, TData>(TypeRegistry registry, JsonTypeInf
 {
 	public override bool HandleNull => true;
 	public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => from(JsonSerializer.Deserialize(ref reader, registry.Resolve(json))!);
-
-	public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
-	{
-		TypeRegistry.Converted = true;
-		JsonSerializer.Serialize(writer, to(value), registry.Resolve(json));
-	}
+	public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, to(value), registry.Resolve(json));
 }
 
 /// <summary>A type that may be in a <see cref="DynamicWorld"/>.</summary>
@@ -318,8 +326,15 @@ internal abstract class RegisteredType<T> : RegisteredType where T : notnull
 
 		public override string? FindLoss()
 		{
-			TypeRegistry.Converted = false;
-			return type._registry.FindLoss(_value, type.Parse(JsonSerializer.SerializeToElement(_value, type._registry.Resolve(type._json))));
+			var json = JsonSerializer.SerializeToElement(_value, type._registry.Resolve(type._json));
+			try
+			{
+				return type._registry.FindLoss(_value, type.Parse(json));
+			}
+			catch (Exception e)
+			{
+				return $"it cannot be read back, nor can what is saved with it: {e.Message}";
+			}
 		}
 
 		public override void Map(Func<ulong, ulong> map)

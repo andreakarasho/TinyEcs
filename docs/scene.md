@@ -139,13 +139,13 @@ A type with private fields only would come back empty, so building the scene thr
 app.RegisterConverter(GameJson.Default.Int32, (Money money) => money.Cents, Money.FromCents);   // with [JsonSerializable(typeof(int))]
 ```
 
-Lost are `public readonly` fields, properties with a `private set`, and private fields beside public ones. As there is no reflection, a type cannot be asked for them. So `Build` reads the first 16 values
-of each type back, and a value that has lost something is in `Warnings`, once for a type: `The entity 5, game.Health: its Seed does not come back`. Two things it does not find:
+Lost are `public readonly` fields, properties without a public setter, and private fields beside public ones. As there is no reflection, a type cannot be asked for them. So `Build` reads the first 16 values
+of each type back, and a public member that has not come back is in `Warnings`, once for a type: `The entity 5, game.Health: its Seed does not come back`.
 
-- a private field in a component that also has a reference in it (a `string`, a list), or a type with a converter, a timer or a handle;
-- one that has its default value in those 16.
-
-`[JsonIgnore]` on a public member says that it is meant to be lost.
+- **It does not find** private fields, members of a struct or class inside of the component, such as a `public readonly` field there, and what has its default value in those 16.
+- It is wrong about a property that gives something else each time, as one that asks for the time, and about one of a type like `Memory<T>`. `[JsonIgnore]` on the member says that nothing is to be said.
+- So the `from` of a converter, and setters, run while saving too. If one throws there, that is a warning and the scene is made, but it cannot be read again. Only for a component whose entities are mapped does
+  `Build` throw, as it has to be read for that.
 
 ### Entities in components
 
@@ -238,6 +238,7 @@ When an entity with a `DynamicWorldRoot` is taken, what that has spawned is left
 
 - They are also saved when the file does not bring them again: when the handle in the component is another one by now or none, or one that was made in code or unloaded. If the root spawns something later, that
   takes their place, as it would have without saving. This is so too when the game was saved while another file was loading.
+- In an instance inside of an instance, the outer file brings all of it again, also when the game has changed, unloaded or removed the inner root since. What another file has spawned there in its place is saved.
 - An entity that the game has put below one of an instance loses its parent, with a warning: that comes from the file, and nothing in the savegame can name it. Its `Transform` is one of the world then.
   Put it below the root, which is saved.
 

@@ -496,11 +496,29 @@ public class DynamicWorldTests : SceneHarness
 		Assert.NotEqual(0, refused);
 	}
 
+	// It is found while saving, and the game is told; but the rest is worth more than nothing.
+	[Fact]
+	public void WhatCannotBeReadBackDoesNotStopTheSave()
+	{
+		var app = NewApp();
+		app.RegisterConverter(TestJson.Default.Int32, (Picky picky) => picky.Value, value => value < 0 ? throw new FormatException("below 0") : new Picky { Value = value });
+		app.RegisterType("Picky", TestJson.Default.Picky);
+		var one = Entity(app);
+		app.GetWorld().Set(one, new Picky { Value = -1 });
+		app.GetWorld().Set(one, new Health { Value = 3 });
+		var scene = Take(app, one).Build();
+		Assert.Equal($"The entity {one}, Picky: it cannot be read back, nor can what is saved with it: below 0", Assert.Single(scene.Warnings));
+		Assert.Contains("\"Picky\": -1", scene.Serialize());
+	}
+
 	// Each only once, however many entities have it.
 	[Theory]
 	[InlineData(typeof(Sealed), "its Seed does not come back: a member needs a public setter or a parameter of the constructor")]
 	[InlineData(typeof(Closed), "its Level does not come back")]
-	[InlineData(typeof(Half), "it does not come back as it was. A private field is not written")]
+	[InlineData(typeof(Bag), "its Items does not come back")]
+	// Nothing without reflection finds a private field, so nothing is said.
+	[InlineData(typeof(Half), null)]
+	[InlineData(typeof(Quiet), null)]
 	[InlineData(typeof(Holder), "its Notes does not come back")]
 	[InlineData(typeof(Computed), null)]
 	[InlineData(typeof(Skill), null)]
@@ -508,7 +526,8 @@ public class DynamicWorldTests : SceneHarness
 	{
 		var app = NewApp();
 		app.RegisterType("Sealed", TestJson.Default.Sealed).RegisterType("Closed", TestJson.Default.Closed).RegisterType("Half", TestJson.Default.Half)
-			.RegisterType("Holder", TestJson.Default.Holder).RegisterType("Computed", TestJson.Default.Computed);
+			.RegisterType("Holder", TestJson.Default.Holder).RegisterType("Computed", TestJson.Default.Computed)
+			.RegisterType("Quiet", TestJson.Default.Quiet).RegisterType("Bag", TestJson.Default.Bag);
 		var (world, all) = (app.GetWorld(), new[] { Entity(app), Entity(app), Entity(app) });
 		foreach (var one in all)
 		{
@@ -518,6 +537,14 @@ public class DynamicWorldTests : SceneHarness
 				world.Set(one, Closed.Of(3));
 			else if (type == typeof(Half))
 				world.Set(one, Half.Of(3));
+			else if (type == typeof(Quiet))
+				world.Set(one, Quiet.Of(3));
+			else if (type == typeof(Bag))
+			{
+				var bag = new Bag();
+				bag.Items.Add("a");
+				world.Set(one, bag);
+			}
 			else if (type == typeof(Holder))
 				world.Set(one, new Holder(["a"]) { Items = ["b"] });
 			else if (type == typeof(Computed))
@@ -530,8 +557,8 @@ public class DynamicWorldTests : SceneHarness
 			}
 		}
 		// The first has nothing to lose.
-		if (type == typeof(Half))
-			world.Set(all[0], Half.Of(0));
+		if (type == typeof(Bag))
+			world.Set(all[0], new Bag());
 		var warnings = Take(app, all).Build().Warnings;
 		if (warning is null)
 			Assert.Empty(warnings);

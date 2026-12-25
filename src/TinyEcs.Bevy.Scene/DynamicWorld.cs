@@ -133,18 +133,36 @@ public sealed class DynamicWorld
 		var world = new DynamicWorld(registry, resources, [.. entities], []);
 		world.CheckParents();
 		world.CheckValues();
+		world.CleanRoots();
 		return world;
 	}
 
-	/// <summary>What a <see cref="DynamicWorldRoot"/> in it has, by the place of its entity.</summary>
-	internal Handle<DynamicWorld> RootAt(int index)
+	/// <summary>The files that a <see cref="DynamicWorldRoot"/> in it names, by the entities that were spawned; null when there is none.</summary>
+	internal Dictionary<ulong, string>? RootsIn(IReadOnlyDictionary<int, ulong> spawned)
 	{
-		foreach (var (type, json) in _entities[index].Components)
+		Dictionary<ulong, string>? roots = null;
+		foreach (var entity in _entities)
 		{
-			if (type is ComponentType<DynamicWorldRoot> root)
-				return root.Parse(json).World;
+			foreach (var (type, json) in entity.Components)
+			{
+				if (type.Type == typeof(DynamicWorldRoot) && json.TryGetProperty(nameof(DynamicWorldRoot.World), out var path) && path.GetString() is { } file)
+					(roots ??= []).Add(spawned[entity.Id], file);
+			}
 		}
-		return default;
+		return roots;
+	}
+
+	/// <summary>Writes each path of a <see cref="DynamicWorldRoot"/> as <see cref="AssetServer.GetPath"/> does, so that those of the same file are equal.</summary>
+	private void CleanRoots()
+	{
+		foreach (var entity in _entities)
+		{
+			foreach (ref var entry in entity.Components.AsSpan())
+			{
+				if (entry.Type is ComponentType<DynamicWorldRoot> root)
+					entry = entry with { Json = root.Of(root.Parse(entry.Json)).ToJson(id => id) };
+			}
+		}
 	}
 
 	private static JsonElement Of(JsonElement json, JsonValueKind kind, string place)
