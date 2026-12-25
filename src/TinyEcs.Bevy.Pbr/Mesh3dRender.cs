@@ -122,6 +122,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		/// <summary>As the others, with a lightmap, once there is one.</summary>
 		public int[][] Lightmapped = [];
 		public int LightmappedLayout = -1;
+		/// <summary>The defines and the layout for the colours, with and without a lightmap, once there were such <see cref="LightParts"/>.</summary>
+		public readonly Dictionary<(LightParts Parts, bool HasLightmap), (int[][] Defines, int Layout)> More = [];
 	}
 
 	/// <summary>Whether the GPU found in the last frame what its views see; else the CPU did.</summary>
@@ -188,6 +190,23 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		string[] names = [.. fades ? ["VISIBILITY_RANGE_DITHER"] : (string[])[], "LIGHTMAP", .. material.Variant.Names];
 		variant.Lightmapped = LitDefines(_materials.AddDefines(names), names);
 		variant.LightmappedLayout = _materials.AddLayout(material.Variant, [LayoutOfLights(material)], WithRange(s_lightmapped, fades), _lightmaps!.Layout);
+	}
+
+	private (int[][] Defines, int Layout) LitOf(Variant variant, GpuMaterials<T, Kind3d<T>>.Material material, bool hasLightmap, bool fades)
+	{
+		if (_lights.Parts != 0)
+		{
+			if (variant.More.TryGetValue((_lights.Parts, hasLightmap), out var more))
+				return more;
+			string[] names = [.. LightUniforms.DefinesOf(_lights.Parts), .. fades ? ["VISIBILITY_RANGE_DITHER"] : (string[])[], .. (string[])(_skins is not null ? ["SKINNED"] : hasLightmap ? ["LIGHTMAP"] : []), .. material.Variant.Names];
+			more = (LitDefines(_materials.AddDefines(names), names), _materials.AddLayout(material.Variant, [_lights.LayoutOf(material.Traits.Refracts)],
+				WithRange(_skins is not null ? s_bent : hasLightmap ? s_lightmapped : Buffers, fades), _skins is not null ? JointLayout : hasLightmap ? _lightmaps!.Layout : default));
+			variant.More.Add((_lights.Parts, hasLightmap), more);
+			return more;
+		}
+		if (hasLightmap)
+			AddLightmapped(variant, material, fades);
+		return hasLightmap ? (variant.Lightmapped, variant.LightmappedLayout) : (variant.Lit, variant.LitLayout);
 	}
 
 	// Whether each view gets numbers beside where a thing is, instead of where that was.
@@ -563,12 +582,10 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var hasDepth = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask;
 		// Where the prepass has something else, the occlusion is of that.
 		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && (traits.Refracts || !TryGetPrepass(material, mirrored, fades, samples, out _));
-		var variant = VariantOf(material, fades);
-		if (hasLightmap)
-			AddLightmapped(variant, material, fades);
-		var defines = (hasLightmap ? variant.Lightmapped : variant.Lit)[(isUnshadowed ? 1 : 0) + (isLeftOut ? 2 : 0)];
+		var (lit, layout) = LitOf(VariantOf(material, fades), material, hasLightmap, fades);
+		var defines = lit[(isUnshadowed ? 1 : 0) + (isLeftOut ? 2 : 0)];
 		// apply_alpha_mode multiplies by alpha, whatever the mode.
-		return new(_vertexShader, _fragmentShader, defines[(int)traits.Alpha], hasLightmap ? variant.LightmappedLayout : variant.LitLayout, format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias, Lines: traits.Lines);
+		return new(_vertexShader, _fragmentShader, defines[(int)traits.Alpha], layout, format, samples, hasDepth ? BlendMode.Opaque : BlendMode.BlendWithDepth, traits.Cull, mirrored, (int)traits.DepthBias, Lines: traits.Lines);
 	}
 
 	private bool TryGetShadow(GpuMaterials<T, Kind3d<T>>.Material material, bool mirrored, in RenderPass pass, out PipelineId pipeline)

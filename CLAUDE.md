@@ -417,6 +417,14 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `Camera/FreeCamera.cs`, `PanCamera.cs`: by `Time.Real`, in `Stage.PreUpdate`. `UI.Render/FpsOverlay.cs`: a text and an `IUiPainter` for the graph.
 - Wireframes (`Mesh2d/Wireframe2d.cs`, which has `Wires` for both, and `Pbr/Wireframe.cs`) are a second material on the entity, `MaterialTraits.Lines`, and so go through list, culling, joints and faces as any other. They need `CanDrawLines`. In the 3D sample the key L.
 
+**More light** (`LightParts` in `LightProbeRender.cs`: `LightProbe`, `IrradianceVolume`, `RectLight`, `Atmosphere`; `VolumetricFog.cs`):
+- What only some scenes light with is behind defines, bindings 14 to 19 of `@group(3)` and the struct `MoreLight` at the end of `Lights`, for all views of a frame. With none of it shaders and commands are as before: `WithoutLightPartsNothingOfThem`.
+- A texture more in the lit shader is one less for materials (16 are promised): put numbers into a storage buffer, as `RectLights.Fit`, or pictures into one atlas, as the volumes and `AtmosphereRender.Between`.
+- `EnvironmentMaps` filters for cameras and probes; the maps of probes are layers of one array. `AtmosphereRender.Around` is a handle without an asset, for which it asks the atmosphere.
+- `VolumetricFog.cs` draws over the picture with the lights of `@group(3)`, so its shader needs the defines of the parts it reads.
+- Air is computed in metres and with up as y. Tables that say how much is left of light are divided by nothing: along the horizon that is wrong.
+- `LightMath`, `LtcFit` and `AtmosphereTests.Through` are the formulas on the CPU.
+
 **Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
 - A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
 - `ClusterGrid.ClusterOf` in C# and `tinyecs_cluster_of` in `PbrShader.cs` are the same formula, line by line: change both.
@@ -456,7 +464,7 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080, --gizmos
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes, --sun 2, --size 1920x1080, --gizmos
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000, and --city --occlusion
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.

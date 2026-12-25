@@ -20,6 +20,9 @@ public struct PbrPlugin : IPlugin
 		var boxes = new JointBoxes();
 		Mesh3dBounds.AddTo(app, boxes);
 		EnvironmentMaps.AddTo(app);
+		AtmosphereRender.AddTo(app);
+		LightProbes.AddTo(app);
+		RectLights.AddTo(app);
 		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
 		ShadowEye.AddTo(app);
@@ -31,6 +34,7 @@ public struct PbrPlugin : IPlugin
 		TemporalRender.AddTo(app);
 		MotionBlurRender.AddTo(app);
 		DepthOfFieldRender.AddTo(app);
+		VolumetricFogRender.AddTo(app);
 		SkyboxDrawer.AddTo(app);
 
 		var shaders = app.GetResource<Assets<Shader>>();

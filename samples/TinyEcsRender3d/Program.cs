@@ -18,7 +18,7 @@ if (Options.Parse(args, out var wrong) is not { } options)
 	Console.Error.WriteLine(Options.Usage);
 	return 1;
 }
-var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos, city, occlusion, detail) = options;
+var (maxFrames, count, screenshot, scale, model, tonemapping, skyPath, effects, size, lights, range, still, shapes, paints, characters, faces, gizmos, city, occlusion, detail, sun) = options;
 if (screenshot is not null && !ScreenshotFile.TryWrite(screenshot, () => ScreenshotFile.CheckWritable(screenshot)))
 	return 1;
 Image? sky = null;
@@ -83,7 +83,7 @@ else
 	app.AddPlugin(new UiRenderPlugin { DefaultFont = Font.FromFile(Path.Combine(AppContext.BaseDirectory, "Content", "fonts", "Roboto-Regular.ttf")), Target = target });
 	app.GetResource<UiZoom>().Value = scale;
 	app.AddPlugin(new OverlayPlugin());
-	app.AddPlugin(new ScenePlugin { Target = target });
+	app.AddPlugin(new ScenePlugin { Target = target, Sun = sun });
 	// Whoever is at the keyboard does not change the picture.
 	if (screenshot is null)
 	{

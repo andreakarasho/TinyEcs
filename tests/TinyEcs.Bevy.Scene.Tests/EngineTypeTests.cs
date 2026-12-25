@@ -106,6 +106,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new PointLight { Color = Color.Green, ShadowMapsEnabled = true, Range = 3 });
 		ComesBack(new SpotLight { InnerAngle = 0.1f });
 		ComesBack(new DirectionalLight { Illuminance = 5 });
+		ComesBack(new RectLight { Width = 2 });
 		ComesBack(new AmbientLight { Brightness = 2 });
 		ComesBack(new NotShadowCaster());
 		ComesBack(new MeshPickingCamera());
@@ -122,6 +123,15 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new MotionBlur { Samples = 4 });
 		ComesBack(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 		ComesBack(new Lightmap(), new Lightmap { UvRect = new Rect { Min = new(0.5f, 0), Max = new(1, 0.25f) }, BicubicSampling = true });
+		ComesBack(new VolumetricFog { StepCount = 9 });
+		ComesBack(new VolumetricLight());
+		ComesBack(new FogVolume { DensityTextureOffset = new(1, 2, 3) });
+		ComesBack(new Atmosphere { GroundAlbedo = new(0.1f, 0.2f, 0.3f) });
+		ComesBack(new AtmosphereSettings { SkyViewLutSamples = 9 });
+		ComesBack(new AtmosphereEnvironmentMapLight { Intensity = 2 });
+		ComesBack(SunDisk.Mars);
+		ComesBack(new LightProbe { Falloff = new(0.1f, 0.2f, 0.3f) });
+		ComesBack(ParallaxCorrection.None, ParallaxCorrection.Custom(new(1, 2, 3)));
 		ComesBack(new ScreenSpaceTransmission { Steps = 3, Quality = ScreenSpaceTransmissionQuality.Ultra });
 		ComesBack(new ClusterConfig(), default, ClusterConfig.None, ClusterConfig.XYZ(2, 3, 4, new ClusterZConfig { FirstSliceDepth = 2, FarZMode = ClusterFarZMode.Constant(9) }));
 	}
@@ -259,6 +269,8 @@ public class EngineTypeTests : SceneHarness
 		app.GetWorld().Set(one, new MeshMaterial3d<StandardMaterial> { Material = server.Load<StandardMaterial>("a.mat") });
 		app.GetWorld().Set(one, new Skybox { Image = server.Load<Image>("sky.png"), Brightness = 5, Rotation = turn });
 		app.GetWorld().Set(one, new GeneratedEnvironmentMapLight { EnvironmentMap = server.Load<Image>("sky.png"), Intensity = 6, Rotation = turn });
+		app.GetWorld().Set(one, new EnvironmentMapLight { SpecularMap = server.Load<Image>("sky.png"), Intensity = 7, Rotation = turn });
+		app.GetWorld().Set(one, new IrradianceVolume { Voxels = server.Load<Image>("sky.png"), Intensity = 8 });
 		var scene = Take(app, one).Build();
 		Assert.Empty(scene.Warnings);
 		// The same app, so that the handles are the same ones.
@@ -269,6 +281,8 @@ public class EngineTypeTests : SceneHarness
 		Assert.Equal(world.Get<MeshMaterial3d<StandardMaterial>>(one), world.Get<MeshMaterial3d<StandardMaterial>>(copy));
 		Assert.Equal(world.Get<Skybox>(one), world.Get<Skybox>(copy));
 		Assert.Equal(world.Get<GeneratedEnvironmentMapLight>(one), world.Get<GeneratedEnvironmentMapLight>(copy));
+		Assert.Equal(world.Get<EnvironmentMapLight>(one), world.Get<EnvironmentMapLight>(copy));
+		Assert.Equal(world.Get<IrradianceVolume>(one), world.Get<IrradianceVolume>(copy));
 	}
 
 	private static T ByHand<T>(App app, string name, string json) where T : struct
