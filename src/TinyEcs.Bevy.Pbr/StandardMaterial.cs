@@ -270,17 +270,18 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			return;
 		builder.Uniform(11, new More
 		{
-			Clearcoat = Clearcoat,
+			// Each only counts when it is more than 0.
+			Clearcoat = MathF.Min(Clearcoat, 1),
 			ClearcoatPerceptualRoughness = ClearcoatPerceptualRoughness,
 			AnisotropyDirection = new(MathF.Cos(AnisotropyRotation), MathF.Sin(AnisotropyRotation)),
-			AnisotropyStrength = AnisotropyStrength,
+			AnisotropyStrength = MathF.Min(AnisotropyStrength, 1),
 			ParallaxDepthScale = ParallaxDepthScale,
 			// A shader that never ends would hang the GPU. What is no number is none.
 			MaxParallaxLayerCount = MaxParallaxLayerCount >= 1 ? MathF.Min(MaxParallaxLayerCount, 256) : 0,
 			MaxReliefMappingSearchSteps = Math.Min(ParallaxMappingMethod.MaxSteps, 32),
-			DiffuseTransmission = DiffuseTransmission,
-			SpecularTransmission = SpecularTransmission,
-			Thickness = Thickness,
+			DiffuseTransmission = MathF.Min(DiffuseTransmission, 1),
+			SpecularTransmission = MathF.Min(SpecularTransmission, 1),
+			Thickness = MathF.Max(Thickness, 0),
 			Ior = MathF.Max(Ior, 1),
 			Absorption = Absorption,
 			LightmapExposure = LightmapExposure,

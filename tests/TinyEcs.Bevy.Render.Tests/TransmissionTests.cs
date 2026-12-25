@@ -248,6 +248,100 @@ public sealed class TransmissionTests : LitScene
 		ShowsLight(OfWall((n, v, _) => LightMath.Environment(values, n, v, new(0.5f), new(0.5f)) + LightMath.Glass(values, n, v, new(0.2f * 0.5f))));
 	}
 
+	/// <summary>A picture has its colours multiplied by their alpha: where glass sees half of nothing, the other half is not darker.</summary>
+	[GpuFact]
+	public void TransparentClearMakesNoSeamInRoughGlass()
+	{
+		// What is under a transparent picture.
+		_h.App.GetResource<ClearColor>().Value = Color.Black;
+		Spawn(Meshes.Add(Mesh.Rectangle(20, 20)), Unlit(Color.White), At(-10, 0, -2));
+		Wall(Clear with { PerceptualRoughness = 0.7f });
+		Frame();
+		var expected = All();
+		Assert.Contains(expected, pixel => pixel.R is > 50 and < 200);
+		_h.Get<Camera>(_camera).ClearColor = ClearColorConfig.Custom(default);
+		Frame();
+		foreach (var (black, none) in expected.Zip(All()))
+			Assert.True(Math.Abs(black.R - none.R) <= 1 && Math.Abs(black.G - none.G) <= 1 && Math.Abs(black.B - none.B) <= 1, $"{none} for {black}");
+	}
+
+	/// <summary>What the first camera drew is seen through the glass of the second, which has nothing behind it, as if one had drawn both.</summary>
+	[GpuTheory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void GlassOfACameraOverAnother(bool isHdr, bool isMask)
+	{
+		Behind(Everywhere());
+		Frame();
+		var without = All();
+		var second = SpawnCamera(At(0, 0, 5), order: 1);
+		World.Entity(second).Set(Msaa.Off).Set(RenderLayers.Layer(1));
+		_h.Get<Camera>(second).ClearColor = ClearColorConfig.None;
+		if (isHdr)
+			World.Entity(second).Set(new Hdr());
+		// Grey, as an alpha is one number for three colours.
+		var values = Clear with { BaseColor = Color.Srgb(0.8f, 0.8f, 0.8f), SpecularTransmission = 0.9f, Reflectance = 0.8f, Clearcoat = 1, AlphaMode = isMask ? AlphaMode.Mask(0.5f) : AlphaMode.Opaque };
+		World.Entity(Spawn(Meshes.Add(Mesh.Rectangle(6, 6)), values)).Set(RenderLayers.Layer(1));
+		Frame();
+		foreach (var (x, y) in s_places)
+			ShowsLight(OfWall((n, v, _) => LightMath.Glass(values, n, v, LinearOf(without[y * 64 + x])), x, y), x, y);
+
+		// Something solid of its own is all that is seen through it.
+		World.Entity(Behind(Unlit(Color.White))).Set(RenderLayers.Layer(1));
+		Frame();
+		foreach (var (x, y) in s_places)
+			ShowsLight(OfWall((n, v, _) => LightMath.Glass(values, n, v, Vector3.One), x, y), x, y);
+	}
+
+	/// <summary>Along the surface a clearcoat takes most of the light, also of that which comes from behind.</summary>
+	[GpuFact]
+	public void ClearcoatDimsWhatComesThrough()
+	{
+		var eye = new Vector3(6, 0, 1);
+		World.Get<Transform>(_camera) = Transform.FromXYZ(6, 0, 1).LookingAt(Vector3.Zero, Vector3.UnitY);
+		Behind(Unlit(Color.White), 100);
+		var glass = Clear with { Clearcoat = 1, ClearcoatPerceptualRoughness = 1 };
+		var material = Wall(glass);
+		var v = Vector3.Normalize(eye);
+		Assert.InRange(LightMath.BelowCoat(glass, Vector3.UnitZ, v), 0.3f, 0.7f);
+		Frame();
+		ShowsLight(LightMath.Glass(glass, Vector3.UnitZ, v, Vector3.One));
+
+		var leaf = Leaf with { Clearcoat = 1, ClearcoatPerceptualRoughness = 1 };
+		Standard.GetMut(material) = leaf;
+		DirectionalLight sun = new() { Illuminance = 4000 };
+		Light(sun, Towards(2, 3, -6));
+		Frame();
+		ShowsLight(LightMath.Radiance(leaf, Vector3.UnitZ, v, Vector3.Zero, sun, Towards(2, 3, -6)));
+	}
+
+	/// <summary>As a file may have them, which nobody looked at.</summary>
+	[GpuFact]
+	public void ValuesOutOfRangeAreTheNearestInRange()
+	{
+		Behind(Everywhere());
+		Light(new DirectionalLight { Illuminance = 4000 }, Towards(2, 3, 6));
+		Light(new DirectionalLight { Illuminance = 4000 }, Towards(2, 3, -6));
+		var material = Wall(new());
+		(int, int, int, int)[] Of(StandardMaterial values)
+		{
+			Standard.GetMut(material) = values;
+			Frame();
+			return All();
+		}
+		var clear = Clear with { AttenuationColor = Color.Srgb(0.9f, 0.5f, 0.7f), AttenuationDistance = 1, Reflectance = 0.5f };
+		Assert.Equal(Of(clear with { Clearcoat = 1 }), Of(clear with { Clearcoat = 7 }));
+		Assert.Equal(Of(clear with { SpecularTransmission = 1 }), Of(clear with { SpecularTransmission = 3 }));
+		Assert.Equal(Of(clear), Of(clear with { Thickness = -2 }));
+		Assert.Equal(Of(Leaf with { DiffuseTransmission = 1 }), Of(Leaf with { DiffuseTransmission = 2 }));
+		var mesh = Mesh.Rectangle(6, 6);
+		mesh.GenerateTangents();
+		material = Standard.Add(new());
+		Spawn(Meshes.Add(mesh), material, At(0, 0, 0.1f));
+		Assert.Equal(Of(new() { AnisotropyStrength = 1 }), Of(new() { AnisotropyStrength = 4 }));
+	}
+
 	[GpuFact]
 	public void SkyIsSeenThroughItAndWhatIsBlendedIsNot()
 	{

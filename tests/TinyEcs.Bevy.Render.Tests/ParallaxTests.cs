@@ -41,26 +41,36 @@ public sealed class ParallaxTests : LitScene
 
 	// The same everywhere, so it is a wall farther behind: the ray says where it is met.
 	[GpuTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void EvenDepthIsAWallFartherBehind(bool isRelief)
+	[InlineData(false, 0, 1, 1)]
+	[InlineData(true, 0, 1, 1)]
+	[InlineData(false, 90, 1, 1)]
+	[InlineData(false, -37, 1, 1)]
+	[InlineData(true, 180, 1, 1)]
+	[InlineData(false, 0, -1, 1)]
+	[InlineData(true, 90, 1, -1)]
+	// Half as large, the texture is half as deep too.
+	[InlineData(false, 0, 2, 2)]
+	[InlineData(false, 30, -2, 2)]
+	public void EvenDepthIsAWallFartherBehind(bool isRelief, float degrees, float u, float v)
 	{
+		// About the middle.
+		var moved = Matrix3x2.CreateTranslation(-0.5f, -0.5f) * Matrix3x2.CreateScale(u, v) * Matrix3x2.CreateRotation(degrees * MathF.PI / 180) * Matrix3x2.CreateTranslation(0.5f, 0.5f);
 		// From aside, so that the shift is a large one.
 		World.Get<Transform>(_camera) = Transform.FromXYZ(3, 2, 4).LookingAt(Vector3.Zero, Vector3.UnitY);
 		var eye = new Vector3(3, 2, 4);
 		var turn = World.Get<Transform>(_camera).Rotation;
-		Relief(Depths(153), MethodOf(isRelief));
+		Standard.GetMut(Relief(Depths(153), MethodOf(isRelief))).UvTransform = moved;
 		Frame();
 		var most = 0f;
-		foreach (var (x, y) in new[] { (32, 32), (20, 30), (44, 40), (30, 20), (36, 48) })
+		foreach (var (x, y) in new[] { (32, 32), (26, 30), (38, 36), (30, 26), (34, 40) })
 		{
 			var ray = Vector3.Transform(RayOf(x, y), turn);
 			// 0.6 of the depth of the texture, that is 0.1 of its width of 6.
-			var behind = UvOf(eye + ray * ((eye.Z + 0.6f * Scale * 6) / -ray.Z));
+			var behind = UvOf(eye + ray * ((eye.Z + 0.6f * Scale * 6 / MathF.Abs(v)) / -ray.Z));
 			most = MathF.Max(most, (UvOf(eye + ray * (eye.Z / -ray.Z)) - behind).Length());
-			ShowsAbout(At(behind), x, y);
+			ShowsAbout(At(Vector2.Transform(behind, moved)), x, y);
 		}
-		Assert.True(most > 0.04f, $"{most}");
+		Assert.True(most * MathF.Abs(v) > 0.04f, $"{most}");
 	}
 
 	// Against a ray that goes ahead in very small steps.

@@ -262,6 +262,9 @@ public sealed class LightmapTests : LitScene
 	public void TogetherWithWhatElseAMaterialHas()
 	{
 		Ambient.Brightness = 300;
+		// So flat that a clearcoat takes much of what is below it.
+		var above = World.Get<Transform>(_camera);
+		World.Get<Transform>(_camera) = LookingFrom(6, 0, 1);
 		var lightmap = new Lightmap { Image = Even(90, 80, 70) };
 		var coated = Plaster with { Clearcoat = 1, ClearcoatPerceptualRoughness = 0.4f };
 		var material = Standard.Add(coated);
@@ -270,7 +273,8 @@ public sealed class LightmapTests : LitScene
 		var plain = LinearOf(Pixel());
 		World.Entity(entity).Set(lightmap);
 		Frame();
-		ShowsLight(plain + Of(coated, Rgb(90, 80, 70)));
+		ShowsLight(plain + Of(coated, Rgb(90, 80, 70)) * LightMath.BelowCoat(coated, Vector3.UnitZ, Vector3.Normalize(new(6, 0, 1))));
+		World.Get<Transform>(_camera) = above;
 
 		// Of glass that lets half through, the half that is left.
 		Ambient.Brightness = 0;

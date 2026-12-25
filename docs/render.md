@@ -687,7 +687,8 @@ var pan = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.4f, 
 ```
 
 - `Clearcoat` is a clear layer over the surface that mirrors by itself, as on the paint of a car. `ClearcoatTexture` (red) multiplies it, and `ClearcoatRoughnessTexture` (green) its roughness.
-  A `NormalMapTexture` does not tilt it: that is what `ClearcoatNormalTexture` is for.
+  A `NormalMapTexture` does not tilt it: that is what `ClearcoatNormalTexture` is for. It dims what is below it, as `KHR_materials_clearcoat` says: also what comes through [glass and leaves](#glass-and-leaves) and the light of a [lightmap](#lightmaps),
+  which Bevy leaves as they are. Only `GlobalAmbientLight` and `AmbientLight` are not dimmed, as in Bevy.
 - `AnisotropyStrength` draws highlights out along the surface, as on brushed metal and hair: along the tangent, or turned from it by `AnisotropyRotation`. `AnisotropyTexture` has the direction in red and green, and multiplies the strength by its blue.
   Unlike in Bevy a strength near 0 is the same as 0: Bevy squares the roughness once more, which makes the highlight smaller at once.
 - All of these textures are linear: `ImageFormat.Rgba8Unorm`.
@@ -709,6 +710,7 @@ A `DepthMap` moves what all textures show, by how deep its red says that the sur
 - **You see layers?** Raise `MaxParallaxLayerCount`, 16, or set `ParallaxMappingMethod = ParallaxMappingMethod.Relief()`, which looks closer between two layers. Each costs lookups of the texture for each pixel.
   Above 256 layers and 32 steps of `Relief` nothing more is done.
 - The edge of the mesh stays straight, and shadow maps know nothing of the relief.
+- It turns with the `UvTransform`, and is mirrored with it. Bevy's then goes the wrong way. The depth is in widths of the texture, so one that repeats twice as often is half as deep.
 - Unlike in Bevy the holes of a `Mask` are moved in the [prepass](#the-prepass) too, so they are the same in the picture and in the effects.
 
 ### Glass and leaves
@@ -730,16 +732,20 @@ var leaf = materials.Value.Add(new() { BaseColor = Color.Srgb(0.3f, 0.7f, 0.2f),
 - `SpecularTransmissionTexture` multiplies by its red, `ThicknessTexture` by its green and `DiffuseTransmissionTexture` by its alpha. All are linear.
 
 What is seen through glass is the picture so far: all that is solid, and the sky. So it cannot show what is outside of the picture or behind something, and nothing that blends. Where the picture has no colour, because the camera
-clears to a transparent one, the [light from the sky](#a-sky-and-the-light-from-it) is seen instead. A camera says how it is done:
+clears to a transparent one, the [light from the sky](#a-sky-and-the-light-from-it) is seen instead. Without a `GeneratedEnvironmentMapLight` the glass is transparent there: over the picture of another camera, with `ClearColorConfig.None`, it
+shows what that one drew, but neither blurred nor bent, and coloured glass darkens it without its colour. In Bevy it is black there. A camera says how it is done:
 
 ```csharp
 commands.Entity(camera).Insert(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.High });
 ```
 
 - **Glass behind glass?** With `Steps = 1`, as for a camera without the component, no glass shows another. With more, the farther ones are drawn first, a share of all in each step. Each step copies the picture and begins a pass, but none when no
-  glass is in view. With 0 there is no copy, and only the light from the sky is seen through it.
+  glass is in view. With 0 there is no copy, and only the light from the sky is seen through it: a fifth of it, as in Bevy, so glass gets much darker. That is so too wherever the picture has no colour.
 - **Rough glass is grainy?** Raise `Quality`, `Medium` by default: `Low` looks up the picture 4 times for each pixel, `Ultra` 32 times. Or use [TAA](#taa), with which a camera looks elsewhere in each frame.
 - Without `Hdr` the picture has its [tone curve](#tone-curves) already, which is only roughly taken back: colours differ a little, most with `AcesFitted`. With `Hdr` they are exact.
+- [Fog](#fog) counts twice for what is behind glass: from there to the camera, and once more from the glass to the camera, as in Bevy.
+- [Depth of field](#depth-of-field) blurs glass and what is seen in it by how far away the glass is. So something blurred gets sharp where it is behind glass in focus.
+- Values above 1, as a file may have them, are 1, and a `Thickness` below 0 is 0.
 - Light from behind comes through a leaf without shadows, as in Bevy, where a component can ask for them, which is not here. Glass casts the shadow of something solid.
 - Glass has no [ambient occlusion](#ambient-occlusion), and what is in front of it may show in its blur at the edges: Bevy leaves that out when the camera has a prepass.
 - It needs a GPU with `CanPrepass`, as all that `WgpuPlugin` opens are. Without that it is as with `Steps = 0`, which is reported.
@@ -911,7 +917,8 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
 - **Extensions that are read:** `KHR_lights_punctual`, `KHR_texture_transform`, of which only that of the base colour counts, and of materials `KHR_materials_unlit`, `_emissive_strength`,
   [`_clearcoat`, `_anisotropy`](#clearcoat-and-anisotropy), [`_transmission`, `_volume`, `_diffuse_transmission`](#glass-and-leaves), `_ior` and `_specular`. The last two set the `Reflectance` and `SpecularTint` that mirror as much from the front as the
-  format says; Bevy leaves the index of refraction out of it. Between white and black, the alpha of a specular texture darkens what is mirrored more than the format has it, as in Bevy. Not used, with a warning, is the colour of `_diffuse_transmission`.
+  format says; Bevy leaves the index of refraction out of it. Between white and black, the alpha of a specular texture darkens what is mirrored more than the format has it, as in Bevy. The colour of `_diffuse_transmission` is not used, with a warning: what comes through has the base colour, also when the file
+  names no colour and the format means white.
 - **`TEXCOORD_1`** becomes `Mesh.Uvs1`, for a [lightmap](#lightmaps) that you add to what was spawned. A texture that asks for it is left out, with a warning.
 - **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
 - **Are its lights too dark?** The format gives them in candela, as real lamps have: a few of them show almost nothing at the default `Exposure`, which
@@ -2435,11 +2442,11 @@ Five things changed when [faces](animation.md#faces) began to move. The first th
 - **A device of yours** has to let a vertex shader of 3D read three storage buffers instead of one, also for characters without a face. Nothing else is new. If you bring your own shaders, `tinyecs::mesh3d_vertex` with `SKINNED` has [more to do](#shaders-1).
 - **On DirectX 12 the first bent mesh** takes a little longer to compile, also a character without a face: in one measurement its shader for shadow maps 41 instead of 23 ms, that for the prepass 69 instead of 45, and the lit one 0.93 instead of 0.91 seconds, which is less than two runs differ.
 
-Three things changed when `StandardMaterial` got [clearcoat, relief, glass and leaves](#clearcoat-and-anisotropy) and [lightmaps](#lightmaps). What uses none of it is drawn with the same shaders and calls as before:
+Three things changed when `StandardMaterial` got [clearcoat, relief, glass and leaves](#clearcoat-and-anisotropy) and [lightmaps](#lightmaps). What uses none of it is drawn with the same calls as before, by shaders that do the same. Their text has other empty lines and commas, which counts only for a device that knows shaders by their text:
 
 - **Models** that ask for them in their file, with the [extensions that are read now](#models), look as the file says: glass that was solid before lets light through, for which the camera draws a pass more. A model with `TEXCOORD_1` takes 8 bytes more for each vertex.
 - **A device of yours** gets `PassDescriptor.KeepSamples`, only from cameras that see glass and have `Msaa`. One that ignores it draws the edges in front of the glass wrong.
-- **If you bring your own shaders**, `tinyecs::standard_material` has [new defines](#shaders-1). Without one of them it is what it was.
+- **If you bring your own shaders**, `tinyecs::standard_material` has [new defines](#shaders-1). Without one of them it does what it did.
 
 One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
 

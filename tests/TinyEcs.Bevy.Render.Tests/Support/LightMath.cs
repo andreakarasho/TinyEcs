@@ -27,7 +27,7 @@ internal static class LightMath
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in PointLight light, in Transform at, Vector3? coat = null)
 	{
 		var behind = at.Translation - p + n * m.Thickness;
-		var through = Through(m, n, v, Vector3.Normalize(behind)) * Falloff(behind.Length(), light.Range);
+		var through = Through(m, n, v, Vector3.Normalize(behind)) * BelowCoat(m, coat ?? n, v) * Falloff(behind.Length(), light.Range);
 		return (Ball(m, n, v, at.Translation - p, light.Radius, light.Range, coat ?? n) + through) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
 	}
 
@@ -43,7 +43,7 @@ internal static class LightMath
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in DirectionalLight light, in Transform at, Vector3? coat = null)
 	{
 		var (taken, shine) = Coat(m, coat ?? n, v, -at.Forward, Alpha(m.ClearcoatPerceptualRoughness), 1);
-		return (Layers(Diffuse(m, n, v, -at.Forward), Specular(m, n, v, -at.Forward, Alpha(m), 1), taken, shine) + Through(m, n, v, -at.Forward)) * Linear(light.Color) * light.Illuminance * Exposure;
+		return (Layers(Diffuse(m, n, v, -at.Forward), Specular(m, n, v, -at.Forward, Alpha(m), 1), taken, shine) + Through(m, n, v, -at.Forward) * BelowCoat(m, coat ?? n, v)) * Linear(light.Color) * light.Illuminance * Exposure;
 	}
 
 	public static Vector3 Ambient(in StandardMaterial m, Vector3 n, Vector3 v, Color color, float brightness, float occlusion = 1)
@@ -53,7 +53,7 @@ internal static class LightMath
 		var f0 = F0(m);
 		var light = DiffuseColor(m) * diffuse.X + new Vector3(diffuse.Y) + (f0 * specular.X + new Vector3(specular.Y)) * F90(f0);
 		var back = Fab(1, 1);
-		return (light * occlusion + ThroughColor(m) * (back.X + back.Y)) * Linear(color) * brightness * Exposure;
+		return (light * occlusion + ThroughColor(m) * BelowCoat(m, n, v) * (back.X + back.Y)) * Linear(color) * brightness * Exposure;
 	}
 
 	/// <summary>Light from a map of the surroundings, not times the exposure.</summary>
@@ -71,7 +71,7 @@ internal static class LightMath
 		var (once, more) = Scattered(F0(m with { Metallic = 0 }));
 		var (onceByMetal, moreByMetal) = Scattered(F0(m with { Metallic = 1 }));
 		var diffuse = DiffuseColor(m) * (Vector3.One - once - more);
-		var taken = Schlick(0.04f, 1, ToView(n, v)) * m.Clearcoat;
+		var taken = 1 - BelowCoat(m, n, v);
 		return Layers((Vector3.Lerp(more, moreByMetal, m.Metallic) + diffuse) * irradiance * occlusion, Vector3.Lerp(once, onceByMetal, m.Metallic) * radiance, taken) + taken * radiance;
 
 		(Vector3 Once, Vector3 More) Scattered(Vector3 f0)
@@ -87,7 +87,7 @@ internal static class LightMath
 	{
 		var f0 = F0(m);
 		var f = f0 + (new Vector3(F90(f0)) - f0) * MathF.Pow(1 - Saturate(Vector3.Dot(-n, Bent(m, n, v))), 5);
-		return behind * (Vector3.One - f) * Linear(m.BaseColor) * m.SpecularTransmission * Left(m);
+		return behind * (Vector3.One - f) * Linear(m.BaseColor) * m.SpecularTransmission * Left(m) * BelowCoat(m, n, v);
 	}
 
 	/// <summary>Where the ray to the camera comes from inside of a surface, by Snell.</summary>
@@ -165,6 +165,9 @@ internal static class LightMath
 				return c;
 		}
 	}
+
+	/// <summary>What a clearcoat leaves of what comes from below it, as KHR_materials_clearcoat has it.</summary>
+	public static float BelowCoat(in StandardMaterial m, Vector3 n, Vector3 v) => 1 - Schlick(0.04f, 1, ToView(n, v)) * m.Clearcoat;
 
 	// What gets through a clearcoat that takes a share: what is mirrored goes through it twice. And what it mirrors itself.
 	private static Vector3 Layers(Vector3 diffuse, Vector3 specular, float taken, float shine = 0) => (diffuse + specular * (1 - taken)) * (1 - taken) + new Vector3(shine);

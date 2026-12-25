@@ -598,11 +598,15 @@ internal static class PbrShader
 			return sum / f32(taps);
 		}
 
+		// How much of what lies behind the picture is seen through the surface: of what another camera drew, where this one has drawn nothing.
+		var<private> tinyecs_seen_through: vec3f;
+
 		// What is seen through the surface, on the way of a ray that is bent where it goes in. Without a picture there, that of the surroundings.
 		fn tinyecs_specular_through(input: LightingInput, perceptual_roughness: f32, ior: f32, thickness: f32, pixel: vec2f) -> vec3f {
 			let T = refract(-input.V, input.N, 1 / ior);
 			let exit = view.clip_from_world * vec4f(input.P + T * thickness, 1);
 			let place = exit.xy / max(exit.w, 0.0001) * vec2f(0.5, -0.5) + 0.5;
+			let share = 1 - fresnel(input.F0, saturate(dot(-input.N, T)));
 			var light = vec3f(0);
 			if (lights.environment_levels != 0) {
 				// As tinyecs_environment_map_light with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
@@ -625,9 +629,13 @@ internal static class PbrShader
 					let shown = length(tinyecs_tone_mapping(view.tonemapping, vec4f(behind.rgb, 1), tinyecs_tone_table, tinyecs_tone_sampler).rgb);
 					behind = vec4f(behind.rgb * select(1.0, length(behind.rgb) / shown, shown > 0), behind.a);
 				}
-				light = mix(light, behind.rgb / view.exposure, behind.a);
+				// (own) Its colours have the alpha in them. Bevy multiplies by it once more.
+				light = light * (1 - behind.a) + behind.rgb / view.exposure;
+				if (lights.environment_levels == 0) {
+					tinyecs_seen_through = share * (1 - behind.a);
+				}
 			}
-			return light * (1 - fresnel(input.F0, saturate(dot(-input.N, T))));
+			return light * share;
 		}
 		#endif
 
@@ -744,7 +752,12 @@ internal static class PbrShader
 			light += tinyecs_clearcoat_environment(input, in.material.clearcoat_perceptual_roughness) * specular_occlusion;
 		#endif
 		#ifdef LIGHTMAP
+		#ifdef CLEARCOAT
+			// (own) As the light of the surroundings, whose place it takes. In Bevy a clearcoat takes nothing from it.
+			light += in.lightmap_light * input.diffuse_color * input.below_clearcoat;
+		#else
 			light += in.lightmap_light * input.diffuse_color;
+		#endif
 		#endif
 			let cluster = tinyecs_clusters[tinyecs_cluster_of(in.world_position)];
 		#ifdef TRANSMISSION
@@ -755,7 +768,15 @@ internal static class PbrShader
 		#ifdef SPECULAR_TRANSMISSION
 			transmitted += tinyecs_specular_through(input, in.material.perceptual_roughness, in.material.ior, in.material.thickness, in.tinyecs_pixel) * base_color.rgb * through;
 		#endif
-			light += transmitted * exp(-in.material.absorption * in.material.thickness);
+			var left = exp(-in.material.absorption * in.material.thickness);
+		#ifdef CLEARCOAT
+			// (own) As KHR_materials_clearcoat has it. In Bevy a clearcoat takes nothing from what comes through.
+			left *= input.below_clearcoat;
+		#endif
+			light += transmitted * left;
+		#ifdef SPECULAR_TRANSMISSION
+			tinyecs_seen_through *= base_color.rgb * through * left;
+		#endif
 		#endif
 			let first_other = cluster.first + cluster.casters;
 			var index = cluster.first;
@@ -853,7 +874,19 @@ internal static class PbrShader
 			if (lights.fog_mode != 0 && in.fog && in.world_position.w != 0) {
 				light = tinyecs_limited(tinyecs_fog(in, light, color.a), view.tonemapping);
 			}
+		#ifdef SPECULAR_TRANSMISSION
+			var shown = apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
+			// Of what blends, what is behind it is there already.
+		#ifdef OPAQUE
+			shown.a -= dot(tinyecs_seen_through, vec3f(1.0 / 3));
+		#endif
+		#ifdef MASK
+			shown.a -= dot(tinyecs_seen_through, vec3f(1.0 / 3));
+		#endif
+			return shown;
+		#else
 			return apply_alpha_mode(tone_mapping(vec4f(light, color.a)));
+		#endif
 		}
 		""";
 
@@ -945,7 +978,10 @@ internal static class PbrShader
 			// The flatter the ray, the more of them it goes through.
 			let layer_count = mix(more.max_parallax_layer_count, 1, steepness);
 			let layer_depth = 1 / layer_count;
-			var delta_uv = more.parallax_depth_scale * layer_depth * Vt.xy * vec2f(1, -1) / steepness;
+			// (own) Turned and mirrored as the texture is. Its size does not count, as in Bevy: the depth is in widths of the texture.
+			let across = material.uv_transform[0] / max(length(material.uv_transform[0]), 0.000001);
+			let down = material.uv_transform[1] / max(length(material.uv_transform[1]), 0.000001);
+			var delta_uv = more.parallax_depth_scale * layer_depth * (across * Vt.x - down * Vt.y) / steepness;
 			var uv = original_uv;
 			var current_layer_depth = 0.0;
 			var texture_depth = sample_depth_map(uv);
