@@ -3,11 +3,12 @@ namespace TinyEcs.Bevy.UI.Render;
 /// <summary>The WGSL that paints a <see cref="UiQuad"/>.</summary>
 internal static class UiQuadShader
 {
-	public const string CommonName = "tinyecs::ui";
+	public const string CommonName = "tinyecs::ui", PlaceName = "tinyecs::ui_place";
 
-	/// <summary>Imported as <see cref="CommonName"/>: <c>@group(0)</c>, and the shape of a box.</summary>
-	public const string Common = """
-		struct Quad {
+	/// <summary>Imported as <see cref="PlaceName"/>, also by materials: the quads, and where a <see cref="UiTransform"/> puts them. See
+	/// <see cref="UiQuad"/>.</summary>
+	public const string Place = """
+		struct tinyecs_UiQuad {
 			box: vec4f,
 			radii: vec4f,
 			color: vec4f,
@@ -21,10 +22,41 @@ internal static class UiQuadShader
 			first_stop: u32,
 			stop_count: u32,
 		}
+		@group(0) @binding(0) var<uniform> tinyecs_output_size: vec4f;
+		@group(0) @binding(1) var<storage, read> tinyecs_ui_quads: array<tinyecs_UiQuad>;
+
+		fn tinyecs_ui_moved(p: vec2f, axes: vec4f, by: vec2f) -> vec2f { return p.x * axes.xy + p.y * axes.zw + by; }
+		// How much of the pixel around p is in the turned clips of a place.
+		fn tinyecs_ui_clip(p: vec2f, place: u32) -> f32 {
+			var shown = 1.0;
+			var next = tinyecs_ui_quads[place].first_stop;
+			while (next != 0u) {
+				let clip = tinyecs_ui_quads[next];
+				let q = tinyecs_ui_moved(p, clip.color, clip.right_color.xy);
+				let past = max(clip.bottom_color.xy - q, q - clip.bottom_color.zw) * clip.right_color.zw;
+				shown *= saturate(0.5 - max(past.x, past.y));
+				next = clip.first_stop;
+			}
+			return shown;
+		}
+		// A corner of a box in clip space; without a place, only what is on the output, as a box may be millions of pixels long.
+		fn tinyecs_ui_position(p: vec2f, place: u32) -> vec4f {
+			var at = p;
+			if (place != 0u) { at = tinyecs_ui_moved(p, tinyecs_ui_quads[place].box, tinyecs_ui_quads[place].radii.xy); }
+			else { at = clamp(p, vec2f(0), tinyecs_output_size.xy); }
+			at /= tinyecs_output_size.xy;
+			return vec4f(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+		}
+		""";
+
+	/// <summary>Imported as <see cref="CommonName"/>: <c>@group(0)</c>, and the shape of a box.</summary>
+	public const string Common = $$"""
+		#import {{PlaceName}}
+		alias Quad = tinyecs_UiQuad;
 		struct Stop { color: vec4f, at: f32 }
-		@group(0) @binding(0) var<uniform> output_size: vec4f;
-		@group(0) @binding(1) var<storage, read> quads: array<Quad>;
 		@group(0) @binding(2) var<storage, read> stops: array<Stop>;
+		// How many pixels of the output a unit of each axis is wide.
+		var<private> pixels: vec2f = vec2f(1);
 
 		// How far a point is past an elliptic corner, from its distances to the two edges. For a circle it is exact.
 		fn past_corner(inward: vec2f, radii: vec2f) -> f32 {
@@ -36,13 +68,13 @@ internal static class UiQuadShader
 		}
 		// How much of the pixel around p is in the box. A radius may be larger than half the box.
 		fn coverage(p: vec2f, box: vec4f, radii_x: vec4f, radii_y: vec4f) -> f32 {
-			let a = p - box.xy;
-			let b = box.zw - p;
+			let a = (p - box.xy) * pixels;
+			let b = (box.zw - p) * pixels;
 			var past = -min(min(a.x, a.y), min(b.x, b.y));
-			past = max(past, past_corner(a, vec2f(radii_x.x, radii_y.x)));
-			past = max(past, past_corner(vec2f(b.x, a.y), vec2f(radii_x.y, radii_y.y)));
-			past = max(past, past_corner(b, vec2f(radii_x.z, radii_y.z)));
-			past = max(past, past_corner(vec2f(a.x, b.y), vec2f(radii_x.w, radii_y.w)));
+			past = max(past, past_corner(a, vec2f(radii_x.x, radii_y.x) * pixels));
+			past = max(past, past_corner(vec2f(b.x, a.y), vec2f(radii_x.y, radii_y.y) * pixels));
+			past = max(past, past_corner(b, vec2f(radii_x.z, radii_y.z) * pixels));
+			past = max(past, past_corner(vec2f(a.x, b.y), vec2f(radii_x.w, radii_y.w) * pixels));
 			return saturate(0.5 - past);
 		}
 		""";
@@ -57,6 +89,7 @@ internal static class UiQuadShader
 		const SHADOW = 4u;
 		const IMAGE = 5u;
 		const GLYPH = 6u;
+		const CONIC_GRADIENT = 7u;
 		// UiImageFlags
 		const REPEAT = 1u;
 		const PREMULTIPLIED = 2u;
@@ -68,14 +101,16 @@ internal static class UiQuadShader
 		struct Varyings { @builtin(position) position: vec4f, @location(0) @interpolate(flat) index: u32 }
 
 		@vertex fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) index: u32) -> Varyings {
-			let quad = quads[index];
+			let quad = tinyecs_ui_quads[index];
+			let kind = quad.kind & 0xffu;
+			let place = quad.kind >> 8u;
 			var box = quad.box;
-			if (quad.kind == SHADOW) {
+			if (kind == SHADOW) {
 				let reach = ceil(3.0 * quad.sigma);
 				box += vec4f(-reach, -reach, reach, reach);
 			}
 			let turn = quad.right_color;
-			if (quad.kind == IMAGE && turn.w != 0.0) {
+			if (kind == IMAGE && turn.w != 0.0) {
 				// What it covers once turned; the fragments outside of it are empty.
 				let half = (box.zw - box.xy) * 0.5;
 				let from_pivot = box.xy + half - turn.xy;
@@ -83,17 +118,25 @@ internal static class UiQuadShader
 				let reach = vec2f(dot(abs(turn.zw), half), dot(abs(turn.wz), half));
 				box = vec4f(center - reach, center + reach);
 			}
+			if (place != 0u && kind != GLYPH) {
+				// Its edges are slanted: their smoothing reaches into the next pixel.
+				let reach = tinyecs_ui_quads[place].radii.zw;
+				box += vec4f(-reach, reach);
+			}
 			let corner = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1))[i];
-			// Only what is on the output: a box may be millions of pixels long.
-			let p = clamp(mix(box.xy, box.zw, corner), vec2f(0), output_size.xy) / output_size.xy;
-			return Varyings(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), index);
+			return Varyings(tinyecs_ui_position(mix(box.xy, box.zw, corner), place), index);
 		}
 
+		// The box without what is inside of its border.
+		fn ring_of(p: vec2f, quad: Quad) -> f32 {
+			let w = quad.widths; // top, right, bottom, left
+			let inner = coverage(p, quad.box + vec4f(w.w, w.x, -w.y, -w.z), max(quad.radii - w.wyyw, vec4f(0)), max(quad.radii - w.xxzz, vec4f(0)));
+			return saturate(coverage(p, quad.box, quad.radii, quad.radii) - inner);
+		}
 		fn border(p: vec2f, quad: Quad) -> vec4f {
 			let box = quad.box;
-			let w = quad.widths; // top, right, bottom, left
-			let inner = coverage(p, box + vec4f(w.w, w.x, -w.y, -w.z), max(quad.radii - w.wyyw, vec4f(0)), max(quad.radii - w.xxzz, vec4f(0)));
-			let ring = saturate(coverage(p, box, quad.radii, quad.radii) - inner);
+			let w = quad.widths;
+			let ring = ring_of(p, quad);
 			// The nearest side, counted in its widths: they meet on the line from the outer to the inner corner.
 			let sides = vec4f(p.y - box.y, box.z - p.x, box.w - p.y, p.x - box.x) / max(w, vec4f(1e-6));
 			let nearest = min(min(sides.x, sides.y), min(sides.z, sides.w));
@@ -104,7 +147,11 @@ internal static class UiQuadShader
 		}
 
 		// Gradient.ColorAt
-		fn gradient(at: f32, quad: Quad) -> vec4f {
+		fn gradient(at: f32, p: vec2f, quad: Quad) -> vec4f {
+			if (any(quad.widths != vec4f(0))) { return gradient_at(at, quad) * ring_of(p, quad); }
+			return gradient_at(at, quad) * coverage(p, quad.box, quad.radii, quad.radii);
+		}
+		fn gradient_at(at: f32, quad: Quad) -> vec4f {
 			var last = stops[quad.first_stop];
 			if (at < last.at) { return last.color; }
 			for (var i = 1u; i < quad.stop_count; i++) {
@@ -170,14 +217,22 @@ internal static class UiQuadShader
 		}
 
 		@fragment fn fragment(in: Varyings) -> @location(0) vec4f {
-			let quad = quads[in.index];
-			let p = in.position.xy;
+			let quad = tinyecs_ui_quads[in.index];
+			let place = quad.kind >> 8u;
+			if (place == 0u) { return color_at(in.position.xy, quad); }
+			let back = tinyecs_ui_quads[place];
+			pixels = back.right_color.zw;
+			return color_at(tinyecs_ui_moved(in.position.xy, back.color, back.right_color.xy), quad) * tinyecs_ui_clip(in.position.xy, place);
+		}
+
+		fn color_at(p: vec2f, quad: Quad) -> vec4f {
 			let g = quad.gradient;
 			let inside = p - quad.box.xy;
-			switch quad.kind {
+			switch quad.kind & 0xffu {
 				case BORDER: { return border(p, quad); }
-				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, quad) * coverage(p, quad.box, quad.radii, quad.radii); }
-				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), quad) * coverage(p, quad.box, quad.radii, quad.radii); }
+				case LINEAR_GRADIENT: { return gradient(dot(inside, g.xy) + g.z, p, quad); }
+				case RADIAL_GRADIENT: { return gradient(length((inside - g.xy) * g.zw), p, quad); }
+				case CONIC_GRADIENT: { return gradient(fract(atan2(inside.x - g.x, g.y - inside.y) / 6.2831853 - g.z), p, quad); }
 				case SHADOW: { return quad.color * shadow(p, quad); }
 				case IMAGE: { return image(p, quad); }
 				case GLYPH: { return quad.color * textureSampleLevel(picture, picture_sampler, (g.xy + inside * g.zw) / vec2f(textureDimensions(picture)), 0.0).r; }

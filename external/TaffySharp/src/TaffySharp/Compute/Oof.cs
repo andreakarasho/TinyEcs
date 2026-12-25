@@ -36,40 +36,9 @@ public static partial class Compute
         // hoisted children it recorded on a previous run (including those added by the root
         // positioning pass below) are still in place and must not be re-added.
         bool rootIsCached = false;
-        Layout layout;
-        OofCandidates candidates;
-        if (oofRootArea is Size<float> areaSize)
-        {
-            // The static position of the root places its margin box at the origin of the ICB
-            float anchor = direction.IsRtl() ? areaSize.Width : 0f;
-            OofCandidate candidate = new()
-            {
-                Node = root,
-                Order = 0,
-                Position = position,
-                StaticPosition = new Point<AxisStaticPosition>(
-                    new AxisStaticPosition(
-                        new Line<float>(anchor, anchor),
-                        AxisStaticAlign.FromKeyword(direction.IsRtl() ? AxisStaticEdge.End : AxisStaticEdge.Start)),
-                    AxisStaticPosition.FromEdge(0f, AxisStaticEdge.Start)),
-            };
-            OofBoxLayout boxLayout = LayoutOofBox(
-                tree,
-                candidate,
-                areaSize,
-                Point.Zero,
-                direction,
-                // The initial containing block is not a scroll container
-                new Point<Overflow>(Overflow.Visible, Overflow.Visible),
-                null,
-                inputs => rootIsCached = tree.CacheGet(root, inputs).HasValue);
-            layout = boxLayout.Layout;
-            candidates = boxLayout.Surfaced;
-        }
-        else
-        {
-            (layout, candidates) = ComputeInFlowRootLayout(tree, root, availableSpace, ref rootIsCached);
-        }
+        (Layout layout, OofCandidates candidates) = oofRootArea is Size<float> areaSize
+            ? ComputeOofRootLayout(tree, root, areaSize, position, direction, ref rootIsCached)
+            : ComputeInFlowRootLayout(tree, root, availableSpace, ref rootIsCached);
 
         // Final positioning pass for out-of-flow boxes with no nearer containing block: the initial
         // containing block is the containing block for position: fixed boxes and for
@@ -110,6 +79,44 @@ public static partial class Compute
                 tree.AddHoistedChildren(root, hoisted);
             }
         }
+    }
+
+    // Apart from its caller: the closure would be allocated for every root.
+    private static (Layout Layout, OofCandidates Candidates) ComputeOofRootLayout<TTree>(
+        TTree tree,
+        NodeId root,
+        Size<float> areaSize,
+        Position position,
+        Direction direction,
+        ref bool rootIsCached)
+        where TTree : ILayoutContainingBlock, ICacheTree
+    {
+        // The static position of the root places its margin box at the origin of the ICB
+        float anchor = direction.IsRtl() ? areaSize.Width : 0f;
+        OofCandidate candidate = new()
+        {
+            Node = root,
+            Order = 0,
+            Position = position,
+            StaticPosition = new Point<AxisStaticPosition>(
+                new AxisStaticPosition(
+                    new Line<float>(anchor, anchor),
+                    AxisStaticAlign.FromKeyword(direction.IsRtl() ? AxisStaticEdge.End : AxisStaticEdge.Start)),
+                AxisStaticPosition.FromEdge(0f, AxisStaticEdge.Start)),
+        };
+        bool isCached = false;
+        OofBoxLayout boxLayout = LayoutOofBox(
+            tree,
+            candidate,
+            areaSize,
+            Point.Zero,
+            direction,
+            // The initial containing block is not a scroll container
+            new Point<Overflow>(Overflow.Visible, Overflow.Visible),
+            null,
+            inputs => isCached = tree.CacheGet(root, inputs).HasValue);
+        rootIsCached = isCached;
+        return (boxLayout.Layout, boxLayout.Surfaced);
     }
 
     private static (Layout Layout, OofCandidates Candidates) ComputeInFlowRootLayout<TTree>(
@@ -545,14 +552,19 @@ public static partial class Compute
         ContainingBlockClaims claims = style.IsContainingBlock;
 
         OofCandidates candidates = output.OofCandidates.Take();
-        OofLayoutResult result = ComputeOofLayoutForArea(tree, nodeId, candidates.AsSlice(), area, direction, claims);
+        List<NodeId> hoisted = ListPool<NodeId>.Rent();
+        OofCandidates unclaimed = OofCandidates.None;
+        Rect<float> overflowRect = PerformOofLayout(
+            tree, nodeId, candidates.AsSlice(), area.Size, area.Offset, direction, claims, style.Overflow, hoisted, ref unclaimed);
+        candidates.Recycle();
 
         // Always record the hoisted child list (even when empty) so that lists recorded by previous
         // layout runs do not persist
         tree.ClearHoistedChildren(nodeId);
-        tree.AddHoistedChildren(nodeId, result.Hoisted);
-        output.OofCandidates = result.Unclaimed;
-        output.ScrollableOverflowRect = output.ScrollableOverflowRect.Union(result.ScrollableOverflowRect);
+        tree.AddHoistedChildren(nodeId, hoisted);
+        ListPool<NodeId>.Return(hoisted);
+        output.OofCandidates = unclaimed;
+        output.ScrollableOverflowRect = output.ScrollableOverflowRect.Union(overflowRect);
     }
 
     /// <summary>
@@ -622,7 +634,12 @@ public static partial class Compute
         float areaHeight = areaSize.Height;
 
         float? aspectRatio = childStyle.AspectRatio;
-        Rect<float?> margin = childStyle.Margin.Map(m => m.ResolveToOption(areaWidth, calc));
+        Rect<LengthPercentageAuto> marginStyle = childStyle.Margin;
+        Rect<float?> margin = new(
+            marginStyle.Left.ResolveToOption(areaWidth, calc),
+            marginStyle.Right.ResolveToOption(areaWidth, calc),
+            marginStyle.Top.ResolveToOption(areaWidth, calc),
+            marginStyle.Bottom.ResolveToOption(areaWidth, calc));
         Rect<float> padding = childStyle.Padding.ResolveOrZero(areaWidth, calc);
         Rect<float> border = childStyle.Border.ResolveOrZero(areaWidth, calc);
         Size<float> paddingBorderSum = padding.Add(border).SumAxes();
@@ -667,11 +684,11 @@ public static partial class Compute
 
         // Static positions are relative to the containing block's border box: make them relative to
         // the inset-resolution area
-        float offsetX = areaOffset.X;
-        float offsetY = areaOffset.Y;
+        Line<float> staticX = candidate.StaticPosition.X.Area;
+        Line<float> staticY = candidate.StaticPosition.Y.Area;
         Point<AxisStaticPosition> staticPosition = new(
-            new AxisStaticPosition(candidate.StaticPosition.X.Area.Map(v => v - offsetX), candidate.StaticPosition.X.Align),
-            new AxisStaticPosition(candidate.StaticPosition.Y.Area.Map(v => v - offsetY), candidate.StaticPosition.Y.Align));
+            new AxisStaticPosition(new Line<float>(staticX.Start - areaOffset.X, staticX.End - areaOffset.X), candidate.StaticPosition.X.Align),
+            new AxisStaticPosition(new Line<float>(staticY.Start - areaOffset.Y, staticY.End - areaOffset.Y), candidate.StaticPosition.Y.Align));
 
         OofAxis horizontal = new()
         {
@@ -869,9 +886,10 @@ public static partial class Compute
         // Split the candidate list into an initial work list of claimed candidates and the unclaimed
         // remainder. Further claimed candidates surfaced while laying out a claimed box are appended
         // to the work list (Blink-style re-sweep).
-        List<OofCandidate> worklist = new();
-        foreach (OofCandidate candidate in candidates)
+        List<OofCandidate> worklist = ListPool<OofCandidate>.Rent();
+        for (int i = 0; i < candidates.Count; i++)
         {
+            OofCandidate candidate = candidates[i];
             if (claims.ForPosition(candidate.Position))
             {
                 worklist.Add(candidate);
@@ -926,6 +944,7 @@ public static partial class Compute
                 isScrollContainer));
         }
 
+        ListPool<OofCandidate>.Return(worklist);
         return absoluteOverflowRect;
     }
 }

@@ -72,8 +72,12 @@ public sealed class UiPlugin : IPlugin
 			Query<Data<ComputedNode>> computed,
 			Query<Data<UiContainsByBounds>> bounds,
 			Query<Data<TinyEcs.Parent>> parents,
+			Query<Data<UiModal>> modals,
 			Local<InteractionSystem.ComputedScratch> scratch) =>
-			InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch))
+			{
+				InteractionSystem.WriteComputedNodes(cmd, c, computed, bounds, parents, scratch);
+				InteractionSystem.FindClosedModals(c.Value, modals);
+			})
 			.InStage(UiStage).InSet(LayoutSet).Chain().SingleThreaded().Build();
 
 		app.AddPlugin(new UiPickCachePlugin());
@@ -147,6 +151,16 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<GridPlacement>>(app);
 		DirtyOn<OnInsert<GridPlacementNames>>(app);
 		DirtyOn<OnRemove<GridPlacementNames>>(app);
+		DirtyOn<OnInsert<Outline>>(app);
+		DirtyOn<OnRemove<Outline>>(app);
+		DirtyOn<OnRemove<UiTransform>>(app);
+		DirtyOn<OnInsert<UiTargetCamera>>(app);
+		DirtyOn<OnRemove<UiTargetCamera>>(app);
+		DirtyOn<OnInsert<GhostNode>>(app);
+		DirtyOn<OnRemove<GhostNode>>(app);
+		DirtyOn<OnRemove<Visibility>>(app);
+		DirtyOn<OnInsert<BorderGradient>>(app);
+		DirtyOn<OnRemove<BorderGradient>>(app);
 		DirtyOn<OnInsert<UiGradient>>(app);
 		DirtyOn<OnRemove<UiGradient>>(app);
 		DirtyOn<OnInsert<TextJustify>>(app);

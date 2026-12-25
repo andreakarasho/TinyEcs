@@ -50,6 +50,33 @@ public class LineBreakerTests
 		Assert.Equal(Width("hello"), Assert.Single(Lines("hello ", Width("hello") + 1)).Width);
 	}
 
+	// Roboto shows its box for them, of one width.
+	[Fact]
+	public void ChineseAndJapaneseTextWrapsBetweenLetters()
+	{
+		var fits = Width("漢漢漢漢") + 0.01f;
+		Assert.Equal(["漢字漢字", "漢字"], Broken("漢字漢字漢字", fits));
+		// No line begins with a stop or ends with an opening bracket.
+		Assert.Equal(["漢字漢", "字。漢字"], Broken("漢字漢字。漢字", fits));
+		Assert.Equal(["漢字漢", "「字」字"], Broken("漢字漢「字」字", fits));
+		// Nor is a Latin word cut, or a space kept.
+		Assert.Equal(["漢字", "Hello漢"], Broken("漢字Hello漢", MathF.Max(fits, Width("Hello漢"))));
+		Assert.Equal(["漢字漢字", "漢"], Broken("漢字漢字 漢", fits));
+		// What may not break anywhere breaks where it ends.
+		Assert.Equal(["。。。。", "。"], Broken("。。。。。", fits));
+	}
+
+	[Fact]
+	public void WhatIsInvisibleHasNoWidth()
+	{
+		Assert.Equal(Width("abc"), Width("\u200Fa\u200Bb\u2069c\uFEFF"));
+		// A joiner, an Arabic mark, a Mongolian one, and tags of a flag.
+		Assert.Equal(Width("abc"), Width("a\u034F\u061Cb\u180Ec\U000E0067\U000E007F"));
+		// A zero width space lets a word break.
+		Assert.Equal(["abc\u200B", "def"], Broken("abc\u200Bdef", Width("abcd")));
+		Assert.Equal(["\u200B"], Broken("\u200B", 1));
+	}
+
 	[Fact]
 	public void LongWordBreaks()
 	{

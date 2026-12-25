@@ -335,7 +335,7 @@ public sealed partial class MarkupDocuments
 			_byEntity[page.Root] = page.Body;
 		if (old != null)
 			Adopt(page.Body, old);
-		(page.OrderDirty, page.Dirty, page.Full, page.StatesMoved, page.LinksDirty) = (true, true, true, true, true);
+		(page.OrderDirty, page.Dirty, page.Full, page.StatesMoved, page.LinksDirty, page.NamesDirty) = (true, true, true, true, true, true);
 	}
 
 	private static readonly List<Rule> UserAgentRules = ParseUserAgent();

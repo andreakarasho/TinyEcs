@@ -435,7 +435,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
 
 **Picking** (`Render/Picking`, `Pbr/MeshPicking.cs`, `Pbr/MeshRayCast.cs`, `docs/render.md` "Picking"):
-- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `PickingSystems.Backend` fills `PointerHits` → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events. The UI's backend is in `UiRenderPlugin`, and runs when there are `PointerHits`.
+- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `Ui` (in `UiRenderPlugin`, when there are `PointerHits`), which adds the rays through a `ViewportNode` → `PickingSystems.Backend` fills `PointerHits`, with the `Node` of the ray → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events.
 - `RayMesh` tests triangles with one number per edge, the same from both sides of it but for its sign: no `Vector3.Cross`, no fused multiplications there, or rays fall between triangles (`NoRayFallsBetweenTwoTriangles`).
 - `MeshCaster` bends as the shader does, joints and faces: when `SkinRender.cs`, `MorphRender.cs` or `mesh3d_vertex` change, change it too (`BentByJointsAndWithAFace`).
 
@@ -465,6 +465,14 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
+
+**What the UI has of its own** (`docs/ui.md`):
+- `UiMaterial.cs` in `UI.Render`: `IUiMaterial<T>`, drawn as a step of the paint list. `@group(0)` is that of the quads, so a node is a `UiQuad`; `GpuMaterials.ViewLayout` says so.
+- The layout allocates nothing anew for flex boxes, absolute elements and texts (`UiLayoutAllocations`): styles and lists are used again, so a new field of `Style` belongs in `CopyFrom`. Grids and blocks still allocate.
+- `BidiText.cs` (UAX 9) and `LineBreaker.CanBreak` (UAX 14 for Chinese and Japanese) are compared with the ICU of Windows in `BidiTests`. Who draws text goes through the letters as stored and asks `BidiText` for their places. Fields do not: their caret counts widths. No shaping: Arabic is not joined.
+- `UiTransform` is applied in `TaffyLayout.Emit` (`Elem.World`): boxes stay those of the layout, and who compares one with the pointer takes `ToElement` or `ComputedNode.ToLocal`. In the paint list it is a "place", an entry in the buffer of the quads; `UiQuad` says how.
+- `UiTargetCamera`: a further viewport in the one tree (`TaffyLayout.OpenSurface`), with boxes from its own top left: who looks for something by its place compares `Camera` too. What `Visibility` hides has `UiPick.NotPainted` as its `PaintOrder`; who looks by place without a pick asks `UiLayoutContext.IsHidden`. A parent may be a `GhostNode`: `UiLayoutContext.ParentOf`. Who walks a text skips `LineBreaker.IsInvisible`.
+- `Accessibility.cs` makes `AccessibilityTree` when `AccessibilityRequested`; no backend reads it yet. A new widget needs its role in `RoleOf`.
 
 ## Animation (`docs/animation.md`)
 

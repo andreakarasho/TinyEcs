@@ -954,6 +954,7 @@ public sealed class BlankDeviceTests
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
 			app.AddPlugin(new FpsOverlayPlugin());
 			app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
 			app.GetResource<WireframeConfig>().Global = app.GetResource<Wireframe2dConfig>().Global = true;
@@ -1164,13 +1165,23 @@ public sealed class BlankDeviceTests
 				return node;
 			}
 			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
-			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White)).Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1 })
+				.Set(new Underline()).Set(new UnderlineColor(UiColor.Red)).Set(new Strikethrough()).Set(new TextBackgroundColor(UiColor.Blue));
+			var viewport = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8)));
+			Add(70, 10).Set(new ViewportNode { Camera = viewport });
+			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 2 }).Set(new Text("Own")).Set(new UiTargetCamera(viewport));
 			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
+			Add(50, 5, 20, 20).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 4 }).Set(UiTransform.FromRotation(0.5f));
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
 			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });
+			var framed = Add(20, 30).Set(new BorderGradient([new Gradient { ColorSpace = InterpolationColorSpace.Oklaba, Stops = [(0, UiColor.Red), (1, UiColor.Blue)] }])).Set(new BoxShadow { Color = UiColor.Black, More = [new() { Color = UiColor.Red, BlurRadius = 3 }] });
+			framed.Get<UiNode>().Border = UiRect.All(3);
+			(framed.Get<UiNode>().Overflow, framed.Get<UiNode>().OverflowClipMargin) = (Overflow.Clip, OverflowClipMargin.ContentBox.WithMargin(2));
+			Add(30, 30).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden);
 			Add(20, 40).Set(new UiImage { ImageData = photo });
 			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
 			Add(20, 60).Set(new UiCustom { Data = _painter });
+			Add(20, 60).Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = Assets<DocExamples.CooldownMaterial>().Add(new() { Left = 0.5f }) });
 			var field = Add(20, 80).Set(new Text("Field")).Set(new TextFont { Size = 16 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction());
 			_h.App.GetResource<InputFocus>().Entity = field.ID;
 		}
@@ -1351,7 +1362,7 @@ public sealed class BlankDeviceTests
 			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
-			"camera pass", "blit pass", "ui", "ui painter",
+			"camera pass", "blit pass", "ui" /* that of a camera */, "ui", "ui painter",
 		], device.PassesBut(isOnGpu));
 	}
 

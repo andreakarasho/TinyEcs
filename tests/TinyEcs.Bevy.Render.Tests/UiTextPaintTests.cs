@@ -45,6 +45,139 @@ public sealed class UiTextPaintTests : UiScene
 				Near(Vector4.Lerp(Of(under ?? Black), Of(White), bitmap.Coverage[y * bitmap.Width + x] / 255f), At(penX + bitmap.Left + x, baseline + bitmap.Top + y));
 	}
 
+	private Vector4[] Picture() => [.. Enumerable.Range(0, 100 * 100).Select(i => At(i % 100, i / 100))];
+
+	[GpuFact]
+	public void LinesUnderAndThroughTheLettersAndAColourBehindThem()
+	{
+		Start(size: 100);
+		// A space has no ink: only what is added shows.
+		var label = Label(Node(10, 10, 80, 60), " \n   \n\nH", 20, White).Set(new Underline());
+		label.Get<UiNode>().Width = Val.Px(80);
+		Frames();
+		var (first, second) = ((int)MathF.Round(Width(" ")), (int)MathF.Round(Width("   ")));
+		var (top, thick) = Roboto.Underline(20);
+		Assert.InRange(top, 0.5f, 4);
+		Assert.InRange(thick, 0.5f, 2);
+		var baseline = (int)MathF.Floor(10 + Roboto.Ascent(20) + 0.5f);
+		var (from, to) = (baseline + (int)MathF.Round(top), baseline + (int)MathF.Round(top) + Math.Max(1, (int)MathF.Round(thick)));
+		Assert.Equal((10, from, 10 + first, to), Ink(10, 30));
+		Assert.Equal((10, from + 20, 10 + second, to + 20), Ink(30, 50));
+		Assert.Equal(0, Ink(50, 70).Right);
+		Is(White, (10, from), (10 + first - 1, from));
+
+		label.Unset<Underline>().Set(new Strikethrough());
+		Frames();
+		var struck = (int)MathF.Round(Roboto.Strikethrough(20).Top);
+		Assert.InRange(struck, -(int)Roboto.CapHeight(20), -3);
+		Assert.Equal((10, baseline + struck, 10 + first), Ink(10, 30) is var (l, t, r, _) ? (l, t, r) : default);
+
+		// Colours of their own; the background fills each line, without a gap between them.
+		label.Set(new Underline()).Set(new UnderlineColor(Green)).Set(new StrikethroughColor(Red)).Set(new TextBackgroundColor(Blue));
+		Frames();
+		Is(Green, (10, from), (10 + second - 1, from + 20));
+		Is(Red, (10, baseline + struck));
+		Is(Blue, (10, 10), (10, 29), (10, 30), (10 + second - 1, 49));
+		Is(Black, (10 + first, 29), (10 + second, 40), (10, 9), (10, 55));
+		label.Unset<TextBackgroundColor>().Unset<Underline>().Unset<Strikethrough>().Unset<UnderlineColor>().Unset<StrikethroughColor>().Set(new Text(" "));
+		Frames();
+		Assert.Equal(0, Ink().Right);
+	}
+
+	[GpuFact]
+	public void TheLineIsBelowTheLettersOrOverThemAndIsInTheShadow()
+	{
+		Start(size: 100);
+		var label = Label(Node(10, 10, 80, 60), "gH", 40, White).Set(new Underline()).Set(new UnderlineColor(Red)).Set(new Strikethrough()).Set(new StrikethroughColor(Green))
+			.Set(new TextShadow { Offset = new(0, 40), Color = Blue });
+		Frames();
+		var baseline = (int)MathF.Floor(10 + Roboto.Ascent(40) + 0.5f);
+		var (under, through) = (baseline + (int)MathF.Round(Roboto.Underline(40).Top), baseline + (int)MathF.Round(Roboto.Strikethrough(40).Top));
+		var width = (int)Width("gH", 40);
+		var row = Enumerable.Range(10, width).Select(x => At(x, under)).ToArray();
+		Assert.Contains(Of(Red), row);
+		Assert.Contains(Of(White), row);
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Green), At(x, through)));
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Blue), At(x, through + 40)));
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Blue), At(x, under + 40)));
+	}
+
+	[GpuTheory]
+	[InlineData(TextAlignment.Center)]
+	[InlineData(TextAlignment.Right)]
+	public void TheLinesLieWhereTheTextDoes(TextAlignment alignment)
+	{
+		Start(size: 100);
+		var label = Label(Node(10, 10, 80, 60), "HHH H", 20, White).Set(new TextJustify(alignment));
+		Frames();
+		var ink = Ink();
+		label.Set(new Underline()).Set(new UnderlineColor(Red));
+		Frames();
+		var line = Ink(isInk: p => p.X > 200 && p.Y < 50);
+		Assert.InRange(ink.Left - line.Left, 0, 3);
+		Assert.InRange(line.Right - ink.Right, 0, 3);
+	}
+
+	// Roboto has no letters that go from right to left, but U+202E turns those it has.
+	[GpuFact]
+	public void TextFromRightToLeft()
+	{
+		Start(size: 100);
+		var label = Label(Node(5, 5, 90, 60), "(H L)\nIH", 20, Red);
+		label.Set(new TextSpans { Spans = [new() { Start = 1, Length = 1, Color = Green }] }).Set(new TextShadow { Offset = new(3, 2), Color = Blue });
+		Frames();
+		var expected = Picture();
+		label.Set(new Text("\u202E(L H)\n\u202EHI")).Set(new TextSpans { Spans = [new() { Start = 4, Length = 1, Color = Green }] });
+		Frames();
+		Assert.Equal(expected, Picture());
+	}
+
+	[GpuFact]
+	public void TheLettersOfAFieldStandAsTheyAreStored()
+	{
+		// As its caret takes them to be.
+		Start(size: 100);
+		var label = Label(Node(5, 5, 90, 60), "HI L", 20, Red);
+		Frames();
+		var expected = Picture();
+		label.Set(new Text("\u202EHI L"));
+		Frames();
+		Assert.NotEqual(expected, Picture());
+		label.Set(new TextInput());
+		Frames();
+		Assert.Equal(expected, Picture());
+	}
+
+	[GpuFact]
+	public void AShadowIsTheTextMovedAndUnderIt()
+	{
+		Start(size: 100);
+		_h.App.GetResource<UiZoom>().Value = 2;
+		var label = Label(Node(5, 5, 40, 20), "Hg", 14, Red);
+		// Spans colour the text, not its shadow.
+		label.Set(new TextSpans { Spans = [new() { Length = 1, Color = Green }] });
+		Frames();
+		var plain = new Vector4[100, 100];
+		for (var y = 0; y < 100; y++)
+			for (var x = 0; x < 100; x++)
+				plain[x, y] = At(x, y);
+
+		label.Set(new TextShadow { Offset = new(3, 2), Color = Blue });
+		Frames();
+		var differ = 0;
+		for (var y = 4; y < 100; y++)
+		{
+			for (var x = 6; x < 100; x++)
+			{
+				var (over, under) = (plain[x, y], plain[x - 6, y - 4]);
+				var (a, b) = ((over.X + over.Y) / 255, (under.X + under.Y) / 255);
+				Near(new(over.X, over.Y, b * (1 - a) * 255, 255), At(x, y), 2);
+				differ += b > 0 && a == 0 ? 1 : 0;
+			}
+		}
+		Assert.InRange(differ, 20, 1000);
+	}
+
 	[GpuFact]
 	public void TextPaintsInsideItsBox()
 	{
@@ -247,6 +380,27 @@ public sealed class UiTextPaintTests : UiScene
 		Focus(field.ID, 1, 1);
 		var caret = _h.App.GetResource<SelfEditOverlay>();
 		Is(Red, ((int)MathF.Round(caret.CaretX), (int)caret.CaretY + 1), ((int)MathF.Round(caret.CaretX) + 1, (int)(caret.CaretY + caret.CaretH) - 1));
+	}
+
+	// Letter for letter: at a quarter each pixel has its place, and the letters are made anew nowhere.
+	[GpuFact]
+	public void SelectionAndCaretTurnWithTheirField()
+	{
+		Vector4[] Paint(float rotation)
+		{
+			Start();
+			var field = Box(10, 38, 80, 24, Blue).Set(UiTransform.FromRotation(rotation));
+			Field(field, "HH", 0, 1);
+			var picture = Picture();
+			_h.Dispose();
+			return picture;
+		}
+		var (upright, turned) = (Paint(0), Paint(MathF.PI / 2));
+		var selected = Selected(Blue);
+		Assert.Contains(upright, p => Vector4.Distance(p, new(selected.R, selected.G, selected.B, 255)) < 2);
+		for (var y = 0; y < 100; y++)
+		for (var x = 0; x < 100; x++)
+			Assert.True(Vector4.Distance(upright[y * 100 + x], turned[x * 100 + 99 - y]) < 8, $"({x}, {y}): {upright[y * 100 + x]}, turned {turned[x * 100 + 99 - y]}");
 	}
 
 	// A field's gradients and image are painted after its background.

@@ -101,3 +101,12 @@ public struct BorderConfig
     /// </summary>
     public readonly bool HasBorder => Width.HasBorder && Color.IsVisible;
 }
+
+/// <summary>A line around an element, in layout pixels.</summary>
+public struct OutlineConfig
+{
+    public Color Color;
+    public float Width;
+    /// <summary>From the box to the line.</summary>
+    public float Offset;
+}

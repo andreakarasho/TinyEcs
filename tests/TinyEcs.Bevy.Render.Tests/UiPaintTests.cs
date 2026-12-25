@@ -176,6 +176,9 @@ public sealed class UiPaintTests : UiScene
 		new Gradient { Degrees = 37, Stops = [(0.2f, Red), (0.5f, Green), (0.5f, Blue), (0.9f, White)] },
 		new Gradient { Radial = true, Center = new(0.25f, 0.5f), Stops = [(0, Red), (0.6f, White), (1, Blue)] },
 		new Gradient { Radial = true, Circle = true, Center = new(0.5f, 1), Stops = [(0, Red), (1, Blue)] },
+		new Gradient { Conic = true, Degrees = 40, Center = new(0.3f, 0.6f), Stops = [(0.1f, Red), (0.5f, Green), (0.9f, Blue)] },
+		new Gradient { Degrees = 90, Stops = [(0, Red), (1, Blue)], ColorSpace = InterpolationColorSpace.Oklaba },
+		new Gradient { Conic = true, Center = new(0.5f), Stops = [(0, Red), (1, Red)], ColorSpace = InterpolationColorSpace.HsvaLong },
 		new Gradient { Degrees = 90, Stops = Enumerable.Range(0, 300).Select(i => (i / 299f, new UiColor(i * 37 % 256, i % 256, 255 - i % 256))).ToArray() },
 	};
 
@@ -190,6 +193,18 @@ public sealed class UiPaintTests : UiScene
 		Frames();
 		foreach (var (x, y) in new[] { (0, 0), (20, 11), (40, 30), (55, 48), (79, 59) })
 			Near(Of(gradient.ColorAt(x + 0.5f, y + 0.5f, 80, 60)), At(10 + x, 20 + y), 2);
+	}
+
+	[GpuFact]
+	public void OutlineIsPaintedAroundAndNotInTheColoursOfTheSides()
+	{
+		Start();
+		Box(20, 20, 20, 20, White).Set(new Outline { Color = Red, Width = 2, Offset = 3 })
+			.Set(new BorderSideColors { Top = Green, Left = Green, Right = Green, Bottom = Green });
+		Frames();
+		Is(Red, (15, 15), (16, 30), (43, 30), (44, 44), (30, 15), (30, 44));
+		Is(Black, (14, 30), (17, 30), (19, 30), (42, 30), (45, 30), (30, 14));
+		Is(White, (20, 20), (39, 39));
 	}
 
 	[GpuFact]

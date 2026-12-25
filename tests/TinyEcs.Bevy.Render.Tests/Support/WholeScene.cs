@@ -29,6 +29,7 @@ internal static class WholeScene
 		app.FewThings = 1;
 		var (images, shaders) = (h.Images, h.Shaders);
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
+		app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
 		// The graph alone: a new number is a new string.
 		app.AddPlugin(new FpsOverlayPlugin { Config = new() { Enabled = false, TextConfig = new() { Size = 4 } } });
 		app.AddPlugin(new WireframePlugin());
@@ -171,7 +172,21 @@ internal static class WholeScene
 			gizmos.Line(new(0, 0, 20), new(0, 0.5f, -5), Color.Red); // from behind the camera
 		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
-			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D \u05D0(\u05D1) \u6F22\u5B57")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White))
+			.Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1, Offset = 1 })
+			.Set(new Underline()).Set(new Strikethrough()).Set(new StrikethroughColor(UiColor.Red)).Set(new TextBackgroundColor(UiColor.Black));
+		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(50), Top = Val.Px(4), Width = Val.Px(12), Height = Val.Px(12) })
+			.Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = app.GetResource<Assets<DocExamples.CooldownMaterial>>().Add(new() { Color = Color.Red, Left = 0.7f }) });
+		var turned = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(64), Top = Val.Px(4), Width = Val.Px(14), Height = Val.Px(10), Overflow = Overflow.Clip })
+			.Set(new BackgroundColor(UiColor.Blue)).Set(new UiTransform { Rotation = 0.4f, Scale = new(1.2f) });
+		world.Entity().Set(UiNode.Default with { Width = Val.Percent(50), Height = Val.Px(8) }).Set(new BackgroundColor(UiColor.Green)).Set(new Text("own")).Set(new TextFont { Size = 8 })
+			.Set(new UiTargetCamera(above.ID));
+		var ghost = world.Entity().Set(new GhostNode());
+		turned.AddChild(ghost.ID);
+		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(5), Height = Val.Px(6), Border = UiRect.All(1) }).Set(new BorderGradient([new() { ColorSpace = TinyEcs.Bevy.UI.Paint.InterpolationColorSpace.OklchaLong, Stops = [(0, UiColor.Red), (1, UiColor.Green)] }]))
+			.Set(new BoxShadow { Color = UiColor.Black, OffsetX = 1, More = [new() { Color = UiColor.Red, OffsetX = 2 }] }).ID);
+		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(2), Height = Val.Px(6) }).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden).ID);
+		turned.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(30), Height = Val.Px(6) }).Set(new Text("turned")).Set(new TextFont { Size = 8 }).ID);
 		return h;
 	}
 }

@@ -538,7 +538,8 @@ public class PickingBackendTests
 		Assert.Equal([sprite], Under(PointerId.Mouse));
 	}
 
-	/// <summary>Recorded before there was more than one pointer: what the UI and the world hear of a mouse, all of it in order.</summary>
+	/// <summary>Recorded before there was more than one pointer: what the UI and the world hear of a mouse, all of it in order. Anew since a row
+	/// that is scrolled away is not hit where it was last.</summary>
 	[Fact]
 	public void AMouseAloneIsHeardAsItAlwaysWas()
 	{
@@ -624,7 +625,7 @@ public class PickingBackendTests
 				_app.GetResource<UiLayoutContext>().MarkLayoutDirty();
 			}
 		}
-		Assert.Equal((4457, "D87DBB3AC1205600"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString())))[..16]));
+		Assert.Equal((4450, "7A83CF963F355C5C"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString())))[..16]));
 	}
 
 	[Fact]

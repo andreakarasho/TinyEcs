@@ -34,7 +34,7 @@ public sealed class PopoverPlugin : IPlugin
 		app.AddSystem((Res<UiSurface> surface, UiNodeScale scale,
 				Query<Data<Popover, Node>> popovers,
 				Res<UiLayoutContext> layout,
-				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale.Boxes, popovers, layout.Value, parents, nodes))
+				Query<Data<TinyEcs.Parent>> parents) => Place(surface, scale.Boxes, popovers, layout.Value, parents))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 	}
 
@@ -43,21 +43,27 @@ public sealed class PopoverPlugin : IPlugin
 		float scale,
 		Query<Data<Popover, Node>> popovers,
 		UiLayoutContext layout,
-		Query<Data<TinyEcs.Parent>> parents,
-		Query<Data<Node>> nodes)
+		Query<Data<TinyEcs.Parent>> parents)
 	{
-		var bounds = surface.Value.LogicalSize;
 		foreach (var (ent, pop, node) in popovers)
 		{
 			// The engine's boxes: an anchor that paints nothing has no ComputedNode.
 			if (!layout.TryGetElementBoundingBox(pop.Ref.Anchor, out var anchorBox)) continue;
+			var parent = layout.ParentOf(ent.Ref, parents);
+			// Where it is shown, in the space of the box that the popover is placed in.
+			var (to, from) = (layout.Engine.TransformOf(UiElementId.Of(pop.Ref.Anchor)), parent == 0 ? null : layout.Engine.TransformOf(UiElementId.Of(parent)));
+			if (to != from && Matrix3x2.Invert(from ?? Matrix3x2.Identity, out var back))
+			{
+				anchorBox = anchorBox.Transformed((to ?? Matrix3x2.Identity) * back);
+				if (!float.IsFinite(anchorBox.Right + anchorBox.Bottom)) continue;
+			}
 			var aPos = new Vector2(anchorBox.X, anchorBox.Y) / scale;
 			var aSize = new Vector2(anchorBox.Width, anchorBox.Height) / scale;
 			var size = layout.TryGetElementBoundingBox(ent.Ref, out var own)
 				? new Vector2(own.Width, own.Height) / scale : new Vector2(Px(node.Ref.Width), Px(node.Ref.Height));
 
 			var min = Vector2.Zero;
-			var max = bounds;
+			var max = surface.Value.Of(layout.CameraOf(pop.Ref.Anchor)).LogicalSize;
 			if (pop.Ref.Within != 0 && layout.TryGetElementBoundingBox(pop.Ref.Within, out var wb))
 			{
 				min = new Vector2(wb.X, wb.Y) / scale;
@@ -66,17 +72,12 @@ public sealed class PopoverPlugin : IPlugin
 			var p = Compute(pop.Ref, aPos, aSize, size, min, max);
 
 			// Absolute offsets are relative to the parent's box, inside a border in the layout.
-			if (parents.TryGet(ent.Ref, out var parentRow))
+			if (parent != 0)
 			{
-				var (_, parent) = parentRow;
-				if (layout.TryGetElementBoundingBox(parent.Ref.Id, out var pb))
+				if (layout.TryGetElementBoundingBox(parent, out var pb))
 					p -= new Vector2(pb.X, pb.Y) / scale;
-				if (nodes.TryGet(parent.Ref.Id, out var parentNodeRow))
-				{
-					var (_, parentNode) = parentNodeRow;
-					var border = parentNode.Ref.BorderInsets(scale);
-					p -= new Vector2(border.Left, border.Top);
-				}
+				var border = layout.Engine.InsetsOf(UiElementId.Of(parent), false);
+				p -= new Vector2(border.Left, border.Top) / scale;
 			}
 
 			var left = Val.Px(MathF.Round(p.X));

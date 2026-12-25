@@ -130,7 +130,7 @@ public static class SelfEditCaretScroll
             if (!ctx.Value.TryGetElementBoundingBox(walk, out var box)) break;
 
             var data = ctx.Value.GetScrollContainerData(SelfEditGeometry.NodeElementId(walk));
-            var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
+            var inset = ctx.Value.ContentInsets(walk);
             // A bar in the layout covers the box's far edge.
             var strip = node.Ref.ScrollbarWidth * a.Scale;
             var moved = node.Ref.ScrollsY && Follow(ref scroll.Ref.OffsetY, ref caretY, caretH, box.Y + inset.Top,

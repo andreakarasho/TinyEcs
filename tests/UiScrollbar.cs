@@ -265,6 +265,23 @@ public class ScrollbarGestureTests
         Assert.False(fix.App.GetResource<ScrollbarOverlays>().PressOwned);
     }
 
+    [Fact]
+    public void The_thumb_is_where_a_transform_puts_it()
+    {
+        var fix = Build();
+        fix.World.Set(fix.Window, UiTransform.FromRotation(MathF.PI));
+        fix.Step();
+        var bar = fix.Bar();
+        var middle = new Vector2(WinX + WinW / 2f, WinY + WinH / 2f);
+        var grab = 2 * middle - new Vector2(bar.TrackX + bar.TrackWidth / 2f, bar.ThumbTop + bar.ThumbHeight / 2f);
+
+        fix.Step(L(grab.X, grab.Y));
+        fix.Step(L(grab.X, grab.Y - 20));
+
+        Assert.Equal(20 * bar.MaxScroll / (bar.TrackHeight - bar.ThumbHeight), fix.Offset(), 0.01f);
+        Assert.True(fix.Bar().ThumbHovered);
+    }
+
     // The host feeds the mouse in its own space, half as large as the layout's.
     [Fact]
     public void The_thumb_follows_a_mouse_fed_in_another_space()
