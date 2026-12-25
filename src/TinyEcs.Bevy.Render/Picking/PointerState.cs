@@ -170,7 +170,7 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 			DropGone(button);
 		SendHover();
 		if (delta != Vector2.Zero)
-			SendMove(delta);
+			SendMove(delta, frame.Settings.DragThreshold);
 		for (var i = 0; i < _buttons.Length; i++)
 		{
 			var (button, now) = (_buttons[i], frame.Settings.IsEnabled && i < edges.Length ? edges[i] : ButtonEdges.None);
@@ -350,14 +350,20 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 		}
 	}
 
-	private void SendMove(Vector2 delta)
+	private void SendMove(Vector2 delta, float threshold)
 	{
 		foreach (var button in _buttons)
 		{
 			if (!button.IsDown)
 				continue;
+			var distance = _position - button.From;
+			var step = delta;
 			if (!button.IsMoved)
 			{
+				if (MathF.Max(MathF.Abs(distance.X), MathF.Abs(distance.Y)) < threshold)
+					continue;
+				// With what it moved before the drag started, so that the steps add up to the distance.
+				step = distance;
 				button.IsMoved = true;
 				foreach (var place in button.Pressed)
 					Emit(place.Entity, new PointerDragStart { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name });
@@ -365,7 +371,7 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 			}
 			foreach (var place in button.Pressed)
 			{
-				Emit(place.Entity, new PointerDrag { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name, Distance = _position - button.From, Delta = delta });
+				Emit(place.Entity, new PointerDrag { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name, Distance = distance, Delta = step });
 				foreach (var zone in button.Zones)
 				{
 					if (zone.Entity != place.Entity)
@@ -416,6 +422,7 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 				Emit(place.Entity, new PointerClick
 				{
 					Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name, Duration = TimeSpan.FromMilliseconds(Math.Max(now - button.Since, 0)), Count = Count(button, place.Entity, now, 0),
+					WasDragged = button.IsMoved,
 				});
 			}
 			Emit(place.Entity, new PointerRelease { Pointer = Pointer, Hit = place.Hit, Position = _position, Button = button.Name });
