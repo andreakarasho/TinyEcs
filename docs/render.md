@@ -789,7 +789,19 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
 - **It blocks.** `Load` reads the file and decodes its pictures before it returns: load before the game starts. When a file is missing or damaged, it
   throws an `IOException` or `InvalidDataException` that names the place, and adds nothing.
 - **In the background** an [`AssetServer`](bevy.md#loading-files--assetserver) loads it, when you add `GltfPlugin`: `server.Value.Load<Gltf>("tree.glb")`. Its assets come in one frame, and then
-  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
+  `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks. A [part of a model](bevy.md#parts-of-a-file) is loaded by its label.
+- **A scene that spawns itself** once its file is there, as Bevy's `WorldAssetRoot` does:
+
+  ```csharp
+  commands.Spawn()
+      .Insert(new GltfSceneRoot { Scene = server.Value.Load<GltfScene>(GltfAssetLabel.Scene(0).FromAsset("tree.glb")) })
+      .Insert(Transform.FromXYZ(-2, 0, 0));
+  ```
+
+  Another scene in the component replaces what it has spawned. For a model with animations the entity gets an `AnimationPlayer` and the graph, but keeps those that you gave it. It can be [saved](scene.md#assets), with `app.RegisterGltfTypes()`.
+- **When the file is [read again](bevy.md#files-that-change)**, all handles stay, and what is spawned shows the new meshes, materials, pictures and animations. A `GltfSceneRoot` spawns its nodes anew as well: what you added to those is lost, and its player goes on. What
+  `Spawn` has spawned keeps the nodes that it had. When a mesh has other joints or morph targets than before, use a `GltfSceneRoot`. Animations that were added by `gltf.LoadAnimations` are gone from the model then: add them in the function that `Load` takes, with `AddAnimations`,
+  and they are read again too. A mesh, material or animation that the new file does not have any more stays until `Unload`.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
 - **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
@@ -827,7 +839,7 @@ images.Remove(handle);
 - Handles are not counted: an asset stays until you `Remove` it, used or not.
 - A handle to a removed asset names nothing, also after its place is taken by another.
   `default(Handle<T>)` is "no asset".
-- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed.
+- Change an asset through `GetMut`. A change to what `TryGet` returned goes unnoticed. An `EventReader<AssetEvent<Image>>` [tells](bevy.md#events-of-assets) what was added, changed and removed.
 - The reference `GetMut` returns is valid until the next `Add`. Do not keep it.
 
 ### Images

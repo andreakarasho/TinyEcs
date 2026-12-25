@@ -783,6 +783,7 @@ public partial class App
 		// ConcurrentDictionary indexer is thread-safe.
 		_appState.Resources[typeof(T)] = new ResourceBox<T>(resource);
 		Interlocked.Increment(ref _resourceEpoch);
+		(resource as IAddedResource)?.Added(this);
 		return this;
 	}
 
@@ -958,10 +959,16 @@ public partial class App
 		// ConcurrentDictionary.GetOrAdd is lock-free. Under heavy contention the factory
 		// may run more than once (one unused instance becomes garbage), but the returned
 		// reference is always the single canonical channel in the dictionary.
-		var channelObj = _appState.EventChannels.GetOrAdd(typeof(T),
+		if (_appState.EventChannels.TryGetValue(typeof(T), out var channelObj))
+			return (EventChannel<T>)channelObj;
+		channelObj = _appState.EventChannels.GetOrAdd(typeof(T),
 			static (_, app) => new EventChannel<T> { ReadInSteps = app._readInSteps.Contains(typeof(EventChannel<T>)) }, this);
+		(default(T) as IChannelOwner)?.Created(this, channelObj);
 		return (EventChannel<T>)channelObj;
 	}
+
+	/// <summary>The event channel for <typeparamref name="T"/>; null when nobody has asked for it.</summary>
+	internal EventChannel<T>? FindEventChannel<T>() where T : notnull => _appState.EventChannels.TryGetValue(typeof(T), out var channel) ? (EventChannel<T>)channel : null;
 
 	/// <summary>
 	/// Immediately set the current state of <typeparamref name="TState"/>.

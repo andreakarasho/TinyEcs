@@ -69,6 +69,74 @@ public class InstanceTests : SceneHarness
 		Assert.Empty(Errors);
 	}
 
+	[Theory]
+	[InlineData(ThreadingMode.Single)]
+	[InlineData(ThreadingMode.Multi)]
+	public void RootsSpawnTheirFileAnewWhenItWasReadAgain(ThreadingMode mode)
+	{
+		WriteFile("house.scn", House);
+		WriteFile("town.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 7 }, "DynamicWorldRoot": { "World": "house.scn" } } } ] }""");
+		var app = NewApp(mode);
+		var server = app.GetResource<AssetServer>();
+		var (house, town) = (SpawnRoot(app, "house.scn"), SpawnRoot(app, "town.scn"));
+		var files = server.Load<DynamicWorld>("town.scn");
+		UpdateUntil(app, () => HealthOf(app).Count == 5);
+		// What a file names it needs.
+		Assert.True(server.IsLoadedWithDependencies(files));
+		var own = app.GetWorld().Entity().Set(new Health { Value = 100 }).ID;
+		app.GetWorld().AddChild(house, own);
+
+		WriteFile("house.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 3 } } } ] }""");
+		Assert.True(server.Reload("house.scn"));
+		UpdateUntil(app, () => HealthOf(app).Count == 4);
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Equal([3, 3, 7, 100], HealthOf(app));
+		Assert.Equal(house, app.GetWorld().GetParent(app.GetWorld().Get<WorldInstance>(house).Entities[1]));
+		Assert.Empty(Errors);
+
+		// A damaged one changes nothing.
+		var before = app.GetWorld().Get<WorldInstance>(house).Entities[1];
+		WriteFile("house.scn", """{ "entities": [ { "id": 1, "components": { "Health": { "Valu": 4 } } } ] }""");
+		server.Reload("house.scn");
+		UpdateUntil(app, () => Errors.Count > 0);
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		Assert.Single(Errors);
+		Assert.Equal([3, 3, 7, 100], HealthOf(app));
+		Assert.Equal(before, app.GetWorld().Get<WorldInstance>(house).Entities[1]);
+	}
+
+	// The outer one replaces the entity that the inner one is below, in the frame in which that spawns too.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ARootBelowAnotherLeavesNothingWhenBothFilesAreReadAgain(bool innerFirst)
+	{
+		const string One = """{ "entities": [ { "id": 1, "components": { "Health": { "Value": 1 } } } ] }""";
+		WriteFile("a.scn", One);
+		WriteFile("b.scn", One);
+		var app = NewApp();
+		var (world, server) = (app.GetWorld(), app.GetResource<AssetServer>());
+		var first = SpawnRoot(app, innerFirst ? "b.scn" : "a.scn");
+		var second = SpawnRoot(app, innerFirst ? "a.scn" : "b.scn");
+		var (outer, inner) = innerFirst ? (second, first) : (first, second);
+		// With the same components: then the query finds them in this order.
+		world.AddChild(world.Entity().ID, first);
+		app.Update();
+		app.Update();
+		world.AddChild(world.Get<WorldInstance>(outer).Entities[1], inner);
+		if (outer == second)
+			world.AddChild(world.Entity().ID, outer);
+		server.Reload("a.scn");
+		server.Reload("b.scn");
+		app.Update();
+		app.Update();
+		Assert.False(world.Exists(inner));
+		Assert.Equal([1], HealthOf(app));
+		Assert.Empty(Errors);
+	}
+
 	[Fact]
 	public void ARootWithoutATransformGetsOne()
 	{

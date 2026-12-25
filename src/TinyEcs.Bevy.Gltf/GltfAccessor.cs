@@ -9,7 +9,8 @@ namespace TinyEcs.Bevy.Gltf;
 /// <summary>The bytes that a file names: beside it, or as data URIs.</summary>
 /// <param name="path">The file.</param>
 /// <param name="limit">The most bytes to read from files beside it, all together.</param>
-internal sealed class GltfResources(string path, long limit = int.MaxValue)
+/// <param name="reading">Gets the full path of each file beside it before it is read.</param>
+internal sealed class GltfResources(string path, long limit = int.MaxValue, Action<string>? reading = null)
 {
 	private readonly string _folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
 	// One file has as many names as its letters have cases, and must not be read once for each.
@@ -56,6 +57,7 @@ internal sealed class GltfResources(string path, long limit = int.MaxValue)
 
 			if (_files.TryGetValue(full, out var bytes))
 				return bytes;
+			reading?.Invoke(full);
 			if (Size + new FileInfo(full).Length > limit)
 				throw owner.Fail($"the files beside the model have more than {limit} bytes together");
 			bytes = _files[full] = ReadFile(full);

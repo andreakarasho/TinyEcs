@@ -122,7 +122,7 @@ public sealed class DynamicWorldBuilder
 	}
 
 	/// <summary>
-	/// Writes down what was taken, so call it in the same system. What a <see cref="DynamicWorldRoot"/> has spawned is left out when that is in it and names the
+	/// Writes down what was taken, so call it in the same system. What a <see cref="DynamicWorldRoot"/> or a root of a model has spawned is left out when that is in it and names the
 	/// file that brings it again: deny that component to have the entities instead.
 	/// </summary>
 	/// <exception cref="InvalidOperationException">A component or resource cannot be written. The message says which and why.</exception>
@@ -231,6 +231,21 @@ public sealed class DynamicWorldBuilder
 				{
 					comeBack.Add(entity);
 					open.Enqueue(entity, DepthOf(entity));
+				}
+			}
+		}
+		foreach (var (type, spawnedOf) in _registry.Spawners)
+		{
+			// Those of an instance come back too, with all that they spawn.
+			foreach (var entity in (ulong[])[.. _entities.Where(taken => taken.Value.Exists(value => value.Type.Type == type)).Select(taken => taken.Key), .. _leftOut])
+				roots.Enqueue(entity);
+			while (roots.TryDequeue(out var root))
+			{
+				foreach (var entity in _world.Exists(root) && spawnedOf(root) is { } spawned ? spawned : [])
+				{
+					_entities.Remove(entity);
+					if (_leftOut.Add(entity))
+						roots.Enqueue(entity);
 				}
 			}
 		}
