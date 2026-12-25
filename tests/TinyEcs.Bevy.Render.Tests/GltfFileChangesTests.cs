@@ -213,6 +213,24 @@ public sealed class GltfFileChangesTests : IDisposable
 		Assert.Empty(_h.Errors);
 	}
 
+	[Fact]
+	public void ARootKeepsTheGraphAndThePlayerThatTheGameGaveIt()
+	{
+		Write([255, 0, 0, 255]);
+		Start(new BlankDevice());
+		var graph = All<AnimationGraph>().Add(AnimationGraph.FromClip(All<AnimationClip>().Add(new()), out var node));
+		AnimationPlayer player = new();
+		player.Play(node).Repeat();
+		var root = World.Entity().Set(new AnimationGraphHandle { Graph = graph }).Set(player).Set(new GltfSceneRoot { Scene = Server.Load<GltfScene>("model.gltf#Scene0") }).ID;
+		Frames();
+		Server.Reload("model.gltf");
+		Frames();
+		Assert.Equal(1, Squares());
+		Assert.Equal(graph, World.Get<AnimationGraphHandle>(root).Graph);
+		Assert.True(World.Get<AnimationPlayer>(root).IsPlaying(node));
+		Assert.Empty(_h.Errors);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

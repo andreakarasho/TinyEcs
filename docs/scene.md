@@ -92,6 +92,7 @@ app.AddSystem((Commands commands, Res<AssetServer> server) =>
 - It happens in the stage `WorldSerializationPlugin.SpawnScene`, between `Update` and `PostUpdate`: so it is placed and drawn in the same frame.
 - The root gets a `WorldInstance`: `Entities` has the new entities by their ids in the file.
 - Another handle in the component replaces what was spawned, as soon as its file is there. Inserting the component again, also with the same handle, spawns it anew. Despawning the root despawns all of it. When only the component is removed, the entities stay.
+- When its file is [read again](bevy.md#files-that-change), each root spawns it anew: what the game had changed in those entities is lost.
 - The resources of the file take the place of those of the game, each time it is spawned. A prefab has none.
 - A file may have a `DynamicWorldRoot` too, and so other files in it. One inside of itself is reported and not spawned, and so is one that is in 16 others, one in the other.
 - From code, `scene.WriteToWorld(commands)` spawns it without a root, and gives the new entities.

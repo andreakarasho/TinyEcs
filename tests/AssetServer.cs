@@ -761,6 +761,19 @@ public sealed class AssetServerTests : IDisposable
 	public void AFolderThatIsNotThereCannotBeWatched()
 		=> Assert.Throws<ArgumentException>(() => new App(ThreadingMode.Single).AddPlugin(new AssetPlugin { FilePath = Path.Combine(_folder, "none"), WatchForChanges = true }));
 
+	// Then the system tells of nothing any more. Elsewhere than on Windows it does not say so.
+	[Fact]
+	public void AFolderThatIsGoneIsReported()
+	{
+		if (!OperatingSystem.IsWindows())
+			return;
+		var app = NewWatchingApp();
+		Directory.Delete(_folder, recursive: true);
+		UpdateUntil(app, () => _errors.Count > 0);
+		Assert.Contains(_folder, _errors[0].Message);
+		Directory.CreateDirectory(_folder);
+	}
+
 	[Fact]
 	public void AFrameThatWatchesAllocatesNothing()
 	{
@@ -1068,6 +1081,7 @@ public sealed class AssetServerTests : IDisposable
 		Assert.IsType<NotSupportedException>(server.GetLoadError(no));
 		Assert.IsType<UnauthorizedAccessException>(server.GetLoadError(outside));
 		Assert.Throws<InvalidOperationException>(() => server.Load<Part>("a.book#one"));
+		Assert.Contains("no loader for Word", Assert.Throws<InvalidOperationException>(() => server.Load<Word>("a.txt#one")).Message);
 		Assert.Throws<ArgumentException>(() => server.Load<Note>("a.book#x", _ => { }));
 	}
 

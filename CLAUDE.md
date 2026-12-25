@@ -496,6 +496,10 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    #
 - A plugin brings a loader with `RegisterAssetLoader`. What a loader does on its thread may touch no `Assets<T>`; the form that returns a function does that part on the thread of the app (`GltfPlugin`).
 - A handle whose file is not there yet must be waited for without an error by all that takes one: `AssetServerTests` of the renderer and of audio. `Assets<T>.Count` leaves reserved handles out.
 - The gate of the server is never held while a loader runs. Tests: `tests/AssetServer.cs`; the examples of the docs are in `AssetServerTests.TheExamplesOfTheDocs`.
+- Each file and each part of one (`file#label`) is a `Request` (`AssetRequests.cs`) with one handle that stays when the file is read again: `Assets<T>.Put` replaces the value. What keeps something made of an asset must notice that, by `DrainChanges` or by comparing the object (`DynamicWorldRoot`, `GltfSceneRoot`).
+- A loader with parts is `RegisterLabeledAssetLoader`; `LoadContext.AddLabeledAsset` runs on the thread of the app. A second file that a loader reads goes to `AddLoaderDependency` before it is read, or it is not watched.
+- Watching: the `FileSystemWatcher` only calls `Touch`; `ReloadTouched(now)` is the logic, and tests call both without a watcher.
+- `AssetEvent<T>` is only made while somebody reads it (`Assets.IsHeard`).
 
 ## Important Implementation Details
 

@@ -238,8 +238,6 @@ public sealed partial class AssetServer
 		ArgumentNullException.ThrowIfNull(path);
 		lock (_gate)
 		{
-			if (!_stores.ContainsKey(typeof(T)) && !(path.Contains('#') && _app.HasResource<Assets<T>>()))
-				throw new InvalidOperationException($"There is no loader for {typeof(T).Name}: add the plugin that brings it, or call {nameof(AssetLoaderExtensions.RegisterAssetLoader)}.");
 			var store = StoreOf<T>();
 			if (!store.ByName.TryGetValue(path, out var request))
 				request = LoadPart(store, path, then) ?? LoadFile(store, path, then);
@@ -398,6 +396,8 @@ public sealed partial class AssetServer
 	{
 		if (store.ByName.TryGetValue(path, out var request))
 			return request;
+		if (loader is null && store.Loaders.Count == 0)
+			throw new InvalidOperationException($"There is no loader for {typeof(T).Name}: add the plugin that brings it, or call {nameof(AssetLoaderExtensions.RegisterAssetLoader)}.");
 		_first ??= path;
 		var error = Find(path, out var fullPath);
 		if (error is null && loader is null && fullPath == _folder)

@@ -39,7 +39,7 @@ public readonly struct GltfAssetLabel
 /// its file was read again. Despawn the entity to be rid of it; when only this component is removed, all stays. It needs a <see cref="GltfPlugin"/>, added before.
 /// </summary>
 /// <remarks>
-/// For a model with animations the entity gets the <see cref="AnimationGraphHandle"/> and an <see cref="AnimationPlayer"/>, unless it has one. That goes on when the file was read again.
+/// For a model with animations the entity gets the <see cref="AnimationGraphHandle"/> and an <see cref="AnimationPlayer"/>, but keeps those that you gave it. The player goes on when the file was read again.
 /// </remarks>
 public struct GltfSceneRoot
 {
@@ -67,6 +67,7 @@ internal static class GltfScenes
 		{
 			if (!scenes.TryGet(root.Ref.Value.Scene, out var scene) || ReferenceEquals(scene, state.Ref.Spawned))
 				continue;
+			var graphBefore = state.Ref.Spawned?.Place.Model.AnimationGraph;
 			state.Ref.Spawned = scene;
 			foreach (var old in state.Ref.Entities ?? [])
 				commands.Entity(old).Despawn();
@@ -74,11 +75,12 @@ internal static class GltfScenes
 			var below = commands.Entity(entity.Ref);
 			if (model.AnimationGraph is { } graph)
 			{
+				// One that the game has given stays; that of the model before goes, and its player with it.
 				var hasGraph = world.Has<AnimationGraphHandle>(entity.Ref);
-				var isOther = !hasGraph || world.Get<AnimationGraphHandle>(entity.Ref).Graph != graph;
-				if (isOther)
+				var isOther = hasGraph && graphBefore != graph && world.Get<AnimationGraphHandle>(entity.Ref).Graph == graphBefore;
+				if (!hasGraph || isOther)
 					below.Insert(new AnimationGraphHandle { Graph = graph });
-				if (!world.Has<AnimationPlayer>(entity.Ref) || (hasGraph && isOther))
+				if (!world.Has<AnimationPlayer>(entity.Ref) || isOther)
 					below.Insert(new AnimationPlayer());
 			}
 			state.Ref.Entities = model.SpawnBelow(commands, below, index);

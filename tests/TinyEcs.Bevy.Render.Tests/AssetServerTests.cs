@@ -259,6 +259,89 @@ public sealed class AssetServerTests : IDisposable
 		Assert.Equal(Red, _h.Pixel(32, 32));
 	}
 
+	private sealed record Line(string Text);
+
+	/// <summary>Those of "Files that change", "Parts of a file", "Folders", "Events of assets" and the loader with parts.</summary>
+	[GpuFact]
+	public void TheOtherExamplesOfTheDocs()
+	{
+		using (var gltf = new GltfBuilder())
+		{
+			gltf.Materials.Add("{}");
+			gltf.Mesh($"\"POSITION\":{gltf.Floats<Vector3>(new(0, 0, 0), new(1, 0, 0), new(0, 1, 0))}", ",\"material\":0");
+			gltf.Nodes.Add("""{"mesh":0}""");
+			File.Copy(gltf.WriteGlb(), Path.Combine(_folder, "tree.glb"));
+		}
+		Directory.CreateDirectory(Path.Combine(_folder, "levels", "first"));
+		WriteRed("tree.png");
+		WriteRed(Path.Combine("levels", "first", "a.png"));
+		File.WriteAllLines(Path.Combine(_folder, "levels", "first", "first.level"), ["tree", "house"]);
+		Start(plugins: app => app.AddPlugin(new PbrPlugin()).AddPlugin(new GltfPlugin()));
+		var app = _h.App;
+		app.RegisterLabeledAssetLoader<Level>(context =>
+		{
+			var read = File.ReadAllLines(context.Path);
+			return () =>                                                       // alone, on the thread of the app
+			{
+				for (var i = 0; i < read.Length; i++)
+					context.AddLabeledAsset($"Line{i}", new Line(read[i]));    // Load<Line>("first.level#Line0")
+				return new Level(read);
+			};
+		}, unload: null, "level");
+		app.AddResource(new Assets<Line>());
+
+		var tree = Server.Load<Image>("tree.png");
+		var changes = 0;
+		app.AddSystem((EventReader<AssetEvent<Image>> events) =>
+		{
+			foreach (var e in events)
+				if (e.Kind == AssetEventKind.Modified && e.Handle == tree)
+					changes++;
+		})
+		.InStage(Stage.Update).Build();
+
+		Handle<Mesh> crown = Server.Load<Mesh>("tree.glb#Mesh0/Primitive0");
+		Handle<StandardMaterial> bark = Server.Load<StandardMaterial>(GltfAssetLabel.Material(0).FromAsset("tree.glb"));
+		app.AddSystem((Commands commands, Res<AssetServer> server) =>
+		{
+			commands.Spawn()
+				.Insert(new GltfSceneRoot { Scene = server.Value.Load<GltfScene>(GltfAssetLabel.Scene(0).FromAsset("tree.glb")) })
+				.Insert(Transform.FromXYZ(-2, 0, 0));
+		})
+		.InStage(Stage.Startup).Build();
+
+		var group = new AssetGroup();
+		Handle<LoadedFolder> level = Server.LoadFolder("levels/first", group);
+		List<Handle<Image>> pictures = [];
+		app.AddSystem((Res<AssetServer> server, Res<Assets<LoadedFolder>> folders) =>
+		{
+			if (pictures.Count == 0 && server.Value.IsLoadedWithDependencies(level) && folders.Value.TryGet(level, out var folder))
+				foreach (var file in folder.Handles)                 // in the order of their paths
+					if (file.TryTyped<Image>(out var image))
+						pictures.Add(image);
+		})
+		.InStage(Stage.Update).Build();
+
+		for (var i = 0; i < 4; i++)
+			_h.Frame();
+		Assert.True(group.IsDone);
+		Assert.Equal(Server.Load<Image>("levels/first/a.png"), Assert.Single(pictures));
+		Assert.True(app.GetResource<Assets<Line>>().TryGet(Server.Load<Line>("levels/first/first.level#Line1"), out var line));
+		Assert.Equal("house", line.Text);
+		Assert.True(Server.IsLoaded(crown) && Server.IsLoaded(bark));
+		List<float> places = [];
+		foreach (var (_, global) in World.Query<Data<GlobalTransform>, With<Mesh3d>>())
+			places.Add(global.Ref.Translation.X);
+		Assert.Equal([-2], places);
+
+		Assert.Equal(0, changes);
+		Assert.True(Server.Reload("tree.png"));
+		_h.Frame();
+		_h.Frame();
+		Assert.Equal(1, changes);
+		Assert.Empty(_h.Errors);
+	}
+
 	[GpuFact]
 	public void AMeshIn3dWaitsForItsTexture()
 	{

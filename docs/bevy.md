@@ -951,7 +951,7 @@ app.AddSystem((EventReader<AssetLoadedEvent<Image>> loaded, EventReader<AssetLoa
 ```
 
 `Load` does not throw for a file that is missing or damaged. That goes to `App.ReportError` once, beside the event and the state. The file stays
-failed: `Unload` it to try again. `Load` throws only for a type that has no loader at all.
+failed: `Reload` tries it again. `Load` throws only for a type that has no loader at all.
 
 For a loading screen, give an `AssetGroup` to each `Load`:
 
@@ -975,6 +975,87 @@ app.AddSystem((Res<AssetGroup> level, ResMut<NextState<Screen>> next) =>
 .InStage(Stage.Update).RunIfState(Screen.Loading).Build();
 ```
 
+### Files that change
+
+While you make a game, let it follow the files on the disk:
+
+```csharp
+app.AddPlugin(new AssetPlugin { FilePath = "Content", WatchForChanges = true });   // off without it, as in Bevy
+```
+
+Once a file has not changed for 0.3 seconds it is read again, on the threads of the server. What was made of it takes the place of the old under the same handle, so all that has the handle shows
+the new one. `server.Value.Reload("tree.png")` does the same by hand, without watching.
+
+- A file that is damaged now leaves the old one, and is reported. One that is locked, as somebody writes it, is tried again for some 3 seconds. One that had failed comes under the handle that it had.
+- Its state stays `Loaded`. There is no other `AssetLoadedEvent`, but an [`AssetEvent`](#events-of-assets).
+- The function given to the first `Load` runs again. What the game itself has changed in the asset with `GetMut` is lost.
+
+| | what follows |
+|---|---|
+| `Image` | all that shows it, also with another size: sprites, tile maps, materials, the UI, a sky and the light from it. A `TextureAtlasLayout` is yours to change. |
+| `Shader` | the materials that use it, and those whose shaders import it. One that does not compile is reported, and what uses it is not drawn until it is right. |
+| `Font` | `Text2d` and the UI, laid out anew |
+| `AudioSource` | what begins to play from then on. A sound that plays goes on with the old one. |
+| `DynamicWorld` | each `DynamicWorldRoot` replaces what it has spawned. What `WriteToWorld` has spawned stays. |
+| `Gltf` | meshes, materials, pictures and animations. For its nodes see [models](render.md#models). It follows the `.bin` files and pictures that it names, too. |
+
+- It is for the time in which you make the game: leave it off in what you give to others. The folder has to be there, and links in it are followed when loading, but not watched.
+- When so many files change at once that the system cannot tell of all, that is reported: call `Reload` for those that you miss.
+
+### Parts of a file
+
+A `.gltf` or `.glb` file has many assets in it. Each has a label, and can be loaded by itself:
+
+```csharp
+Handle<Mesh> crown = server.Value.Load<Mesh>("tree.glb#Mesh0/Primitive0");
+Handle<StandardMaterial> bark = server.Value.Load<StandardMaterial>(GltfAssetLabel.Material(0).FromAsset("tree.glb"));   // "tree.glb#Material0"
+```
+
+| label | what it is |
+|---|---|
+| `Scene0` | `GltfScene`, for a `GltfSceneRoot` |
+| `Mesh0/Primitive0` | `Mesh` |
+| `Material0`, `DefaultMaterial` | `StandardMaterial` |
+| `Texture0` | `Image`, when a material of the file shows it |
+| `Animation0` | `AnimationClip` |
+
+- The file is read once, for all its parts and for `Load<Gltf>("tree.glb")`, and all that is in it comes with it. `Unload` of that `Gltf` frees all of them.
+- `GetPath` of a material of a model gives such a path, so a [scene](scene.md) can be saved with it.
+- A label that is not in the file fails, and the message says which there are.
+- Nodes, meshes and skins, which are assets in Bevy, are lists of the `Gltf` here. `Material0` is what Bevy calls `Material0/std`.
+
+### Folders
+
+```csharp
+Handle<LoadedFolder> level = server.Value.LoadFolder("levels/first", group);
+
+if (server.Value.IsLoadedWithDependencies(level) && folders.Value.TryGet(level, out var folder))   // Res<Assets<LoadedFolder>> folders
+    foreach (var file in folder.Handles)                 // in the order of their paths
+        if (file.TryTyped<Image>(out var image))
+            pictures.Add(image);
+```
+
+- It has all files in it and in the folders below. Each is loaded as the type that got the last loader for its extension; files without one are left out, and hidden ones.
+- `IsLoadedWithDependencies` says that all that the loader of a file has asked the server for is there, and what those have asked for: of a folder its files, of a `DynamicWorld` the files that it names. When one of them
+  fails it stays false. The group counts the folder and each file, and is done then too.
+- With `WatchForChanges` the folder gets files that come and loses those that go. A file that is gone stays loaded until you `Unload` it.
+
+### Events of assets
+
+```csharp
+app.AddSystem((EventReader<AssetEvent<Image>> events) =>
+{
+    foreach (var e in events)
+        if (e.Kind == AssetEventKind.Modified && e.Handle == tree)
+            Console.WriteLine("The tree looks different now");
+})
+.InStage(Stage.Update).Build();
+```
+
+`Added`, `Modified` and `Removed` tell of every asset in the `Assets<T>` of the app, whether a file brought it or your code: `GetMut` is `Modified`, each time. `LoadedWithDependencies` tells of files alone,
+and again after each time they are read. As any event they are read from the next stage on. A system that begins to read later gets `Added` for all that is there already, which Bevy does not do.
+Bevy's `Unused` is not there, as handles are not counted. While nothing reads the events of a type they are not made.
+
 ### A loader of your own
 
 It gets the full path, runs on any thread, and throws when it cannot read the file:
@@ -988,6 +1069,23 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
 - A loader for an extension that has one takes its place, as for a font with a gap between its lines: `app.RegisterAssetLoader(path => Font.FromFile(path, lineGap: 2), "ttf")`, after the plugin that
   brings the other.
 - When an asset brings others of several types, return a function instead: it runs alone on the thread of the app and may add to every `Assets<T>`. A second function takes them away for `Unload`.
+- Better give those labels. Then they can be loaded one by one, keep their handles when the file is read again, and go with it by themselves:
+
+```csharp
+app.RegisterLabeledAssetLoader<Level>(context =>
+{
+    var lines = File.ReadAllLines(context.Path);
+    return () =>                                                       // alone, on the thread of the app
+    {
+        for (var i = 0; i < lines.Length; i++)
+            context.AddLabeledAsset($"Line{i}", new Line(lines[i]));   // Load<Line>("first.level#Line0")
+        return new Level(lines);
+    };
+}, unload: null, "level");
+app.AddResource(new Assets<Line>());
+```
+
+- `context.AddLoaderDependency(path)`, before a second file is read, lets the asset follow that one too.
 
 ### When it happens
 
@@ -1000,8 +1098,7 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
   one file comes in each frame, and none took longer than 5 milliseconds. A model counts as one file, with all its pictures.
 - A frame in which nothing arrives allocates nothing, also when it asks for the same path again without a second argument.
 
-**Not there:** loading again when a file changes, processed assets and `.meta` files, files from the web or from archives, a part of a file by its label (`#Scene0`), whole folders, assets that wait for others,
-and Bevy's `AssetEvent`, which also tells of assets that you add or change yourself.
+**Not there:** processed assets and `.meta` files, files from the web or from archives, and handles that are counted.
 
 ## Diagnostics
 
