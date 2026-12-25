@@ -122,8 +122,8 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
             Res<SelfEditOverlay>, Res<Time.Real>> syncFn = SyncActiveEditor;
         Action<UiMouse, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
-            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn =
-            (mouse, time, edit, selfEdit, computedQ, geomQ, nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, nodeQ);
+            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, UiNodeScale> mouseFn =
+            (mouse, time, edit, selfEdit, computedQ, geomQ, scale) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, scale);
         // Not RunIf: one that does not run would find the characters of another window later, and go on with a held key.
         Action<Commands, Res<KeyboardInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
             Res<TextCompletion>, Res<InputFocus>> keysFn = (commands, kb, time, edit, repeat, completion, focus) =>
@@ -154,7 +154,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Action<ResMut<ActiveTextEdit>, Res<UiScale>, Query<Data<TextSpacing>, Without<MultilineText>>> layoutStyleFn = SyncLayoutStyle;
         app.AddSystem(layoutStyleFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiScale>().Chain().Build();
         Action<Res<ActiveTextEdit>, Query<Data<TextFieldGeom>>, Query<Data<Node>>,
-            Query<Data<ComputedNode>>> followFn = FollowCaret;
+            Query<Data<ComputedNode>>, UiNodeScale> followFn = FollowCaret;
         app.AddSystem(followFn).InStage(Stage.PreUpdate).Chain().Build();
         app.AddSystem(overlayFn).InStage(Stage.PreUpdate).Chain().Build();
 
@@ -344,7 +344,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
         Query<Data<TextFieldGeom>> geomQ,
-        Query<Data<Node>> nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, nodeQ);
+        Query<Data<Node>> nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, (UiNodeScale?)null);
 
     private static void RouteMouse(
         MouseInput mouse,
@@ -353,7 +353,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
         Query<Data<TextFieldGeom>> geomQ,
-        Query<Data<Node>> nodeQ)
+        UiNodeScale? scale)
     {
         var a = edit.Value;
         var pos = mouse.Position * selfEdit.Value.MouseToLayout;
@@ -397,11 +397,8 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, frameCn) = frameRow;
             shown = frameCn.Ref;
             glyphLogicalX = frameCn.Ref.Position.X + (geom.Ref.OffsetX - geom.Ref.Scroll) * a.Scale;
-            if (nodeQ.TryGet(geom.Ref.Frame, out var frameNodeRow))
-            {
-                var (_, frameNode) = frameNodeRow;
-                glyphLogicalX += frameNode.Ref.BorderInsets(a.Scale).Left * a.Scale;
-            }
+            if (scale != null)
+                glyphLogicalX += scale.BorderOf(geom.Ref.Frame).Left * scale.Boxes;
             glyphLogicalY = 0;
         }
         else if (selfEdit.Value.Active && selfEdit.Value.Entity == a.Entity)
@@ -1483,11 +1480,15 @@ public sealed class UiTextEditPlugin : IPlugin
     // under an unclipped frame would draw the head of the text left of the box.
     private const float FollowMargin = 2f;
 
-    public static void FollowCaret(
+    public static void FollowCaret(Res<ActiveTextEdit> edit, Query<Data<TextFieldGeom>> geoms, Query<Data<Node>> nodes, Query<Data<ComputedNode>> computed)
+        => FollowCaret(edit, geoms, nodes, computed, null);
+
+    private static void FollowCaret(
         Res<ActiveTextEdit> edit,
         Query<Data<TextFieldGeom>> geoms,
         Query<Data<Node>> nodes,
-        Query<Data<ComputedNode>> computed)
+        Query<Data<ComputedNode>> computed,
+        UiNodeScale? boxes)
     {
         var a = edit.Value;
         a.RowMoves = false;
@@ -1511,15 +1512,15 @@ public sealed class UiTextEditPlugin : IPlugin
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
                 // The row's place is in the pixels of the styles, the caret's in layout units.
                 float s = a.Scale;
-                var border = frameNode.Ref.BorderInsets(s);
+                var border = boxes?.BorderOf(g.Frame) ?? default;
+                var inset = boxes?.ContentInsetsOf(g.Frame) ?? default;
                 float visible = frameCn.Ref.Size.X / s - border.Left - border.Right - 2f * g.RowLeft;
                 if (wrapped)
                 {
                     var (_, caretY) = a.CaretXY(a.State.Cursor);
                     var (inkTop, inkHeight, _) = a.CaretMetrics();
                     (caretY, inkHeight) = ((caretY + inkTop) / s, inkHeight / s);
-                    var inset = SelfEditGeometry.ContentInsets(frameNode.Ref, s);
-                    visible = (frameCn.Ref.Size.Y - inset.Top - inset.Bottom) / s;
+                    visible = frameCn.Ref.Size.Y / s - inset.Top - inset.Bottom;
                     if (frameNode.Ref.Clips && !frameNode.Ref.ScrollsY && visible >= inkHeight)
                     {
                         want = g.Scroll;

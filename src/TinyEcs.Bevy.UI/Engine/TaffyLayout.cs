@@ -197,6 +197,16 @@ public sealed partial class TaffyLayout
 	public ElementData ElementData(ElementId id)
 		=> _boxes.TryGetValue(id.Id, out var b) ? new ElementData { BoundingBox = b, Found = true } : default;
 
+	/// <summary>What the border in the layout, and the padding when asked, take from each side of an element; 0 for one that is not there.</summary>
+	internal (float Left, float Top, float Right, float Bottom) InsetsOf(ElementId id, bool withPadding)
+	{
+		if (!_nodes.TryGetValue(id.Id, out var kept))
+			return default;
+		var layout = Tree.Layout(kept.Node);
+		var (b, p) = (layout.Border, withPadding ? layout.Padding : default);
+		return (b.Left + p.Left, b.Top + p.Top, b.Right + p.Right, b.Bottom + p.Bottom);
+	}
+
 	/// <summary>Where the transforms put an element; null without any.</summary>
 	public Matrix3x2? TransformOf(ElementId id) => _worlds.Count > 0 && _worlds.TryGetValue(id.Id, out var world) ? world : null;
 

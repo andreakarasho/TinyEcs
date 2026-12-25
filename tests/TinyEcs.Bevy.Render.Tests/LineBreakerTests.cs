@@ -70,6 +70,8 @@ public class LineBreakerTests
 	public void WhatIsInvisibleHasNoWidth()
 	{
 		Assert.Equal(Width("abc"), Width("\u200Fa\u200Bb\u2069c\uFEFF"));
+		// A joiner, an Arabic mark, a Mongolian one, and tags of a flag.
+		Assert.Equal(Width("abc"), Width("a\u034F\u061Cb\u180Ec\U000E0067\U000E007F"));
 		// A zero width space lets a word break.
 		Assert.Equal(["abc\u200B", "def"], Broken("abc\u200Bdef", Width("abcd")));
 		Assert.Equal(["\u200B"], Broken("\u200B", 1));

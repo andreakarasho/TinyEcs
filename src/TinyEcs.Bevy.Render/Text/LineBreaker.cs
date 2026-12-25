@@ -148,7 +148,7 @@ internal static class LineBreaker
 
 	/// <summary>Whether a character has neither a picture nor a width: it only says how others are written, or where a line may break.</summary>
 	public static bool IsInvisible(int c)
-		=> c >= ZeroWidthSpace && c is <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064 or >= 0x2066 and <= 0x206F or >= 0xFE00 and <= 0xFE0F or 0xFEFF;
+		=> c is 0x034F or 0x061C or 0x180E || c >= ZeroWidthSpace && c is <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064 or >= 0x2066 and <= 0x206F or >= 0xFE00 and <= 0xFE0F or 0xFEFF or >= 0xE0000 and <= 0xE0FFF;
 
 	private const int ZeroWidthSpace = 0x200B;
 

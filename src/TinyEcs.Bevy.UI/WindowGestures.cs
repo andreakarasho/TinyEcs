@@ -258,15 +258,14 @@ public sealed class UiWindowPlugin : IPlugin
 		{
 			var ownerF = forced.Value.Owner;
 			var (_, nodeF, _) = forcedRow;
-			float wF = nodeF.Ref.Width.Type == ValType.Px ? nodeF.Ref.Width.Value : 0f;
-			float hF = nodeF.Ref.Height.Type == ValType.Px ? nodeF.Ref.Height.Value : 0f;
+			var box = pick.BoxOf(ownerF, nodeF.Ref);
 			anchor.Value = new DragAnchor
 			{
 				Active = true,
 				Owner = ownerF,
 				Mouse = pos,
-				OriginX = pos.X - wF / 2f,
-				OriginY = pos.Y - hF / 2f,
+				OriginX = pos.X - box.Width / 2f,
+				OriginY = pos.Y - box.Height / 2f,
 			};
 			// A forced hand-off outranks whatever latched the press.
 			gate.Value.Mode = UiGestureMode.Window;
@@ -294,8 +293,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// at render. A fractional window origin makes each child cross the integer
 		// boundary at a different sub-pixel offset, so the gaps between children
 		// wobble by a pixel while dragging.
-		float prevLeft = ownerNode.Ref.Left.Type == ValType.Px ? ownerNode.Ref.Left.Value : 0f;
-		float prevTop = ownerNode.Ref.Top.Type == ValType.Px ? ownerNode.Ref.Top.Value : 0f;
+		var before = pick.BoxOf(anchor.Value.Owner, ownerNode.Ref);
 		float newLeft = MathF.Round(anchor.Value.OriginX + delta.X);
 		float newTop = MathF.Round(anchor.Value.OriginY + delta.Y);
 		ref var n = ref ownerNode.Ref;
@@ -313,7 +311,7 @@ public sealed class UiWindowPlugin : IPlugin
 		// Publish the EXACT whole-pixel move applied this frame so anchored
 		// siblings shift by the same integer amount and the group stays rigid.
 		activeDrag.Value.Owner = anchor.Value.Owner;
-		activeDrag.Value.FrameDelta = new Vector2(newLeft - prevLeft, newTop - prevTop);
+		activeDrag.Value.FrameDelta = new Vector2(newLeft - before.X, newTop - before.Y);
 	}
 
 	private static void TryLatch(
@@ -373,13 +371,14 @@ public sealed class UiWindowPlugin : IPlugin
 		if (!gate.TryClaim(UiGestureMode.Window)) return;
 
 		var (_, node, _) = pick.Movables.Get(owner);
+		var box = pick.BoxOf(owner, node.Ref);
 		anchor = new DragAnchor
 		{
 			Active = true,
 			Owner = owner,
 			Mouse = nodePos,
-			OriginX = node.Ref.Left.Type == ValType.Px ? node.Ref.Left.Value : 0f,
-			OriginY = node.Ref.Top.Type == ValType.Px ? node.Ref.Top.Value : 0f,
+			OriginX = box.X,
+			OriginY = box.Y,
 		};
 	}
 

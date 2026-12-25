@@ -56,6 +56,7 @@ public record struct Node
 	/// Off: paint only, drawn over the box's edge.</summary>
 	public bool BorderInLayout;
 	/// <summary>What <c>Border</c> takes from each side of the box, as the layout rounds it: 0 when it is paint only.
+	/// Of a border in px: the layout knows what others are.
 	/// An absolute child's offsets start inside it, a <see cref="ComputedNode"/> is the box around it.</summary>
 	public readonly (float Left, float Top, float Right, float Bottom) BorderInsets(float scale = 1f)
 	{

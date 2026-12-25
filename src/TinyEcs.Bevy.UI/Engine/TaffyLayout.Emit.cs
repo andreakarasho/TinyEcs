@@ -129,6 +129,15 @@ public sealed partial class TaffyLayout
 	private static bool Outside(in BoundingBox b, in BoundingBox clip)
 		=> b.Right < clip.X || b.Bottom < clip.Y || b.X > clip.Right || b.Y > clip.Bottom;
 
+	/// The box with what is painted around it.
+	private static BoundingBox Reach(in BoundingBox box, in ElementDeclaration d)
+	{
+		var by = d.Outline is { } outline ? MathF.Max(0, outline.Width + outline.Offset) : 0;
+		if (d.Shadow is { } shadow)
+			by = MathF.Max(by, MathF.Max(MathF.Abs(shadow.OffsetX), MathF.Abs(shadow.OffsetY)) + shadow.SpreadRadius + shadow.BlurRadius + 1);
+		return by > 0 ? new(box.X - by, box.Y - by, box.Width + 2 * by, box.Height + 2 * by) : box;
+	}
+
 	/// The text with dots at the end of what fits in `width`, whole when all of it does.
 	private string Cut(Elem e, float width)
 	{
@@ -152,9 +161,10 @@ public sealed partial class TaffyLayout
 	{
 		var e = Elems[i];
 		var box = e.BBox;
-		if (Outside(box, e.World, new(0, 0, _dimensions.Width, _dimensions.Height), null))
+		var painted = Reach(box, e.Decl);
+		if (Outside(painted, e.World, new(0, 0, _dimensions.Width, _dimensions.Height), null))
 			return;
-		if (hasClip && Outside(box, e.World, clip, clipWorld))
+		if (hasClip && Outside(painted, e.World, clip, clipWorld))
 			return;
 		_world = e.World;
 		// Here for every child of the viewport, the sticky ones too, which come after their siblings.

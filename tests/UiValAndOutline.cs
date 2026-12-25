@@ -66,6 +66,31 @@ public class UiValAndOutlineTests
 		return _app.GetResource<UiRenderCommands>().Span.ToArray();
 	}
 
+	/// What is around a box is painted also where the box itself is just out of sight, of the surface or of what clips it.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void What_is_around_a_box_out_of_sight_is_painted_where_it_reaches_into_it(bool isClipped)
+	{
+		var place = UiNode.Default with { Width = Val.Px(100), Height = Val.Px(30), PositionType = PositionType.Absolute, Left = Val.Px(-105) };
+		var e = Spawn(place);
+		if (isClipped)
+		{
+			var clip = Spawn(UiNode.Default with { Width = Val.Px(50), Height = Val.Px(50), Overflow = Overflow.Clip });
+			e.Get<UiNode>().PositionType = PositionType.Relative;
+			e.Get<UiNode>().Margin = new(Val.Px(-105), default, default, default);
+			_app.GetWorld().AddChild(clip.ID, e.ID);
+		}
+		bool Has(RenderCommandType type) => Commands().Any(c => c.CommandType == type);
+		Assert.False(Has(RenderCommandType.Outline));
+		e.Set(new Outline { Color = UiColor.Blue, Width = 2, Offset = 4 });
+		Assert.True(Has(RenderCommandType.Outline));
+		e.Set(new Outline { Color = UiColor.Blue, Width = 2, Offset = 2 });
+		Assert.False(Has(RenderCommandType.Outline));
+		e.Set(new BoxShadow { Color = UiColor.Blue, OffsetX = 3, BlurRadius = 5 });
+		Assert.True(Has(RenderCommandType.Shadow));
+	}
+
 	[Fact]
 	public void An_outline_is_around_the_box_after_the_border_and_outside_of_the_clip()
 	{

@@ -34,7 +34,7 @@ public sealed class PopoverPlugin : IPlugin
 		app.AddSystem((Res<UiSurface> surface, UiNodeScale scale,
 				Query<Data<Popover, Node>> popovers,
 				Res<UiLayoutContext> layout,
-				Query<Data<TinyEcs.Parent>> parents, Query<Data<Node>> nodes) => Place(surface, scale.Boxes, popovers, layout.Value, parents, nodes))
+				Query<Data<TinyEcs.Parent>> parents) => Place(surface, scale.Boxes, popovers, layout.Value, parents))
 			.InStage(UiPlugin.UiStage).InSet(UiPlugin.PreLayoutSet).SingleThreaded().Build();
 	}
 
@@ -43,8 +43,7 @@ public sealed class PopoverPlugin : IPlugin
 		float scale,
 		Query<Data<Popover, Node>> popovers,
 		UiLayoutContext layout,
-		Query<Data<TinyEcs.Parent>> parents,
-		Query<Data<Node>> nodes)
+		Query<Data<TinyEcs.Parent>> parents)
 	{
 		var bounds = surface.Value.LogicalSize;
 		foreach (var (ent, pop, node) in popovers)
@@ -71,12 +70,8 @@ public sealed class PopoverPlugin : IPlugin
 				var (_, parent) = parentRow;
 				if (layout.TryGetElementBoundingBox(parent.Ref.Id, out var pb))
 					p -= new Vector2(pb.X, pb.Y) / scale;
-				if (nodes.TryGet(parent.Ref.Id, out var parentNodeRow))
-				{
-					var (_, parentNode) = parentNodeRow;
-					var border = parentNode.Ref.BorderInsets(scale);
-					p -= new Vector2(border.Left, border.Top);
-				}
+				var border = layout.Engine.InsetsOf(UiElementId.Of(parent.Ref.Id), false);
+				p -= new Vector2(border.Left, border.Top) / scale;
 			}
 
 			var left = Val.Px(MathF.Round(p.X));

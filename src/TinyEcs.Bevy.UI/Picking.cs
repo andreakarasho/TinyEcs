@@ -1,3 +1,4 @@
+using TinyEcs.Bevy.UI.Paint;
 using System.Numerics;
 
 namespace TinyEcs.Bevy.UI;
@@ -270,6 +271,9 @@ public sealed class UiGesturePick : CompositeSystemParam
 		return computed.Ref.ToLocal(pos);
 	}
 
+	/// <inheritdoc cref="UiNodeScale.BoxOf"/>
+	internal BoundingBox BoxOf(ulong entity, in Node node) => Scale.BoxOf(entity, node, Parents);
+
 	/// <summary>A way on the surface along the axes of an element.</summary>
 	internal Vector2 WayInElement(ulong entity, Vector2 way) => ToElement(entity, way) - ToElement(entity, Vector2.Zero);
 
@@ -395,11 +399,49 @@ internal sealed class UiNodeScale : ISystemParam
 	/// <summary>The last layout's, for its boxes: before the layout runs, a new scale has not reached them.</summary>
 	public float Boxes { get; private set; } = 1f;
 
+	private UiLayoutContext? _context;
+
+	/// <summary>What the border of an element takes in the last layout, in the px of a <see cref="Node"/>. An absolute child's offsets start inside it.</summary>
+	public (float Left, float Top, float Right, float Bottom) BorderOf(ulong entity) => InsetsOf(entity, false);
+
+	/// <summary>The same with the padding.</summary>
+	public (float Left, float Top, float Right, float Bottom) ContentInsetsOf(ulong entity) => InsetsOf(entity, true);
+
+	private (float Left, float Top, float Right, float Bottom) InsetsOf(ulong entity, bool withPadding)
+	{
+		if (_context?.Engine is not { } engine)
+			return default;
+		var (left, top, right, bottom) = engine.InsetsOf(UiElementId.Of(entity), withPadding);
+		return (left / Boxes, top / Boxes, right / Boxes, bottom / Boxes);
+	}
+
+	/// <summary>Place and size of an absolute element in its parent, in the px of a <see cref="Node"/>: what the node says in px, for what it says else as the last layout has it.</summary>
+	public BoundingBox BoxOf(ulong entity, in Node node, Query<Data<TinyEcs.Parent>> parents)
+	{
+		var box = default(BoundingBox);
+		if (_context is { Engine: not null } context && context.TryGetElementBoundingBox(entity, out var laidOut))
+		{
+			box = new(laidOut.X / Boxes, laidOut.Y / Boxes, laidOut.Width / Boxes, laidOut.Height / Boxes);
+			if (parents.TryGet(entity, out var row))
+			{
+				var (_, parent) = row;
+				if (context.TryGetElementBoundingBox(parent.Ref.Id, out var around))
+				{
+					var (left, top, _, _) = BorderOf(parent.Ref.Id);
+					box = box with { X = box.X - around.X / Boxes - left, Y = box.Y - around.Y / Boxes - top };
+				}
+			}
+		}
+		return new(Px(node.Left, box.X), Px(node.Top, box.Y), Px(node.Width, box.Width), Px(node.Height, box.Height));
+
+		static float Px(in Val v, float laidOut) => v.Type == ValType.Px ? v.Value : laidOut;
+	}
+
 	public void Initialize(App app) { }
 
 	public void Fetch(App app)
 	{
-		var context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
+		var context = _context = app.HasResource<UiLayoutContext>() ? app.GetResource<UiLayoutContext>() : null;
 		Mouse = context is { PointerScale: > 0 and var fed } ? fed
 			: app.HasResource<UiScale>() ? LayoutSystem.Usable(app.GetResource<UiScale>()) : 1f;
 		Boxes = context is { LastScale: > 0 and var last } ? last : Mouse;

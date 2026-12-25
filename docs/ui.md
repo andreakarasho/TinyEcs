@@ -102,8 +102,11 @@ the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every r
 `SystemProfiler.LayoutReplayed` counts the replayed roots.
 
 A pass over flex boxes, absolute elements and texts allocates nothing once it is warm, however many of
-them changed. A `Display.Block` or `Display.Grid` element in which something changed does: a few KB
-each time.
+them changed. A `Display.Block` or `Display.Grid` element in which something changed does, each time: with 20 children
+about 20 KB a block and 70 KB a grid. So does a surface in each frame in which its size changes, about 55 KB. These are of a debug build.
+
+What a tree was before does not show in its layout: it is that of a new one. A percent of a parent that takes its size from its
+content is the one exception: 100% of it is any size, and stays what it was.
 
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
@@ -976,6 +979,8 @@ Nothing of it is made while `AccessibilityRequested` is false, and a frame witho
 
 - **What is in it** without your help: the widgets, `Button`, text fields, dialogs (`UiModal`), and what has one of the three components
   above. Else a `Node` is left out, and what is in it belongs to the next one above. So is all under `Display.None`.
+- **Behind a dialog**: what is behind an open `UiModal` is listed like the rest; the dialog has the state `Modal`, by which a reader knows. An `ActionRequest` for what is
+  hidden or behind it does nothing.
 - **Its name** is its `AccessibleLabel`, else the text of its `CheckboxLabel`, else, for what is pressed, the texts in it. A page takes
   `aria-label`, then `<label>`, `alt` of an `<img>`, `title` and `placeholder`.
 - **Password fields** have no value.
@@ -997,7 +1002,7 @@ What `bevy_ui` has under another name or in another shape:
 | `ImageNode`, `NodeImageMode` | `UiImage` with a `UiImageDraw`. |
 | `TextLayout`, `LineHeight`, `LetterSpacing` | `TextWrap`, `TextJustify`, `TextSpacing`. |
 | `OverrideClip`, `FixedNode` | An absolute node is not clipped, unless it has `ClipToParent`; one without a parent is a root. |
-| `IgnoreScroll` | `Node.Sticky`. |
+| `IgnoreScroll` | `Node.Sticky` is the nearest: it scrolls along until it reaches the edge given by `Left` or `Top`, and only as far as its parent goes. One at the very start of the content never moves, as with `IgnoreScroll`; elsewhere there is no way to ignore the scroll but an absolute element, which has no room in the flow. |
 
 Not there:
 

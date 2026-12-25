@@ -107,7 +107,9 @@ public sealed class UiPositionCachePlugin : IPlugin
 	private static void Record(Query<Data<Node, UiPositionKey>> q, ResMut<UiPositionCache> cache)
 	{
 		foreach (var (_, node, key) in q)
-			cache.Value.Saved[key.Ref.Key] = new Vector2((int)node.Ref.Left.Value, (int)node.Ref.Top.Value);
+			// Another unit is where its style puts it, also the next time.
+			if (node.Ref.Left.Type is ValType.Px or ValType.Auto && node.Ref.Top.Type is ValType.Px or ValType.Auto)
+				cache.Value.Saved[key.Ref.Key] = new Vector2((int)node.Ref.Left.Value, (int)node.Ref.Top.Value);
 	}
 
 	private static void RestoreOnInsert(

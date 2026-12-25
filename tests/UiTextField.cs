@@ -116,6 +116,22 @@ public class UiTextFieldTests
 		Assert.Equal("hi", Value(app, field));
 	}
 
+	/// The caret stays beside the padding, whatever the padding is given in.
+	[Fact]
+	public void The_caret_of_a_field_with_a_padding_in_parts_of_the_surface()
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, initial: new string('a', 60));
+		ref var node = ref app.GetWorld().Get<UiNode>(field);
+		(node.Padding, node.Border, node.BorderInLayout) = (new(Val.Vw(2), Val.Vw(2), Val.Vw(2), Val.Vw(2)), new(Val.Percent(1), default, default, default), true);
+		app.GetWorld().Entity(field).SetChanged<UiNode>();
+		app.Update();
+		Click(app, 110, 110);
+		PressKey(app, KeyCode.End);
+		// 2% of 800, beside a caret of 2; the text is longer.
+		Assert.Equal(300 - 16 - 2, app.GetResource<SelfEditOverlay>().CaretX);
+	}
+
 	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
 	[Theory]
 	[InlineData(1f, 0)]

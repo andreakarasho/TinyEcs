@@ -160,6 +160,9 @@ public sealed class UiLayoutContext
 		return data.Found;
 	}
 
+	/// <summary>What lies between an element's box and its content in the last layout, in its units: the border in the layout and the padding, whatever unit they are given in.</summary>
+	internal (float Left, float Top, float Right, float Bottom) ContentInsets(ulong entityId) => Engine.InsetsOf(UiElementId.Of(entityId), true);
+
 	/// <summary>The upright box around an element where a <see cref="UiTransform"/> shows it; without one, its layout box.</summary>
 	public bool TryGetElementBounds(ulong entityId, out BoundingBox bounds)
 	{

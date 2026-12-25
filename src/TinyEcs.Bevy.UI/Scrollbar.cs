@@ -272,7 +272,7 @@ public sealed class UiScrollbarPlugin : IPlugin
 				node = n.Ref;
 			}
 			// Inside a border in the layout; a reserved gutter is on the side the layout chose.
-			float Edge(in Val v) => node.BorderInLayout && v.Type == ValType.Px ? v.Value * scale : 0f;
+			var border = ctx.Value.Engine.InsetsOf(UiElementId.Of(ent.Ref), false);
 
 			var outside = lane.IsValid();
 			var gap = outside ? lane.Ref.Gap * scale : 0f;
@@ -292,15 +292,15 @@ public sealed class UiScrollbarPlugin : IPlugin
 			// shortcut: the horizontal bar is always flat (the skins' art is vertical), give it art when a skin has some.
 			if (xBar)
 			{
-				var trackLeft = box.X + Edge(node.Border.Left);
-				var trackLength = box.Width - Edge(node.Border.Left) - Edge(node.Border.Right) - (yBar ? width : 0f);
+				var trackLeft = box.X + border.Left;
+				var trackLength = box.Width - border.Left - border.Right - (yBar ? width : 0f);
 				if (ScrollbarGeometry.Compute(trackLength, data.ScrollContainerDimensions.Width, data.ContentDimensions.Width, scroll.Ref.OffsetX,
 						out var thumbLeft, out var thumbLength, ScrollbarGeometry.FlatMinThumbHeight * scale))
 				{
 					var flat = new ScrollbarBar
 					{
 						Entity = ent.Ref, WindowZ = windowZ, PaintOrder = paintOrder, Horizontal = true, Transform = transform,
-						TrackX = trackLeft, TrackY = box.Y + box.Height - width - Edge(node.Border.Bottom), TrackWidth = trackLength, TrackHeight = width,
+						TrackX = trackLeft, TrackY = box.Y + box.Height - width - border.Bottom, TrackWidth = trackLength, TrackHeight = width,
 						ThumbTop = trackLeft + thumbLeft, ThumbHeight = thumbLength,
 						MaxScroll = data.MaxScrollX, PageHeight = data.ScrollContainerDimensions.Width,
 						Style = UiScrollbarStyle.Flat, Colors = barColors,
@@ -319,8 +319,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 			(metrics.ArrowUp, metrics.ArrowDown, metrics.Thumb) = (metrics.ArrowUp * scale, metrics.ArrowDown * scale, metrics.Thumb * scale);
 			// The track (thumb travel, track clicks, drag) is the span BETWEEN the
 			// arrows; the renderer draws the arrows just outside it.
-			var laneY = box.Y + Edge(node.Border.Top) - extendTop;
-			var laneHeight = box.Height - Edge(node.Border.Top) - Edge(node.Border.Bottom) + extendTop + extendBottom - (xBar ? width : 0f);
+			var laneY = box.Y + border.Top - extendTop;
+			var laneHeight = box.Height - border.Top - border.Bottom + extendTop + extendBottom - (xBar ? width : 0f);
 			var trackY = laneY + metrics.ArrowUp;
 			var trackHeight = laneHeight - metrics.ArrowUp - metrics.ArrowDown;
 			if (!ScrollbarGeometry.Compute(
@@ -341,8 +341,8 @@ public sealed class UiScrollbarPlugin : IPlugin
 			}
 
 			var trackX = outside ? box.X + box.Width + gap
-				: node.ScrollbarWidth > 0 && node.Direction == UiDirection.Rtl ? box.X + Edge(node.Border.Left)
-				: box.X + box.Width - width - Edge(node.Border.Right);
+				: node.ScrollbarWidth > 0 && node.Direction == UiDirection.Rtl ? box.X + border.Left
+				: box.X + box.Width - width - border.Right;
 			var pos = pointer.Value.Position;
 			var entry = new ScrollbarBar
 			{

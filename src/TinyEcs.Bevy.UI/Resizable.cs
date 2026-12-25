@@ -66,8 +66,9 @@ public sealed class UiResizablePlugin : IPlugin
 			{
 				if (node.Ref.Display == Display.None) continue;
 				float grip = rs.Ref.Grip > 0f ? rs.Ref.Grip : DefaultGrip;
-				float gx = node.Ref.Left.Value + node.Ref.Width.Value - grip - rs.Ref.GripInset;
-				float gy = node.Ref.Top.Value + node.Ref.Height.Value - grip - rs.Ref.GripInset;
+				var box = pick.BoxOf(ent.Ref, node.Ref);
+				float gx = box.Right - grip - rs.Ref.GripInset;
+				float gy = box.Bottom - grip - rs.Ref.GripInset;
 				var pos = pick.ToElement(ent.Ref, surface) / pick.Scale.Mouse;
 				if (pos.X < gx || pos.Y < gy) continue;
 				if (pos.X >= gx + grip || pos.Y >= gy + grip) continue;
@@ -79,8 +80,8 @@ public sealed class UiResizablePlugin : IPlugin
 					Claimed = true,
 					Window = ent.Ref,
 					Mouse0 = surface,
-					OriginW = node.Ref.Width.Value,
-					OriginH = node.Ref.Height.Value,
+					OriginW = box.Width,
+					OriginH = box.Height,
 				};
 				break;
 			}
@@ -102,7 +103,7 @@ public sealed class UiResizablePlugin : IPlugin
 			h = (int)h;
 		}
 
-		if (root.Ref.Width.Value == w && root.Ref.Height.Value == h) return;
+		if (root.Ref.Width == Val.Px(w) && root.Ref.Height == Val.Px(h)) return;
 		root.Ref.Width = Val.Px(w);
 		root.Ref.Height = Val.Px(h);
 		windowsQ.SetChanged<Node>(anchor.Value.Window);
