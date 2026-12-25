@@ -1,4 +1,5 @@
 using System.Numerics;
+using TinyEcs.Bevy.Gltf;
 using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -112,6 +113,28 @@ public class StandardMaterialTests : LitScene
 			ShowsLight(Sunlit(values, Vector3.UnitZ, 44, 14), 44, 14);
 			// A metal has no use for it.
 			Assert.Equal(metallic == 0, Pixel(44, 14).R > Pixel(44, 14).B + 5);
+		}
+	}
+
+	[GpuFact]
+	public void SpecularTexturesMultiply()
+	{
+		StandardMaterial values = new() { BaseColor = Color.Srgb(0.3f, 0.3f, 0.3f), SpecularTint = Color.Srgb(1, 0.8f, 0.9f), Reflectance = 1, PerceptualRoughness = 0.4f };
+		var alpha = _h.Images.Add(Image.FromPixels(1, 1, [0, 0, 0, 153], ImageFormat.Rgba8Unorm));
+		var tint = _h.Images.Add(Image.FromPixels(1, 1, [255, 128, 0, 0]));
+		var tinted = values.SpecularTint.ToLinear() * new Vector4(1, Color.Srgb(0, 128 / 255f, 0).ToLinear().Y, 0, 1);
+		var material = Wall(values);
+		Light(Sun, SunAt);
+		foreach (var (shown, expected) in new[]
+		{
+			(values with { SpecularTexture = alpha }, values with { Reflectance = 0.6f }),
+			(values with { SpecularTintTexture = tint }, values with { SpecularTint = GltfMaterials.FromLinear(tinted) }),
+			(values with { SpecularTexture = alpha, SpecularTintTexture = tint }, values with { Reflectance = 0.6f, SpecularTint = GltfMaterials.FromLinear(tinted) }),
+		})
+		{
+			Standard.GetMut(material) = shown;
+			Frame();
+			ShowsLight(Sunlit(expected, Vector3.UnitZ, 44, 14), 44, 14);
 		}
 	}
 

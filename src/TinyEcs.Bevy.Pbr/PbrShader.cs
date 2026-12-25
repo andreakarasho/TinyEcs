@@ -1051,6 +1051,14 @@ internal static class PbrShader
 		@group(2) @binding(26) var thickness_texture: texture_2d<f32>;
 		@group(2) @binding(27) var thickness_sampler: sampler;
 		#endif
+		#ifdef SPECULAR_TEXTURE
+		@group(2) @binding(28) var specular_texture: texture_2d<f32>;
+		@group(2) @binding(29) var specular_sampler: sampler;
+		#endif
+		#ifdef SPECULAR_TINT_TEXTURE
+		@group(2) @binding(30) var specular_tint_texture: texture_2d<f32>;
+		@group(2) @binding(31) var specular_tint_sampler: sampler;
+		#endif
 
 		fn mip_bias() -> f32 {
 			return lights.mip_bias;
@@ -1075,6 +1083,12 @@ internal static class PbrShader
 				pbr_input.material.perceptual_roughness = material.perceptual_roughness * metallic_roughness.g;
 				pbr_input.material.metallic = material.metallic * metallic_roughness.b;
 				pbr_input.material.reflectance = material.reflectance;
+		#ifdef SPECULAR_TEXTURE
+				pbr_input.material.reflectance *= textureSampleBias(specular_texture, specular_sampler, uv, mip_bias()).a;
+		#endif
+		#ifdef SPECULAR_TINT_TEXTURE
+				pbr_input.material.reflectance *= textureSampleBias(specular_tint_texture, specular_tint_sampler, uv, mip_bias()).rgb;
+		#endif
 				pbr_input.material.emissive = material.emissive * vec4f(textureSampleBias(emissive_texture, emissive_sampler, uv, mip_bias()).rgb, 1);
 				pbr_input.diffuse_occlusion = vec3f(textureSampleBias(occlusion_texture, occlusion_sampler, uv, mip_bias()).r);
 				pbr_input.V = calculate_view(in.world_position);

@@ -599,7 +599,9 @@ commands.Spawn()
 - `NormalMapTexture` needs a mesh with tangents: `Mesh.GenerateTangents` makes them. Without, it is left out, and that is reported.
   Bevy's own (MikkTSpace) may split vertices, this does not: where a texture meets its mirror image the two differ a little. For a map that was made for
   MikkTSpace, export the tangents with the model.
-- Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion and normal maps.
+- `Reflectance` is how much of the light what is no metal mirrors, and `SpecularTint` colours that. `SpecularTexture` multiplies the one by its alpha, and `SpecularTintTexture` the other. A white one changes nothing,
+  while in Bevy a `SpecularTexture` halves the reflectance.
+- Make those that hold no colours as `ImageFormat.Rgba8Unorm`: metallic-roughness, occlusion, normal maps and the `SpecularTexture`.
 - `Emissive` is what it gives off by itself: linear, 1 is full brightness whatever the exposure. It lights nothing else. Far above 1 it glows, with [`Bloom`](#bloom).
 - `CullMode.None` shows the back too, and `DoubleSided` lights it from its own side.
 - `Unlit` shows the base colour alone. The camera's `Tonemapping` still changes it, as in Bevy.
@@ -831,10 +833,13 @@ app.AddSystem((Commands commands, GltfLoader gltf) =>
   `Assets<Gltf>` has the model, to `Spawn` it. `server.Value.Unload` removes them all. The animations of another file are only read by `gltf.LoadAnimations`, which blocks.
 - **Joints and animations:** a mesh with a skin follows its joints. What `Spawn` returns has an `AnimationPlayer` for the animations of the file, when there is an `AnimationPlugin`: see [Animation](animation.md). Those of other files are loaded [into the model](animation.md#animations-from-another-file).
 - **Morph targets:** `POSITION`, `NORMAL` and `TANGENT`, the weights that the file begins with, the names in `targetNames`, and animations of weights: see [Faces](animation.md#faces).
-- **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a second set of UVs or of vertex colours (`TEXCOORD_1`,
-  `COLOR_1` and further), pictures other than PNG and JPEG, and extensions but `KHR_lights_punctual`, `KHR_materials_unlit`,
-  `KHR_materials_emissive_strength` and `KHR_texture_transform`, of which only that of the base colour counts. The scale of a normal map and
+- **Not read:** colours and UVs of morph targets, more than four joints for a vertex (`JOINTS_1`), lines and points, a third set of UVs and a second one of vertex colours (`TEXCOORD_2`,
+  `COLOR_1` and further), pictures other than PNG and JPEG, and extensions that are not in the next point. The scale of normal maps and
   the strength of an occlusion map are taken as 1. All of that is in `Warnings`; a file that requires an extension that is not read throws.
+- **Extensions that are read:** `KHR_lights_punctual`, `KHR_texture_transform`, of which only that of the base colour counts, and of materials `KHR_materials_unlit`, `_emissive_strength`,
+  [`_clearcoat`, `_anisotropy`](#clearcoat-and-anisotropy), [`_transmission`, `_volume`, `_diffuse_transmission`](#glass-and-leaves), `_ior` and `_specular`. The last two set the `Reflectance` and `SpecularTint` that mirror as much from the front as the
+  format says; Bevy leaves the index of refraction out of it. Between white and black, the alpha of a specular texture darkens what is mirrored more than the format has it, as in Bevy. Not used, with a warning, is the colour of `_diffuse_transmission`.
+- **`TEXCOORD_1`** becomes `Mesh.Uvs1`, for a [lightmap](#lightmaps) that you add to what was spawned. A texture that asks for it is left out, with a warning.
 - **Lights without a range** end at 20 metres, where the format has no end: that is in `Warnings` too. Change `Range` on what was spawned.
 - **Are its lights too dark?** The format gives them in candela, as real lamps have: a few of them show almost nothing at the default `Exposure`, which
   suits the sun. Give the camera another one, `new Exposure { Ev100 = 7 }` for a room, and less for weaker lamps. A viewer that shows the
@@ -2139,7 +2144,7 @@ Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, t
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.
 All three are there for each such mesh: one without a face has an empty list, and one without joints its own matrix. `Mesh3dShader.cs` is what it has to compute.
 
-**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE` and `LIGHTMAP_EXPOSURE`,
+**What only some materials use is defined for all shaders of their meshes**, and then has bindings in `@group(2)` from 11 on: `CLEARCOAT`, `ANISOTROPY`, `DEPTH_MAP`, `TRANSMISSION` and those that begin or end so, `THICKNESS_TEXTURE`, `SPECULAR_TEXTURE`, `SPECULAR_TINT_TEXTURE` and `LIGHTMAP_EXPOSURE`,
 and `MORE_OF_IT` with any of them. `StandardMaterial.cs` has the list. With `SPECULAR_TRANSMISSION` there is `@group(3) @binding(13)`, the picture so far. A mesh that shows a [lightmap](#lightmaps) has `LIGHTMAP`, the image and its sampler at `@group(1)`, `@binding(1)` and `2`, and where they
 are lit three more inputs for the vertex shader, from `@location(9)` on. A version of your own that finds a define it does not know should say so.
 
@@ -2274,6 +2279,12 @@ Five things changed when [faces](animation.md#faces) began to move. The first th
 - **A file with damaged morph targets throws** an `InvalidDataException`, as with wrong numbers of targets or weights. Weights of a mesh that has no targets are only left out, with a warning.
 - **A device of yours** has to let a vertex shader of 3D read three storage buffers instead of one, also for characters without a face. Nothing else is new. If you bring your own shaders, `tinyecs::mesh3d_vertex` with `SKINNED` has [more to do](#shaders-1).
 - **On DirectX 12 the first bent mesh** takes a little longer to compile, also a character without a face: in one measurement its shader for shadow maps 41 instead of 23 ms, that for the prepass 69 instead of 45, and the lit one 0.93 instead of 0.91 seconds, which is less than two runs differ.
+
+Three things changed when `StandardMaterial` got [clearcoat, relief, glass and leaves](#clearcoat-and-anisotropy) and [lightmaps](#lightmaps). What uses none of it is drawn with the same shaders and calls as before:
+
+- **Models** that ask for them in their file, with the [extensions that are read now](#models), look as the file says: glass that was solid before lets light through, for which the camera draws a pass more. A model with `TEXCOORD_1` takes 8 bytes more for each vertex.
+- **A device of yours** gets `PassDescriptor.KeepSamples`, only from cameras that see glass and have `Msaa`. One that ignores it draws the edges in front of the glass wrong.
+- **If you bring your own shaders**, `tinyecs::standard_material` has [new defines](#shaders-1). Without one of them it is what it was.
 
 One name moved when there was [text in the world](#text-in-the-world): `Font` is in `TinyEcs.Bevy.Render`, no longer in `TinyEcs.Bevy.UI.Render`. Add the `using` where it is missing.
 

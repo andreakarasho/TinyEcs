@@ -1055,6 +1055,7 @@ public sealed class BlankDeviceTests
 				new() { DiffuseTransmission = 1 }, new() { DiffuseTransmission = 1, DiffuseTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
 				new() { SpecularTransmission = 1 }, new() { SpecularTransmission = 1, SpecularTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Blend },
 				new() { SpecularTransmission = 1, DiffuseTransmission = 1, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTexture = photo, SpecularTintTexture = photo },
 			})
 			{
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);

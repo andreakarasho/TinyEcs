@@ -74,10 +74,12 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		SpecularTransmissionTexture = 4096,
 		ThicknessTexture = 8192,
 		LightmapExposure = 16384,
+		SpecularTexture = 32768,
+		SpecularTintTexture = 65536,
 	}
 
 	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING",
-		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE", "LIGHTMAP_EXPOSURE"];
+		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE", "LIGHTMAP_EXPOSURE", "SPECULAR_TEXTURE", "SPECULAR_TINT_TEXTURE"];
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
@@ -93,6 +95,11 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public float Reflectance;
 	/// <summary>Colours the highlights of what is no metal. White.</summary>
 	public Color SpecularTint;
+	/// <summary>Multiplies <see cref="Reflectance"/> by its alpha. A linear image.</summary>
+	/// <remarks>White is as none. In Bevy a texture halves the reflectance besides.</remarks>
+	public Handle<Image> SpecularTexture;
+	/// <summary>Multiplies <see cref="SpecularTint"/>.</summary>
+	public Handle<Image> SpecularTintTexture;
 	/// <summary>Light that it gives off by itself, linear: 1 is full brightness, and it may be more. It lights nothing else.</summary>
 	public Vector3 Emissive;
 	/// <summary>Multiplies <see cref="Emissive"/>.</summary>
@@ -231,6 +238,7 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 				used |= Features.Transmission | Features.SpecularTransmission | (SpecularTransmissionTexture != default ? Features.SpecularTransmissionTexture : 0);
 			if ((used & Features.Transmission) != 0 && ThicknessTexture != default)
 				used |= Features.ThicknessTexture;
+			used |= (SpecularTexture != default ? Features.SpecularTexture : 0) | (SpecularTintTexture != default ? Features.SpecularTintTexture : 0);
 			if (LightmapExposure != 1)
 				used |= Features.LightmapExposure;
 			return used;
@@ -285,6 +293,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		BindIf(ref builder, used, Features.DiffuseTransmissionTexture, 22, DiffuseTransmissionTexture);
 		BindIf(ref builder, used, Features.SpecularTransmissionTexture, 24, SpecularTransmissionTexture);
 		BindIf(ref builder, used, Features.ThicknessTexture, 26, ThicknessTexture);
+		BindIf(ref builder, used, Features.SpecularTexture, 28, SpecularTexture);
+		BindIf(ref builder, used, Features.SpecularTintTexture, 30, SpecularTintTexture);
 	}
 
 	// Per metre, by Beer's law: after the distance there is the colour left. Of black that much that nothing is infinite.

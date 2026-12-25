@@ -129,7 +129,7 @@ internal sealed class PrimitiveData
 	public required Vector3[] Positions;
 	public Vector3[]? Normals;
 	public Vector4[]? Tangents, Colors;
-	public Vector2[]? Uvs;
+	public Vector2[]? Uvs, Uvs1;
 	/// <summary>Both or none.</summary>
 	public VertexJoints[]? Joints;
 	public Vector4[]? JointWeights;
@@ -158,6 +158,25 @@ internal sealed class MaterialData
 	/// <summary>Of KHR_materials_unlit.</summary>
 	public bool Unlit;
 	public TextureSlot? BaseColorTexture, MetallicRoughnessTexture, NormalTexture, OcclusionTexture, EmissiveTexture;
+	/// <summary>Of KHR_materials_clearcoat.</summary>
+	public float Clearcoat, ClearcoatRoughness = .5f, ClearcoatNormalScale = 1;
+	public TextureSlot? ClearcoatTexture, ClearcoatRoughnessTexture, ClearcoatNormalTexture;
+	/// <summary>Of KHR_materials_anisotropy.</summary>
+	public float AnisotropyStrength, AnisotropyRotation;
+	public TextureSlot? AnisotropyTexture;
+	/// <summary>Of KHR_materials_transmission and KHR_materials_diffuse_transmission.</summary>
+	public float Transmission, DiffuseTransmission;
+	public TextureSlot? TransmissionTexture, DiffuseTransmissionTexture;
+	/// <summary>Of KHR_materials_volume; the colour is linear.</summary>
+	public float Thickness, AttenuationDistance = float.PositiveInfinity;
+	public Vector3 AttenuationColor = Vector3.One;
+	public TextureSlot? ThicknessTexture;
+	/// <summary>Of KHR_materials_ior.</summary>
+	public float Ior = 1.5f;
+	/// <summary>Of KHR_materials_specular; the colour is linear, and may be more than 1.</summary>
+	public float Specular = 1;
+	public Vector3 SpecularColor = Vector3.One;
+	public TextureSlot? SpecularTexture, SpecularColorTexture;
 }
 
 /// <summary>A texture where a material uses it, with its KHR_texture_transform: scaled, then rotated, then moved.</summary>
