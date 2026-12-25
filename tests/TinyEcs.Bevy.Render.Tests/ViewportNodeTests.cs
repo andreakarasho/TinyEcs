@@ -46,6 +46,43 @@ public class ViewportNodeTests : UiScene
 	}
 
 	[GpuFact]
+	public void OfTwoNodesOfACameraTheLastToChangeGivesTheSize()
+	{
+		var first = Spawn();
+		var second = Node(60, 20, 20, 10).Set(new ViewportNode { Camera = first.Get<ViewportNode>().Camera });
+		Frames(4);
+		Assert.Contains(Size(), new[] { (40, 30), (20, 10) });
+		var size = Size();
+		// It does not go back and forth.
+		for (var i = 0; i < 4; i++)
+		{
+			Frames(1);
+			Assert.Equal(size, Size());
+		}
+		first.Get<UiNode>().Width = Val.Px(50);
+		first.SetChanged<UiNode>();
+		Frames(2);
+		Assert.Equal((50, 30), Size());
+		second.Set(new ViewportNode { Camera = first.Get<ViewportNode>().Camera });
+		Frames(2);
+		Assert.Equal((20, 10), Size());
+	}
+
+	[GpuFact]
+	public void ACameraThatDrawsWhereTheUiIsPaintedKeepsItsSize()
+	{
+		Start();
+		var camera = _h.App.GetWorld().Entity().Set(new Camera2d()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Target = new() { Image = _h.Target } });
+		Node(10, 20, 40, 30).Set(new ViewportNode { Camera = camera.ID });
+		Box(60, 60, 10, 10, Green);
+		for (var i = 0; i < 4; i++)
+			_h.Frame();
+		Assert.True(_h.Images.TryGet(_h.Target, out var image));
+		Assert.Equal((100, 100), (image.Width, image.Height));
+		Is(Green, (65, 65));
+	}
+
+	[GpuFact]
 	public void WithoutAnImageOrACameraNothingHappens()
 	{
 		var node = Spawn(withImage: false);

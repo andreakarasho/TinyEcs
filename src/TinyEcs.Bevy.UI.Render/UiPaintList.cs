@@ -390,6 +390,11 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	{
 		if (!materials.TryGet(command.Id, out var item) || !TryShape(command.BoundingBox, item.Radius, out var quad))
 			return;
+		if (target != default && materials.Shows(item.Material, target))
+		{
+			ShowsTarget = true;
+			return;
+		}
 		quad.Widths = Widths(item.Border);
 		Add(quad, null, materials, item.Material);
 	}

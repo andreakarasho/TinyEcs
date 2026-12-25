@@ -17,7 +17,7 @@ public interface IUiMaterial<TSelf> where TSelf : struct, IUiMaterial<TSelf>
 
 /// <summary>
 /// Component: the material a <see cref="Node"/> is painted with, over its background, under its children. One that was
-/// removed paints nothing. It takes the place of the node's <see cref="UiCustom"/>, and of a material of another type.
+/// removed paints nothing. It takes the place of the node's <see cref="UiCustom"/>, and of a material of another type until it is removed.
 /// </summary>
 public struct MaterialNode<T> where T : struct, IUiMaterial<T>
 {
@@ -67,10 +67,20 @@ public sealed class UiMaterialPlugin<T> : IPlugin where T : struct, IUiMaterial<
 			if (!IsOurs(customs, inserted.EntityId))
 				commands.Entity(inserted.EntityId).Insert(new UiCustom { Data = materials });
 		});
+		var (all, world) = (render.App.GetResource<UiPainter>().Materials, app.GetWorld());
+		all.Add(materials);
 		app.AddObserver<OnRemove<MaterialNode<T>>, Commands, Query<View<UiCustom>>>((removed, commands, customs) =>
 		{
-			if (IsOurs(customs, removed.EntityId))
-				commands.Entity(removed.EntityId).Remove<UiCustom>();
+			if (!IsOurs(customs, removed.EntityId))
+				return;
+			// One of another type that it has too was only covered.
+			foreach (var other in all)
+				if (other != materials && other.IsOn(world, removed.EntityId))
+				{
+					commands.Entity(removed.EntityId).Insert(new UiCustom { Data = other });
+					return;
+				}
+			commands.Entity(removed.EntityId).Remove<UiCustom>();
 		});
 		app.AddSystem((Query<View<MaterialNode<T>, Node, BorderRadius>, Filter<Optional<BorderRadius>>> nodes, Res<UiScale> scale, Res<UiSurface> surface, RenderRes<UiMaterials<T>> to)
 			=> to.Value.Extract(nodes, UiSpace.Usable(scale.Value.Value), surface.Value.LogicalSize)).InStage(RenderStages.Extract).Build();
@@ -101,6 +111,12 @@ internal abstract class UiMaterials
 	/// <param name="id">The id of the node's commands.</param>
 	/// <param name="item">What it has.</param>
 	public abstract bool TryGet(uint id, out Item item);
+
+	/// <summary>Whether one that <see cref="TryGet"/> gave binds an image.</summary>
+	public abstract bool Shows(uint material, Handle<Image> image);
+
+	/// <summary>Whether an entity has a <see cref="MaterialNode{T}"/> of the type.</summary>
+	public abstract bool IsOn(World world, ulong entity);
 
 	/// <summary>Sets the pipeline and all bind groups but the first. False when it cannot be painted, which was reported.</summary>
 	public abstract bool TrySet(PassState pass, uint material);
@@ -153,6 +169,16 @@ internal sealed class UiMaterials<T> : UiMaterials, IDisposable where T : struct
 		item = node.Item with { Material = node.Material.Index };
 		return true;
 	}
+
+	public override bool Shows(uint material, Handle<Image> image)
+	{
+		foreach (var (shown, _) in _materials[material].Bindings.Images)
+			if (shown == image)
+				return true;
+		return false;
+	}
+
+	public override bool IsOn(World world, ulong entity) => world.Exists(entity) && world.Has<MaterialNode<T>>(entity);
 
 	public override bool TrySet(PassState pass, uint material)
 	{

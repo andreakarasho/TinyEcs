@@ -64,6 +64,9 @@ internal sealed unsafe class UiPainter : IDisposable
 	/// <summary>What the last frame painted.</summary>
 	public UiPaintList List => _list;
 
+	/// <summary>Of each type of material that a plugin added.</summary>
+	public List<UiMaterials> Materials { get; } = [];
+
 	/// <summary>The vertex shader of materials without one.</summary>
 	public Handle<Shader> MaterialVertex { get; }
 

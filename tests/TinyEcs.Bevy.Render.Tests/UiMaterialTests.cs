@@ -69,6 +69,39 @@ public class UiMaterialTests : UiScene
 	}
 
 	[GpuFact]
+	public void OneThatShowsWhatTheUiIsPaintedToIsLeftOut()
+	{
+		Start();
+		Node(10, 10, 20, 20).Set(With(Use<Pictured2>(Pictured2.Shader).Add(new() { Image = _h.Target })));
+		Box(60, 60, 10, 10, Green);
+		for (var i = 0; i < 3; i++)
+			_h.Frame();
+		Is(Green, (65, 65));
+		Is(Black, (20, 20));
+		Assert.Contains("cannot be read while it is drawn to", Assert.Single(_h.Errors).Error.Message);
+	}
+
+	[GpuFact]
+	public void WhatIsLeftWhenTheLastOneIsRemovedIsPaintedAgain()
+	{
+		Start();
+		var red = Use<Tinted>(Tinted.Shader).Add(new() { Color = LinearRed });
+		var picture = Use<Pictured2>(Pictured2.Shader).Add(new() { Image = _h.Images.Add(Image.FromPixels(1, 1, [0, 255, 0, 255])) });
+		var node = Node(10, 10, 20, 20).Set(With(red));
+		Frames();
+		node.Set(With(picture));
+		Frames();
+		Is(Green, (20, 20));
+		node.Unset<MaterialNode<Pictured2>>();
+		Frames();
+		Is(UiColor.Red, (20, 20));
+		node.Unset<MaterialNode<Tinted>>();
+		Frames();
+		Is(Black, (20, 20));
+		Assert.False(node.Has<UiCustom>());
+	}
+
+	[GpuFact]
 	public void ItLiesOverTheBackgroundAndUnderTheChildrenInsideTheClip()
 	{
 		Start();
