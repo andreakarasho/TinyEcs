@@ -574,6 +574,7 @@ commands.Spawn()
 - The resource `DirectionalLightShadowMap` has the `Size` of every map, those of spot lights too: 2048 pixels. Those of point lights have the one of
   `PointLightShadowMap`: 1024. A point light has six, which take 24 MB together, and four times that with twice the size.
 - `NotShadowCaster` and `NotShadowReceiver` on a mesh: it casts none, or none falls on it. An `Unlit` material casts one too.
+- `ShadowLodOrigin` on one entity: from where point and spot lights look at [what goes by its distance](#coarser-from-afar).
 - What no camera sees casts its shadow all the same. A hidden mesh casts none, and nor does one on other `RenderLayers` than the light.
 - `AlphaMode.Mask` leaves holes in the shadow. With the other modes a pixel casts all of its shadow or, with an alpha below 0.05, none.
 - 8 spot lights and 8 point lights at once: of more, the 8 nearest to a camera cast shadows, and that is reported once for each kind. The shadow of a very
@@ -841,7 +842,7 @@ map finds what it sees, on the GPU or on the CPU, with the same result.
 
 **The list is made anew** when an entity with that material is spawned or despawned, gets another mesh or material, is mirrored or no longer is, gets or loses `NotShadowReceiver`, or comes to another place
 among the entities, as when a component is added to it or taken away; when a mesh or a material appears, is removed, moves to another buffer, or changes its alpha mode or its need for tangents; and when
-the first camera gets an effect with a [prepass](#the-prepass). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
+the first camera gets an effect with a [prepass](#the-prepass), or something another [`VisibilityRange`](#coarser-from-afar). A move, hiding, another layer or box only changes what is there. Everything is compared in each frame, as a write through `.Ref` leaves no mark.
 
 **Who culls.** The GPU, for a list of at least 5,000 things that has at least 25 things for each indirect call it would need: the batches that are ready, times the views, and once more for each
 camera with a prepass. A batch is what has the same material and buffers (mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are
@@ -869,6 +870,37 @@ The times of a frame, the CPU part of it, measured without a window at 1920x1080
 
 The last three are of a scene with one cube, `--stress 1 --characters 1000 --size 1920x1080 --frames 360 --screenshot out.png` of the [sample](#3d-and-light), with `--still` for those that stand. They are medians of 300 frames, each from the best to the worst of eight runs between which other programs were more or less busy. The middle of the eight is 2.0 and 1.5 ms with those that walk, 1.7 and 1.5 ms with those that stand,
 and 0.7 and 0.5 ms without.
+
+### Coarser from afar
+
+`VisibilityRange`, on a `Mesh3d`, says how far away a camera has to be for it to be drawn. Of a tree make two entities in one place, a fine mesh for near and a coarse one for far:
+
+```csharp
+var near = new VisibilityRange { StartMargin = new(0, 0), EndMargin = new(40, 50) };       // whole until 40 metres, gone at 50
+var far = new VisibilityRange { StartMargin = new(40, 50), EndMargin = new(400, 450) };     // the other way round
+commands.Spawn().Insert(new Mesh3d { Mesh = tree }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(near);
+commands.Spawn().Insert(new Mesh3d { Mesh = coarse }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(far);
+```
+
+Between the two distances of a margin some of the pixels are left out, in a pattern of 4 by 4: with the same margin at the end of one and the start of the other, each pixel is of one of them, whole and not see-through. TAA smooths the pattern.
+`VisibilityRange.Abrupt(0, 40)` has no margins: it is there at once and gone at once, and costs less.
+
+- It is for each camera by itself, and for the entity alone: its children need their own. The distance is that to the origin of the entity, or with `UseAabb` to the middle of its box. The pixels go by the origin all the same, as in Bevy.
+- `default` is nowhere to be seen, as in Bevy, and so is one with a number that is none.
+- **Shadows** have no pattern: all of what a camera sees something of casts. In the light of a sun that is each camera for itself. The maps of point and spot lights are shared by all cameras, so there the distance is
+  taken from the entity with a `ShadowLodOrigin`, or without one from the first 3D camera that draws to a window, else from the first 3D camera.
+- It holds for whatever is a `Mesh3d` with a material: with joints, a face, a lightmap, see-through, and with its [wireframe](#wireframes). [Rays](#casting-a-ray) that go by what a camera sees find nothing that it does not see. Sprites and 2D meshes have none.
+- **What it costs.** Things with abrupt ranges are still one call. Each margin that is in use is a call of its own for each material, and has shaders of its own, which DirectX 12 compiles for a second. Another range makes the
+  [list](#many-things) anew in that frame; the camera may move as it likes. Without any range nothing is asked or sent.
+- A fragment shader of yours leaves nothing out unless you ask it to, at its beginning: until then both meshes are whole within the margin. A [`PrepassFragmentShader`](#a-3d-material-of-your-own) needs nothing, as `tinyecs_prepass_output` does it.
+
+```wgsl
+#ifdef VISIBILITY_RANGE_DITHER
+    tinyecs_visibility_range_dither(in);
+#endif
+```
+
+There are no meshlets, and nothing makes coarser meshes: they come from your modelling program.
 
 ### Models
 
@@ -1379,6 +1411,7 @@ For a `Mesh3d`, `ViewVisibility` only says what is seen and does not settle it: 
 **Culling.** `Bounds2d` is the rectangle the entity fills, in its own space. Outside of
 every camera's view the entity is not seen; rotation and scale are counted. Without a
 `Bounds2d`, or with `NoFrustumCulling`, it is never culled. For 3D cameras it is the `Aabb`, a box, which a `Mesh3d` gets by itself.
+Nor is a `Mesh3d` seen by a camera that is not as far away as its [`VisibilityRange`](#coarser-from-afar) says.
 
 **Layers.** A camera sees the entities it shares a layer with. There are 32, and without
 the component both are on layer 0:
@@ -2406,6 +2439,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   fragment shader, and is written without blending. **With `KeepSamples`** a target of 4 samples is kept beside what it is resolved into, and a later pass goes on with it.
 - **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
   barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
+- **A `VertexBuffer` with a `Stride` of 0** gives all instances the same, as meshes that [fade](#coarser-from-afar) ask for.
 - **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.
 - **With `CanDrawIndirect`** what a dispatch wrote into a buffer is read by later passes of the frame as the numbers of indirect draws and as vertex buffers, and what the CPU wrote before is there for the
   dispatch. A library that does not keep track of who writes puts the barriers itself.

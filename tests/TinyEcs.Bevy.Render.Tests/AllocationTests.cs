@@ -117,8 +117,9 @@ public sealed class AllocationTests : UiScene
 		// A sun with four maps for each of three cameras, a spot light with one and a point light with six.
 		Assert.Equal(3 * 4 + 1 + 6, render.GetResource<ShadowMaps>().Views.Count);
 		// Groups of what is opaque: the floor, the crate, the mirrored one, the one with a clearcoat, the two with a lightmap, the stripes, the screen, the bar that bends, the face on a skeleton and the edges of the ring. The other bar, the other face and one more with a lightmap blend, and so do two groups of gizmos.
+		// Of what goes by its distance a crate, the ball that takes its place, a bar and one with a lightmap, and one that blends.
 		// And when the GPU culls, the green one behind the camera, of which it draws nothing.
-		Assert.Equal((isOnGpu ? 12 : 11, 1, 8), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
+		Assert.Equal((isOnGpu ? 16 : 15, 1, 9), (render.GetResource<RenderPhases>()[1].Opaque.Count, render.GetResource<RenderPhases>()[1].AlphaMask.Count, render.GetResource<RenderPhases>()[1].Transparent.Count));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_h.App));
 		Assert.Empty(_h.Errors);

@@ -376,7 +376,7 @@ public readonly record struct Binding
 public readonly record struct VertexAttribute(VertexFormat Format, int Offset, int Location);
 
 /// <summary>One vertex buffer of a pipeline.</summary>
-/// <param name="Stride">Bytes from one vertex or instance to the next.</param>
+/// <param name="Stride">Bytes from one vertex or instance to the next. With 0 it is the same for all of them.</param>
 /// <param name="PerInstance">Whether it goes on with each instance, not with each vertex.</param>
 /// <param name="Attributes">What is in it.</param>
 public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexAttribute[] Attributes);

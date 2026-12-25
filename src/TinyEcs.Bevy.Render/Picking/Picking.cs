@@ -261,6 +261,8 @@ internal sealed class PointerRays
 		public float Length;
 		public RenderLayers Layers;
 		public Frustum Frustum;
+		/// <summary>Where the camera is, for the <see cref="VisibilityRange"/> of what it shows.</summary>
+		public Vector3 Eye;
 		public bool Is3d;
 		/// <summary>Whether it covers what cameras before it drew.</summary>
 		public bool Covers;
@@ -287,7 +289,7 @@ internal sealed class PointerRays
 			Entries.Add(new()
 			{
 				Pointer = pointer.Pointer, Camera = entity.Ref, Order = camera.Order, Spawned = spawned.IsValid() ? spawned.Ref.Number : 0,
-				Ray = ray, Length = length, Layers = layers.IsValid() ? layers.Ref : new(), Frustum = camera.Frustum, Is3d = camera.Is3d,
+				Ray = ray, Length = length, Layers = layers.IsValid() ? layers.Ref : new(), Frustum = camera.Frustum, Eye = global.Ref.Translation, Is3d = camera.Is3d,
 				Covers = camera.ClearColor.Kind switch { ClearColorConfig.Mode.None => false, ClearColorConfig.Mode.Custom => camera.ClearColor.Color.A >= 1, _ => clear.A >= 1 },
 			});
 		}

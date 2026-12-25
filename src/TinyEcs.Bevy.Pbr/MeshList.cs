@@ -17,6 +17,8 @@ internal struct MeshBatch
 	public bool Mirrored, Unshadowed, Blends;
 	/// <summary>Of <see cref="MeshList{T}"/>s of <see cref="MeshKind.Lightmapped"/> meshes; default when they are drawn without.</summary>
 	public Handle<Image> Lightmap;
+	/// <summary>Of <see cref="MeshTable.Ranges"/> when they fade in or out by it; default for the others.</summary>
+	public Vector4 Fades;
 	/// <summary>Of <see cref="GpuMeshes.Vertices"/> and <see cref="GpuMeshes.Indices"/>.</summary>
 	public int VertexBuffer, IndexBuffer;
 }
@@ -61,11 +63,14 @@ internal struct MeshRow<T> where T : struct, IMaterial<T>
 /// </remarks>
 internal sealed class MeshList<T> where T : struct, IMaterial<T>
 {
-	/// <summary>In <see cref="MeshGroup.Key"/>, between the index of the material and the <see cref="GpuMeshes.NumberOf"/> the mesh, or the number of it with its lightmap, which are never as high.</summary>
+	/// <summary>In <see cref="MeshGroup.Key"/>, between the index of the material and the <see cref="GpuMeshes.NumberOf"/> the mesh, or the number of it with its lightmap and its range, which are never as high.</summary>
 	public const uint Mirrored = 1u << 31, Unshadowed = 1u << 30;
 
 	// Places that have one mark, and ranges that TakeChanges gives.
 	private const int BlockSize = 64, MostChanges = 16;
+
+	// Farther than any two things that are told apart are from each other.
+	private const float Far = 1e18f;
 
 	private readonly RenderErrors _errors;
 	private readonly MeshKind _kind;
@@ -79,8 +84,10 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private bool _hasBefore, _hasShadows;
 	// By row, when they have some, and what of them is drawn as one: sorted, with the numbers of the meshes, and the place of each there.
 	private Handle<Image>[] _lightmaps = [];
-	private readonly List<(uint Image, uint Generation, int Mesh)> _pairs = [];
-	private readonly Dictionary<(Handle<Image>, int), int> _pairNumbers = [];
+	private readonly List<Pair> _pairs = [];
+	private readonly Dictionary<Pair, int> _pairNumbers = [];
+	// By row, while one has some, else empty: then those are a part of the pairs too.
+	private VisibilityRange[] _ranges = [];
 	private Prepasses _prepasses = null!;
 	private GpuMeshes _meshes = null!;
 	private uint _materialVersion, _meshVersion;
@@ -96,6 +103,26 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private readonly List<Handle<Image>> _lightmapOf = [];
 	// Meshes without tangents, and without a second set of UVs, that were reported.
 	private readonly HashSet<Handle<Mesh>> _bare = [], _withoutUvs1 = [];
+
+	/// <summary>What is drawn as one: a mesh, by its number, with its lightmap and its <see cref="VisibilityRange"/>, each default when nothing in the list has one.</summary>
+	private readonly record struct Pair(Handle<Image> Lightmap, Vector4 Range, bool IsByBox, int Mesh)
+	{
+		// What fades has a range in its shaders, so those with the same one come together. Of the others the mesh decides first, and with it the buffers.
+		public static int Compare(Pair a, Pair b)
+		{
+			var order = (a.Lightmap.Index, a.Lightmap.Generation, Fades(a.Range)).CompareTo((b.Lightmap.Index, b.Lightmap.Generation, Fades(b.Range)));
+			if (order == 0 && Fades(a.Range))
+				order = Numbers(a.Range).CompareTo(Numbers(b.Range));
+			if (order == 0)
+				order = a.Mesh.CompareTo(b.Mesh);
+			return order != 0 ? order : (Numbers(a.Range), a.IsByBox).CompareTo((Numbers(b.Range), b.IsByBox));
+
+			static (float, float, float, float) Numbers(Vector4 v) => (v.X, v.Y, v.Z, v.W);
+		}
+	}
+
+	// That of what has none.
+	private static readonly VisibilityRange s_everywhere = VisibilityRange.Abrupt(0, float.PositiveInfinity);
 
 	/// <param name="errors">Gets what is wrong with the meshes.</param>
 	/// <param name="kind">Of which meshes it is.</param>
@@ -123,6 +150,18 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 
 	/// <summary>The lightmap of a group; default when it is drawn without.</summary>
 	public Handle<Image> LightmapOf(int group) => _kind == MeshKind.Lightmapped ? _lightmapOf[group] : default;
+
+	/// <summary>Whether what has a range of <see cref="MeshTable.Ranges"/> appears or goes little by little.</summary>
+	public static bool Fades(Vector4 range) => range.X != range.Y || range.Z != range.W;
+
+	/// <summary>Whether some of the list does.</summary>
+	public bool HasFading { get; private set; }
+
+	/// <summary>The same of a group.</summary>
+	public bool Fades(int group) => Table.Ranges.Count > 0 && Fades(Table.Ranges[group]);
+
+	// Whether the number in a key is that of a pair, not of a mesh.
+	private bool HasPairs => _kind == MeshKind.Lightmapped || _ranges.Length > 0;
 
 	/// <summary>Where the matrices of the skin of a place begin, in a list of bent meshes.</summary>
 	public uint SkinOf(int place) => Unsafe.As<MeshInstance, uint>(ref Table.Before[place]);
@@ -164,6 +203,13 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			Array.Resize(ref _before, _rows.Length);
 		if (_kind == MeshKind.Lightmapped && _lightmaps.Length < count)
 			Array.Resize(ref _lightmaps, _rows.Length);
+		var hasRanges = false;
+		foreach (var (archetype, _, _) in _walk.Of(0, 1))
+			hasRanges |= !QueryRows.Column<VisibilityRange>(archetype).IsEmpty;
+		if (hasRanges != _ranges.Length > 0)
+			(_ranges, _isStale) = ([], true);
+		if (hasRanges && _ranges.Length < count)
+			Array.Resize(ref _ranges, _rows.Length);
 		if (count != _count)
 		{
 			_isStale = true;
@@ -183,6 +229,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 		var isBent = _kind == MeshKind.Bent;
 		// Not in the first frame with a prepass.
 		var hasBefore = Table.Before.Length > 0;
+		var hasRanges = _ranges.Length > 0;
 		var at = _walk.FirstOf(part, parts);
 		foreach (var (archetype, first, count) in _walk.Of(part, parts))
 		{
@@ -195,6 +242,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			var lightmaps = _kind == MeshKind.Lightmapped ? QueryRows.Column<Lightmap>(archetype).Slice(first, count) : default;
 			OptionalColumn<Aabb> boxes = new(archetype, first);
 			OptionalColumn<RenderLayers> layersOf = new(archetype, first);
+			OptionalColumn<VisibilityRange> ranges = new(archetype, first);
 			var isCulled = Without<NoFrustumCulling>.Matches(archetype) && boxes[0].IsValid();
 			var casts = Without<NotShadowCaster>.Matches(archetype);
 			// While nothing casts a shadow they are drawn together.
@@ -243,6 +291,12 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 					if (hasPlace)
 						ChangeBounds(row, keptWorld);
 				}
+				if (hasRanges)
+				{
+					var range = ranges[i].IsValid() ? ranges[i].Ref : s_everywhere;
+					if (_ranges[at] != range)
+						(_ranges[at], isStale) = (range, true);
+				}
 				if (!_hasBefore)
 					continue;
 				// Not with `?:`, which copies it once more: that took a twentieth longer.
@@ -272,14 +326,14 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 	private void ChangeBounds(in MeshRow<T> row, in MeshInstance world)
 	{
 		ref var bounds = ref Table.Bounds[row.Place];
-		var now = BoundsOf(row, world, (int)(bounds.Group & (CullBounds.Blends - 1)));
+		var now = BoundsOf(row, world, (int)(bounds.Group & CullBounds.Number), bounds.Group & (CullBounds.Ranged | CullBounds.RangedByBox));
 		if (AreSame(now, bounds))
 			return;
 		bounds = now;
 		Mark(TableBuffer.Bounds, row.Place);
 	}
 
-	private static CullBounds BoundsOf(in MeshRow<T> row, in MeshInstance world, int group) => CullBounds.Of(world, row.Box, row.IsCulled, row.Casts, row.Blends, row.Layers, group);
+	private static CullBounds BoundsOf(in MeshRow<T> row, in MeshInstance world, int group, uint more) => CullBounds.Of(world, row.Box, row.IsCulled, row.Casts, row.Blends, row.Layers, group, more);
 
 	private void Mark(TableBuffer buffer, int place)
 	{
@@ -319,7 +373,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			_blended = new int[_rows.Length];
 		if (_blendedOf.Length < parts)
 			_blendedOf = new int[parts];
-		if (_kind == MeshKind.Lightmapped)
+		if (HasPairs)
 			NumberPairs(count);
 		_groups.Begin(parts);
 		app.RunParts(_countGroups, parts);
@@ -348,21 +402,36 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 
 	private int Blocks => (Table.Count + BlockSize - 1) / BlockSize;
 
-	// One for each mesh with a lightmap that is in use, in an order that does not depend on that of the things.
+	private Pair PairOf(int row, int mesh)
+	{
+		var pair = new Pair { Lightmap = _kind == MeshKind.Lightmapped ? _lightmaps[row] : default, Mesh = mesh };
+		if (_ranges.Length == 0)
+			return pair;
+		var range = _ranges[row];
+		// What is no number is nowhere to be seen, as for VisibilityRange.IsCulled. The squares are finite.
+		return pair with
+		{
+			Range = new(Finite(range.StartMargin.Start, Far), Finite(range.StartMargin.End, Far), Finite(range.EndMargin.Start, 0), Finite(range.EndMargin.End, 0)),
+			IsByBox = range.UseAabb,
+		};
+
+		static float Finite(float distance, float other) => float.IsNaN(distance) ? other : Math.Clamp(distance, 0, Far);
+	}
+
+	// One for each mesh with a lightmap or a range that is in use, in an order that does not depend on that of the things.
 	private void NumberPairs(int count)
 	{
 		_pairs.Clear();
 		_pairNumbers.Clear();
 		for (var i = 0; i < count; i++)
 		{
-			ref var image = ref _lightmaps[i];
 			var mesh = _meshes.NumberOf(_rows[i].Mesh);
-			if (mesh >= 0 && _pairNumbers.TryAdd((image, mesh), 0))
-				_pairs.Add((image.Index, image.Generation, mesh));
+			if (mesh >= 0 && PairOf(i, mesh) is var pair && _pairNumbers.TryAdd(pair, 0))
+				_pairs.Add(pair);
 		}
-		_pairs.Sort();
+		_pairs.Sort(Pair.Compare);
 		for (var i = 0; i < _pairs.Count; i++)
-			_pairNumbers[(new(_pairs[i].Image, _pairs[i].Generation), _pairs[i].Mesh)] = i;
+			_pairNumbers[_pairs[i]] = i;
 	}
 
 	// Takes the matrices out of the old table. Until Write, the place of a row is what MeshGroups gives for it.
@@ -384,8 +453,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			// Without joints or morph targets it is in buffers that have none to read. That is reported where its skin is.
 			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material) || _kind == MeshKind.Bent && !_meshes[row.Mesh.Index].HasJoints)
 				continue;
-			if (_kind == MeshKind.Lightmapped)
-				mesh = _pairNumbers[(_lightmaps[i], mesh)];
+			if (HasPairs)
+				mesh = _pairNumbers[PairOf(i, mesh)];
 			row.Blends = material.Traits.IsSorted;
 			if (row.Blends)
 				_blended[first + blended++] = i;
@@ -404,7 +473,8 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				continue;
 			(row.Place, var group) = _groups.Place(part, row.Place);
 			Table.Worlds[row.Place] = _worlds[i];
-			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group);
+			var flags = _ranges.Length == 0 || _ranges[i] == s_everywhere ? 0 : _ranges[i].UseAabb ? CullBounds.Ranged | CullBounds.RangedByBox : CullBounds.Ranged;
+			Table.Bounds[row.Place] = BoundsOf(row, _worlds[i], group, flags);
 			if (_hasBefore)
 				Table.Before[row.Place] = _before[i];
 		}
@@ -415,19 +485,24 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 		Batches.Clear();
 		_meshOf.Clear();
 		_lightmapOf.Clear();
+		Table.Ranges.Clear();
+		HasFading = false;
 		for (var i = 0; i < Table.Groups.Count; i++)
 		{
 			var key = Table.Groups[i].Key;
 			var number = (int)((uint)key & ~(Mirrored | Unshadowed));
-			var index = _meshes.IndexOf(_kind == MeshKind.Lightmapped ? _pairs[number].Mesh : number);
+			var index = _meshes.IndexOf(HasPairs ? _pairs[number].Mesh : number);
 			_meshOf.Add(index);
 			var mesh = _meshes[index];
+			if (_ranges.Length > 0)
+				Table.Ranges.Add(_pairs[number].Range);
+			HasFading |= Fades(i);
 			Handle<Image> lightmap = default;
 			if (_kind == MeshKind.Lightmapped)
 			{
 				if (mesh.HasUvs1)
-					lightmap = new(_pairs[number].Image, _pairs[number].Generation);
-				else if (new Handle<Image>(_pairs[number].Image, _pairs[number].Generation) != default && _withoutUvs1.Add(new(index, mesh.Generation)))
+					lightmap = _pairs[number].Lightmap;
+				else if (_pairs[number].Lightmap != default && _withoutUvs1.Add(new(index, mesh.Generation)))
 					_errors.Add(GpuMeshes.NameOf(new(index, mesh.Generation)), "It has no second set of UVs, so what has it is drawn without its lightmap. Set Mesh.Uvs1.");
 				_lightmapOf.Add(lightmap);
 			}
@@ -439,6 +514,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				Mirrored = (key & Mirrored) != 0,
 				Unshadowed = (key & Unshadowed) != 0,
 				Lightmap = lightmap,
+				Fades = Fades(i) ? Table.Ranges[i] : default,
 				VertexBuffer = mesh.Vertices.Buffer,
 				IndexBuffer = mesh.Indices.Buffer,
 			};
@@ -450,7 +526,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			if (Batches.Count > 0)
 			{
 				ref var last = ref CollectionsMarshal.AsSpan(Batches)[^1];
-				if ((last.Material, last.Mirrored, last.Unshadowed, last.Lightmap, last.VertexBuffer, last.IndexBuffer) == (batch.Material, batch.Mirrored, batch.Unshadowed, batch.Lightmap, batch.VertexBuffer, batch.IndexBuffer))
+				if ((last.Material, last.Mirrored, last.Unshadowed, last.Lightmap, last.Fades, last.VertexBuffer, last.IndexBuffer) == (batch.Material, batch.Mirrored, batch.Unshadowed, batch.Lightmap, batch.Fades, batch.VertexBuffer, batch.IndexBuffer))
 				{
 					last.Groups++;
 					continue;

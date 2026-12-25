@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
 
@@ -78,14 +79,18 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	private readonly Room _worlds = new("culling worlds", sizeof(MeshInstance)), _before = new("culling worlds before", sizeof(MeshInstance)), _bounds = new("culling bounds", sizeof(CullBounds)),
 		_groups = new("culling groups", sizeof(CullGroup)), _views = new("culling views", 1), _bits = new("culling bits", sizeof(uint)), _ranks = new("culling ranks", sizeof(uint)),
 		_sums = new("culling sums", sizeof(uint)), _results = new("culled meshes", sizeof(MeshInstance), BufferUsage.Vertex), _resultsBefore = new("culled meshes before", sizeof(MeshInstance), BufferUsage.Vertex),
-		_draws = new("culled draws", DrawSize, BufferUsage.Indirect);
+		_draws = new("culled draws", DrawSize, BufferUsage.Indirect), _ranges = new("culling ranges", sizeof(Vector4));
 	// By step, none until they are made for the buffers that are there.
 	private readonly BindGroupId[] _bindGroups = new BindGroupId[GpuCulling.Steps];
 	private byte[] _viewBytes = [];
 	// What was written.
 	private CullGroup[] _sentGroups = [];
+	private Vector4[] _sentRanges = [];
 	private Counts _counts;
 	private int _viewCount;
+
+	/// <summary>Whether something of the table has a <see cref="VisibilityRange"/>: then step 1 is another shader.</summary>
+	public bool HasRanges { get; private set; }
 
 	/// <summary>What each view sees, as instances in the order of the table. Those of a view begin at its number times <see cref="MeshTable.Count"/>.</summary>
 	public BufferId Results => _results.Buffer;
@@ -99,7 +104,7 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	// What a step reads and then what it writes, by @binding.
 	private Room[] BoundBy(int step) => step switch
 	{
-		0 => [_views, _worlds, _bounds, _bits],
+		0 => HasRanges ? [_views, _worlds, _bounds, _bits, _ranges] : [_views, _worlds, _bounds, _bits],
 		1 => [_views, _bits, _ranks, _sums],
 		2 => [_views, _sums],
 		3 => [_views, _worlds, _before, _bits, _ranks, _sums, _results, _resultsBefore],
@@ -108,8 +113,17 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 
 	/// <summary>Makes room for all of it. False when the GPU refused something, which was reported.</summary>
 	/// <param name="most">The bytes that <see cref="Results"/> and <see cref="Before"/> have together at most. They need no more.</param>
-	public bool TryReserve(MeshTable table, int views, int cameras, ulong most, BindGroupLayoutId[] layouts)
+	/// <param name="layouts">By step.</param>
+	/// <param name="withRanges">Of step 1 for a table with ranges.</param>
+	public bool TryReserve(MeshTable table, int views, int cameras, ulong most, BindGroupLayoutId[] layouts, BindGroupLayoutId withRanges)
 	{
+		if (HasRanges != table.Ranges.Count > 0)
+		{
+			HasRanges = !HasRanges;
+			ReleaseBindGroups();
+			if (!HasRanges)
+				Release(_ranges);
+		}
 		var words = (table.Count + CpuCulling.WordSize - 1) / CpuCulling.WordSize;
 		var blocks = (words + CpuCulling.BlockSize - 1) / CpuCulling.BlockSize;
 		_counts = new() { Things = table.Count, Words = words, Blocks = blocks, Groups = table.Groups.Count, Cameras = cameras };
@@ -126,7 +140,7 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		return Reserve(_worlds, table.Count) && Reserve(_before, cameras > 0 ? table.Count : 1) && Reserve(_bounds, table.Count) && Reserve(_groups, table.Groups.Count)
 			&& Reserve(_views, sizeof(Counts) + views * sizeof(CullView)) && Reserve(_bits, views * words) && Reserve(_ranks, views * words) && Reserve(_sums, views * (blocks + 1))
 			&& Reserve(_results, results, Math.Min(ShareOf(results), most - BytesOf(_resultsBefore, before))) && Reserve(_resultsBefore, before, Math.Min(ShareOf(before), most - BytesOf(_results, results))) && Reserve(_draws, views * table.Groups.Count)
-			&& TryBind(layouts);
+			&& (!HasRanges || Reserve(_ranges, table.Groups.Count + views)) && TryBind(layouts, withRanges);
 
 		// For later each takes only as much of the limit as it needs of both now: else the other had no room to grow, and both would be made anew with each thing more.
 		ulong ShareOf(int count) => (ulong)((double)most / ((long)results + before) * count);
@@ -148,7 +162,7 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		return room.Buffer.IsNotNull;
 	}
 
-	private bool TryBind(BindGroupLayoutId[] layouts)
+	private bool TryBind(BindGroupLayoutId[] layouts, BindGroupLayoutId withRanges)
 	{
 		for (var step = 0; step < _bindGroups.Length; step++)
 		{
@@ -158,7 +172,7 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 			var bindings = new Binding[rooms.Length];
 			for (var i = 0; i < rooms.Length; i++)
 				bindings[i] = new((uint)i, rooms[i].Buffer);
-			_bindGroups[step] = device.CreateBindGroup("mesh culling group", layouts[step], bindings);
+			_bindGroups[step] = device.CreateBindGroup("mesh culling group", step == 0 && HasRanges ? withRanges : layouts[step], bindings);
 			if (_bindGroups[step].IsNull)
 				return false;
 		}
@@ -212,6 +226,18 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 		_groups.IsNew = false;
 	}
 
+	/// <summary>Writes the ranges of the groups when they are others than the last time, and where the views are. For a table that has ranges.</summary>
+	/// <param name="ranges"><see cref="MeshTable.Ranges"/>.</param>
+	/// <param name="eyes">One for each view, as <see cref="CullView.IsInRange"/> has them.</param>
+	public void UploadRanges(ReadOnlySpan<Vector4> ranges, ReadOnlySpan<Vector4> eyes)
+	{
+		var isSent = !_ranges.IsNew && _sentRanges.AsSpan().SequenceEqual(ranges);
+		if (!isSent)
+			Write(_ranges, (_sentRanges = ranges.ToArray()).AsSpan(), 0);
+		_ranges.IsNew = false;
+		device.WriteBuffer(_ranges.Buffer, (ulong)ranges.Length * (ulong)sizeof(Vector4), MemoryMarshal.AsBytes(eyes));
+	}
+
 	/// <summary>Records a step, whose pipeline is set.</summary>
 	public void Dispatch(ComputeEncoder pass, int step)
 	{
@@ -224,9 +250,9 @@ internal sealed unsafe class CullBuffers(RenderDevice device) : IDisposable
 	public void Dispose()
 	{
 		ReleaseBindGroups();
-		foreach (var room in (ReadOnlySpan<Room>)[_worlds, _before, _bounds, _groups, _views, _bits, _ranks, _sums, _results, _resultsBefore, _draws])
+		foreach (var room in (ReadOnlySpan<Room>)[_worlds, _before, _bounds, _groups, _views, _bits, _ranks, _sums, _results, _resultsBefore, _draws, _ranges])
 			Release(room);
-		_sentGroups = [];
+		(_sentGroups, _sentRanges) = ([], []);
 	}
 
 	/// <summary>Lets go of what is only for cameras with a prepass. Not between <see cref="GpuCulling.TryBegin"/> and <see cref="GpuCulling.Run"/>.</summary>
@@ -271,6 +297,10 @@ internal sealed class GpuCulling : IDisposable
 	private readonly ComputeKey[] _keys = new ComputeKey[Steps];
 	private readonly BindGroupLayoutId[] _layouts = new BindGroupLayoutId[Steps];
 	private readonly ComputePipelineId[] _ready = new ComputePipelineId[Steps];
+	// Step 1 for tables with ranges. Made for the first of them.
+	private BindGroupLayoutId _rangesLayout;
+	private ComputeKey _rangesKey;
+	private ComputePipelineId _rangesReady;
 	private readonly List<CullBuffers> _begun = [];
 	// Whether the GPU refused a buffer: then it is not asked again.
 	private bool _isRefused;
@@ -331,7 +361,9 @@ internal sealed class GpuCulling : IDisposable
 			if (!_pipelines.TryGet(_keys[step], out _ready[step]))
 				return false;
 		}
-		if (!buffers.TryReserve(table, views, cameras, _settings.MostResults, _layouts))
+		if (table.Ranges.Count > 0 && !HasRangesReady())
+			return false;
+		if (!buffers.TryReserve(table, views, cameras, _settings.MostResults, _layouts, _rangesLayout))
 		{
 			_isRefused = true;
 			_device.Errors.Add("mesh culling", "The GPU refused a buffer: the CPU culls from now on.");
@@ -340,6 +372,17 @@ internal sealed class GpuCulling : IDisposable
 		}
 		_begun.Add(buffers);
 		return true;
+	}
+
+	private bool HasRangesReady()
+	{
+		if (_rangesLayout.IsNull)
+		{
+			_rangesLayout = _device.CreateLayout("mesh culling mark with ranges", [new(0, BindingKind.Storage, ShaderStages.Compute), new(1, BindingKind.Storage, ShaderStages.Compute),
+				new(2, BindingKind.Storage, ShaderStages.Compute), new(3, BindingKind.StorageWrite, ShaderStages.Compute), new(4, BindingKind.Storage, ShaderStages.Compute)]);
+			_rangesKey = _keys[0] with { Defines = _pipelines.AddDefines(["RANGES"]), Layout = _pipelines.AddLayout([_rangesLayout]) };
+		}
+		return _pipelines.TryGet(_rangesKey, out _rangesReady);
 	}
 
 	// Also false when there is nothing to find.
@@ -367,9 +410,14 @@ internal sealed class GpuCulling : IDisposable
 		// Step by step: the GPU does the same step of all tables at once.
 		for (var step = 0; step < Steps; step++)
 		{
-			pass.SetPipeline(_ready[step]);
+			ComputePipelineId set = default;
 			foreach (var buffers in _begun)
+			{
+				var pipeline = step == 0 && buffers.HasRanges ? _rangesReady : _ready[step];
+				if (pipeline != set)
+					pass.SetPipeline(set = pipeline);
 				buffers.Dispatch(pass, step);
+			}
 		}
 		pass.End();
 		_begun.Clear();
@@ -382,5 +430,7 @@ internal sealed class GpuCulling : IDisposable
 			_device.Release(layout);
 			layout = default;
 		}
+		_device.Release(_rangesLayout);
+		_rangesLayout = default;
 	}
 }

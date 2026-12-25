@@ -54,6 +54,7 @@ public sealed class MeshRayCast : CompositeSystemParam
 		Add(new Query<View<SkinnedMesh>>());
 		Add(new Query<View<MeshMorphWeights>>());
 		Add(new Query<View<MorphWeights>>());
+		Add(new Query<View<VisibilityRange>>());
 	}
 
 	/// <inheritdoc/>
@@ -96,6 +97,7 @@ internal sealed class MeshCaster
 	{
 		public RenderLayers? Layers;
 		public Frustum? Frustum;
+		public Vector3? Eye;
 		public float Length;
 	}
 
@@ -217,11 +219,14 @@ internal sealed class MeshCaster
 			var seen = QueryRows.Column<ViewVisibility>(archetype).Slice(first, count);
 			var shown = QueryRows.Column<InheritedVisibility>(archetype).Slice(first, count);
 			OptionalColumn<RenderLayers> layers = new(archetype, first);
+			OptionalColumn<VisibilityRange> ranges = new(archetype, first);
 			for (var i = 0; i < count; i++)
 			{
 				if (visibility == RayCastVisibility.VisibleInView ? !seen[i].Value : visibility == RayCastVisibility.Visible && !shown[i].Value)
 					continue;
 				if (limits.Layers is { } visible && !visible.Intersects(layers[i].IsValid() ? layers[i].Ref : new()))
+					continue;
+				if (limits.Eye is { } eye && ranges[i].IsValid() && !ranges[i].Ref.IsVisibleFrom(eye, worlds[i].Value, boxes[i]))
 					continue;
 				if (RayMath.Meets(boxes[i], worlds[i].Value, ray.Origin, inverse, limits.Length, out var near))
 					_candidates.Add(new() { Entity = archetype.EntityIdAt(first + i), Archetype = archetype, Row = first + i, Near = near });

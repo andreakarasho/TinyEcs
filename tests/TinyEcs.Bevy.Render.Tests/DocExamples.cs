@@ -2963,6 +2963,49 @@ public class DocExamples
 		Assert.Empty(h.Errors);
 	}
 
+	[GpuFact]
+	public void CoarserFromAfar()
+	{
+		using var h = new RenderHarness(camera: false, plugins: with => with.AddPlugin(new PbrPlugin()));
+		var app = h.App;
+		var meshes = app.GetResource<Assets<Mesh>>();
+		var (tree, coarse) = (meshes.Add(Mesh.UvSphere(2)), meshes.Add(Mesh.Cuboid(3, 3, 3)));
+		var bark = app.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true });
+		app.AddSystem((Commands commands) =>
+		{
+			var near = new VisibilityRange { StartMargin = new(0, 0), EndMargin = new(40, 50) };       // whole until 40 metres, gone at 50
+			var far = new VisibilityRange { StartMargin = new(40, 50), EndMargin = new(400, 450) };     // the other way round
+			commands.Spawn().Insert(new Mesh3d { Mesh = tree }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(near);
+			commands.Spawn().Insert(new Mesh3d { Mesh = coarse }).Insert(new MeshMaterial3d<StandardMaterial> { Material = bark }).Insert(far);
+		}).InStage(Stage.Startup).Build();
+		var camera = app.GetWorld().Entity().Set(new Transform()).Set(new Camera3d()).Set(Tonemapping.None).Set(new Camera { ClearColor = ClearColorConfig.Custom(Color.Black), Target = new() { Image = h.Target } });
+		int At(float distance)
+		{
+			camera.Get<Transform>().Translation.Z = distance;
+			h.Frame();
+			return Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64) == (255, 255, 255, 255));
+		}
+		Assert.InRange(At(39), 40, 60);
+		Assert.InRange(At(45), 5, 60);
+		Assert.True(At(100) > 0);
+		Assert.Equal(0, At(451));
+
+		// The shader of the reader's own.
+		app.AddPlugin(new MaterialPlugin<Stripes3d> { FragmentShader = h.Shaders.Add(new Shader { Source = """
+			#import tinyecs::mesh3d
+			@fragment fn fragment(in: VertexOutput) -> @location(0) vec4f {
+			#ifdef VISIBILITY_RANGE_DITHER
+			    tinyecs_visibility_range_dither(in);
+			#endif
+			    return vec4f(1);
+			}
+			""" }) });
+		app.GetWorld().Entity().Set(new Mesh3d { Mesh = meshes.Add(Mesh.Rectangle(1000, 1000)) }).Set(new MeshMaterial3d<Stripes3d> { Material = app.GetResource<Assets<Stripes3d>>().Add(new()) })
+			.Set(new VisibilityRange { EndMargin = new(400, 600) });
+		Assert.Equal(64 * 64 / 2, At(500));
+		Assert.Empty(h.Errors);
+	}
+
 	[Fact]
 	public void Wireframes()
 	{

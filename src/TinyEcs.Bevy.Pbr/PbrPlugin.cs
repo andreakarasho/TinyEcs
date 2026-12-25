@@ -22,6 +22,7 @@ public struct PbrPlugin : IPlugin
 		EnvironmentMaps.AddTo(app);
 		AmbientOcclusion.AddTo(app);
 		LightPlugin.AddTo(app);
+		ShadowEye.AddTo(app);
 		GpuCulling.AddTo(app);
 		Prepasses.AddTo(app);
 		SkinMatrices.AddTo(app, boxes);

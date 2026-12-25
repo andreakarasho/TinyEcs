@@ -62,6 +62,21 @@ public class PickingBackendTests
 
 	private static void IsNear(Vector3 expected, Vector3? got, float by = 1e-3f) => Assert.True(Vector3.Distance(expected, got!.Value) <= by, $"{expected} is not {got}");
 
+	[Fact]
+	public void MeshesOutOfTheirRangeAreNotHit()
+	{
+		var camera = Camera3();
+		var near = Mesh3(Mesh.Cuboid(), new());
+		var far = Mesh3(Mesh.Cuboid(), Transform.FromXYZ(0, 0, 1));
+		Assert.Equal(far.ID, Front(100, 50));
+		near.Set(VisibilityRange.Abrupt(0, 11));
+		far.Set(new VisibilityRange { StartMargin = new(10, 12), EndMargin = new(50, 60) });
+		Assert.Equal(near.ID, Front(100, 50));
+		// Some of it is there.
+		Of<Transform>(camera).Translation.Z = 11.5f;
+		Assert.Equal([far.ID], Under(100, 50).Select(hit => hit.Entity));
+	}
+
 	private Handle<Image> Picture(int width, int height, params byte[] alphas)
 		=> _app.GetResource<Assets<Image>>().Add(Image.FromPixels(width, height, [.. alphas.SelectMany(alpha => new byte[] { 255, 255, 255, alpha })]));
 

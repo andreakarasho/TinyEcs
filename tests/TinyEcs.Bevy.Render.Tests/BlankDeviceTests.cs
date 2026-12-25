@@ -997,6 +997,7 @@ public sealed class BlankDeviceTests
 			Bars();
 			Faces();
 			Cubes(photo, picture);
+			Ranges();
 			Lights(hasPointShadows);
 			_h.Spawn(Screenshot.PrimaryWindow());
 			_h.Spawn(Screenshot.Image(_page));
@@ -1121,6 +1122,16 @@ public sealed class BlankDeviceTests
 			}
 		}
 
+		/// <summary>Of each kind of mesh some that fade and some that do not.</summary>
+		private void Ranges()
+		{
+			foreach (var (i, thing) in _things.Where(World.Has<Mesh3d>).ToArray().Index())
+			{
+				if (i % 3 > 0)
+					World.Entity(thing).Set(i % 3 == 1 ? new VisibilityRange { EndMargin = new(i, i + 5) } : VisibilityRange.Abrupt(1, 20 + i));
+			}
+		}
+
 		private void Lights(bool hasPointShadows)
 		{
 			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
@@ -1224,6 +1235,7 @@ public sealed class BlankDeviceTests
 				Bars();
 				Faces();
 			}
+			Ranges();
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
