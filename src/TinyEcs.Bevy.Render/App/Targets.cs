@@ -166,7 +166,7 @@ internal sealed class CameraTexture : IDisposable
 		public bool IsMade, Used;
 	}
 
-	private Extra _finished, _other, _third, _behind;
+	private Extra _finished, _other, _third, _behind, _smoothed, _edges, _weights;
 
 	/// <summary>Whether <see cref="Finished"/> was asked for, in the last frame or in this one.</summary>
 	public bool HasFinished => _finished.IsMade;
@@ -195,6 +195,16 @@ internal sealed class CameraTexture : IDisposable
 
 	/// <summary>For the picture after the tone curve, which <see cref="Fxaa"/> reads. Made when first asked for. Null when the GPU refused it, which was reported.</summary>
 	public TextureViewId Finished() => Get(ref _finished, "camera finished", FinishedFormat, TextureUsage.Target | TextureUsage.Sampled);
+
+	/// <summary>As <see cref="Finished"/>, for what a <see cref="ContrastAdaptiveSharpening"/> reads.</summary>
+	public TextureViewId Smoothed() => Get(ref _smoothed, "camera smoothed", FinishedFormat, TextureUsage.Target | TextureUsage.Sampled);
+
+	/// <summary>Format of <see cref="Edges"/>.</summary>
+	public const TextureFormat EdgesFormat = TextureFormat.Rgba8Unorm;
+
+	/// <summary>The two that <see cref="Smaa"/> keeps its edges and its weights in.</summary>
+	public (TextureViewId Edges, TextureViewId Weights) Edges()
+		=> (Get(ref _edges, "smaa edges", EdgesFormat, TextureUsage.Target | TextureUsage.Sampled), Get(ref _weights, "smaa weights", EdgesFormat, TextureUsage.Target | TextureUsage.Sampled));
 
 	/// <summary>
 	/// What an effect draws into, as it cannot read what it writes; then it calls <see cref="Swap"/>, or draws back. As <see cref="Texture"/>, with what an earlier pass left in it.
@@ -244,6 +254,9 @@ internal sealed class CameraTexture : IDisposable
 		EndFrame(ref _other);
 		EndFrame(ref _third);
 		EndFrame(ref _behind);
+		EndFrame(ref _smoothed);
+		EndFrame(ref _edges);
+		EndFrame(ref _weights);
 	}
 
 	private void EndFrame(ref Extra extra)
@@ -266,6 +279,9 @@ internal sealed class CameraTexture : IDisposable
 		Release(ref _other);
 		Release(ref _third);
 		Release(ref _behind);
+		Release(ref _smoothed);
+		Release(ref _edges);
+		Release(ref _weights);
 		_device.Release(View);
 		_device.Release(Texture);
 		_device.Release(Multisampled);

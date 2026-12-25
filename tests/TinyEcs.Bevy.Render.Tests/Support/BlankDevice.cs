@@ -117,6 +117,9 @@ public sealed class BlankDevice : RenderDevice
 	/// <summary>What it says of <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
 	public bool HasIndirect = true;
 
+	/// <summary>What <see cref="CanWriteInFragments"/> says.</summary>
+	public bool HasFragmentWrites = true;
+
 	/// <summary>What it says of <see cref="RenderDevice.CanDrawToWindows"/>.</summary>
 	public bool HasWindows = true;
 
@@ -189,6 +192,8 @@ public sealed class BlankDevice : RenderDevice
 	public override bool CanCompute => HasCompute;
 
 	public override bool CanDrawIndirect => HasIndirect;
+
+	public override bool CanWriteInFragments => HasFragmentWrites;
 
 	public override bool CanDrawToWindows => HasWindows;
 
@@ -330,6 +335,11 @@ public sealed class BlankDevice : RenderDevice
 				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanCompute");
 			else if (isStorage && (binding.Stages != ShaderStages.Compute || binding.Format is not (TextureFormat.R32Float or TextureFormat.R32Uint)))
 				Mistakes.Add($"{label}: a layout with a {binding.Kind} in {binding.Format} for {binding.Stages}, which CanCompute does not promise");
+			else if (binding.Kind == BindingKind.StorageWrite && binding.Stages == ShaderStages.Fragment)
+			{
+				if (!HasFragmentWrites)
+					Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanWriteInFragments");
+			}
 			else if (binding.Kind == BindingKind.StorageWrite && !HasIndirect)
 				Mistakes.Add($"{label}: a layout with a {binding.Kind} for {binding.Stages}, without CanDrawIndirect");
 			else if (binding.Kind == BindingKind.StorageWrite && binding.Stages != ShaderStages.Compute)

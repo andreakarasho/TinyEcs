@@ -16,6 +16,14 @@ internal enum LightParts : byte
 	Rects = 4,
 	/// <summary>A camera sees the <see cref="Pbr.Atmosphere"/>.</summary>
 	Air = 8,
+	/// <summary>A camera has <see cref="ScreenSpaceReflections"/>.</summary>
+	Reflections = 16,
+	/// <summary>There is a <see cref="ForwardDecal"/>.</summary>
+	SceneDepth = 32,
+	/// <summary>There is a <see cref="ClusteredDecal"/>.</summary>
+	Decals = 64,
+	/// <summary>A camera has <see cref="OrderIndependentTransparencySettings"/>.</summary>
+	Fragments = 128,
 }
 
 internal static class LightPartsExtensions
@@ -55,7 +63,8 @@ internal struct MoreLight
 	public float AirInner, AirOuter;
 	/// <summary>Metres in a unit of the world. 0: this camera sees no air.</summary>
 	public float AirScale;
-	private readonly float _unused;
+	/// <summary>Four roughnesses, each a byte: see <see cref="ReflectionRender.Import"/>. 0: this camera has no reflections.</summary>
+	public uint Reflections;
 	/// <summary>Radians, of each directional light.</summary>
 	public Vector4 SunSizes;
 }

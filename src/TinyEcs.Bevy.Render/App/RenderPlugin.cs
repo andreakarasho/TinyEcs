@@ -104,6 +104,7 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
+		AutoExposureRender.Build(app, render.App);
 		// What blends at one Z is drawn in this order, which picking knows.
 		app.AddPlugin(new TilemapPlugin());
 		app.AddPlugin(new SpritePlugin());
@@ -141,13 +142,16 @@ public struct RenderPlugin : IPlugin
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
+		shaders.Add(new() { ImportName = "tinyecs::final_effects", Source = FinalEffectsShader.Source });
 		shaders.Add(new() { ImportName = "tinyecs::color_at", Source = BloomRender.ColorSource });
 		shaders.Add(new() { ImportName = "tinyecs::bloom_light", Source = BloomRender.LightSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
-		render.Own(new FinalPass(device, pipelines, blitter, table, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
-			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource })));
+		render.Own(new FinalPass(device, pipelines, blitter, table, images, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
+			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource }), shaders.Add(new() { ImportName = "tinyecs::smaa", Source = SmaaShader.Source }),
+			shaders.Add(new() { ImportName = "tinyecs::contrast_adaptive_sharpening", Source = SharpeningShader.Source })));
 		render.Own(new BloomRender(device, pipelines, table.Sampler, blit, shaders.Add(new() { ImportName = "tinyecs::bloom", Source = BloomRender.ShaderSource })));
+		render.Own(new AutoExposureRender(device, pipelines, images, shaders.Add(new() { ImportName = "tinyecs::auto_exposure", Source = AutoExposureRender.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
@@ -245,9 +249,10 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, RenderRes<ExtractedWindows> extracted) => extracted.Value.Extract(windows, primary))
 			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
-				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
-					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-				Query<Empty, With<Hdr>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
+				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
+					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
+				Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette, LensDistortion>,
+					Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>, Optional<LensDistortion>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
 		Screenshots.Build(app);

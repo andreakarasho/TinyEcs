@@ -27,13 +27,14 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --scale S          the picture as a window has it on a display scaled by S, 0.25 to 4
 		  --model PATH       shows a glTF model too, .gltf or .glb, scaled to 2 metres, and plays its first animation; the key N goes to the next
 		  --sky PATH         a panorama for the sky and its light, twice as wide as high: best a .hdr file. With --stress it is shown too, without --effects
-		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes, or all, or none, as --stress has; the first five unless given. With fxaa, ssao or taa
+		  --effects LIST     what is on: some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,
+		                     ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, or all, or none, as --stress has; the first five unless given. With fxaa, smaa, ssao, taa, ssr or oit
 		                     there is no MSAA. A --sky needs sky or light. air is an atmosphere in place of the picture of the sky, shafts are of light through planks in haze, rect is a panel that
 		                     shines on the figure, and probes give the metal balls and what is left of them a room of their own; --stress has nothing of the last three to show
 		  --sun DEGREES      how high the sun stands, 0 to 90, behind the scene instead of beside it: 2 with air is a sunset. Not with --stress
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		  --gizmos           the box of everything, and the axes of what turns, as with the key G
-		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9, 0, T, R and P to turn each effect on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
+		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, Up and Down to choose an effect and Enter to turn it on and off, 1 to 9, 0, T, R and P for the first 13 of them, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>
@@ -136,7 +137,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 					if (!value.Any(char.IsAsciiDigit) && Enum.TryParse(value.Replace("-", ""), ignoreCase: true, out Effects some))
 						effects = some;
 					else
-						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes, or all or none";
+						needs = "some of sky,light,fog,bloom,fxaa,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, or all or none";
 					break;
 				case "--size":
 					if (value.Split('x') is [var w, var h] && int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var width) && width > 0

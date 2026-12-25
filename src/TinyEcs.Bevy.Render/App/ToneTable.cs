@@ -58,7 +58,12 @@ internal sealed class ToneTable : IDisposable
 	}
 
 	/// <summary>The number of a curve in the shader: another one stands in for a table that the GPU refused.</summary>
-	public uint CurveOf(Tonemapping wanted) => (uint)(_isRefused && wanted == Tonemapping.TonyMcMapface ? Tonemapping.ReinhardLuminance : wanted);
+	public uint CurveOf(Tonemapping wanted) => (uint)(wanted switch
+	{
+		Tonemapping.TonyMcMapface when _isRefused => Tonemapping.ReinhardLuminance,
+		Tonemapping.Linear => Tonemapping.None,
+		_ => wanted,
+	});
 
 	/// <summary>The file of the table.</summary>
 	public static Stream Open() => typeof(ToneTable).Assembly.GetManifestResourceStream("tony_mc_mapface.dds")!;

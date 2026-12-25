@@ -129,9 +129,10 @@ internal static class WholeScene
 		var sprites = Camera(new Camera2d(), 2, new(), ClearColorConfig.None);
 		if (hasEffects)
 		{
-			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
-			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
-			sprites.Set(new Bloom());
+			app.AddResource(new Time { Frame = 1 / 60f });
+			main.Set(new Bloom()).Set(new AutoExposure { CompensationCurve = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -2), new(8, 1))) }).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
+			above.Set(Msaa.Off).Set(new Smaa()).Set(new ContrastAdaptiveSharpening()).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
+			sprites.Set(new ChromaticAberration { ColorLut = photo }).Set(new LensDistortion()).Set(new Vignette()).Set(new Bloom()).Set(new ColorGrading { Global = new() { Exposure = 0.2f, Hue = 0.1f } }).Set(DebandDither.Enabled).Set(Tonemapping.AgX);
 			main.Set(new VolumetricFog { StepCount = 8 }).Set(new AtmosphereSettings());
 			world.Entity().Set(new Atmosphere());
 			world.Entity().Set(new LightProbe()).Set(Transform.FromXYZ(2, 0, 0)).Set(new AtmosphereEnvironmentMapLight());
@@ -148,6 +149,11 @@ internal static class WholeScene
 				world.Entity().Set(new Transform { Translation = at, Scale = scale }).Set(new LightProbe { Falloff = new(0.2f) }).Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
 			world.Entity().Set(new Transform { Translation = new(0, 0.5f, 1), Scale = new(4) }).Set(new LightProbe { Falloff = new(0.5f) })
 				.Set(new IrradianceVolume { Voxels = images.Add(new() { Width = 4, Height = 4, ArrayLayers = 6, Data = [.. Enumerable.Range(0, 384).Select(i => (byte)(i * 7))] }) });
+			world.Entity().Set(new Transform { Translation = new(1, 0.05f, 2.5f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f), Scale = new(1.5f) }).Set<ForwardDecal>()
+				.Set(new MeshMaterial3d<StandardMaterial> { Material = app.GetResource<Assets<StandardMaterial>>().Add(new() { BaseColorTexture = photo, DepthFadeFactor = 1 }) });
+			for (var i = 0; i < 3; i++)
+				world.Entity().Set(new Transform { Translation = new(i - 1, 0.3f, 2), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = new(0.8f) })
+					.Set(new ClusteredDecal { BaseColorTexture = photo, NormalMapTexture = i > 0 ? bumps : default, MetallicRoughnessTexture = i > 1 ? surface : default, EmissiveTexture = i == 0 ? screen : default });
 			world.Entity().Set(Transform.FromXYZ(-2, 2, 2).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new RectLight { Intensity = 50_000, Color = Color.Srgb(1, 0.4f, 0.8f) });
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
