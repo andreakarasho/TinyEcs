@@ -57,6 +57,23 @@ public sealed class TransmissionTests : LitScene
 		Assert.Equal(Black, Pixel());
 	}
 
+	/// <summary>Light from where the eye is: the directions to both are the same.</summary>
+	[GpuFact]
+	public void LampAtTheEyeAndALeaf()
+	{
+		Wall(Leaf);
+		PointLight lamp = new() { Intensity = 200_000 };
+		DirectionalLight sun = new() { Illuminance = 500 };
+		Light(lamp, At(0, 0, 5));
+		Light(sun, Towards(0, 0, 5));
+		Frame();
+		for (var y = 0; y < 64; y++)
+		{
+			for (var x = 0; x < 64; x++)
+				ShowsLight(LightMath.Radiance(Leaf, Vector3.UnitZ, -RayOf(x, y), OnWall(x, y), lamp, At(0, 0, 5)) + LightMath.Radiance(Leaf, Vector3.UnitZ, -RayOf(x, y), OnWall(x, y), sun, Towards(0, 0, 5)), x, y);
+		}
+	}
+
 	[GpuFact]
 	public void LeafIsDarkerInFrontBySoMuch()
 	{

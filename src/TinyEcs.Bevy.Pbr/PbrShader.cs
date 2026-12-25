@@ -542,8 +542,9 @@ internal static class PbrShader
 		#ifdef DIFFUSE_TRANSMISSION
 		// Of white light from L, what comes out on the side of the camera: the surface seen from behind, as rough as can be.
 		fn tinyecs_diffuse_through(input: LightingInput, L: vec3f) -> f32 {
-			let derived = derive_lighting_input(-input.N, -input.V, L);
-			return F_Schlick(1, 0.5 + 2 * derived.LdotH * derived.LdotH, derived.NdotL) * derived.NdotL * 0.31830989;
+			// Without the half vector, which is none when the light is where the eye is: the square of its cosine is (1 - LdotV) / 2.
+			let NdotL = saturate(dot(-input.N, L));
+			return F_Schlick(1, 1.5 - dot(L, input.V), NdotL) * NdotL * 0.31830989;
 		}
 
 		// Shadows are left out, as in Bevy: the surface itself would cast them.

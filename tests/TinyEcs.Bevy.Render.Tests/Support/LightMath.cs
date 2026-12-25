@@ -223,6 +223,9 @@ internal static class LightMath
 	private static Vector3 Through(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l)
 	{
 		var toL = Saturate(Vector3.Dot(-n, l));
+		// From the front nothing comes through. Where the eye is too, there would be no direction between them.
+		if (toL == 0)
+			return Vector3.Zero;
 		var f90 = 0.5f + 2 * MathF.Pow(Saturate(Vector3.Dot(l, Vector3.Normalize(l - v))), 2);
 		return ThroughColor(m) * (Schlick(1, f90, toL) / MathF.PI * toL);
 	}
