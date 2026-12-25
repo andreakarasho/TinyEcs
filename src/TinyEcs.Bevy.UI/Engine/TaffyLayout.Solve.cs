@@ -70,6 +70,8 @@ public sealed partial class TaffyLayout
 
 	/// As CSS has the text in a flex box: it shrinks to its longest word and wraps to what it gets.
 	private static readonly Style s_textStyle = new() { FlexShrink = 1 };
+	/// But a word longer than the whole node breaks, as in a text area: the rows of a field are counted by the width of the node.
+	private static readonly Style s_wrappedTextStyle = new() { FlexShrink = 1, MaxSize = new(LengthPercentageAuto.Percent(1), LengthPercentageAuto.Auto) };
 
 	/// Text measured as one line, or wrapped to <paramref name="maxWidth"/> (> 0), the height
 	/// scaled to an explicit line height.
@@ -265,7 +267,7 @@ public sealed partial class TaffyLayout
 						leaf.Text = e.Text!;
 						leaf.Config = e.TextConfig;
 						leaf.Version = _measurer.Version;
-						Tree.MarkDirty(r.Node);
+						Tree.SetStyle(r.Node, e.Style);
 					}
 				}
 				else
@@ -281,7 +283,7 @@ public sealed partial class TaffyLayout
 			{
 				var leaf = new TextLeaf { Text = e.Text!, Config = e.TextConfig, Version = _measurer.Version };
 				leaf.Measure = (known, avail) => MeasureLeafText(leaf, known, avail);
-				r = new Retained { Node = Tree.NewLeafWithContext(s_textStyle, leaf), Leaf = leaf };
+				r = new Retained { Node = Tree.NewLeafWithContext(e.Style, leaf), Leaf = leaf };
 			}
 			else
 			{

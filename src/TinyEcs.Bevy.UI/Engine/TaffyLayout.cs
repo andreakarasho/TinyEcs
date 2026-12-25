@@ -187,7 +187,7 @@ public sealed partial class TaffyLayout
 		var owner = Elems[_open[^1]].Id;
 		var e = Take();
 		e.Id = ElementId.HashNumber(0, owner).Id;
-		e.Style = s_textStyle;
+		e.Style = config.WrapMode == TextWrapMode.Words ? s_wrappedTextStyle : s_textStyle;
 		e.Text = text;
 		e.TextConfig = config;
 		Push(e);
