@@ -5,7 +5,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys 1 to 9 in this order.</summary>
+/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and the first nine by the keys 1 to 9 in this order.</summary>
 [Flags]
 enum Effects
 {
@@ -19,8 +19,14 @@ enum Effects
 	Taa = 64,
 	MotionBlur = 128,
 	Dof = 256,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof,
+	Ssr = 512,
+	Grading = 1024,
+	AutoExposure = 2048,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure,
 }
+
+/// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
+struct Ground;
 
 /// <summary>Resource: the effects that are on.</summary>
 sealed class ActiveEffects
@@ -37,13 +43,16 @@ sealed class EffectsPlugin : IPlugin
 	/// <summary>How far one can see in the fog, in metres.</summary>
 	public float Visibility;
 
+	private const Effects NeedHdr = Effects.Bloom | Effects.Ssr | Effects.Grading | Effects.AutoExposure;
+
 	public void Build(App app)
 	{
 		app.AddResource(new ActiveEffects { Value = On });
 		var horizon = Color.FromHex(0x9DB6D2FF);
 		var sky = app.GetResource<Assets<Image>>().Add(Sky ?? Image.HemisphericalGradient(Color.FromHex(0x1C4A94FF), horizon, Color.FromHex(0x2C2824FF)));
+		var keepsDark = app.GetResource<Assets<AutoExposureCompensationCurve>>().Add(AutoExposureCompensationCurve.FromPoints(new(-8, -4), new(-2, -1), new(4, -1)));
 		var ambient = app.GetResource<GlobalAmbientLight>().Brightness;
-		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
+		app.AddSystem((Commands commands, Query<View<Camera3d>> cameras, Query<View<MeshMaterial3d<StandardMaterial>>, With<Ground>> grounds, ResMut<Assets<StandardMaterial>> materials, Res<ActiveEffects> active, ResMut<GlobalAmbientLight> light, Local<Effects?> shown) =>
 		{
 			var on = active.Value.Value;
 			if (shown.Value == on)
@@ -51,6 +60,11 @@ sealed class EffectsPlugin : IPlugin
 			shown.Value = on;
 			// The light of the sky comes in its place.
 			light.Value.Brightness = on.HasFlag(Effects.Light) ? 0 : ambient;
+			foreach (var (_, ground) in grounds)
+			{
+				ref var material = ref materials.Value.GetMut(ground.Ref.Material);
+				(material.PerceptualRoughness, material.Metallic) = on.HasFlag(Effects.Ssr) ? (0.15f, 0.7f) : (0.5f, 0);
+			}
 			foreach (var (id, _) in cameras)
 			{
 				var camera = commands.Entity(id.Ref);
@@ -58,14 +72,18 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Light), new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
 				Switch(camera, on.HasFlag(Effects.Fog), new DistanceFog { Color = horizon, Falloff = FogFalloff.FromVisibilitySquared(Visibility) });
 				Switch(camera, on.HasFlag(Effects.Bloom), new Bloom());
-				if (!on.HasFlag(Effects.Bloom))
-					camera.Remove<Hdr>(); // which the bloom brought
+				Switch(camera, on.HasFlag(Effects.Ssr), new ScreenSpaceReflections());
+				Switch(camera, on.HasFlag(Effects.Grading), new ColorGrading { Global = new() { Temperature = 0.01f, PostSaturation = 1.1f }, Shadows = new() { Saturation = 0.8f }, Highlights = new() { Contrast = 1.05f } });
+				Switch(camera, on.HasFlag(Effects.Grading), DebandDither.Enabled);
+				Switch(camera, on.HasFlag(Effects.AutoExposure), new AutoExposure { CompensationCurve = keepsDark });
+				if ((on & NeedHdr) == 0)
+					camera.Remove<Hdr>(); // which one of them brought
 				Switch(camera, on.HasFlag(Effects.Fxaa), new Fxaa());
 				Switch(camera, on.HasFlag(Effects.Ssao), new ScreenSpaceAmbientOcclusion());
 				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
 				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
 				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
-				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
+				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa | Effects.Ssr)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();
 	}

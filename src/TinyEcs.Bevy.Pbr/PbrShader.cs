@@ -108,6 +108,9 @@ internal static class PbrShader
 			air_ends: vec2f,
 			// Metres in a unit of the world. 0: this camera sees no air.
 			air_scale: f32,
+		#ifdef SCREEN_SPACE_REFLECTIONS
+			reflections: u32,
+		#endif
 			sun_sizes: vec4f,
 		}
 		#endif
@@ -202,6 +205,9 @@ internal static class PbrShader
 		}
 		#endif
 
+		#ifdef SCREEN_SPACE_REFLECTIONS
+		#import tinyecs::reflections
+		#endif
 		#ifdef RECT_LIGHTS
 		struct tinyecs_RectLight {
 			position: vec3f,
@@ -1092,10 +1098,21 @@ internal static class PbrShader
 
 			let world_normal = normalize_or_zero(in.world_normal);
 			var visibility = 1.0;
+		#ifdef SCREEN_SPACE_REFLECTIONS
+			var reflected = vec4f(0);
+		#endif
 			// A material may leave its place out.
 			if (in.world_position.w != 0) {
 		#ifdef NO_OCCLUSION
 		#else
+		#ifdef SCREEN_SPACE_REFLECTIONS
+		#ifdef OPAQUE
+				reflected = tinyecs_reflected(input.P, in.material.perceptual_roughness);
+		#endif
+		#ifdef MASK
+				reflected = tinyecs_reflected(input.P, in.material.perceptual_roughness);
+		#endif
+		#endif
 		#ifdef OPAQUE
 				visibility = tinyecs_occlusion(input.P);
 		#endif
@@ -1111,7 +1128,21 @@ internal static class PbrShader
 				// By Lagarde and de Rousiers.
 				specular_occlusion = saturate(pow(NdotV + visibility, exp2(-16 * input.roughness - 1)) - 1 + visibility);
 			}
+		#ifdef SCREEN_SPACE_REFLECTIONS
+			// It takes the place of what is around, and of nothing else that this dims.
+			let mirrors = specular_occlusion;
+			specular_occlusion *= 1 - reflected.a;
+		#endif
 			var light = ambient_light(input, diffuse_occlusion) + tinyecs_environment_map_light(input, in.material.perceptual_roughness, diffuse_occlusion, specular_occlusion);
+		#ifdef SCREEN_SPACE_REFLECTIONS
+			specular_occlusion = mirrors;
+			var mirrored = reflected.rgb / view.exposure * mirrors * F90(input.F0)
+				* mix(EnvBRDFApprox(input.F0_dielectric, input.F_ab), EnvBRDFApprox(input.F0_metallic, input.F_ab), input.metallic);
+		#ifdef CLEARCOAT
+			mirrored *= input.below_clearcoat * input.below_clearcoat;
+		#endif
+			light += mirrored;
+		#endif
 		#ifdef CLEARCOAT
 			light += tinyecs_clearcoat_environment(input, in.material.clearcoat_perceptual_roughness) * specular_occlusion;
 		#endif

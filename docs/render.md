@@ -1371,6 +1371,28 @@ commands.Spawn()
   `High`, and 16% with `Low`; more of a dark one. More samples make it fainter, as `Custom(9, 16)`, and take longer.
 - It needs a GPU with compute shaders. Without them it is left out, and that is reported once.
 
+### Reflections
+
+`ScreenSpaceReflections`, on a `Camera3d`, lets smooth things mirror what else is in the picture, such as a wet street or a polished floor. It brings `Hdr`:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)                                  // with several samples it is left out
+    .Insert(new ScreenSpaceReflections());
+commands.Spawn()
+    .Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) })
+    .Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.15f }) });
+```
+
+- **It mirrors only what the camera sees.** What is behind something, or beyond the edge, is not there: such a place shows its environment map, or nothing without one. `EdgeFadeout` lets it fade towards the edge.
+- By default only a `PerceptualRoughness` from 0.08 to 0.6 gets it. `MinPerceptualRoughness` and `MaxPerceptualRoughness` are the two ends, each with where it begins to fade. For a perfect mirror give `MinPerceptualRoughness = default`.
+- `LinearSteps`, 10, is at how many places a ray is compared with the picture: more find what is thin. `Thickness` is how thick things are taken to be, in metres.
+- What is mirrored is the picture of the last frame, moved to where it is now, and without what is made after the main pass: volumetric fog, blur and bloom. In the first frame there is none.
+- Bevy has it only with its deferred renderer, which TinyEcs lacks. What is opaque or has holes mirrors here, also with a material of yours that is lit; what blends does not. A clearcoat mirrors only its environment map.
+- Rough things get a blur by their roughness alone, however far away what they mirror is. In Bevy each pixel asks a few rays, which needs TAA to be smooth.
+- Each camera with it keeps two more pictures in its size, at 8 bytes a pixel, one with its smaller levels.
+
 ### Motion blur
 
 `MotionBlur`, on a `Camera3d`, smears what moves across the picture, as a film does: things that move, and all of it when the camera turns.
@@ -1407,7 +1429,7 @@ commands.Spawn()
 
 ### The prepass
 
-The last four effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
+The last five effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and on several cameras. What they need is drawn first: the depth, the normal and the motion of each pixel.
 
 - The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
   [How fast](#the-render-app).
@@ -2645,6 +2667,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::prepass` | `PREPASS` and `OPAQUE` | fragment, of the prepass, for opaque materials without a shader for it |
 | `tinyecs::prepass_sky` | none | both |
 | `tinyecs::ssao_depth`, `tinyecs::ssao`, `tinyecs::ssao_denoise` | none | compute |
+| `tinyecs::screen_space_reflections` | none | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::taa` | none, `RESET`, `HDR` or both | fragment |
 | `tinyecs::motion_blur` | none or `MULTISAMPLED` | fragment |
 | `tinyecs::depth_of_field` | none, or any of `SECOND`, `BOKEH` and `MULTISAMPLED` | fragment |
@@ -2673,8 +2696,8 @@ own has to find the cluster of a pixel exactly as `tinyecs_cluster_of` in `PbrSh
 Two things of `@group(3)` in a lit shader depend on the device: `@binding(3)`, the shadow maps of point lights, is there only with `CanReadCubeArrays`, and `@binding(9)`, the ambient occlusion, only with
 `CanCompute`.
 
-**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
-maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, and `19` a texture of the air. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
+**What only some scenes light with is defined for all lit shaders of a frame**: `LIGHT_PROBES` or `IRRADIANCE_VOLUMES`, `MORE_SURROUNDINGS` with either, `RECT_LIGHTS`, `ATMOSPHERE`, `SCREEN_SPACE_REFLECTIONS`, and `MORE_LIGHT` with any. The uniform `Lights` is longer then, and `@group(3)` has more: `@binding(14)` the probes and volumes in a storage buffer, `15` and `16` the
+maps of the probes, each a `texture_cube_array`, `17` the light of the volumes, `18` the rectangles in a storage buffer, `19` a texture of the air, and `20` what is mirrored. With `ATMOSPHERE` they import `tinyecs::atmosphere`. `PbrShader.cs` is what they mean.
 
 **For meshes that joints bend or that have a face, each shader of a 3D mesh has `SKINNED` besides**, the vertex and the fragment shader, that of a shadow map and of the prepass too. It says nothing to a fragment shader. The vertex shader gets the joints and weights of a vertex and the places of two
 matrices for each instance, from `@location(9)` on, and the matrices of all joints in a storage buffer at `@group(1) @binding(1)`. For the face it gets where the list of its expressions begins, `@location(13)`, and the number of the vertex in its mesh, `14`, and two more storage buffers: `@binding(2)` the differences of all morph targets, `3` the lists.

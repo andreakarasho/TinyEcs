@@ -17,7 +17,8 @@ public class Sample3dTests
 		static Effects? Of(params string[] args) => Options.Parse(args, out _)?.Effects;
 		const Effects Scene = Effects.Sky | Effects.Light | Effects.Fog | Effects.Bloom | Effects.Fxaa;
 		Assert.Equal((Scene, Effects.None), (Of(), Of("--stress", "10")));
-		Assert.Equal((Effects)511, Effects.All);
+		Assert.Equal(Enum.GetValues<Effects>().Where(effect => effect != Effects.All).Aggregate((all, one) => all | one), Effects.All);
+		Assert.Equal(Effects.Ssr | Effects.Grading | Effects.AutoExposure, Of("--effects", "ssr,grading,auto-exposure"));
 		Assert.Equal(Effects.Ssao | Effects.Taa | Effects.MotionBlur | Effects.Dof, Of("--effects", "ssao,taa,motion-blur,dof"));
 		Assert.Equal(Effects.Sky | Effects.Fxaa, Of("--effects", "sky,fxaa"));
 		Assert.Equal((Effects.All, Effects.None), (Of("--stress", "10", "--effects", "all"), Of("--effects", "none")));
@@ -691,6 +692,7 @@ public class Sample3dTests
 	[InlineData(Effects.Fxaa, Msaa.Off)]
 	[InlineData(Effects.MotionBlur, Msaa.Sample4)]
 	[InlineData(Effects.Dof, Msaa.Sample4)]
+	[InlineData(Effects.Ssr, Msaa.Off)]
 	[InlineData(Effects.All, Msaa.Off)]
 	public void EffectsWithAPrepass(object on, Msaa msaa)
 	{

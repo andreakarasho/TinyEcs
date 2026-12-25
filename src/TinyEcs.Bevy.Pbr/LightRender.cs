@@ -438,13 +438,14 @@ internal sealed unsafe class LightUniforms : IDisposable
 	private readonly LightProbes _probes;
 	private readonly RectLights _rects;
 	private readonly AtmosphereRender _air;
+	private readonly ReflectionRender _reflections;
 	private (BufferId Uniforms, BufferId Points, BufferId Clusters, BufferId Indices, int Flat, int Cubes, uint Table, uint Occlusion) _bound;
 	// The same of the LightParts.
-	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air) _boundMore;
+	private (LightParts Parts, BufferId Probes, uint ProbeMaps, uint Volumes, BufferId Rects, uint Air, uint Reflections) _boundMore;
 	private readonly BindingLayout[] _bindings = [];
 	private readonly Dictionary<(LightParts Parts, bool WithBehind), BindGroupLayoutId> _layouts = [];
-	// One for each map of the surroundings that is in use, by its version, and each ambient occlusion, and that of each view: none when it is not 3D.
-	private readonly List<(uint Map, TextureViewId Occlusion, BindGroupId Group)> _groups = [];
+	// One for each map of the surroundings that is in use, by its version, each ambient occlusion and each picture of reflections, and that of each view: none when it is not 3D.
+	private readonly List<(uint Map, TextureViewId Occlusion, TextureViewId Reflected, BindGroupId Group)> _groups = [];
 	private readonly List<BindGroupId> _ofView = [];
 	// The same with the picture behind, of the views that need it. Made anew in each frame: it costs little, and nothing has to notice that a texture was replaced.
 	private readonly List<BindGroupId> _withBehind = [];
@@ -463,6 +464,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_probes = render.App.GetResource<LightProbes>();
 		_rects = render.App.GetResource<RectLights>();
 		_air = render.App.GetResource<AtmosphereRender>();
+		_reflections = render.App.GetResource<ReflectionRender>();
 		// Nothing is made with the device of a disposed one, and nothing drawn.
 		if (render.IsDisposed)
 			return;
@@ -519,6 +521,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings.Add(new(18, BindingKind.Storage, ShaderStages.Fragment, RectLights.BufferSize));
 		if (Parts.Has(LightParts.Air))
 			bindings.Add(new(19, BindingKind.Texture, ShaderStages.Fragment));
+		if (Parts.Has(LightParts.Reflections))
+			bindings.Add(new(20, BindingKind.Texture, ShaderStages.Fragment));
 		_layouts.Add((Parts, withBehind), layout = _device.CreateLayout($"lights with {Parts}", CollectionsMarshal.AsSpan(bindings)));
 		return layout;
 	}
@@ -537,6 +541,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			names.Add("RECT_LIGHTS");
 		if (parts.Has(LightParts.Air))
 			names.Add("ATMOSPHERE");
+		if (parts.Has(LightParts.Reflections))
+			names.Add("SCREEN_SPACE_REFLECTIONS");
 		return [.. names];
 	}
 
@@ -548,7 +554,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_clusters.Clear();
 		_indices.Clear();
 		_pointsOf.Clear();
-		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0) | (_air.IsSeen ? LightParts.Air : 0);
+		Parts = _probes.Parts | (_rects.All.Count > 0 ? LightParts.Rects : 0) | (_air.IsSeen ? LightParts.Air : 0) | (_reflections.IsSeen ? LightParts.Reflections : 0);
 		if (Parts.Has(LightParts.Rects))
 			_rects.Begin();
 		for (var i = 0; i < views.Count; i++)
@@ -583,7 +589,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 		_ofView.Clear();
 		ReleaseWithBehind();
 		var current = (_uniforms.Buffer, _points.Buffer, _clusters.Buffer, _indices.Buffer, _maps.Flat.Version, _maps.Cubes?.Version ?? 0, _table.Version, _occlusion.Version);
-		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version);
+		var more = Parts == 0 ? default : (Parts, _probes.Buffer, _environment.Probes.Version, _probes.Version, _rects.Buffer, _air.Version, _reflections.Version);
 		if (current != _bound || more != _boundMore)
 			ReleaseGroups();
 		for (var i = _groups.Count - 1; i >= 0; i--)
@@ -599,28 +605,28 @@ internal sealed unsafe class LightUniforms : IDisposable
 		for (var i = 0; i < views.Count; i++)
 		{
 			var occlusion = _occlusion.Of(i);
-			_ofView.Add(views[i].Is3d && !(_device.CanCompute && occlusion.IsNull) ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.Source, occlusion) : default);
+			_ofView.Add(views[i].Is3d && !(_device.CanCompute && occlusion.IsNull) ? GroupOf(_environment.MapOf(views[i].Camera, out var light), light.Source, occlusion, _reflections.Of(i).Reflected) : default);
 		}
 	}
 
 	// One that the GPU refused is kept as none, so it is reported once: the lights are there without the map.
-	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, TextureViewId occlusion)
+	private BindGroupId GroupOf(in EnvironmentMap map, Handle<Image> source, TextureViewId occlusion, TextureViewId reflected)
 	{
 		var isBlack = map.Version == _environment.Black.Version;
-		foreach (var (version, occluded, there) in _groups)
+		foreach (var (version, occluded, mirrored, there) in _groups)
 		{
-			if (version == map.Version && occluded == occlusion)
-				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, occlusion) : there;
+			if (version == map.Version && occluded == occlusion && mirrored == reflected)
+				return there.IsNull && !isBlack ? GroupOf(_environment.Black, default, occlusion, reflected) : there;
 		}
-		_groups.Add((map.Version, occlusion, CreateGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", map, occlusion, LayoutOf(withBehind: false), default)));
-		return GroupOf(map, source, occlusion);
+		_groups.Add((map.Version, occlusion, reflected, CreateGroup(isBlack ? "lights" : EnvironmentMaps.NameOf(source) + " lights", map, occlusion, reflected, LayoutOf(withBehind: false), default)));
+		return GroupOf(map, source, occlusion, reflected);
 	}
 
-	private BindGroupId CreateGroup(string label, in EnvironmentMap map, TextureViewId occlusion, BindGroupLayoutId layout, TextureViewId behind)
+	private BindGroupId CreateGroup(string label, in EnvironmentMap map, TextureViewId occlusion, TextureViewId reflected, BindGroupLayoutId layout, TextureViewId behind)
 	{
 		Span<Binding> bindings = [new(0, _uniforms.Buffer, size: (ulong)(Parts == 0 ? LightsSize : sizeof(Uniform))), new(1, _maps.Flat.All), new(2, _maps.Sampler), new(4, _table.View), new(5, _table.Sampler),
 			new(6, map.Diffuse), new(7, map.Specular), new(8, _environment.Sampler), new(10, _points.Buffer), new(11, _clusters.Buffer), new(12, _indices.Buffer),
-			default, default, default, default, default, default, default, default, default];
+			default, default, default, default, default, default, default, default, default, default];
 		var count = 11;
 		if (_maps.Cubes is { } cubes)
 			bindings[count++] = new(3, cubes.All);
@@ -638,6 +644,9 @@ internal sealed unsafe class LightUniforms : IDisposable
 			bindings[count++] = new(18, _rects.Buffer);
 		if (Parts.Has(LightParts.Air))
 			bindings[count++] = new(19, _air.Between);
+		// A camera without any does not read it, but something has to be there.
+		if (Parts.Has(LightParts.Reflections))
+			bindings[count++] = new(20, reflected.IsNull ? _table.View : reflected);
 		return _device.CreateBindGroup(label, layout, bindings[..count]);
 	}
 
@@ -659,11 +668,11 @@ internal sealed unsafe class LightUniforms : IDisposable
 			if (views[i].TransmissionSteps > 0 && !textures.Get(views[i]).TryGetBehind(out _, out behind))
 				continue;
 			var map = _environment.MapOf(views[i].Camera, out _);
-			var occlusion = _occlusion.Of(i);
+			var (occlusion, reflected) = (_occlusion.Of(i), _reflections.Of(i).Reflected);
 			// That the GPU refused the map is reported already.
-			if (_groups.Contains((map.Version, occlusion, default)))
+			if (_groups.Contains((map.Version, occlusion, reflected, default)))
 				map = _environment.Black;
-			_withBehind[i] = CreateGroup("lights and what is behind", map, occlusion, LayoutOf(withBehind: true), behind);
+			_withBehind[i] = CreateGroup("lights and what is behind", map, occlusion, reflected, LayoutOf(withBehind: true), behind);
 		}
 	}
 
@@ -730,6 +739,8 @@ internal sealed unsafe class LightUniforms : IDisposable
 			_rects.AddTo(ref uniform.More, seen);
 		if (Parts.Has(LightParts.Air))
 			_air.AddTo(ref uniform.More, view);
+		if (Parts.Has(LightParts.Reflections))
+			uniform.More.Reflections = _reflections.Of(view).Ends;
 		var maps = CollectionsMarshal.AsSpan(_maps.Views);
 		foreach (var index in choices.DirectionalOf(view))
 		{
@@ -828,7 +839,7 @@ internal sealed unsafe class LightUniforms : IDisposable
 
 	private void ReleaseGroups()
 	{
-		foreach (var (_, _, group) in _groups)
+		foreach (var (_, _, _, group) in _groups)
 			_device.Release(group);
 		_groups.Clear();
 		_bound = default;

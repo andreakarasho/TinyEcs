@@ -897,6 +897,32 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void MirrorsThePicture()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands, ResMut<Assets<Mesh>> meshes, ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)                                  // with several samples it is left out
+				.Insert(new ScreenSpaceReflections());
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Plane3d(20, 20)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { Metallic = 1, PerceptualRoughness = 0.15f }) })
+				.Insert(Transform.FromXYZ(0, -1, 0));
+			commands.Spawn()
+				.Insert(new Mesh3d { Mesh = meshes.Value.Add(Mesh.Rectangle(20, 20)) })
+				.Insert(new MeshMaterial3d<StandardMaterial> { Material = materials.Value.Add(new() { BaseColor = Color.Black, Emissive = new(0, 1, 0) }) })
+				.Insert(Transform.FromXYZ(0, 0, -6));
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		h.Frame();
+		var (r, g, _, _) = h.Pixel(32, 48);
+		Assert.True(g > r + 50, $"{(r, g)}");
+	}
+
+	[GpuFact]
 	public void SmoothOverTime()
 	{
 		using var h = New3d();

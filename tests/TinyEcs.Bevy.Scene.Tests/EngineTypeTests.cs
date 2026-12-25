@@ -119,6 +119,7 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(ShadowFilteringMethod.Hardware2x2);
 		ComesBack(new DistanceFog(), new DistanceFog { Falloff = FogFalloff.Atmospheric(new(1, 2, 3), new(4, 5, 6)) }, new DistanceFog { Falloff = FogFalloff.ExponentialSquared(0.1f) });
 		ComesBack(new ScreenSpaceAmbientOcclusion { Radius = 2, QualityLevel = ScreenSpaceAmbientOcclusionQualityLevel.Ultra });
+		ComesBack(new ScreenSpaceReflections { Thickness = 2, UseSecant = false });
 		ComesBack(new TemporalAntiAliasing { Reset = false });
 		ComesBack(new MotionBlur { Samples = 4 });
 		ComesBack(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });

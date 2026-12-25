@@ -24,6 +24,7 @@ public struct PbrPlugin : IPlugin
 		LightProbes.AddTo(app);
 		RectLights.AddTo(app);
 		AmbientOcclusion.AddTo(app);
+		ReflectionRender.AddTo(app);
 		LightPlugin.AddTo(app);
 		GpuCulling.AddTo(app);
 		Prepasses.AddTo(app);

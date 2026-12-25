@@ -95,6 +95,7 @@ sealed class ScenePlugin : IPlugin
 	{
 		var tiles = Paint(64, (x, y) => (x < 32) == (y < 32) ? Color.FromHex(0x5C6B73FF) : Color.FromHex(0x9DB4C0FF));
 		Show(Mesh.Plane3d(300, 300), new() { BaseColorTexture = images.Add(tiles), UvTransform = Matrix3x2.CreateScale(150) }, new()) // to where the fog hides it
+			.Insert<Ground>()
 			.Insert(new Pickable { IsHoverable = false }); // the mouse is nearly always over it
 
 		Show(Mesh.Cuboid(1.1f, 1.1f, 1.1f), images.Add(Crate()), Transform.FromXYZ(-4.8f, 0.55f, 0.6f)).Insert(new Spin { Speed = 0.4f });
