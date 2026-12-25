@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.UI.Paint;
 using TaffySharp;
 using Tf = TaffySharp;
@@ -299,7 +300,7 @@ public sealed partial class TaffyLayout
 		// Inner containers come after outer ones.
 		for (var i = Scroll.Count - 1; i >= 0; i--)
 		{
-			var s = Scroll[i];
+			ref var s = ref CollectionsMarshal.AsSpan(Scroll)[i];
 			if (s.Camera != _pointerCamera || !s.Container.Contains(ToElement(new ElementId { Id = s.Id }, _pointer)))
 				continue;
 			// A vertical wheel scrolls a horizontal-only (or not vertically overflowing) container sideways.
@@ -313,7 +314,6 @@ public sealed partial class TaffyLayout
 				s.Position.Y = Math.Clamp(s.Position.Y - dy * 30, 0, MathF.Max(0, s.Content.Height - s.Container.Height));
 			if (s.Horizontal && dx != 0)
 				s.Position.X = Math.Clamp(s.Position.X - dx * 30, 0, MathF.Max(0, s.Content.Width - s.Container.Width));
-			Scroll[i] = s;
 			return;
 		}
 	}
@@ -340,9 +340,7 @@ public sealed partial class TaffyLayout
 		{
 			if (Scroll[i].Id != id.Id)
 				continue;
-			var s = Scroll[i];
-			s.Position = position;
-			Scroll[i] = s;
+			CollectionsMarshal.AsSpan(Scroll)[i].Position = position;
 			return;
 		}
 	}

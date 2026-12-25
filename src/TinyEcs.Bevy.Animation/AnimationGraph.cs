@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TinyEcs.Bevy.Animation;
 
 /// <summary>Names a node of an <see cref="AnimationGraph"/>.</summary>
@@ -65,7 +67,7 @@ public sealed class AnimationGraph
 	{
 		var bit = Bit(group);
 		Groups ??= [];
-		Groups[target] = Groups.GetValueOrDefault(target) | bit;
+		CollectionsMarshal.GetValueRefOrAddDefault(Groups, target, out _) |= bit;
 	}
 
 	/// <summary>

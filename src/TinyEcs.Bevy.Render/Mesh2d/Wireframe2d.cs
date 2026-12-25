@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>Component: shows the edges of the triangles of a <see cref="Mesh2d"/>, over it. Needs <see cref="Wireframe2dPlugin"/>.</summary>
@@ -108,9 +110,10 @@ internal static class Wires
 			void Show(ulong entity, Ptr<Read<TColor>> own, Ptr<TOf> has)
 			{
 				var color = own.IsValid() ? TKind.ColorOf(own.Ref.Value) : usual;
-				if (!made.TryGetValue(color, out var material))
+				ref var material = ref CollectionsMarshal.GetValueRefOrAddDefault(made, color, out var isMade);
+				if (!isMade)
 					material.Material = materials.Value.Add(TKind.Make(color));
-				made[color] = (material.Material, true);
+				material.IsUsed = true;
 				if (has.IsValid())
 				{
 					TKind.MaterialOf(ref has.Ref) = material.Material;

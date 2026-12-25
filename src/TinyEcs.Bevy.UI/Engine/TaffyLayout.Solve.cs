@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using TinyEcs.Bevy.UI.Paint;
 using TaffySharp;
@@ -206,7 +207,7 @@ public sealed partial class TaffyLayout
 						scroll.Add(new ScrollState { Id = e.Id });
 						k = scroll.Count - 1;
 					}
-					var s = scroll[k];
+					ref var s = ref CollectionsMarshal.AsSpan(scroll)[k];
 					s.Camera = Elems[e.Surface].Camera;
 					s.Horizontal = sc.Horizontal;
 					s.Vertical = sc.Vertical;
@@ -216,7 +217,6 @@ public sealed partial class TaffyLayout
 					s.Position.X = MathF.Max(MathF.Min(s.Position.X, content.Width - l.Size.Width), 0);
 					s.Position.Y = MathF.Max(MathF.Min(s.Position.Y, content.Height - l.Size.Height), 0);
 					s.OpenThisFrame = true;
-					scroll[k] = s;
 					childOrigin = new Vector2(at.X - s.Position.X, at.Y - s.Position.Y);
 					_openScroll.Add(k);
 				}

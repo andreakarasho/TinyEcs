@@ -113,7 +113,7 @@ public sealed class AnimationClip
 			return;
 		}
 
-		_curves.TryGetValue(target, out var set);
+		ref var set = ref CollectionsMarshal.GetValueRefOrAddDefault(_curves, target, out _);
 		ref var slot = ref set.Translation;
 		ref var from = ref set.TranslationFrom;
 		if (curve.Property == AnimatedProperty.Rotation)
@@ -136,7 +136,6 @@ public sealed class AnimationClip
 			set.WeightsFrom = WeightsAt(curve, null, 0);
 		else
 			from = curve.Sample(0);
-		_curves[target] = set;
 		_duration = Math.Max(_duration, curve.End);
 	}
 
