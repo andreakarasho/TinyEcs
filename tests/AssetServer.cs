@@ -23,7 +23,20 @@ public sealed class AssetServerTests : IDisposable
 	private readonly List<string> _read = [];
 	private readonly List<Exception> _errors = [];
 
-	public void Dispose() => Directory.Delete(_folder, recursive: true);
+	public void Dispose()
+	{
+		// A test may end while a thread still reads one of its files.
+		for (var i = 0; ; i++)
+			try
+			{
+				Directory.Delete(_folder, recursive: true);
+				return;
+			}
+			catch (IOException) when (i < 100)
+			{
+				Thread.Sleep(20);
+			}
+	}
 
 	private void Write(string name, string text)
 	{
