@@ -56,10 +56,26 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(new NoFrustumCulling());
 		ComesBack(new SpritePickingCamera());
 		ComesBack(new Text2d("Grüße\n\"x\"") { FontSize = 7, Justify = Justify.Right, Color = Color.Red });
+		ComesBack(new Text2dSpan("part") { FontSize = 7, Color = Color.Red }, new Text2dSpan("as its parent"));
 		ComesBack(new TextBounds { Width = 4 });
 		ComesBack(new Pickable(), Pickable.Ignore, new Pickable { IsHoverable = false });
 		ComesBack(Visibility.Inherited, Visibility.Hidden, Visibility.Visible);
 		ComesBack(new RenderLayers(), RenderLayers.Layer(31));
+	}
+
+	[Fact]
+	public void TileMaps()
+	{
+		ComesBack(new TilemapChunk { ChunkSize = new(2, 3), TileDisplaySize = new(16, 8), AlphaMode = AlphaMode2d.Mask(0.3f) }, new TilemapChunk { AlphaMode = AlphaMode2d.Blend });
+		TileData[] tiles = [default, new(), new(7), new(65535) { Color = Color.Srgb(1, 0.2f, 0, 0.4f), Orientation = TileOrientation.Rotate90, Visible = false }];
+		var app = NewEngineApp();
+		var map = app.GetWorld().Entity().Set(new TilemapChunkTileData { Tiles = tiles }).ID;
+		var scene = Take(app, [map]).Build();
+		Assert.Empty(scene.Warnings);
+		var other = NewEngineApp();
+		var entities = Spawn(other, Read(other, scene.Serialize()));
+		Assert.Equal(tiles, other.GetWorld().Get<TilemapChunkTileData>(entities[1]).Tiles);
+		Assert.Equal([default, new TileData(3)], ByHand<TilemapChunkTileData>(app, "TilemapChunkTileData", """{ "Tiles": [ {}, { "TilesetIndex": 3 } ] }""").Tiles);
 	}
 
 	[Fact]

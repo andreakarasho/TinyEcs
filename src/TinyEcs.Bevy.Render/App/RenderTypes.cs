@@ -9,7 +9,7 @@ namespace TinyEcs.Bevy.Render;
 public static class RenderTypes
 {
 	/// <summary>
-	/// Registers sprites, 2D meshes with a <see cref="ColorMaterial"/>, <see cref="Text2d"/>, cameras with their effects, <see cref="Visibility"/> and <see cref="Pickable"/>, with their own names,
+	/// Registers sprites, 2D meshes with a <see cref="ColorMaterial"/>, <see cref="Text2d"/> and its spans, tile maps, cameras with their effects, <see cref="Visibility"/> and <see cref="Pickable"/>, with their own names,
 	/// and the <see cref="ClearColor"/>. Not what the engine computes. It needs no <see cref="RenderPlugin"/>.
 	/// </summary>
 	public static App RegisterRenderTypes(this App app)
@@ -40,6 +40,13 @@ public static class RenderTypes
 			SpriteImageMode.Kind.Tiled => SpriteImageMode.Tiled(v.TileX, v.TileY, v.StretchValue),
 			_ => SpriteImageMode.Auto,
 		});
+		app.RegisterConverter(json.AlphaMode2dData, (AlphaMode2d v) => new(v.Kind, v.Threshold), v => v.Mode switch
+		{
+			AlphaMode2d.Mode.Mask => AlphaMode2d.Mask(v.Threshold),
+			AlphaMode2d.Mode.Blend => AlphaMode2d.Blend,
+			_ => AlphaMode2d.Opaque,
+		});
+		app.RegisterConverter(json.TileDataData, (TileData v) => TileDataData.Of(v), v => v.ToTile());
 		app.RegisterConverter(json.Single, (SliceScaleMode v) => v.TileStretch, v => v == 0 ? SliceScaleMode.Stretch : SliceScaleMode.Tile(v));
 
 		return app
@@ -48,7 +55,10 @@ public static class RenderTypes
 			.RegisterType(nameof(Mesh2d), json.Mesh2d)
 			.RegisterType("MeshMaterial2d<ColorMaterial>", json.MeshMaterial2dColorMaterial)
 			.RegisterType(nameof(Text2d), json.Text2d)
+			.RegisterType(nameof(Text2dSpan), json.Text2dSpan)
 			.RegisterType(nameof(TextBounds), json.TextBounds)
+			.RegisterType(nameof(TilemapChunk), json.TilemapChunk)
+			.RegisterType(nameof(TilemapChunkTileData), json.TilemapChunkTileData)
 			.RegisterType(nameof(Camera), json.Camera)
 			.RegisterType(nameof(Camera2d), json.Camera2d)
 			.RegisterType(nameof(Camera3d), json.Camera3d)
@@ -83,22 +93,58 @@ internal record struct SpriteImageModeData(SpriteImageMode.Kind Mode, SpriteScal
 	public SpriteImageModeData() : this(default, default, new(), true, true, 1) { }
 }
 
+internal record struct AlphaMode2dData(AlphaMode2d.Mode Mode, float Threshold)
+{
+	public AlphaMode2dData() : this(default, 0.5f) { }
+}
+// A map has thousands of them: only what is not as a tile has it by itself is written, and nothing for an empty place.
+internal record struct TileDataData(
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ushort? TilesetIndex,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Color? Color,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TileOrientation? Orientation,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Visible)
+{
+	public static TileDataData Of(TileData v)
+	{
+		if (v == default)
+			return default;
+		var plain = new TileData();
+		return new(v.TilesetIndex, v.Color == plain.Color ? null : v.Color, v.Orientation == default ? null : v.Orientation, v.Visible ? null : false);
+	}
+
+	public readonly TileData ToTile()
+	{
+		if (this == default)
+			return default;
+		var tile = new TileData(TilesetIndex ?? 0) { Orientation = Orientation ?? default, Visible = Visible ?? true };
+		if (Color is { } color)
+			tile.Color = color;
+		return tile;
+	}
+}
+
 [JsonSourceGenerationOptions(UseStringEnumConverter = true)]
 [JsonSerializable(typeof(float))]
-// Three have the same name.
+// Some have the same name.
 [JsonSerializable(typeof(ScalingMode.Kind), TypeInfoPropertyName = "ScalingKind")]
 [JsonSerializable(typeof(SpriteAlphaMode.Kind), TypeInfoPropertyName = "SpriteAlphaKind")]
 [JsonSerializable(typeof(SpriteImageMode.Kind), TypeInfoPropertyName = "SpriteImageKind")]
+[JsonSerializable(typeof(AlphaMode2d.Mode), TypeInfoPropertyName = "AlphaMode2dKind")]
 [JsonSerializable(typeof(ClearColorConfigData))]
 [JsonSerializable(typeof(ScalingModeData))]
 [JsonSerializable(typeof(SpriteAlphaModeData))]
 [JsonSerializable(typeof(SpriteImageModeData))]
+[JsonSerializable(typeof(AlphaMode2dData))]
+[JsonSerializable(typeof(TileDataData))]
 [JsonSerializable(typeof(Sprite))]
 [JsonSerializable(typeof(Anchor))]
 [JsonSerializable(typeof(Mesh2d))]
 [JsonSerializable(typeof(MeshMaterial2d<ColorMaterial>))]
 [JsonSerializable(typeof(Text2d))]
+[JsonSerializable(typeof(Text2dSpan))]
 [JsonSerializable(typeof(TextBounds))]
+[JsonSerializable(typeof(TilemapChunk))]
+[JsonSerializable(typeof(TilemapChunkTileData))]
 [JsonSerializable(typeof(Camera))]
 [JsonSerializable(typeof(Camera2d))]
 [JsonSerializable(typeof(Camera3d))]

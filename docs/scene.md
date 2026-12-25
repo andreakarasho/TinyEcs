@@ -195,7 +195,7 @@ What the second argument of `Load` does to an asset is not in the file: load it 
 | Call | Registers | in |
 |---|---|---|
 | none | `Transform`, `DynamicWorldRoot` | `TinyEcs.Bevy.Scene` |
-| `app.RegisterRenderTypes()` | `Sprite`, `Anchor`, `Mesh2d`, `MeshMaterial2d<ColorMaterial>`, `Text2d`, `TextBounds`, `Camera`, `Camera2d`, `Camera3d`, `Projection`, `Exposure`, `Tonemapping`, `Msaa`, `Hdr`, `Bloom`, `Fxaa`, `RenderLayers`, `Visibility`, `NoFrustumCulling`, `Pickable`, `SpritePickingCamera`; the resource `ClearColor` | `TinyEcs.Bevy.Render` |
+| `app.RegisterRenderTypes()` | `Sprite`, `Anchor`, `Mesh2d`, `MeshMaterial2d<ColorMaterial>`, `Text2d`, `Text2dSpan`, `TextBounds`, `TilemapChunk`, `TilemapChunkTileData`, `Camera`, `Camera2d`, `Camera3d`, `Projection`, `Exposure`, `Tonemapping`, `Msaa`, `Hdr`, `Bloom`, `Fxaa`, `RenderLayers`, `Visibility`, `NoFrustumCulling`, `Pickable`, `SpritePickingCamera`; the resource `ClearColor` | `TinyEcs.Bevy.Render` |
 | `app.RegisterPbrTypes()` | those above, `PointLight`, `SpotLight`, `DirectionalLight`, `AmbientLight`, `CascadeShadowConfig`, `NotShadowCaster`, `NotShadowReceiver`, `ShadowFilteringMethod`, `Mesh3d`, `MeshMaterial3d<StandardMaterial>`, `MeshPickingCamera`, `Skybox`, `GeneratedEnvironmentMapLight`, `DistanceFog`, `ScreenSpaceAmbientOcclusion`, `TemporalAntiAliasing`, `MotionBlur`, `DepthOfField`, `ClusterConfig`; the resource `GlobalAmbientLight` | `TinyEcs.Bevy.Pbr` |
 | `app.RegisterAudioTypes()` | `AudioPlayer`, `PlaybackSettings`, `SpatialListener`; the resources `GlobalVolume`, `DefaultSpatialScale` | `TinyEcs.Bevy.Audio` |
 
@@ -206,6 +206,8 @@ Some of their types are not written as they look in C#, because they are made by
 | `ClearColorConfig` | `{"Kind":"Default","Color":{"R":1,"G":1,"B":1,"A":1}}`; the kinds are `Default`, `None`, `Custom`, and only `Custom` has a colour |
 | `ScalingMode` | `{"Kind":"WindowSize"}`; or `Fixed`, `AutoMin`, `AutoMax`, `FixedVertical`, `FixedHorizontal`, which need a `"Size":{"X":16,"Y":9}`: of the last two only `Y`, or only `X` counts |
 | `SpriteAlphaMode` | `{"Mode":"Blend","Threshold":0.5}`; or `Opaque`, `Mask`, and only `Mask` has a threshold |
+| `AlphaMode2d` | `{"Mode":"Opaque"}`; `{"Mode":"Mask","Threshold":0.5}`; `{"Mode":"Blend"}` |
+| `TileData` | `{"TilesetIndex":3}`, with `"Color"`, `"Orientation":"Rotate90"` and `"Visible":false` where they are not as usual; `{}` is an empty place |
 | `SpriteImageMode` | `{"Mode":"Auto"}`; `{"Mode":"Scale","Scaling":"FillCenter"}`; `{"Mode":"Sliced","Slicer":{"MaxCornerScale":1}}`; `{"Mode":"Tiled","TileX":true,"TileY":true,"StretchValue":1}` |
 | `SliceScaleMode` | a number: 0 stretches, any other is the `stretchValue` of `Tile` |
 | `FogFalloff` | `{"Kind":"Linear","A":{"X":0,"Y":100}}`, start and end. Others need an `A`: `Exponential` and `ExponentialSquared` the density, three times the same, `Atmospheric` the extinction, and `B` for the inscattering |
