@@ -93,6 +93,8 @@ public class EngineTypeTests : SceneHarness
 		ComesBack(Bloom.OldSchool, Bloom.Anamorphic);
 		ComesBack(new Fxaa { Enabled = false, EdgeThreshold = Sensitivity.Extreme });
 		ComesBack(new ColorGrading { Global = new() { Exposure = 1, MidtonesRange = new(0.1f, 0.5f) }, Shadows = new() { Lift = 0.1f }, Highlights = new() { Gamma = 2 } });
+		ComesBack(new Smaa { Preset = SmaaPreset.Ultra });
+		ComesBack(new ContrastAdaptiveSharpening { SharpeningStrength = 0.3f, Denoise = true });
 		ComesBack(DebandDither.Enabled);
 		ComesBack(new AutoExposure { Range = new(-4, 4), SpeedDarken = 2 });
 		ComesBack(new ChromaticAberration { Intensity = 0.1f, MaxSamples = 4 });

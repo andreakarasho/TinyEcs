@@ -26,7 +26,9 @@ enum Effects
 	Decals = 4096,
 	Oit = 8192,
 	Lens = 16384,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals | Oit | Lens,
+	Smaa = 32768,
+	Sharp = 65536,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals | Oit | Lens | Smaa | Sharp,
 }
 
 /// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
@@ -94,11 +96,13 @@ sealed class EffectsPlugin : IPlugin
 				if ((on & NeedHdr) == 0)
 					camera.Remove<Hdr>(); // which one of them brought
 				Switch(camera, on.HasFlag(Effects.Fxaa), new Fxaa());
+				Switch(camera, on.HasFlag(Effects.Smaa), new Smaa());
+				Switch(camera, on.HasFlag(Effects.Sharp), new ContrastAdaptiveSharpening());
 				Switch(camera, on.HasFlag(Effects.Ssao), new ScreenSpaceAmbientOcclusion());
 				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
 				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
 				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
-				camera.Insert((on & (Effects.Fxaa | Effects.Ssao | Effects.Taa | Effects.Ssr | Effects.Oit)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
+				camera.Insert((on & (Effects.Fxaa | Effects.Smaa | Effects.Ssao | Effects.Taa | Effects.Ssr | Effects.Oit)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();
 	}

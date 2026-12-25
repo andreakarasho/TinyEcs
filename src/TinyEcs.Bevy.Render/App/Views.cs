@@ -36,6 +36,10 @@ public struct ExtractedView
 	internal Bloom Bloom;
 	/// <summary>The component; <c>default</c>, which is not enabled, without one.</summary>
 	internal Fxaa Fxaa;
+	/// <summary>Null without one.</summary>
+	internal SmaaPreset? Smaa;
+	/// <summary>Its <see cref="ContrastAdaptiveSharpening.Strength"/> is 0 without one.</summary>
+	internal ContrastAdaptiveSharpening Sharpening;
 	/// <summary>What else its last pass does. Nothing without <see cref="Hdr"/>.</summary>
 	internal FinalEffects Final;
 	/// <summary>Whether there is a prepass for it. Settled in <see cref="ViewSets.Cameras"/>.</summary>
@@ -97,8 +101,8 @@ public sealed class ExtractedViews
 	};
 
 	internal void Extract(
-		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
-			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
+		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
+			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
 		Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette>,
 			Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>>> hdr, ClearColor clearColor)
 	{
@@ -106,7 +110,7 @@ public sealed class ExtractedViews
 		ClearColor = Premultiplied(color);
 		ClearColorOfUi = new(color.R * color.A, color.G * color.A, color.B * color.A, color.A);
 		Views.Clear();
-		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom, fxaa) in cameras)
+		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom, fxaa, smaa, sharpening) in cameras)
 		{
 			ref readonly var camera = ref cameraPtr.Ref;
 			if (!camera.Draws || camera.Kind == Camera.Marker.None)
@@ -153,6 +157,8 @@ public sealed class ExtractedViews
 				Final = final,
 				Bloom = isHdr && bloom.IsValid() ? bloom.Ref : default,
 				Fxaa = fxaa.IsValid() ? fxaa.Ref : default,
+				Smaa = smaa.IsValid() ? smaa.Ref.Preset : null,
+				Sharpening = sharpening.IsValid() ? sharpening.Ref : default,
 				Viewport = camera.PhysicalViewport,
 				Target = camera.Target,
 				Clear = camera.ClearColor,

@@ -148,7 +148,8 @@ public struct RenderPlugin : IPlugin
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
 		render.Own(new FinalPass(device, pipelines, blitter, table, images, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
-			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource })));
+			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource }), shaders.Add(new() { ImportName = "tinyecs::smaa", Source = SmaaShader.Source }),
+			shaders.Add(new() { ImportName = "tinyecs::contrast_adaptive_sharpening", Source = SharpeningShader.Source })));
 		render.Own(new BloomRender(device, pipelines, table.Sampler, blit, shaders.Add(new() { ImportName = "tinyecs::bloom", Source = BloomRender.ShaderSource })));
 		render.Own(new AutoExposureRender(device, pipelines, images, shaders.Add(new() { ImportName = "tinyecs::auto_exposure", Source = AutoExposureRender.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
@@ -248,8 +249,8 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, RenderRes<ExtractedWindows> extracted) => extracted.Value.Extract(windows, primary))
 			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
-				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
-					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
+				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
+					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
 				Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette>,
 					Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();

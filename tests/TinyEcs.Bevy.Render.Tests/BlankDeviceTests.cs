@@ -972,7 +972,7 @@ public sealed class BlankDeviceTests
 			World.Entity().Set(new Camera2d());
 			_second = World.Entity().Set(new Window { LogicalSize = new(100, 80), Handle = new(WindowSystem.Win32, 2, 1) }).ID;
 			World.Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Window = _second } });
-			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
+			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Smaa()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
 			{
@@ -981,7 +981,7 @@ public sealed class BlankDeviceTests
 				if (msaa == Msaa.Off)
 					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
 			}
-			World.Entity().Set(new Camera2d()).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
 			var last = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(DebandDither.Enabled).Set(new Fxaa()).Set(sky)
@@ -1333,7 +1333,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasIndirect, scene.Passes.Remove("auto exposure"));
 		Assert.Equal(["atmosphere", "blit pass", "bloom pass", "camera pass", "clear pass", "decal images", "depth of field", "environment filter", "irradiance volumes", "mipmap", "motion blur", "prepass", "reflections", "scene depth", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "transparency", "ui", "ui backdrop", "ui painter", "volumetric fog"], scene.Passes.Order());
 		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::wireframe2d", "tinyecs::wireframe", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "tinyecs::screen_space_reflections", "tinyecs::scene_depth", "tinyecs::decal_images", "tinyecs::order_independent_transparency", "test::stripes"])
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "tinyecs::screen_space_reflections", "tinyecs::scene_depth", "tinyecs::decal_images", "tinyecs::order_independent_transparency", "tinyecs::smaa", "tinyecs::contrast_adaptive_sharpening", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Labels); // in the last frame too
 		// Only where there is a near plane that is in the way.

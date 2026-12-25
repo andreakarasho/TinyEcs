@@ -989,6 +989,25 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void SmoothByShapeAndSharp()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(Msaa.Off)
+				.Insert(new Smaa { Preset = SmaaPreset.High })
+				.Insert(new ContrastAdaptiveSharpening { SharpeningStrength = 0.4f });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(2, 2), new() { Unlit = true }, new() { Translation = new(0, 0, -5), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) });
+		TwoFrames(h);
+		var (dark, bright) = (h.Pixel(2, 2).R, h.Pixel(32, 32).R);
+		Assert.InRange(Enumerable.Range(0, 64 * 64).Count(i => h.Pixel(i % 64, i / 64).R is var r && r > dark + 10 && r < bright - 10), 30, 200);
+	}
+
+	[GpuFact]
 	public void SmoothOverTime()
 	{
 		using var h = New3d();

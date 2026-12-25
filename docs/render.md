@@ -1384,6 +1384,24 @@ commands.Spawn().Insert(new Camera3d()).Insert(new Fxaa()).Insert(Msaa.Off);
 Use one or the other: `Fxaa` does not turn `Msaa` off, and together you pay for both and see little more. `EdgeThreshold` and `EdgeThresholdMin` say how small a difference is an edge: `Low` is the
 sharpest picture, `Extreme` the smoothest. The UI is painted later and stays sharp.
 
+### SMAA, and a sharper picture
+
+`Smaa`, on a camera, smooths the edges of the finished picture by their shape: it follows each edge to its ends and draws the line that was meant. It is sharper than `Fxaa`, takes three passes where that
+takes one, and two more textures of 8 bits in the size of the picture. `ContrastAdaptiveSharpening` makes a picture sharper, such as one that `Fxaa` or [TAA](#taa) made soft:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(Msaa.Off)
+    .Insert(new Smaa { Preset = SmaaPreset.High })
+    .Insert(new ContrastAdaptiveSharpening { SharpeningStrength = 0.4f });
+```
+
+- `Low` and `Medium` follow an edge for 8 and 16 pixels each way and know no diagonals. `High`, the default, goes 32 pixels, smooths diagonals, and leaves corners alone. `Ultra` also takes weak edges, and goes 64.
+- A camera with `Fxaa` too has only the `Smaa`. Neither needs `Hdr`, and both also find the edge of a picture that is transparent.
+- `SharpeningStrength` goes from 0 to 1. It comes after what smooths. With `Denoise` grain is not made stronger.
+- What Bevy looks up in two images is computed here, for the pixels at edges.
+
 ### TAA
 
 `TemporalAntiAliasing`, on a `Camera3d`, moves the picture by a part of a pixel in each frame, and mixes it with those before it. It smooths edges, and also what is fine and would flicker, such as small
@@ -2753,11 +2771,13 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::volumetric_fog` | `POINT_SHADOWS`, `DENSITY`, `MULTISAMPLED`, `ATMOSPHERE` with `MORE_LIGHT` | fragment; the vertex shader is that of `tinyecs::blit` |
 | `tinyecs::ui_quad` | none | both |
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
-| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
+| `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `smaa`, `contrast_adaptive_sharpening`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
 | the same, with [more](#colour-grading) to do | `EFFECTS`, the curve, and what of `BLOOM`, `CHROMATIC_ABERRATION`, `COLOR_LUT` with that, `VIGNETTE`, `GRADED`, `AUTO_EXPOSURE` and `DEBAND_DITHER` the camera has. The curve is one of those above, or `LATER_CURVE` with `AGX`, `SOMEWHAT_BORING_DISPLAY_TRANSFORM` or `KHRONOS_PBR_NEUTRAL` | fragment |
 | `tinyecs::auto_exposure` | none or `COUNT` | compute, only with `CanDrawIndirect` |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
+| `tinyecs::smaa` | one of `LOW`, `MEDIUM`, `HIGH` and `ULTRA`; `HIGH_OR_MORE` with the last two; and `EDGES`, `WEIGHTS` or neither | fragment |
+| `tinyecs::contrast_adaptive_sharpening` | none or `DENOISE` | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
 | `tinyecs::mipmap` | none | both |
 | `tinyecs::mesh_culling_mark`, `_rank`, `_sum`, `_write`, `_draws` | none | compute, only with `CanDrawIndirect`; without your own version of one the CPU culls, which is reported |

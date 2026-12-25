@@ -73,6 +73,8 @@ public static class RenderTypes
 			.RegisterType(nameof(Hdr), json.Hdr)
 			.RegisterType(nameof(Bloom), json.Bloom)
 			.RegisterType(nameof(Fxaa), json.Fxaa)
+			.RegisterType(nameof(Smaa), json.Smaa)
+			.RegisterType(nameof(ContrastAdaptiveSharpening), json.ContrastAdaptiveSharpening)
 			.RegisterType(nameof(ColorGrading), json.ColorGrading)
 			.RegisterType(nameof(DebandDither), json.DebandDither)
 			.RegisterType(nameof(AutoExposure), json.AutoExposure)
@@ -169,6 +171,8 @@ internal record struct TileDataData(
 [JsonSerializable(typeof(Hdr))]
 [JsonSerializable(typeof(Bloom))]
 [JsonSerializable(typeof(Fxaa))]
+[JsonSerializable(typeof(Smaa))]
+[JsonSerializable(typeof(ContrastAdaptiveSharpening))]
 [JsonSerializable(typeof(ColorGrading))]
 [JsonSerializable(typeof(DebandDither))]
 [JsonSerializable(typeof(AutoExposure))]
