@@ -38,6 +38,10 @@ public sealed partial class TaffyLayout
 		public Retained Kept = null!;
 		/// Whether its size surely does not come from its content.
 		public bool IsWidthGiven, IsHeightGiven;
+		/// If not: the highest box it is in of which this is true, itself or one above.
+		public int WidthTop, HeightTop;
+		/// Whether it has something in it that fix_pass began anew with.
+		public bool IsAboveStarted;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
 		/// The index of the viewport it is in: 0, or that of one opened by <see cref="OpenSurface"/>, which is its own.

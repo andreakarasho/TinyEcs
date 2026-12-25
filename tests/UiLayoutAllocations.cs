@@ -110,6 +110,86 @@ public class UiLayoutAllocationTests
 		Assert.Equal(0, BytesOfWarmFrames(app, context));
 	}
 
+	private sealed class CountingMeasurer : ITextMeasurer
+	{
+		public int Calls;
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
+		{
+			Calls++;
+			return new(text.Length * 8, 16);
+		}
+	}
+
+	/// Percents in rows as wide as their content begin anew when something in their row changed: only those.
+	[Theory]
+	[InlineData(FlexDirection.Row)]
+	[InlineData(FlexDirection.Column)]
+	public void A_changed_row_of_a_list_measures_no_other(FlexDirection direction)
+	{
+		Assert.InRange(CallsWith(200), 1, CallsWith(5));
+
+		int CallsWith(int rows)
+		{
+			var measurer = new CountingMeasurer();
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600), TextMeasurer = measurer });
+			var world = app.GetWorld();
+			var list = world.Entity().Set(UiNode.Default with { Width = Val.Px(700), Height = Val.Px(500), FlexDirection = FlexDirection.Column, AlignItems = AlignItems.Start, Overflow = Overflow.Scroll });
+			var cells = new EntityView[rows];
+			for (var i = 0; i < rows; i++)
+			{
+				var row = Add(world, list, UiNode.Default with { FlexDirection = direction });
+				for (var c = 0; c < 4; c++)
+					cells[i] = Add(world, row, direction == FlexDirection.Row ? UiNode.Default with { Width = Val.Percent(20) } : UiNode.Default with { Height = Val.Percent(20) }).Set(new Text("a cell"));
+			}
+			for (var i = 0; i < 5; i++)
+				app.Update();
+			measurer.Calls = 0;
+			cells[2].Set(new Text("another cell"));
+			app.Update();
+			return measurer.Calls;
+		}
+	}
+
+	/// An absolute box that does not stretch is as wide as its text, also when it had a width before.
+	[Fact]
+	public void An_absolute_box_that_does_not_stretch_forgets_its_width()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		var world = app.GetWorld();
+		var root = world.Entity().Set(UiNode.Default with { Width = Val.Px(800), Height = Val.Px(400) });
+		var node = UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(0), Right = Val.Px(0), JustifySelf = AlignSelf.Start };
+		var kept = Add(world, root, node with { Width = Val.Px(24) }).Set(new Text("some words that wrap when there is no room for them"));
+		app.Update();
+		kept.Set(node);
+		var fresh = Add(world, root, node).Set(new Text("some words that wrap when there is no room for them"));
+		for (var i = 0; i < 3; i++)
+			app.Update();
+		var context = app.GetResource<UiLayoutContext>();
+		Assert.True(context.TryGetElementBoundingBox(kept.ID, out var a) && context.TryGetElementBoundingBox(fresh.ID, out var b) && a.Width == b.Width && a.Width > 100);
+	}
+
+	/// The float is in a block of its own, and what is behind that one has to go below it, also when only that changed.
+	[Fact]
+	public void A_float_in_a_block_that_did_not_change_still_counts_for_the_next()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		var world = app.GetWorld();
+		var root = world.Entity().Set(UiNode.Default with { Display = Display.Block, Width = Val.Px(400), Height = Val.Px(400) });
+		var inner = Add(world, root, UiNode.Default with { Display = Display.Block });
+		Add(world, inner, UiNode.Default with { Float = Float.Left, Width = Val.Px(20), Height = Val.Px(20) });
+		var below = Add(world, root, UiNode.Default with { Display = Display.Block, Clear = Clear.Both, Height = Val.Px(10) });
+		app.Update();
+		Assert.Equal(20, YOfBelow());
+		below.Set(UiNode.Default with { Display = Display.Block, Clear = Clear.Both, Height = Val.Px(12) });
+		app.Update();
+		Assert.Equal(20, YOfBelow());
+
+		float YOfBelow() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(below.ID, out var box) ? box.Y : -1;
+	}
+
 	/// Styles and lists are used again: what one frame left in them must not show in the next.
 	[Theory]
 	[InlineData(5, 300, false)]

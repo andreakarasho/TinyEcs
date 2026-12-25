@@ -30,6 +30,8 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         public TNodeContext? Context;
         public readonly List<NodeId> HoistedChildren = new();
         public readonly Cache Cache = new();
+        /// <summary>Its cached layout was made among floats that it shares with its siblings.</summary>
+        public bool SharesFloats;
         public DetailedLayoutInfo DetailedLayoutInfo = TaffySharp.DetailedLayoutInfo.None;
         public List<NodeId> Children = new();
         public NodeId? Parent;
@@ -418,7 +420,14 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         }
 
         // Check the cache for an entry matching the node and inputs, computing (and caching) a new result if there is none
-        return Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
+        // Taffy's cache knows nothing of the floats that a block shares with its siblings (v0.15.1): not those before it, nor those that it adds for the ones after it.
+        TaffyTree<TNodeContext>.NodeData shared = Node(nodeId);
+        if (shared.SharesFloats || blockCtx is not null && blockCtx.HasFloats())
+        {
+            shared.Cache.Clear();
+        }
+
+        LayoutOutput result = Compute.ComputeCachedLayout(this, nodeId, inputs, blockCtx, static (tree, node, nodeInputs, blockCtx) =>
         {
             TaffyTree<TNodeContext>.NodeData data = tree.Node(node);
             Display displayMode = data.Style.Display;
@@ -458,6 +467,8 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
 
             return output;
         });
+        shared.SharesFloats = blockCtx is not null && blockCtx.HasFloats();
+        return result;
     }
 
     // ITraversePartialTree

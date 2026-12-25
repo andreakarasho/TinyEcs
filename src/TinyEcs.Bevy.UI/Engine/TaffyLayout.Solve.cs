@@ -46,6 +46,14 @@ public sealed partial class TaffyLayout
 		public bool ParentRow;
 		public bool Fixed;
 		public TextLeaf? Leaf;
+		/// In this frame: a dirty node does not say whether it is that or something in it.
+		public bool IsRestyled = true;
+		/// Of the last layout, see <see cref="Elem"/>.
+		public bool IsWidthGiven, IsHeightGiven;
+		/// Whether fix_pass began anew with it in this layout.
+		public bool IsStarted;
+		/// As the last layout left it.
+		public Size<float> Size;
 	}
 
 	internal readonly TaffyTree<TextLeaf> Tree = new();
@@ -189,14 +197,19 @@ public sealed partial class TaffyLayout
 		// Without a change the boxes stay: more passes could move what does not settle.
 		if (Tree.Dirty(_node[0]))
 		{
-			StartAnew(false);
-			if (!Settles(space))
+			FindGiven();
+			var isSettled = true;
+			for (var round = 0; StartAnew(round); round++)
+				isSettled = Settles(space);
+			if (!isSettled)
 			{
 				// shortcut: percents nested deeper than this in boxes that take their size from them, or that never settle, stay as they
 				// are here, but as in a new tree; more passes if somebody needs them.
-				StartAnew(true);
-				Settles(space);
+				StartAgain();
+				Settles(space, true);
 			}
+			foreach (var e in Elems)
+				e.Kept.Size = Tree.Layout(e.Kept.Node).Size;
 		}
 
 		var scroll = Scroll;
@@ -309,6 +322,7 @@ public sealed partial class TaffyLayout
 
 			if (r != null)
 			{
+				r.IsRestyled = false;
 				if (e.IsText)
 				{
 					// Unchanged: the node keeps fix_pass's size from the last layout.
@@ -335,6 +349,7 @@ public sealed partial class TaffyLayout
 					{
 						Tree.SetStyle(r.Node, Derive(r, e.Style, pct, parentRow));
 						(r.Source, r.Fixed, r.MainPercent, r.ParentRow) = (e.Style, isFixed, pct, parentRow);
+						r.IsRestyled = true;
 					}
 					else
 					{
@@ -442,34 +457,111 @@ public sealed partial class TaffyLayout
 			&& a.Display != Tf.Display.Grid;
 
 	/// Lays out until fix_pass has nothing to change: a pass per level of nested fixes, at most. Whether it got there.
-	private bool Settles(Size<AvailableSpace> space)
+	/// The <paramref name="isLast"/> time the boxes stay as the last pass made them, and the next layout has only what changes to do.
+	private bool Settles(Size<AvailableSpace> space, bool isLast = false)
 	{
 		for (var pass = 0; pass < 6; pass++)
 		{
 			Tree.ComputeLayoutWithMeasure(_node[0], space, _measure);
-			if (!FixPass())
+			if (isLast && pass == 5 || !FixPass())
 				return true;
 		}
 		return false;
 	}
 
-	/// What fix_pass sizes from a parent that takes its size from its content starts anew: parent and child size each other, so
-	/// boxes would depend on what the tree was before, or grow with every layout. For the others there is one size only, and it stays.
-	private void StartAnew(bool all)
+	/// What fix_pass sizes from a parent that takes its size from its content starts anew when something that it depends on changed:
+	/// parent and child size each other, so boxes would depend on what the tree was before, or grow with every layout. Until then it
+	/// stays as the last layout left it, and fix_pass leaves it alone. For the others there is one size only, and it stays.
+	/// Whether it found any beside those that began already: in a later <paramref name="round"/> those that the layout moved.
+	private bool StartAnew(int round)
 	{
-		// Parents first.
-		foreach (var e in Elems)
-			(e.IsWidthGiven, e.IsHeightGiven) = (IsGiven(e, true), IsGiven(e, false));
+		var found = round == 0;
 		foreach (var i in _fixes)
 		{
-			var (e, p) = (Elems[i], Elems[Elems[i].Parent]);
-			// Any size is 100% of a parent that is as large as its content: a page that filled the screen stays as wide in a window.
-			if (!all && ((Row(p.Style) ? p.IsWidthGiven : p.IsHeightGiven) || e.Kept.MainPercent == 1))
+			var e = Elems[i];
+			if (round == 0)
+				e.Kept.IsStarted = false;
+			if (e.Kept.IsStarted || IsParentGiven(i) || !IsTouched(i, round > 0))
 				continue;
-			if (!e.IsText)
-				Tree.SetStyle(_node[i], Derive(e.Kept, e.Style, e.Kept.MainPercent, e.Kept.ParentRow));
-			else if (!Tree.Style(_node[i]).Size.Width.IsAuto())
-				Tree.SetStyle(_node[i], s_textStyle);
+			e.Kept.IsStarted = found = true;
+		}
+		if (found)
+			foreach (var i in _fixes)
+				if (Elems[i].Kept.IsStarted)
+					Restart(i, false);
+		return found;
+	}
+
+	/// Those that did not settle once more, now with all that has a part in their room: what the layouts before left there would show.
+	private void StartAgain()
+	{
+		foreach (var e in Elems)
+			e.IsAboveStarted = false;
+		foreach (var i in _fixes)
+			if (Elems[i].Kept.IsStarted)
+				for (var p = Elems[i].Parent; p >= 0 && !Elems[p].IsAboveStarted; p = Elems[p].Parent)
+					Elems[p].IsAboveStarted = true;
+		foreach (var i in _fixes)
+			if (Elems[i].Kept.IsStarted || IsParentGiven(i) && Elems[Elems[i].Parent].IsAboveStarted)
+				Restart(i, true);
+	}
+
+	private void Restart(int i, bool all)
+	{
+		var e = Elems[i];
+		// Any size is 100% of a parent that is as large as its content: a page that filled the screen stays as wide in a window.
+		if (!all && e.Kept.MainPercent == 1)
+			return;
+		if (!e.IsText)
+			Tree.SetStyle(_node[i], Derive(e.Kept, e.Style, e.Kept.MainPercent, e.Kept.ParentRow));
+		else if (!Tree.Style(_node[i]).Size.Width.IsAuto())
+			Tree.SetStyle(_node[i], s_textStyle);
+	}
+
+	/// Whether the main axis of the parent of a fix is given.
+	private bool IsParentGiven(int i)
+	{
+		var p = Elems[Elems[i].Parent];
+		return Row(p.Style) ? p.IsWidthGiven : p.IsHeightGiven;
+	}
+
+	/// Whether a fix in a parent sized by its content may come out otherwise than in the last layout. All boxes sized by content that it
+	/// is in, up to the highest, depend on each other; that one on the box around it, which does not depend on them.
+	private bool IsTouched(int i, bool isLaidOut)
+	{
+		var p = Elems[Elems[i].Parent];
+		// Heights depend on widths too: texts wrap.
+		return !p.IsWidthGiven && IsZoneTouched(p.WidthTop, isLaidOut) || !Row(p.Style) && IsZoneTouched(p.HeightTop, isLaidOut);
+	}
+
+	private bool IsZoneTouched(int highest, bool isLaidOut)
+	{
+		var top = Elems[highest];
+		var around = Elems[top.Parent];
+		if (isLaidOut)
+			return Tree.Layout(top.Kept.Node).Size != top.Kept.Size || Tree.Layout(around.Kept.Node).Size != around.Kept.Size;
+		if (Tree.Dirty(top.Kept.Node) || around.Kept.IsRestyled || Elems[0].Kept.IsRestyled)
+			return true;
+		// Its siblings have a part in its size.
+		var (s, a) = (top.Style, around.Style);
+		return Tree.Dirty(around.Kept.Node) && (a.Display != Tf.Display.Flex || a.FlexWrap != Tf.FlexWrap.NoWrap || s.FlexGrow > 0 || s.FlexShrink > 0);
+	}
+
+	/// Parents first.
+	private void FindGiven()
+	{
+		for (var i = 0; i < Elems.Count; i++)
+		{
+			var e = Elems[i];
+			var (isWidth, isHeight) = (IsGiven(e, true), IsGiven(e, false));
+			(e.IsWidthGiven, e.IsHeightGiven) = (isWidth, isHeight);
+			if (!isWidth)
+				e.WidthTop = Elems[e.Parent].IsWidthGiven ? i : Elems[e.Parent].WidthTop;
+			if (!isHeight)
+				e.HeightTop = Elems[e.Parent].IsHeightGiven ? i : Elems[e.Parent].HeightTop;
+			var r = e.Kept;
+			r.IsRestyled |= (r.IsWidthGiven, r.IsHeightGiven) != (isWidth, isHeight);
+			(r.IsWidthGiven, r.IsHeightGiven) = (isWidth, isHeight);
 		}
 	}
 
@@ -484,14 +576,15 @@ public sealed partial class TaffyLayout
 		var isParentGiven = width ? p.IsWidthGiven : p.IsHeightGiven;
 		var (size, min, max) = width ? (s.Size.Width, s.MinSize.Width, s.MaxSize.Width) : (s.Size.Height, s.MinSize.Height, s.MaxSize.Height);
 		bool IsKnown(CompactLength length) => length.Tag == CompactLength.LengthTag || length.Tag == CompactLength.PercentTag && isParentGiven;
-		if (!IsKnown(min.Raw) || !max.IsAuto() && !IsKnown(max.Raw) || s.AspectRatio != null)
-			return false;
 		var isFlex = p.Style.Display == Tf.Display.Flex;
 		var isMain = isFlex && Row(p.Style) == width;
+		if (!IsKnown(min.Raw) || !max.IsAuto() && !IsKnown(max.Raw) || s.AspectRatio != null)
+			return false;
 		if (!size.IsAuto())
 			return IsKnown(size.Raw) && (!isMain || e.Absolute || s.FlexShrink == 0);
 		if (e.Absolute)
-			return isParentGiven && !(width ? s.Inset.Left.IsAuto() || s.Inset.Right.IsAuto() : s.Inset.Top.IsAuto() || s.Inset.Bottom.IsAuto());
+			return isParentGiven && ((width ? s.JustifySelf : s.AlignSelf)?.IsStretchOrNormal() ?? true)
+				&& !(width ? s.Inset.Left.IsAuto() || s.Inset.Right.IsAuto() : s.Inset.Top.IsAuto() || s.Inset.Bottom.IsAuto());
 		if (!isParentGiven || !isFlex)
 			return false;
 		return isMain ? s.FlexGrow > 0 && IsKnown(s.FlexBasis.Raw)
@@ -504,12 +597,11 @@ public sealed partial class TaffyLayout
 	/// out again).
 	private bool FixPass()
 	{
-		bool changed = false, boxMoved = false;
+		var changed = false;
 		foreach (var i in _fixes)
 		{
 			var e = Elems[i];
-			// Parents come first: a box that just moved hasn't resized what this text would wrap to yet.
-			if (boxMoved && e.IsText)
+			if (!e.Kept.IsStarted && !IsParentGiven(i))
 				continue;
 			var p = e.Parent;
 			var ps = Elems[p].Style;
@@ -568,7 +660,6 @@ public sealed partial class TaffyLayout
 					s.Size = row ? new Size<Dimension>(size, sz.Height) : new Size<Dimension>(sz.Width, size);
 					Tree.SetStyle(_node[i], s);
 					changed = true;
-					boxMoved = true;
 				}
 			}
 		}

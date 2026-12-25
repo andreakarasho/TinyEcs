@@ -105,8 +105,13 @@ A pass over flex boxes, absolute elements and texts allocates nothing once it is
 them changed. A `Display.Block` or `Display.Grid` element in which something changed does, each time: with 20 children
 about 20 KB a block and 70 KB a grid. So does a surface in each frame in which its size changes, about 55 KB. These are of a debug build.
 
-What a tree was before does not show in its layout: it is that of a new one. A percent of a parent that takes its size from its
-content is the one exception: 100% of it is any size, and stays what it was.
+What a tree was before does not show in its layout: it is that of a new one, with two exceptions, both percents of a parent that
+takes its size from its content. 100% of such a parent is any size, and stays what it was. Of other percents (or `Grow`, or texts that wrap) in several
+such boxes in one another, whose sizes do not settle, the result can depend on what else changed with them: about one frame in a
+thousand of random trees. Give one of the boxes a size where that matters.
+
+Percents in boxes sized by their content are the dear part of a layout. When something changes, only those begin anew that are in the
+same such box, up to the highest one: a changed row costs that row in a list with a width, and all rows in a list that is as wide as its rows.
 
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
