@@ -652,6 +652,8 @@ What the same characters cost more when they do more than walk, measured when th
 - A character outside of the view costs the CPU as much as one in it, but it is not drawn. For a crowd far away stop the players, and despawn whom nobody will miss.
 - The GPU bends each vertex anew in each pass: once for the picture, once for each shadow map that sees it, and once for the prepass.
 - Of a face it adds up the expressions that are on, not all that there are: 100 heads of 5,000 vertices with 5 of 52 on took it 0.02 to 0.07 ms more than the same heads at rest, with one shadow of the sun. What the expressions take of its memory is [here](render.md#meshes).
+- 24,000 entities with one animated `float` of [another component](#any-other-component), of 1,000 players, took 0.4 ms, and with three fields each 0.85 ms (medians of 2,000 frames, on a machine that did other things too). An app without an `AnimatedComponentPlugin` pays nothing for them.
+- An animation of what the UI lays out costs a layout in each frame in which it moves: see [the relayout gate](ui.md#the-relayout-gate).
 - Nothing is allocated in a frame without an event. An event with one observer takes about 120 bytes, as any trigger does.
 
 ## Differences from Bevy
