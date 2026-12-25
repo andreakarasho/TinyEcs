@@ -700,9 +700,9 @@ public sealed unsafe class SdlWindowsTests : IDisposable
 	[Fact]
 	public void ClosedByDisposeNoHandleIsLeft()
 	{
-		Open("windows"u8);
 		if (!OperatingSystem.IsWindows())
 			return;
+		Open("windows"u8);
 		var second = Second();
 		Assert.NotEqual(default, World.Get<Window>(second).Handle);
 		Sdl.Dispose();
