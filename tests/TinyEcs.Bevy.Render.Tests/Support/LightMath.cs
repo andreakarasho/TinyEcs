@@ -25,7 +25,11 @@ internal static class LightMath
 	/// <param name="at">Where the light is.</param>
 	/// <param name="coat">The normal of the clearcoat, when that is another.</param>
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in PointLight light, in Transform at, Vector3? coat = null)
-		=> Ball(m, n, v, at.Translation - p, light.Radius, light.Range, coat ?? n) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
+	{
+		var behind = at.Translation - p + n * m.Thickness;
+		var through = Through(m, n, v, Vector3.Normalize(behind)) * Falloff(behind.Length(), light.Range);
+		return (Ball(m, n, v, at.Translation - p, light.Radius, light.Range, coat ?? n) + through) * Linear(light.Color) * light.Intensity / (4 * MathF.PI) * Exposure;
+	}
 
 	/// <inheritdoc cref="Radiance(in StandardMaterial, Vector3, Vector3, Vector3, in PointLight, in Transform, Vector3?)"/>
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in SpotLight light, in Transform at)
@@ -39,7 +43,7 @@ internal static class LightMath
 	public static Vector3 Radiance(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 p, in DirectionalLight light, in Transform at, Vector3? coat = null)
 	{
 		var (taken, shine) = Coat(m, coat ?? n, v, -at.Forward, Alpha(m.ClearcoatPerceptualRoughness), 1);
-		return Layers(Diffuse(m, n, v, -at.Forward), Specular(m, n, v, -at.Forward, Alpha(m), 1), taken, shine) * Linear(light.Color) * light.Illuminance * Exposure;
+		return (Layers(Diffuse(m, n, v, -at.Forward), Specular(m, n, v, -at.Forward, Alpha(m), 1), taken, shine) + Through(m, n, v, -at.Forward)) * Linear(light.Color) * light.Illuminance * Exposure;
 	}
 
 	public static Vector3 Ambient(in StandardMaterial m, Vector3 n, Vector3 v, Color color, float brightness, float occlusion = 1)
@@ -48,7 +52,8 @@ internal static class LightMath
 		var (diffuse, specular) = (Fab(1, toView), Fab(m.PerceptualRoughness, toView));
 		var f0 = F0(m);
 		var light = DiffuseColor(m) * diffuse.X + new Vector3(diffuse.Y) + (f0 * specular.X + new Vector3(specular.Y)) * F90(f0);
-		return light * Linear(color) * brightness * occlusion * Exposure;
+		var back = Fab(1, 1);
+		return (light * occlusion + ThroughColor(m) * (back.X + back.Y)) * Linear(color) * brightness * Exposure;
 	}
 
 	/// <summary>Light from a map of the surroundings, not times the exposure.</summary>
@@ -75,6 +80,21 @@ internal static class LightMath
 			var mean = Vector3.Min(f0 + (Vector3.One - f0) / 21, Vector3.One);
 			return (once, once * mean / (Vector3.One - again * mean) * again);
 		}
+	}
+
+	/// <summary>What goes straight through a surface, of light that comes from behind it.</summary>
+	public static Vector3 Glass(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 behind)
+	{
+		var f0 = F0(m);
+		var f = f0 + (new Vector3(F90(f0)) - f0) * MathF.Pow(1 - Saturate(Vector3.Dot(-n, Bent(m, n, v))), 5);
+		return behind * (Vector3.One - f) * Linear(m.BaseColor) * m.SpecularTransmission * Left(m);
+	}
+
+	/// <summary>Where the ray to the camera comes from inside of a surface, by Snell.</summary>
+	public static Vector3 Bent(in StandardMaterial m, Vector3 n, Vector3 v)
+	{
+		var across = (n * Vector3.Dot(n, v) - v) / m.Ior;
+		return across - n * MathF.Sqrt(1 - across.LengthSquared());
 	}
 
 	/// <summary>What is left of light on its way through a fog, and what the fog adds.</summary>
@@ -199,6 +219,22 @@ internal static class LightMath
 		return (1 / (MathF.PI * at * alpha * stretched * stretched), Saturate(0.5f / (toL * Length(v, toV) + toV * Length(l, toL))));
 	}
 
+	// What is spread by the back and comes out in front.
+	private static Vector3 Through(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l)
+	{
+		var toL = Saturate(Vector3.Dot(-n, l));
+		var f90 = 0.5f + 2 * MathF.Pow(Saturate(Vector3.Dot(l, Vector3.Normalize(l - v))), 2);
+		return ThroughColor(m) * (Schlick(1, f90, toL) / MathF.PI * toL);
+	}
+
+	private static Vector3 ThroughColor(in StandardMaterial m) => Linear(m.BaseColor) * ((1 - m.Metallic) * (1 - m.SpecularTransmission) * m.DiffuseTransmission) * Left(m);
+
+	private static Vector3 Left(in StandardMaterial m)
+	{
+		var (color, power) = (Linear(m.AttenuationColor), m.Thickness / m.AttenuationDistance);
+		return new(MathF.Pow(color.X, power), MathF.Pow(color.Y, power), MathF.Pow(color.Z, power));
+	}
+
 	// Both times the cosine.
 	private static Vector3 Diffuse(in StandardMaterial m, Vector3 n, Vector3 v, Vector3 l)
 	{
@@ -232,7 +268,7 @@ internal static class LightMath
 
 	private static float Alpha(in StandardMaterial m) => Alpha(m.PerceptualRoughness);
 	private static float Alpha(float perceptualRoughness) => MathF.Pow(Math.Clamp(perceptualRoughness, 0.089f, 1), 2);
-	private static Vector3 DiffuseColor(in StandardMaterial m) => Linear(m.BaseColor) * (1 - m.Metallic);
+	private static Vector3 DiffuseColor(in StandardMaterial m) => Linear(m.BaseColor) * ((1 - m.Metallic) * (1 - m.SpecularTransmission) * (1 - m.DiffuseTransmission));
 	private static Vector3 F0(in StandardMaterial m)
 	{
 		var reflectance = Linear(m.SpecularTint) * m.Reflectance;

@@ -16,6 +16,11 @@ internal struct MaterialTraits
 	public bool NeedsTangents;
 	/// <summary>What of its kind it uses, a bit for each: what is not used is in no shader.</summary>
 	public uint Features;
+	/// <summary>Whether it shows, bent, the picture of what is behind it.</summary>
+	public bool Refracts;
+
+	/// <summary>In 3D: whether it is drawn after all that is solid, each thing by itself, from back to front.</summary>
+	public readonly bool IsSorted => Refracts || Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
 
 	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
 	{
@@ -143,7 +148,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 	public int AddLayout(MaterialVariant variant, BindGroupLayoutId[] more, VertexBuffer[] buffers, bool withJoints = false)
 		=> _pipelines.AddLayout([_viewLayout, withJoints ? _jointLayout : _thresholdShape.Layout, variant.Shape.Layout, .. more], buffers);
 
-	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
+	/// <summary>Goes on when a material appeared, was removed, or has another <see cref="MaterialTraits.Alpha"/>, <see cref="MaterialTraits.Refracts"/> or <see cref="MaterialTraits.NeedsTangents"/>.</summary>
 	public uint ListVersion { get; private set; }
 
 	/// <summary>By the index of its handle, for one that is there.</summary>
@@ -284,7 +289,7 @@ internal sealed class GpuMaterials<T, TKind> : IDisposable where T : struct wher
 		{
 			var before = material.Traits;
 			material.Traits = TKind.Traits(material.Value);
-			if ((before.Alpha, before.NeedsTangents) != (material.Traits.Alpha, material.Traits.NeedsTangents))
+			if ((before.Alpha, before.Refracts, before.NeedsTangents) != (material.Traits.Alpha, material.Traits.Refracts, material.Traits.NeedsTangents))
 				ListVersion++;
 			var variant = VariantOf(material.Traits.Features);
 			if (material.Variant != variant)

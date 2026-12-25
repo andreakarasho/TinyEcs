@@ -608,7 +608,7 @@ commands.Spawn()
 What follows is in the shader of a material only while it uses it, so nothing else pays for it. Each combination is a shader of its own, for which [DirectX 12 takes a moment](#known-limits) when it is first drawn:
 set the values that turn something on before the game plays, and do not let them reach 0 while it does.
 
-Each texture that a material adds to the five above counts: WebGPU promises 16 to a shader, and lights and those five take 11. Devices of today have room for many more. One that has not refuses the material, which is reported.
+Each texture that a material adds to the five above counts: WebGPU promises 16 to a shader, and lights and those five take 11, with glass 12. Devices of today have room for many more. One that has not refuses the material, which is reported.
 
 ### Clearcoat and anisotropy
 
@@ -647,6 +647,39 @@ A `DepthMap` moves what all textures show, by how deep its red says that the sur
   Above 256 layers and 32 steps of `Relief` nothing more is done.
 - The edge of the mesh stays straight, and shadow maps know nothing of the relief.
 - Unlike in Bevy the holes of a `Mask` are moved in the [prepass](#the-prepass) too, so they are the same in the picture and in the effects.
+
+### Glass and leaves
+
+```csharp
+var glass = materials.Value.Add(new()
+{
+    SpecularTransmission = 1, PerceptualRoughness = 0,
+    Thickness = 1,                                 // it bends what is behind it
+    AttenuationColor = Color.Srgb(0.2f, 0.9f, 0.5f), AttenuationDistance = 2,
+});
+var leaf = materials.Value.Add(new() { BaseColor = Color.Srgb(0.3f, 0.7f, 0.2f), DiffuseTransmission = 0.6f });
+```
+
+- `SpecularTransmission` lets light straight through, as glass and water do. The material stays `AlphaMode.Opaque`. What is behind it is seen in its `BaseColor`, blurred by its `PerceptualRoughness`, and beside it what its `Reflectance` mirrors.
+- `Thickness` is how far light goes under the surface, in the space of the mesh, and `Ior` how strongly it is bent there: 1.5 for glass, 1.33 for water. A window has 0, a full ball about its diameter.
+  On its way it takes on the `AttenuationColor`, in full after `AttenuationDistance` metres.
+- `DiffuseTransmission` lets the light that falls on the back come out in front, spread to all sides, as leaves, paper and wax do. It costs no pass of its own.
+- `SpecularTransmissionTexture` multiplies by its red, `ThicknessTexture` by its green and `DiffuseTransmissionTexture` by its alpha. All are linear.
+
+What is seen through glass is the picture so far: all that is solid, and the sky. So it cannot show what is outside of the picture or behind something, and nothing that blends. Where the picture has no colour, because the camera
+clears to a transparent one, the [light from the sky](#a-sky-and-the-light-from-it) is seen instead. A camera says how it is done:
+
+```csharp
+commands.Entity(camera).Insert(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.High });
+```
+
+- **Glass behind glass?** With `Steps = 1`, as for a camera without the component, no glass shows another. With more, the farther ones are drawn first, a share of all in each step. Each step copies the picture and begins a pass, but none when no
+  glass is in view. With 0 there is no copy, and only the light from the sky is seen through it.
+- **Rough glass is grainy?** Raise `Quality`, `Medium` by default: `Low` looks up the picture 4 times for each pixel, `Ultra` 32 times. Or use [TAA](#taa), with which a camera looks elsewhere in each frame.
+- Without `Hdr` the picture has its [tone curve](#tone-curves) already, which is only roughly taken back: colours differ a little, most with `AcesFitted`. With `Hdr` they are exact.
+- Light from behind comes through a leaf without shadows, as in Bevy, where a component can ask for them, which is not here. Glass casts the shadow of something solid.
+- Glass has no [ambient occlusion](#ambient-occlusion), and what is in front of it may show in its blur at the edges: Bevy leaves that out when the camera has a prepass.
+- It needs a GPU with `CanPrepass`, as all that `WgpuPlugin` opens are. Without that it is as with `Steps = 0`, which is reported.
 
 ### A 3D material of your own
 
@@ -1104,7 +1137,7 @@ The last four effects work with each other, with `Hdr`, `Bloom` and `Fxaa`, and 
 
 - The meshes of such a camera are drawn twice. That counts where there are very many small triangles. In return, what is hidden is not lit, so with many pixels and lights the frame can get faster: see
   [How fast](#the-render-app).
-- **What blends is not in it**, as in Bevy: both blurs treat glass and fire as what is behind them. What an `IDrawer` of yours draws is not in it either, but the blurs and TAA know its depth.
+- **What blends is not in it**, as in Bevy: both blurs treat smoke and fire as what is behind them. Nor is what has a [`SpecularTransmission`](#glass-and-leaves). What an `IDrawer` of yours draws is not in it either, but the blurs and TAA know its depth.
 - In 1920x1080 the prepass takes 17 MB, and four times that with 4 samples. Ambient occlusion takes 28 MB, TAA 33 MB for each camera, and a second picture for TAA and the blurs 8 MB, or 17 MB with `Hdr`. `Bokeh` takes as much again
   for a third. All but the 33 MB are shared by cameras of one size.
 - Materials of your own need [a line more](#a-3d-material-of-your-own) when they have holes.
@@ -1961,7 +1994,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
 
 | You override | What it does |
 |---|---|
-| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect` | Say what the GPU is. The last five are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second` or `LoadDepth` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
+| `GraphicsApi`, `MaxTextureSize`, `MaxBufferSize`, `CanClampDepth`, `CanReadCubeArrays`, `CanPrepass`, `CanCompute`, `CanDrawIndirect` | Say what the GPU is. The last five are false unless you say otherwise, and `MaxBufferSize`, the largest buffer that you make and shaders read, is 128 MiB. Without `CanReadCubeArrays` you get no `ViewKind.CubeArray` and no `BindingKind.DepthCubeArray`. Without `CanPrepass` you get no `Second`, `LoadDepth` or `KeepSamples` of a pass and no `SecondFormat` of a pipeline, no `KeepDepth` in a pass with colours, none of the bindings `DepthTexture`, `MultisampledDepthTexture` and `MultisampledTexture`, and no texture in `Rg16Float` or `Rgb10a2Unorm`: the renderer uses none of them then. Only `Second` and `SecondFormat` are refused, though: the rest reaches you from a game that uses it without asking `CanPrepass` first. Without `CanCompute` you get no compute pipeline or pass, no `ShaderStages.Compute`, none of the bindings `StorageTexture`, `UnfilteredTexture` and `UintTexture`, no texture in `R32Float` or `R32Uint`, and none with `TextureUsage.Storage`. Without `CanDrawIndirect`, which counts only with `CanCompute`, you get no `BufferUsage.Indirect`, no `BindingKind.StorageWrite` and no indirect draw. |
 | `Make...`, `Free` | Make an object and let go of it. An id is a number of your choice, only not 0: a native handle, or a place in a table. 0 says that it was refused. |
 | `Write`, `Read` | Copy bytes to a buffer or to one layer of a texture, and pixels back. Only pixels of four bytes are read back. |
 | `StartFrame`, `StartPass`, `Copy`, `Check`, `Submit`, `Drop` | Record a frame, and send it or not. Each `StartFrame` is followed by one `Submit` or one `Drop`. |
@@ -1995,7 +2028,7 @@ With `OwnsDevice`, `RenderApp.Dispose` closes it. A game adds this plugin instea
   own shadow maps into the same layers. A pass for a shadow map has no colour target, and its pipelines have the `BlendMode.DepthOnly` and the format `None`.
 - **With `CanPrepass`** a pass with colours keeps its depth too, and a later one begins with it instead of 0 (`PassDescriptor.LoadDepth`), also after shaders have read it. What is drawn again at the
   same depth passes then. **The second target** (`PassDescriptor.Second`) is cleared to 0 and kept, also with 4 samples, which are not resolved: shaders load them one by one. It is `@location(1)` of the
-  fragment shader, and is written without blending.
+  fragment shader, and is written without blending. **With `KeepSamples`** a target of 4 samples is kept beside what it is resolved into, and a later pass goes on with it.
 - **With `CanCompute`** what a dispatch wrote is there for the later ones, also in the same pass, and for the later passes of the frame: a library that does not see to it by itself puts a
   barrier between them. A dispatch of more workgroups than the GPU takes is a mistake as any other. A pass for dispatches has no targets, and none of drawing is open beside it.
 - **`@builtin(vertex_index)` has the base vertex in it**, and `@builtin(instance_index)` and the buffers of instances the first instance, in direct draws and indirect ones alike.

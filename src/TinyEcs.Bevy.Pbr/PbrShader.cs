@@ -79,6 +79,10 @@ internal static class PbrShader
 			// 0: there is no fog. 1 linear, 2 exponential, 3 exponential squared.
 			fog_mode: u32,
 			fog_inscattering: vec3f,
+		#ifdef SPECULAR_TRANSMISSION
+			// How often the picture behind a surface is looked up, 0 for not at all, and times 256 the number of the frame, 0 without TAA.
+			transmission: u32,
+		#endif
 		}
 		@group(3) @binding(0) var<uniform> lights: Lights;
 		@group(3) @binding(4) var tinyecs_tone_table: texture_2d<f32>;
@@ -86,6 +90,11 @@ internal static class PbrShader
 		@group(3) @binding(6) var tinyecs_diffuse_map: texture_cube<f32>;
 		@group(3) @binding(7) var tinyecs_specular_map: texture_cube<f32>;
 		@group(3) @binding(8) var tinyecs_map_sampler: sampler;
+
+		#ifdef SPECULAR_TRANSMISSION
+		// The picture so far.
+		@group(3) @binding(13) var tinyecs_behind: texture_2d<f32>;
+		#endif
 
 		// The point and spot lights that may reach into a part of the view: the indices of those that cast shadows, and then of the others.
 		struct tinyecs_Cluster {
@@ -134,6 +143,16 @@ internal static class PbrShader
 		#ifdef ANISOTROPY
 			anisotropy_strength: f32,
 		#endif
+		#ifdef TRANSMISSION
+			// The shares of the light that is not reflected that go through, spread and straight on.
+			diffuse_transmission: f32,
+			specular_transmission: f32,
+			// In the world.
+			thickness: f32,
+			ior: f32,
+			// Per metre.
+			absorption: vec3f,
+		#endif
 		}
 
 		struct PbrInput {
@@ -156,6 +175,9 @@ internal static class PbrShader
 			// Along the surface, to where highlights are long. Zero when nobody knows.
 			anisotropy_T: vec3f,
 		#endif
+		#ifdef SPECULAR_TRANSMISSION
+			tinyecs_pixel: vec2f,
+		#endif
 		}
 
 		fn pbr_input_new() -> PbrInput {
@@ -166,6 +188,9 @@ internal static class PbrShader
 		#ifdef ANISOTROPY
 				0,
 		#endif
+		#ifdef TRANSMISSION
+				0, 0, 0, 1.5, vec3f(0),
+		#endif
 			);
 			return PbrInput(material, vec3f(1), vec4f(0), vec3f(0, 0, 1), vec3f(0, 0, 1), vec3f(1, 0, 0), true,
 		#ifdef CLEARCOAT
@@ -173,6 +198,9 @@ internal static class PbrShader
 		#endif
 		#ifdef ANISOTROPY
 				vec3f(0),
+		#endif
+		#ifdef SPECULAR_TRANSMISSION
+				vec2f(0),
 		#endif
 			);
 		}
@@ -469,6 +497,97 @@ internal static class PbrShader
 		}
 		#endif
 
+		#ifdef DIFFUSE_TRANSMISSION
+		// Of white light from L, what comes out on the side of the camera: the surface seen from behind, as rough as can be.
+		fn tinyecs_diffuse_through(input: LightingInput, L: vec3f) -> f32 {
+			let derived = derive_lighting_input(-input.N, -input.V, L);
+			return F_Schlick(1, 0.5 + 2 * derived.LdotH * derived.LdotH, derived.NdotL) * derived.NdotL * 0.31830989;
+		}
+
+		// Shadows are left out, as in Bevy: the surface itself would cast them.
+		fn tinyecs_light_through(input: LightingInput, thickness: f32, cluster: tinyecs_Cluster) -> vec3f {
+			let P = input.P - input.N * thickness;
+			var light = EnvBRDFApprox(vec3f(1), F_AB(1, 1)) * lights.ambient_color;
+			for (var index = cluster.first; index < cluster.first + cluster.casters + cluster.others; index++) {
+				let point = tinyecs_points[tinyecs_light_indices[index]];
+				let light_to_frag = point.position - P;
+				let distance_square = dot(light_to_frag, light_to_frag);
+				let L = light_to_frag / max(sqrt(distance_square), 0.0001);
+				let cone = saturate(dot(point.direction, -L) * point.cone_scale + point.cone_offset);
+				light += tinyecs_diffuse_through(input, L) * point.color * getDistanceAttenuation(distance_square, point.inverse_square_range) * cone * cone;
+			}
+			for (var i = 0u; i < lights.directional_count; i++) {
+				light += tinyecs_diffuse_through(input, lights.directional[i].direction_to_light) * lights.directional[i].color;
+			}
+			if (lights.environment_levels != 0) {
+				// What tinyecs_environment_map_light gives with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
+				light += 0.8 * textureSampleLevel(tinyecs_diffuse_map, tinyecs_map_sampler, tinyecs_to_environment(-input.N), 0).rgb * lights.environment_intensity;
+			}
+			return light;
+		}
+		#endif
+
+		#ifdef SPECULAR_TRANSMISSION
+		// transmission.wesl of bevy_pbr/src and interleaved_gradient_noise and SPIRAL_OFFSET of its utils.wesl. Written anew.
+		// (own) What is in front of the surface is not left out where there is a prepass.
+		fn tinyecs_picture_behind(place: vec2f, blur: f32, taps: u32, pixel: vec2f, frame: f32) -> vec4f {
+			let size = vec2f(textureDimensions(tinyecs_behind));
+			let spirals = ceil(f32(taps) / 8);
+			let at = pixel + 5.588238 * frame;
+			let noise = fract(52.9829189 * fract(dot(at, vec2f(0.06711056, 0.00583715))));
+			// Each second pixel a little less.
+			let checkered = blur * (1 - 0.1 * ((floor(pixel.x) + floor(pixel.y) + frame) % 2));
+			let brightest = saturate(blur / 2);
+			// Those next to each other in the list lie on both sides of the middle, also with 4 of them.
+			var offsets = array<vec2f, 8>(vec2f(-0.7071, 0.7071), vec2f(0.5303, 0.5303), vec2f(0.3536, -0.3536), vec2f(-0.1768, -0.1768), vec2f(0, -0.875), vec2f(-0.625, 0), vec2f(0, 0.375), vec2f(0.125, 0));
+			var sum = vec4f(0);
+			for (var i = 0u; i < taps; i++) {
+				let spiral = f32(i / 8);
+				let angle = (noise + spiral / spirals) * 6.2831853;
+				let turn = vec2f(cos(angle), sin(angle));
+				let offset = offsets[i % 8] * (1 - 0.5 * (spiral + 1) / spirals);
+				let turned = vec2f(turn.x * offset.x - turn.y * offset.y, turn.y * offset.x + turn.x * offset.y) * vec2f(1, size.x / size.y);
+				var found = textureSampleLevel(tinyecs_behind, tinyecs_tone_sampler, place + turned * checkered, 0);
+				// Else one very bright pixel shows as a pattern of dots.
+				found = vec4f(min(found.rgb, normalize_or_zero(found.rgb) / max(brightest, 0.000001)), found.a);
+				sum += found;
+			}
+			return sum / f32(taps);
+		}
+
+		// What is seen through the surface, on the way of a ray that is bent where it goes in. Without a picture there, that of the surroundings.
+		fn tinyecs_specular_through(input: LightingInput, perceptual_roughness: f32, ior: f32, thickness: f32, pixel: vec2f) -> vec3f {
+			let T = refract(-input.V, input.N, 1 / ior);
+			let exit = view.clip_from_world * vec4f(input.P + T * thickness, 1);
+			let place = exit.xy / max(exit.w, 0.0001) * vec2f(0.5, -0.5) + 0.5;
+			var light = vec3f(0);
+			if (lights.environment_levels != 0) {
+				// As tinyecs_environment_map_light with the F0 of 1 and the F_ab of 0.1 that Bevy takes here.
+				let smoothness = saturate(1 - input.roughness);
+				let R = -normalize(input.V - T * thickness);
+				let towards = tinyecs_to_environment(mix(-input.N, R, smoothness * (sqrt(smoothness) + input.roughness)));
+				let level = saturate(perceptual_roughness) * f32(lights.environment_levels - 1);
+				let sharp = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level)).rgb;
+				let blurred = textureSampleLevel(tinyecs_specular_map, tinyecs_map_sampler, towards, floor(level) + 1).rgb;
+				light = 0.2 * mix(sharp, blurred, fract(level)) * lights.environment_intensity;
+			}
+			let taps = lights.transmission & 255;
+			if (taps != 0) {
+				// What bends no light does not spread it either.
+				let rough = perceptual_roughness * saturate(2 * ior - 2);
+				let depth = max(-(view.view_from_world * vec4f(input.P, 1)).z, 0.0001);
+				var behind = tinyecs_picture_behind(place, rough * rough / depth, select(taps, 1u, rough == 0), pixel, f32(lights.transmission >> 8));
+				if (view.tonemapping != 0) {
+					// Back to light, about: the curve comes once more at the end.
+					let shown = length(tinyecs_tone_mapping(view.tonemapping, vec4f(behind.rgb, 1), tinyecs_tone_table, tinyecs_tone_sampler).rgb);
+					behind = vec4f(behind.rgb * select(1.0, length(behind.rgb) / shown, shown > 0), behind.a);
+				}
+				light = mix(light, behind.rgb / view.exposure, behind.a);
+			}
+			return light * (1 - fresnel(input.F0, saturate(dot(-input.N, T))));
+		}
+		#endif
+
 		// How much light of each sun gets to the surface: looked up once, for its light and for the fog.
 		var<private> tinyecs_sun_shadows: vec4f;
 		var<private> tinyecs_has_sun_shadows: bool = false;
@@ -551,6 +670,11 @@ internal static class PbrShader
 			input.Ba = cross(in.N, input.Ta);
 		#endif
 
+		#ifdef TRANSMISSION
+			let through = in.material.specular_transmission;
+			input.diffuse_color *= (1 - through) * (1 - in.material.diffuse_transmission);
+		#endif
+
 			let world_normal = normalize_or_zero(in.world_normal);
 			var visibility = 1.0;
 			// A material may leave its place out.
@@ -577,6 +701,16 @@ internal static class PbrShader
 			light += tinyecs_clearcoat_environment(input, in.material.clearcoat_perceptual_roughness) * specular_occlusion;
 		#endif
 			let cluster = tinyecs_clusters[tinyecs_cluster_of(in.world_position)];
+		#ifdef TRANSMISSION
+			var transmitted = vec3f(0);
+		#ifdef DIFFUSE_TRANSMISSION
+			transmitted += tinyecs_light_through(input, in.material.thickness, cluster) * base_color.rgb * (1 - metallic) * (1 - through) * in.material.diffuse_transmission;
+		#endif
+		#ifdef SPECULAR_TRANSMISSION
+			transmitted += tinyecs_specular_through(input, in.material.perceptual_roughness, in.material.ior, in.material.thickness, in.tinyecs_pixel) * base_color.rgb * through;
+		#endif
+			light += transmitted * exp(-in.material.absorption * in.material.thickness);
+		#endif
 			let first_other = cluster.first + cluster.casters;
 			var index = cluster.first;
 		#ifdef NOT_SHADOW_RECEIVER
@@ -710,6 +844,11 @@ internal static class PbrShader
 			parallax_depth_scale: f32,
 			max_parallax_layer_count: f32,
 			max_relief_mapping_search_steps: u32,
+			diffuse_transmission: f32,
+			specular_transmission: f32,
+			thickness: f32,
+			ior: f32,
+			absorption: vec3f,
 		}
 		@group(2) @binding(11) var<uniform> more: MoreOfIt;
 		#endif
@@ -854,6 +993,19 @@ internal static class PbrShader
 		@group(2) @binding(19) var anisotropy_sampler: sampler;
 		#endif
 
+		#ifdef DIFFUSE_TRANSMISSION_TEXTURE
+		@group(2) @binding(22) var diffuse_transmission_texture: texture_2d<f32>;
+		@group(2) @binding(23) var diffuse_transmission_sampler: sampler;
+		#endif
+		#ifdef SPECULAR_TRANSMISSION_TEXTURE
+		@group(2) @binding(24) var specular_transmission_texture: texture_2d<f32>;
+		@group(2) @binding(25) var specular_transmission_sampler: sampler;
+		#endif
+		#ifdef THICKNESS_TEXTURE
+		@group(2) @binding(26) var thickness_texture: texture_2d<f32>;
+		@group(2) @binding(27) var thickness_sampler: sampler;
+		#endif
+
 		fn mip_bias() -> f32 {
 			return lights.mip_bias;
 		}
@@ -914,6 +1066,25 @@ internal static class PbrShader
 				pbr_input.material.anisotropy_strength *= anisotropy.b;
 		#endif
 				pbr_input.anisotropy_T = direction.x * in.world_tangent.xyz + direction.y * in.world_tangent.w * cross(in.world_normal, in.world_tangent.xyz);
+		#endif
+		#ifdef TRANSMISSION
+				pbr_input.material.diffuse_transmission = more.diffuse_transmission;
+				pbr_input.material.specular_transmission = more.specular_transmission;
+				pbr_input.material.thickness = more.thickness * in.tinyecs_scale;
+				pbr_input.material.ior = more.ior;
+				pbr_input.material.absorption = more.absorption;
+		#ifdef DIFFUSE_TRANSMISSION_TEXTURE
+				pbr_input.material.diffuse_transmission *= textureSampleBias(diffuse_transmission_texture, diffuse_transmission_sampler, uv, mip_bias()).a;
+		#endif
+		#ifdef SPECULAR_TRANSMISSION_TEXTURE
+				pbr_input.material.specular_transmission *= textureSampleBias(specular_transmission_texture, specular_transmission_sampler, uv, mip_bias()).r;
+		#endif
+		#ifdef THICKNESS_TEXTURE
+				pbr_input.material.thickness *= textureSampleBias(thickness_texture, thickness_sampler, uv, mip_bias()).g;
+		#endif
+		#ifdef SPECULAR_TRANSMISSION
+				pbr_input.tinyecs_pixel = in.position.xy;
+		#endif
 		#endif
 				pbr_input.material.base_color = alpha_discard(base_color);
 			}

@@ -66,6 +66,10 @@ internal static class Mesh3dShader
 			@location(6) tinyecs_given_position: vec3f,
 			@location(7) tinyecs_given_previous: vec4f,
 		#endif
+		#ifdef TRANSMISSION
+			// How much the mesh is scaled along its normal.
+			@location(8) tinyecs_scale: f32,
+		#endif
 		}
 
 		// Zero stays zero: not a number would spoil every triangle at the vertex.
@@ -139,10 +143,16 @@ internal static class Mesh3dShader
 			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
 		#endif
 		#endif
+		#ifdef TRANSMISSION
+			let across = normalize_or_zero(normals * in.normal);
+		#endif
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
 				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,
 		#ifdef PREPASS
 				previous, world.xyz, previous,
+		#endif
+		#ifdef TRANSMISSION
+				length(across * axes),
 		#endif
 			);
 		}

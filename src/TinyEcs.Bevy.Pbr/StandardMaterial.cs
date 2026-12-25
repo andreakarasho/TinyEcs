@@ -46,6 +46,12 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		public float ParallaxDepthScale;
 		public float MaxParallaxLayerCount;
 		public uint MaxReliefMappingSearchSteps;
+		public float DiffuseTransmission;
+		public float SpecularTransmission;
+		public float Thickness;
+		public float Ior;
+		public Vector3 Absorption;
+		private readonly float _end;
 	}
 
 	// The bits of IMaterial.Features. Each defines its name in s_features.
@@ -60,9 +66,17 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 		AnisotropyTexture = 32,
 		DepthMap = 64,
 		ReliefMapping = 128,
+		// With either of the two below.
+		Transmission = 256,
+		DiffuseTransmission = 512,
+		DiffuseTransmissionTexture = 1024,
+		SpecularTransmission = 2048,
+		SpecularTransmissionTexture = 4096,
+		ThicknessTexture = 8192,
 	}
 
-	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING"];
+	private static readonly string[] s_features = ["CLEARCOAT", "CLEARCOAT_TEXTURE", "CLEARCOAT_ROUGHNESS_TEXTURE", "CLEARCOAT_NORMAL_MAP", "ANISOTROPY", "ANISOTROPY_TEXTURE", "DEPTH_MAP", "RELIEF_MAPPING",
+		"TRANSMISSION", "DIFFUSE_TRANSMISSION", "DIFFUSE_TRANSMISSION_TEXTURE", "SPECULAR_TRANSMISSION", "SPECULAR_TRANSMISSION_TEXTURE", "THICKNESS_TEXTURE"];
 
 	/// <summary>Multiplies the texture and the colours of the mesh. White.</summary>
 	public Color BaseColor;
@@ -124,6 +138,31 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	public ParallaxMappingMethod ParallaxMappingMethod;
 	/// <summary>Through how many layers of <see cref="DepthMap"/> a ray that runs along the surface goes at most: with too few for its depth they show. Below 1 there is no relief, and more than 256 are 256. 16.</summary>
 	public float MaxParallaxLayerCount;
+	/// <summary>
+	/// How much of the light that falls on the back comes out in front, spread to all sides, as through a leaf, paper or wax: from 0, for none, to 1, for all that would else be reflected so. 0.
+	/// It is in the shader only while this is above 0, as <see cref="Clearcoat"/> is.
+	/// </summary>
+	public float DiffuseTransmission;
+	/// <summary>Multiplies <see cref="DiffuseTransmission"/> by its alpha. A linear image.</summary>
+	public Handle<Image> DiffuseTransmissionTexture;
+	/// <summary>
+	/// How much of the light goes straight through, as through glass or water, times <see cref="BaseColor"/>: from 0, for none, to 1. 0. What is behind is seen as the <see cref="ScreenSpaceTransmission"/>
+	/// of the camera says, blurred by <see cref="PerceptualRoughness"/>. For this <see cref="AlphaMode"/> stays <see cref="AlphaMode.Opaque"/>. A metal lets nothing through: leave
+	/// <see cref="Metallic"/> 0. It is in the shader only while this is above 0, and what has it is drawn by itself after all that is solid: do not let it get there while playing.
+	/// </summary>
+	public float SpecularTransmission;
+	/// <summary>Multiplies <see cref="SpecularTransmission"/> by its red. A linear image.</summary>
+	public Handle<Image> SpecularTransmissionTexture;
+	/// <summary>How far light goes through what is under the surface, in the space of the mesh: it bends what is seen through it the more, the thicker it is. 0, as of a soap bubble.</summary>
+	public float Thickness;
+	/// <summary>Multiplies <see cref="Thickness"/> by its green. A linear image.</summary>
+	public Handle<Image> ThicknessTexture;
+	/// <summary>How strongly light is bent, the index of refraction: 1 for not at all, as less is too, 1.33 for water, 1.5 for glass, 2.42 for diamond. How much is mirrored <see cref="Reflectance"/> says. 1.5.</summary>
+	public float Ior;
+	/// <summary>How deep light gets, in metres, until it has the <see cref="AttenuationColor"/>. Infinity, and so for 0: nothing is lost.</summary>
+	public float AttenuationDistance;
+	/// <summary>What white light has become after the <see cref="AttenuationDistance"/>. White.</summary>
+	public Color AttenuationColor;
 	/// <summary>Applied to the UVs of the mesh, for all textures.</summary>
 	public Matrix3x2 UvTransform;
 
@@ -133,10 +172,12 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 	/// <summary>Opaque white, half rough, no metal.</summary>
 	public StandardMaterial()
 	{
-		BaseColor = SpecularTint = Color.White;
+		BaseColor = SpecularTint = AttenuationColor = Color.White;
 		PerceptualRoughness = Reflectance = ClearcoatPerceptualRoughness = 0.5f;
 		ParallaxDepthScale = 0.1f;
 		MaxParallaxLayerCount = 16;
+		Ior = 1.5f;
+		AttenuationDistance = float.PositiveInfinity;
 		CullMode = CullMode.Back;
 		FogEnabled = true;
 		UvTransform = Matrix3x2.Identity;
@@ -161,6 +202,8 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 
 	readonly uint IMaterial<StandardMaterial>.Features => (uint)Used;
 
+	readonly bool IMaterial<StandardMaterial>.Refracts => (Used & Features.SpecularTransmission) != 0;
+
 	static string[] IMaterial<StandardMaterial>.DefinesOf(uint features) => ["MORE_OF_IT", .. s_features.Where((_, i) => (features >> i & 1) != 0)];
 
 	private readonly Features Used
@@ -178,6 +221,12 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			}
 			if (AnisotropyStrength > 0)
 				used |= Features.Anisotropy | (AnisotropyTexture != default ? Features.AnisotropyTexture : 0);
+			if (DiffuseTransmission > 0)
+				used |= Features.Transmission | Features.DiffuseTransmission | (DiffuseTransmissionTexture != default ? Features.DiffuseTransmissionTexture : 0);
+			if (SpecularTransmission > 0)
+				used |= Features.Transmission | Features.SpecularTransmission | (SpecularTransmissionTexture != default ? Features.SpecularTransmissionTexture : 0);
+			if ((used & Features.Transmission) != 0 && ThicknessTexture != default)
+				used |= Features.ThicknessTexture;
 			return used;
 		}
 	}
@@ -215,12 +264,32 @@ public struct StandardMaterial : IMaterial<StandardMaterial>
 			// A shader that never ends would hang the GPU. What is no number is none.
 			MaxParallaxLayerCount = MaxParallaxLayerCount >= 1 ? MathF.Min(MaxParallaxLayerCount, 256) : 0,
 			MaxReliefMappingSearchSteps = Math.Min(ParallaxMappingMethod.MaxSteps, 32),
+			DiffuseTransmission = DiffuseTransmission,
+			SpecularTransmission = SpecularTransmission,
+			Thickness = Thickness,
+			Ior = MathF.Max(Ior, 1),
+			Absorption = Absorption,
 		});
 		BindIf(ref builder, used, Features.ClearcoatTexture, 12, ClearcoatTexture);
 		BindIf(ref builder, used, Features.ClearcoatRoughnessTexture, 14, ClearcoatRoughnessTexture);
 		BindIf(ref builder, used, Features.ClearcoatNormalMap, 16, ClearcoatNormalTexture);
 		BindIf(ref builder, used, Features.AnisotropyTexture, 18, AnisotropyTexture);
 		BindIf(ref builder, used, Features.DepthMap, 20, DepthMap);
+		BindIf(ref builder, used, Features.DiffuseTransmissionTexture, 22, DiffuseTransmissionTexture);
+		BindIf(ref builder, used, Features.SpecularTransmissionTexture, 24, SpecularTransmissionTexture);
+		BindIf(ref builder, used, Features.ThicknessTexture, 26, ThicknessTexture);
+	}
+
+	// Per metre, by Beer's law: after the distance there is the colour left. Of black that much that nothing is infinite.
+	private readonly Vector3 Absorption
+	{
+		get
+		{
+			if (!(AttenuationDistance > 0) || !float.IsFinite(AttenuationDistance))
+				return default;
+			var left = Vector3.Clamp(AttenuationColor.ToLinear().AsVector3(), new(1e-30f), Vector3.One);
+			return new Vector3(-MathF.Log(left.X), -MathF.Log(left.Y), -MathF.Log(left.Z)) / AttenuationDistance;
+		}
 	}
 
 	private readonly void BindIf(ref BindGroupBuilder builder, Features used, Features feature, uint binding, Handle<Image> image)

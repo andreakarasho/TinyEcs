@@ -17,7 +17,7 @@ internal static class WholeScene
 	public const int Size = 128;
 
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
-	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
+	/// <param name="hasEffects">Glass, bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
 	/// <param name="hasJoints">Whether it has the bars and the faces.</param>
 	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true)
@@ -114,6 +114,10 @@ internal static class WholeScene
 			main.Set(new Bloom()).Set(new Fxaa()).Set(new MotionBlur()).Set(new DepthOfField { Mode = DepthOfFieldMode.Bokeh });
 			above.Set(Msaa.Off).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing()).Set(new MotionBlur()).Set(new DepthOfField { FocalDistance = 5, ApertureFStops = 1 / 8f });
 			sprites.Set(new Bloom());
+			main.Set(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.Low });
+			StandardMaterial glass = new() { SpecularTransmission = 0.9f, DiffuseTransmission = 0.5f, Thickness = 0.3f, AttenuationDistance = 0.5f, AttenuationColor = Color.Green, PerceptualRoughness = 0.2f };
+			Add(Mesh.UvSphere(0.4f), glass, new(0.2f, 0.9f, 2.2f));
+			Add(crate, glass with { SpecularTransmissionTexture = surface, DiffuseTransmissionTexture = surface, ThicknessTexture = surface, NormalMapTexture = bumps }, new(-0.4f, 0.4f, 1.2f), new(0.6f));
 			// Where all else moves, the cameras move along, and nothing moves across the picture.
 			var frame = 0;
 			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();

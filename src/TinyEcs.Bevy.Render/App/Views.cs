@@ -43,6 +43,8 @@ public struct ExtractedView
 	/// whoever draws, or reads the depth of what was drawn, asks <see cref="Jittered"/>.
 	/// </summary>
 	internal Vector2 Jitter;
+	/// <summary>How often the picture so far is given to what shows it, such as glass. Settled in <see cref="ViewSets.Upload"/>.</summary>
+	internal int TransmissionSteps;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>

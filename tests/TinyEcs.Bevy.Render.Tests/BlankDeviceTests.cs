@@ -1052,6 +1052,9 @@ public sealed class BlankDeviceTests
 				new() { Clearcoat = 1 }, new() { Clearcoat = 1, ClearcoatTexture = photo, ClearcoatRoughnessTexture = photo, ClearcoatNormalTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
 				new() { AnisotropyStrength = 1 }, new() { AnisotropyStrength = 1, AnisotropyTexture = photo, AlphaMode = AlphaMode.Blend },
 				new() { DepthMap = photo, AlphaMode = AlphaMode.Mask(0.5f) }, new() { DepthMap = photo, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), Unlit = true },
+				new() { DiffuseTransmission = 1 }, new() { DiffuseTransmission = 1, DiffuseTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTransmission = 1 }, new() { SpecularTransmission = 1, SpecularTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { SpecularTransmission = 1, DiffuseTransmission = 1, AlphaMode = AlphaMode.Mask(0.5f) },
 			})
 			{
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);
@@ -1060,7 +1063,7 @@ public sealed class BlankDeviceTests
 
 		private void Bars()
 		{
-			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend }, new() { SpecularTransmission = 1 } })
 			{
 				var skin = SkinScene.Skin(World, new());
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Bar()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).Set(skin).ID);

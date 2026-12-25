@@ -53,14 +53,24 @@ internal static class Core2d
 		if (!texture.IsUsable)
 			return;
 
-		var pass = device.BeginPass("camera pass", new(texture.Samples > 1 ? texture.Multisampled : texture.View, LoadOp.Clear, views.ClearOf(view),
-			texture.Samples > 1 ? texture.View : default, texture.Depth, KeepDepth: view.HasPrepass, LoadDepth: texture.HasDepth));
+		var steps = Math.Min(view.TransmissionSteps, phases[index].Transmissive.Count);
+		TextureId behind = default;
+		if (steps > 0 && !texture.TryGetBehind(out behind, out _))
+			steps = 0;
+		for (var step = 0; step <= steps; step++)
+		{
+			if (step > 0)
+				device.CopyTexture(texture.Texture, 0, 0, behind, texture.Width, texture.Height);
+			var isLast = step == steps;
+			var pass = device.BeginPass("camera pass", new(texture.Samples > 1 ? texture.Multisampled : texture.View, step == 0 ? LoadOp.Clear : LoadOp.Load, views.ClearOf(view),
+				texture.Samples > 1 ? texture.View : default, texture.Depth, KeepDepth: view.HasPrepass || !isLast, LoadDepth: texture.HasDepth || step > 0, KeepSamples: !isLast));
+			state.Begin(pass);
+			uniforms.Bind(state, index);
+			var renderPass = new RenderPass(state, texture.Format, texture.Samples);
+			phases.Draw(ref renderPass, index, step, steps, device.Errors);
+			pass.End();
+		}
 		texture.HasDepth = false;
-		state.Begin(pass);
-		uniforms.Bind(state, index);
-		var renderPass = new RenderPass(state, texture.Format, texture.Samples);
-		phases.Draw(ref renderPass, index, device.Errors);
-		pass.End();
 	}
 
 	private static void Composite(in ExtractedView view, CameraTextures textures, in Glow glow, Outputs outputs, FinalPass final)

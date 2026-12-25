@@ -328,7 +328,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 			// Without joints or morph targets it is in buffers that have none to read. That is reported where its skin is.
 			if (mesh < 0 || !Materials.TryGetAny(row.Material, out var material) || _isBent && !_meshes[row.Mesh.Index].HasJoints)
 				continue;
-			row.Blends = material.Traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
+			row.Blends = material.Traits.IsSorted;
 			if (row.Blends)
 				_blended[first + blended++] = i;
 			row.Place = _groups.Add(part, (ulong)row.Material.Index << 32 | (row.IsMirrored ? Mirrored : 0) | (row.Receives ? 0 : Unshadowed) | (uint)mesh);
@@ -373,7 +373,7 @@ internal sealed class MeshList<T> where T : struct, IMaterial<T>
 				IndexBuffer = mesh.Indices.Buffer,
 			};
 			var traits = Materials[batch.Material].Traits;
-			batch.Blends = traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
+			batch.Blends = traits.IsSorted;
 			if (traits.NeedsTangents && !mesh.HasTangents)
 				ReportBare(new(index, mesh.Generation));
 

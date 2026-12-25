@@ -818,6 +818,47 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void GlassAndLeaves()
+	{
+		using var h = New3d();
+		var world = h.App.GetWorld();
+		Handle<StandardMaterial> seen = default;
+		h.App.AddSystem((ResMut<Assets<StandardMaterial>> materials) =>
+		{
+			var glass = materials.Value.Add(new()
+			{
+				SpecularTransmission = 1, PerceptualRoughness = 0,
+				Thickness = 1,                                 // it bends what is behind it
+				AttenuationColor = Color.Srgb(0.2f, 0.9f, 0.5f), AttenuationDistance = 2,
+			});
+			var leaf = materials.Value.Add(new() { BaseColor = Color.Srgb(0.3f, 0.7f, 0.2f), DiffuseTransmission = 0.6f });
+
+			seen = leaf;
+			world.Entity().Set(new Transform()).Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(1, 1)) }).Set(new MeshMaterial3d<StandardMaterial> { Material = glass });
+		})
+		.InStage(Stage.Startup).SingleThreaded().Build();
+		var camera = world.Entity().Set(new Camera3d()).Set(Transform.FromXYZ(0, 0, 3)).ID;
+		var behind = world.Entity().Set(Transform.FromXYZ(0, 0, -1)).Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(Mesh.Rectangle(20, 20)) })
+			.Set(new MeshMaterial3d<StandardMaterial> { Material = h.App.GetResource<Assets<StandardMaterial>>().Add(new() { Unlit = true }) });
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Entity(camera).Insert(new ScreenSpaceTransmission { Steps = 2, Quality = ScreenSpaceTransmissionQuality.High });
+		})
+		.InStage(Stage.Startup).Build();
+		TwoFrames(h);
+		// White behind green glass.
+		var (r, g, b, _) = h.Pixel(32, 32);
+		Assert.True(g > b + 20 && b > r + 20, $"{(r, g, b)}");
+
+		// With the sun behind it.
+		behind.Set(new MeshMaterial3d<StandardMaterial> { Material = seen });
+		world.Entity().Set(new DirectionalLight { Illuminance = 5000 }).Set(Transform.FromXYZ(0, 1, -3).LookingAt(Vector3.Zero, Vector3.UnitY));
+		h.Frame();
+		Assert.True(h.Pixel(3, 3).G > 100, $"{h.Pixel(3, 3)}");
+		Assert.Empty(h.Errors);
+	}
+
+	[GpuFact]
 	public void Bricks()
 	{
 		using var h = New3d();

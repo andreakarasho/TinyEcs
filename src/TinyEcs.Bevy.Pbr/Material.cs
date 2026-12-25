@@ -32,6 +32,9 @@ public interface IMaterial<TSelf> where TSelf : struct, IMaterial<TSelf>
 	/// <summary>What of it is used, a bit for each: what is not is left out of its shaders and has no bindings.</summary>
 	internal uint Features => 0;
 
+	/// <summary>Whether its <see cref="Features"/> let light through that is bent: then its shaders have the picture of what is behind it, in <c>@group(3)</c>.</summary>
+	internal bool Refracts => false;
+
 	/// <summary>What <see cref="Features"/>, when there are any, define in its shaders.</summary>
 	internal static virtual string[] DefinesOf(uint features) => [];
 

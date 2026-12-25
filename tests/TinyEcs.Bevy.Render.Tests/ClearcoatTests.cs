@@ -222,18 +222,19 @@ public sealed class ClearcoatTests : LitScene
 			BaseColorTexture = white, MetallicRoughnessTexture = white, NormalMapTexture = white, OcclusionTexture = white, EmissiveTexture = white, AlphaMode = AlphaMode.Mask(0.5f),
 			// Nor what does nothing without another.
 			ClearcoatTexture = white, ClearcoatNormalTexture = white, AnisotropyTexture = white, AnisotropyRotation = 1, ParallaxMappingMethod = ParallaxMappingMethod.Relief(),
+			ThicknessTexture = white, Thickness = 1, AttenuationDistance = 1, SpecularTransmissionTexture = white, DiffuseTransmissionTexture = white,
 		});
 		var mesh = Mesh.Cuboid();
 		mesh.GenerateTangents();
 		world.Entity().Set(new Mesh3d { Mesh = h.App.GetResource<Assets<Mesh>>().Add(mesh) }).Set(new MeshMaterial3d<StandardMaterial> { Material = material });
-		string[] names = ["clearcoat", "anisotropy", "parallax", "relief", "MoreOfIt"];
+		string[] names = ["clearcoat", "anisotropy", "parallax", "relief", "MoreOfIt", "diffuse_transmission", "specular_transmission", "tinyecs_behind", "thickness_texture"];
 		IEnumerable<string> Named() => names.Where(name => device.Shaders.Any(shader => shader.Contains(name)));
 		h.Frame();
 		h.Frame();
 		Assert.Contains(device.Shaders, shader => shader.Contains("struct StandardMaterialUniform"));
 		Assert.Empty(Named());
 
-		h.App.GetResource<Assets<StandardMaterial>>().GetMut(material) = new() { Clearcoat = 1, AnisotropyStrength = 1, DepthMap = white, ParallaxMappingMethod = ParallaxMappingMethod.Relief() };
+		h.App.GetResource<Assets<StandardMaterial>>().GetMut(material) = new() { Clearcoat = 1, AnisotropyStrength = 1, DepthMap = white, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), DiffuseTransmission = 1, SpecularTransmission = 1, ThicknessTexture = white };
 		h.Frame();
 		Assert.Equal(names, Named());
 		Assert.Empty(h.Errors);

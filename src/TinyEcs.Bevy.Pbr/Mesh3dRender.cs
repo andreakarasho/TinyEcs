@@ -17,7 +17,7 @@ internal readonly struct Kind3d<T> : IMaterialKind<T> where T : struct, IMateria
 		var box = s_box ??= default(T);
 		Unsafe.Unbox<T>(box) = material;
 		var alpha = box.AlphaMode;
-		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents, Features = box.Features };
+		return new() { Alpha = alpha.Kind, Threshold = alpha.Threshold, Cull = box.CullMode, DepthBias = box.DepthBias, NeedsTangents = box.NeedsTangents, Features = box.Features, Refracts = box.Refracts };
 	}
 
 	public static void Bind(in T material, ref BindGroupBuilder builder) => material.Bind(ref builder);
@@ -85,7 +85,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	// By view of a camera, for what blends.
 	private readonly List<CullView> _eyes = [];
 	// What one thread at a time finds of what blends.
-	private readonly List<List<(int View, PhaseItem Item)>> _parts = [];
+	private readonly List<List<(int View, bool Refracts, PhaseItem Item)>> _parts = [];
 	private readonly Action<int, int> _cullBlended;
 	private MeshList<T> _list;
 	private List<ExtractedView> _views = [];
@@ -147,7 +147,9 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		string[] names = _skins is null ? of.Names : ["SKINNED", .. of.Names];
 		return _variants[of.Number] = new(_skins is null ? of.Defines : _materials.AddDefines(names), _materials.AddDefines(["PREPASS", .. names]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", .. names]),
 			_materials.AddDefines(["NO_OCCLUSION", .. names]), _materials.AddDefines(["NOT_SHADOW_RECEIVER", "NO_OCCLUSION", .. names]),
-			_skins is null ? of.Layout : _materials.AddLayout(of, [_lights.Layout], s_bent, withJoints: true), _skins is null ? of.DepthLayout : _materials.AddLayout(of, [], s_bent, withJoints: true));
+			_skins is null && !material.Traits.Refracts ? of.Layout
+				: _materials.AddLayout(of, [material.Traits.Refracts ? _lights.LayoutWithBehind : _lights.Layout], _skins is null ? Buffers : s_bent, withJoints: _skins is not null),
+			_skins is null ? of.DepthLayout : _materials.AddLayout(of, [], s_bent, withJoints: true));
 	}
 
 	private bool HasBefore => _skins is not null || _prepasses.IsWanted;
@@ -231,8 +233,8 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		_game.RunParts(_cullBlended, parts);
 		for (var i = 0; i < parts; i++)
 		{
-			foreach (var (view, item) in _parts[i])
-				phases[view].Transparent.Add(item);
+			foreach (var (view, refracts, item) in _parts[i])
+				(refracts ? phases[view].Transmissive : phases[view].Transparent).Add(item);
 		}
 	}
 
@@ -283,7 +285,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 					ref readonly var row = ref _list[rows[first + i]];
 					if (!_materials.TryGetAny(row.Material, out var material) || !IsReady(material))
 						continue;
-					found.Add((view, new()
+					found.Add((view, material.Traits.Refracts, new()
 					{
 						Z = Vector3.Transform(MiddleOf(row, worlds[i]), views[view].ViewFromWorld).Z + material.Traits.DepthBias,
 						Drawer = _drawer,
@@ -306,7 +308,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 	}
 
 	// Whether each is an item of its own, sorted by depth. Its shadow is not.
-	private bool Blends(int view, GpuMaterials<T, Kind3d<T>>.Material material) => view < _views.Count && material.Traits.Alpha is not (AlphaKind.Opaque or AlphaKind.Mask);
+	private bool Blends(int view, GpuMaterials<T, Kind3d<T>>.Material material) => view < _views.Count && material.Traits.IsSorted;
 
 	public void Prepare(int view, Span<PhaseItem> run)
 	{
@@ -376,7 +378,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var isReady = pass.IsPrepass ? TryGetPrepass(material, mirrored, pass.Samples, out pipeline) && _lights.CanBind(view)
 				&& _materials.TryGetPipeline(LitKey(material, mirrored, isUnshadowed, view, _prepasses[view].Format, pass.Samples), out _)
 			: pass.IsDepthOnly ? TryGetShadow(material, mirrored, pass, out pipeline)
-			: _materials.TryGetPipeline(LitKey(material, mirrored, isUnshadowed, view, pass.Format, pass.Samples), out pipeline) && _lights.TryBind(pass.State, view);
+			: _materials.TryGetPipeline(LitKey(material, mirrored, isUnshadowed, view, pass.Format, pass.Samples), out pipeline) && _lights.TryBind(pass.State, view, material.Traits.Refracts);
 		if (!isReady)
 			return;
 
@@ -424,7 +426,7 @@ internal sealed class Mesh3dDrawer<T> : IPrepassDrawer, IDisposable where T : st
 		var traits = material.Traits;
 		var hasDepth = traits.Alpha is AlphaKind.Opaque or AlphaKind.Mask;
 		// Where the prepass has something else, the occlusion is of that.
-		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && !TryGetPrepass(material, mirrored, samples, out _);
+		var isLeftOut = hasDepth && _prepasses[view].Occlusion is not null && (traits.Refracts || !TryGetPrepass(material, mirrored, samples, out _));
 		var variant = VariantOf(material);
 		var defines = (isUnshadowed, isLeftOut) switch
 		{
