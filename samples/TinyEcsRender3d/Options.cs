@@ -34,7 +34,7 @@ readonly record struct Options(int Frames, int? Stress, string? Screenshot, floa
 		  --sun DEGREES      how high the sun stands, 0 to 90, behind the scene instead of beside it: 2 with air is a sunset. Not with --stress
 		  --size WxH         of the window, 1280x720 unless given; times S, a side has 1 to 16384 pixels
 		  --gizmos           the box of everything, and the axes of what turns, as with the key G
-		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, 1 to 9, 0, T, R and P to turn each of the first 13 effects on and off, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
+		Keys: W A S D to fly, Q and E down and up, the left Shift faster, the right mouse button or M to look around, the wheel for the speed, Up and Down to choose an effect and Enter to turn it on and off, 1 to 9, 0, T, R and P for the first 13 of them, G the gizmos, L the edges of all triangles, F11 full screen, F10 a second window
 		""";
 
 	/// <summary>Null when an argument is <paramref name="wrong"/>.</summary>

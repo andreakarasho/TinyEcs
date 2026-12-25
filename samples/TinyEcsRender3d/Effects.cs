@@ -7,7 +7,7 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and the first of them by <see cref="EffectKeysPlugin.Keys"/> in this order.</summary>
+/// <summary>What can be turned on and off, by <c>--effects</c> with these names, and by the keys of <see cref="EffectKeysPlugin"/>.</summary>
 [Flags]
 enum Effects
 {
@@ -49,6 +49,22 @@ struct OfEffect
 sealed class ActiveEffects
 {
 	public Effects Value;
+	/// <summary>The one that the key Enter switches. The panel shows its group.</summary>
+	public Effects Chosen = Effects.Sky;
+}
+
+/// <summary>The effects by what they are about, a page of the panel each.</summary>
+static class EffectGroups
+{
+	public static readonly (string Name, (Effects Effect, string Name)[] Effects)[] All = [
+		("Sky and light", [(Effects.Sky, "Sky"), (Effects.Light, "Light of the sky"), (Effects.Fog, "Fog"), (Effects.Air, "Atmosphere"), (Effects.Shafts, "Shafts of light"), (Effects.Rect, "Rectangle light"), (Effects.Probes, "Light probes")]),
+		("Surfaces", [(Effects.Ssao, "Ambient occlusion"), (Effects.Ssr, "Reflections"), (Effects.Decals, "Decals"), (Effects.Oit, "Transparent in order")]),
+		("Edges", [(Effects.Fxaa, "FXAA"), (Effects.Smaa, "SMAA"), (Effects.Taa, "TAA"), (Effects.Sharp, "Sharpening")]),
+		("Camera", [(Effects.Bloom, "Bloom"), (Effects.MotionBlur, "Motion blur"), (Effects.Dof, "Depth of field"), (Effects.AutoExposure, "Auto exposure"), (Effects.Grading, "Colour grading"), (Effects.Lens, "Faults of a lens")]),
+	];
+
+	/// <summary>One page after the other.</summary>
+	public static readonly Effects[] InOrder = [.. All.SelectMany(group => group.Effects).Select(one => one.Effect)];
 }
 
 /// <summary>Gives every 3D camera the effects that are on, and takes those that are not. With <see cref="Effects.Air"/> the sky and its light are those of an <see cref="Atmosphere"/>, and the suns as bright as that needs.</summary>
@@ -60,6 +76,8 @@ sealed class EffectsPlugin : IPlugin
 	/// <summary>How far one can see in the fog, in metres.</summary>
 	public float Visibility;
 
+	/// <summary>What there is no MSAA with.</summary>
+	public const Effects WithoutMsaa = Effects.Fxaa | Effects.Smaa | Effects.Ssao | Effects.Taa | Effects.Ssr | Effects.Oit;
 	private const Effects NeedHdr = Effects.Bloom | Effects.Ssr | Effects.Grading | Effects.AutoExposure | Effects.Lens;
 
 	public void Build(App app)
@@ -124,6 +142,7 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.AutoExposure), new AutoExposure { CompensationCurve = keepsDark });
 				Switch(camera, on.HasFlag(Effects.Oit), new OrderIndependentTransparencySettings());
 				Switch(camera, on.HasFlag(Effects.Lens), new ChromaticAberration());
+				Switch(camera, on.HasFlag(Effects.Lens), new LensDistortion { Intensity = 0.3f, Scale = 1.1f });
 				Switch(camera, on.HasFlag(Effects.Lens), new Vignette { Radius = 1 });
 				if ((on & NeedHdr) == 0)
 					camera.Remove<Hdr>(); // which one of them brought
@@ -134,7 +153,7 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Taa), new TemporalAntiAliasing());
 				Switch(camera, on.HasFlag(Effects.MotionBlur), new MotionBlur());
 				Switch(camera, on.HasFlag(Effects.Dof), new DepthOfField());
-				camera.Insert((on & (Effects.Fxaa | Effects.Smaa | Effects.Ssao | Effects.Taa | Effects.Ssr | Effects.Oit)) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
+				camera.Insert((on & WithoutMsaa) != 0 ? Msaa.Off : Msaa.Sample4); // one or the other
 			}
 		}).InStage(Stage.Update).Build();
 	}
@@ -148,7 +167,7 @@ sealed class EffectsPlugin : IPlugin
 	}
 }
 
-/// <summary>A key for each of the first effects turns it on and off.</summary>
+/// <summary>Up and Down choose an effect, and Enter turns it on and off. The first ones also have a key each.</summary>
 struct EffectKeysPlugin : IPlugin
 {
 	/// <summary>In the order of <see cref="Effects"/>, whose last ones have none.</summary>
@@ -160,6 +179,11 @@ struct EffectKeysPlugin : IPlugin
 	{
 		for (var i = 0; i < Keys.Length; i++)
 			if (keyboard.Value.IsPressedOnce(Keys[i].Code))
-				active.Value.Value ^= (Effects)(1 << i);
+				active.Value.Value ^= active.Value.Chosen = (Effects)(1 << i);
+		var order = EffectGroups.InOrder;
+		var step = (keyboard.Value.IsPressedOnce(KeyCode.Down) ? 1 : 0) - (keyboard.Value.IsPressedOnce(KeyCode.Up) ? 1 : 0);
+		active.Value.Chosen = order[(Array.IndexOf(order, active.Value.Chosen) + step + order.Length) % order.Length];
+		if (keyboard.Value.IsPressedOnce(KeyCode.Enter))
+			active.Value.Value ^= active.Value.Chosen;
 	}).InStage(Stage.PreUpdate).Build();
 }

@@ -25,6 +25,7 @@
   <ItemGroup>
     <Compile Include="..\..\samples\TinyEcsRender3d\WindowKeys.cs" Link="WindowKeys.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Effects.cs" Link="Effects.cs" />
+    <Compile Include="..\..\samples\TinyEcsRender3d\Overlay.cs" Link="Overlay3d.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Options.cs" Link="Options.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\CubeStress.cs" Link="CubeStress.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Character.cs" Link="Character.cs" />
