@@ -272,7 +272,7 @@ As in Bevy it scales, then turns, both around the middle of the node, and then m
 size. `new UiTransform()` changes nothing; `default(UiTransform)` has scale 0, and shows nothing.
 
 - **Painting, clips and the pointer** all go by it: a turned scroll box cuts what is in it along its turned edges, and clicks, the wheel,
-  sliders, scrollbars, text fields and fingers work where the node is shown.
+  sliders, scrollbars, text fields and fingers work where the node is shown. A `Popover` goes to where its anchor is shown, and a screen reader hears of the upright box around it.
 - `UiRenderPlugin` keeps what is only moved on whole pixels. What is turned or scaled has smooth edges, and letters that are made in their
   own size: scaled up a lot they are soft, as in Bevy. Use the size of the font, or `UiScale`, for large text.
 - **For your own code**: `ComputedNode` and `UiLayoutContext.TryGetElementBoundingBox` give the box of the layout. `ComputedNode.Transform` is

@@ -49,6 +49,14 @@ public sealed class PopoverPlugin : IPlugin
 		{
 			// The engine's boxes: an anchor that paints nothing has no ComputedNode.
 			if (!layout.TryGetElementBoundingBox(pop.Ref.Anchor, out var anchorBox)) continue;
+			var parent = layout.ParentOf(ent.Ref, parents);
+			// Where it is shown, in the space of the box that the popover is placed in.
+			var (to, from) = (layout.Engine.TransformOf(UiElementId.Of(pop.Ref.Anchor)), parent == 0 ? null : layout.Engine.TransformOf(UiElementId.Of(parent)));
+			if (to != from && Matrix3x2.Invert(from ?? Matrix3x2.Identity, out var back))
+			{
+				anchorBox = anchorBox.Transformed((to ?? Matrix3x2.Identity) * back);
+				if (!float.IsFinite(anchorBox.Right + anchorBox.Bottom)) continue;
+			}
 			var aPos = new Vector2(anchorBox.X, anchorBox.Y) / scale;
 			var aSize = new Vector2(anchorBox.Width, anchorBox.Height) / scale;
 			var size = layout.TryGetElementBoundingBox(ent.Ref, out var own)
@@ -64,7 +72,7 @@ public sealed class PopoverPlugin : IPlugin
 			var p = Compute(pop.Ref, aPos, aSize, size, min, max);
 
 			// Absolute offsets are relative to the parent's box, inside a border in the layout.
-			if (layout.ParentOf(ent.Ref, parents) is not 0 and var parent)
+			if (parent != 0)
 			{
 				if (layout.TryGetElementBoundingBox(parent, out var pb))
 					p -= new Vector2(pb.X, pb.Y) / scale;

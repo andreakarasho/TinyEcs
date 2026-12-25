@@ -382,6 +382,27 @@ public sealed class UiTextPaintTests : UiScene
 		Is(Red, ((int)MathF.Round(caret.CaretX), (int)caret.CaretY + 1), ((int)MathF.Round(caret.CaretX) + 1, (int)(caret.CaretY + caret.CaretH) - 1));
 	}
 
+	// Letter for letter: at a quarter each pixel has its place, and the letters are made anew nowhere.
+	[GpuFact]
+	public void SelectionAndCaretTurnWithTheirField()
+	{
+		Vector4[] Paint(float rotation)
+		{
+			Start();
+			var field = Box(10, 38, 80, 24, Blue).Set(UiTransform.FromRotation(rotation));
+			Field(field, "HH", 0, 1);
+			var picture = Picture();
+			_h.Dispose();
+			return picture;
+		}
+		var (upright, turned) = (Paint(0), Paint(MathF.PI / 2));
+		var selected = Selected(Blue);
+		Assert.Contains(upright, p => Vector4.Distance(p, new(selected.R, selected.G, selected.B, 255)) < 2);
+		for (var y = 0; y < 100; y++)
+		for (var x = 0; x < 100; x++)
+			Assert.True(Vector4.Distance(upright[y * 100 + x], turned[x * 100 + 99 - y]) < 8, $"({x}, {y}): {upright[y * 100 + x]}, turned {turned[x * 100 + 99 - y]}");
+	}
+
 	// A field's gradients and image are painted after its background.
 	[GpuTheory]
 	[InlineData(true)]

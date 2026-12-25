@@ -86,11 +86,11 @@ public readonly record struct AccessibilityElement
 	public string? Value { get; init; }
 	/// <summary>What is true of it.</summary>
 	public AccessibilityStates States { get; init; }
-	/// <summary>Where it is, as <see cref="ComputedNode.Position"/>.</summary>
+	/// <summary>Where it is shown, in the units of <see cref="ComputedNode.Position"/>: the top left of the upright box around it, also under a <see cref="UiTransform"/>.</summary>
 	public Vector2 Position { get; init; }
 	/// <summary>On whose surface that is, as <see cref="ComputedNode.Camera"/>.</summary>
 	public ulong Camera { get; init; }
-	/// <summary>How large it is, as <see cref="ComputedNode.Size"/>.</summary>
+	/// <summary>How large that box is.</summary>
 	public Vector2 Size { get; init; }
 	/// <summary>The value, the least, the most and the step of a slider; null for all else.</summary>
 	public (float Value, float Min, float Max, float Step)? Number { get; init; }

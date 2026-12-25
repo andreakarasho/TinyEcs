@@ -227,6 +227,59 @@ public class UiTransformTests
 		Assert.True(box.Get<ScrollPosition>().OffsetY > 0);
 	}
 
+	/// The ring of a button that has the focus.
+	[Fact]
+	public void An_outline_goes_with_its_node()
+	{
+		var button = Spawn(100, 100, 100, 20).Set(UiTransform.FromRotation(Quarter)).Set(new Button()).Set(new TabIndex(0));
+		_rig.Press(KeyCode.Tab);
+		Assert.Equal(button.ID, _rig.Focus.Entity);
+		button.Set(new Outline { Color = UiColor.Red, Width = 2, Offset = 1 });
+		_rig.Frame();
+		var to = button.Get<ComputedNode>().Transform;
+		var ring = Commands().Single(c => c.CommandType != RenderCommandType.Rectangle);
+		Assert.Equal(to, ring.Transform);
+		Assert.Equal((97, 97, 106, 26), (ring.BoundingBox.X, ring.BoundingBox.Y, ring.BoundingBox.Width, ring.BoundingBox.Height));
+	}
+
+	/// A tooltip is where what it is of is shown. In the same turned box as that, it goes by their own axes.
+	[Fact]
+	public void A_popover_is_beside_what_its_anchor_looks_like()
+	{
+		var anchor = Spawn(100, 100, 100, 20).Set(UiTransform.FromRotation(Quarter)); // shown from (140, 60) to (160, 160)
+		var popover = Spawn(0, 0, 30, 10).Set(new Popover { Anchor = anchor.ID, Side = PopoverSide.Bottom });
+		var box = Spawn(300, 300, 200, 100).Set(UiTransform.FromRotation(0.7f));
+		var (inner, beside) = (Spawn(0, 0, 100, 20, box), Spawn(0, 0, 30, 10, box).Set(new Popover { Side = PopoverSide.Bottom }));
+		beside.Get<Popover>().Anchor = inner.ID;
+		for (var i = 0; i < 4; i++)
+			_rig.Frame();
+		Assert.Equal(new(140, 160), popover.Get<ComputedNode>().Position);
+		Assert.Equal(new(300, 320), beside.Get<ComputedNode>().Position);
+
+		// Of one that is nowhere it stays, and the layout comes to rest.
+		anchor.Set(UiTransform.FromRotation(float.NaN));
+		_rig.Frame();
+		_rig.Frame();
+		var context = _rig.App.GetResource<UiLayoutContext>();
+		var generation = context.LayoutGeneration;
+		_rig.Frame();
+		_rig.Frame();
+		Assert.Equal((generation, new Vector2(140, 160)), (context.LayoutGeneration, popover.Get<ComputedNode>().Position));
+	}
+
+	[Fact]
+	public void A_screen_reader_gets_the_box_that_is_shown()
+	{
+		_rig.App.AddPlugin(new UiAccessibilityPlugin());
+		_rig.App.GetResource<AccessibilityRequested>().Value = true;
+		var button = Spawn(100, 100, 100, 20).Set(UiTransform.FromRotation(Quarter)).Set(new Button());
+		_rig.Frame();
+		_rig.Frame();
+		var read = Assert.Single(_rig.App.GetResource<AccessibilityTree>().Elements.ToArray(), e => e.Entity == button.ID);
+		Near(new(140, 60), read.Position);
+		Near(new(20, 100), read.Size);
+	}
+
 	[Fact]
 	public void It_changes_nothing_when_it_is_the_identity()
 	{

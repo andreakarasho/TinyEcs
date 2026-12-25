@@ -137,6 +137,7 @@ public class UiTextFieldTests
 	[InlineData(1f, 0)]
 	[InlineData(2f, 0)]
 	[InlineData(1f, MathF.PI)]
+	[InlineData(1f, MathF.PI / 2)]
 	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout, float rotation)
 	{
 		var app = MakeApp();
@@ -144,7 +145,7 @@ public class UiTextFieldTests
 		app.GetWorld().Set(field, UiTransform.FromRotation(rotation));
 		app.Update();
 		// Around the middle of the field.
-		Vector2 At(float x) => rotation == 0 ? new(x, 110) : new(400 - x, 120);
+		Vector2 At(float x) => Vector2.Transform(new(x, 110), Matrix3x2.CreateRotation(rotation, new(200, 115)));
 		app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(mouseToLayout);
 		var edit = app.GetResource<ActiveTextEdit>();
 		Click(app, At(110).X, At(110).Y);
@@ -167,6 +168,27 @@ public class UiTextFieldTests
 		Hold(left + letter * 7.1f);
 
 		Assert.Equal((2, 7), (edit.State.SelectStart, edit.State.SelectEnd));
+	}
+
+	[Fact]
+	public void A_field_on_the_surface_of_a_camera_is_clicked_and_typed_into()
+	{
+		var app = MakeApp();
+		var here = SpawnField(app, "ab");
+		app.GetResource<UiSurface>().Cameras.Add(new(900, new(400, 300)));
+		var world = app.GetWorld();
+		var there = world.Entity().Set(world.Get<UiNode>(here)).Set(new BackgroundColor(UiColor.White)).Set(new Interaction()).Set(new FocusPolicy { Block = true })
+			.Set(new UiText("cd")).Set(new TextInput()).Set(new EditableText()).Set(new UiTargetCamera(900)).ID;
+		app.Update();
+		app.Update();
+		app.GetResource<UiLayoutContext>().PointerCamera = 900;
+		Click(app, 290, 110);
+		Type(app, "x");
+		Assert.Equal(("ab", "cdx"), (Value(app, here), Value(app, there)));
+		app.GetResource<UiLayoutContext>().PointerCamera = 0;
+		Click(app, 290, 110);
+		Type(app, "y");
+		Assert.Equal(("aby", "cdx"), (Value(app, here), Value(app, there)));
 	}
 
 	// A limit trims typing at write-back: the overflow comes off the insert at the caret, not the tail.
