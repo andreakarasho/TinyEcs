@@ -216,6 +216,13 @@ public sealed class Cache
         }
     }
 
+    /// <summary>Drops the layout and keeps what was measured.</summary>
+    public void ForgetLayout()
+    {
+        _hasFinalLayoutEntry = false;
+        _finalLayoutContent = default;
+    }
+
     /// <summary>Clear all cache entries and reports clear operation outcome.</summary>
     public ClearState Clear()
     {

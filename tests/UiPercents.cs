@@ -130,11 +130,17 @@ public class UiPercentTests
 
 	/// It breaks within the word then, or, with TextWrap.None, sticks out.
 	[Theory]
-	[InlineData(TextWrapKind.Words, 100)]
-	[InlineData(TextWrapKind.None, 160)]
-	public void A_word_longer_than_its_node(TextWrapKind wrap, float width)
+	[InlineData(TextWrapKind.Words, Display.Flex, 100)]
+	[InlineData(TextWrapKind.Words, Display.Grid, 100)]
+	[InlineData(TextWrapKind.Words, Display.Block, 100)]
+	[InlineData(TextWrapKind.None, Display.Flex, 160)]
+	[InlineData(TextWrapKind.None, Display.Grid, 160)]
+	public void A_word_longer_than_its_node(TextWrapKind wrap, Display display, float width)
 	{
-		Add(null, Px(100, 40), new string('a', 20)).Set(new TextWrap(wrap));
+		var node = Add(null, Px(100, 40) with { Display = Display.Flex }, new string('a', 20)).Set(new TextWrap(wrap));
+		_app.Update();
+		Assert.Equal(width, TextBox().Width);
+		node.Set(Px(100, 40) with { Display = display });
 		_app.Update();
 		Assert.Equal(width, TextBox().Width);
 	}

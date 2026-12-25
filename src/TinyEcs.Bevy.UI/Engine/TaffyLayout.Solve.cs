@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using TinyEcs.Bevy.UI.Paint;
 using TaffySharp;
 using Tf = TaffySharp;
@@ -15,6 +16,8 @@ public sealed partial class TaffyLayout
 		public TextConfig Config;
 		/// The measurer's version its size is from.
 		public int Version;
+		/// Its size in one line, once it was asked for.
+		public Dimensions? Natural;
 		/// Made once per leaf: Taffy's measure callback without a closure per call.
 		public Func<Size<float?>, Size<AvailableSpace>, Size<float>> Measure = null!;
 	}
@@ -72,6 +75,8 @@ public sealed partial class TaffyLayout
 	private static readonly Style s_textStyle = new() { FlexShrink = 1 };
 	/// But a word longer than the whole node breaks, as in a text area: the rows of a field are counted by the width of the node.
 	private static readonly Style s_wrappedTextStyle = new() { FlexShrink = 1, MaxSize = new(LengthPercentageAuto.Percent(1), LengthPercentageAuto.Auto) };
+	/// In a grid the percent is of the column, which would be as wide as the word.
+	private static readonly Style s_gridTextStyle = new() { MaxSize = s_wrappedTextStyle.MaxSize, MinSize = new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Auto) };
 
 	/// Text measured as one line, or wrapped to <paramref name="maxWidth"/> (> 0), the height
 	/// scaled to an explicit line height.
@@ -86,9 +91,11 @@ public sealed partial class TaffyLayout
 	private LayoutOutput MeasureLeaf(LayoutInput inputs, NodeId _, TextLeaf? leaf, Style style)
 		=> Compute.ComputeLeafLayout(inputs, style, s_noCalc, leaf?.Measure ?? s_zero);
 
+	private Dimensions NaturalSize(TextLeaf leaf) => leaf.Natural ??= MeasureText(leaf.Text, leaf.Config, 0);
+
 	private Size<float> MeasureLeafText(TextLeaf leaf, Size<float?> known, Size<AvailableSpace> avail)
 	{
-		var natural = MeasureText(leaf.Text, leaf.Config, 0);
+		var natural = NaturalSize(leaf);
 		float? limit = known.Width ?? (avail.Width.IsDefinite ? avail.Width.Value : avail.Width.IsMinContent ? LongestWord(leaf) : null);
 		if (limit is float w && leaf.Config.WrapMode == TextWrapMode.Words && natural.Width > w)
 		{
@@ -104,20 +111,19 @@ public sealed partial class TaffyLayout
 	{
 		var longest = 0f;
 		var text = leaf.Text.AsSpan();
-		for (int start = 0, i = 0; i <= text.Length; i++)
+		var start = 0;
+		for (int i = 0, count; i < text.Length; i += count)
 		{
-			var isLetter = i < text.Length && text[i] >= '\u2E80' && text[i] is not (>= '\uAC00' and <= '\uD7A3');
-			if (i < text.Length && text[i] is not (' ' or '\n') && !isLetter)
+			Rune.DecodeFromUtf16(text[i..], out var letter, out count);
+			var isAlone = IsIdeographic(letter.Value);
+			if (!isAlone && letter.Value is not (' ' or '\n'))
 				continue;
 			Count(text[start..i]);
-			start = i + 1;
-			if (!isLetter)
-				continue;
-			if (char.IsHighSurrogate(text[i]) && start < text.Length)
-				start++;
-			Count(text[i..start]);
-			i = start - 1;
+			start = i + count;
+			if (isAlone)
+				Count(text[i..start]);
 		}
+		Count(text[start..]);
 		return longest;
 
 		void Count(ReadOnlySpan<char> word)
@@ -126,6 +132,10 @@ public sealed partial class TaffyLayout
 				longest = MathF.Max(longest, _measurer.MeasureText(word, leaf.Config.FontId, leaf.Config.FontSize, leaf.Config.LetterSpacing).Width);
 		}
 	}
+
+	/// As LineBreaker.IsIdeographic, which breaks the lines when they are painted.
+	private static bool IsIdeographic(int c)
+		=> c >= 0x2E80 && c is <= 0x312F or >= 0x3190 and <= 0xA4CF or >= 0xF900 and <= 0xFAFF or >= 0xFE30 and <= 0xFE4F or >= 0xFF01 and <= 0xFF9F or >= 0x20000 and <= 0x3FFFD;
 
 	private static bool Row(Style s) => s.FlexDirection is Tf.FlexDirection.Row or Tf.FlexDirection.RowReverse;
 
@@ -262,11 +272,12 @@ public sealed partial class TaffyLayout
 				if (e.IsText)
 				{
 					var leaf = r.Leaf!;
-					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Version != _measurer.Version)
+					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Version != _measurer.Version || !ReferenceEquals(Tree.Style(r.Node), e.Style))
 					{
 						leaf.Text = e.Text!;
 						leaf.Config = e.TextConfig;
 						leaf.Version = _measurer.Version;
+						leaf.Natural = null;
 						Tree.SetStyle(r.Node, e.Style);
 					}
 				}

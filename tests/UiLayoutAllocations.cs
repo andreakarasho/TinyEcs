@@ -172,29 +172,87 @@ public class UiLayoutAllocationTests
 		float YOfBelow() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(below.ID, out var box) ? box.Y : -1;
 	}
 
-	/// Styles, lists and what Taffy measured are used again: what one frame left in them must not show in the next.
-	/// The first five and the first of the flex trees each differed once.
+	/// To align the first lines, a row or a grid lays its children out while it is only measured itself.
 	[Theory]
-	[InlineData(16, false)]
-	[InlineData(46, false)]
-	[InlineData(51, false)]
-	[InlineData(97, false)]
-	[InlineData(166, false)]
+	[InlineData(Display.Grid)]
+	[InlineData(Display.Flex)]
+	public void What_is_measured_for_a_baseline_does_not_stay(Display display)
+	{
+		var (kept, text) = Make(600);
+		kept.GetResource<UiSurface>().LogicalSize = new Vector2(800, 300);
+		for (var i = 0; i < 3; i++)
+			kept.Update();
+		var (fresh, freshText) = Make(300);
+		Assert.Equal(BoxOf(fresh, freshText), BoxOf(kept, text));
+
+		(App, ulong) Make(float height)
+		{
+			var app = new App(new World(), ThreadingMode.Single);
+			app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, height) });
+			var world = app.GetWorld();
+			var around = world.Entity().Set(UiNode.Default with { Width = Val.Percent(50) });
+			var row = Add(world, around, UiNode.Default with { Display = display, Width = Val.Percent(100), AlignItems = AlignItems.Baseline })
+				.Set(new GridTemplate { Columns = [GridTrack.Auto, GridTrack.Fr(1), GridTrack.Auto] });
+			ulong middle = 0;
+			for (var i = 0; i < 3; i++)
+			{
+				var cell = Add(world, row, UiNode.Default with { FlexGrow = i == 1 ? 1 : 0 });
+				var text = Add(world, cell, UiNode.Default with { Width = Val.Percent(i == 1 ? 50 : 100) }).Set(new Text(string.Join(' ', Enumerable.Repeat("word", 1 + i))));
+				if (i == 1)
+					middle = text.ID;
+			}
+			for (var i = 0; i < 3; i++)
+				app.Update();
+			return (app, middle);
+		}
+
+		static BoundingBox? BoxOf(App app, ulong entity) => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(entity, out var box) ? box : null;
+	}
+
+	/// The box is narrower than its border at first: its inside is 4 px less than none, and then 4 px.
+	[Fact]
+	public void An_absolute_box_in_one_narrower_than_its_border()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		var world = app.GetWorld();
+		var around = world.Entity().Set(UiNode.Default with { Width = Val.Px(120) });
+		var node = UiNode.Default with { Width = Val.Percent(10), Padding = UiRect.All(2), Border = UiRect.All(2), BorderInLayout = true };
+		var narrow = Add(world, around, node);
+		Add(world, around, UiNode.Default with { Width = Val.Px(130) });
+		var inside = Add(world, narrow, UiNode.Default with { PositionType = PositionType.Absolute, MaxWidth = Val.Percent(50), Margin = UiRect.All(3) }).Set(new Text("some words"));
+		app.Update();
+		Assert.Equal(0, WidthOf());
+		narrow.Set(node with { Width = Val.Px(8) });
+		app.Update();
+		Assert.Equal(2, WidthOf());
+
+		float WidthOf() => app.GetResource<UiLayoutContext>().TryGetElementBoundingBox(inside.ID, out var box) ? box.Width : -1;
+	}
+
+	/// Styles, lists and what Taffy measured are used again: what one frame left in them must not show in the next.
+	/// All of the first five and the first two flex trees differed once.
+	[Theory]
+	[InlineData(175, false)]
+	[InlineData(248, false)]
+	[InlineData(346, false)]
+	[InlineData(694, false)]
+	[InlineData(941, false)]
 	[InlineData(1, false)]
 	[InlineData(2, false)]
-	[InlineData(264, true)]
+	[InlineData(175, true)]
+	[InlineData(372, true)]
 	[InlineData(1, true)]
 	[InlineData(2, true)]
 	[InlineData(3, true)]
 	[InlineData(4, true)]
-	[InlineData(5, true)]
 	public void A_tree_that_changed_lays_out_as_a_new_one(int seed, bool isFlex)
 	{
 		var random = new Random(seed);
 		const int count = 25;
 		var nodes = new UiNode[count];
 		var texts = new string?[count];
-		var grid = new GridTemplate { Columns = [GridTrack.Fr(1), GridTrack.Px(60)] };
+		var grid = new GridTemplate { Columns = [GridTrack.Auto, GridTrack.Fr(1), GridTrack.Px(60)] };
 		var size = new Vector2(800, 600);
 		for (var i = 0; i < count; i++)
 		{
@@ -256,12 +314,12 @@ public class UiLayoutAllocationTests
 				PositionType = (PositionType)(random.Next(5) / 4),
 				FlexDirection = (FlexDirection)random.Next(4),
 				JustifyContent = (JustifyContent)random.Next(6),
-				AlignItems = (AlignItems)random.Next(4),
+				AlignItems = random.Next(2) == 0 ? AlignItems.Baseline : (AlignItems)random.Next(4),
 				Width = Length(), Height = Length(), MinWidth = Rare(), MaxWidth = Rare(), MinHeight = Rare(), MaxHeight = Rare(),
 				Left = Length(), Right = Rare(), Top = Rare(), Bottom = Length(),
 				Padding = UiRect.All(random.Next(8)), Margin = UiRect.All(random.Next(8)), Gap = Val.Px(random.Next(8)),
 				FlexGrow = random.Next(3) == 0 ? random.Next(3) : null, FlexShrink = random.Next(3) == 0 ? random.Next(2) : null, FlexWrap = (FlexWrap)random.Next(2),
-				AlignSelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(5) : 0), JustifySelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(5) : 0),
+				AlignSelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(6) : 0), JustifySelf = (AlignSelf)(random.Next(3) == 0 ? random.Next(5) : 0),
 				Overflow = (Overflow)random.Next(3), BorderInLayout = random.Next(2) == 0, Border = UiRect.All(random.Next(4)),
 			};
 			if (!isFlex)

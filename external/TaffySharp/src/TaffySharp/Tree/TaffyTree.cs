@@ -393,6 +393,9 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
     private readonly TaffyTree<TNodeContext> _taffy;
     private readonly Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> _measureFunction;
 
+    /// <summary>How many nodes laid out their children so far.</summary>
+    private int _laidOut;
+
     public TaffyView(TaffyTree<TNodeContext> taffy, Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction)
     {
         _taffy = taffy;
@@ -439,6 +442,8 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
                 data.DetailedLayoutInfo = DetailedLayoutInfo.None;
             }
 
+            int laidOut = tree._laidOut;
+
             // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
             LayoutOutput output;
             if (displayMode == Display.None)
@@ -469,6 +474,16 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
             if (nodeInputs.RunMode == RunMode.PerformLayout)
             {
                 Compute.ComputeOofLayout(tree, node, ref output);
+                if (hasChildren)
+                {
+                    tree._laidOut++;
+                }
+            }
+            else if (laidOut != tree._laidOut)
+            {
+                // Floats, and children whose baselines are aligned, are laid out also while their parent is only measured. What is in them
+                // is then as it was measured, so that the layout which the parent has in its cache is not that of the tree any more (as in Taffy v0.15.1).
+                data.Cache.ForgetLayout();
             }
 
             return output;

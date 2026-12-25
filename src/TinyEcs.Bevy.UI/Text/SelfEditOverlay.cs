@@ -57,6 +57,8 @@ public sealed class SelfEditOverlay
     public float TextX, TextY;
     // Width of the field's TEXT command.
     public float TextW;
+    // Where the rows of a wrapped text end: at the right of its box. While one row is enough, where the content box ends.
+    internal float RowWidth;
     // The field's content box (its box minus padding): the caret and the
     // selection are clamped to it — the field cannot scroll its own text (the
     // renderer owns the glyph draw), so past the edge they would paint over the
@@ -212,6 +214,7 @@ public static class SelfEditOverlaySystem
 
         float textX = MathF.Truncate(left), textY = MathF.Truncate(top);
         float textW = right - left;
+        var alignment = TextAlignment.Left;
         bool textFound = false, rectFound = false;
         foreach (ref readonly var cmd in ctx.Value.LastCommands)
         {
@@ -222,6 +225,7 @@ public static class SelfEditOverlaySystem
                 textX = MathF.Truncate(cmd.BoundingBox.X);
                 textY = MathF.Truncate(cmd.BoundingBox.Y);
                 textW = cmd.BoundingBox.Width;
+                alignment = cmd.Text.Alignment;
                 textFound = true;
             }
             else if (cmd.Id == nodeId && cmd.CommandType == RenderCommandType.Rectangle)
@@ -245,7 +249,14 @@ public static class SelfEditOverlaySystem
         o.ContentBottom = bottom;
         o.SelPaintId = rectFound ? nodeId : textId;
         o.CaretPaintId = textFound ? textId : nodeId;
+        var broken = ctx.Value.Engine.BreakWidthOf(textId);
+        o.RowWidth = broken > 0 ? broken : MathF.Max(right - left, textW);
         if (!bound) return;
+
+        (a.Alignment, a.BoxWidth) = (alignment, textW);
+        // The box is that of the text the field has now. SyncActiveEditor had the one of a frame ago, or none.
+        if (a.Wraps)
+            a.WrapAt(o.RowWidth + SelfEditGeometry.WidthMargin);
 
         o.CaretColor = new UiColor(255, 255, 255, 255);
         if (colorsQ.TryGet(entity, out var colorRow))
@@ -265,13 +276,13 @@ public static class SelfEditOverlaySystem
         {
             o.CaretY = textY + inkTop;
             var hasCaret = SelfEditGeometry.CaretX(
-                textX, a.WidthUpTo(a.State.Cursor), left, caretRight, out var caretX);
+                textX, a.CaretXY(a.State.Cursor).X, left, caretRight, out var caretX);
             o.CaretOn = hasCaret && UiTextEditPlugin.CaretOn(time.Value.Total, edit.Value.CaretBlinkHold);
             o.CaretX = caretX;
             o.CaretColumn = a.State.Cursor;
             if (s0 == s1) return;
             if (SelfEditGeometry.SelectionSpan(
-                    textX, a.WidthUpTo(s0), a.WidthUpTo(s1), left, right, out var selX, out var selW))
+                    textX, a.CaretXY(s0).X, a.CaretXY(s1).X, left, right, out var selX, out var selW))
                 o.AddSelRect(selX, textY + inkTop, selW, inkHeight);
             return;
         }
@@ -320,8 +331,9 @@ public static class SelfEditOverlaySystem
             if (rowEnd > rowStart && display[rowEnd - 1] == '\n') rowEnd--;
             var from = Math.Clamp(s0, rowStart, rowEnd);
             var to = Math.Clamp(s1, rowStart, rowEnd);
-            var x0 = a.XOf(rowStart, from);
-            var x1 = a.XOf(rowStart, to);
+            var room = a.RoomOf(rows[row].Width);
+            var x0 = room + a.XOf(rowStart, from);
+            var x1 = room + a.XOf(rowStart, to);
             // The row's own break is inside the selection: show it as a stub past
             // the last glyph, so a fully-selected (or empty) row still reads as
             // selected rather than as a gap.
