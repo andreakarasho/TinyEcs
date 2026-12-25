@@ -22,11 +22,13 @@
     <Project Path="src/TinyEcs.Bevy.Gltf/TinyEcs.Bevy.Gltf.csproj" />
     <Project Path="src/TinyEcs.Bevy.UI.Render/TinyEcs.Bevy.UI.Render.csproj" />
     <Project Path="src/TinyEcs.Bevy.Sdl/TinyEcs.Bevy.Sdl.csproj" />
+    <Project Path="src/TinyEcs.Bevy.Scene/TinyEcs.Bevy.Scene.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TinyEcs.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Audio.Tests/TinyEcs.Bevy.Audio.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Render.Tests/TinyEcs.Bevy.Render.Tests.csproj" />
+    <Project Path="tests/TinyEcs.Bevy.Scene.Tests/TinyEcs.Bevy.Scene.Tests.csproj" />
   </Folder>
   <Folder Name="/external/">
     <Project Path="external/StbTextEdit/StbTextEdit.csproj" />

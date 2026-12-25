@@ -155,6 +155,36 @@ that throws counts as false.
 - Systems without conflicting access run in parallel batches.
 - Batches preserve declaration order.
 
+## Systems on demand
+
+A system that is in no stage and runs when something asks for it: opening a chest, starting a wave, a button of the UI.
+
+```csharp
+SystemId startWave = app.RegisterSystem((Commands commands, Local<int> wave) => { /* ... */ });
+SystemId<int> heal = app.RegisterSystem((In<int> amount, Query<Data<Health>, With<Player>> players) =>
+{
+    foreach (var (_, health) in players)
+        health.Ref.Value += amount.Value;
+});
+
+app.AddObserver<On<Drunk>, Commands>((potion, commands) =>
+{
+    commands.RunSystemWith(heal, potion.Event.Strength);
+    commands.RunSystem(startWave);
+});
+```
+
+- `In<T>`, the first parameter, is what the run was given. For several values take a struct or a tuple.
+- `commands.RunSystem` runs it where commands apply: at the end of the stage, or at an `ApplyDeferred`. It sees what was queued and
+  which events were sent until there, runs alone, and the next one asked for sees its commands. One that always asks for itself never ends.
+- Outside of the app's own systems, `app.RunSystem(id)` and `app.RunSystemWith(id, input)` run it at once, with its commands and observers.
+- `app.RunSystemOnce((Query<Data<Health>> all) => ...)` needs no id: for tests and for setting up.
+- `app.UnregisterSystem(id)` takes it away; to run it is an error then.
+- An id is a small value for a component, a resource or a variable: `struct OnClick { public SystemId Run; }`.
+
+Not as in Bevy: systems return nothing (write to a variable or a resource), an id is no entity, commands do not register systems,
+and there are no cached ones (`run_system_cached`).
+
 ## System parameters
 
 A system can take 0–16 parameters, any order, any supported type.
@@ -373,6 +403,25 @@ before it, or an event seen while that does not hold is gone for the condition:
 .RunIf((EventReader<ScoreEvent> r) => r.HasEvents)
 ```
 
+### `RemovedComponents<T>`
+
+The entities that lost a component since this system last ran, by `Remove` or with the entity itself:
+
+```csharp
+app.AddSystem((RemovedComponents<Burning> removed, Commands commands) =>
+{
+    foreach (var entity in removed.Read())
+        commands.Spawn().Insert(new Smoke { From = entity });
+}).InStage(Stage.PostUpdate).Build();
+```
+
+- Each system sees each removal once, from when it was added to the app on, also when a `RunIf` kept it from running for long (Bevy
+  forgets after two frames). What it has not seen is kept, 8 bytes each: a system that never runs again keeps all.
+- Commands apply at the end of a stage: a later stage sees the removal in the same frame, an earlier one in the next.
+- The entity may be gone, or have the component again. For the value it had, observe `OnRemove<T>`.
+- Types that no system asks for are not recorded.
+- In a parameter of your own that is no `CompositeSystemParam` it sees only what is removed after the first run of its system.
+
 ### States — `Res<State<T>>` / `ResMut<NextState<T>>`
 
 ```csharp
@@ -401,6 +450,33 @@ cmd.Spawn().Insert(new DespawnOnExit<GameState>(GameState.Menu));
 
 It goes with its children when the state is left, after the `OnExit` systems and
 before the next state's `OnEnter` ones.
+
+#### Computed states and sub-states
+
+A **computed state** gives several values one name. A **sub-state** is there only while another state says so, and changes
+freely meanwhile:
+
+```csharp
+enum Screen { Menu, Playing, Paused }
+enum InGame { Yes }
+enum Phase { Setup, Battle, End }
+
+app.AddState(Screen.Menu);
+app.AddComputedState<InGame, Screen>(screen => screen is Screen.Playing or Screen.Paused ? InGame.Yes : null);
+app.AddSubState<Phase, InGame>(inGame => inGame == InGame.Yes ? Phase.Setup : null);
+
+app.AddSystem(SpawnWorld).OnEnter(InGame.Yes).Build();         // not again after a pause
+app.AddSystem(Fight).InStage(Stage.Update).RunIfState(Phase.Battle).Build();
+```
+
+- With null the state is not there: `app.HasState<InGame>()` and `State<InGame>.Exists` are false, `RunIfState` does not hold, `Current` throws.
+- Up to three states to go by, as in `AddComputedState<T, A, B>((a, b) => ...)`. One that is itself not there comes as null. Add them
+  first; it throws otherwise. Let the function go by its arguments alone: when it is called is not promised.
+- `NextState<Phase>` changes a sub-state. Set in the frame in which it begins, it replaces the first value; while it is not there, it does nothing.
+  A computed state cannot be set.
+- All change together, after the frame; with `app.SetState` at once. With such states in the app, everything is left before anything is entered:
+  `OnExit` from the sub-state up to what it depends on, `OnEnter` the other way. Without any, each state is left and entered in turn.
+- A source that changes while the result stays the same is no transition. Bevy runs `OnExit` and `OnEnter` again for one with a single source.
 
 ### `RunIf`
 Gate a system on any system-parameter-driven condition. Multiple conditions
@@ -445,9 +521,10 @@ app.AddSystem((PhysicsParams p) =>
 
 Implement `ISystemParam` directly (`Initialize(App)`, `Fetch(App)`,
 `GetAccess()`) only if you need behavior the composite base can't express.
+Pass each of the three on to every inner param: `Commands` apply only if they got their
+`Initialize`, and `GetAccess` keeps two systems that conflict from running at once.
 
-See `samples/MyBattleground/CompositeParamExample.cs` and the widgets in
-`src/TinyEcs.Bevy.UI/Widgets/` for full examples.
+See the widgets in `src/TinyEcs.Bevy.UI/Widgets/` for full examples.
 
 ## Time
 
@@ -576,6 +653,70 @@ app.AddSystem(Save).InStage(Stage.Last).RunIf(app.OnRealTimer(TimeSpan.FromMinut
 several sets in a parent set, all in one stage, as a set is asked once per stage and each time ticks the timer. For
 several stages, tick a `Time.Timer` in a resource in the first one. Conditions are asked in order until one does not hold, so put the timer first if it is to
 go on regardless of the others.
+
+## Curves
+
+They need no plugin and no renderer.
+
+```csharp
+// From one value to another: float, Vector2, Vector3, Vector4, a colour, and Quaternion the shorter way.
+var opening = new EasingCurve<Vector3>(closed, open, EaseFunction.CubicInOut);
+door.Ref.Translation = opening.Sample(timer.Fraction);
+
+// Along points, from 0 to the number of segments.
+var road = CubicCurve.CatmullRom<Vector3>([a, b, c, d], cyclic: true);
+var place = road.Position(distance % road.Segments.Length);
+var direction = Vector3.Normalize(road.Velocity(distance % road.Segments.Length));
+
+// As in CSS.
+var ease = CubicSegment.BezierEasing(new(0.25f, 0.1f), new(0.25f, 1));
+var y = ease.Ease(0.5f);
+```
+
+- `EaseFunction` has those of Bevy: `In`, `Out` and `InOut` of `Quadratic`, `Cubic`, `Quartic`, `Quintic`, `Sine`, `Circular`, `Exponential`, `Elastic`,
+  `Back`, `Bounce`; `SmoothStep` and `SmootherStep`; `Linear`, `Steps(4, JumpAt.End)`, `Elastic(omega)`. `Sample` limits the time to 0..1.
+- `CubicCurve` makes `CatmullRom`, `CardinalSpline` and `Hermite` (through the points), `BSpline` (near them, smoother), `Bezier` (four points for each segment)
+  and `Linear`. A curve has `Position`, `Velocity` and `Acceleration`.
+- A segment takes the time 1 however long it is, so the speed along the way changes from one to the next.
+
+Not as in Bevy: `ElasticIn`, `ElasticOut` and `ElasticInOut` begin at 0 and end at 1 exactly, where Bevy's formulas miss by up to 1/2000.
+
+Not there: NURBS and Bevy's `Curve` trait with its combinators. Animations have curves of their own, which [take both](animation.md#easings-and-splines).
+A struct of up to four `float`s and nothing else, as a colour, can be the value of all of these when it has the interface `IAnimatable`. That they are `float`s is not checked.
+
+## Bounding shapes and casts
+
+Boxes and round shapes for a quick answer to what may touch, in a game with a renderer or without. They need no plugin.
+
+```csharp
+var player = new Aabb2d(position, halfSize);              // or FromMinMax, FromPointCloud
+var blast = new BoundingCircle(center, 3);
+if (blast.Intersects(player)) { /* ... */ }
+
+// What a ray hits, and how far away.
+float? distance = new RayCast2d(gun, forward, 100).AabbIntersectionAt(player);
+
+// The same for something that has a size itself: how far a ball can go.
+var ball = new BoundingCircle(Vector2.Zero, 0.5f);
+float? free = velocity == Vector2.Zero ? null       // a cast needs a direction
+    : new BoundingCircleCast(ball, position, velocity, velocity.Length() * dt).CircleCollisionAt(blast);
+```
+
+| 2D | 3D |
+|---|---|
+| `Aabb2d`, `BoundingCircle` | `Aabb3d`, `BoundingSphere` |
+| `RayCast2d` | `RayCast3d` |
+| `AabbCast2d`, `BoundingCircleCast` | `AabbCast3d`, `BoundingSphereCast` |
+
+- They have `Intersects`, `Contains`, `Merge`, `Grow`, `Shrink`, `ScaleAroundCenter`, `ClosestPoint`, `TranslatedBy`, `RotatedBy` and `TransformedBy`. To touch
+  is to intersect. None changes itself: a method returns a new one.
+- A cast gives the distance along the ray, 0 when it starts inside, and null for no hit. The direction may have any length but 0.
+- Turned, an `Aabb2d` or `Aabb3d` is the box around the turned box, so it grows with each turn: turn the first one each time.
+- From the renderer: `new RayCast3d(ray.Origin, ray.Direction, 100)` for a `Ray3d` of a camera. The `Aabb` of a mesh is in the space of its
+  entity: `new Aabb3d(aabb.Center, aabb.HalfExtents).TransformedBy(...)`, scaled before. For hits of the triangles see `MeshRayCast` in [render.md](render.md).
+
+It is no physics: nothing keeps things apart. The shapes to draw or to ask (Bevy's primitives) have no `aabb_2d` here.
+Not as in Bevy: `BoundingSphere.ClosestPoint` is right wherever the center is; Bevy 0.20 gives the right point only for a sphere at the origin.
 
 ## Component bundles
 
@@ -774,9 +915,10 @@ space, and a sound starts from its beginning once it is there.
 | `Font` | `.ttf` `.otf` | the renderer |
 | `AudioSource` | `.wav` `.mp3` `.ogg` `.oga` `.opus` `.flac` | the audio plugin |
 | `Gltf` | `.gltf` `.glb` | `GltfPlugin`, which you add |
+| `DynamicWorld` | `.scn` `.json` | `WorldSerializationPlugin`, which you add: see [scene.md](scene.md) |
 
 - Ask for `Res<AssetServer>`: several systems may load at the same time. Outside of systems it is `app.GetResource<AssetServer>()`.
-- The same path gives the same handle, and the file is read once. Write a path as the file is called, also in upper and lower case.
+- The same path gives the same handle, and the file is read once. Write a path as the file is called, also in upper and lower case. `GetPath(handle)` gives it back.
 - A path that leaves the folder is not loaded, whether with `..` or as a full path. Links in the folder are followed.
 - Handles are not counted: `server.Value.Unload(tree)` frees the image, also while it is loading. What shows it draws nothing then. `Load` reads it anew, and gives another handle.
 
@@ -810,7 +952,7 @@ app.AddSystem((EventReader<AssetLoadedEvent<Image>> loaded, EventReader<AssetLoa
 ```
 
 `Load` does not throw for a file that is missing or damaged. That goes to `App.ReportError` once, beside the event and the state. The file stays
-failed: `Unload` it to try again. `Load` throws only for a type that has no loader at all.
+failed: `Reload` tries it again. `Load` throws only for a type that has no loader at all.
 
 For a loading screen, give an `AssetGroup` to each `Load`:
 
@@ -834,6 +976,91 @@ app.AddSystem((Res<AssetGroup> level, ResMut<NextState<Screen>> next) =>
 .InStage(Stage.Update).RunIfState(Screen.Loading).Build();
 ```
 
+### Files that change
+
+While you make a game, let it follow the files on the disk:
+
+```csharp
+app.AddPlugin(new AssetPlugin { FilePath = "Content", WatchForChanges = true });   // off without it, as in Bevy
+```
+
+Once a file has not changed for 0.3 seconds it is read again, on the threads of the server. What was made of it takes the place of the old under the same handle, so all that has the handle shows
+the new one. `server.Value.Reload("tree.png")` does the same by hand, without watching.
+
+- A file that is damaged now leaves the old one, and is reported. One that is locked, as somebody writes it, is tried again for some 3 seconds. One that had failed comes under the handle that it had.
+- Its state stays `Loaded`. There is no other `AssetLoadedEvent`, but an [`AssetEvent`](#events-of-assets).
+- The function given to the first `Load` runs again. What the game itself has changed in the asset with `GetMut` is lost.
+
+| | what follows |
+|---|---|
+| `Image` | all that shows it, also with another size: sprites, tile maps, materials, the UI, a sky and the light from it. A `TextureAtlasLayout` is yours to change. |
+| `Shader` | the materials that use it, and those whose shaders import it. One that does not compile is reported, and what uses it is not drawn until it is right. |
+| `Font` | `Text2d` and the UI, laid out anew |
+| `AudioSource` | what begins to play from then on. A sound that plays goes on with the old one. |
+| `DynamicWorld` | each `DynamicWorldRoot` replaces what it has spawned. What `WriteToWorld` has spawned stays. |
+| `Gltf` | meshes, materials, pictures and animations. For its nodes see [models](render.md#models). It follows the `.bin` files and pictures that it names, too. |
+
+- It is for the time in which you make the game: leave it off in what you give to others. The folder has to be there, and links in it are followed when loading, but not watched.
+- When so many files change at once that the system cannot tell of all, that is reported: call `Reload` for those that you miss.
+
+### Parts of a file
+
+A `.gltf` or `.glb` file has many assets in it. Each has a label, and can be loaded by itself:
+
+```csharp
+Handle<Mesh> crown = server.Value.Load<Mesh>("tree.glb#Mesh0/Primitive0");
+Handle<StandardMaterial> bark = server.Value.Load<StandardMaterial>(GltfAssetLabel.Material(0).FromAsset("tree.glb"));   // "tree.glb#Material0"
+```
+
+| label | what it is |
+|---|---|
+| `Scene0` | `GltfScene`, for a `GltfSceneRoot` |
+| `Mesh0/Primitive0` | `Mesh` |
+| `Material0`, `DefaultMaterial` | `StandardMaterial` |
+| `Texture0` | `Image`, when a material of the file shows it |
+| `Animation0` | `AnimationClip` |
+
+- The file is read once, for all its parts and for `Load<Gltf>("tree.glb")`, and all that is in it comes with it. `Unload` of that `Gltf` frees all of them.
+- When several primitives of a file are the same mesh, or textures the same picture, their labels are one asset with one handle. If they are not the same any more when the file is read again, one label keeps the handle, and the others get new ones:
+  what had the handle from another label shows the wrong one until you `Load` that label again. This does not happen to a label that was asked for before the file was there.
+- A file whose name has a `#` goes first: `Load<Image>("a.glb#b.png")` is that file when it exists.
+- `GetPath` of a material of a model gives such a path, so a [scene](scene.md) can be saved with it.
+- A label that is not in the file fails, and the message says which there are.
+- Nodes, meshes and skins, which are assets in Bevy, are lists of the `Gltf` here. `Material0` is what Bevy calls `Material0/std`.
+
+### Folders
+
+```csharp
+Handle<LoadedFolder> level = server.Value.LoadFolder("levels/first", group);
+
+if (server.Value.IsLoadedWithDependencies(level) && folders.Value.TryGet(level, out var folder))   // Res<Assets<LoadedFolder>> folders
+    foreach (var file in folder.Handles)                 // in the order of their paths
+        if (file.TryTyped<Image>(out var image))
+            pictures.Add(image);
+```
+
+- It has all files in it and in the folders below. Each is loaded as the type that got the last loader for its extension; files without one are left out, and hidden ones.
+- `IsLoadedWithDependencies` says that all that the loader of a file has asked the server for is there, and what those have asked for: of a folder its files, of a `DynamicWorld` the files that it names. When one of them
+  fails it stays false. The group counts the folder and each file, and is done then too.
+- With `WatchForChanges` the folder gets files that come and loses those that go. A file that is gone stays loaded until you `Unload` it.
+
+### Events of assets
+
+```csharp
+app.AddSystem((EventReader<AssetEvent<Image>> events) =>
+{
+    foreach (var e in events)
+        if (e.Kind == AssetEventKind.Modified && e.Handle == tree)
+            Console.WriteLine("The tree looks different now");
+})
+.InStage(Stage.Update).Build();
+```
+
+`Added`, `Modified` and `Removed` tell of every asset in the `Assets<T>` of the app, whether a file brought it or your code: `GetMut` is `Modified`, each time. `LoadedWithDependencies` tells of files alone,
+and again after each time they are read. As any event they are read from the next stage on. The first system that reads the events of a type gets `Added` for all that is there already, which Bevy does not do;
+one that is added to the app later than that does not.
+Bevy's `Unused` is not there, as handles are not counted. While nothing reads the events of a type they are not made.
+
 ### A loader of your own
 
 It gets the full path, runs on any thread, and throws when it cannot read the file:
@@ -847,6 +1074,23 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
 - A loader for an extension that has one takes its place, as for a font with a gap between its lines: `app.RegisterAssetLoader(path => Font.FromFile(path, lineGap: 2), "ttf")`, after the plugin that
   brings the other.
 - When an asset brings others of several types, return a function instead: it runs alone on the thread of the app and may add to every `Assets<T>`. A second function takes them away for `Unload`.
+- Better give those labels. Then they can be loaded one by one, keep their handles when the file is read again, and go with it by themselves:
+
+```csharp
+app.RegisterLabeledAssetLoader<Level>(context =>
+{
+    var lines = File.ReadAllLines(context.Path);
+    return () =>                                                       // alone, on the thread of the app
+    {
+        for (var i = 0; i < lines.Length; i++)
+            context.AddLabeledAsset($"Line{i}", new Line(lines[i]));   // Load<Line>("first.level#Line0")
+        return new Level(lines);
+    };
+}, unload: null, "level");
+app.AddResource(new Assets<Line>());
+```
+
+- `context.AddLoaderDependency(path)`, before a second file is read, lets the asset follow that one too.
 
 ### When it happens
 
@@ -859,8 +1103,43 @@ app.RegisterAssetLoader<Level>(path => new Level(File.ReadAllLines(path)), "leve
   one file comes in each frame, and none took longer than 5 milliseconds. A model counts as one file, with all its pictures.
 - A frame in which nothing arrives allocates nothing, also when it asks for the same path again without a second argument.
 
-**Not there:** loading again when a file changes, processed assets and `.meta` files, files from the web or from archives, a part of a file by its label (`#Scene0`), whole folders, assets that wait for others,
-and Bevy's `AssetEvent`, which also tells of assets that you add or change yourself.
+**Not there:** processed assets and `.meta` files, files from the web or from archives, and handles that are counted.
+
+## Diagnostics
+
+Values that are measured again and again: how long frames take, how many entities there are, and your own.
+
+```csharp
+app.AddPlugin(new FrameTimeDiagnosticsPlugin());      // fps, frame_time, frame_count
+app.AddPlugin(new EntityCountDiagnosticsPlugin());    // entity_count
+app.AddPlugin(new LogDiagnosticsPlugin());            // writes all to the console, once a second
+
+app.RegisterDiagnostic(new Diagnostic("game/path_finding") { Suffix = "ms" });
+app.AddSystem((ResMut<DiagnosticsStore> diagnostics) =>
+{
+    var start = Stopwatch.GetTimestamp();
+    FindPaths();
+    diagnostics.Value.AddMeasurement("game/path_finding", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+}).InStage(Stage.Update).Build();
+
+app.AddSystem((Res<DiagnosticsStore> diagnostics) =>
+    Show(diagnostics.Value.Get(FrameTimeDiagnosticsPlugin.Fps)?.Smoothed)).InStage(Stage.Last).Build();
+```
+
+```text
+frame_time  :    6.941000ms (avg 6.944127ms)
+fps         :  144.071000   (avg 144.006000)
+frame_count : 1874.000000
+entity_count:  212.000000   (avg 210.350000)
+```
+
+- A `Diagnostic` has its last `Value`, the `Average` of the last 120 (`MaxHistoryLength`), `Smoothed`, which is calm enough to show, and the values themselves by index.
+- A value for a path that nobody registered, or whose diagnostic has `IsEnabled = false`, is ignored.
+- Frame times go by the clock of the host (`Time.Real`), also while the game is paused. The host has to write `Time`, see [Time](#time).
+- `LogDiagnosticsPlugin` has `WaitDuration`, `Filter` and `WriteLine`. The first two can be changed later: `ResMut<LogDiagnosticsState>`.
+- How long each system of a stage and each [on demand](#systems-on-demand) takes: run with the environment variable `TINYECS_PROFILE=1` (`SystemProfiler`).
+
+Not as in Bevy: paths are strings, there is no `Diagnostics` parameter, and nothing about the processor and the memory of the machine.
 
 ## Troubleshooting
 

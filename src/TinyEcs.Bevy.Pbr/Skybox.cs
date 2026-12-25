@@ -74,6 +74,9 @@ internal sealed unsafe class SkyboxDrawer : IDrawer, IDisposable
 	// Of Sky in the shader: a struct there ends at a multiple of 16.
 	private const int SkySize = 64;
 
+	/// <summary>Of <see cref="RenderSteps.Queue"/>: finds the cameras with a sky.</summary>
+	public static readonly SystemSet Queued = new("queue:skies");
+
 	private readonly RenderDevice _device;
 	private readonly PipelineCache _pipelines;
 	private readonly GpuImages _images;
@@ -114,7 +117,18 @@ internal sealed unsafe class SkyboxDrawer : IDrawer, IDisposable
 		render.Own(new SkyboxDrawer(render, app.GetResource<Assets<Shader>>().Add(new() { ImportName = "tinyecs::skybox", Source = ShaderSource })));
 		app.AddSystem((Query<View<Skybox>> skies, RenderRes<SkyboxDrawer> drawer) => drawer.Value.Extract(skies)).InStage(RenderStages.Extract).Build();
 		render.App.AddSystem((Res<SkyboxDrawer> drawer, Res<ExtractedViews> views, Res<RenderPhases> phases) => drawer.Value.Queue(views.Value.Views, phases.Value))
-			.InStage(RenderSteps.Queue).Build();
+			.InStage(RenderSteps.Queue).InSet(Queued).Build();
+	}
+
+	/// <summary>Whether a view has a sky, once they are <see cref="Queued"/>.</summary>
+	public bool Shows(int view)
+	{
+		foreach (var shown in _shown)
+		{
+			if (shown.View == view)
+				return true;
+		}
+		return false;
 	}
 
 	private void Extract(Query<View<Skybox>> skies)

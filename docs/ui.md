@@ -68,6 +68,8 @@ foreach (var (e, node) in nodes)
 }
 ```
 
+[Animations](animation.md#any-other-component) of a layout component mark it themselves.
+
 Structural edits ticks cannot see are covered by observers the plugin
 registers: `OnRemove<Node>`, `OnRemove<T>` for every other layout component,
 and `OnInsert`/`OnRemove<Parent>` (add-child and reparent); each marks its
@@ -98,6 +100,13 @@ was last emitted under, so a node that moved or died leaves that root's stream.
 Every other root replays the declarations it recorded last time straight into
 the engine. `MarkLayoutDirty()` and a surface / `UiScale` change re-walk every root.
 `SystemProfiler.LayoutReplayed` counts the replayed roots.
+
+A pass over flex boxes, absolute elements and texts allocates nothing once it is warm, however many of
+them changed. A `Display.Block` or `Display.Grid` element in which something changed does, each time: with 20 children
+about 20 KB a block and 70 KB a grid. So does a surface in each frame in which its size changes, about 55 KB. These are of a debug build.
+
+What a tree was before does not show in its layout: it is that of a new one. `A_tree_that_changed_lays_out_as_a_new_one` holds this for
+random trees of all kinds. Percents and texts that wrap cost no more than other nodes.
 
 A skipped frame leaves the retained layout tree, `LastCommands` and every
 `ComputedNode` untouched, so hit-testing and pointer events stay live;
@@ -172,8 +181,31 @@ public struct Node
 ```csharp
 Val.Auto                // size to content
 Val.Px(16)              // pixels
-Val.Percent(50)         // % of parent
+Val.Percent(50)         // % of the parent inside its padding, whatever else is in it
+Val.Grow                // what the parent has left
+Val.Vw(50)              // % of the surface's width; Vh of its height, VMin and VMax of its smaller and larger side
 ```
+
+### Percents, shrinking and texts
+
+As in CSS and Bevy, `Percent` is a part of the whole parent, not of what its siblings and gaps leave. For that there is `Grow`.
+When a row or a column is too small for its children, those with a `FlexShrink` above 0 give way. `FlexShrink` is 0 unless you set it, but
+for a node with a percent along the row or column it is 1 (in Bevy it is 1 for all):
+
+| In a row of 400 px | They get |
+|---|---|
+| four of 25 %, `Gap` 10 | 92.5 px each: 430 px do not fit, all four shrink |
+| 100 px and 100 % | 100 and 300 px |
+| 100 px and 50 % | 100 and 200 px |
+| 100 px, 50 % and `Grow` | 100, 200 and 100 px |
+
+- Rows in percent of the height of a list that scrolls shrink into it too. With `FlexShrink = 0` they keep their height, and the list scrolls.
+- The `Text` of a node wraps to what the other children of the node leave, but gets no narrower than its longest word. A word longer than the whole node breaks
+  within it. Chinese and Japanese break behind each letter.
+- A node of `Auto` width with a `Text` does not shrink by itself: beside a button in a row that is too short the text stays in one line and goes over the edge. Give the node `FlexShrink = 1`,
+  `Width = Val.Grow` or a `MaxWidth`. A column has to stretch it (`AlignItems.Stretch`), or it needs a `MaxWidth` there too. In Bevy it wraps by itself in both.
+- Percents of a parent as wide as its content: the parent is measured as if they were `Auto`, then they are parts of that. 100 % is as wide as the widest, as in a menu; two of 50 % may have to wrap.
+- Roots that are not `Absolute` stand beside each other in a row, the surface: two of 100 % get half of it each.
 
 ### `UiRect`
 
@@ -209,11 +241,17 @@ new Node
 | `BackgroundColor` | Solid fill behind the node.                               |
 | `BorderColor`     | Border stroke color (width comes from `Node.Border`).     |
 | `BorderRadius`    | Per-corner radius. Use `BorderRadius.All(r)` for uniform. |
-| `Outline`         | Outset stroke outside the border.                         |
-| `BoxShadow`       | Drop shadow (offset / blur / spread).                     |
+| `Outline`         | A line around the node, `Offset` px outside of the border. Takes no room, follows `BorderRadius`, and the node's own clip does not cut it. `Width` 0 shows nothing. |
+| `UiGradient`      | Gradients over the background, the first on top: linear, `Radial` or `Conic`. `ColorSpace` says what the colours between the stops are mixed in: `Srgba`, as in CSS, unless set, or `Oklaba`, `Oklcha`, `LinearRgba`, `Hsla`, `Hsva`. Those with a hue have a `Long` one that goes the other way round. |
+| `BorderGradient`  | Gradients in the border, over the `BorderColor` or without one. The width comes from `Node.Border`. |
+| `BoxShadow`       | Drop shadow (offset / blur / spread). `More` has further ones, each behind those before it. |
 | `BackdropBlur`    | Blurs what is painted behind the node, inside its box.    |
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
+| `TextShadow`      | The text once more under itself, moved and in one colour (`TextShadow.Default` is Bevy's). |
+| `Underline`, `Strikethrough` | Tags: a line under or through the `Text`, where its font has it, in the `TextColor` or in the colour of an `UnderlineColor` or a `StrikethroughColor`. It is in the shadow, too. |
+| `TextBackgroundColor` | A colour behind each line of the `Text`, as wide as that line. |
+| `ViewportNode`, `MaterialNode<T>` | What a camera shows, or a shader of your own: [render.md](render.md#the-ui). |
 
 `TextWrap` says where text breaks: `Words` (the default), `Newlines` (at newlines only, CSS `pre`: a
 line too long for its box sticks out of it) or `None`.
@@ -226,6 +264,98 @@ line too long for its box sticks out of it) or `None`.
 **Caveat:** the layout engine only z-sorts floating elements, so z-index is currently
 respected on `PositionType.Absolute` nodes. Non-absolute siblings stack in
 tree declaration order.
+
+### `UiTransform`
+
+Moves, turns and scales a node with its children, after the layout: the node keeps its room, and nothing around it moves.
+
+```csharp
+commands.Entity(card).Insert(new UiTransform { Rotation = 0.1f, Scale = new(1.2f) });   // radians, clockwise
+commands.Entity(panel).Insert(UiTransform.FromXY(Val.Percent(-100), Val.Px(0)));        // out to the left
+
+app.AddSystem((Query<Data<UiTransform>, With<Spins>> spinners, Res<Time> time) =>
+{
+    foreach (var (entity, transform) in spinners)
+    {
+        transform.Ref.Rotation += time.Value.Delta;
+        spinners.SetChanged<UiTransform>(entity.Ref);
+    }
+})
+.InStage(Stage.Update).Build();
+```
+
+As in Bevy it scales, then turns, both around the middle of the node, and then moves by `Translation`, whose percent are of the node's own
+size. `new UiTransform()` changes nothing; `default(UiTransform)` has scale 0, and shows nothing.
+
+- **Painting, clips and the pointer** all go by it: a turned scroll box cuts what is in it along its turned edges, and clicks, the wheel,
+  sliders, scrollbars, text fields and fingers work where the node is shown. A `Popover` goes to where its anchor is shown, and a screen reader hears of the upright box around it.
+- `UiRenderPlugin` keeps what is only moved on whole pixels. What is turned or scaled has smooth edges, and letters that are made in their
+  own size: scaled up a lot they are soft, as in Bevy. Use the size of the font, or `UiScale`, for large text.
+- **For your own code**: `ComputedNode` and `UiLayoutContext.TryGetElementBoundingBox` give the box of the layout. `ComputedNode.Transform` is
+  what moves it, null without any; `ComputedNode.Contains` and `UiLayoutContext.ToElement` take a point of the surface.
+  `UiLayoutContext.TryGetElementBounds` gives the upright box around what is shown.
+- Another renderer finds the same in `RenderCommand.Transform`, also of a `ScissorStart`.
+- A `UiMaterial` is cut by a turned box around it only when its shader asks `ui_shape`. An `IUiPainter` gets the upright box around its node
+  and does not turn. Popovers and dragged windows go by the layout.
+
+### `Visibility`
+
+```csharp
+commands.Entity(panel).Insert(Visibility.Hidden);
+```
+
+The same component as in the world. A hidden node keeps its room, but nothing of it is painted, and no pointer, no Tab and no screen reader finds it. Nor what is in it, but for a node that
+is `Visible` itself. Write it in place: no `SetChanged` is needed. `Display.None` takes the room away as well.
+The `ComputedNode` of a hidden node has its box, and `int.MinValue` as its `PaintOrder`. One of which nothing can be seen,
+as it is scrolled away, off the surface or outside a clip, has its box too (from the first time that it was seen), and `int.MinValue + 1`: no pointer finds it, but Tab and
+screen readers do.
+
+### `GhostNode`
+
+An entity in the tree that the layout passes over: the nodes below it are laid out as if they were children of the node above it. It keeps together what comes and goes, without a box:
+
+```csharp
+var results = commands.Spawn().Insert(new GhostNode());   // no Node
+commands.AddChild(list, results.Id);                      // its children are rows of the list
+```
+
+A `Visibility` on it counts for all of them. Under a ghost without a parent they are roots, on the surface of its `UiTargetCamera`.
+In Bevy it is behind a feature that is off by default.
+
+### `OverflowClipMargin`
+
+A field of `Node`: where a node with an `Overflow` cuts what is in it.
+
+```csharp
+new Node { Overflow = Overflow.Clip, OverflowClipMargin = OverflowClipMargin.ContentBox.WithMargin(4) }
+```
+
+It is counted from the inside of the border (`PaddingBox`, the default), from the inside of the padding (`ContentBox`), or from the edge of the node (`BorderBox`). A border that is paint only,
+as it is without `BorderInLayout`, takes no room: then the default is the edge of the node. What shows in the margin is under the pointer, too.
+
+### `UiTargetCamera`
+
+A root node with it is laid out in the size of what that camera shows, and painted there; its children go with it. So a UI is in a second window, in one half of a
+split screen, or in an image. It needs `UiRenderPlugin`.
+
+```csharp
+var right = commands.Spawn().Insert(new Camera2d())
+    .Insert(new Camera { Order = 1, Target = new() { Window = secondWindow } }).Id;
+commands.Spawn()
+    .Insert(new Node { Width = Val.Percent(100), Height = Val.Px(30) })   // as wide as the second window
+    .Insert(new UiTargetCamera(right));
+```
+
+- **Without one** a root is painted over all of `UiRenderPlugin.Target`, whichever cameras draw there. Bevy takes a default camera and its viewport.
+- **Places** are from the top left of what the camera shows: `ComputedNode.Position` with `ComputedNode.Camera`, and `RenderCommand.Camera` for a renderer of your own.
+  `Vw` and `Vh` are parts of it. `UiScale` and `UiZoom` are for all. The media queries of a page go by the size of the main surface.
+- **The mouse and the fingers** are on the UI of the window that they are in. Where two of them lie over each other, the camera of the higher `Order` with something at
+  that place has the pointer, then the UI without a camera; until a button that went down there is up it stays. There is one hovered element, and one focus. The arrows
+  move the focus only inside of one surface, Tab through all.
+- **The UI of a camera that draws to an image** is under no pointer, but for the events of picking in a [`ViewportNode`](render.md#a-camera-in-a-node).
+- All UI of a window is painted after its last camera, and that with a camera after that without one. In Bevy a camera of a higher order covers it. That of an image is painted after the last camera that draws to it.
+- While the camera is not active, or gone, or its window has no size, the nodes are not there.
+- **A host of its own** fills `UiSurface.Cameras` before the layout, and sets `UiLayoutContext.PointerCamera` and `MouseOrigin` with the pointer.
 
 ## Bundles
 
@@ -355,10 +485,12 @@ point, ranked by `ComputedNode.PaintOrder` (render-command index: z, then tree
 order). A pick surface is an element that paints — `UiCustom` (even with null
 `Data`), `BackgroundColor` or `Text` — or is tagged `UiContainsByBounds`. Bare
 layout nodes and image/border-only elements are NOT surfaces (tag them
-`UiContainsByBounds` to make their box hit). It also drops elements under a
-`Display.None` ancestor and clips by `Overflow.Scroll/Clip` ancestors; an
+`UiContainsByBounds` to make their box hit). A node whose background turns transparent, with nothing else painted,
+is not hit any more: tag it `UiPickable`. Buttons, checkboxes, radio buttons, sliders, list items, tabs, menu
+items and their buttons, `TextInput` and what has a `UiHoverTint` have that tag by themselves. The pick also drops elements under a
+`Display.None` ancestor and clips by the boxes of `Overflow.Scroll/Clip` ancestors, not by their round corners; an
 `Absolute` float escapes ancestor clips unless it carries `ClipToParent`,
-matching what the renderer draws.
+matching what the renderer draws. What a `BorderRadius` cuts off a node is not hit.
 
 A painted element blocks whatever is behind it whether or not it is
 interactive. The `Interaction` target is the nearest `Interaction`
@@ -379,7 +511,7 @@ app.GetResource<UiLayoutContext>().PixelHitTest =
     (ulong entity, object? customData, Vector2 pos, in ComputedNode box) =>
         box.Contains(pos) && MySpriteIsOpaqueAt(customData, pos, box);
 ```
-It is called for every surface that is not `UiContainsByBounds`, with the
+It is called for every surface that is not `UiContainsByBounds`, with a position in the space of the box and the
 element's `UiCustom.Data`, and owns the whole test (bounds included, so it may
 widen the box). `false` lets the pick fall through to what is behind.
 
@@ -416,6 +548,31 @@ s.LogicalSize  = new Vector2(1280, 720);   // what your code positions in
 s.PhysicalSize = new Vector2(2560, 1440);  // backing framebuffer (for HiDPI)
 ```
 
+### Fingers
+
+With `UiRenderPlugin` and the fingers of a touch screen in `Touches` (with SDL
+`SdlWindowPlugin { Touch = true }`, see [render.md](render.md#touch)) the UI works with a finger as
+with the left button of a mouse: it taps, moves windows and sliders, drags scrollbars, puts the caret
+into a text and selects in it. Elements get the same events. What is different:
+
+- **Dragging scrolls.** A finger that moves more than 8 px in a box that has something to scroll that
+  way scrolls it, with what is in it under the finger. The press is given up: there is no
+  `UiClick`. So a text field gets the focus by the tap, not already by the press. A slider and the text that is being edited keep the drag, and so does a gesture that
+  holds the `UiGestureGate`: claim it at the press if you drag something of your own in a scroll box.
+  A window whose list is dragged stays where it is. It does not go on by itself after the finger is lifted.
+- **One finger at a time.** The first one that is put down on an element is the pointer until it is
+  lifted, and others do nothing. One that is put down where no element is only closes popups and ends the
+  editing of a text: with a thumb on the world, the other hand can use the buttons. For all fingers at once
+  there are the `PointerPress`, `PointerDrag` ... of [picking](render.md#picking).
+- **Nothing hovers** once the finger is lifted: an element gets its `UiOut`, until the mouse is used again.
+- The game sees no mouse. A game that reads `Touches` skips each finger that went down on an element:
+  `Res<UiFinger>` says it with `IsOnUi(touch.Id)`, for all fingers, and still in the frame in which one is lifted.
+
+A gesture of your own that reads the raw mouse takes the system parameter `UiMouse` instead of
+`Res<MouseInput>`: its `Value` is the mouse, or what the finger does as one. A host without
+`UiRenderPlugin` adds `UiFingerPlugin`, and says which `Window` is that of the UI. Bevy has no scrolling
+by a finger.
+
 ## `UiScale`
 
 Global multiplier applied to every pixel-typed `Val` before layout, plus to
@@ -442,7 +599,11 @@ one to the other, when it feeds the pointer; it is `(1, 1)` by default:
 ```csharp
 ctx.MouseToLayout = new Vector2(uiScale.Value);
 pointer.Position  = mouse.Position * ctx.MouseToLayout;
+ctx.IsMouseOutside = !mouse.IsInside;   // nothing is under the mouse then, and hover ends
 ```
+
+A host with several windows also sets `InputFocus.IsKeyboardElsewhere` while another of them than the UI's has the keyboard: the UI then gets no keys and no characters, and the focused
+entity stays focused. A press in another window blurs a text field, as one on the bare canvas does.
 
 `UiRenderPlugin` does this, for `UiScale` and `UiZoom`. A host that feeds the mouse itself does it
 in `InputPlugin.FeedStage`; if it feeds in `Stage.First`, set `UiScale` before that, not after it.
@@ -530,9 +691,10 @@ public struct ComputedNode
 {
     public Vector2 Size;
     public Vector2 Position;
-    public Vector4 Padding;
-    public Vector4 Border;
     public uint    ElementId;
+    public int     PaintOrder;
+    public Matrix3x2? Transform;   // of a UiTransform, else null
+    public ulong   Camera;         // of a UiTargetCamera, else 0
 }
 ```
 
@@ -628,7 +790,7 @@ button.Insert(new MenuButton()).Observe((On<MenuOpen> t, Commands c) =>
 - `UiPickable` — a node that paints nothing but must be a pick surface at its
   own paint position (an invisible hit / drag area): the plugin inserts an empty
   `UiCustom` (renderers skip null-data custom commands; a host `PixelHitTest`
-  sees null data and should answer by bounds).
+  sees null data and should answer by bounds). Controls and what has a `UiHoverTint` get it by themselves.
 - `UiControl` bundle — the usual in-window control: `Interaction`,
   `UiNoWindowDrag` and `UiContainsByBounds`.
 - `UiHoverTint` also shows `Hover` on a `Focused` entity (keyboard navigation).
@@ -712,6 +874,56 @@ filtered `IsPressed` / `IsPressedOnce` / `IsReleased`, the unfiltered
 letter) drops the frame's typed text. All marks clear in `Update`. A host whose
 own input adapter owns a `KeyboardInput` registers THAT instance before adding
 the plugin (`InputPlugin` never overwrites one), so consumes are shared both ways.
+
+`InputFocusVisible { Value }`, a resource, says whether to draw a frame around the focused
+element: true once Tab or a direction moved the focus, false again when an element is pressed.
+The library draws none.
+
+### Arrows and gamepads (`DirectionalNavigationPlugin`)
+
+Moves the focus to what lies in a direction, with the arrow keys, the d-pad and the left stick.
+No other plugin adds it: a game that uses arrows and the pad for itself does not want it all the
+time.
+
+```csharp
+app.AddPlugin(new UiFocusPlugin());
+app.AddPlugin(new DirectionalNavigationPlugin());
+
+commands.Spawn().InsertBundle(new UiNodeBundle(node)).InsertBundle(new UiControl())
+    .Insert(new Button()).Insert(new TabIndex(0)).Insert(new AutoFocus());   // the first of the menu
+```
+
+- It goes to every element with a `TabIndex` of 0 or more, or with `AutoDirectionalNavigation`,
+  which Bevy asks of all. Not to hidden and disabled ones, nor out of an open `UiModal` or a modal
+  `TabGroup`. What it finds is scrolled into view.
+- **While nothing has the focus nothing moves**, and the game gets the keys. While an element has
+  it, the arrows are consumed, unless it has `UiFocusPassthrough`; then this plugin does nothing.
+- Held down it goes on after 400 ms, every 100 ms, also while the game is paused.
+- A widget keeps the arrows it uses (`UiKeyCapture`): of a list, a slider, tabs. Tab leaves it. As a
+  pad has no Tab, it moves a slider along its axis, a list or a menu up and down, and a `RadioGroup` or
+  `TabList` that has the focus itself along its `FlexDirection`, and leaves them in the other directions.
+- A focus that nobody sees is none: while the element is hidden or behind an open `UiModal`, this
+  plugin does nothing, and the game gets the arrows. What a widget does with its own keys stays as it is without the plugin.
+- The south button (A) sends a `UiClick`. The east one (B) closes an open menu that has the focus.
+  Otherwise "back" is up to the game, which reads `Gamepad` as always; the pad has no "consume", so a
+  game that also jumps with A asks `InputFocus` first.
+
+The nearest element is found as in Bevy, by the gap between the two and how straight it lies.
+`AutoNavigationConfig` has Bevy's three settings (`MinAlignmentFactor`, `MaxSearchDistance`,
+`PreferAligned`). Where that is not what you want, say the way yourself; it goes first, unless what it
+leads to is gone, hidden or disabled:
+
+```csharp
+map.Value.AddLoopingEdges([play, options, quit], CompassOctant.South);   // ResMut<DirectionalNavigationMap>
+map.Value.BlockEdge(quit, CompassOctant.East);
+```
+
+To move it with other keys, take the system parameter `AutoDirectionalNavigator` and call
+`Navigate(CompassOctant.NorthEast)`: it knows eight directions.
+
+What differs from Bevy: there the keys and buttons are in an example only; here they are in the plugin.
+Bevy does not skip what is disabled, and among elements that are equally near it takes any; here it is the one
+whose middle is nearer. A d-pad that is held along a row stops at a slider that lies the same way, and changes it.
 
 ## Text editing (`UiTextEditPlugin`)
 
@@ -831,6 +1043,63 @@ Companions:
   `SetSize`, `HideChildren`, `ShowChildren`, `Hidden`) that mark
   `SetChanged<Node>` only on a real change.
 
+## Accessibility (`UiAccessibilityPlugin`)
+
+What a screen reader needs to know of the UI, as Bevy has it from AccessKit. **There is no backend yet that speaks to a screen
+reader**: this is the part before one, and for tools and tests that look for an element by its name.
+
+```csharp
+app.AddPlugin(new UiAccessibilityPlugin());
+app.GetResource<AccessibilityRequested>().Value = true;   // a backend does this when somebody listens
+
+commands.Spawn().Insert(new Node()).Insert(new Button()).Insert(new UiImage { ImageData = cog })
+    .Insert(new AccessibleLabel("Settings"));                                       // a picture says nothing by itself
+commands.Spawn().Insert(new Node()).Insert(new Text("Level 3")).Insert(new Label());   // read on its own
+commands.Spawn().Insert(new Node()).Insert(new AccessibleLabel("Health"))
+    .Insert(new AccessibilityNode { Role = AccessibilityRole.ProgressIndicator, Value = "70%" });
+```
+
+`AccessibilityTree.Elements` lists what there is after each layout, each element before those in it: entity, parent, role, label, value,
+states, box, and the numbers of a slider. `Version` goes on when something of it changed, `Focus` is the element with the keyboard.
+Nothing of it is made while `AccessibilityRequested` is false, and a frame without a change allocates nothing.
+
+- **What is in it** without your help: the widgets, `Button`, text fields, dialogs (`UiModal`), and what has one of the three components
+  above. Else a `Node` is left out, and what is in it belongs to the next one above. So is all under `Display.None`.
+- **Behind a dialog**: what is behind an open `UiModal` is listed like the rest; the dialog has the state `Modal`, by which a reader knows. An `ActionRequest` for what is
+  hidden or behind it does nothing.
+- **Its name** is its `AccessibleLabel`, else the text of its `CheckboxLabel`, else, for what is pressed, the texts in it. A page takes
+  `aria-label`, then `<label>`, `alt` of an `<img>`, `title` and `placeholder`.
+- **Password fields** have no value.
+- **What a screen reader asks for** comes as an event: `ActionRequest { Target, Action, Value }`. `Click` is a `UiClick`, `Focus` sets the
+  `InputFocus`, and `Increment`, `Decrement` and `SetValue` are a `ValueChange<float>` of a slider, as from its keys.
+- **Unlike in Bevy** the tree is one resource and not a component of AccessKit on each entity; pictures without a name are left out;
+  `AccessibleLabel` needs no `AccessibilityNode`.
+
+## Compared with Bevy 0.20
+
+What `bevy_ui` has under another name or in another shape:
+
+| Bevy | Here |
+|---|---|
+| `UiGlobalTransform` | `ComputedNode.Transform`. |
+| `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB unless `ColorSpace` says otherwise (Bevy's default is `Oklaba`), and premultiplied, as in CSS. |
+| `BoxShadow` with a list | `BoxShadow`, with the others in `More`. Of Bevy's the last is on top, here the first, as in CSS. |
+| `BorderColor` with four sides | `BorderColor`, and `BorderSideColors` where they differ. |
+| `BorderRadius` in `Node` | A component, in px, round only. |
+| `ImageNode`, `NodeImageMode` | `UiImage` with a `UiImageDraw`. |
+| `TextLayout`, `LineHeight`, `LetterSpacing` | `TextWrap`, `TextJustify`, `TextSpacing`. |
+| `OverrideClip`, `FixedNode` | An absolute node is not clipped, unless it has `ClipToParent`; one without a parent is a root. |
+| `IgnoreScroll` | `Node.Sticky` is the nearest: it scrolls along until it reaches the edge given by `Left` or `Top`, and only as far as its parent goes. One at the very start of the content never moves, as with `IgnoreScroll`; elsewhere there is no way to ignore the scroll but an absolute element, which has no room in the flow. |
+
+Not there:
+
+- `IsDefaultUiCamera`: what names no camera is painted to `UiRenderPlugin.Target`.
+- `Okhsla` for gradients, elliptic corners, `OuterColor`.
+- `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
+- One axis that is clipped alone: a clip cuts both. In markup pages: `overflow-clip-margin`, and more than the first `box-shadow`.
+- A line or a background for a part of a text, or for a text field that wraps: they are for a whole `Text`. A `Text2d` has none, as it is painted by other code. Images in a text.
+- Widgets in the UI of a camera that a `ViewportNode` shows: that UI gets the events of picking alone.
+
 ## Upgrading: renamed names
 
 The layout names no longer say which library solves the layout. There are no `[Obsolete]` aliases.
@@ -843,6 +1112,25 @@ The layout names no longer say which library solves the layout. There are no `[O
 | `ComputedNode.ClayId` | `ComputedNode.ElementId` |
 | `ScrollbarOverlays.ByClayId`, `HorizontalByClayId` | `ByElementId`, `HorizontalByElementId` |
 | `SelfEditGeometry.TextClayId`, `NodeClayId` | `TextElementId`, `NodeElementId` |
+
+## Upgrading: percents and texts
+
+Percents were parts of what gaps and siblings with a size left, and a text in a row wrapped to the whole row. Now both are as in CSS and Bevy
+(see "Percents, shrinking and texts"). What looks different, and how to get the old look:
+
+| Was | Is | For the old look |
+|---|---|---|
+| 50 % beside a side bar: half of the rest | half of the whole parent | half of the rest: put the percent in a box with `Width = Val.Grow` |
+| two of 30 % with a gap of 40 px in 400 px: 108 px, 30 % of what the gap leaves | 120 px, 30 % of the parent | a smaller percent or a `Width` in px: a `Grow` box around both does not help |
+| two of 50 % with an `AspectRatio` of 1 and that gap: 180 x 180 | 180 x 200: they shrink, and Taffy keeps the height of before | percents that fit, here 45 % |
+| rows of 50 % in a list that scrolls: 50 % each, the list scrolls | they shrink into the list | `FlexShrink = 0` |
+| a node's own text beside its button: as wide as the row, the button over the edge | wraps, the button is inside | a `Width` in px for the text |
+| a wrapped text in a row: as wide as its widest line, so `JustifyContent.Center` puts it in the middle | as wide as what it wraps to | `TextJustify` for the lines |
+| 20 % of a row as wide as its content: nothing | 20 % of that row | `Val.Px(0)` |
+| 100 % of a parent with no size: could keep a size from before, or that of the surface | the size of the content | give the parent a size |
+| a root of 100 % beside another: the second off the surface | half each | `PositionType.Absolute` for one that lies over the other |
+
+100 % beside a side bar, percents that add up to 100 % with gaps, and a page that fills a window with a size stay as they were.
 
 ## Sample
 

@@ -38,8 +38,8 @@ public struct MeshPickingPlugin : IPlugin
 				if (!ray.Is3d || isMarked && !cameras.Contains(ray.Camera))
 					continue;
 				MeshRayCastSettings what = new() { Visibility = settings.Value.RayCastVisibility, Filter = picker.Value.IsPicked, EarlyExitTest = picker.Value.Blocks };
-				foreach (var (entity, hit) in cast.CastRay(ray.Ray, what, new MeshCaster.Limits { Layers = ray.Layers, Frustum = ray.Frustum, Length = ray.Length }))
-					hits.Value.Add(entity, new() { Camera = ray.Camera, Depth = hit.Distance, Position = hit.Point, Normal = hit.Normal }, ray.Order, ray.Turn, hit.Distance);
+				foreach (var (entity, hit) in cast.CastRay(ray.Ray, what, new MeshCaster.Limits { Layers = ray.Layers, Frustum = ray.Frustum, Eye = ray.Eye, Length = ray.Length }))
+					hits.Value.Add(ray.Pointer, entity, new() { Camera = ray.Camera, Depth = hit.Distance, Position = hit.Point, Normal = hit.Normal }, ray.Order, ray.Turn, hit.Distance, ray.Node);
 			}
 		}).InStage(PickingPlugin.PickingStage).InSet(PickingSystems.Backend).Build();
 	}

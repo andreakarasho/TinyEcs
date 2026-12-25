@@ -121,12 +121,21 @@ public sealed class UiTextEditPlugin : IPlugin
             Query<Data<MultilineText>, With<EditableText>>,
             Query<Data<EditableText, TextWrap>, Filter<Optional<TextWrap>>>,
             Res<SelfEditOverlay>, Res<Time.Real>> syncFn = SyncActiveEditor;
-        Action<Res<MouseInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
-            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, Query<Data<Node>>> mouseFn = RouteMouse;
+        Action<UiMouse, Res<Time.Real>, ResMut<ActiveTextEdit>, Res<SelfEditOverlay>,
+            Query<Data<ComputedNode>>, Query<Data<TextFieldGeom>>, UiNodeScale> mouseFn =
+            (mouse, time, edit, selfEdit, computedQ, geomQ, scale) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, scale);
+        // Not RunIf: one that does not run would find the characters of another window later, and go on with a held key.
         Action<Commands, Res<KeyboardInput>, Res<Time.Real>, ResMut<ActiveTextEdit>, Local<KeyRepeat>,
-            Res<TextCompletion>> keysFn = RouteKeys;
+            Res<TextCompletion>, Res<InputFocus>> keysFn = (commands, kb, time, edit, repeat, completion, focus) =>
+            {
+                if (focus.Value.IsKeyboardElsewhere) repeat.Value.Clear();
+                else RouteKeys(commands, kb, time, edit, repeat, completion);
+            };
         Action<EventReader<CharInput>, Res<KeyboardInput>,
-            ResMut<ActiveTextEdit>> charsFn = RouteChars;
+            ResMut<ActiveTextEdit>, Res<InputFocus>> charsFn = (chars, kb, edit, focus) =>
+            {
+                if (!focus.Value.IsKeyboardElsewhere) RouteChars(chars, kb, edit);
+            };
         Action<Commands, ResMut<ActiveTextEdit>,
             Query<Data<Text>, Filter<With<EditableText>, Without<MaskedText>, Without<MultilineText>>>,
             Query<Data<MaskedText>, Filter<With<EditableText>>>,
@@ -145,7 +154,7 @@ public sealed class UiTextEditPlugin : IPlugin
         Action<ResMut<ActiveTextEdit>, Res<UiScale>, Query<Data<TextSpacing>, Without<MultilineText>>> layoutStyleFn = SyncLayoutStyle;
         app.AddSystem(layoutStyleFn).InStage(Stage.PreUpdate).RunIfResourceExists<UiScale>().Chain().Build();
         Action<Res<ActiveTextEdit>, Query<Data<TextFieldGeom>>, Query<Data<Node>>,
-            Query<Data<ComputedNode>>> followFn = FollowCaret;
+            Query<Data<ComputedNode>>, UiNodeScale> followFn = FollowCaret;
         app.AddSystem(followFn).InStage(Stage.PreUpdate).Chain().Build();
         app.AddSystem(overlayFn).InStage(Stage.PreUpdate).Chain().Build();
 
@@ -197,15 +206,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // owner's business.
         app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, ResMut<ActiveTextEdit>,
             Query<Data<EditableText>>, Query<Data<TextFieldGeom>>, Query<Data<UiKeepFocusOnClickAway>>,
-            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>>(
-            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ) =>
+            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>, UiMouse>(
+            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ, mouse) =>
             {
                 if (editableQ.Contains(trigger.EntityId))
                 {
-                    focused.Value.Entity = trigger.EntityId;
-                    edit.Value.PendingClickEntity = trigger.EntityId;
-                    edit.Value.PendingClickX = trigger.Event.Position.X;
-                    edit.Value.PendingClickY = trigger.Event.Position.Y;
+                    FocusAt(trigger.EntityId, trigger.Event.Position, isPress: true, mouse, focused.Value, edit.Value);
                     return;
                 }
 
@@ -217,19 +223,35 @@ public sealed class UiTextEditPlugin : IPlugin
                 BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             });
 
-        // ...and a press on no element at all (bare canvas) blurs it the same way.
-        app.AddSystem((Res<UiPointer> pointer, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
+        app.AddObserver<On<UiClick>, ResMut<InputFocus>, ResMut<ActiveTextEdit>, Query<Data<EditableText>>, UiMouse>((trigger, focused, edit, editableQ, mouse) =>
+        {
+            if (editableQ.Contains(trigger.EntityId))
+                FocusAt(trigger.EntityId, trigger.Event.Position, isPress: false, mouse, focused.Value, edit.Value);
+        });
+
+        // ...and a press on no element at all (bare canvas, or another window of the program) blurs it the same way.
+        app.AddSystem((Res<UiPointer> pointer, UiMouse mouse, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
                 Query<Data<EditableText>> editableQ, Query<Data<TextFieldGeom>> geomQ, Query<Data<UiKeepFocusOnClickAway>> stickyQ) =>
             {
                 var down = pointer.Value.Down;
                 var edge = down && !prevDown.Value;
                 prevDown.Value = down;
-                if (edge && ctx.Value.PressedEntity == 0)
+                if (ctx.Value.IsMouseOutside ? focused.Value.IsKeyboardElsewhere && mouse.Value.IsPressedOnce(MouseButton.Left) : edge && ctx.Value.PressedEntity == 0)
                     BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             })
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
             .RunIfResourceExists<UiLayoutContext>()
             .Build();
+    }
+
+    // Focuses a field, with the caret there: by a press, or by the tap of a finger, whose press may still become a swipe that scrolls. In the field that has the focus already, a finger is as a mouse.
+    internal static void FocusAt(ulong field, System.Numerics.Vector2 at, bool isPress, UiMouse mouse, InputFocus focused, ActiveTextEdit edit)
+    {
+        var waitsForTap = mouse.IsFinger && focused.Entity != field;
+        if (isPress == waitsForTap)
+            return;
+        focused.Entity = field;
+        (edit.PendingClickEntity, edit.PendingClickX, edit.PendingClickY) = (field, at.X, at.Y);
     }
 
     private static void BlurSelfEditable(InputFocus focused, Query<Data<EditableText>> editableQ,
@@ -322,13 +344,22 @@ public sealed class UiTextEditPlugin : IPlugin
         Res<SelfEditOverlay> selfEdit,
         Query<Data<ComputedNode>> computedQ,
         Query<Data<TextFieldGeom>> geomQ,
-        Query<Data<Node>> nodeQ)
+        Query<Data<Node>> nodeQ) => RouteMouse(mouse.Value, time, edit, selfEdit, computedQ, geomQ, (UiNodeScale?)null);
+
+    private static void RouteMouse(
+        MouseInput mouse,
+        Res<Time.Real> time,
+        ResMut<ActiveTextEdit> edit,
+        Res<SelfEditOverlay> selfEdit,
+        Query<Data<ComputedNode>> computedQ,
+        Query<Data<TextFieldGeom>> geomQ,
+        UiNodeScale? scale)
     {
         var a = edit.Value;
-        var pos = mouse.Value.Position * selfEdit.Value.MouseToLayout;
+        var pos = mouse.Position * selfEdit.Value.MouseToLayout - selfEdit.Value.MouseOrigin;
         // Recorded whether or not a field is focused: the press that matters for a
         // seeded caret (see SeedClickFrames) lands BEFORE the field exists.
-        if (mouse.Value.IsPressedOnce(MouseButton.Left))
+        if (mouse.IsPressedOnce(MouseButton.Left) && !selfEdit.Value.IsMouseOutside)
         {
             a.LastPressX = pos.X;
             a.LastPressY = pos.Y;
@@ -350,10 +381,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // a real Y for mapping the click to the right wrapped line.
         // Single-line: keep the original frame + OffsetX path unchanged.
         float glyphLogicalX, glyphLogicalY;
+        ComputedNode shown = default; // whose space these are in
         if (a.CustomMultiline)
         {
             if (!computedQ.TryGet(a.Entity, out var glyphRow)) { a.PendingClickEntity = 0; return; }
             var (_, glyphCn) = glyphRow;
+            shown = glyphCn.Ref;
             glyphLogicalX = glyphCn.Ref.Position.X;
             glyphLogicalY = glyphCn.Ref.Position.Y;
         }
@@ -362,12 +395,10 @@ public sealed class UiTextEditPlugin : IPlugin
             var (_, geom) = geomRow;
             if (!computedQ.TryGet(geom.Ref.Frame, out var frameRow)) { a.PendingClickEntity = 0; return; }
             var (_, frameCn) = frameRow;
+            shown = frameCn.Ref;
             glyphLogicalX = frameCn.Ref.Position.X + (geom.Ref.OffsetX - geom.Ref.Scroll) * a.Scale;
-            if (nodeQ.TryGet(geom.Ref.Frame, out var frameNodeRow))
-            {
-                var (_, frameNode) = frameNodeRow;
-                glyphLogicalX += frameNode.Ref.BorderInsets(a.Scale).Left * a.Scale;
-            }
+            if (scale != null)
+                glyphLogicalX += scale.BorderOf(geom.Ref.Frame).Left * scale.Boxes;
             glyphLogicalY = 0;
         }
         else if (selfEdit.Value.Active && selfEdit.Value.Entity == a.Entity)
@@ -378,6 +409,11 @@ public sealed class UiTextEditPlugin : IPlugin
             var so = selfEdit.Value;
             glyphLogicalX = so.TextX;
             glyphLogicalY = so.TextY;
+            if (computedQ.TryGet(a.Entity, out var ownRow))
+            {
+                var (_, ownCn) = ownRow;
+                shown = ownCn.Ref;
+            }
 
             // Focus arrived by resource with a fresh press on record: if that press
             // fell inside this field's box, it IS the click — the node under the
@@ -385,9 +421,10 @@ public sealed class UiTextEditPlugin : IPlugin
             if (a.SeedClickFrames > 0)
             {
                 a.SeedClickFrames = 0;
+                var last = shown.ToLocal(new(a.LastPressX, a.LastPressY));
                 if (a.PendingClickEntity != a.Entity
-                    && a.LastPressX >= so.ContentLeft && a.LastPressX <= so.ContentRight
-                    && a.LastPressY >= so.ContentTop && a.LastPressY <= so.ContentBottom)
+                    && last.X >= so.ContentLeft && last.X <= so.ContentRight
+                    && last.Y >= so.ContentTop && last.Y <= so.ContentBottom)
                 {
                     a.PendingClickEntity = a.Entity;
                     a.PendingClickX = a.LastPressX;
@@ -409,7 +446,7 @@ public sealed class UiTextEditPlugin : IPlugin
         // y=0, multiline needs the real row (line) the cursor was dropped on.
         float LocalY(float screenY) => a.Multiline ? screenY - glyphLogicalY : 0;
 
-        if (!mouse.Value.IsPressed(MouseButton.Left))
+        if (!mouse.IsPressed(MouseButton.Left))
             a.MouseSelecting = false;
 
         if (a.PendingClickEntity == a.Entity)
@@ -417,8 +454,9 @@ public sealed class UiTextEditPlugin : IPlugin
             a.PendingClickEntity = 0;
             a.LastPressConsumed = true;
             a.RowGoalX = null;
-            TextEdit.Click(a, a.State, a.PendingClickX - glyphLogicalX, LocalY(a.PendingClickY));
-            switch (NextClickRank(a, time.Value.Total, mouse.Value.DoubleClickDelta))
+            var click = shown.ToLocal(new(a.PendingClickX, a.PendingClickY));
+            TextEdit.Click(a, a.State, click.X - glyphLogicalX, LocalY(click.Y));
+            switch (NextClickRank(a, time.Value.Total, mouse.DoubleClickDelta))
             {
                 case 2:
                     // Double-click selects the word under the caret. Leave
@@ -440,9 +478,10 @@ public sealed class UiTextEditPlugin : IPlugin
                     break;
             }
         }
-        else if (a.MouseSelecting && mouse.Value.IsPressed(MouseButton.Left))
+        else if (a.MouseSelecting && mouse.IsPressed(MouseButton.Left))
         {
             a.RowGoalX = null;
+            pos = shown.ToLocal(pos);
             TextEdit.Drag(a, a.State, pos.X - glyphLogicalX, LocalY(pos.Y));
         }
     }
@@ -483,20 +522,18 @@ public sealed class UiTextEditPlugin : IPlugin
             noWrap = wrap.IsValid() && wrap.Ref.Kind != TextWrapKind.Words;
         }
         bool wantMulti = isMulti || selfMulti;
-        // A self-editable field wraps at the width of its content box, as the layout
-        // wraps it, so the row table the caret uses IS the rendered one. Re-read every
-        // frame (the field can be resized by its owner) and fall back to "no wrap"
-        // until the geometry pass has seen the field, which is what a code field asks
-        // for anyway. Not at the width of its TEXT command: that is the widest row of
-        // the text of a frame ago, and a word typed since would not fit in it.
+        // A self-editable field wraps where the layout wraps it, so the row table the
+        // caret uses IS the rendered one. Re-read every frame (the field can be resized
+        // by its owner) and fall back to "no wrap" until the geometry pass has seen the
+        // field, which is what a code field asks for anyway.
         a.Wrap = null;
+        a.Alignment = Paint.TextAlignment.Left;
         a.WrapStyle = null;
+        a.Wraps = selfMulti && !noWrap;
         if (selfMulti)
         {
             var so = selfEdit.Value;
-            var width = so.ContentRight - so.ContentLeft;
-            a.Wrap = !noWrap && so.Active && so.Entity == e && width > 0 ? width + SelfEditGeometry.WidthMargin : int.MaxValue;
-            a.WrapWidth = (int)a.Wrap;
+            a.WrapAt(a.Wraps && so.Active && so.Entity == e ? so.RowWidth + SelfEditGeometry.WidthMargin : int.MaxValue);
         }
 
         string current;
@@ -1441,11 +1478,15 @@ public sealed class UiTextEditPlugin : IPlugin
     // under an unclipped frame would draw the head of the text left of the box.
     private const float FollowMargin = 2f;
 
-    public static void FollowCaret(
+    public static void FollowCaret(Res<ActiveTextEdit> edit, Query<Data<TextFieldGeom>> geoms, Query<Data<Node>> nodes, Query<Data<ComputedNode>> computed)
+        => FollowCaret(edit, geoms, nodes, computed, null);
+
+    private static void FollowCaret(
         Res<ActiveTextEdit> edit,
         Query<Data<TextFieldGeom>> geoms,
         Query<Data<Node>> nodes,
-        Query<Data<ComputedNode>> computed)
+        Query<Data<ComputedNode>> computed,
+        UiNodeScale? boxes)
     {
         var a = edit.Value;
         a.RowMoves = false;
@@ -1469,15 +1510,15 @@ public sealed class UiTextEditPlugin : IPlugin
                 // Symmetric inset: the text keeps the same gap on the right as on the left.
                 // The row's place is in the pixels of the styles, the caret's in layout units.
                 float s = a.Scale;
-                var border = frameNode.Ref.BorderInsets(s);
+                var border = boxes?.BorderOf(g.Frame) ?? default;
+                var inset = boxes?.ContentInsetsOf(g.Frame) ?? default;
                 float visible = frameCn.Ref.Size.X / s - border.Left - border.Right - 2f * g.RowLeft;
                 if (wrapped)
                 {
                     var (_, caretY) = a.CaretXY(a.State.Cursor);
                     var (inkTop, inkHeight, _) = a.CaretMetrics();
                     (caretY, inkHeight) = ((caretY + inkTop) / s, inkHeight / s);
-                    var inset = SelfEditGeometry.ContentInsets(frameNode.Ref, s);
-                    visible = (frameCn.Ref.Size.Y - inset.Top - inset.Bottom) / s;
+                    visible = frameCn.Ref.Size.Y / s - inset.Top - inset.Bottom;
                     if (frameNode.Ref.Clips && !frameNode.Ref.ScrollsY && visible >= inkHeight)
                     {
                         want = g.Scroll;

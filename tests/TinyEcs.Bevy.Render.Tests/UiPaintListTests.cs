@@ -213,6 +213,15 @@ public class UiPaintListTests
 		new Gradient { Degrees = 30, Stops = [(0.2f, Red), (0.5f, UiColor.Transparent), (0.5f, Green), (0.9f, new(10, 200, 30, 90))] },
 		new Gradient { Radial = true, Center = new(0.25f, 0.5f), Stops = [(0, Red), (0.6f, UiColor.Transparent), (1, Blue)] },
 		new Gradient { Radial = true, Circle = true, Center = new(0.5f, 1), Stops = [(0, Red), (1, Blue)] },
+		new Gradient { Conic = true, Degrees = -100, Center = new(0.25f, 0.5f), Stops = [(0, Red), (0.6f, UiColor.Transparent), (1, Blue)] },
+		new Gradient { Degrees = 90, Stops = [(0, Red), (1, Blue)], ColorSpace = InterpolationColorSpace.Oklaba },
+		new Gradient { Degrees = 90, Stops = [(0, Red), (0.3f, UiColor.Transparent), (0.3f, Blue), (1, UiColor.White)], ColorSpace = InterpolationColorSpace.Oklcha },
+		new Gradient { Degrees = 90, Stops = [(0.1f, Red), (0.9f, Red)], ColorSpace = InterpolationColorSpace.OklchaLong },
+		new Gradient { Degrees = 90, Stops = [(0, UiColor.Black), (1, UiColor.White)], ColorSpace = InterpolationColorSpace.LinearRgba },
+		new Gradient { Radial = true, Center = new(0.25f, 0.5f), Stops = [(0, Red), (1, Blue)], ColorSpace = InterpolationColorSpace.Hsla },
+		new Gradient { Degrees = 90, Stops = [(0, Red), (1, Red)], ColorSpace = InterpolationColorSpace.HslaLong },
+		new Gradient { Conic = true, Stops = [(0, Red), (0.5f, UiColor.White), (1, Blue)], ColorSpace = InterpolationColorSpace.Hsva },
+		new Gradient { Degrees = 45, Stops = [(0, Red), (1, new(255, 255, 0, 40))], ColorSpace = InterpolationColorSpace.HsvaLong },
 	};
 
 	[Theory]
@@ -224,8 +233,12 @@ public class UiPaintListTests
 		_commands.Add(Command(RenderCommandType.Gradient, 20, 10, 60, 40) with { Gradient = new() { Gradient = gradient } });
 		Build(200, 200);
 		var quad = _list.Quads[1];
-		Assert.Equal(gradient.Radial ? UiQuadKind.RadialGradient : UiQuadKind.LinearGradient, quad.Kind);
-		Assert.Equal((2u, (uint)gradient.Stops.Length), (quad.FirstStop, quad.StopCount));
+		Assert.Equal(gradient.Conic ? UiQuadKind.ConicGradient : gradient.Radial ? UiQuadKind.RadialGradient : UiQuadKind.LinearGradient, quad.Kind);
+		Assert.Equal(2u, quad.FirstStop);
+		if (gradient.ColorSpace == InterpolationColorSpace.Srgba)
+			Assert.Equal((uint)gradient.Stops.Length, quad.StopCount);
+		// Each pixel looks for its own.
+		Assert.InRange(quad.StopCount, (uint)gradient.Stops.Length, 100u);
 
 		foreach (var at in new Vector2[] { new(1, 1), new(30, 20), new(60, 41), new(90, 70), new(119, 79) })
 		{
@@ -235,9 +248,11 @@ public class UiPaintListTests
 			if (expected.A > 1)
 			{
 				var straight = Straight(painted) * 255;
-				Assert.Equal(expected.R, straight.X, 1f);
-				Assert.Equal(expected.G, straight.Y, 1f);
-				Assert.Equal(expected.B, straight.Z, 1f);
+				// Another space is come near to in what is painted, which has less of a colour the more it is seen through.
+				var near = gradient.ColorSpace == InterpolationColorSpace.Srgba ? 1 : 1 + 255 / expected.A;
+				Assert.Equal(expected.R, straight.X, near);
+				Assert.Equal(expected.G, straight.Y, near);
+				Assert.Equal(expected.B, straight.Z, near);
 			}
 		}
 	}
@@ -248,7 +263,11 @@ public class UiPaintListTests
 		var g = quad.Gradient;
 		var t = quad.Kind == UiQuadKind.LinearGradient
 			? Vector2.Dot(at, new(g.X, g.Y)) + g.Z
+			: quad.Kind == UiQuadKind.ConicGradient
+			? MathF.Atan2(at.X - g.X, g.Y - at.Y) / MathF.Tau - g.Z
 			: ((at - new Vector2(g.X, g.Y)) * new Vector2(g.Z, g.W)).Length();
+		if (quad.Kind == UiQuadKind.ConicGradient)
+			t -= MathF.Floor(t);
 		var last = _list.Stops[(int)quad.FirstStop];
 		if (t < last.At)
 			return last.Color;
@@ -530,8 +549,8 @@ public class UiPaintListTests
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
 				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-				Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
-				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields))
+				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, TextDecorations decorations, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields, Query<View<Camera>> cameras) =>
+				ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, decorations, edited, fields, cameras))
 			.InStage(Stage.Last).Build();
 		app.GetWorld().Entity().Set(new PrimaryWindow())
 			.Set(new Window { LogicalSize = new(200, 200), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -622,8 +641,8 @@ public class UiPaintListTests
 		app.AddPlugin(new UiScrollbarPlugin());
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> uiScale, Res<ScrollbarOverlays> bars,
 				Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-				Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
-				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides, spans, fields))
+				Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, TextDecorations decorations, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields, Query<View<Camera>> cameras) =>
+				_ui.Copy(commands.Value, surface.Value, uiScale.Value, bars.Value, edit.Value, sides, spans, shadows, decorations, edited, fields, cameras))
 			.InStage(Stage.Last).Build();
 		var world = app.GetWorld();
 		world.Entity().Set(new PrimaryWindow()).Set(new Window { LogicalSize = new(400, 400), Handle = new(WindowSystem.Win32, 1, 1) });
@@ -721,9 +740,9 @@ public class UiPaintListTests
 			.InStage(Stage.Last).Label("before").Build();
 		app.AddSystem((Res<UiRenderCommands> commands, Res<UiSurface> surface, Res<UiScale> scale, Res<ScrollbarOverlays> bars,
 			Res<SelfEditOverlay> edit, Query<Data<BorderSideColors>> sides,
-			Query<Data<TextSpans>> spans, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields) =>
+			Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, TextDecorations decorations, Query<View<Text>, With<TextInput>> edited, Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields, Query<View<Camera>> cameras) =>
 		{
-			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, fields);
+			_ui.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, decorations, edited, fields, cameras);
 			_list.Build(_ui, 400, 400);
 			allocated += GC.GetAllocatedBytesForCurrentThread() - before;
 		}).InStage(Stage.Last).After("before").Build();

@@ -1,12 +1,42 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
+using TinyEcs.Bevy.Windowing;
 
 namespace TinyEcs.Bevy.Render;
 
 /// <summary>What a camera draws to. The default is the primary window.</summary>
 public struct RenderTarget
 {
-	/// <summary>The image to draw to, instead of the window.</summary>
+	/// <summary>The image to draw to, instead of a window.</summary>
 	public Handle<Image> Image;
+	/// <summary>The entity of the window to draw to, when there is no <see cref="Image"/>. 0 is the primary one.</summary>
+	public ulong Window;
+
+	/// <summary>The window of a target that has no image. False when there is none.</summary>
+	internal readonly bool TryGetWindow(Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, out Window window)
+	{
+		window = default;
+		if (Window != 0)
+		{
+			if (!windows.TryGet(Window, out var row))
+				return false;
+			row.Deconstruct(out PtrRO<Window> named);
+			window = named.Ref;
+			return true;
+		}
+		foreach (var (_, first) in primary)
+		{
+			window = first.Ref;
+			return true;
+		}
+		return false;
+	}
+
+	/// <summary>Whether two numbers mean the same window, one of which may be 0 for the primary one.</summary>
+	/// <param name="a">A window.</param>
+	/// <param name="b">Another.</param>
+	/// <param name="primary">The primary one, or 0.</param>
+	internal static bool IsSameWindow(ulong a, ulong b, ulong primary) => (a == primary ? 0 : a) == (b == primary ? 0 : b);
 }
 
 /// <summary>A part of a camera's target, in physical pixels from its top left.</summary>
@@ -59,19 +89,23 @@ public struct Camera
 	public Viewport? Viewport;
 	/// <summary>What its view is filled with first.</summary>
 	public ClearColorConfig ClearColor;
-	/// <summary>Where it draws to.</summary>
+	/// <summary>Where it draws to: the primary window unless set.</summary>
 	public RenderTarget Target;
 
 	/// <summary>An active camera over the whole primary window.</summary>
 	public Camera() => IsActive = true;
 
 	/// <summary>From the world to the camera's space, for row vectors. Written each frame, as the ones below.</summary>
+	// Computed, so a DynamicWorld neither writes it nor misses it.
+	[JsonIgnore]
 	public Matrix4x4 ViewFromWorld { readonly get; internal set; }
 
 	/// <summary>From the camera's space to clip space, for row vectors.</summary>
+	[JsonIgnore]
 	public Matrix4x4 ClipFromView { readonly get; internal set; }
 
 	/// <summary>Size of the viewport in logical pixels; zero while there is nothing to draw to.</summary>
+	[JsonIgnore]
 	public Vector2 LogicalViewportSize { readonly get; internal set; }
 
 	/// <summary><see cref="Viewport"/> within the target, or the whole target; empty while there is nothing to draw to.</summary>

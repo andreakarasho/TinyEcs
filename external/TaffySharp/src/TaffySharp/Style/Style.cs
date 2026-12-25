@@ -358,6 +358,58 @@ public sealed class Style : ICoreStyle, IOofItemStyle, IBlockContainerStyle, IBl
 
     IReadOnlyList<IReadOnlyList<string>>? IGridContainerStyle.GridTemplateRowNames => GridTemplateRowNames;
 
+    /// <summary>
+    /// Makes this style equal to <paramref name="other"/> without allocating. Unlike with <see cref="Clone"/> the two then
+    /// have the grid lists in common: replace a list, do not change it.
+    /// </summary>
+    public void CopyFrom(Style other)
+    {
+        Display = other.Display;
+        ItemIsTable = other.ItemIsTable;
+        ItemIsReplaced = other.ItemIsReplaced;
+        ItemIsCompressibleReplaced = other.ItemIsCompressibleReplaced;
+        BoxSizing = other.BoxSizing;
+        Direction = other.Direction;
+        Overflow = other.Overflow;
+        ScrollbarWidth = other.ScrollbarWidth;
+        Contain = other.Contain;
+        Float = other.Float;
+        Clear = other.Clear;
+        Position = other.Position;
+        Inset = other.Inset;
+        Size = other.Size;
+        MinSize = other.MinSize;
+        MaxSize = other.MaxSize;
+        AspectRatio = other.AspectRatio;
+        Margin = other.Margin;
+        Padding = other.Padding;
+        Border = other.Border;
+        AlignItems = other.AlignItems;
+        AlignSelf = other.AlignSelf;
+        JustifyItems = other.JustifyItems;
+        JustifySelf = other.JustifySelf;
+        AlignContent = other.AlignContent;
+        JustifyContent = other.JustifyContent;
+        Gap = other.Gap;
+        TextAlign = other.TextAlign;
+        FlexDirection = other.FlexDirection;
+        FlexWrap = other.FlexWrap;
+        FlexLineCount = other.FlexLineCount;
+        FlexBasis = other.FlexBasis;
+        FlexGrow = other.FlexGrow;
+        FlexShrink = other.FlexShrink;
+        GridTemplateRows = other.GridTemplateRows;
+        GridTemplateColumns = other.GridTemplateColumns;
+        GridAutoRows = other.GridAutoRows;
+        GridAutoColumns = other.GridAutoColumns;
+        GridAutoFlow = other.GridAutoFlow;
+        GridTemplateAreas = other.GridTemplateAreas;
+        GridTemplateColumnNames = other.GridTemplateColumnNames;
+        GridTemplateRowNames = other.GridTemplateRowNames;
+        GridRow = other.GridRow;
+        GridColumn = other.GridColumn;
+    }
+
     /// <summary>A copy of this style; the grid lists are copied too.</summary>
     public Style Clone()
     {

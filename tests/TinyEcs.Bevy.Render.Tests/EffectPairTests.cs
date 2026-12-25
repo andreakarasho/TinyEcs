@@ -3,7 +3,7 @@ using TinyEcs.Bevy.Pbr;
 
 namespace TinyEcs.Bevy.Render.Tests;
 
-/// <summary>Each two of the four effects with a prepass, beside a camera without any.</summary>
+/// <summary>Each two of the five effects with a prepass, beside a camera without any.</summary>
 public sealed class EffectPairTests
 {
 	private const int Size = 64, Half = Size / 2, Frames = 5;
@@ -14,6 +14,7 @@ public sealed class EffectPairTests
 		("taa", camera => camera.Set(new TemporalAntiAliasing()), camera => camera.Unset<TemporalAntiAliasing>()),
 		("motion blur", camera => camera.Set(new MotionBlur()), camera => camera.Unset<MotionBlur>()),
 		("depth of field", camera => camera.Set(new DepthOfField { FocalDistance = 3, ApertureFStops = 1 / 16f }), camera => camera.Unset<DepthOfField>()),
+		("volumetric fog", camera => camera.Set(new VolumetricFog()), camera => camera.Unset<VolumetricFog>()),
 	];
 
 	/// <summary>
@@ -47,6 +48,7 @@ public sealed class EffectPairTests
 			var holes = H.Images.Add(Image.FromPixels(2, 2, [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]));
 			_mask = Add(Mesh.Rectangle(1, 1), new() { BaseColorTexture = holes, AlphaMode = AlphaMode.Mask(0.5f) }, new());
 			World.Entity().Set(Transform.FromXYZ(2, 4, 3).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 3000 });
+			World.Entity().Set(new Transform { Translation = new(0, 1, -1), Scale = new(1, 2, 1) }).Set(new FogVolume { DensityFactor = 0.3f });
 			H.App.GetResource<GlobalAmbientLight>().Brightness = 800;
 			H.Render.App.AddSystem((Res<RenderDevice> render) =>
 			{

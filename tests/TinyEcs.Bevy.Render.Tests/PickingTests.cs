@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
 using TinyEcs.Bevy.Input;
 
 namespace TinyEcs.Bevy.Render.Tests;
@@ -400,5 +402,35 @@ public class PickingTests
 		// The button is held, not pressed anew.
 		Frame(under);
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(_app));
+	}
+
+	/// <summary>Recorded before there was more than one pointer: 3000 frames of a mouse that does all it can.</summary>
+	[Fact]
+	public void AMouseAloneHearsWhatItAlwaysDid()
+	{
+		var random = new Random(20261225);
+		var model = Spawn("model");
+		EntityView[] all = [model, Spawn("left", model), Spawn("right", model), Spawn("box"), Spawn("zone")];
+		all[1].Set(new Pickable { ShouldBlockLower = false });
+		all[3].Set(new Pickable { ShouldBlockLower = false });
+		var heard = new StringBuilder();
+		var (events, wasLost) = (0, false);
+		for (var frame = 0; frame < 3000; frame++)
+		{
+			if (random.Next(3) == 0)
+				_at += new Vector2(random.Next(-3, 4), random.Next(-3, 4));
+			if (random.Next(4) == 0)
+				_down ^= (MouseButtons)(1 << random.Next(3));
+			_isActive = random.Next(40) != 0;
+			_app.GetResource<PickingSettings>().IsEnabled = random.Next(50) != 0;
+			random.Shuffle(all);
+			var log = Frame(all[..random.Next(4)]);
+			events += log.Length;
+			wasLost |= log.Any(line => line.Contains("cancel"));
+			heard.Append(frame).Append('|').AppendJoin(',', log).Append('\n');
+		}
+		Assert.True(wasLost);
+		// Clicks tell only since then whether they were dragged.
+		Assert.Equal((16942, "5839DEDE7CBA701D"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString().Replace(" dragged", ""))))[..16]));
 	}
 }

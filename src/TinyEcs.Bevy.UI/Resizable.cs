@@ -44,7 +44,7 @@ public sealed class UiResizablePlugin : IPlugin
 	}
 
 	private static void ResizeDrag(
-		Res<MouseInput> mouse,
+		UiMouse mouse,
 		ResMut<UiGestureGate> gate,
 		Local<Anchor> anchor,
 		UiGesturePick pick,
@@ -59,27 +59,29 @@ public sealed class UiResizablePlugin : IPlugin
 			return;
 		}
 
-		var pos = mouse.Value.Position * pick.MouseToNode;
+		var surface = pick.ToLayout(mouse.Value.Position);
 		if (mouse.Value.IsPressedOnce(MouseButton.Left) && gate.Value.IsFree)
 		{
 			foreach (var (ent, node, rs) in windowsQ)
 			{
 				if (node.Ref.Display == Display.None) continue;
 				float grip = rs.Ref.Grip > 0f ? rs.Ref.Grip : DefaultGrip;
-				float gx = node.Ref.Left.Value + node.Ref.Width.Value - grip - rs.Ref.GripInset;
-				float gy = node.Ref.Top.Value + node.Ref.Height.Value - grip - rs.Ref.GripInset;
+				var box = pick.BoxOf(ent.Ref, node.Ref);
+				float gx = box.Right - grip - rs.Ref.GripInset;
+				float gy = box.Bottom - grip - rs.Ref.GripInset;
+				var pos = pick.ToElement(ent.Ref, surface) / pick.Scale.Mouse;
 				if (pos.X < gx || pos.Y < gy) continue;
 				if (pos.X >= gx + grip || pos.Y >= gy + grip) continue;
-				if (!pick.IsTopmostWindow(mouse.Value.Position * pick.MouseToLayout, ent.Ref)) continue;
+				if (!pick.IsTopmostWindow(surface, ent.Ref)) continue;
 				gate.Value.TryClaim(UiGestureMode.Window);
 				anchor.Value = new Anchor
 				{
 					Active = true,
 					Claimed = true,
 					Window = ent.Ref,
-					Mouse0 = pos,
-					OriginW = node.Ref.Width.Value,
-					OriginH = node.Ref.Height.Value,
+					Mouse0 = surface,
+					OriginW = box.Width,
+					OriginH = box.Height,
 				};
 				break;
 			}
@@ -88,7 +90,7 @@ public sealed class UiResizablePlugin : IPlugin
 		if (!anchor.Value.Active || !windowsQ.TryGet(anchor.Value.Window, out var row)) return;
 		var (_, root, res) = row;
 
-		var delta = pos - anchor.Value.Mouse0;
+		var delta = pick.WayInElement(anchor.Value.Window, surface - anchor.Value.Mouse0) / pick.Scale.Mouse;
 		float minW = res.Ref.MinW > 0f ? res.Ref.MinW : DefaultMin;
 		float minH = res.Ref.MinH > 0f ? res.Ref.MinH : DefaultMin;
 		float maxW = res.Ref.MaxW > 0f ? res.Ref.MaxW : DefaultMax;
@@ -101,7 +103,7 @@ public sealed class UiResizablePlugin : IPlugin
 			h = (int)h;
 		}
 
-		if (root.Ref.Width.Value == w && root.Ref.Height.Value == h) return;
+		if (root.Ref.Width == Val.Px(w) && root.Ref.Height == Val.Px(h)) return;
 		root.Ref.Width = Val.Px(w);
 		root.Ref.Height = Val.Px(h);
 		windowsQ.SetChanged<Node>(anchor.Value.Window);

@@ -8,6 +8,14 @@ public enum ValType : byte
 	/// <summary>Fill the space the parent has left after its fixed / fit siblings
 	/// Min/Max clamp it; several Grow siblings share equally.</summary>
 	Grow = 3,
+	/// <summary>Percent of the width of the surface.</summary>
+	Vw = 4,
+	/// <summary>Percent of the height of the surface.</summary>
+	Vh = 5,
+	/// <summary>Percent of the smaller side of the surface.</summary>
+	VMin = 6,
+	/// <summary>Percent of the larger side of the surface.</summary>
+	VMax = 7,
 }
 
 public struct Val : IEquatable<Val>
@@ -25,6 +33,21 @@ public struct Val : IEquatable<Val>
 	public static Val Px(float v) => new(ValType.Px, v);
 	public static Val Percent(float v) => new(ValType.Percent, v);
 	public static readonly Val Grow = new(ValType.Grow, 0);
+	public static Val Vw(float v) => new(ValType.Vw, v);
+	public static Val Vh(float v) => new(ValType.Vh, v);
+	public static Val VMin(float v) => new(ValType.VMin, v);
+	public static Val VMax(float v) => new(ValType.VMax, v);
+
+	/// <summary>A part of the surface in <see cref="ValType.Px"/>; any other as it is.</summary>
+	/// <param name="surface"><see cref="UiSurface.LogicalSize"/>.</param>
+	public readonly Val InPx(System.Numerics.Vector2 surface) => Type switch
+	{
+		ValType.Vw => Px(Value * surface.X / 100),
+		ValType.Vh => Px(Value * surface.Y / 100),
+		ValType.VMin => Px(Value * MathF.Min(surface.X, surface.Y) / 100),
+		ValType.VMax => Px(Value * MathF.Max(surface.X, surface.Y) / 100),
+		_ => this,
+	};
 
 	public readonly bool IsAuto => Type == ValType.Auto;
 
@@ -45,6 +68,8 @@ public record struct UiRect
 	public UiRect(Val l, Val r, Val t, Val b) { Left = l; Right = r; Top = t; Bottom = b; }
 
 	public static readonly UiRect Zero = new(Val.Px(0), Val.Px(0), Val.Px(0), Val.Px(0));
+	/// <inheritdoc cref="Val.InPx"/>
+	public readonly UiRect InPx(System.Numerics.Vector2 surface) => new(Left.InPx(surface), Right.InPx(surface), Top.InPx(surface), Bottom.InPx(surface));
 	public static UiRect All(float px) { var v = Val.Px(px); return new UiRect(v, v, v, v); }
 	public static UiRect Symmetric(float h, float v) => new(Val.Px(h), Val.Px(h), Val.Px(v), Val.Px(v));
 	public static UiRect Horizontal(float px) => new(Val.Px(px), Val.Px(px), Val.Px(0), Val.Px(0));

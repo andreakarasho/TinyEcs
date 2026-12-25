@@ -30,6 +30,12 @@ public struct CameraPlugin : IPlugin
 		app.RequireComponent<Camera3d, Exposure>(() => new Exposure());
 		app.RequireComponent<Camera3d, Tonemapping>(() => Tonemapping.TonyMcMapface);
 		app.RequireComponent<Bloom, Hdr>();
+		app.RequireComponent<ColorGrading, Hdr>();
+		app.RequireComponent<DebandDither, Hdr>();
+		app.RequireComponent<AutoExposure, Hdr>();
+		app.RequireComponent<ChromaticAberration, Hdr>();
+		app.RequireComponent<Vignette, Hdr>();
+		app.RequireComponent<LensDistortion, Hdr>();
 		app.RequireComponent<Visibility, InheritedVisibility>();
 		app.RequireComponent<Visibility, ViewVisibility>();
 
@@ -42,9 +48,10 @@ public struct CameraPlugin : IPlugin
 			Query<Empty, With<Camera2d>> with2d,
 			Query<Empty, With<Camera3d>> with3d,
 			Query<View<Projection, GlobalTransform>> lenses,
-			Query<View<Window>, With<PrimaryWindow>> windows,
+			Query<View<Window>> windows,
+			Query<View<Window>, With<PrimaryWindow>> primary,
 			Res<Assets<Image>> images,
-			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, images.Value, reported.Value))
+			Local<HashSet<(ulong, string)>> reported) => UpdateCameras(app, cameras, with2d, with3d, lenses, windows, primary, images.Value, reported.Value))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.UpdateCameras).Build();
 
 		app.AddSystem((
@@ -54,10 +61,10 @@ public struct CameraPlugin : IPlugin
 
 		app.AddSystem((
 			Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras,
-			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<GlobalTransform>, Read<Bounds2d>, Read<Aabb>>,
-				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>>> culled,
-			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<Bounds2d>, Read<Aabb>>,
-				Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<Bounds2d>, Optional<Aabb>>> unculled,
+			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<GlobalTransform>, Read<Bounds2d>, Read<Aabb>, Read<VisibilityRange>>,
+				Filter<Without<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>, Optional<VisibilityRange>>> culled,
+			Query<Data<ViewVisibility, Read<InheritedVisibility>, Read<RenderLayers>, Read<GlobalTransform>, Read<Bounds2d>, Read<Aabb>, Read<VisibilityRange>>,
+				Filter<With<NoFrustumCulling>, Optional<RenderLayers>, Optional<GlobalTransform>, Optional<Bounds2d>, Optional<Aabb>, Optional<VisibilityRange>>> unculled,
 			Local<ViewCheck> check) => check.Value.Run(app, cameras, culled.Inner, unculled.Inner))
 			.InStage(Stage.PostUpdate).InSet(VisibilitySystems.Check).Build();
 	}
@@ -68,7 +75,8 @@ public struct CameraPlugin : IPlugin
 		Query<Empty, With<Camera2d>> with2d,
 		Query<Empty, With<Camera3d>> with3d,
 		Query<View<Projection, GlobalTransform>> lenses,
-		Query<View<Window>, With<PrimaryWindow>> windows,
+		Query<View<Window>> windows,
+		Query<View<Window>, With<PrimaryWindow>> primary,
 		Assets<Image> images,
 		HashSet<(ulong Entity, string Problem)> reported)
 	{
@@ -92,7 +100,7 @@ public struct CameraPlugin : IPlugin
 				continue;
 			}
 
-			var (shown, size, scale) = Target(camera.Target, windows, images);
+			var (shown, size, scale) = Target(camera.Target, windows, primary, images);
 			if (camera.Viewport is { } viewport)
 			{
 				shown = Intersect(viewport, shown.Width, shown.Height);
@@ -136,7 +144,7 @@ public struct CameraPlugin : IPlugin
 	}
 
 	// All of the target, its size in logical pixels, and the physical pixels in one; empty when there is nothing to draw to.
-	private static (Viewport Whole, Vector2 LogicalSize, float Scale) Target(RenderTarget target, Query<View<Window>, With<PrimaryWindow>> windows, Assets<Image> images)
+	private static (Viewport Whole, Vector2 LogicalSize, float Scale) Target(RenderTarget target, Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, Assets<Image> images)
 	{
 		if (target.Image != default)
 		{
@@ -145,12 +153,10 @@ public struct CameraPlugin : IPlugin
 				: default;
 		}
 
-		foreach (var (_, window) in windows)
-		{
-			var (width, height) = window.Ref.PhysicalSize;
-			return (new() { Width = width, Height = height }, window.Ref.LogicalSize, window.Ref.ScaleFactor);
-		}
-		return default;
+		if (!target.TryGetWindow(windows, primary, out var window))
+			return default;
+		var (width, height) = window.PhysicalSize;
+		return (new() { Width = width, Height = height }, window.LogicalSize, window.ScaleFactor);
 	}
 
 	// Empty when they do not meet. In long: X + Width may not fit an int.
@@ -180,6 +186,8 @@ public struct CameraPlugin : IPlugin
 	{
 		private readonly QueryRows _culled = new(), _unculled = new();
 		private readonly List<(Camera Camera, RenderLayers Layers)> _views = [];
+		// Where each of them stands.
+		private readonly List<Vector3> _eyes = [];
 		private readonly Action<int, int> _check;
 
 		public ViewCheck() => _check = (part, parts) =>
@@ -191,10 +199,14 @@ public struct CameraPlugin : IPlugin
 		public void Run(App app, Query<View<Camera, RenderLayers>, Optional<RenderLayers>> cameras, TinyEcs.Query culled, TinyEcs.Query unculled)
 		{
 			_views.Clear();
+			_eyes.Clear();
 			foreach (var (camera, layers) in cameras)
 			{
-				if (camera.Ref.Draws)
-					_views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
+				if (!camera.Ref.Draws)
+					continue;
+				_views.Add((camera.Ref, layers.IsValid() ? layers.Ref : new RenderLayers()));
+				Matrix4x4.Invert(camera.Ref.ViewFromWorld, out var worldFromView);
+				_eyes.Add(worldFromView.Translation);
 			}
 			app.RunParts(_check, app.PartsFor(_culled.Match(culled) + _unculled.Match(unculled)));
 		}
@@ -212,6 +224,31 @@ public struct CameraPlugin : IPlugin
 				OptionalColumn<Aabb> box = new(archetype, first);
 				for (var i = 0; i < seen.Length; i++)
 					seen[i].Value = inherited[i].Value && AnySees(views, LayersOf(layers[i]), global[i], bounds[i], box[i]);
+				CheckRanges(views, archetype, first, seen, cull);
+			}
+		}
+
+		// Of what a camera sees, once more: whether one sees it that it is near and far enough for. Apart, as it made the loop above a tenth slower for all.
+		private void CheckRanges(ReadOnlySpan<(Camera Camera, RenderLayers Layers)> views, Archetype archetype, int first, Span<ViewVisibility> seen, bool cull)
+		{
+			var ranges = QueryRows.Column<VisibilityRange>(archetype);
+			var places = QueryRows.Column<GlobalTransform>(archetype);
+			if (ranges.IsEmpty || places.IsEmpty)
+				return;
+			OptionalColumn<RenderLayers> layers = new(archetype, first);
+			OptionalColumn<Bounds2d> bounds = new(archetype, first);
+			OptionalColumn<Aabb> box = new(archetype, first);
+			for (var i = 0; i < seen.Length; i++)
+			{
+				if (!seen[i].Value)
+					continue;
+				seen[i].Value = false;
+				ref var place = ref places[first + i];
+				for (var v = 0; v < views.Length && !seen[i].Value; v++)
+				{
+					seen[i].Value = (!views[v].Camera.Is3d || ranges[first + i].IsVisibleFrom(_eyes[v], place.Value, box[i].IsValid() ? box[i].Ref : default))
+						&& AnySees(views.Slice(v, 1), LayersOf(layers[i]), cull ? new() { Ref = ref place } : default, bounds[i], box[i]);
+				}
 			}
 		}
 	}

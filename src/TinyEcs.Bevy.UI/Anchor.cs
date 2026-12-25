@@ -66,7 +66,9 @@ public sealed class UiAnchorPlugin : IPlugin
 		Res<UiWindowModifiers> mods,
 		Commands commands,
 		Query<Data<UiAnchorMember, Node>> membersQ,
-		Query<Data<UiAnchorMember>> memberOnlyQ)
+		Query<Data<UiAnchorMember>> memberOnlyQ,
+		UiNodeScale scale,
+		Query<Data<TinyEcs.Parent>> parents)
 	{
 		var owner = drag.Value.Owner;
 		if (owner == 0 || !membersQ.TryGet(owner, out var ownerRow)) return;
@@ -85,11 +87,10 @@ public sealed class UiAnchorPlugin : IPlugin
 		foreach (var (e, m, n) in membersQ)
 		{
 			if (e.Ref == owner || m.Ref.GroupId != group) continue;
-			float x = n.Ref.Left.Type == ValType.Px ? n.Ref.Left.Value : 0f;
-			float y = n.Ref.Top.Type == ValType.Px ? n.Ref.Top.Value : 0f;
+			var box = scale.BoxOf(e.Ref, n.Ref, parents);
 			n.Ref.PositionType = PositionType.Absolute;
-			n.Ref.Left = Val.Px(MathF.Round(x + d.X));
-			n.Ref.Top = Val.Px(MathF.Round(y + d.Y));
+			n.Ref.Left = Val.Px(MathF.Round(box.X + d.X));
+			n.Ref.Top = Val.Px(MathF.Round(box.Y + d.Y));
 			membersQ.SetChanged<Node>(e.Ref);
 		}
 	}

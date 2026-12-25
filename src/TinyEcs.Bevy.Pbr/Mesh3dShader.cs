@@ -40,6 +40,15 @@ internal static class Mesh3dShader
 			@location(13) tinyecs_list: u32,
 			@location(14) tinyecs_vertex: u32,
 		#else
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+			// The part of the lightmap that is its own, from and to, and whether it is looked up as bicubic.
+			@location(9) tinyecs_lightmap_rect: vec4f,
+			@location(10) tinyecs_lightmap_is_bicubic: u32,
+			@location(11) uv_b: vec2f,
+		#endif
+		#else
 		#ifdef PREPASS
 			// Where it was in the last frame.
 			@location(9) previous_x_axis: vec3f,
@@ -47,6 +56,11 @@ internal static class Mesh3dShader
 			@location(11) previous_z_axis: vec3f,
 			@location(12) previous_origin: vec3f,
 		#endif
+		#endif
+		#endif
+		#ifdef VISIBILITY_RANGE_DITHER
+			// The distances at which it appears, from and to, and at which it goes.
+			@location(15) tinyecs_range: vec4f,
 		#endif
 		}
 
@@ -66,7 +80,46 @@ internal static class Mesh3dShader
 			@location(6) tinyecs_given_position: vec3f,
 			@location(7) tinyecs_given_previous: vec4f,
 		#endif
+		#ifdef TRANSMISSION
+			// How much the mesh is scaled along its normal.
+			@location(8) tinyecs_scale: f32,
+		#endif
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+			// Where its lightmap is looked up.
+			@location(9) tinyecs_lightmap_uv: vec2f,
+			@location(10) @interpolate(flat) tinyecs_lightmap_is_bicubic: u32,
+		#endif
+		#endif
+		#ifdef VISIBILITY_RANGE_DITHER
+			// Which pixels are left out: see tinyecs_visibility_range_dither.
+			@location(11) @interpolate(flat) tinyecs_dither: i32,
+		#endif
 		}
+		#ifdef VISIBILITY_RANGE_DITHER
+		// By the distance of the camera from the origin of the entity: from -16, nothing of it, to 0, all of it, where it appears, and on to 16, nothing, where it goes.
+		fn tinyecs_dither_level(origin: vec3f, range: vec4f) -> i32 {
+			let away = distance(view.world_position, origin);
+			let goes = away >= range.z;
+			let margin = select(range.xy, range.zw, goes);
+			// All at once: that it is drawn at all says that it is there.
+			if (margin.y <= margin.x) {
+				return 0;
+			}
+			return select(-16, 0, goes) + i32(round(saturate((away - margin.x) / (margin.y - margin.x)) * 16));
+		}
+
+		// Leaves out the pixels that a mesh does not have yet, or no more. Of two meshes, one with the margin in which it goes that the other has where it appears, each pixel is of one.
+		fn tinyecs_visibility_range_dither(in: VertexOutput) {
+			let at = vec2u(in.position.xy) % 4;
+			let rows = vec4u(0x0a020800u, 0x060e040cu, 0x09010b03u, 0x050d070fu);
+			let threshold = i32((rows[at.y] >> (at.x * 8)) & 0xffu);
+			if (in.tinyecs_dither > 0 && in.tinyecs_dither + threshold >= 16 || in.tinyecs_dither < 0 && in.tinyecs_dither + threshold < 0) {
+				discard;
+			}
+		}
+		#endif
 
 		// Zero stays zero: not a number would spoil every triangle at the vertex.
 		fn normalize_or_zero(v: vec3f) -> vec3f {
@@ -136,13 +189,43 @@ internal static class Mesh3dShader
 			let last = tinyecs_bend(in.tinyecs_skin_before, in.joints, in.weights);
 			let previous = vec4f(mat3x3f(last[0], last[1], last[2]) * before + last[3], 1);
 		#else
+		#ifdef LIGHTMAP
+			// Its light is made for where it is: only the camera moves.
+			let previous = world;
+		#else
 			let previous = vec4f(mat3x3f(in.previous_x_axis, in.previous_y_axis, in.previous_z_axis) * in.position + in.previous_origin, 1);
 		#endif
 		#endif
+		#endif
+		#ifdef TRANSMISSION
+			let across = normalize_or_zero(normals * in.normal);
+		#endif
+		#ifdef FORWARD_DECAL
+			// In front of everything: it is to be seen also where it lies below the ground, and its shader finds out what is there.
+			let nearest = view.clip_from_world * world;
+			return VertexOutput(nearest.xyww, world, normalize_or_zero(normals * in.normal) * side, in.uv,
+		#else
 			return VertexOutput(view.clip_from_world * world, world, normalize_or_zero(normals * in.normal) * side, in.uv,
+		#endif
 				vec4f(normalize_or_zero(axes * in.tangent.xyz), in.tangent.w * side), in.color,
 		#ifdef PREPASS
 				previous, world.xyz, previous,
+		#endif
+		#ifdef TRANSMISSION
+				length(across * axes),
+		#endif
+		#ifdef LIGHTMAP
+		#ifdef PREPASS
+		#else
+				mix(in.tinyecs_lightmap_rect.xy, in.tinyecs_lightmap_rect.zw, in.uv_b), in.tinyecs_lightmap_is_bicubic,
+		#endif
+		#endif
+		#ifdef VISIBILITY_RANGE_DITHER
+		#ifdef SKINNED
+				tinyecs_dither_level(unbent.origin, in.tinyecs_range),
+		#else
+				tinyecs_dither_level(in.origin, in.tinyecs_range),
+		#endif
 		#endif
 			);
 		}
@@ -199,6 +282,9 @@ internal static class Mesh3dShader
 		}
 
 		fn tinyecs_prepass_output(in: VertexOutput, world_normal: vec3f) -> tinyecs_PrepassOutput {
+		#ifdef VISIBILITY_RANGE_DITHER
+			tinyecs_visibility_range_dither(in);
+		#endif
 			let to_camera = tinyecs_to_camera(in.world_position.xyz);
 			// A surface with two sides may be seen from behind. The mesh tells, as a normal map may well tilt the normal of its front away from the camera.
 			// Its flat triangle too: just before the edge of a ball the normal between those of its corners is turned away already.

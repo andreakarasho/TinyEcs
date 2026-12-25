@@ -56,7 +56,7 @@ public static class PrepareSets
 }
 
 /// <summary>
-/// Draws what cameras see, to the primary window and to images, with a <see cref="RenderDevice"/>. The plugin of an implementation, such as
+/// Draws what cameras see, to windows and to images, with a <see cref="RenderDevice"/>. The plugin of an implementation, such as
 /// <c>WgpuPlugin</c> of <c>TinyEcs.Bevy.Render.Wgpu</c>, opens one and adds this. Adds <see cref="TransformPlugin"/>,
 /// <see cref="CameraPlugin"/> and the asset resources. Add it after the plugin that opens the window, and before
 /// anything with a <see cref="Transform"/> is spawned. Mistakes in what is drawn go to the handler of
@@ -104,6 +104,9 @@ public struct RenderPlugin : IPlugin
 		AddResources(render, app.GetResource<Assets<Shader>>());
 		AddRenderSystems(render.App);
 		AddExtraction(app);
+		AutoExposureRender.Build(app, render.App);
+		// What blends at one Z is drawn in this order, which picking knows.
+		app.AddPlugin(new TilemapPlugin());
 		app.AddPlugin(new SpritePlugin());
 		app.AddPlugin(new Text2dPlugin());
 		app.AddPlugin(new Mesh2dPlugin());
@@ -121,7 +124,7 @@ public struct RenderPlugin : IPlugin
 		var device = render.Device;
 		var views = new ExtractedViews();
 		render.App
-			.AddResource(new ExtractedWindow())
+			.AddResource(new ExtractedWindows())
 			.AddResource(views)
 			.AddResource(new ExtraViews())
 			.AddResource(new CurrentView())
@@ -132,19 +135,23 @@ public struct RenderPlugin : IPlugin
 		render.Own(new BindGroups(device, images));
 		var table = render.Own(new ToneTable(device));
 		render.Own(new ViewUniforms(device, table));
-		render.Own(new Outputs(device, images, views));
+		var outputs = render.Own(new Outputs(device, images, views));
+		render.Own(new Screenshots(device, outputs, images));
 		render.Own(new CameraTextures(device));
-		render.Own(new WindowSurface(device));
+		render.Own(new WindowSurfaces(device));
 
 		shaders.Add(new() { ImportName = "tinyecs::view", Source = ViewUniforms.ShaderSource });
 		shaders.Add(new() { ImportName = "tinyecs::tonemapping", Source = FinalPass.TonemappingSource });
+		shaders.Add(new() { ImportName = "tinyecs::final_effects", Source = FinalEffectsShader.Source });
 		shaders.Add(new() { ImportName = "tinyecs::color_at", Source = BloomRender.ColorSource });
 		shaders.Add(new() { ImportName = "tinyecs::bloom_light", Source = BloomRender.LightSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
-		render.Own(new FinalPass(device, pipelines, blitter, table, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
-			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource })));
+		render.Own(new FinalPass(device, pipelines, blitter, table, images, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
+			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource }), shaders.Add(new() { ImportName = "tinyecs::smaa", Source = SmaaShader.Source }),
+			shaders.Add(new() { ImportName = "tinyecs::contrast_adaptive_sharpening", Source = SharpeningShader.Source })));
 		render.Own(new BloomRender(device, pipelines, table.Sampler, blit, shaders.Add(new() { ImportName = "tinyecs::bloom", Source = BloomRender.ShaderSource })));
+		render.Own(new AutoExposureRender(device, pipelines, images, shaders.Add(new() { ImportName = "tinyecs::auto_exposure", Source = AutoExposureRender.ShaderSource })));
 		render.Own(new Mipmaps(device, pipelines, shaders.Add(new() { ImportName = "tinyecs::mipmap", Source = Mipmaps.ShaderSource })));
 	}
 
@@ -168,8 +175,8 @@ public struct RenderPlugin : IPlugin
 		render.ConfigureSets(ViewSets.Cameras, ViewSets.Extra, ViewSets.Upload).Chain();
 		// A chain does not reach across a set without systems, as Extra may be.
 		render.ConfigureSets(ViewSets.Cameras).Before(ViewSets.Upload);
-		render.AddSystem((Res<ExtractedWindow> window, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs, Res<ToneTable> table)
-				=> PrepareCameras(window.Value, views.Value.Views, extra.Value.Views, outputs.Value, table.Value))
+		render.AddSystem((Res<ExtractedWindows> windows, Res<ExtractedViews> views, Res<ExtraViews> extra, Res<Outputs> outputs, Res<ToneTable> table)
+				=> PrepareCameras(windows.Value, views.Value.Views, extra.Value.Views, outputs.Value, table.Value))
 			.InStage(RenderSteps.PrepareViews).InSet(ViewSets.Cameras).InSet(ViewSets.Kept).Build();
 		render.AddSystem((Res<ExtractedViews> views, Res<ExtraViews> extra, Res<ViewUniforms> uniforms, Res<RenderPhases> phases)
 				=> UploadViews(views.Value.Views, extra.Value.Views, uniforms.Value, phases.Value))
@@ -185,14 +192,14 @@ public struct RenderPlugin : IPlugin
 		Render.Core3d.Build(render);
 		BloomRender.Build(render);
 
-		render.AddSystem((Res<ExtractedWindow> window, Res<WindowSurface> surface, Res<Outputs> outputs, Res<Blitter> blitter, Res<RenderDevice> device, Res<CameraTextures> textures, Res<GpuImages> images)
-				=> Present(window.Value, surface.Value, outputs.Value, blitter.Value, device.Value, textures.Value, images.Value))
+		render.AddSystem((Res<ExtractedWindows> windows, Res<WindowSurfaces> surfaces, Res<Outputs> outputs, Res<Blitter> blitter, Res<CameraTextures> textures, Res<GpuImages> images, Res<Screenshots> screenshots)
+				=> Present(windows.Value, surfaces.Value, outputs.Value, blitter.Value, textures.Value, images.Value, screenshots.Value))
 			.InStage(RenderSteps.Finish).InSet(FinishSets.Present).Build();
 	}
 
-	private static void PrepareCameras(ExtractedWindow window, List<ExtractedView> views, List<ExtraView> extra, Outputs outputs, ToneTable table)
+	private static void PrepareCameras(ExtractedWindows windows, List<ExtractedView> views, List<ExtraView> extra, Outputs outputs, ToneTable table)
 	{
-		outputs.Begin(window);
+		outputs.Begin(windows);
 		extra.Clear();
 
 		// A target may have been removed or made smaller after the cameras were updated.
@@ -218,14 +225,14 @@ public struct RenderPlugin : IPlugin
 		phases.Begin(views.Count + extra.Count);
 	}
 
-	private static void Present(ExtractedWindow window, WindowSurface surface, Outputs outputs, Blitter blitter, RenderDevice device, CameraTextures textures, GpuImages images)
+	private static void Present(ExtractedWindows windows, WindowSurfaces surfaces, Outputs outputs, Blitter blitter, CameraTextures textures, GpuImages images, Screenshots screenshots)
 	{
-		var shown = surface.Draw(window, outputs, blitter);
-		var submitted = device.SubmitFrame();
-		if (submitted)
+		var isSent = surfaces.ShowPrimary(windows, outputs, blitter);
+		if (isSent)
 			images.Submitted();
-		if (shown)
-			surface.Finish(submitted);
+		surfaces.ShowOthers(windows, outputs, blitter, isSent);
+		if (isSent)
+			screenshots.Take();
 		textures.FreeUnused();
 	}
 
@@ -239,14 +246,16 @@ public struct RenderPlugin : IPlugin
 
 		ExtractedAssets<Image>.AddTo(app);
 		ExtractedAssets<Shader>.AddTo(app);
-		app.AddSystem((Query<View<Window>, With<PrimaryWindow>> windows, RenderRes<ExtractedWindow> extracted) => extracted.Value.Extract(windows))
+		app.AddSystem((Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, RenderRes<ExtractedWindows> extracted) => extracted.Value.Extract(windows, primary))
 			.InStage(RenderStages.Extract).Build();
 		app.AddSystem((
-				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
-					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-				Query<Empty, With<Hdr>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
+				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
+					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
+				Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette, LensDistortion>,
+					Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>, Optional<LensDistortion>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
+		Screenshots.Build(app);
 		app.AddSystem((Res<RenderApp> render) => render.Value.Render())
 			.InStage(RenderStages.Render).SingleThreaded().Build();
 	}

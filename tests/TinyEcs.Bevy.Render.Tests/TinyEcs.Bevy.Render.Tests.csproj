@@ -23,15 +23,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\samples\TinyEcsRender3d\FlyCamera.cs" Link="FlyCamera.cs" />
+    <Compile Include="..\..\samples\TinyEcsRender3d\WindowKeys.cs" Link="WindowKeys.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Effects.cs" Link="Effects.cs" />
+    <Compile Include="..\..\samples\TinyEcsRender3d\Overlay.cs" Link="Overlay3d.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Options.cs" Link="Options.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\CubeStress.cs" Link="CubeStress.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Character.cs" Link="Character.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Model.cs" Link="Model.cs" />
     <Compile Include="..\..\samples\TinyEcsRender3d\Scene.cs" Link="Scene.cs" />
     <Compile Include="..\..\samples\TinyEcsRender\FrameTimes.cs" Link="FrameTimes.cs" />
-    <Compile Include="..\..\samples\TinyEcsRender\Png.cs" Link="Support\Png.cs" />
     <Content Include="..\..\samples\TinyEcsGame\Content\**\*.*" LinkBase="Content" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

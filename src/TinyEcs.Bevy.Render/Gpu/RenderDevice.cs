@@ -77,7 +77,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.ClampsDepth"/>. False unless the implementation says otherwise; it stays the same.</summary>
 	public virtual bool CanClampDepth => false;
 
-	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows.</summary>
+	/// <summary>Whether shaders can read a <see cref="ViewKind.CubeArray"/>. False unless the implementation says otherwise; it stays the same. Without it point lights cast no shadows, and there are no reflection probes.</summary>
 	public virtual bool CanReadCubeArrays => false;
 
 	/// <summary>
@@ -102,6 +102,22 @@ public abstract class RenderDevice : IDisposable
 	/// the same. Without it none of this is asked of it. One that says so overrides <see cref="PassEncoder.RecordDrawIndexedIndirect"/>.
 	/// </summary>
 	public virtual bool CanDrawIndirect => false;
+
+	/// <summary>
+	/// Whether fragment shaders can write buffers too (<see cref="BindingKind.StorageWrite"/>), with atomics, up to eight storage buffers in one shader, and what one pass wrote there for the next. False
+	/// unless the implementation says otherwise; it stays the same. Without it nothing puts what is transparent in order.
+	/// </summary>
+	public virtual bool CanWriteInFragments => false;
+
+	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.Lines"/>. False unless the implementation says otherwise; it stays the same. Without it there are no wireframes.</summary>
+	public virtual bool CanDrawLines => false;
+
+	/// <summary>
+	/// Whether it holds on to several windows, and draws to one after the other, each in a frame of its own. Then <see cref="ConfigureWindow"/> with another window leaves the ones before as they are, until
+	/// <see cref="ReleaseWindow(WindowHandle)"/>. False unless the implementation says otherwise; it stays the same. Without it the renderer draws to the primary window alone. One that says so overrides
+	/// <see cref="FreeWindow(WindowHandle)"/>.
+	/// </summary>
+	public virtual bool CanDrawToWindows => false;
 
 	/// <summary>What <see cref="CanDrawIndirect"/> counts as.</summary>
 	internal bool DrawsIndirectly => CanCompute && CanDrawIndirect;
@@ -179,7 +195,7 @@ public abstract class RenderDevice : IDisposable
 		foreach (ref readonly var binding in bindings)
 		{
 			var mistake = binding.Size < 0 ? $"has the size {binding.Size}"
-				: binding.Kind == BindingKind.DepthCubeArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
+				: binding.Kind is BindingKind.DepthCubeArray or BindingKind.CubeTextureArray && !CanReadCubeArrays ? "is of cubes, which this GPU cannot read"
 				: binding.Kind == BindingKind.StorageTexture && binding.Format == TextureFormat.None ? "is a storage texture without a format"
 				: null;
 			if (mistake is null)
@@ -334,7 +350,15 @@ public abstract class RenderDevice : IDisposable
 	/// <param name="width">Its width.</param>
 	/// <param name="height">Its height.</param>
 	public byte[]? ReadTexture(TextureId texture, int width, int height)
-		=> texture.IsNull || width <= 0 || height <= 0 || _isDisposed || Errors.Lost is not null || (long)width * height * 4 > Array.MaxLength ? null : Read(texture, width, height);
+		=> CanRead(texture, width, height) ? Read(texture, width, height) : null;
+
+	/// <summary>As <see cref="ReadTexture"/>, without waiting for the GPU: ask what it gives in later frames. The pixels are those of now. Not within a frame.</summary>
+	/// <returns>Never null: one that has ended without pixels when it could not begin.</returns>
+	public TextureRead BeginReadTexture(TextureId texture, int width, int height)
+		=> CanRead(texture, width, height) ? BeginRead(texture, width, height) : new EndedRead(null);
+
+	private bool CanRead(TextureId texture, int width, int height)
+		=> texture.IsNotNull && width > 0 && height > 0 && !_isDisposed && Errors.Lost is null && (long)width * height * 4 <= Array.MaxLength;
 
 	/// <summary>Begins a frame: what is recorded goes to the GPU with <see cref="SubmitFrame"/>. A device that was lost says so here.</summary>
 	public void BeginFrame()
@@ -442,7 +466,7 @@ public abstract class RenderDevice : IDisposable
 
 	/// <summary>Makes ready to draw to a window of that size; the same one again costs nothing. False when it cannot be drawn to, and unless
 	/// <see cref="CheckFrame"/> was true in this frame.</summary>
-	/// <param name="window">The window, which exists. Another one than before lets go of that.</param>
+	/// <param name="window">The window, which exists. Another one than before lets go of that, unless the device <see cref="CanDrawToWindows"/>. What follows is about this one.</param>
 	/// <param name="width">In pixels.</param>
 	/// <param name="height">In pixels.</param>
 	/// <param name="mode">Whether it waits for the screen.</param>
@@ -462,7 +486,7 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Gives the view that the window shows next. False without an error when there is none in this frame, as while
 	/// it is being resized, and as for <see cref="ConfigureWindow"/>, which comes first.</summary>
 	/// <param name="view">Gets the view, as large as the window. It is the device's, until <see cref="PresentWindow"/>. Until then, this, <see cref="ConfigureWindow"/> and
-	/// <see cref="ReleaseWindow"/> give it back as that does, which in the same frame is a mistake.</param>
+	/// <see cref="ReleaseWindow()"/> give it back as that does, which in the same frame is a mistake.</param>
 	public bool AcquireWindow(out TextureViewId view)
 	{
 		PresentWindow();
@@ -489,11 +513,24 @@ public abstract class RenderDevice : IDisposable
 		Present();
 	}
 
-	/// <summary>Lets go of the window, before it is closed. It can be configured again.</summary>
+	/// <summary>Lets go of the window, before it is closed, and of all of them when there are several. It can be configured again.</summary>
 	public void ReleaseWindow()
 	{
 		PresentWindow();
 		if (!_isDisposed)
+			FreeWindow();
+	}
+
+	/// <summary>Lets go of one window, before it is closed, and keeps the others. Without <see cref="CanDrawToWindows"/> it is the same as <see cref="ReleaseWindow()"/>.</summary>
+	/// <param name="window">What <see cref="ConfigureWindow"/> got. One that it never got does nothing.</param>
+	public void ReleaseWindow(WindowHandle window)
+	{
+		PresentWindow();
+		if (_isDisposed)
+			return;
+		if (CanDrawToWindows)
+			FreeWindow(window);
+		else
 			FreeWindow();
 	}
 
@@ -566,6 +603,9 @@ public abstract class RenderDevice : IDisposable
 	/// <summary>Does what <see cref="ReadTexture"/> says. The texture is never none, and the size never empty.</summary>
 	protected abstract byte[]? Read(TextureId texture, int width, int height);
 
+	/// <summary>Does what <see cref="BeginReadTexture"/> says, for the same textures as <see cref="Read"/>. Without an override it waits for the GPU after all.</summary>
+	protected virtual TextureRead BeginRead(TextureId texture, int width, int height) => new EndedRead(Read(texture, width, height));
+
 	/// <summary>Does what <see cref="BeginFrame"/> says. No frame has begun.</summary>
 	protected abstract void StartFrame();
 
@@ -598,8 +638,11 @@ public abstract class RenderDevice : IDisposable
 	/// <see cref="Submit"/>, true or false, or a <see cref="Drop"/>, and maybe only before the next frame starts. The device may be lost, also without having said so: when that is why nothing was shown, it has said so afterwards.</summary>
 	protected abstract void Present();
 
-	/// <summary>Does what <see cref="ReleaseWindow"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
+	/// <summary>Does what <see cref="ReleaseWindow()"/> says, also when there is none. In a frame or outside of one, with no view of the window held. The device may be lost.</summary>
 	protected abstract void FreeWindow();
+
+	/// <summary>Does what <see cref="ReleaseWindow(WindowHandle)"/> says, also for a window that it does not know: as the other one, and only with <see cref="CanDrawToWindows"/>.</summary>
+	protected virtual void FreeWindow(WindowHandle window) { }
 
 	/// <summary>Closes the device: the last call that it gets, once, with no frame, pass or window. It may be lost.
 	/// <see cref="GraphicsApi"/> and <see cref="MaxTextureSize"/> are still read after it.</summary>
@@ -640,6 +683,8 @@ public abstract class RenderDevice : IDisposable
 			return "it blends in its own way, but has no colour target";
 		if (pipeline.ClampsDepth && !CanClampDepth)
 			return "it clamps depth, which this GPU cannot";
+		if (pipeline.Lines && !CanDrawLines)
+			return "it draws lines, which this GPU cannot";
 		if (pipeline.SecondFormat != TextureFormat.None && !CanPrepass)
 			return TwoTargets;
 		if (WhatIsWrongWith(pipeline.Groups) is { } wrong)

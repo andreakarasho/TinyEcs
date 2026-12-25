@@ -6,18 +6,27 @@ namespace TinyEcs.Bevy.UI.Paint;
 public sealed class Gradient
 {
 	public bool Radial;
-	/// <summary>Linear: the direction in CSS degrees (0: to the top, 90: to the right).</summary>
+	/// <summary>Around <see cref="Center"/>, clockwise; a stop at 1 is after a whole turn. Not with <see cref="Radial"/>.</summary>
+	public bool Conic;
+	/// <summary>Linear: the direction in CSS degrees (0: to the top, 90: to the right). Conic: where it starts.</summary>
 	public float Degrees;
-	/// <summary>Radial: the centre as a fraction of the box; sized to the farthest corner.</summary>
+	/// <summary>Radial and conic: the centre as a fraction of the box; a radial one is sized to the farthest corner.</summary>
 	public Vector2 Center;
 	public bool Circle;
 	public (float At, Color Color)[] Stops = [];
+	/// <summary>What the colours between the stops are mixed in.</summary>
+	public InterpolationColorSpace ColorSpace;
 
 	/// <summary>The colour at (x, y) of a w x h box.</summary>
 	public Color ColorAt(float x, float y, float w, float h)
 	{
 		float t;
-		if (!Radial)
+		if (Conic)
+		{
+			t = MathF.Atan2(x - Center.X * w, Center.Y * h - y) / MathF.Tau - Degrees / 360;
+			t -= MathF.Floor(t);
+		}
+		else if (!Radial)
 		{
 			var (sin, cos) = MathF.SinCos(Degrees * MathF.PI / 180);
 			var length = MathF.Abs(w * sin) + MathF.Abs(h * cos);
@@ -37,14 +46,7 @@ public sealed class Gradient
 		foreach (var s in Stops)
 		{
 			if (t < s.At)
-			{
-				var k = (t - last.At) / MathF.Max(s.At - last.At, Epsilon);
-				Color a = last.Color, b = s.Color;
-				// Premultiplied, as in CSS: fading to `transparent` doesn't pass through its black.
-				var alpha = a.A + (b.A - a.A) * k;
-				float Mix(float p, float q) => alpha <= 0 ? p : (p * a.A + (q * b.A - p * a.A) * k) / alpha;
-				return new Color(Mix(a.R, b.R), Mix(a.G, b.G), Mix(a.B, b.B), alpha);
-			}
+				return last.Color.Mix(s.Color, (t - last.At) / MathF.Max(s.At - last.At, Epsilon), ColorSpace);
 			last = s;
 		}
 		return last.Color;

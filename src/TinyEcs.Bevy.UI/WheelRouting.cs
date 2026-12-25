@@ -63,9 +63,9 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		float step)
 	{
 		var wheel = mouse.Value.Wheel;
-		if (Math.Abs(wheel) < 0.001f) return;
+		if (Math.Abs(wheel) < 0.001f || pick.IsMouseOutside) return;
 
-		var pos = mouse.Value.Position * ctx.Value.MouseToLayout;
+		var pos = ctx.Value.ToLayout(mouse.Value.Position);
 
 		// Topmost scrollable container under the cursor, by its window's z (only
 		// the root carries one). Highest z wins so the front window scrolls, not an
@@ -81,9 +81,8 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 			if (!data.Found) continue;
 			var can = new Vector2(data.Config.Horizontal ? data.MaxScrollX : 0f, data.Config.Vertical ? data.MaxScrollY : 0f);
 			if (can == Vector2.Zero) continue;
-			if (!ctx.Value.TryGetElementBoundingBox(ent.Ref, out var bb)) continue;
-			if (pos.X < bb.X || pos.X > bb.X + bb.Width) continue;
-			if (pos.Y < bb.Y || pos.Y > bb.Y + bb.Height) continue;
+			if (!ctx.Value.IsAtPointer(ent.Ref) || !ctx.Value.TryGetElementBoundingBox(ent.Ref, out var bb)) continue;
+			if (!bb.Contains(ctx.Value.ToElement(ent.Ref, pos))) continue;
 			var z = UiHierarchy.ResolveWindowZ(ent.Ref, pick.Parents, zQ);
 			if (z < topZ) continue;
 			// One window can stack overlapping scrollables (a page viewport + a
@@ -103,7 +102,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 		// The owning window's z arbitrates scroll fall-through below; a
 		// non-window hit blocks the wheel too but carries no window z.
 		int topWindowZ = int.MinValue;
-		var uiHit = UiPick.Topmost(pos, pick.Rendered, pick.Parents, pixelHit: ctx.Value.PixelHitTest, passThrough: pick.PassThrough);
+		var uiHit = UiPick.Topmost(pos, pick.Rendered, pick.Parents, pixelHit: ctx.Value.PixelHitTest, passThrough: pick.PassThrough, camera: pick.Camera);
 		bool overUi = uiHit.Found && !passQ.Contains(uiHit.Entity);
 		// Under a modal only the modal scrolls; the wheel goes nowhere else.
 		if (pick.InertUnder(topScroll != 0 ? topScroll : uiHit.Entity) != 0)

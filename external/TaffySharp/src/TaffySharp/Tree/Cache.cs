@@ -23,7 +23,6 @@ public sealed class Cache
     private const ulong SignBit2 = 1UL << 31;
     private const ulong BothSignBitsMask = SignBit1 | SignBit2;
     private const ulong NonSignBitsMask = ~BothSignBitsMask;
-    private const ulong XAxisValueMask = (ulong)uint.MaxValue << 32;
 
     private const byte InherentSizeBit = 0b001;
     private const byte CollapsibleStartMarginBit = 0b010;
@@ -71,7 +70,7 @@ public sealed class Cache
                 input.KnownDimensionsAreDefinite.Height || !input.KnownDimensions.Height.HasValue);
         }
 
-        public ulong XAxisParentSize() => ParentSize & (XAxisValueMask & NonSignBitsMask);
+        public ulong ParentSizeBits() => ParentSize & NonSignBitsMask;
 
         public ulong RequestedAxisBits() => ParentSize & BothSignBitsMask;
 
@@ -129,7 +128,9 @@ public sealed class Cache
                     CacheKey entryKey = _measureKeys[index];
                     if (entryKey.KdAvailableSpace == key.KdAvailableSpace
                         && entryKey.KnownDimensionsAreDefinite == key.KnownDimensionsAreDefinite
-                        && entryKey.XAxisParentSize() == key.XAxisParentSize()
+                        // Taffy compares the width only (cache.rs, v0.15.1). A percent height is then taken from another
+                        // parent height, and a tree that is kept lays out as no new one does.
+                        && entryKey.ParentSizeBits() == key.ParentSizeBits()
                         && entryKey.SizeIsValidFor(key))
                     {
                         _recentlyUsedEntries |= (ushort)(1 << index);
@@ -158,11 +159,13 @@ public sealed class Cache
             _mode = mode;
         }
 
+        // Also when nothing is stored below, which Taffy leaves out (v0.15.1): the caches of the parents have the size in them,
+        // and a node that is marked as dirty does not tell its parent when its own cache is empty.
+        _isEmpty = false;
         CacheKey key = new(input);
         switch (input.RunMode)
         {
             case RunMode.PerformLayout:
-                _isEmpty = false;
                 _hasFinalLayoutEntry = true;
                 _finalLayoutKey = key;
                 _finalLayoutContent = layoutOutput.Clone();
@@ -178,7 +181,6 @@ public sealed class Cache
                     return;
                 }
 
-                _isEmpty = false;
                 for (int index = 0; index < CacheSize; index++)
                 {
                     if (_hasMeasureEntry[index] && _measureKeys[index].Equals(key))
@@ -212,6 +214,13 @@ public sealed class Cache
 
                 break;
         }
+    }
+
+    /// <summary>Drops the layout and keeps what was measured.</summary>
+    public void ForgetLayout()
+    {
+        _hasFinalLayoutEntry = false;
+        _finalLayoutContent = default;
     }
 
     /// <summary>Clear all cache entries and reports clear operation outcome.</summary>

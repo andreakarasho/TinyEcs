@@ -15,5 +15,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TinyEcs.Bevy\TinyEcs.Bevy.csproj" />
+    <ProjectReference Include="..\TinyEcs.Bevy.Scene\TinyEcs.Bevy.Scene.csproj" />
   </ItemGroup>
 </Project>

@@ -23,6 +23,9 @@ public sealed class ViewPhases
 	/// transparent things from back to front, equal depths in the order they were added.
 	/// </summary>
 	public List<PhaseItem> Opaque = [], AlphaMask = [], Transparent = [];
+
+	/// <summary>What shows, bent, the picture of all that is drawn before it, from back to front. Drawn before <see cref="Transparent"/>, but for what is infinitely far there.</summary>
+	internal readonly List<PhaseItem> Transmissive = [];
 }
 
 /// <summary>
@@ -79,6 +82,7 @@ public sealed class RenderPhases
 		{
 			view.Opaque.Clear();
 			view.AlphaMask.Clear();
+			view.Transmissive.Clear();
 			view.Transparent.Clear();
 		}
 	}
@@ -89,6 +93,7 @@ public sealed class RenderPhases
 		{
 			Sort(_views[view].Opaque, byDepth: false);
 			Sort(_views[view].AlphaMask, byDepth: false);
+			Sort(_views[view].Transmissive, byDepth: true);
 			Sort(_views[view].Transparent, byDepth: true);
 		}
 	}
@@ -99,22 +104,50 @@ public sealed class RenderPhases
 		{
 			Prepare(view, _views[view].Opaque, errors);
 			Prepare(view, _views[view].AlphaMask, errors);
+			Prepare(view, _views[view].Transmissive, errors);
 			Prepare(view, _views[view].Transparent, errors);
 		}
 	}
 
-	internal void Draw(ref RenderPass pass, int view, RenderErrors errors)
+	/// <summary>Draws all of a view in one pass.</summary>
+	internal void Draw(ref RenderPass pass, int view, RenderErrors errors) => Draw(ref pass, view, 0, 0, errors);
+
+	/// <summary>Draws one of the passes of a camera, in which <see cref="ViewPhases.Transmissive"/> is split so that each part shows the ones before.</summary>
+	/// <param name="pass">The pass.</param>
+	/// <param name="view">The camera.</param>
+	/// <param name="step">From 0 to <paramref name="steps"/>.</param>
+	/// <param name="steps">In how many parts it is split, at most as many as there are items. With 0 there is one pass for all.</param>
+	/// <param name="errors">Gets what a drawer throws.</param>
+	internal void Draw(ref RenderPass pass, int view, int step, int steps, RenderErrors errors)
 	{
-		Draw(ref pass, view, _views[view].Opaque, errors);
-		Draw(ref pass, view, _views[view].AlphaMask, errors);
-		Draw(ref pass, view, _views[view].Transparent, errors);
+		var phases = _views[view];
+		ReadOnlySpan<PhaseItem> glass = CollectionsMarshal.AsSpan(phases.Transmissive), transparent = CollectionsMarshal.AsSpan(phases.Transparent);
+		// The sky, which glass shows too.
+		var sky = 0;
+		while (sky < transparent.Length && transparent[sky].Z == float.NegativeInfinity)
+			sky++;
+		if (step == 0)
+		{
+			Draw(ref pass, view, CollectionsMarshal.AsSpan(phases.Opaque), errors);
+			Draw(ref pass, view, CollectionsMarshal.AsSpan(phases.AlphaMask), errors);
+			Draw(ref pass, view, transparent[..sky], errors);
+		}
+		if (steps == 0)
+			Draw(ref pass, view, glass, errors);
+		else if (step > 0)
+			Draw(ref pass, view, glass[PartOf(step - 1, glass.Length, steps)..PartOf(step, glass.Length, steps)], errors);
+		if (step == steps)
+			Draw(ref pass, view, transparent[sky..], errors);
 	}
+
+	// Where one begins: those that get one more are the first, which are the farthest away.
+	private static int PartOf(int part, int count, int parts) => part * (count / parts) + Math.Min(part, count % parts);
 
 	/// <summary>Draws what is opaque or has holes, of each <see cref="IPrepassDrawer"/>.</summary>
 	internal void DrawPrepass(ref RenderPass pass, int view, RenderErrors errors)
 	{
-		Draw(ref pass, view, _views[view].Opaque, errors);
-		Draw(ref pass, view, _views[view].AlphaMask, errors);
+		Draw(ref pass, view, CollectionsMarshal.AsSpan(_views[view].Opaque), errors);
+		Draw(ref pass, view, CollectionsMarshal.AsSpan(_views[view].AlphaMask), errors);
 	}
 
 	private void Prepare(int view, List<PhaseItem> items, RenderErrors errors)
@@ -142,9 +175,8 @@ public sealed class RenderPhases
 		}
 	}
 
-	private void Draw(ref RenderPass pass, int view, List<PhaseItem> items, RenderErrors errors)
+	private void Draw(ref RenderPass pass, int view, ReadOnlySpan<PhaseItem> rest, RenderErrors errors)
 	{
-		ReadOnlySpan<PhaseItem> rest = CollectionsMarshal.AsSpan(items);
 		while (!rest.IsEmpty)
 		{
 			var (drawer, group) = (rest[0].Drawer, rest[0].Group);

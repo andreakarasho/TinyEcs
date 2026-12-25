@@ -12,11 +12,8 @@ namespace TinyEcs.Bevy.UI;
 /// and clip of an absolute element in <c>Floating</c>; its <c>Layout</c> is only read for
 /// <c>ClipContent</c>).
 ///
-/// On top of CSS flexbox the engine keeps the two rules the UI was built on: a percent
-/// along a flex parent's main axis is a share of what the gaps and the non-growing siblings leave,
-/// and a text run in a flex row wraps to the whole row, not to what its siblings leave. A text run
-/// wraps only under an element whose width doesn't come from its content. An absolute element is
-/// placed in its parent's box, outside the parent's scroll offset, and paints as a z root of its own.
+/// An absolute element is placed in its parent's box, outside the parent's scroll offset, and paints as
+/// a z root of its own.
 public sealed partial class TaffyLayout
 {
 	/// One declared element (or the text run of one) of the current frame. Pooled across layouts.
@@ -36,6 +33,12 @@ public sealed partial class TaffyLayout
 		public TextConfig TextConfig;
 		/// Absolute box after the solve (scroll offsets of the enclosing containers applied).
 		public BoundingBox BBox;
+		/// The index of the viewport it is in: 0, or that of one opened by <see cref="OpenSurface"/>, which is its own.
+		public int Surface;
+		/// Of such a viewport.
+		public ulong Camera;
+		/// Where the transforms put it, its own and those above; null without any.
+		public Matrix3x2? World;
 
 		public bool IsText => Text != null;
 		public bool Absolute => Style.Position == Position.Absolute;
@@ -45,6 +48,7 @@ public sealed partial class TaffyLayout
 	internal struct ScrollState
 	{
 		public uint Id;
+		public ulong Camera;
 		/// Positive = scrolled right / down.
 		public Vector2 Position;
 		public BoundingBox Container;
@@ -65,6 +69,14 @@ public sealed partial class TaffyLayout
 	private int _commandCount;
 	/// Element id -> last laid-out box (answers <see cref="ElementData"/>, also between frames).
 	private readonly Dictionary<uint, BoundingBox> _boxes = new();
+	/// Element id -> its <see cref="Elem.World"/>, of those that have one.
+	private readonly Dictionary<uint, Matrix3x2> _worlds = new();
+	/// Element id -> the camera of its viewport, of those in one that has one.
+	private readonly Dictionary<uint, ulong> _cameras = new();
+	private readonly HashSet<uint> _hidden = new();
+	private readonly Dictionary<uint, Vector4> _clipReaches = new(), _radii = new();
+	private readonly Dictionary<ulong, (Dimensions Size, Style Style)> _surfaces = new();
+	private ulong _pointerCamera;
 	/// Kept in declaration order of the last layout (inner containers after outer ones).
 	internal readonly List<ScrollState> Scroll = new();
 	private Vector2 _pointer;
@@ -121,6 +133,8 @@ public sealed partial class TaffyLayout
 		e.Text = null;
 		e.TextConfig = default;
 		e.BBox = default;
+		e.World = null;
+		(e.Surface, e.Camera) = (0, 0);
 		return e;
 	}
 
@@ -129,7 +143,7 @@ public sealed partial class TaffyLayout
 		if (_open.Count == 0)
 			throw new InvalidOperationException("declared outside BeginLayout/EndLayout");
 		var parent = _open[^1];
-		e.Parent = parent;
+		(e.Parent, e.Surface) = (parent, Elems[parent].Surface);
 		var i = Elems.Count;
 		Elems.Add(e);
 		Elems[parent].Children.Add(i);
@@ -147,6 +161,20 @@ public sealed partial class TaffyLayout
 		_open.Add(Push(e));
 	}
 
+	/// Opens a further viewport beside the first one: what is declared until its <see cref="CloseElement"/> is laid out in it as roots, and its boxes are from its top left.
+	public void OpenSurface(ulong camera, Dimensions size)
+	{
+		if (!_surfaces.TryGetValue(camera, out var known) || known.Size.Width != size.Width || known.Size.Height != size.Height)
+		{
+			var style = RootStyle(size);
+			(style.Position, style.Inset) = (Position.Absolute, new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Auto, LengthPercentageAuto.Length(0), LengthPercentageAuto.Auto));
+			_surfaces[camera] = known = (size, style);
+		}
+		OpenElement(new ElementDeclaration { Id = ElementId.HashNumber((uint)camera, RootId) }, known.Style);
+		var i = _open[^1];
+		(Elems[i].Surface, Elems[i].Camera) = (i, camera);
+	}
+
 	public void CloseElement()
 	{
 		// The root stays open until EndLayout.
@@ -156,10 +184,10 @@ public sealed partial class TaffyLayout
 
 	public void AddText(string text, in TextConfig config)
 	{
-		var owner = Elems[_open[^1]].Id;
+		var owner = Elems[_open[^1]];
 		var e = Take();
-		e.Id = ElementId.HashNumber(0, owner).Id;
-		e.Style = s_textStyle;
+		e.Id = ElementId.HashNumber(0, owner.Id).Id;
+		e.Style = config.WrapMode != TextWrapMode.Words ? s_textStyle : owner.Style.Display == Tf.Display.Grid ? s_gridTextStyle : s_wrappedTextStyle;
 		e.Text = text;
 		e.TextConfig = config;
 		Push(e);
@@ -170,8 +198,32 @@ public sealed partial class TaffyLayout
 		_open.Clear();
 		Solve();
 		_boxes.Clear();
+		_worlds.Clear();
+		_cameras.Clear();
+		_hidden.Clear();
+		_clipReaches.Clear();
+		_radii.Clear();
 		foreach (var e in Elems)
+		{
 			_boxes[e.Id] = e.BBox;
+			if (e.Decl.IsHidden)
+				_hidden.Add(e.Id);
+			if (e.Decl.CornerRadius is { HasRadius: true } r)
+				_radii[e.Id] = new(Usable(r.TopLeft), Usable(r.TopRight), Usable(r.BottomRight), Usable(r.BottomLeft));
+			if (e.Decl.ClipMargin != default && Clips(e))
+			{
+				var (box, clip) = (e.BBox, ClipBox(e));
+				_clipReaches[e.Id] = new(box.X - clip.X, box.Y - clip.Y, clip.Right - box.Right, clip.Bottom - box.Bottom);
+			}
+			if (e.Surface > 0)
+				_cameras[e.Id] = Elems[e.Surface].Camera;
+			// A parent comes before its children.
+			e.World = e.Parent >= 0 ? Elems[e.Parent].World : null;
+			if (e.Decl.Transform is { } own && own.Around(e.BBox) is { IsIdentity: false } moved)
+				e.World = e.World is { } above ? moved * above : moved;
+			if (e.World is { } world)
+				_worlds[e.Id] = world;
+		}
 		Emit();
 		return RenderCommands;
 	}
@@ -179,17 +231,54 @@ public sealed partial class TaffyLayout
 	public ElementData ElementData(ElementId id)
 		=> _boxes.TryGetValue(id.Id, out var b) ? new ElementData { BoundingBox = b, Found = true } : default;
 
+	/// <summary>The camera of the viewport an element is in; 0 for the first one, and for one that is not there.</summary>
+	public ulong CameraOf(ElementId id) => _cameras.Count > 0 && _cameras.TryGetValue(id.Id, out var camera) ? camera : 0;
+
+	/// <summary>The width a text was broken at in the last layout; 0 when it has room in one line, or is not there.</summary>
+	internal float BreakWidthOf(uint textId)
+		=> _nodes.TryGetValue(textId, out var kept) && kept.Leaf is { Config.WrapMode: TextWrapMode.Words } leaf && _boxes.TryGetValue(textId, out var box)
+			&& NaturalSize(leaf).Width > box.Width + SelfEditGeometry.WidthMargin ? box.Width : 0;
+
+	/// <summary>What the border in the layout, and the padding when asked, take from each side of an element; 0 for one that is not there.</summary>
+	internal (float Left, float Top, float Right, float Bottom) InsetsOf(ElementId id, bool withPadding)
+	{
+		if (!_nodes.TryGetValue(id.Id, out var kept))
+			return default;
+		var layout = Tree.Layout(kept.Node);
+		var (b, p) = (layout.Border, withPadding ? layout.Padding : default);
+		return (b.Left + p.Left, b.Top + p.Top, b.Right + p.Right, b.Bottom + p.Bottom);
+	}
+
+	/// <summary>The elements that are in the layout but not painted.</summary>
+	internal HashSet<uint> Hidden => _hidden;
+
+	/// <summary>How much further than its box an element shows what is in it: left, top, right, bottom. 0 without a <see cref="OverflowClipMargin"/>.</summary>
+	internal Vector4 ClipReachOf(ElementId id) => _clipReaches.GetValueOrDefault(id.Id);
+
+	/// <summary>Of the corners of an element: top left, top right, bottom right, bottom left.</summary>
+	internal Vector4 RadiiOf(ElementId id) => _radii.GetValueOrDefault(id.Id);
+
+	private static float Usable(float radius) => radius > 0 ? MathF.Min(radius, 1e6f) : 0;
+
+	/// <summary>Where the transforms put an element; null without any.</summary>
+	public Matrix3x2? TransformOf(ElementId id) => _worlds.Count > 0 && _worlds.TryGetValue(id.Id, out var world) ? world : null;
+
+	/// <summary>A point of the surface in the space of an element's box; not a number when nothing is left of the element.</summary>
+	public Vector2 ToElement(ElementId id, Vector2 point) => new ComputedNode { Transform = TransformOf(id) }.ToLocal(point);
+
 	private void PushCommand(in RenderCommand c)
 	{
 		if (_commandCount == _commands.Length)
 			Array.Resize(ref _commands, _commands.Length * 2);
 		_commands[_commandCount] = c;
+		_commands[_commandCount].Transform = _world;
+		_commands[_commandCount].Camera = _camera;
 		_commands[_commandCount++].Window = _window;
 	}
 
 	// ── scroll containers, the wheel and the pointer ─────────────────────────
 
-	public void SetPointerState(Vector2 position) => _pointer = position;
+	public void SetPointerState(Vector2 position, ulong camera = 0) => (_pointer, _pointerCamera) = (position, camera);
 
 	/// Applies the wheel to the innermost scroll container under the pointer (call before
 	/// <see cref="BeginLayout"/>). Positive y scrolls up. Containers not laid out last frame are dropped.
@@ -211,7 +300,7 @@ public sealed partial class TaffyLayout
 		for (var i = Scroll.Count - 1; i >= 0; i--)
 		{
 			var s = Scroll[i];
-			if (!s.Container.Contains(_pointer))
+			if (s.Camera != _pointerCamera || !s.Container.Contains(ToElement(new ElementId { Id = s.Id }, _pointer)))
 				continue;
 			// A vertical wheel scrolls a horizontal-only (or not vertically overflowing) container sideways.
 			var (dx, dy) = (scrollDelta.X, scrollDelta.Y);

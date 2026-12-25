@@ -88,6 +88,22 @@ public class UiScaleGestureTests
 		}
 	}
 
+	[Fact]
+	public void A_press_in_another_window_holds_no_grip_at_the_same_place()
+	{
+		var rig = new Rig(1, new UiResizablePlugin());
+		// Not one that moves: those are found by what is on top.
+		var box = rig.Box(At(100, 100, 200, 150));
+		rig.World.Set(box, new UiResizable { MinW = 120, MinH = 100 });
+		rig.Settle();
+		rig.Layout.IsMouseOutside = true;
+		rig.Drag(295, 245, 20, 20);
+		Assert.Equal((100f, 100f, 200f, 150f), rig.OnSurface(box));
+		rig.Layout.IsMouseOutside = false;
+		rig.Drag(295, 245, 20, 20);
+		Assert.Equal((100f, 100f, 220f, 170f), rig.OnSurface(box));
+	}
+
 	/// Sets the scale to what <paramref name="next"/> returns (0: leaves it) in a system of the stage.
 	private static void SetScaleIn(Rig rig, string stage, Func<float> next)
 	{
@@ -239,7 +255,7 @@ public class UiScaleGestureTests
 		Assert.Equal((150f, 75f, 80f, 80f), rig.OnSurface(win));
 	}
 
-	// A drag writes Left and Top: a window placed otherwise starts from 0, 0, at every scale as at 1.
+	// A drag writes Left and Top: a window placed otherwise starts from where it is, at every scale as at 1.
 	[Theory]
 	[InlineData(0.5f)]
 	[InlineData(1f)]
@@ -251,14 +267,14 @@ public class UiScaleGestureTests
 		var corner = rig.Window(UiNode.Default with { Right = Val.Px(100), Bottom = Val.Px(100), Width = Val.Px(80), Height = Val.Px(80) });
 		Assert.Equal((620f, 420f, 80f, 80f), rig.OnSurface(corner));
 		rig.Drag(660, 460, 20, 10);
-		Assert.Equal((20f, 10f, 80f, 80f), rig.OnSurface(corner));
-		rig.Drag(60, 50, 20, 10);
-		Assert.Equal((40f, 20f, 80f, 80f), rig.OnSurface(corner));
+		Assert.Equal((640f, 430f, 80f, 80f), rig.OnSurface(corner));
+		rig.Drag(680, 470, 20, 10);
+		Assert.Equal((660f, 440f, 80f, 80f), rig.OnSurface(corner));
 
 		var middle = rig.Window(UiNode.Default with { Left = Val.Percent(50), Top = Val.Percent(50), Width = Val.Px(80), Height = Val.Px(80) });
 		Assert.Equal((400f, 300f, 80f, 80f), rig.OnSurface(middle));
 		rig.Drag(440, 340, 200, 100);
-		Assert.Equal((200f, 100f, 80f, 80f), rig.OnSurface(middle));
+		Assert.Equal((600f, 400f, 80f, 80f), rig.OnSurface(middle));
 	}
 
 	[Theory]

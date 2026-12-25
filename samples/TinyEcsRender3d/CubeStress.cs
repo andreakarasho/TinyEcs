@@ -6,16 +6,20 @@ using TinyEcs.Bevy.Render;
 
 namespace TinyEcsRender3d;
 
-/// <summary>Many turning cubes, all in view, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
+/// <summary>Many turning cubes, all in view, or a city of as many houses, in the light of a sun with four cascades and of <see cref="Lights"/> lamps without shadows.</summary>
 sealed class CubeStress : IPlugin
 {
-	/// <summary>Metres. However many cubes there are, they fill this field.</summary>
-	private const float Side = 100;
+	// Metres from a street to the next.
+	private const float Block = 12;
+	/// <summary>Metres. However many cubes there are, they fill this field; that of a city grows with it.</summary>
+	private float Side => City ? MathF.Ceiling(MathF.Sqrt(Count)) * Block : 100;
 
 	public int Count;
 	/// <summary>Cube i has mesh i % this: each a little higher than the one before, so that they are different ones.</summary>
 	public int Meshes = 1;
 	public int Materials = 10;
+	/// <summary>Each side of a cube has this many times this many squares.</summary>
+	public int Detail = 1;
 	public RenderTarget Target;
 	/// <summary>Null for that of every 3D camera.</summary>
 	public Tonemapping? Tonemapping;
@@ -28,6 +32,8 @@ sealed class CubeStress : IPlugin
 	public bool Faces;
 	/// <summary>The cubes do not turn, and the figures stand, without a player.</summary>
 	public bool Still;
+	/// <summary>The cubes are houses along streets, and the camera stands in one of these: most of what is before it is hidden.</summary>
+	public bool City;
 
 	public void Build(App app)
 	{
@@ -38,7 +44,7 @@ sealed class CubeStress : IPlugin
 			var camera = commands.Spawn()
 				.Insert(new Camera3d())
 				.Insert(new Camera { Target = Target })
-				.Insert(Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
+				.Insert(City ? Transform.FromXYZ(Side / 2 - MathF.Ceiling(Side / Block / 2) * Block, 1.7f, Side / 2).LookingAt(new(Side / 10, 8, 0), Vector3.UnitY) : Transform.FromXYZ(0, 60, 95).LookingAt(new(0, 0, 8), Vector3.UnitY));
 			if (Tonemapping is { } curve)
 				camera.Insert(curve);
 			commands.Spawn()
@@ -57,15 +63,23 @@ sealed class CubeStress : IPlugin
 			var step = Side / columns;
 			var cubes = new Handle<Mesh>[Meshes];
 			for (var i = 0; i < cubes.Length; i++)
-				cubes[i] = meshes.Value.Add(Mesh.Cuboid(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f));
+				cubes[i] = meshes.Value.Add(Detail == 1 ? Mesh.Cuboid(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f) : Cube(new(step * 0.5f, step * 0.5f + i * 1e-5f, step * 0.5f), Detail));
 			for (var i = 0; i < Count; i++)
 			{
 				var (x, z) = (i % columns, i / columns);
-				commands.Spawn()
+				var at = Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2);
+				if (City)
+				{
+					// 8 to 28 metres high.
+					at.Scale = new(1.4f, 1 + (x * 7 + z * 13) % 11 * 0.35f, 1.4f);
+					at.Translation.Y = at.Scale.Y * step / 4;
+				}
+				var cube = commands.Spawn()
 					.Insert(new Mesh3d { Mesh = cubes[i % cubes.Length] })
 					.Insert(new MeshMaterial3d<StandardMaterial> { Material = paints[(x + z * 3) % paints.Length] })
-					.Insert(Transform.FromXYZ((x + 0.5f) * step - Side / 2, step * 0.4f, (z + 0.5f) * step - Side / 2))
-					.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });
+					.Insert(at);
+				if (!City)
+					cube.Insert(new Spin { Speed = 0.5f + i % 7 * 0.2f });
 			}
 			// A square grid over the field. More than 16 give as much light together as 16 do.
 			var across = (int)MathF.Ceiling(MathF.Sqrt(Lights));
@@ -94,6 +108,30 @@ sealed class CubeStress : IPlugin
 				root.Insert(player);
 			}
 		}).InStage(Stage.Startup).Build();
+	}
+
+	private static Mesh Cube(Vector3 size, int detail)
+	{
+		List<Vector3> positions = [], normals = [];
+		List<uint> indices = [];
+		for (var side = 0; side < 6; side++)
+		{
+			var normal = new Vector3 { [side / 2] = side % 2 * 2 - 1 };
+			var x = new Vector3(normal.Y, normal.Z, normal.X);
+			var y = Vector3.Cross(normal, x);
+			var first = (uint)positions.Count;
+			for (var i = 0; i < (detail + 1) * (detail + 1); i++)
+			{
+				var (column, row) = (i % (detail + 1), i / (detail + 1));
+				positions.Add((normal + x * (column * 2f / detail - 1) + y * (row * 2f / detail - 1)) * size / 2);
+				normals.Add(normal);
+				if (column == detail || row == detail)
+					continue;
+				var (at, above) = (first + (uint)i, first + (uint)(i + detail + 1));
+				indices.AddRange([at, at + 1, above + 1, at, above + 1, above]);
+			}
+		}
+		return new() { Positions = [.. positions], Normals = [.. normals], Indices = [.. indices] };
 	}
 
 	/// <summary>From red over green and blue back to red.</summary>

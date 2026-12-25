@@ -140,7 +140,7 @@ internal sealed class PrepassProbe : IDisposable
 	}
 }
 
-/// <summary>What a <see cref="LightProbe"/> looks at.</summary>
+/// <summary>What a <see cref="ProbedPoints"/> looks at.</summary>
 internal enum ProbedLight
 {
 	/// <summary>The picture after the effects and before the bloom.</summary>
@@ -152,7 +152,7 @@ internal enum ProbedLight
 }
 
 /// <summary>What the picture of a 3D camera had in the last frame: the light itself, which with <see cref="Hdr"/> its output cannot show.</summary>
-internal sealed class LightProbe : IDisposable
+internal sealed class ProbedPoints : IDisposable
 {
 	private readonly RenderDevice _device;
 	private readonly TextureId _texture;
@@ -163,7 +163,7 @@ internal sealed class LightProbe : IDisposable
 	/// <param name="width">Of the picture.</param>
 	/// <param name="height">Of the picture.</param>
 	/// <param name="light">What it looks at.</param>
-	public LightProbe(RenderHarness h, int width = 64, int height = 64, ProbedLight light = ProbedLight.Picture)
+	public ProbedPoints(RenderHarness h, int width = 64, int height = 64, ProbedLight light = ProbedLight.Picture)
 	{
 		(_device, _width, _height) = (h.Render.Device, width, height);
 		_texture = _device.CreateTexture("light probe", new(width, height, BitProbe.Format, TextureUsage.Target | TextureUsage.CopySource));

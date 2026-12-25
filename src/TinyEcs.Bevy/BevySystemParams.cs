@@ -84,7 +84,7 @@ public class SystemParamAccess
 /// If params are added after construction, the cache becomes stale — register
 /// all params in the constructor only.
 /// </summary>
-public abstract class CompositeSystemParam : ISystemParam
+public abstract class CompositeSystemParam : ISystemParam, IAddedParam
 {
 	private readonly List<ISystemParam> _params = new();
 	// The inner params' Fetch as delegates: an interface call per param per frame went through the
@@ -100,6 +100,12 @@ public abstract class CompositeSystemParam : ISystemParam
 	{
 		_params.Add(param);
 		return param;
+	}
+
+	void IAddedParam.OnAdded(App app)
+	{
+		foreach (var p in _params)
+			(p as IAddedParam)?.OnAdded(app);
 	}
 
 	public virtual void Initialize(App app)
@@ -282,11 +288,18 @@ public class Local<T> : ISystemParam where T : new()
 /// own before it, or an event seen while that does not hold is gone for the condition.
 /// </para>
 /// </summary>
-public class EventReader<T> : ISystemParam where T : notnull
+public class EventReader<T> : ISystemParam, IAddedParam where T : notnull
 {
 	private EventChannel<T>? _channel;
 	private readonly List<T> _events = new();
 	private ulong _next;
+
+	// Those are only sent while somebody listens, and this one does before its system has run.
+	void IAddedParam.OnAdded(App app)
+	{
+		if (default(T) is IChannelOwner)
+			app.GetOrCreateEventChannel<T>();
+	}
 
 	public void Initialize(App app)
 	{
@@ -407,9 +420,33 @@ public class Commands : ISystemParam
 	// not per-frame hot loops.
 	private TinyEcs.World World => _app!.GetWorld();
 
+	// Set while FindIn runs.
+	[ThreadStatic] private static List<Commands>? _found;
+
+	/// <summary>
+	/// Initializes the parameters of a system or an observer, and returns all <see cref="Commands"/> that were among them: also
+	/// those inside of other parameters, which nobody else could know of. Who runs it applies them afterwards.
+	/// </summary>
+	internal static Commands[] FindIn(Action initialize)
+	{
+		var outer = _found;
+		var found = _found = [];
+		try
+		{
+			initialize();
+		}
+		finally
+		{
+			_found = outer;
+		}
+		return found.ToArray();
+	}
+
 	public void Initialize(App app)
 	{
 		_app = app;
+		if (_found is { } found && !found.Contains(this))
+			found.Add(this);
 	}
 
 	public void Fetch(App app)
@@ -599,6 +636,18 @@ public class Commands : ISystemParam
 
 		return _app.HasResource<T>();
 	}
+
+	/// <summary>
+	/// Runs a system of <see cref="App.RegisterSystem(ISystem)"/> at the next point where commands apply: the end of this
+	/// stage, or an <see cref="ApplyDeferred"/> in it. It sees everything that was queued until there, and the systems
+	/// asked for run in that order, each with the commands of the one before applied.
+	/// </summary>
+	public void RunSystem(SystemId id)
+		=> _localCommands.Add(RentBox(new RunSystemCommand(id.System ?? throw OnDemandSystem.NotRegistered())));
+
+	/// <summary><see cref="RunSystem"/> with an input for the system.</summary>
+	public void RunSystemWith<TIn>(SystemId<TIn> id, TIn input)
+		=> _localCommands.Add(RentBox(new RunSystemWithCommand<TIn>(id.System ?? throw OnDemandSystem.NotRegistered(), input)));
 
 	/// <summary>
 	/// Trigger a custom observer event.
@@ -1625,6 +1674,8 @@ public class ParameterizedSystem : ISystem
 	internal void SetApp(App app)
 	{
 		_app = app;
+		foreach (var param in _parameters)
+			(param as IAddedParam)?.OnAdded(app);
 	}
 
 	public void Run(TinyEcs.World world)
@@ -1635,12 +1686,12 @@ public class ParameterizedSystem : ISystem
 		if (!_initialized)
 		{
 			// Initialize all parameters once
-			foreach (var param in _parameters)
+			_commands = Commands.FindIn(() =>
 			{
-				param.Initialize(_app);
-			}
+				foreach (var param in _parameters)
+					param.Initialize(_app!);
+			});
 			_fetch = Array.ConvertAll(_parameters, p => (Action<App>)p.Fetch);
-			_commands = _parameters.OfType<Commands>().ToArray();
 			_initialized = true;
 		}
 

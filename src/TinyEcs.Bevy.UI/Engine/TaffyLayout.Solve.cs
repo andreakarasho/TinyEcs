@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using TinyEcs.Bevy.UI.Paint;
 using TaffySharp;
 using Tf = TaffySharp;
@@ -13,27 +14,31 @@ public sealed partial class TaffyLayout
 	{
 		public string Text = "";
 		public TextConfig Config;
-		/// Wrap to the width Taffy offers.
-		public bool Wraps;
 		/// The measurer's version its size is from.
 		public int Version;
-		/// fix_pass's last width for a row of the given width.
-		public bool HasFix;
-		public float FixAvail;
-		public Dimension FixWidth;
+		/// Its size in one line, once it was asked for.
+		public Dimensions? Natural;
 		/// Made once per leaf: Taffy's measure callback without a closure per call.
 		public Func<Size<float?>, Size<AvailableSpace>, Size<float>> Measure = null!;
 	}
 
 	/// An element's node, kept across layouts so Taffy's cache survives an unchanged subtree.
-	private sealed class Retained
+	internal sealed class Retained
 	{
 		public NodeId Node;
-		/// The style it was declared with, and what the node got from it (before fix_pass).
+		/// Used again for whatever the node gets other than the style it was declared with.
+		private Style? _own;
+
+		public Style Own(Style from)
+		{
+			_own ??= new();
+			if (!ReferenceEquals(_own, from))
+				_own.CopyFrom(from);
+			return _own;
+		}
+
+		/// The style it was declared with.
 		public Style? Source;
-		public float MainPercent;
-		public bool ParentRow;
-		public bool Fixed;
 		public TextLeaf? Leaf;
 	}
 
@@ -45,7 +50,6 @@ public sealed partial class TaffyLayout
 	private Vector2[] _origin = new Vector2[256];
 	// The scroll container each element is in (0: none).
 	private int[] _scroller = new int[256];
-	private readonly List<int> _fixes = new();
 	private readonly List<int> _stack = new();
 	private readonly List<int> _openScroll = new();
 	private readonly List<ScrollState> _scrollScratch = new();
@@ -67,11 +71,12 @@ public sealed partial class TaffyLayout
 		Position = Position.Relative,
 	};
 
-	private static readonly Style s_textStyle = new()
-	{
-		FlexShrink = 0,
-		MinSize = new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Length(0)),
-	};
+	/// As CSS has the text in a flex box: it shrinks to its longest word and wraps to what it gets.
+	private static readonly Style s_textStyle = new() { FlexShrink = 1 };
+	/// But a word longer than the whole node breaks, as in a text area: the rows of a field are counted by the width of the node.
+	private static readonly Style s_wrappedTextStyle = new() { FlexShrink = 1, MaxSize = new(LengthPercentageAuto.Percent(1), LengthPercentageAuto.Auto) };
+	/// In a grid the percent is of the column, which would be as wide as the word.
+	private static readonly Style s_gridTextStyle = new() { MaxSize = s_wrappedTextStyle.MaxSize, MinSize = new(LengthPercentageAuto.Length(0), LengthPercentageAuto.Auto) };
 
 	/// Text measured as one line, or wrapped to <paramref name="maxWidth"/> (> 0), the height
 	/// scaled to an explicit line height.
@@ -86,10 +91,12 @@ public sealed partial class TaffyLayout
 	private LayoutOutput MeasureLeaf(LayoutInput inputs, NodeId _, TextLeaf? leaf, Style style)
 		=> Compute.ComputeLeafLayout(inputs, style, s_noCalc, leaf?.Measure ?? s_zero);
 
+	private Dimensions NaturalSize(TextLeaf leaf) => leaf.Natural ??= MeasureText(leaf.Text, leaf.Config, 0);
+
 	private Size<float> MeasureLeafText(TextLeaf leaf, Size<float?> known, Size<AvailableSpace> avail)
 	{
-		var natural = MeasureText(leaf.Text, leaf.Config, 0);
-		float? limit = known.Width ?? (leaf.Wraps && avail.Width.IsDefinite ? avail.Width.Value : null);
+		var natural = NaturalSize(leaf);
+		float? limit = known.Width ?? (avail.Width.IsDefinite ? avail.Width.Value : avail.Width.IsMinContent ? LongestWord(leaf) : null);
 		if (limit is float w && leaf.Config.WrapMode == TextWrapMode.Words && natural.Width > w)
 		{
 			var d = MeasureText(leaf.Text, leaf.Config, w);
@@ -98,58 +105,43 @@ public sealed partial class TaffyLayout
 		return new Size<float>(natural.Width, natural.Height);
 	}
 
-	private static bool Row(Style s) => s.FlexDirection is Tf.FlexDirection.Row or Tf.FlexDirection.RowReverse;
+	/// The narrowest a text gets without a break in a word. Chinese and Japanese break between any two letters:
+	/// those count one by one, but for the few pairs that stay together.
+	private float LongestWord(TextLeaf leaf)
+	{
+		var longest = 0f;
+		var text = leaf.Text.AsSpan();
+		var start = 0;
+		for (int i = 0, count; i < text.Length; i += count)
+		{
+			Rune.DecodeFromUtf16(text[i..], out var letter, out count);
+			var isAlone = IsIdeographic(letter.Value);
+			if (!isAlone && letter.Value is not (' ' or '\n'))
+				continue;
+			Count(text[start..i]);
+			start = i + count;
+			if (isAlone)
+				Count(text[i..start]);
+		}
+		Count(text[start..]);
+		return longest;
 
-	private static bool IsPercent(Dimension d) => d.Raw.Tag == CompactLength.PercentTag;
+		void Count(ReadOnlySpan<char> word)
+		{
+			if (!word.IsEmpty)
+				longest = MathF.Max(longest, _measurer.MeasureText(word, leaf.Config.FontId, leaf.Config.FontSize, leaf.Config.LetterSpacing).Width);
+		}
+	}
+
+	/// As LineBreaker.IsIdeographic, which breaks the lines when they are painted.
+	private static bool IsIdeographic(int c)
+		=> c >= 0x2E80 && c is <= 0x312F or >= 0x3190 and <= 0xA4CF or >= 0xF900 and <= 0xFAFF or >= 0xFE30 and <= 0xFE4F or >= 0xFF01 and <= 0xFF9F or >= 0x20000 and <= 0x3FFFD;
+
+	private static bool Row(Style s) => s.FlexDirection is Tf.FlexDirection.Row or Tf.FlexDirection.RowReverse;
 
 	/// A length or a percent of <paramref name="basis"/>.
 	internal static float Resolve(LengthPercentage v, float basis)
 		=> v.Raw.Tag == CompactLength.PercentTag ? v.Raw.Value * basis : v.Raw.Value;
-
-	/// The fraction of a percent along its flex parent's main axis, or -1.
-	private float MainPercent(int i)
-	{
-		var e = Elems[i];
-		if (e.Parent < 0 || e.IsText || e.Absolute)
-			return -1;
-		var p = Elems[e.Parent].Style;
-		if (p.Display != Tf.Display.Flex)
-			return -1;
-		var d = Row(p) ? e.Style.Size.Width : e.Style.Size.Height;
-		return IsPercent(d) ? d.Raw.Value : -1;
-	}
-
-	/// Whether element <paramref name="i"/> takes its width from its content: its text grows it rather than wrap.
-	private bool FitsContentWidth(int i)
-	{
-		var e = Elems[i];
-		var s = e.Style;
-		if (!s.Size.Width.IsAuto() || !s.MaxSize.Width.IsAuto())
-			return false;
-		if (e.Absolute)
-			return s.Inset.Left.IsAuto() || s.Inset.Right.IsAuto();
-		if (e.Parent < 0)
-			return false;
-		var p = Elems[e.Parent].Style;
-		if (p.Display != Tf.Display.Flex)
-			return false;
-		return Row(p) ? s.FlexGrow <= 0 : (s.AlignSelf ?? p.AlignItems) != Tf.AlignItems.Stretch;
-	}
-
-	/// Whether fix_pass sizes element <paramref name="i"/>: a percent on its flex parent's main
-	/// axis, or a wrapping text run in a flex row.
-	private bool NeedsFix(int i)
-	{
-		var e = Elems[i];
-		if (e.IsText)
-		{
-			if (e.Parent < 0 || e.TextConfig.WrapMode != TextWrapMode.Words)
-				return false;
-			var p = Elems[e.Parent].Style;
-			return p.Display == Tf.Display.Flex && Row(p);
-		}
-		return MainPercent(i) >= 0;
-	}
 
 	/// Lays out <see cref="Elems"/> into <c>Elem.BBox</c>, and refreshes the scroll containers'
 	/// boxes and content sizes.
@@ -167,23 +159,10 @@ public sealed partial class TaffyLayout
 			_node = new NodeId[n * 2];
 			(_origin, _scroller) = (new Vector2[n * 2], new int[n * 2]);
 		}
-		var restyled = SyncTree();
-		// Sized from the parent's laid-out size (see FixPass), parents first.
-		_fixes.Clear();
-		for (var i = 0; i < n; i++)
-			if (NeedsFix(i))
-				_fixes.Add(i);
-		if (restyled)
-			ReleaseWrappedText();
-
+		SyncTree();
 		var space = new Size<AvailableSpace>(AvailableSpace.Definite(_dimensions.Width), AvailableSpace.Definite(_dimensions.Height));
-		// A pass per level of nested fixes, at most.
-		for (var pass = 0; pass < 6; pass++)
-		{
+		if (Tree.Dirty(_node[0]))
 			Tree.ComputeLayoutWithMeasure(_node[0], space, _measure);
-			if (!FixPass())
-				break;
-		}
 
 		var scroll = Scroll;
 		_openScroll.Clear();
@@ -228,6 +207,7 @@ public sealed partial class TaffyLayout
 						k = scroll.Count - 1;
 					}
 					var s = scroll[k];
+					s.Camera = Elems[e.Surface].Camera;
 					s.Horizontal = sc.Horizontal;
 					s.Vertical = sc.Vertical;
 					s.Container = e.BBox;
@@ -267,11 +247,10 @@ public sealed partial class TaffyLayout
 
 	/// Brings the retained Taffy tree in line with this frame's elements (a node per element id,
 	/// restyled, re-parented or re-measured only where that changed, the undeclared ones dropped).
-	/// Fills <see cref="_node"/>; whether any style changed.
-	private bool SyncTree()
+	/// Fills <see cref="_node"/>.
+	private void SyncTree()
 	{
 		var n = Elems.Count;
-		var restyled = false;
 		foreach (var orphan in _orphans)
 			Tree.Remove(orphan);
 		_orphans.Clear();
@@ -280,11 +259,6 @@ public sealed partial class TaffyLayout
 		for (var i = n - 1; i >= 0; i--)
 		{
 			var e = Elems[i];
-			var isFixed = NeedsFix(i);
-			var parentRow = e.Parent >= 0 && Row(Elems[e.Parent].Style);
-			var pct = MainPercent(i);
-			var wraps = e.IsText && e.TextConfig.WrapMode == TextWrapMode.Words && !FitsContentWidth(e.Parent);
-
 			_nodes.Remove(e.Id, out var r);
 			// An id that changed between element and text run: start over.
 			if (r != null && (r.Leaf != null) != e.IsText)
@@ -297,57 +271,35 @@ public sealed partial class TaffyLayout
 			{
 				if (e.IsText)
 				{
-					// Unchanged: the node keeps fix_pass's size from the last layout.
-					if (r.Fixed != isFixed)
-					{
-						Tree.SetStyle(r.Node, s_textStyle);
-						r.Fixed = isFixed;
-						restyled = true;
-					}
 					var leaf = r.Leaf!;
-					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Wraps != wraps || leaf.Version != _measurer.Version)
+					if (!string.Equals(leaf.Text, e.Text, StringComparison.Ordinal) || !SameMetrics(leaf.Config, e.TextConfig) || leaf.Version != _measurer.Version || !ReferenceEquals(Tree.Style(r.Node), e.Style))
 					{
 						leaf.Text = e.Text!;
 						leaf.Config = e.TextConfig;
-						leaf.Wraps = wraps;
 						leaf.Version = _measurer.Version;
-						leaf.HasFix = false;
-						Tree.MarkDirty(r.Node);
+						leaf.Natural = null;
+						Tree.SetStyle(r.Node, e.Style);
 					}
 				}
 				else
 				{
-					if (r.Fixed != isFixed || r.MainPercent != pct || r.ParentRow != parentRow
-						|| !(ReferenceEquals(r.Source, e.Style) || SameBox(r.Source!, e.Style)))
-					{
-						Tree.SetStyle(r.Node, Derive(e.Style, pct, parentRow));
-						(r.Source, r.Fixed, r.MainPercent, r.ParentRow) = (e.Style, isFixed, pct, parentRow);
-						restyled = true;
-					}
-					else
-					{
-						r.Source = e.Style;
-					}
+					if (!(ReferenceEquals(r.Source, e.Style) || SameBox(r.Source!, e.Style)))
+						Tree.SetStyle(r.Node, Derive(r, e.Style));
+					r.Source = e.Style;
 					if (!SameChildren(r.Node, e))
 						Tree.SetChildren(r.Node, Kids(e));
 				}
 			}
 			else if (e.IsText)
 			{
-				var leaf = new TextLeaf { Text = e.Text!, Config = e.TextConfig, Wraps = wraps, Version = _measurer.Version };
+				var leaf = new TextLeaf { Text = e.Text!, Config = e.TextConfig, Version = _measurer.Version };
 				leaf.Measure = (known, avail) => MeasureLeafText(leaf, known, avail);
-				r = new Retained { Node = Tree.NewLeafWithContext(s_textStyle, leaf), Fixed = isFixed, Leaf = leaf };
+				r = new Retained { Node = Tree.NewLeafWithContext(e.Style, leaf), Leaf = leaf };
 			}
 			else
 			{
-				r = new Retained
-				{
-					Node = Tree.NewWithChildren(Derive(e.Style, pct, parentRow), Kids(e)),
-					Source = e.Style,
-					Fixed = isFixed,
-					MainPercent = pct,
-					ParentRow = parentRow,
-				};
+				r = new Retained { Source = e.Style };
+				r.Node = Tree.NewWithChildren(Derive(r, e.Style), Kids(e));
 			}
 			_node[i] = r.Node;
 			// A repeated id gets a node of its own, dropped next frame.
@@ -366,7 +318,6 @@ public sealed partial class TaffyLayout
 			if (Tree.Parent(_node[i]) != _node[p])
 				Tree.SetChildren(_node[p], Kids(Elems[p]));
 		}
-		return restyled;
 	}
 
 	private bool SameChildren(NodeId node, Elem e)
@@ -390,26 +341,13 @@ public sealed partial class TaffyLayout
 	}
 
 	/// The node's own style: every element is a containing block (an absolute child is placed in
-	/// its parent's box), and a main-axis percent starts as a flex-grow by the fraction (fix_pass
-	/// then sets its size).
-	private static Style Derive(Style s, float pct, bool parentRow)
+	/// its parent's box).
+	private static Style Derive(Retained r, Style s)
 	{
-		if (s.Position != Position.Static && pct < 0)
+		if (s.Position != Position.Static)
 			return s;
-		var d = s.Clone();
-		if (d.Position == Position.Static)
-			d.Position = Position.Relative;
-		if (pct >= 0)
-		{
-			d.FlexBasis = Dimension.Length(0);
-			d.FlexGrow = pct;
-			var size = d.Size;
-			if (parentRow)
-				size.Width = Dimension.Auto;
-			else
-				size.Height = Dimension.Auto;
-			d.Size = size;
-		}
+		var d = r.Own(s);
+		d.Position = Position.Relative;
 		return d;
 	}
 
@@ -434,102 +372,6 @@ public sealed partial class TaffyLayout
 			&& a.JustifyItems == b.JustifyItems && Nullable.Equals(a.JustifySelf, b.JustifySelf)
 			&& a.GridRow.Equals(b.GridRow) && a.GridColumn.Equals(b.GridColumn)
 			&& a.Display != Tf.Display.Grid;
-
-	/// A wrapped text sizes a parent that takes its width from its content, and that parent could
-	/// then only ever offer it the same width: it goes back to its natural width, so the parent
-	/// shows what it has now, and fix_pass wraps it again if it must.
-	// shortcut: only a style change (the window's size is one) releases it, not a sibling leaving; add the children's changes if a row stays wrapped.
-	private void ReleaseWrappedText()
-	{
-		foreach (var i in _fixes)
-		{
-			var e = Elems[i];
-			if (!e.IsText || !Elems[e.Parent].Style.Size.Width.IsAuto())
-				continue;
-			if (!Tree.Style(_node[i]).Size.Width.IsAuto())
-				Tree.SetStyle(_node[i], s_textStyle);
-		}
-	}
-
-	/// Sizes from the parent's resolved main axis what flexbox can't express: a text in a row
-	/// wraps to the whole row (not what its siblings leave), and a percent takes its share of what
-	/// the gaps, the margins and the non-growing siblings leave. Whether any style changed (lay
-	/// out again).
-	private bool FixPass()
-	{
-		bool changed = false, boxMoved = false;
-		foreach (var i in _fixes)
-		{
-			var e = Elems[i];
-			// Parents come first: a box that just moved hasn't resized what this text would wrap to yet.
-			if (boxMoved && e.IsText)
-				continue;
-			var p = e.Parent;
-			var ps = Elems[p].Style;
-			var row = Row(ps);
-			var pl = Tree.Layout(_node[p]);
-			var inner = Main(pl.Size, row) - Margin(pl.Padding, row) - Margin(pl.Border, row) - Main(pl.ScrollbarSize, row);
-			var gap = Resolve(row ? ps.Gap.Width : ps.Gap.Height, inner);
-			var kids = 0;
-			foreach (var c in Elems[p].Children)
-				if (!Elems[c].Absolute)
-					kids++;
-			var avail = inner - (Math.Max(kids, 1) - 1) * gap;
-			var cur = Tree.Style(_node[i]);
-			if (e.IsText)
-			{
-				var leaf = Tree.GetNodeContext(_node[i])!;
-				Dimension w;
-				if (leaf.HasFix && leaf.FixAvail == avail)
-				{
-					w = leaf.FixWidth;
-				}
-				else
-				{
-					var natural = MeasureText(leaf.Text, leaf.Config, 0);
-					w = avail > 0 && natural.Width > avail
-						? Dimension.Length(MathF.Min(MeasureText(leaf.Text, leaf.Config, avail).Width, avail))
-						: Dimension.Auto;
-					(leaf.HasFix, leaf.FixAvail, leaf.FixWidth) = (true, avail, w);
-				}
-				if (cur.Size.Width != w)
-				{
-					var s = cur.Clone();
-					s.Size = new Size<Dimension>(w, s.Size.Height);
-					Tree.SetStyle(_node[i], s);
-					changed = true;
-				}
-			}
-			else
-			{
-				var used = 0f;
-				foreach (var c in Elems[p].Children)
-				{
-					if (Elems[c].Absolute)
-						continue;
-					var l = Tree.Layout(_node[c]);
-					var grows = !Elems[c].IsText && (MainPercent(c) >= 0 || Elems[c].Style.FlexGrow > 0);
-					used += Margin(l.Margin, row) + (grows ? 0 : Main(l.Size, row));
-				}
-				var size = Dimension.Length(MathF.Max(MainPercent(i) * (avail - used), 0));
-				var sz = cur.Size;
-				var same = cur.FlexBasis.IsAuto() && cur.FlexGrow == 0 && (row ? sz.Width : sz.Height) == size;
-				if (!same)
-				{
-					var s = cur.Clone();
-					(s.FlexBasis, s.FlexGrow) = (Dimension.Auto, 0);
-					s.Size = row ? new Size<Dimension>(size, sz.Height) : new Size<Dimension>(sz.Width, size);
-					Tree.SetStyle(_node[i], s);
-					changed = true;
-					boxMoved = true;
-				}
-			}
-		}
-		return changed;
-	}
-
-	private static float Main(Size<float> s, bool row) => row ? s.Width : s.Height;
-	private static float Margin(Rect<float> r, bool row) => row ? r.Left + r.Right : r.Top + r.Bottom;
 
 	/// The scroll content size. A flex line: the children laid end to end from the padding (gaps
 	/// and margins included, alignment ignored), across the largest child, plus the padding.

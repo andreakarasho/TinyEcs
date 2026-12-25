@@ -4,7 +4,7 @@ using TinyEcs.Bevy.Render;
 namespace TinyEcs.Bevy.Pbr;
 
 /// <summary>
-/// Component of a <see cref="Camera3d"/>: light from all directions, as a picture of the surroundings has it. It lights every material that is lit, by its roughness, and metals mirror it.
+/// Component of a <see cref="Camera3d"/>, or of a <see cref="LightProbe"/>: light from all directions, as a picture of the surroundings has it. It lights every material that is lit, by its roughness, and metals mirror it.
 /// It adds to the ambient light: with it <see cref="GlobalAmbientLight.Brightness"/> is best 0. It casts no shadows, but <see cref="StandardMaterial.OcclusionTexture"/> dims its diffuse part.
 /// The GPU filters the image when it is first used and when it changes; cameras with the same image share the result, and it is freed when no active camera uses it.
 /// </summary>

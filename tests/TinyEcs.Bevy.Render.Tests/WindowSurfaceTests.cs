@@ -57,13 +57,13 @@ public sealed unsafe class WindowSurfaceTests
 		/// <summary>Runs frames, and returns how many of them reached the window.</summary>
 		public int Frames(int count = 6)
 		{
-			var before = Resource<WindowSurface>().Presented;
+			var before = Resource<WindowSurfaces>().Primary.Presented;
 			for (var i = 0; i < count; i++)
 			{
 				SDL_PumpEvents();
 				App.Update();
 			}
-			return Resource<WindowSurface>().Presented - before;
+			return Resource<WindowSurfaces>().Primary.Presented - before;
 		}
 
 		public void Dispose()
@@ -107,13 +107,27 @@ public sealed unsafe class WindowSurfaceTests
 		Assert.Empty(p.Errors);
 	}
 
+	[WindowsGpuFact]
+	public void AScreenshotShowsWhatTheWindowDoes()
+	{
+		using var p = new Presenter();
+		p.App.GetResource<ClearColor>().Value = Color.Green;
+		Image? taken = null;
+		p.App.RunSystemOnce((Commands commands) => commands.Spawn().Insert(Screenshot.PrimaryWindow()).Observe((On<ScreenshotCaptured> trigger) => taken = trigger.Event.Image));
+		for (var i = 0; i < 100 && taken is null; i++)
+			p.Frames(1);
+		Assert.Equal((320, 200), (taken!.Width, taken.Height));
+		Assert.All(taken.Data!.Chunk(4), pixel => Assert.Equal([0, 255, 0, 255], pixel));
+		Assert.Empty(p.Errors);
+	}
+
 	// A frame later, as a game that inserts a new Window has none for one.
 	[WindowsGpuFact]
 	public void SurfaceIsFreedInTheSecondFrameWithoutAHandle()
 	{
 		using var p = new Presenter();
-		var surface = p.Device.Window;
 		p.Frames();
+		var surface = p.Device.Window!;
 		p.Window = new() { LogicalSize = new(320, 200) };
 		p.Frames(1);
 		Assert.True(surface.HasSurface);
@@ -299,7 +313,8 @@ public sealed unsafe class WindowSurfaceTests
 	{
 		var p = new Presenter();
 		p.Frames();
-		var (surface, before) = (p.Resource<WindowSurface>(), p.Resource<WindowSurface>().Presented);
+		var surface = p.Resource<WindowSurfaces>().Primary;
+		var before = surface.Presented;
 		// The loss finds the GPU at work, for a tenth of a second: Vulkan ends the process for what it has not finished.
 		TextureDescriptor large = new(4096, 4096, TextureFormat.Rgba8Unorm, TextureUsage.CopySource | TextureUsage.CopyTarget);
 		var (from, to) = (p.Device.CreateTexture("from", large), p.Device.CreateTexture("to", large));
@@ -524,14 +539,14 @@ public sealed unsafe class WindowSurfaceTests
 		between();
 		var submitted = p.Device.SubmitFrame();
 		Assert.False(submitted);
-		p.Resource<WindowSurface>().Finish(submitted);
+		p.Resource<WindowSurfaces>().Primary.Finish(submitted);
 	}
 
 	private static void DrawToTheWindow(Presenter p)
 	{
 		p.Device.BeginFrame();
-		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindow>());
-		Assert.True(p.Resource<WindowSurface>().Draw(p.Resource<ExtractedWindow>(), p.Resource<Outputs>(), p.Resource<Blitter>()));
+		p.Resource<Outputs>().Begin(p.Resource<ExtractedWindows>());
+		Assert.True(p.Resource<WindowSurfaces>().Primary.Draw(p.Resource<ExtractedWindows>().List[0], p.Resource<Outputs>(), p.Resource<Blitter>()));
 	}
 
 	[WindowsGpuFact]

@@ -486,7 +486,7 @@ public sealed class AmbientOcclusionTests : LitScene
 		shader.Source = shader.Source.Replace(last, FormattableString.Invariant(
 			$"textureStore(written, pixel, vec4f(select(0.0, 1.0, abs(dot(on_surface + vec3f(0, 0, 5), vec3f({normal.X}, {normal.Y}, {normal.Z}))) < 0.002)));"));
 		LeaveNoise();
-		var probe = new LightProbe(_h, light: ProbedLight.BeforeEffects);
+		var probe = new ProbedPoints(_h, light: ProbedLight.BeforeEffects);
 		Frame();
 		var light = probe.Read()[0].Red;
 		Assert.True(light > 0.1f);

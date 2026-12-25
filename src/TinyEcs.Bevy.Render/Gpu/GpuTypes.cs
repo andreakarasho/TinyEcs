@@ -184,8 +184,15 @@ public enum BindingKind : byte
 	UnfilteredTexture,
 	/// <summary>A <c>texture_2d&lt;u32&gt;</c>, read with <c>textureLoad</c> only. Only when <see cref="RenderDevice.CanCompute"/>.</summary>
 	UintTexture,
-	/// <summary>A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone. Only when <see cref="RenderDevice.CanDrawIndirect"/>.</summary>
+	/// <summary>
+	/// A <c>var&lt;storage, read_write&gt;</c>, seen by the compute shader alone, only when <see cref="RenderDevice.CanDrawIndirect"/>, or by the fragment shader alone, only when
+	/// <see cref="RenderDevice.CanWriteInFragments"/>.
+	/// </summary>
 	StorageWrite,
+	/// <summary>A <c>texture_2d_array&lt;f32&gt;</c>.</summary>
+	TextureArray,
+	/// <summary>A <c>texture_cube_array&lt;f32&gt;</c>. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
+	CubeTextureArray,
 }
 
 /// <summary>What a view shows of the layers of a texture.</summary>
@@ -193,10 +200,10 @@ public enum ViewKind : byte
 {
 	/// <summary>One of them: any texture of a shader that is no array and no cube, also one of depth or with several samples, or what a pass draws into.</summary>
 	Single,
-	/// <summary>All of them: a <c>texture_depth_2d_array</c>.</summary>
+	/// <summary>All of them: a <c>texture_depth_2d_array</c> or, of colours, a <c>texture_2d_array&lt;f32&gt;</c>.</summary>
 	Array,
 	/// <summary>
-	/// All of them, six for each cube: a <c>texture_depth_cube_array</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has
+	/// All of them, six for each cube: a <c>texture_depth_cube_array</c> or, of colours, a <c>texture_cube_array&lt;f32&gt;</c>. The sides of a cube are +X, -X, +Y, -Y, +Z and -Z, as every graphics library has
 	/// them: in a left-handed space, where +X is on the right and +Y up for who looks along +Z. Only when <see cref="RenderDevice.CanReadCubeArrays"/>.
 	/// </summary>
 	CubeArray,
@@ -374,7 +381,7 @@ public readonly record struct Binding
 public readonly record struct VertexAttribute(VertexFormat Format, int Offset, int Location);
 
 /// <summary>One vertex buffer of a pipeline.</summary>
-/// <param name="Stride">Bytes from one vertex or instance to the next.</param>
+/// <param name="Stride">Bytes from one vertex or instance to the next. With 0 it is the same for all of them.</param>
 /// <param name="PerInstance">Whether it goes on with each instance, not with each vertex.</param>
 /// <param name="Attributes">What is in it.</param>
 public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexAttribute[] Attributes);
@@ -386,7 +393,7 @@ public readonly record struct VertexBuffer(int Stride, bool PerInstance, VertexA
 /// <param name="Defines">What was defined for <c>#ifdef</c>.</param>
 public readonly record struct ShaderStage(string Label, string? Name, string Source, string[] Defines);
 
-/// <summary>A pipeline to make. It draws triangles into one colour target or two, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
+/// <summary>A pipeline to make. It draws triangles, or their edges, into one colour target or two, or with <see cref="BlendMode.DepthOnly"/> into a depth buffer alone.</summary>
 /// <param name="Vertex">The vertex shader.</param>
 /// <param name="Fragment">The fragment shader. With <see cref="BlendMode.DepthOnly"/> it only discards, if anything, and may return a sample mask; <c>default</c> is none.</param>
 /// <param name="Groups">The layouts of its bind groups, from <c>@group(0)</c>. With one that is none there is no pipeline, which is reported.</param>
@@ -400,9 +407,10 @@ public readonly record struct ShaderStage(string Label, string? Name, string Sou
 /// <param name="ClampsDepth">Whether what is in front of the near plane or beyond the far one is drawn with the depth of that plane, not cut off. Only when <see cref="RenderDevice.CanClampDepth"/>.</param>
 /// <param name="Custom">Used instead of <paramref name="Blend"/>, which only says then that there is a colour target.</param>
 /// <param name="SecondFormat">Format of <see cref="PassDescriptor.Second"/>, which gets <c>@location(1)</c> and never blends; <see cref="TextureFormat.None"/> without one. Only when <see cref="RenderDevice.CanPrepass"/>.</param>
+/// <param name="Lines">Whether only the edges of its triangles are drawn, one pixel wide, and moved towards the camera by the slope of the triangle beside <paramref name="DepthBias"/>. Only when <see cref="RenderDevice.CanDrawLines"/>.</param>
 public readonly record struct PipelineDescriptor(ShaderStage Vertex, ShaderStage Fragment, BindGroupLayoutId[] Groups, VertexBuffer[] Buffers,
 	TextureFormat Format, int Samples, BlendMode Blend, CullMode Cull, bool Mirrored, int DepthBias, bool ClampsDepth = false,
-	CustomBlend? Custom = null, TextureFormat SecondFormat = TextureFormat.None);
+	CustomBlend? Custom = null, TextureFormat SecondFormat = TextureFormat.None, bool Lines = false);
 
 /// <summary>A pipeline with a compute shader to make.</summary>
 /// <param name="Shader">The shader.</param>

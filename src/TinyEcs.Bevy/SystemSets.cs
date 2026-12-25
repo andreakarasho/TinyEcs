@@ -26,6 +26,8 @@ public sealed class SystemSet
 /// </summary>
 public sealed class ApplyDeferred : ISystem
 {
+	internal App? App;
+
 	public void Run(TinyEcs.World world)
 	{
 		// The executor advanced the tick for this run: the merge is stamped with it, after
@@ -34,6 +36,7 @@ public sealed class ApplyDeferred : ISystem
 		{
 			world.EndDeferred();
 			world.FlushObservers();
+			App?.RunAskedSystems();
 		}
 		finally
 		{

@@ -28,7 +28,8 @@ public ref struct UiPaintContext
 	/// no depth; colours are sRGB, premultiplied. Any state may be changed, but the pass must not be ended, nor another one begun.
 	/// </summary>
 	public PassEncoder Pass;
-	/// <summary>The element, in pixels of the output from its top left. It may stick out of it.</summary>
+	/// <summary>The element, in pixels of the output from its top left. It may stick out of it. Under a <see cref="UiTransform"/> it is the upright box around it: what is painted
+	/// does not turn.</summary>
 	public BoundingBox Box;
 	/// <summary>Pixels in a unit of the layout, for what is to be as large as the rest of the UI.</summary>
 	public Vector2 PixelsPerUnit;
@@ -51,10 +52,24 @@ internal sealed unsafe class UiPainter : IDisposable
 	private readonly GlyphAtlas _atlas;
 	private readonly UiTextures _textures;
 	private readonly UiPaintList _list;
-	private readonly GpuBuffer<Vector4> _size = new("ui size", BufferUsage.Uniform);
+	// Of the output of each surface.
+	private readonly List<GpuBuffer<Vector4>> _sizes = [];
 	private readonly GpuBuffer<UiQuad> _quads = new("ui quads", BufferUsage.Storage);
 	private readonly GpuBuffer<UiStop> _stops = new("ui gradient stops", BufferUsage.Storage);
+	private readonly PassState _state = new(); // of the materials
 	private BindGroupLayoutId _layout;
+
+	/// <summary>Of <c>@group(0)</c>, also that of materials.</summary>
+	public BindGroupLayoutId Layout => _layout;
+
+	/// <summary>What the last frame painted.</summary>
+	public UiPaintList List => _list;
+
+	/// <summary>Of each type of material that a plugin added.</summary>
+	public List<UiMaterials> Materials { get; } = [];
+
+	/// <summary>The vertex shader of materials without one.</summary>
+	public Handle<Shader> MaterialVertex { get; }
 
 	/// <param name="largestPage">What a page of the glyph atlas grows up to, in texels.</param>
 	public UiPainter(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, FontTextMeasurer measurer, RenderTarget target, int largestPage)
@@ -62,7 +77,7 @@ internal sealed unsafe class UiPainter : IDisposable
 		(_device, _pipelines, _target) = (device, pipelines, target);
 		_atlas = new(Math.Min(largestPage, device.MaxTextureSize));
 		_textures = new(device, images);
-		_list = new(new(measurer, _atlas), images, target.Image);
+		_list = new(new(measurer, _atlas), images);
 		// With the sizes, a struct that is another one in WGSL fails when the pipeline is made.
 		_layout = device.CreateLayout("ui",
 		[
@@ -70,28 +85,84 @@ internal sealed unsafe class UiPainter : IDisposable
 			new(1, BindingKind.Storage, ShaderStages.Vertex | ShaderStages.Fragment, sizeof(UiQuad)),
 			new(2, BindingKind.Storage, ShaderStages.Fragment, sizeof(UiStop)),
 		]);
+		shaders.Add(new() { ImportName = UiQuadShader.PlaceName, Source = UiQuadShader.Place });
 		shaders.Add(new() { ImportName = UiQuadShader.CommonName, Source = UiQuadShader.Common });
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
 		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, BlendMode.Blend);
 		_backdrop = new(device, pipelines, images, shaders, _layout);
+		shaders.Add(new() { ImportName = UiMaterialShader.ImportName, Source = UiMaterialShader.Common });
+		MaterialVertex = shaders.Add(new() { ImportName = "tinyecs::ui_material_vertex", Source = UiMaterialShader.Vertex });
 	}
 
-	public void Paint(ExtractedUi ui, Outputs outputs)
+	/// <summary>Paints what has no camera.</summary>
+	public void Paint(ExtractedUi ui, Outputs outputs) => Paint(ui, outputs, 0, _target);
+
+	/// <summary>Paints the UI of the cameras that draw to a window.</summary>
+	public void PaintWindows(ExtractedUi ui, Outputs outputs)
 	{
+		for (var i = 0; i < ui.Cameras.Count; i++)
+			if (ui.Cameras[i].Target.Image == default)
+				Paint(ui, outputs, i + 1, ui.Cameras[i].Target);
+	}
+
+	/// <summary>Paints the UI of the cameras of an image, right after the last one that draws to it.</summary>
+	public void PaintImages(ExtractedUi ui, Outputs outputs, ExtractedViews views, int current)
+	{
+		for (var i = 0; i < ui.Cameras.Count; i++)
+			if (ui.Cameras[i].Target is { Image: var image } target && image != default && views.LastOf(image) == current)
+				Paint(ui, outputs, i + 1, target);
+	}
+
+	// Of all surfaces at once, before the first is painted: a buffer is written before the commands that read it.
+	private void Build(ExtractedUi ui, Outputs outputs)
+	{
+		ui.IsNew = false;
 		_textures.BeginFrame();
-		// Also when there is nothing to paint: without a camera, this is what clears it.
-		if (!outputs.TryGet(_target, out var output))
-			return;
 		_atlas.BeginFrame();
-		_list.Build(ui, output.Width, output.Height);
+		_list.Begin();
+		// One without an output is still in the list, with no steps.
+		outputs.TryGetSize(_target, out var width, out var height);
+		_list.Add(ui, 0, ui.LogicalSize, new(0, 0, width, height), _target.Image);
+		SetSize(0, width, height);
+		for (var i = 0; i < ui.Cameras.Count; i++)
+		{
+			var (camera, logical, target, part) = ui.Cameras[i];
+			outputs.TryGetSize(target, out width, out height);
+			_list.Add(ui, camera, logical, UiPaintList.Intersect(new(0, 0, width, height), new(part.X, part.Y, part.X + part.Width, part.Y + part.Height)), target.Image);
+			SetSize(i + 1, width, height);
+		}
+		_list.End();
 		if (_list.ShowsTarget)
 			_device.Errors.Add(UiLabel, "an element shows the image that the UI is painted to: it is left out, as an image cannot be read while it is drawn to");
-		if (_list.Steps.Count == 0 || !_pipelines.TryGet(_key, out var pipeline))
-			return;
+		if (_list.Steps.Count > 0)
+			Upload();
 
-		if (!Upload(output))
+		void SetSize(int surface, int width, int height)
+		{
+			if (_sizes.Count == surface)
+				_sizes.Add(new("ui size", BufferUsage.Uniform));
+			_sizes[surface].Clear();
+			if (_list.Surfaces[surface].Count == 0)
+				return;
+			_sizes[surface].Add(new(width, height, 0, 0));
+			_sizes[surface].Upload(_device);
+		}
+	}
+
+	private void Paint(ExtractedUi ui, Outputs outputs, int at, RenderTarget target)
+	{
+		if (ui.IsNew)
+			Build(ui, outputs);
+		// Also when there is nothing to paint: without a camera, this is what clears it.
+		if (!outputs.TryGet(target, out var output))
 			return;
-		var group = _device.CreateBindGroup("ui", _layout, [new(0, _size.Buffer), new(1, _quads.Buffer), new(2, _stops.Buffer)]);
+		var surface = _list.Surfaces[at];
+		if (surface.Count == 0 || !_pipelines.TryGet(_key, out var pipeline))
+			return;
+		var size = _sizes[at].Buffer;
+		if (size.IsNull || _quads.Buffer.IsNull || _stops.Buffer.IsNull)
+			return; // the GPU refused the room
+		var group = _device.CreateBindGroup("ui", _layout, [new(0, size), new(1, _quads.Buffer), new(2, _stops.Buffer)]);
 		if (group.IsNull)
 			return;
 
@@ -99,13 +170,25 @@ internal sealed unsafe class UiPainter : IDisposable
 		var pass = _device.BeginPass(label, new(output.Unorm, LoadOp.Load));
 		var isSet = false; // the pipeline, its groups and the viewport
 		BindGroupId shown = default;
-		var backdrop = _list.Quads.Count;
-		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
+		var backdrop = _list.Quads.Count + _list.Places.Count + surface.Backdrops;
+		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps).Slice(surface.First, surface.Count))
 		{
 			switch (step.Kind)
 			{
 				case UiStepKind.Quads:
 					Switch(UiLabel);
+					if (step.Materials is { } materials)
+					{
+						isSet = false;
+						_state.Begin(pass);
+						if (!materials.TrySet(_state, step.Material))
+							break;
+						pass.SetViewport(0, 0, output.Width, output.Height);
+						pass.SetBindGroup(0, group);
+						Clip(pass, step.Scissor);
+						pass.Draw(6, step.Count, step.First);
+						break;
+					}
 					if (!isSet)
 					{
 						isSet = true;
@@ -127,7 +210,7 @@ internal sealed unsafe class UiPainter : IDisposable
 					var index = backdrop++;
 					if (!Shows(step))
 						break;
-					var region = Region(step, output);
+					var region = Region(step, surface.Part);
 					pass.End();
 					var blurs = _backdrop.Begin(output, region, group, index);
 					label = UiLabel;
@@ -144,7 +227,7 @@ internal sealed unsafe class UiPainter : IDisposable
 					// A pass of its own: what a user does wrong is not to be taken for the UI's.
 					Switch(PainterLabel);
 					Clip(pass, step.Scissor);
-					Call(step.Custom!, pass, step.Box);
+					Call(step.Custom!, pass, step.Box, surface.PixelsPerUnit);
 					break;
 			}
 		}
@@ -162,24 +245,22 @@ internal sealed unsafe class UiPainter : IDisposable
 		}
 	}
 
-	// False when the GPU refused the room for it.
-	private bool Upload(in Output output)
+	private void Upload()
 	{
-		_size.Clear();
-		_size.Add(new(output.Width, output.Height, 0, 0));
-		_size.Upload(_device);
-
 		_quads.Clear();
 		foreach (ref readonly var quad in CollectionsMarshal.AsSpan(_list.Quads))
 			_quads.Add(quad);
+		foreach (ref readonly var place in CollectionsMarshal.AsSpan(_list.Places))
+			_quads.Add(place);
 		// After them one for each backdrop, in their order.
 		var (width, height) = (0, 0);
-		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps))
+		foreach (var surface in _list.Surfaces)
+		foreach (ref readonly var step in CollectionsMarshal.AsSpan(_list.Steps).Slice(surface.First, surface.Count))
 		{
 			if (step.Kind != UiStepKind.Backdrop)
 				continue;
-			var region = Region(step, output);
-			_quads.Add(new() { Box = step.Box, Radii = step.Radii, Sigma = step.Sigma, Gradient = new(region.X, region.Y, region.Width, region.Height) });
+			var region = Region(step, surface.Part);
+			_quads.Add(new() { Kind = (UiQuadKind)(step.Place << 8), Box = step.Shape, Radii = step.Radii, Sigma = step.Sigma, Gradient = new(region.X, region.Y, region.Width, region.Height) });
 			(width, height) = (Math.Max(width, region.Width), Math.Max(height, region.Height));
 		}
 		if (_quads.Count == 0)
@@ -195,15 +276,14 @@ internal sealed unsafe class UiPainter : IDisposable
 			_stops.Add(default);
 		_stops.Upload(_device);
 		_textures.Upload(_atlas);
-		return _size.Buffer.IsNotNull && _quads.Buffer.IsNotNull && _stops.Buffer.IsNotNull;
 	}
 
-	// Without what sticks out of the output, but with what the clip hides: that is blurred into the rest.
-	private static UiScissor Region(in UiStep step, in Output output) => UiPaintList.Intersect(new(0, 0, output.Width, output.Height), step.Box);
+	// Without what sticks out of the surface, but with what the clip hides: that is blurred into the rest.
+	private static UiScissor Region(in UiStep step, in UiScissor part) => UiPaintList.Intersect(part, step.Box);
 
 	private static bool Shows(in UiStep step) => UiPaintList.Intersect(step.Scissor, step.Box) is { Width: > 0, Height: > 0 };
 
-	private void Call(IUiPainter painter, PassEncoder pass, Vector4 edges)
+	private void Call(IUiPainter painter, PassEncoder pass, Vector4 edges, Vector2 pixelsPerUnit)
 	{
 		var box = new BoundingBox(edges.X, edges.Y, edges.Z - edges.X, edges.W - edges.Y);
 		try
@@ -212,7 +292,7 @@ internal sealed unsafe class UiPainter : IDisposable
 			if (MathF.Max(box.Width, box.Height) > _device.MaxTextureSize)
 				throw new InvalidOperationException($"Its element is too large: this GPU paints up to {_device.MaxTextureSize} pixels on a side.");
 			pass.SetViewport(box.X, box.Y, box.Width, box.Height);
-			var context = new UiPaintContext { Device = _device, Pass = pass, Box = box, PixelsPerUnit = _list.PixelsPerUnit };
+			var context = new UiPaintContext { Device = _device, Pass = pass, Box = box, PixelsPerUnit = pixelsPerUnit };
 			painter.Paint(ref context);
 		}
 		catch (Exception e)
@@ -227,7 +307,9 @@ internal sealed unsafe class UiPainter : IDisposable
 	{
 		_backdrop.Dispose();
 		_textures.Dispose();
-		_size.Dispose();
+		foreach (var size in _sizes)
+			size.Dispose();
+		_sizes.Clear();
 		_quads.Dispose();
 		_stops.Dispose();
 		_device.Release(_layout);

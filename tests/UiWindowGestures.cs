@@ -128,6 +128,37 @@ public class UiWindowGestureTests
 		Assert.Equal(120f, rig.World.Get<UiNode>(win).Left.Value);
 	}
 
+	/// A window is dragged, sized and remembered from where its style puts it, in whatever unit.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void A_window_placed_by_parts_of_the_surface_goes_on_from_there(bool isPercent)
+	{
+		var rig = new WidgetRig();
+		Val X(float parts) => isPercent ? Val.Percent(parts) : Val.Vw(parts);
+		Val Y(float parts) => isPercent ? Val.Percent(parts) : Val.Vh(parts);
+		rig.App.AddPlugin(new UiResizablePlugin());
+		rig.App.AddPlugin(new UiPositionCachePlugin());
+		var window = rig.Spawn(c => c.Spawn()
+			.Insert(new UiNode { PositionType = PositionType.Absolute, Left = X(50), Top = Y(50), Width = X(25), Height = Y(25) })
+			.Insert(new BackgroundColor(new(255, 255, 255, 255))).Insert(new UiMovable()).Insert(new GlobalZIndex(1)).Insert(new UiResizable()).Insert(new UiPositionKey { Key = 1 }).Id);
+		Assert.Empty(rig.App.GetResource<UiPositionCache>().Saved);
+		ref var node = ref rig.World.Get<UiNode>(window);
+
+		rig.Frame(new(599, 449));
+		rig.Frame(new(599, 449), down: true);
+		rig.Frame(new(609, 444), down: true);
+		rig.Frame(new(609, 444));
+		Assert.Equal((Val.Px(210), Val.Px(145), X(50), Y(50)), (node.Width, node.Height, node.Left, node.Top));
+
+		rig.Frame(new(420, 320));
+		rig.Frame(new(420, 320), down: true);
+		rig.Frame(new(430, 315), down: true);
+		rig.Frame(new(430, 315));
+		Assert.Equal((Val.Px(410), Val.Px(295)), (node.Left, node.Top));
+		Assert.Equal(new Vector2(410, 295), rig.App.GetResource<UiPositionCache>().Saved[1]);
+	}
+
 	// The host feeds the mouse in its own space, half as large as the layout's.
 	[Fact]
 	public void Drag_follows_a_mouse_fed_in_another_space()

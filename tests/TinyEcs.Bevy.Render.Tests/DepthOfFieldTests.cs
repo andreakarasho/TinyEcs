@@ -340,7 +340,7 @@ public sealed class DepthOfFieldTests : LitScene
 	{
 		Dot(50);
 		Seen.Set<Hdr>().Set(Lens(mode));
-		var probe = new LightProbe(_h);
+		var probe = new ProbedPoints(_h);
 		Frame();
 		var light = probe.Read();
 		Assert.Equal(4 * 50, light.Sum(pixel => pixel.Red), 4 * 50 * 0.01f);
@@ -359,7 +359,7 @@ public sealed class DepthOfFieldTests : LitScene
 		Wall(Unlit(Color.White));
 		Spawn(Meshes.Add(Mesh.Rectangle(2 * s_pixel, 2 * s_pixel)), new HdrTests.Unlimited { Light = new(new Vector3(light), 1) }, At(0, 0, 0.001f));
 		Seen.Set<Hdr>().Set(Lens(mode));
-		var probe = new LightProbe(_h);
+		var probe = new ProbedPoints(_h);
 		Frame();
 		foreach (var (red, alpha) in probe.Read())
 			Assert.True(red is > 0.5f and <= 65504 && alpha is > 0.5f and <= 1, $"{(red, alpha)}");

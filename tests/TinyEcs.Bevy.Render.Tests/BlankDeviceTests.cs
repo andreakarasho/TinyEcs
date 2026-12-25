@@ -290,6 +290,7 @@ public sealed class BlankDeviceTests
 		{ "late: it is for None with Opaque", b => b.Device.CreatePipeline("late", s_shadow with { Fragment = s_shader, Blend = BlendMode.Opaque }) },
 		{ "late: it is for R8Unorm with DepthOnly", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.R8Unorm }) },
 		{ "pass: it resolves, but its target is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Resolve: b.TargetView, Depth: b.DepthView, KeepDepth: true)); } },
+		{ "late: it draws lines, which this GPU cannot", b => { b.Device.HasLines = false; b.Device.CreatePipeline("late", s_shadow with { Lines = true }); } },
 		{ "late: it clamps depth, which this GPU cannot", b => { b.Device.HasDepthClamp = false; b.Device.CreatePipeline("late", s_shadow with { ClampsDepth = true }); } },
 		{ "late: it shows cubes, which this GPU cannot read", b => { b.Device.HasCubeArrays = false; b.Device.CreateView("late", b.Depth, new(TextureFormat.Depth32Float, Kind: ViewKind.CubeArray)); } },
 		{ "late: its binding 2 is of cubes, which this GPU cannot read", b => { b.Device.HasCubeArrays = false; b.Device.CreateLayout("late", [new(2, BindingKind.DepthCubeArray, ShaderStages.Fragment)]); } },
@@ -538,6 +539,7 @@ public sealed class BlankDeviceTests
 		{ "late: a bind group with 18 bytes of a storage buffer at binding 0, not a multiple of 4", b => b.Device.CreateBindGroup("late", b.Device.CreateLayout("one", [Bench.ReadBuffer()]), [new(0, b.Device.CreateBuffer("odd", BufferUsage.Storage, 256 + 18), 256)]) },
 		{ "late: a layout with a StorageWrite for Vertex, which CanDrawIndirect does not promise", b => b.Device.CreateLayout("late", [Bench.WrittenBuffer() with { Stages = ShaderStages.Vertex }]) },
 		{ "late: a layout with a StorageWrite for Compute, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
+		{ "late: a layout with a StorageWrite for Fragment, without CanWriteInFragments", b => { b.Device.HasFragmentWrites = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer() with { Stages = ShaderStages.Fragment }]); } },
 		{ "late: a layout with a StorageWrite for Compute, without CanCompute", b => { b.Device.HasCompute = false; b.Device.CreateLayout("late", [Bench.WrittenBuffer()]); } },
 		{ "late: a buffer for Vertex, Indirect, without CanDrawIndirect", b => { b.Device.HasIndirect = false; b.Device.CreateBuffer("late", BufferUsage.Vertex | BufferUsage.Indirect, 16); } },
 	};
@@ -930,7 +932,7 @@ public sealed class BlankDeviceTests
 		private readonly BlankDevice _device;
 		private readonly Painter _painter = new();
 		private readonly List<ulong> _things = [];
-		private readonly ulong _window;
+		private readonly ulong _window, _second;
 		private ulong _mask;
 		private readonly Handle<Image> _page;
 		private int _z;
@@ -953,6 +955,10 @@ public sealed class BlankDeviceTests
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
+			app.AddPlugin(new FpsOverlayPlugin());
+			app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
+			app.GetResource<WireframeConfig>().Global = app.GetResource<Wireframe2dConfig>().Global = true;
 			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
 			app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
@@ -965,24 +971,31 @@ public sealed class BlankDeviceTests
 			if (where == UiTarget.ImageOfACamera)
 				_h.SpawnCamera(-1, ClearColorConfig.Default, target: _page);
 			World.Entity().Set(new Camera2d());
-			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
+			_second = World.Entity().Set(new Window { LogicalSize = new(100, 80), Handle = new(WindowSystem.Win32, 2, 1) }).ID;
+			World.Entity().Set(new Camera2d()).Set(new Camera { Target = new() { Window = _second } });
+			World.Entity().Set(Msaa.Off).Set(new Camera2d()).Set(new Smaa()).Set(new Fxaa()).Set(new Camera { Order = 1, ClearColor = ClearColorConfig.None, Viewport = new() { X = 10, Y = 10, Width = 50, Height = 50 } });
 			var sky = new Skybox { Image = _h.Images.Add(Image.HemisphericalGradient(Color.Blue, Color.White, Color.Black)) };
 			foreach (var (order, msaa) in new[] { (2, Msaa.Sample4), (3, Msaa.Off) })
 			{
-				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur())
+				var camera = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(msaa).Set(new Camera3d()).Set(new Camera { Order = order, ClearColor = ClearColorConfig.None }).Set(sky).Set(new MotionBlur()).Set(new VolumetricFog()).Set(new AtmosphereSettings())
 					.Set(new DepthOfField { Mode = msaa == Msaa.Off ? DepthOfFieldMode.Bokeh : DepthOfFieldMode.Gaussian });
 				if (msaa == Msaa.Off)
-					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+					camera.Set(ClusterConfig.XYZ(4, 3, 2)).Set(new OrderIndependentTransparencySettings()).Set<Hdr>().Set(new ScreenSpaceReflections()).Set(new ScreenSpaceAmbientOcclusion()).Set(new TemporalAntiAliasing());
+				if (asksGpuToCull && device.CanDrawIndirect)
+					camera.Set<OcclusionCulling>();
 			}
-			World.Entity().Set(new Camera2d()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
+			World.Entity().Set(new Camera2d()).Set(new ContrastAdaptiveSharpening { Denoise = true }).Set(new LensDistortion()).Set(new ChromaticAberration()).Set(new Vignette()).Set(new Bloom()).Set(new Fxaa()).Set(Tonemapping.Reinhard).Set(new Camera { Order = 4, ClearColor = ClearColorConfig.None });
 			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set<Hdr>().Set(new Camera { Order = 5, ClearColor = ClearColorConfig.None }).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog());
-			World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(new Fxaa()).Set(sky)
+			var last = World.Entity().Set(Transform.FromXYZ(0, 0, 5)).Set(new Camera3d()).Set(Bloom.OldSchool).Set(DebandDither.Enabled).Set(new Fxaa()).Set(sky)
 				.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky.Image }).Set(new DistanceFog { DirectionalLightColor = Color.White })
 				.Set(new Camera { Order = 6, ClearColor = ClearColorConfig.None, Viewport = new() { Width = 50, Height = 40 } });
+			if (device.HasIndirect) // or it is reported
+				last.Set(new AutoExposure());
 
 			Sprites(photo, small, picture, _page);
 			_things.Add(World.Entity().Set(new Transform()).Set(new Sprite { Image = _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[128], Format = ImageFormat.Rgba16Float, Mipmaps = true }) }).ID);
+			Tiles();
 			Texts();
 			app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;
 			app.AddSystem((Gizmos gizmos) => gizmos.Sphere(default, 1, Color.Red, 32 * _h.App.GetResource<Assets<Mesh>>().Count)).InStage(Stage.Update).Build();
@@ -990,7 +1003,11 @@ public sealed class BlankDeviceTests
 			Bars();
 			Faces();
 			Cubes(photo, picture);
-			Lights(hasPointShadows);
+			Ranges();
+			Lights(photo, small, hasPointShadows);
+			Probes(sky.Image, hasMaps: hasPointShadows);
+			_h.Spawn(Screenshot.PrimaryWindow());
+			_h.Spawn(Screenshot.Image(_page));
 			_h.Spawn(new Quad());
 			_h.Spawn(new Quad { Image = small, Phase = QuadPhase.Opaque });
 			Ui(photo, picture);
@@ -1011,10 +1028,24 @@ public sealed class BlankDeviceTests
 			Add(new() { Image = page });
 		}
 
+		private void Tiles()
+		{
+			Handle<Image>[] tilesets = [.. new[] { true, false }.Select(mipmaps => _h.Images.Add(new Image { Width = 4, Height = 4, Data = new byte[4 * 4 * 4 * 3], ArrayLayers = 3, Mipmaps = mipmaps }))];
+			foreach (var (tileset, alpha) in new[] { (0, AlphaMode2d.Opaque), (0, AlphaMode2d.Blend), (1, AlphaMode2d.Blend), (1, AlphaMode2d.Mask(0.5f)) })
+				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new TilemapChunk { ChunkSize = new(3, 2), TileDisplaySize = new(4), Tileset = tilesets[tileset], AlphaMode = alpha })
+					.Set(new TilemapChunkTileData { Tiles = new TileData[6] }).ID);
+		}
+
 		private void Texts()
 		{
 			foreach (var text in (string[])["Text in the world", "Another\nfont"])
-				_things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 }).ID);
+			{
+				var entity = World.Entity().Set(Transform.FromXYZ(0, 0, ++_z)).Set(new Text2d(text) { Font = Assets<Font>().Add(FontTests.Roboto), FontSize = 12 }).Set(new TextBounds { Width = 60 });
+				_things.Add(entity.ID);
+				var span = World.Entity().Set(new Text2dSpan(" and more") { Font = Assets<Font>().Add(FontTests.Roboto.Heavier()), FontSize = 30, Color = Color.Red }).ID;
+				entity.AddChild(span);
+				_things.Add(span);
+			}
 		}
 
 		private void Meshes(Handle<Image> photo, Handle<Image> picture)
@@ -1046,11 +1077,36 @@ public sealed class BlankDeviceTests
 			withTangents.GenerateTangents();
 			_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) })
 				.Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(new() { NormalMapTexture = photo }) }).ID);
+			// Each in shaders of its own.
+			foreach (var material in new StandardMaterial[]
+			{
+				new() { Clearcoat = 1 }, new() { Clearcoat = 1, ClearcoatTexture = photo, ClearcoatRoughnessTexture = photo, ClearcoatNormalTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { AnisotropyStrength = 1 }, new() { AnisotropyStrength = 1, AnisotropyTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { DepthMap = photo, AlphaMode = AlphaMode.Mask(0.5f) }, new() { DepthMap = photo, ParallaxMappingMethod = ParallaxMappingMethod.Relief(), Unlit = true },
+				new() { DiffuseTransmission = 1 }, new() { DiffuseTransmission = 1, DiffuseTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTransmission = 1 }, new() { SpecularTransmission = 1, SpecularTransmissionTexture = photo, ThicknessTexture = photo, AlphaMode = AlphaMode.Blend },
+				new() { SpecularTransmission = 1, DiffuseTransmission = 1, AlphaMode = AlphaMode.Mask(0.5f) },
+				new() { SpecularTexture = photo, SpecularTintTexture = photo },
+			})
+			{
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withTangents) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).ID);
+			}
+			var withUvs1 = Mesh.Cuboid();
+			withUvs1.Uvs1 = withUvs1.Uvs;
+			// The last one has none yet.
+			foreach (var (material, image) in new (StandardMaterial, Handle<Image>)[]
+			{
+				(new(), photo), (new(), picture), (new() { LightmapExposure = 2, AlphaMode = AlphaMode.Mask(0.5f) }, photo), (new() { AlphaMode = AlphaMode.Blend }, photo), (new() { SpecularTransmission = 1 }, photo), (new(), default),
+			})
+			{
+				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(withUvs1) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) })
+					.Set(new Lightmap { Image = image }).ID);
+			}
 		}
 
 		private void Bars()
 		{
-			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend } })
+			foreach (var material in new StandardMaterial[] { new(), new() { AlphaMode = AlphaMode.Mask(0.5f) }, new() { AlphaMode = AlphaMode.Blend }, new() { SpecularTransmission = 1 } })
 			{
 				var skin = SkinScene.Skin(World, new());
 				_things.Add(World.Entity().Set(new Mesh3d { Mesh = Assets<Mesh>().Add(SkinScene.Bar()) }).Set(new MeshMaterial3d<StandardMaterial> { Material = Assets<StandardMaterial>().Add(material) }).Set(skin).ID);
@@ -1073,7 +1129,17 @@ public sealed class BlankDeviceTests
 			}
 		}
 
-		private void Lights(bool hasPointShadows)
+		/// <summary>Of each kind of mesh some that fade and some that do not.</summary>
+		private void Ranges()
+		{
+			foreach (var (i, thing) in _things.Where(World.Has<Mesh3d>).ToArray().Index())
+			{
+				if (i % 3 > 0)
+					World.Entity(thing).Set(i % 3 == 1 ? new VisibilityRange { EndMargin = new(i, i + 5) } : VisibilityRange.Abrupt(1, 20 + i));
+			}
+		}
+
+		private void Lights(Handle<Image> photo, Handle<Image> small, bool hasPointShadows)
 		{
 			void Add<T>(T light) where T : struct => _things.Add(World.Entity().Set(Transform.FromXYZ(0, 0, 3)).Set(light).ID);
 			Add(new PointLight { ShadowMapsEnabled = hasPointShadows });
@@ -1081,6 +1147,31 @@ public sealed class BlankDeviceTests
 			Add(new DirectionalLight { ShadowMapsEnabled = true });
 			World.Entity(_things[^4]).Set<NotShadowReceiver>();
 			World.Entity(_things[^5]).Set<NotShadowCaster>();
+			for (var i = 1; i < 4; i++)
+				World.Entity(_things[^i]).Set<VolumetricLight>();
+			Add(new RectLight());
+			Add(new ClusteredDecal { BaseColorTexture = photo, NormalMapTexture = small });
+			Add(new ForwardDecal());
+			World.Entity(_things[^1]).Set(new MeshMaterial3d<StandardMaterial> { Material = _h.App.GetResource<Assets<StandardMaterial>>().Add(new() { DepthFadeFactor = 8 }) });
+			Add(new FogVolume());
+			Add(new Atmosphere { Medium = _h.App.GetResource<Assets<ScatteringMedium>>().Add(ScatteringMedium.Earth) });
+			Add(new FogVolume { DensityTexture = _h.Images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3, Data = new byte[48] }) });
+		}
+
+		private void Probes(Handle<Image> sky, bool hasMaps)
+		{
+			for (var i = 0; i < 3; i++)
+			{
+				var probe = World.Entity().Set(new Transform { Scale = new(3) }).Set(new LightProbe());
+				if (hasMaps && i == 0)
+					probe.Set(new GeneratedEnvironmentMapLight { EnvironmentMap = sky });
+				else if (hasMaps && i == 1)
+					probe.Set(new EnvironmentMapLight { DiffuseMap = sky, SpecularMap = sky });
+				else if (hasMaps)
+					probe.Set(new AtmosphereEnvironmentMapLight());
+				probe.Set(new IrradianceVolume { Voxels = _h.Images.Add(new() { Width = 2, Height = 2, ArrayLayers = 3 * (i + 1), Data = new byte[48 * (i + 1)] }) });
+				_things.Add(probe.ID);
+			}
 		}
 
 		private void Ui(Handle<Image> photo, Handle<Image> picture)
@@ -1093,13 +1184,23 @@ public sealed class BlankDeviceTests
 				return node;
 			}
 			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(BorderRadius.All(4)).Set(new BoxShadow { Color = UiColor.Black, BlurRadius = 6 });
-			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White));
+			Add(0, 10).Set(new Text("Text")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White)).Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1 })
+				.Set(new Underline()).Set(new UnderlineColor(UiColor.Red)).Set(new Strikethrough()).Set(new TextBackgroundColor(UiColor.Blue));
+			var viewport = _h.SpawnCamera(-2, ClearColorConfig.Default, target: _h.Images.Add(Image.NewRenderTarget(8, 8)));
+			Add(70, 10).Set(new ViewportNode { Camera = viewport });
+			Add(0, 0).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 2 }).Set(new Text("Own")).Set(new UiTargetCamera(viewport));
 			Add(5, 5, 40, 40).Set(new BackdropBlur { Radius = 4 });
+			Add(50, 5, 20, 20).Set(new BackgroundColor(UiColor.Red)).Set(new BackdropBlur { Radius = 4 }).Set(UiTransform.FromRotation(0.5f));
 			Add(10, 10).Set(new UiGradient([new Gradient { Stops = [(0, UiColor.Red), (1, UiColor.Transparent)] }]));
 			Add(20, 20, 30, 30).Set(new BackdropBlur { Radius = 2 });
+			var framed = Add(20, 30).Set(new BorderGradient([new Gradient { ColorSpace = InterpolationColorSpace.Oklaba, Stops = [(0, UiColor.Red), (1, UiColor.Blue)] }])).Set(new BoxShadow { Color = UiColor.Black, More = [new() { Color = UiColor.Red, BlurRadius = 3 }] });
+			framed.Get<UiNode>().Border = UiRect.All(3);
+			(framed.Get<UiNode>().Overflow, framed.Get<UiNode>().OverflowClipMargin) = (Overflow.Clip, OverflowClipMargin.ContentBox.WithMargin(2));
+			Add(30, 30).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden);
 			Add(20, 40).Set(new UiImage { ImageData = photo });
 			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
 			Add(20, 60).Set(new UiCustom { Data = _painter });
+			Add(20, 60).Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = Assets<DocExamples.CooldownMaterial>().Add(new() { Left = 0.5f }) });
 			var field = Add(20, 80).Set(new Text("Field")).Set(new TextFont { Size = 16 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction());
 			_h.App.GetResource<InputFocus>().Entity = field.ID;
 		}
@@ -1113,6 +1214,7 @@ public sealed class BlankDeviceTests
 		public void ChangeEverything()
 		{
 			World.Get<Window>(_window).LogicalSize = new(400, 300);
+			World.Get<Window>(_second).LogicalSize = new(150, 120);
 			foreach (var handle in All<Image>())
 			{
 				var image = Assets<Image>().GetMut(handle);
@@ -1124,12 +1226,14 @@ public sealed class BlankDeviceTests
 			ball.GenerateTangents();
 			var bent = Mesh.Sphere(2, 10);
 			(bent.Joints, bent.JointWeights) = (new VertexJoints[bent.Positions.Length], new Vector4[bent.Positions.Length]);
+			var plastered = Mesh.Sphere(2, 10);
+			plastered.Uvs1 = plastered.Uvs;
 			// More targets than there is room for so far.
 			var targets = Enumerable.Repeat(new MorphTarget { Positions = new Vector3[ball.Positions.Length] }, 20).ToArray();
 			foreach (var handle in All<Mesh>())
 			{
 				ref var mesh = ref Assets<Mesh>().GetMut(handle);
-				var shape = mesh.Joints is null ? ball : bent;
+				var shape = mesh.Uvs1 is not null ? plastered : mesh.Joints is null ? ball : bent;
 				mesh = mesh.MorphTargets is null ? shape
 					: new() { Positions = shape.Positions, Normals = shape.Normals, Tangents = shape.Tangents, Uvs = shape.Uvs, Indices = shape.Indices, Joints = shape.Joints, JointWeights = shape.JointWeights, MorphTargets = targets };
 			}
@@ -1151,10 +1255,20 @@ public sealed class BlankDeviceTests
 				World.Get<Text2d>(thing).FontSize = 80;
 				World.Get<Text2d>(thing).Value += string.Concat(Enumerable.Range('!', 90).Select(c => (char)c));
 			}
+			foreach (var thing in _things.Where(World.Has<Text2dSpan>).ToArray())
+				World.Get<Text2dSpan>(thing).FontSize = 90;
 			foreach (var thing in _things.Where(World.Has<BackdropBlur>).ToArray())
 			{
 				World.Get<UiNode>(thing).Width = Val.Px(100);
 				World.Get<BackdropBlur>(thing).Radius = 9;
+			}
+			foreach (var thing in _things.Where(World.Has<TilemapChunk>).ToArray())
+			{
+				// One tile, or more than a buffer has room for.
+				if (thing % 2 == 0)
+					World.Get<TilemapChunkTileData>(thing).Tiles[4] = new(2);
+				else
+					(World.Get<TilemapChunk>(thing).ChunkSize, World.Get<TilemapChunkTileData>(thing).Tiles) = (new(600, 500), new TileData[300_000]);
 			}
 			for (var i = 0; i < 100; i++)
 				Sprites(new(0, 1), new(0, 1), new(0, 1), new(0, 1));
@@ -1163,6 +1277,7 @@ public sealed class BlankDeviceTests
 				Bars();
 				Faces();
 			}
+			Ranges();
 			for (var i = 0; i < 100; i++)
 				_things.Add(World.Entity().Set(Transform.FromXYZ(i % 10 - 5, i / 10 - 5, 1)).Set(new PointLight { Range = 2 }).ID);
 			var edit = _h.App.GetResource<ActiveTextEdit>();
@@ -1190,14 +1305,15 @@ public sealed class BlankDeviceTests
 		public void Frame()
 		{
 			_device.Calls.Clear();
+			_device.Labels.Clear();
 			if (World.Exists(_mask))
 				World.Get<Transform>(_mask).Translation.X += 0.1f;
 			_h.Frame();
 			Assert.Empty(_h.Errors);
 			Assert.Empty(_device.Mistakes);
 			Assert.True(_device.Draws > 0);
-			Assert.Contains("Present", _device.Calls);
-			Passes.UnionWith(_device.Passes);
+			Assert.Equal(2, _device.Calls.Count(call => call == "Present"));
+			Passes.UnionWith(_device.Labels);
 		}
 
 		public void Update() => _h.Frame();
@@ -1237,13 +1353,15 @@ public sealed class BlankDeviceTests
 		var scene = new Scene(device, ui, hasPointShadows: hasCubeArrays, asksGpuToCull);
 		scene.Run();
 		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("mesh culling"));
+		Assert.Equal(asksGpuToCull && hasIndirect, scene.Passes.Remove("occlusion culling"));
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
-		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::color_material", "tinyecs::standard_material",
-			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
+		Assert.Equal(hasIndirect, scene.Passes.Remove("auto exposure"));
+		Assert.Equal(["atmosphere", "blit pass", "bloom pass", "camera pass", "clear pass", "decal images", "depth of field", "environment filter", "irradiance volumes", "mipmap", "motion blur", "prepass", "reflections", "scene depth", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "transparency", "ui", "ui backdrop", "ui painter", "volumetric fog"], scene.Passes.Order());
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::wireframe2d", "tinyecs::wireframe", "tinyecs::standard_material",
+			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::volumetric_fog", "tinyecs::atmosphere_tables", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "tinyecs::screen_space_reflections", "tinyecs::scene_depth", "tinyecs::decal_images", "tinyecs::order_independent_transparency", "tinyecs::smaa", "tinyecs::contrast_adaptive_sharpening", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
-		Assert.Contains("ui", device.Passes); // in the last frame too
+		Assert.Contains("ui", device.Labels); // in the last frame too
 		// Only where there is a near plane that is in the way.
 		Assert.Equal(hasDepthClamp, device.Clamping.Count > 0);
 	}
@@ -1266,7 +1384,7 @@ public sealed class BlankDeviceTests
 			.. points, .. sun, "camera pass", "clear pass", "blit pass", // into the image that a mesh shows
 			.. sun, "camera pass", "clear pass", "blit pass",
 			.. sun, "camera pass", "blit pass",
-			"camera pass", "blit pass", "ui",
+			"camera pass", "blit pass", "ui" /* that of a camera */, "ui", "ui painter",
 		], device.PassesBut(isOnGpu));
 	}
 

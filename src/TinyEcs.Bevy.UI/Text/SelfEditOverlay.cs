@@ -45,7 +45,9 @@ public sealed class SelfEditOverlay
     public ulong Entity;
 
     // UiLayoutContext.MouseToLayout, for RouteMouse, which also runs in apps without a layout.
-    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One;
+    internal System.Numerics.Vector2 MouseToLayout = System.Numerics.Vector2.One, MouseOrigin;
+    // UiLayoutContext.IsMouseOutside, for the same.
+    internal bool IsMouseOutside;
 
     // Rendered text top-left, TRUNCATED the way a pixel-snapping glyph draw
     // truncates the command box. Taking the raw float here would put the caret
@@ -55,6 +57,8 @@ public sealed class SelfEditOverlay
     public float TextX, TextY;
     // Width of the field's TEXT command.
     public float TextW;
+    // Where the rows of a wrapped text end: at the right of its box. While one row is enough, where the content box ends.
+    internal float RowWidth;
     // The field's content box (its box minus padding): the caret and the
     // selection are clamped to it — the field cannot scroll its own text (the
     // renderer owns the glyph draw), so past the edge they would paint over the
@@ -119,17 +123,6 @@ public static class SelfEditGeometry
     // The id of a node's own text, as TaffyLayout.AddText hashes it: HashNumber(0, nodeId).
     public static uint TextElementId(uint nodeElementId) => ElementId.HashNumber(0u, nodeElementId).Id;
 
-    // What lies between a node's box and its content, in layout units: border and padding, cut to whole ones as the
-    // layout does.
-    internal static (float Left, float Top, float Right, float Bottom) ContentInsets(in Node node, float scale)
-    {
-        var b = node.BorderInsets(scale);
-        var p = node.Padding;
-        return (b.Left * scale + Pad(p.Left), b.Top * scale + Pad(p.Top), b.Right * scale + Pad(p.Right), b.Bottom * scale + Pad(p.Bottom));
-
-        float Pad(in Val v) => v.Type == ValType.Px ? MathF.Floor(MathF.Max(0, v.Value * scale)) : 0f;
-    }
-
     public static uint NodeElementId(ulong entity) => ElementId.HashNumber((uint)entity).Id;
 
     // Caret x for a prefix width, clamped into [left, right - CaretWidth]. False
@@ -190,7 +183,8 @@ public static class SelfEditOverlaySystem
         o.SelOn = false;
         o.SelRectCount = 0;
         o.Multiline = false;
-        o.MouseToLayout = ctx.Value.MouseToLayout;
+        (o.MouseToLayout, o.MouseOrigin) = (ctx.Value.MouseToLayout, ctx.Value.MouseOrigin);
+        o.IsMouseOutside = ctx.Value.IsMouseOutside;
 
         var entity = focused.Value.Entity;
         if (entity == 0) return;
@@ -199,7 +193,7 @@ public static class SelfEditOverlaySystem
 
         var (_, node) = fieldRow;
         var a = edit.Value;
-        var inset = SelfEditGeometry.ContentInsets(node.Ref, a.Scale);
+        var inset = ctx.Value.ContentInsets(entity);
         var left = box.X + inset.Left;
         var right = box.X + box.Width - inset.Right;
         var top = box.Y + inset.Top;
@@ -220,6 +214,7 @@ public static class SelfEditOverlaySystem
 
         float textX = MathF.Truncate(left), textY = MathF.Truncate(top);
         float textW = right - left;
+        var alignment = TextAlignment.Left;
         bool textFound = false, rectFound = false;
         foreach (ref readonly var cmd in ctx.Value.LastCommands)
         {
@@ -230,6 +225,7 @@ public static class SelfEditOverlaySystem
                 textX = MathF.Truncate(cmd.BoundingBox.X);
                 textY = MathF.Truncate(cmd.BoundingBox.Y);
                 textW = cmd.BoundingBox.Width;
+                alignment = cmd.Text.Alignment;
                 textFound = true;
             }
             else if (cmd.Id == nodeId && cmd.CommandType == RenderCommandType.Rectangle)
@@ -253,7 +249,14 @@ public static class SelfEditOverlaySystem
         o.ContentBottom = bottom;
         o.SelPaintId = rectFound ? nodeId : textId;
         o.CaretPaintId = textFound ? textId : nodeId;
+        var broken = ctx.Value.Engine.BreakWidthOf(textId);
+        o.RowWidth = broken > 0 ? broken : MathF.Max(right - left, textW);
         if (!bound) return;
+
+        (a.Alignment, a.BoxWidth) = (alignment, textW);
+        // The box is that of the text the field has now. SyncActiveEditor had the one of a frame ago, or none.
+        if (a.Wraps)
+            a.WrapAt(o.RowWidth + SelfEditGeometry.WidthMargin);
 
         o.CaretColor = new UiColor(255, 255, 255, 255);
         if (colorsQ.TryGet(entity, out var colorRow))
@@ -273,13 +276,13 @@ public static class SelfEditOverlaySystem
         {
             o.CaretY = textY + inkTop;
             var hasCaret = SelfEditGeometry.CaretX(
-                textX, a.WidthUpTo(a.State.Cursor), left, caretRight, out var caretX);
+                textX, a.CaretXY(a.State.Cursor).X, left, caretRight, out var caretX);
             o.CaretOn = hasCaret && UiTextEditPlugin.CaretOn(time.Value.Total, edit.Value.CaretBlinkHold);
             o.CaretX = caretX;
             o.CaretColumn = a.State.Cursor;
             if (s0 == s1) return;
             if (SelfEditGeometry.SelectionSpan(
-                    textX, a.WidthUpTo(s0), a.WidthUpTo(s1), left, right, out var selX, out var selW))
+                    textX, a.CaretXY(s0).X, a.CaretXY(s1).X, left, right, out var selX, out var selW))
                 o.AddSelRect(selX, textY + inkTop, selW, inkHeight);
             return;
         }
@@ -328,8 +331,9 @@ public static class SelfEditOverlaySystem
             if (rowEnd > rowStart && display[rowEnd - 1] == '\n') rowEnd--;
             var from = Math.Clamp(s0, rowStart, rowEnd);
             var to = Math.Clamp(s1, rowStart, rowEnd);
-            var x0 = a.XOf(rowStart, from);
-            var x1 = a.XOf(rowStart, to);
+            var room = a.RoomOf(rows[row].Width);
+            var x0 = room + a.XOf(rowStart, from);
+            var x1 = room + a.XOf(rowStart, to);
             // The row's own break is inside the selection: show it as a stub past
             // the last glyph, so a fully-selected (or empty) row still reads as
             // selected rather than as a gap.

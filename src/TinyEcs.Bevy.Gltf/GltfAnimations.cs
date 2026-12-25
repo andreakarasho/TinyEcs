@@ -43,10 +43,12 @@ internal sealed class GltfAnimations
 	/// <summary>Adds the clips to the assets, and below the root of <paramref name="graph"/>.</summary>
 	/// <param name="clips">Gets them.</param>
 	/// <param name="graph">Gets a node for each.</param>
+	/// <param name="context">Of the server that loads the model.</param>
+	/// <param name="first">How many animations the model has already.</param>
 	/// <param name="name">What they are called; null for the names of the file.</param>
-	public List<GltfAnimation> Add(Assets<AnimationClip> clips, AnimationGraph graph, string? name = null)
+	public List<GltfAnimation> Add(Assets<AnimationClip> clips, AnimationGraph graph, LoadContext? context, int first = 0, string? name = null)
 	{
-		var handles = _clips.ConvertAll(clips.Add);
+		var handles = _clips.ConvertAll(clip => clips.Add(context, GltfAssetLabel.Animation(first++).ToString(), clip));
 		return [.. handles.Select((clip, i) => new GltfAnimation(name ?? _file.Animations[i].Name, clip, graph.AddClip(clip, 1, graph.Root)))];
 	}
 

@@ -36,6 +36,12 @@ public struct ExtractedView
 	internal Bloom Bloom;
 	/// <summary>The component; <c>default</c>, which is not enabled, without one.</summary>
 	internal Fxaa Fxaa;
+	/// <summary>Null without one.</summary>
+	internal SmaaPreset? Smaa;
+	/// <summary>Its <see cref="ContrastAdaptiveSharpening.Strength"/> is 0 without one.</summary>
+	internal ContrastAdaptiveSharpening Sharpening;
+	/// <summary>What else its last pass does. Nothing without <see cref="Hdr"/>.</summary>
+	internal FinalEffects Final;
 	/// <summary>Whether there is a prepass for it. Settled in <see cref="ViewSets.Cameras"/>.</summary>
 	internal bool HasPrepass;
 	/// <summary>
@@ -43,6 +49,8 @@ public struct ExtractedView
 	/// whoever draws, or reads the depth of what was drawn, asks <see cref="Jittered"/>.
 	/// </summary>
 	internal Vector2 Jitter;
+	/// <summary>How often the picture so far is given to what shows it, such as glass. Settled in <see cref="ViewSets.Upload"/>.</summary>
+	internal int TransmissionSteps;
 	/// <summary>The part of the target it draws to, within the target.</summary>
 	public Viewport Viewport;
 	/// <summary>What it draws to.</summary>
@@ -79,6 +87,17 @@ public sealed class ExtractedViews
 	/// <summary>The same for what has <see cref="GpuImage.IsUi"/>: sRGB values times alpha.</summary>
 	internal Vector4 ClearColorOfUi;
 
+	/// <summary>The index of the last one that draws to an image; -1 when none does.</summary>
+	internal int LastOf(Handle<Image> target)
+	{
+		for (var i = Views.Count - 1; i >= 0; i--)
+		{
+			if (Views[i].Target.Image == target)
+				return i;
+		}
+		return -1;
+	}
+
 	internal static Vector4 Premultiplied(Color color)
 	{
 		var linear = color.ToLinear();
@@ -93,20 +112,45 @@ public sealed class ExtractedViews
 	};
 
 	internal void Extract(
-		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
-			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-		Query<Empty, With<Hdr>> hdr, ClearColor clearColor)
+		Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa, Smaa, ContrastAdaptiveSharpening>,
+			Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>, Optional<Smaa>, Optional<ContrastAdaptiveSharpening>>> cameras,
+		Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette, LensDistortion>,
+			Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>, Optional<LensDistortion>>> hdr, ClearColor clearColor)
 	{
 		var color = clearColor.Value;
 		ClearColor = Premultiplied(color);
 		ClearColorOfUi = new(color.R * color.A, color.G * color.A, color.B * color.A, color.A);
 		Views.Clear();
-		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom, fxaa) in cameras)
+		foreach (var (entity, cameraPtr, global, spawned, layers, msaa, exposure, tonemapping, bloom, fxaa, smaa, sharpening) in cameras)
 		{
 			ref readonly var camera = ref cameraPtr.Ref;
 			if (!camera.Draws || camera.Kind == Camera.Marker.None)
 				continue;
-			var isHdr = hdr.Contains(entity.Ref);
+			var curve = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None;
+			FinalEffects final = default;
+			var isHdr = hdr.TryGet(entity.Ref, out var effects);
+			if (isHdr)
+			{
+				var (grading, dither, metering, aberration, vignette, distortion) = effects;
+				if (aberration.IsValid() && aberration.Ref.IsOn)
+					(final.On, final.Aberration) = (final.On | FinalParts.Aberration, aberration.Ref);
+				if (vignette.IsValid() && vignette.Ref.IsOn)
+					(final.On, final.Vignette) = (final.On | FinalParts.Vignette, vignette.Ref);
+				if (distortion.IsValid() && distortion.Ref.IsOn)
+					(final.On, final.Distortion) = (final.On | FinalParts.Distortion, distortion.Ref);
+				// None that was given lets everything through. Without the component there is just no curve, as with a Camera2d.
+				if (curve != Tonemapping.None || !tonemapping.IsValid())
+				{
+					if (grading.IsValid() && grading.Ref.IsOn)
+						(final.On, final.Grading) = (final.On | FinalParts.Graded, grading.Ref);
+					if (dither.IsValid() && dither.Ref == DebandDither.Enabled)
+						final.On |= FinalParts.Dither;
+					if (metering.IsValid() && metering.Ref.IsOn)
+						final.On |= FinalParts.AutoExposure;
+				}
+			}
+			// No material knows the later curves.
+			isHdr |= curve is Tonemapping.AgX or Tonemapping.SomewhatBoringDisplayTransform or Tonemapping.KhronosPbrNeutral;
 			Views.Add(new()
 			{
 				Camera = entity.Ref,
@@ -122,9 +166,12 @@ public sealed class ExtractedViews
 				Frustum = camera.Frustum,
 				Exposure = (exposure.IsValid() ? exposure.Ref : new()).Factor,
 				IsHdr = isHdr,
-				Tonemapping = tonemapping.IsValid() ? tonemapping.Ref : Tonemapping.None,
+				Tonemapping = curve,
+				Final = final,
 				Bloom = isHdr && bloom.IsValid() ? bloom.Ref : default,
 				Fxaa = fxaa.IsValid() ? fxaa.Ref : default,
+				Smaa = smaa.IsValid() ? smaa.Ref.Preset : null,
+				Sharpening = sharpening.IsValid() ? sharpening.Ref : default,
 				Viewport = camera.PhysicalViewport,
 				Target = camera.Target,
 				Clear = camera.ClearColor,

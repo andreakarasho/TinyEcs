@@ -335,7 +335,7 @@ public sealed class TemporalTests : LitScene
 	[InlineData(1000)]
 	public void EvenLightStays(float light)
 	{
-		var probe = new LightProbe(_h);
+		var probe = new ProbedPoints(_h);
 		Seen.Set<Hdr>().Set(new TemporalAntiAliasing());
 		Wall(new() { BaseColor = Color.Black, Emissive = new(light) });
 		for (var i = 0; i < 40; i++)
@@ -354,7 +354,7 @@ public sealed class TemporalTests : LitScene
 	{
 		if (isHdr)
 			Seen.Set<Hdr>();
-		LightProbe before = new(_h, light: ProbedLight.BeforeEffects), kept = new(_h, light: ProbedLight.History), after = new(_h);
+		ProbedPoints before = new(_h, light: ProbedLight.BeforeEffects), kept = new(_h, light: ProbedLight.History), after = new(_h);
 		var prepass = new PrepassProbe(_h, set: Core3dSets.PostProcess);
 		StandardMaterial Shining(float light) => new() { BaseColor = Color.Black, Emissive = new(light) };
 		for (var i = 0; i < 40; i++)
@@ -671,7 +671,7 @@ public sealed class TemporalTests : LitScene
 		UseUnlimited();
 		Seen.Set<Hdr>();
 		Wall(Unlit(Grey(0.5f)));
-		var probe = new LightProbe(_h);
+		var probe = new ProbedPoints(_h);
 		var spot = Spawn(Meshes.Add(Mesh.Rectangle(5 * s_pixel, 5 * s_pixel)), new HdrTests.Unlimited { Light = new(new Vector3(light), 1) });
 		byte[] After(float y)
 		{

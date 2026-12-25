@@ -35,6 +35,14 @@ public enum Tonemapping : byte
 	AcesFitted,
 	/// <summary>A table of colours by Tomasz Stachowiak: neutral, and the brighter a colour is, the nearer it comes to white. What a <see cref="Camera3d"/> gets by default.</summary>
 	TonyMcMapface,
+	/// <summary>None, as <see cref="None"/>, but <see cref="ColorGrading"/>, <see cref="AutoExposure"/> and <see cref="DebandDither"/> work, as in a camera without this component.</summary>
+	Linear,
+	/// <summary>By Troy Sobotka: neutral and rather pale. As with the two below, a camera with it is drawn as with <see cref="Hdr"/>.</summary>
+	AgX,
+	/// <summary>By Tomasz Stachowiak: between <see cref="Reinhard"/> and <see cref="ReinhardLuminance"/>.</summary>
+	SomewhatBoringDisplayTransform,
+	/// <summary>Of Khronos, for goods in a shop: colours that are not bright stay as they are, but a little darker.</summary>
+	KhronosPbrNeutral,
 }
 
 /// <summary>A half line in the world.</summary>

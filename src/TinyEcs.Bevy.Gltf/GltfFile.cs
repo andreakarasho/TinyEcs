@@ -32,15 +32,17 @@ internal sealed class GltfFile
 	/// </summary>
 	/// <exception cref="InvalidDataException">The file is damaged or needs what is not read; the message names file and place.</exception>
 	/// <exception cref="IOException">The file, or one it names, cannot be read.</exception>
-	public static GltfFile Read(string path) => Read(path, GltfResources.ReadFile(path));
+	/// <param name="path">The file.</param>
+	/// <param name="reading">Gets the full path of each file that it names before that is read.</param>
+	public static GltfFile Read(string path, Action<string>? reading = null) => Read(path, GltfResources.ReadFile(path), reading);
 
-	/// <summary>As <see cref="Read(string)"/>, for a file whose bytes are read already.</summary>
-	public static GltfFile Read(string path, byte[] bytes)
+	/// <summary>As the other, for a file whose bytes are read already.</summary>
+	public static GltfFile Read(string path, byte[] bytes, Action<string>? reading = null)
 	{
 		var name = Path.GetFileName(path);
 		try
 		{
-			return new GltfReader(new(path)).Read(bytes);
+			return new GltfReader(new(path, reading: reading)).Read(bytes);
 		}
 		catch (InvalidDataException e)
 		{
@@ -129,7 +131,7 @@ internal sealed class PrimitiveData
 	public required Vector3[] Positions;
 	public Vector3[]? Normals;
 	public Vector4[]? Tangents, Colors;
-	public Vector2[]? Uvs;
+	public Vector2[]? Uvs, Uvs1;
 	/// <summary>Both or none.</summary>
 	public VertexJoints[]? Joints;
 	public Vector4[]? JointWeights;
@@ -158,6 +160,25 @@ internal sealed class MaterialData
 	/// <summary>Of KHR_materials_unlit.</summary>
 	public bool Unlit;
 	public TextureSlot? BaseColorTexture, MetallicRoughnessTexture, NormalTexture, OcclusionTexture, EmissiveTexture;
+	/// <summary>Of KHR_materials_clearcoat.</summary>
+	public float Clearcoat, ClearcoatRoughness = .5f, ClearcoatNormalScale = 1;
+	public TextureSlot? ClearcoatTexture, ClearcoatRoughnessTexture, ClearcoatNormalTexture;
+	/// <summary>Of KHR_materials_anisotropy.</summary>
+	public float AnisotropyStrength, AnisotropyRotation;
+	public TextureSlot? AnisotropyTexture;
+	/// <summary>Of KHR_materials_transmission and KHR_materials_diffuse_transmission.</summary>
+	public float Transmission, DiffuseTransmission;
+	public TextureSlot? TransmissionTexture, DiffuseTransmissionTexture;
+	/// <summary>Of KHR_materials_volume; the colour is linear.</summary>
+	public float Thickness, AttenuationDistance = float.PositiveInfinity;
+	public Vector3 AttenuationColor = Vector3.One;
+	public TextureSlot? ThicknessTexture;
+	/// <summary>Of KHR_materials_ior.</summary>
+	public float Ior = 1.5f;
+	/// <summary>Of KHR_materials_specular; the colour is linear, and may be more than 1.</summary>
+	public float Specular = 1;
+	public Vector3 SpecularColor = Vector3.One;
+	public TextureSlot? SpecularTexture, SpecularColorTexture;
 }
 
 /// <summary>A texture where a material uses it, with its KHR_texture_transform: scaled, then rotated, then moved.</summary>

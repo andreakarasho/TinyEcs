@@ -15,6 +15,10 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy/` — Bevy-inspired extensions (App, stages, plugins, global observers, system parameters, bundles, resources, events, states)
 - `src/TinyEcs.Bevy.Render/`, `src/TinyEcs.Bevy.Render.Wgpu/`, `src/TinyEcs.Bevy.Pbr/`, `src/TinyEcs.Bevy.Gltf/`, `src/TinyEcs.Bevy.UI.Render/`, `src/TinyEcs.Bevy.Sdl/`, `src/TinyEcs.Bevy.Windowing/` — renderer, its device on wgpu, 3D, glTF models, UI painting, SDL 3 window, window types (see "Rendering")
 - `src/TinyEcs.Bevy.Animation/` — clips, graphs and players that move `Transform`s; knows no renderer (see "Animation")
+- `src/TinyEcs.Bevy.Scene/` — entities and resources to JSON and back; `docs/scene.md`, its examples are `DocExamples.cs` in `tests/TinyEcs.Bevy.Scene.Tests`: change both. It references `TinyEcs.Bevy` only.
+  A new component that belongs in savegames and levels goes into `RegisterRenderTypes`, `RegisterPbrTypes` or `RegisterAudioTypes` of its own project (`RenderTypes.cs` ...), with a value in `EngineTypeTests`:
+  with a converter when it has private fields, with a `MapEntities` when it names entities. No plugin calls these methods, as a NativeAOT program without scenes would carry them.
+  A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned. `WorldSerializationPlugin.SpawnAnew` lets a root replace its instance.
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
@@ -185,36 +189,17 @@ You can create custom system parameters that group multiple parameters together,
 
 ```csharp
 // Define a composite parameter
-public class PhysicsParams : ISystemParam
+public class PhysicsParams : CompositeSystemParam
 {
-    public Query<Data<Position, Velocity>> MovingEntities = new();
-    public Res<TimeResource> Time = new();
-    public Commands Commands = new();
+    public readonly Query<Data<Position, Velocity>> MovingEntities;
+    public readonly Res<TimeResource> Time;
+    public readonly Commands Commands;
 
-    public void Initialize(World world)
+    public PhysicsParams()
     {
-        MovingEntities.Initialize(world);
-        Time.Initialize(world);
-        Commands.Initialize(world);
-    }
-
-    public void Fetch(World world)
-    {
-        MovingEntities.Fetch(world);
-        Time.Fetch(world);
-        Commands.Fetch(world);
-    }
-
-    public SystemParamAccess GetAccess()
-    {
-        var access = new SystemParamAccess();
-        // Combine access from all sub-parameters
-        foreach (var read in MovingEntities.GetAccess().ReadResources)
-            access.ReadResources.Add(read);
-        foreach (var write in MovingEntities.GetAccess().WriteResources)
-            access.WriteResources.Add(write);
-        // ... repeat for Time and Commands
-        return access;
+        MovingEntities = Add(new Query<Data<Position, Velocity>>());
+        Time = Add(new Res<TimeResource>());
+        Commands = Add(new Commands());
     }
 }
 
@@ -235,7 +220,7 @@ app.AddSystem((PhysicsParams physics) =>
 - Reusable across multiple systems
 - Still maintains proper access tracking for parallel execution
 
-See `samples/MyBattleground/CompositeParamExample.cs` for a complete working example.
+One that implements `ISystemParam` itself passes `Initialize(App)`, `Fetch(App)` and `GetAccess()` on to every inner parameter. `Commands` are found, at any depth, by their `Initialize` (`Commands.FindIn`), never by the type of a top-level parameter. See `docs/bevy.md` "Composite system parameters" and `src/TinyEcs.Bevy.UI/Widgets/`.
 
 ### Component Bundles
 ```csharp
@@ -345,6 +330,13 @@ var current = app.GetState<GameState>();
 - States are owned by `App`. Use `app.AddState<T>()`, `app.SetState<T>()`, `app.GetState<T>()`, `app.HasState<T>()` for direct access.
 - Inside systems, prefer the typed system params: `Res<State<GameState>>` exposes the current/previous values (`state.Value.Current`), and `ResMut<NextState<GameState>>` queues transitions (`next.Value.Set(GameState.Playing)`) that apply after the frame.
 
+### On demand, derived states, removals, maths, diagnostics (`docs/bevy.md`)
+- `OnDemandSystems.cs`: `app.RegisterSystem` → `SystemId`; `Commands.RunSystem` queues it, `App.RunAskedSystems` runs it wherever commands have been applied. A new place that ends a deferred scope calls it too.
+- `DerivedStates.cs`: `app.AddComputedState`, `app.AddSubState`. Sources come first, so registration order is the order to compute in. With one of them all exits run before all enters.
+- `RemovedComponents<T>`: a log for each type that a system asks for. A parameter that must know when its system is added, not first run, is an `IAddedParam`.
+- `Curves/`, `Bounding/`: maths without plugin or renderer, in the namespace `TinyEcs.Bevy` (one that ends in `Math` would hide `System.Math`). `Render`'s `Aabb` is a component and another thing.
+- `Diagnostics.cs`: `DiagnosticsStore`, `app.RegisterDiagnostic` and the plugins for frame times, entity count and the log.
+
 ### Plugins
 ```csharp
 struct PhysicsPlugin : IPlugin
@@ -379,7 +371,8 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only; checked on Windows only 
 - `TinyEcs.Bevy.Gltf` — `GltfLoader` (system parameter) and `Gltf`: glTF 2.0 models into assets and entities. Its reader (`GltfFile`, `GltfReader`, `GltfAccessor`) checks all of a file and knows no assets; `GltfMeshes` and `GltfMaterials` make the assets. Nothing is added before everything is read. Test files are made by `Support/GltfBuilder.cs`.
 - `TinyEcs.Bevy.Windowing` — `Window`, `PrimaryWindow`, `PresentMode`, `WindowHandle`, `WindowEvents`; references `TinyEcs.Bevy` only, so a window needs no renderer.
 - `TinyEcs.Bevy.UI.Render` — `UiRenderPlugin` paints `TinyEcs.Bevy.UI`; `UiZoom`, `UiImageDraw`, `IUiPainter`.
-- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`.
+- `TinyEcs.Bevy.Sdl` — `SdlWindowPlugin`: window, input, time, `SdlClipboard`. `SdlNativeWindow._has` is a `Window` as the real one is: a field of the component that differs is a request (`Apply`), then what is real is written back (`WriteTo`). What the system may refuse belongs into both.
+- Several windows (`WindowSurface.cs`): the primary one is shown in the frame that draws, each other one in a small frame after it, so a program with one window records what it did. `RenderTarget.Window` 0 is the primary one: compare with `RenderTarget.IsSameWindow`. A closed window lives one frame longer than its entity, until the renderer let go of it.
 
 ```csharp
 app.AddPlugin(new SdlWindowPlugin { Title = "Game", Size = new Vector2(1280, 720) });
@@ -395,18 +388,48 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - A new kind of thing to draw: an `IDrawer` in `RenderPhases`, items added in `Queue`, buffers uploaded in `Prepare` `.After(PrepareSets.Phases)`. `SpriteRender.cs`, `MeshRender.cs` and `Mesh3dRender.cs` are the examples.
 - Meshes, 2D and 3D, lie in a few shared buffers (`Mesh2d/MeshBuffers.cs`): draw with a first index and base vertex, which `vertex_index` includes.
 - `MeshList.cs` keeps every 3D mesh of a material type, seen or not, in drawing order (`MeshGroups` finds the places, as a stable sort would). Each frame compares all of them with the world, as a write through `.Ref` leaves no mark; moves, hiding, layers and boxes change the `MeshTable` in place and only marked blocks are sent (`TakeChanges`). It is made anew (`Remakes`) when the entity, mesh, material, mirroring or `NotShadowReceiver` at a place of the walk differs (spawn, despawn, archetype move), the count differs, `ListVersion` of `GpuMeshes` or `GpuMaterials` went on, or a prepass begins.
+- Tiles (`Tilemap/`): a chunk is one quad whose fragment shader finds the tile, with gradients of the whole chunk, or a line shows at each tile. `TilemapDrawer` compares the tiles in view with its copy and sends the runs that differ.
+  A tileset is an image with `ArrayLayers`. `textureNumLayers` returns the number of mipmaps on DX12: give a shader the number of layers.
+- A `Text2d` with its `Text2dSpan` children is one text of several `TextRun`s: `LineBreaker` breaks both this and the texts of the UI, which are one run. `TextLines` keeps letters, runs and lines of the frame.
 - One `PhaseItem` per batch (same material and buffers; mirrored meshes, and those with `NotShadowReceiver` while a light casts shadows, are batches of their own) and view in `Opaque` and `AlphaMask`, a draw per group (mesh) in it; what blends is one item per mesh.
 - Culling (`MeshCulling.cs`): the same five steps in C# and in WGSL, line by line in one file: change both. `GpuCulling.cs` chooses: the GPU from 5,000 things and 25 per indirect call (`CullingSettings`; `TINYECS_GPU_CULLING` 0 never, 1 always). `ViewVisibility` is not read for 3D. Tests set `CullingSettings.Mode`, `FewThings`, `ThingsPerCall`, or take `[BothWays]`; `Mesh3dDrawer<T>.IsOnGpu` says who culled.
-- Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
+- `VisibilityRange`: `MeshTable.Ranges` has one for each group; both ways of culling ask it (`IsInRange`, define `RANGES`), and so do picking and `ViewVisibility`. What fades has pipelines with `VISIBILITY_RANGE_DITHER` and its range at location 15. It is a part of the key of a group: another range remakes the list.
+- `OcclusionCulling` (`OcclusionCulling.cs`): in the pass "mesh culling" what the last `DepthPyramid` hides is taken from the bits of the camera; the prepass draws the rest; `Prepasses.Draw` then has `HideLate` find by the new depth what is drawn late and what is drawn in all, in a `CullBuffers` of its own that
+  shares the table. The old depth settles only the order: never let the picture depend on it. What is drawn nearer than its box needs `CullBounds.NeverHidden`. The proof is `ThePictureIsTheSame`; after a change also with `TINYECS_OCCLUSION_SCENES=250,1`, on both APIs.
+- A device may give the id of what was released to the next: keep a bind group by the object that it was made with, or make the new buffer before the old one goes.
+- What only some materials use is a bit of `IMaterial.Features` (`StandardMaterial.Used`): each combination is a `MaterialVariant` with its defines, bindings of its own from 11 on (`More`, `MoreOfIt`) and its pipelines. What is not used is in no shader:
+  `ClearcoatTests.WhatIsNotUsedIsInNoShader`. A new one needs a bit, its name in `s_features`, a field at the same place in both structs, and `#ifdef` around all of it.
+- Glass (`SpecularTransmission`) goes into `ViewPhases.Transmissive`: `Core2d.cs` ends the pass, copies the picture (`CameraTexture.TryGetBehind`) and begins another, once for each step. `RenderPhases.Draw` with a step says what each of them draws.
+- There is a `MeshList` and a `Mesh3dDrawer` for each `MeshKind`: usual, bent, with a `Lightmap`. In that of lightmaps `MeshTable.Before` has the `LightmapPlace` instead of where a thing was, also without a prepass. `MeshBuffers` have a part for `MeshExtras` only when a mesh has it.
+- Bind groups: 0 the view, 1 what the drawer needs (in 3D the alpha threshold, then joints or the lightmap), 2 the material, 3 the lights, shadow maps, environment maps and ambient occlusion (3D only; in the prepass its own uniform).
 - The prepass draws the lists `Opaque` and `AlphaMask` a second time, with the drawers that are an `IPrepassDrawer`: only that of `Mesh3d`. The lit pass goes on with its depth. `Prepasses` keeps the `CameraRecord` of each camera: its matrix of the last frame and the history of TAA.
 - An effect that reads the picture of a camera draws into `CameraTexture.TryGetOther` and then calls `Swap`, so that what follows reads the new one, or draws back, as depth of field does. The order is `EffectSets.Temporal` → `MotionBlur` → `DepthOfField`, then the bloom.
 - Something else to draw from than a camera, as a shadow map, is a view in `ExtraViews`: it has a phase and is queued and sorted like a camera, but its owner runs the pass. `ShadowRender.cs` is the example: `Core3dSets.Shadows` for directional lights, once per camera; the maps of spot and point lights are drawn once, after `Prepare`.
+
+**Effects on the finished picture** (`FinalPass.cs`, `FinalEffects.cs`, `EdgeShaders.cs`) **and what is drawn for them**:
+- Grading, the later curves, dithering, exposure, aberration and vignette are defines of one last pass (`FinalParts`): a camera without them keeps the old shader and layout. FXAA, SMAA and sharpening follow it on 8 bits.
+- What some lit scenes only have is a `LightParts` flag: a define, bindings of `@group(3)` (free from 25 on) and nothing without it. `FinalEffectsTests.WithoutTheEffectsNothingOfThem` lists defines and labels of all: add yours.
+- `ForwardDecal` is a mesh whose `DepthFadeFactor` puts it on the copied depth (`SceneDepths`); `ClusteredDecal` goes by a second set of clusters after that of the lamps.
+- `OrderIndependentTransparency.cs` needs `RenderDevice.CanWriteInFragments`. The GPU runs overlapping fragments in another order each frame: nothing may depend on it.
 
 **Text and gizmos** (`Text/`, `Gizmos/` of `Render`; neither records anything while there is none):
 - Letters of a `Text2d` are made in the size a camera shows them in (`Text2dDrawer.GlyphSize`), for each camera anew, and upright ones begin at whole pixels: `LettersAreAsTheFontMakesThem` compares them with the font.
 - A `Gizmos<T>` has a list of its own that no other thread writes, and tells `GizmoConfigStore` of it at the first line of a frame; `ExtractedGizmos` empties them all. They are drawn in the order the parameters were made.
 - `vertex` in `GizmoRender.cs` cuts a line at the near plane before it divides by w. Gizmos have a Z of infinity in `Transparent`: the last of a pass.
 - `AabbGizmoConfigGroup.DrawAll` shows the boxes things are culled by; in the 3D sample the key G or `--gizmos`.
+
+**Tools for developers** (`docs/render.md`; each is a plugin that costs nothing without it, but for `Screenshot`):
+- `App/Screenshot.cs`: `Extract` finds what is wanted, `Present` begins a `TextureRead` after the frame was sent, `Stage.First` delivers it. `RenderDevice.BeginReadTexture` is the read that waits for nothing.
+- `Camera/FreeCamera.cs`, `PanCamera.cs`: by `Time.Real`, in `Stage.PreUpdate`. `UI.Render/FpsOverlay.cs`: a text and an `IUiPainter` for the graph.
+- Wireframes (`Mesh2d/Wireframe2d.cs`, which has `Wires` for both, and `Pbr/Wireframe.cs`) are a second material on the entity, `MaterialTraits.Lines`, and so go through list, culling, joints and faces as any other. They need `CanDrawLines`. In the 3D sample the key L.
+
+**More light** (`LightParts` in `LightProbeRender.cs`: `LightProbe`, `IrradianceVolume`, `RectLight`, `Atmosphere`; `VolumetricFog.cs`):
+- What only some scenes light with is behind defines, bindings 14 to 19 of `@group(3)` and the struct `MoreLight` at the end of `Lights`, for all views of a frame. With none of it shaders and commands are as before: `WithoutLightPartsNothingOfThem`.
+- A texture more in the lit shader is one less for materials (16 are promised): put numbers into a storage buffer, as `RectLights.Fit`, or pictures into one atlas, as the volumes and `AtmosphereRender.Between`.
+- `EnvironmentMaps` filters for cameras and probes; the maps of probes are layers of one array. `AtmosphereRender.Around` is a handle without an asset, for which it asks the atmosphere.
+- `VolumetricFog.cs` draws over the picture with the lights of `@group(3)`, so its shader needs the defines of the parts it reads.
+- Air is computed in metres and with up as y. Tables that say how much is left of light are divided by nothing: along the horizon that is wrong.
+- `LightMath`, `LtcFit` and `AtmosphereTests.Through` are the formulas on the CPU.
 
 **Clusters** (`ClusterConfig.cs`, `Clusters.cs`, which knows no GPU):
 - A cluster may have a light too many, never one too few, or a lamp goes out at its edge: `EveryLightThatReachesAPointIsInItsCluster`. Write a test on distances so that NaN counts as "reaches".
@@ -422,7 +445,7 @@ app.AddPlugin(new UiRenderPlugin { DefaultFont = font });   // before UiTextEdit
 - `WorkerBytes.OfWarmFrames` counts what is allocated on all threads; `GC.GetAllocatedBytesForCurrentThread` alone misses the workers.
 
 **Picking** (`Render/Picking`, `Pbr/MeshPicking.cs`, `Pbr/MeshRayCast.cs`, `docs/render.md` "Picking"):
-- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `PickingSystems.Backend` fills `PointerHits` → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events. The UI's backend is in `UiRenderPlugin`, and runs when there are `PointerHits`.
+- Order: `PickingPlugin.PickingStage` after `UiPlugin.UiStage`: `PointerRays` (cameras of the window) → `Ui` (in `UiRenderPlugin`, when there are `PointerHits`), which adds the rays through a `ViewportNode` → `PickingSystems.Backend` fills `PointerHits`, with the `Node` of the ray → `Hover` (`PointerState`) sorts, writes the `HoverMap` and sends events.
 - `RayMesh` tests triangles with one number per edge, the same from both sides of it but for its sign: no `Vector3.Cross`, no fused multiplications there, or rays fall between triangles (`NoRayFallsBetweenTwoTriangles`).
 - `MeshCaster` bends as the shader does, joints and faces: when `SkinRender.cs`, `MorphRender.cs` or `mesh3d_vertex` change, change it too (`BentByJointsAndWithAFace`).
 
@@ -447,11 +470,19 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080, --gizmos
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes,ssr,grading,auto-exposure,decals,oit,lens,smaa,sharp, --sun 2, --size 1920x1080, --gizmos
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000, and --city --occlusion
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
 `WGPU_BACKEND=vulkan|dx12` chooses the graphics API. DX12 compiles a lit shader for about a second when it is first drawn with, less with DXC. `TINYECS_WORKERS` is the number of threads beside the caller.
+
+**What the UI has of its own** (`docs/ui.md`):
+- `UiMaterial.cs` in `UI.Render`: `IUiMaterial<T>`, drawn as a step of the paint list. `@group(0)` is that of the quads, so a node is a `UiQuad`; `GpuMaterials.ViewLayout` says so.
+- The layout allocates nothing anew for flex boxes, absolute elements and texts (`UiLayoutAllocations`): styles and lists are used again, so a new field of `Style` belongs in `CopyFrom`. Grids and blocks still allocate.
+- `BidiText.cs` (UAX 9) and `LineBreaker.CanBreak` (UAX 14 for Chinese and Japanese) are compared with the ICU of Windows in `BidiTests`. Who draws text goes through the letters as stored and asks `BidiText` for their places. Fields do not: their caret counts widths. No shaping: Arabic is not joined.
+- `UiTransform` is applied in `TaffyLayout.Emit` (`Elem.World`): boxes stay those of the layout, and who compares one with the pointer takes `ToElement` or `ComputedNode.ToLocal`. In the paint list it is a "place", an entry in the buffer of the quads; `UiQuad` says how.
+- `UiTargetCamera`: a further viewport in the one tree (`TaffyLayout.OpenSurface`), with boxes from its own top left: who looks for something by its place compares `Camera` too. What `Visibility` hides has `UiPick.NotPainted` as its `PaintOrder`; who looks by place without a pick asks `UiLayoutContext.IsHidden`. A parent may be a `GhostNode`: `UiLayoutContext.ParentOf`. Who walks a text skips `LineBreaker.IsInvisible`.
+- `Accessibility.cs` makes `AccessibilityTree` when `AccessibilityRequested`; no backend reads it yet. A new widget needs its role in `RoleOf`.
 
 ## Animation (`docs/animation.md`)
 
@@ -463,6 +494,10 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - A `Step` has the mask of its node and of all above it, and says whether its blend adds up and whether it is itself added. `Blend` in `AnimationPlugin.cs` mixes poses, `DifferenceOf` differences with the reference beside each: both are mixed by the same weights, or a fade jumps at its end. `Blend` has to be inlined, or it costs a tenth more.
 - The reference of a clip is the first key of each curve, set by `AddCurve`; `RelativeTo` sets another. It takes the place of a base that does not move a property.
 - Events are found with the players, and triggered by a system of its own after `TransformSystems.Propagate`: `Commands` run observers as soon as their system ends, and those would see the pose of the last frame. No events without a part. A warm frame without an event allocates nothing.
+- Any other component (`AnimatedField.cs`): `AnimatedComponentPlugin<C>` is one system for each `C`, after `AnimationPlugin.Moved`, as the scheduler has to know what is written. It mixes one field at a time, by `Blended` and `Difference` as `Blend` does: change both, `FieldsAreMixedAsATransformIs` compares them to the bit.
+- An `AnimatedField` made of a `ref` is an offset in the component, so it is the same wherever it is made, and no code of the game runs in the parts. One of `get` and `set` is known by its two delegates.
+- These writes are marked for `Changed<T>` in the parts, with the tick of the system, when the value differs. A `Transform` is not marked.
+- Events for a target (`AddEventToTarget`) find it by going through all targets, only in a frame that has such an event.
 - Bent meshes (`SkinnedMesh.cs`, `SkinRender.cs`): `SkinMatrices` computes `inverse bindpose * joint` in `Extract`, by skin, that is by the two arrays themselves; `SkinPlace` says where they lie in the buffer. `SkinBounds` writes the `Aabb`. They have a `MeshList` and a `Mesh3dDrawer` of
   their own for each material type, with the define `SKINNED` and a second layout for `@group(1)`; `GpuMaterials` is shared. The stream "where it was in the last frame" holds the two places instead.
 - A scene without joints must record the same commands as one without this code: `MeshBuffers` have the third part, joints and weights, only for meshes that have them.
@@ -477,6 +512,13 @@ Names and defaults follow Bevy 0.20. .NET 10 / 11 only.
 - `TinyEcs.Bevy.Input` has all of it but the device: a backend feeds the resource `GamepadInput`, and one system (`InputPlugin.GamepadSet`, after `FeedSet`) makes `Gamepad`, `GamepadConnectionEvent` and the rumble of it. `SdlGamepads` is the backend; `SdlWindowPlugin.Gamepads` turns it on.
 - `GamepadInput.Apply` steps buttons through every change in order, then reads all raw values anew each frame: so a new `GamepadSettings` holds for a stick at rest. `Rescale` must give a number for any zones.
 - Tests need no pad: `tests/Gamepad.cs` feeds by hand, `SdlGamepadTests` uses SDL's virtual joystick. A real pad may be plugged in: look for yours by name.
+
+## Touch and directional navigation (`docs/render.md` "Touch", `docs/ui.md` "Fingers", "Arrows and gamepads")
+
+- A host feeds `Touches`; `InputPlugin.TouchSet` steps it, sends `TouchInput` and the gestures of two fingers. `SdlWindowPlugin.Touch` turns it on, and then SDL makes no mouse of a finger: one or the other, never both.
+- Picking has a `PointerState` for each pointer, `PointerId.Mouse` first. A backend goes over `PointerLocations` (or `PointerRays`) and adds with the pointer. What a mouse alone sends is recorded in the two tests `AMouseAlone...`: a change there is a change for every game.
+- The UI has one pointer. Its gestures read `UiMouse`, not `Res<MouseInput>`: that is the mouse, or `UiFinger`, which plays one finger as a mouse and scrolls. New gestures do the same.
+- `DirectionalNavigationPlugin` runs after `UiFocusPlugin.DispatchLabel`, so it sees only the arrows that no widget captured.
 
 ## Audio (`docs/audio.md`)
 
@@ -501,6 +543,10 @@ dotnet run -c Release -f net10.0 --project samples/TinyEcsAudio -- --silent    #
 - A plugin brings a loader with `RegisterAssetLoader`. What a loader does on its thread may touch no `Assets<T>`; the form that returns a function does that part on the thread of the app (`GltfPlugin`).
 - A handle whose file is not there yet must be waited for without an error by all that takes one: `AssetServerTests` of the renderer and of audio. `Assets<T>.Count` leaves reserved handles out.
 - The gate of the server is never held while a loader runs. Tests: `tests/AssetServer.cs`; the examples of the docs are in `AssetServerTests.TheExamplesOfTheDocs`.
+- Each file and each part of one (`file#label`) is a `Request` (`AssetRequests.cs`) with one handle that stays when the file is read again: `Assets<T>.Put` replaces the value. What keeps something made of an asset must notice that, by `DrainChanges` or by comparing the object (`DynamicWorldRoot`, `GltfSceneRoot`).
+- A loader with parts is `RegisterLabeledAssetLoader`; `LoadContext.AddLabeledAsset` runs on the thread of the app. A second file that a loader reads goes to `AddLoaderDependency` before it is read, or it is not watched.
+- Watching: the `FileSystemWatcher` only calls `Touch`; `ReloadTouched(now)` is the logic, and tests call both without a watcher.
+- `AssetEvent<T>` is only made while somebody reads it (`Assets.IsHeard`).
 
 ## Important Implementation Details
 
@@ -740,8 +786,7 @@ dotnet build samples/TinyEcsGame/TinyEcsGame.csproj   # Sample game
 - Mirrors Bevy's `SystemParam` derive macro pattern
 - Reduces parameter count and improves code organization
 - Example: Combine `Query`, `Res`, and `Commands` into a single `PhysicsParams` type
-- See [BevySystemParams.cs:1186-1249](src/TinyEcs.Bevy/BevySystemParams.cs#L1186-L1249) for documentation
-- See [CompositeParamExample.cs](samples/MyBattleground/CompositeParamExample.cs) for working example
+- See `CompositeSystemParam` in `src/TinyEcs.Bevy/BevySystemParams.cs`
 
 ### State Transition Bug Fix (2025-10-10)
 - **Fixed critical bug**: `OnEnter` and `OnExit` systems were firing every frame instead of once per transition

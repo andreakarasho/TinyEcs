@@ -19,39 +19,60 @@ internal struct Output
 internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedViews views) : IDisposable
 {
 	private readonly List<RenderTarget> _cleared = [];
-	private Output _window;
-	private bool _hasWindow;
+	// Of the windows, by their entity. The first is that of the primary one, also when there is none.
+	private readonly List<(ulong Entity, Output Output, bool IsShown)> _windows = [default];
 
-	/// <summary>Starts a frame: the window's texture follows its size, and a new image that no camera draws to has the clear colour.</summary>
-	public void Begin(ExtractedWindow window)
+	/// <summary>Starts a frame: the texture of each window follows its size, and a new image that no camera draws to has the clear colour.</summary>
+	public void Begin(ExtractedWindows windows)
 	{
 		_cleared.Clear();
-		_hasWindow = window.IsShown;
-		if (_hasWindow && (_window.Width != window.Width || _window.Height != window.Height))
+		for (var i = _windows.Count - 1; i > 0; i--)
 		{
-			ReleaseWindow();
-			var texture = device.CreateTexture("window", new(window.Width, window.Height, TextureFormat.Rgba8UnormSrgb,
-				TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
-			_window = new()
-			{
-				Texture = texture,
-				Srgb = device.CreateView("window view", texture, new(TextureFormat.Rgba8UnormSrgb)),
-				Unorm = device.CreateView("window view", texture, new(TextureFormat.Rgba8Unorm)),
-				Width = window.Width,
-				Height = window.Height,
-			};
-			if (_window.Srgb.IsNull || _window.Unorm.IsNull)
-				ReleaseWindow(); // tried again in the next frame
+			if (windows.Has(_windows[i].Entity) && _windows[i].Entity != windows.List[0].Entity)
+				continue;
+			Release(_windows[i].Output);
+			_windows.RemoveAt(i);
+		}
+		for (var i = 0; i < windows.List.Count; i++)
+		{
+			var window = windows.List[i];
+			var place = i == 0 ? 0 : 1;
+			while (i > 0 && place < _windows.Count && _windows[place].Entity != window.Entity)
+				place++;
+			if (place == _windows.Count)
+				_windows.Add(default);
+			_windows[place] = (window.Entity, Follow(_windows[place].Output, window), window.IsShown);
 		}
 
 		foreach (var image in images.NewTargets)
 			TryGet(new() { Image = image }, out _);
 	}
 
+	private Output Follow(in Output output, in ExtractedWindow window)
+	{
+		if (!window.IsShown || (output.Width == window.Width && output.Height == window.Height))
+			return output;
+		Release(output);
+		var texture = device.CreateTexture("window", new(window.Width, window.Height, TextureFormat.Rgba8UnormSrgb,
+			TextureUsage.Target | TextureUsage.Sampled | TextureUsage.CopySource | TextureUsage.CopyTarget));
+		Output made = new()
+		{
+			Texture = texture,
+			Srgb = device.CreateView("window view", texture, new(TextureFormat.Rgba8UnormSrgb)),
+			Unorm = device.CreateView("window view", texture, new(TextureFormat.Rgba8Unorm)),
+			Width = window.Width,
+			Height = window.Height,
+		};
+		if (made.Srgb.IsNotNull && made.Unorm.IsNotNull)
+			return made;
+		Release(made); // tried again in the next frame
+		return default;
+	}
+
 	/// <summary>False when the output is not there: the window has no size or handle, or the image is missing.</summary>
 	public bool TryGetSize(RenderTarget target, out int width, out int height)
 	{
-		var found = Find(target, out var output);
+		var found = TryFind(target, out var output);
 		(width, height) = (output.Width, output.Height);
 		return found;
 	}
@@ -59,11 +80,14 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 	/// <summary>The output, cleared when this is the first use in the frame. False as for <see cref="TryGetSize"/>.</summary>
 	public bool TryGet(RenderTarget target, out Output output)
 	{
-		if (!Find(target, out output))
+		if (!TryFind(target, out output))
 			return false;
+		// The primary window has two names, and an image goes before a window.
+		if (target.Window == _windows[0].Entity || target.Image != default)
+			target.Window = 0;
 		foreach (var cleared in _cleared)
 		{
-			if (cleared.Image == target.Image)
+			if (cleared.Image == target.Image && cleared.Window == target.Window)
 				return true;
 		}
 		_cleared.Add(target);
@@ -71,12 +95,20 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 		return true;
 	}
 
-	private bool Find(RenderTarget target, out Output output)
+	/// <summary>The output as it is, without a use of it. False as for <see cref="TryGetSize"/>.</summary>
+	public bool TryFind(RenderTarget target, out Output output)
 	{
 		if (target.Image == default)
 		{
-			output = _window;
-			return _hasWindow && _window.Texture.IsNotNull;
+			foreach (var (entity, ofWindow, isShown) in _windows)
+			{
+				if (target.Window != entity && target.Window != 0)
+					continue;
+				output = ofWindow;
+				return isShown && ofWindow.Texture.IsNotNull;
+			}
+			output = default;
+			return false;
 		}
 
 		output = default;
@@ -91,14 +123,18 @@ internal sealed class Outputs(RenderDevice device, GpuImages images, ExtractedVi
 		return true;
 	}
 
-	public void Dispose() => ReleaseWindow();
-
-	private void ReleaseWindow()
+	public void Dispose()
 	{
-		device.Release(_window.Srgb);
-		device.Release(_window.Unorm);
-		device.Release(_window.Texture);
-		_window = default;
+		foreach (var window in _windows)
+			Release(window.Output);
+		_windows.Clear();
+	}
+
+	private void Release(in Output output)
+	{
+		device.Release(output.Srgb);
+		device.Release(output.Unorm);
+		device.Release(output.Texture);
 	}
 }
 
@@ -130,7 +166,7 @@ internal sealed class CameraTexture : IDisposable
 		public bool IsMade, Used;
 	}
 
-	private Extra _finished, _other, _third;
+	private Extra _finished, _other, _third, _behind, _smoothed, _edges, _weights;
 
 	/// <summary>Whether <see cref="Finished"/> was asked for, in the last frame or in this one.</summary>
 	public bool HasFinished => _finished.IsMade;
@@ -160,6 +196,16 @@ internal sealed class CameraTexture : IDisposable
 	/// <summary>For the picture after the tone curve, which <see cref="Fxaa"/> reads. Made when first asked for. Null when the GPU refused it, which was reported.</summary>
 	public TextureViewId Finished() => Get(ref _finished, "camera finished", FinishedFormat, TextureUsage.Target | TextureUsage.Sampled);
 
+	/// <summary>As <see cref="Finished"/>, for what a <see cref="ContrastAdaptiveSharpening"/> reads.</summary>
+	public TextureViewId Smoothed() => Get(ref _smoothed, "camera smoothed", FinishedFormat, TextureUsage.Target | TextureUsage.Sampled);
+
+	/// <summary>Format of <see cref="Edges"/>.</summary>
+	public const TextureFormat EdgesFormat = TextureFormat.Rgba8Unorm;
+
+	/// <summary>The two that <see cref="Smaa"/> keeps its edges and its weights in.</summary>
+	public (TextureViewId Edges, TextureViewId Weights) Edges()
+		=> (Get(ref _edges, "smaa edges", EdgesFormat, TextureUsage.Target | TextureUsage.Sampled), Get(ref _weights, "smaa weights", EdgesFormat, TextureUsage.Target | TextureUsage.Sampled));
+
 	/// <summary>
 	/// What an effect draws into, as it cannot read what it writes; then it calls <see cref="Swap"/>, or draws back. As <see cref="Texture"/>, with what an earlier pass left in it.
 	/// Asked for before the first pass of the frame too, so that it is made there. False when the GPU refused it, which was reported.
@@ -178,6 +224,14 @@ internal sealed class CameraTexture : IDisposable
 	{
 		third = Get(ref _third, "camera third", Format, TextureUsage.Target | TextureUsage.Sampled);
 		return third.IsNotNull;
+	}
+
+	/// <summary>For a copy of the picture so far, which what is drawn next reads. Asked for before the first pass of the frame too. False when the GPU refused it, which was reported.</summary>
+	public bool TryGetBehind(out TextureId behind, out TextureViewId view)
+	{
+		view = Get(ref _behind, "camera behind", Format, TextureUsage.Sampled | TextureUsage.CopyTarget);
+		behind = _behind.Texture;
+		return view.IsNotNull;
 	}
 
 	private TextureViewId Get(ref Extra extra, string label, TextureFormat format, TextureUsage usage)
@@ -199,6 +253,10 @@ internal sealed class CameraTexture : IDisposable
 		EndFrame(ref _finished);
 		EndFrame(ref _other);
 		EndFrame(ref _third);
+		EndFrame(ref _behind);
+		EndFrame(ref _smoothed);
+		EndFrame(ref _edges);
+		EndFrame(ref _weights);
 	}
 
 	private void EndFrame(ref Extra extra)
@@ -220,6 +278,10 @@ internal sealed class CameraTexture : IDisposable
 		Release(ref _finished);
 		Release(ref _other);
 		Release(ref _third);
+		Release(ref _behind);
+		Release(ref _smoothed);
+		Release(ref _edges);
+		Release(ref _weights);
 		_device.Release(View);
 		_device.Release(Texture);
 		_device.Release(Multisampled);

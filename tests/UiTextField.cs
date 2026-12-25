@@ -20,11 +20,11 @@ namespace TinyEcs.Tests;
 [Collection("Ui")]
 public class UiTextFieldTests
 {
-	private static App MakeApp()
+	private static App MakeApp(ITextMeasurer measurer = null)
 	{
 		var world = new World();
 		var app = new App(world, ThreadingMode.Single);
-		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600), TextMeasurer = measurer });
 		app.AddPlugin(new UiTextEditPlugin());
 		return app;
 	}
@@ -116,17 +116,39 @@ public class UiTextFieldTests
 		Assert.Equal("hi", Value(app, field));
 	}
 
-	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
-	[Theory]
-	[InlineData(1f)]
-	[InlineData(2f)]
-	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout)
+	/// The caret stays beside the padding, whatever the padding is given in.
+	[Fact]
+	public void The_caret_of_a_field_with_a_padding_in_parts_of_the_surface()
 	{
 		var app = MakeApp();
-		SpawnField(app, initial: "abcdefghij");
+		var field = SpawnField(app, initial: new string('a', 60));
+		ref var node = ref app.GetWorld().Get<UiNode>(field);
+		(node.Padding, node.Border, node.BorderInLayout) = (new(Val.Vw(2), Val.Vw(2), Val.Vw(2), Val.Vw(2)), new(Val.Percent(1), default, default, default), true);
+		app.GetWorld().Entity(field).SetChanged<UiNode>();
+		app.Update();
+		Click(app, 110, 110);
+		PressKey(app, KeyCode.End);
+		// 2% of 800, beside a caret of 2; the text is longer.
+		Assert.Equal(300 - 16 - 2, app.GetResource<SelfEditOverlay>().CaretX);
+	}
+
+	// Selecting by drag, over a mouse the host feeds in its own space, half as large as the layout's.
+	[Theory]
+	[InlineData(1f, 0)]
+	[InlineData(2f, 0)]
+	[InlineData(1f, MathF.PI)]
+	[InlineData(1f, MathF.PI / 2)]
+	public void Dragging_selects_up_to_the_glyph_under_the_mouse(float mouseToLayout, float rotation)
+	{
+		var app = MakeApp();
+		var field = SpawnField(app, initial: "abcdefghij");
+		app.GetWorld().Set(field, UiTransform.FromRotation(rotation));
+		app.Update();
+		// Around the middle of the field.
+		Vector2 At(float x) => Vector2.Transform(new(x, 110), Matrix3x2.CreateRotation(rotation, new(200, 115)));
 		app.GetResource<UiLayoutContext>().MouseToLayout = new Vector2(mouseToLayout);
 		var edit = app.GetResource<ActiveTextEdit>();
-		Click(app, 110, 110);
+		Click(app, At(110).X, At(110).Y);
 		var letter = edit.WidthUpTo(1);
 		var left = app.GetResource<SelfEditOverlay>().TextX;
 
@@ -135,7 +157,7 @@ public class UiTextFieldTests
 		void Hold(float x)
 		{
 			var pointer = app.GetResource<UiPointer>();
-			(pointer.Position, pointer.Down) = (new Vector2(x, 110), true);
+			(pointer.Position, pointer.Down) = (At(x), true);
 			var mouse = app.GetResource<MouseInput>();
 			mouse.SetSnapshot(pointer.Position / mouseToLayout, MouseButtons.Left);
 			mouse.Update(time += 16f);
@@ -146,6 +168,27 @@ public class UiTextFieldTests
 		Hold(left + letter * 7.1f);
 
 		Assert.Equal((2, 7), (edit.State.SelectStart, edit.State.SelectEnd));
+	}
+
+	[Fact]
+	public void A_field_on_the_surface_of_a_camera_is_clicked_and_typed_into()
+	{
+		var app = MakeApp();
+		var here = SpawnField(app, "ab");
+		app.GetResource<UiSurface>().Cameras.Add(new(900, new(400, 300)));
+		var world = app.GetWorld();
+		var there = world.Entity().Set(world.Get<UiNode>(here)).Set(new BackgroundColor(UiColor.White)).Set(new Interaction()).Set(new FocusPolicy { Block = true })
+			.Set(new UiText("cd")).Set(new TextInput()).Set(new EditableText()).Set(new UiTargetCamera(900)).ID;
+		app.Update();
+		app.Update();
+		app.GetResource<UiLayoutContext>().PointerCamera = 900;
+		Click(app, 290, 110);
+		Type(app, "x");
+		Assert.Equal(("ab", "cdx"), (Value(app, here), Value(app, there)));
+		app.GetResource<UiLayoutContext>().PointerCamera = 0;
+		Click(app, 290, 110);
+		Type(app, "y");
+		Assert.Equal(("aby", "cdx"), (Value(app, here), Value(app, there)));
 	}
 
 	// A limit trims typing at write-back: the overflow comes off the insert at the caret, not the tail.
@@ -1487,6 +1530,87 @@ public class UiTextFieldTests
 			for (var n = 0; n < 4; n++) app.Update();
 			Assert.True(app.GetResource<ActiveTextEdit>().Rows.Count == 1, $"at place {i}");
 		}
+	}
+
+	// As SimpleTextMeasurer, which breaks no lines, but as wide and high as the rows of the editor.
+	private sealed class Broken : ITextMeasurer
+	{
+		private readonly ITextEditMeasurer _m = TextEditMeasurer.For(new SimpleTextMeasurer());
+		public Dimensions MeasureText(ReadOnlySpan<char> text, ushort fontId, ushort fontSize, float letterSpacing, float maxWidth = 0)
+		{
+			if (maxWidth <= 0) return _m.MeasureText(text, fontId, fontSize, letterSpacing);
+			var rows = new System.Collections.Generic.List<TextRow>();
+			_m.WrapRows(text.ToString(), fontId, fontSize, letterSpacing, maxWidth + SelfEditGeometry.WidthMargin, null, rows);
+			return new(rows.Max(r => r.Width), rows.Sum(r => r.Height));
+		}
+	}
+
+	// The text has less room than the content box: its rows are those the layout made, while it grows from one to five.
+	[Theory]
+	[InlineData("nothing")]
+	[InlineData("button")]
+	[InlineData("button and gap")]
+	[InlineData("half")]
+	[InlineData("scrollbar")]
+	[InlineData("centred")]
+	[InlineData("right")]
+	public void The_rows_of_a_wrapped_field_are_those_of_its_text(string kind)
+	{
+		var app = MakeApp(new Broken());
+		ulong id = 0;
+		app.AddSystem((Commands c) =>
+		{
+			var field = c.Spawn().Insert(new Interaction()).Insert(new UiText("")).Insert(new TextFont { Size = 16 })
+				.Insert(new TextJustify(kind switch { "centred" => TextAlignment.Center, "right" => TextAlignment.Right, _ => TextAlignment.Left }))
+				.Insert<TextInput>().Insert(new EditableText { Multiline = true })
+				.Insert(UiNode.Default with
+				{
+					PositionType = PositionType.Absolute, Width = Val.Px(200), Height = Val.Px(150), ColumnGap = kind == "button and gap" ? Val.Px(10) : null,
+					Overflow = kind == "scrollbar" ? Overflow.Scroll : default, ScrollbarWidth = kind == "scrollbar" ? 30 : 0,
+				});
+			id = field.Id;
+			if (kind is "button" or "button and gap" or "half")
+				field.AddChild(c.Spawn().Insert(UiNode.Default with { Width = kind == "half" ? Val.Percent(50) : Val.Px(40), Height = Val.Px(20) }));
+		}).InStage(BevyStage.Startup).SingleThreaded().Build();
+		app.RunStartup();
+		app.Update();
+		app.GetResource<InputFocus>().Entity = id;
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		var context = app.GetResource<UiLayoutContext>();
+		var most = 0;
+		foreach (var letter in "some words that go on and on, for more than one row")
+		{
+			Type(app, letter.ToString());
+			var box = context.LastCommands.ToArray().First(c => c.CommandType == RenderCommandType.Text).BoundingBox;
+			Assert.True(MathF.Round(box.Height / edit.LineHeight) == edit.Rows.Count, $"{edit.Value}: {box.Height} high, {edit.Rows.Count} rows");
+			most = Math.Max(most, edit.Rows.Count);
+			for (var i = 0; i < edit.Length; i++)
+			{
+				if (edit.Value[i] == ' ') continue; // at the end of a row it has no width
+				var (x, y) = edit.CaretXY(i);
+				Assert.InRange(x, -0.01f, box.Width + 0.01f);
+				TextEdit.Click(edit, edit.State, x + 1, y + 1);
+				Assert.Equal(i, edit.State.Cursor);
+			}
+			SetCaret(edit, edit.Length);
+			foreach (var row in edit.TextRows)
+			{
+				var room = box.Width - row.Width;
+				Assert.Equal(kind switch { "centred" => room / 2, "right" => room, _ => 0 }, edit.CaretXY(row.Start).X, 0.01f);
+			}
+		}
+		Assert.InRange(most, 2, 5);
+
+		// The click that brings the focus finds the same rows.
+		var last = edit.TextRows[^1].Start;
+		var (left, top) = edit.CaretXY(last);
+		var overlay = app.GetResource<SelfEditOverlay>();
+		app.GetResource<InputFocus>().Entity = 0;
+		app.Update();
+		Click(app, overlay.TextX + left + 1, overlay.TextY + top + 1);
+		app.Update();
+		Assert.Equal((id, last), (edit.Entity, edit.State.Cursor));
 	}
 
 	// The rule of ITextMeasurer: spacing is between letters, none behind the last.

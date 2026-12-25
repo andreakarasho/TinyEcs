@@ -205,6 +205,9 @@ public struct AnimationPlayer : IHasEntityState
 		/// <summary>What is to blend in this frame, in the order of the graph. Its targets read it on many threads.</summary>
 		public readonly List<Step> Steps = [];
 
+		/// <summary>Whether one of them has curves for the fields of components.</summary>
+		public bool HasFields;
+
 		/// <summary>The groups of the graph of <see cref="Steps"/>, by target; null when it has none.</summary>
 		public Dictionary<AnimationTargetId, ulong>? Groups;
 
@@ -241,8 +244,9 @@ public struct AnimationPlayer : IHasEntityState
 					if (!HasPart(node.Weight) || !HasPart(active.Weight))
 						continue;
 					Steps.Add(new(clip, active.SeekTime, (double)node.Weight * active.Weight, at + 1, mask | node.Mask, false, isAdded));
+					HasFields |= clip.Components.Count > 0;
 					if (clip.HasEvents && hasPart)
-						clip.FindEvents(way, Entity, events);
+						clip.FindEvents(way, Entity, mask | node.Mask, Groups, events);
 					continue;
 				}
 
@@ -263,6 +267,15 @@ public struct AnimationPlayer : IHasEntityState
 	{
 		readonly get => State;
 		set => State = (PlayerState?)value;
+	}
+
+	/// <summary>What an entity plays; null when it has no player. Any thread.</summary>
+	internal static PlayerState? StateOf(World world, ulong player)
+	{
+		if (!world.TryGetRow(player, out var archetype, out var row))
+			return null;
+		var players = QueryRows.Column<AnimationPlayer>(archetype);
+		return players.IsEmpty ? null : players[row].State;
 	}
 
 	internal static bool HasPart(float weight) => weight > 0 && float.IsFinite(weight);
