@@ -529,4 +529,63 @@ public sealed class AnimationEventTests : AnimationScene
 		}
 		Assert.True(count > 1000);
 	}
+
+	// ---- For a target
+
+	private static readonly AnimationTargetId Left = AnimationTargetId.FromNames("Left"), Right = AnimationTargetId.FromNames("Right");
+
+	private ulong Foot(AnimationTargetId id, ulong player) => _world.Entity().Set(id).Set(new AnimatedBy { Player = player }).ID;
+
+	[Fact]
+	public void EventForATarget()
+	{
+		var clip = Ramp();
+		_clips.GetMut(clip).AddEventToTarget(Right, 0.1f, new Mark('r'));
+		_clips.GetMut(clip).AddEventToTarget(Left, 0.1f, new Mark('l'));
+		AddMark(clip, 0.1f, 'p');
+		_clips.GetMut(clip).AddEventToTarget(Left, 0.2f, new Mark('m'));
+		_clips.GetMut(clip).AddEventToTarget(Left, 0.6f, new Mark('n'));
+		_clips.GetMut(clip).AddEventToTarget(AnimationTargetId.FromNames("nobody"), 0.1f, new Mark('x'));
+		var (first, second) = (Played(clip).Player, Played(clip).Player);
+		var (left, right, others) = (Foot(Left, first.ID), Foot(Right, first.ID), Foot(Left, second.ID));
+		Foot(Left, 0);
+
+		Frame(0.5f);
+		// In the order of the clip, for each player. That of the second has no right foot.
+		Assert.Equal([(right, 'r'), (left, 'l'), (first.ID, 'p'), (left, 'm'), (others, 'l'), (second.ID, 'p'), (others, 'm')], _marks);
+		_marks.Clear();
+		Frame(0.5f);
+		Assert.Equal([(left, 'n'), (others, 'n')], _marks);
+		_marks.Clear();
+		Frame(0.5f);
+		Assert.Empty(_marks);
+	}
+
+	[Fact]
+	public void EventForSeveralEntitiesOfOneId()
+	{
+		var clip = new AnimationClip();
+		clip.AddEventToTarget(Left, 0.5f, new Mark('l'));
+		Assert.Equal(0.5f, clip.Duration);
+		var player = Played(_clips.Add(clip)).Player.ID;
+		ulong[] feet = [Foot(Left, player), Foot(Left, player), Foot(Left, player)];
+		Frame(1);
+		Assert.Equal(feet.Select(foot => (foot, 'l')), _marks.Order());
+	}
+
+	[Fact]
+	public void MaskedTargetGetsNoEvent()
+	{
+		var clip = new AnimationClip { Duration = 1 };
+		clip.AddEventToTarget(Left, 0, new Mark('l'));
+		clip.AddEventToTarget(Right, 0, new Mark('r'));
+		var graph = AnimationGraph.FromClip(_clips.Add(clip), out var node);
+		graph.AddTargetToMaskGroup(Left, 3);
+		graph.SetMask(graph.Root, 3);
+		var player = Player(graph);
+		player.Get<AnimationPlayer>().Play(node);
+		Foot(Left, player.ID);
+		Foot(Right, player.ID);
+		Assert.Equal("r", Written(1));
+	}
 }

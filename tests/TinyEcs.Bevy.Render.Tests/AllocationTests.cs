@@ -164,7 +164,9 @@ public sealed class AllocationTests : UiScene
 		const int characters = 100, targets = 20;
 		using var executor = new ThreadedSystemExecutor(4);
 		var app = new App(new World(), executor) { FewThings = 1000 };
-		app.AddPlugin(new AnimationPlugin());
+		app.AddPlugin(new AnimatedComponentPlugin<Lamp>());
+		AnimatedField<Lamp, Color> color = new((ref Lamp lamp) => ref lamp.Color);
+		AnimatedField<Lamp, float> size = new(lamp => lamp.Size, (ref Lamp lamp, float value) => lamp.Size = (int)value);
 		var world = app.GetWorld();
 		var ids = Enumerable.Range(0, targets).Select(i => AnimationTargetId.FromNames($"bone {i}")).ToArray();
 		Handle<AnimationClip> Clip(float x)
@@ -175,6 +177,8 @@ public sealed class AllocationTests : UiScene
 				clip.AddCurve(id, AnimationCurve.Translation([0, 1], [Vector3.Zero, new(x, 0, 0)]));
 				clip.AddCurve(id, AnimationCurve.Rotation([0, 1], [Quaternion.Identity, new(0, x, 0, 1)]));
 				clip.AddCurve(id, AnimationCurve.Weights([0, 1], [.. new float[70], .. Enumerable.Repeat(x, 70)], 70));
+				clip.AddCurve(id, AnimationCurve.Field(color, [0, 1], [Color.Red, Color.Blue with { G = x }]).Eased(EaseFunction.ElasticIn));
+				clip.AddCurve(id, AnimationCurve.Field(size, [0, 1], [0, 10 * x]));
 			}
 			return app.GetResource<Assets<AnimationClip>>().Add(clip);
 		}
@@ -198,16 +202,17 @@ public sealed class AllocationTests : UiScene
 		{
 			var character = world.Entity().Set(player).Set(transitions).Set(new AnimationGraphHandle { Graph = graph });
 			foreach (var id in ids)
-				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID }).Set(new MorphWeights(new float[70]));
+				last = world.Entity().Set(new Transform()).Set(id).Set(new AnimatedBy { Player = character.ID }).Set(new MorphWeights(new float[70])).Set(new Lamp());
 		}
 		app.GetResource<Time>().Frame = 1f / 64;
 		Assert.Equal(10, app.PartsFor(characters * targets));
 
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
-		var before = (last.Get<Transform>().Translation.X, last.Get<MorphWeights>()[69]);
+		var before = (last.Get<Transform>().Translation.X, last.Get<MorphWeights>()[69], last.Get<Lamp>().Color);
 		app.Update();
 		Assert.NotEqual(before.X, last.Get<Transform>().Translation.X);
 		Assert.NotEqual(before.Item2, last.Get<MorphWeights>()[69]);
+		Assert.NotEqual(before.Color, last.Get<Lamp>().Color);
 
 		// Nor when what plays is started anew in each frame, and fades there and back.
 		var frame = 0;
@@ -224,6 +229,12 @@ public sealed class AllocationTests : UiScene
 		Assert.Equal(0, WorkerBytes.OfWarmFrames(app));
 		var one = world.Get<AnimationPlayer>(last.Get<AnimatedBy>().Player);
 		Assert.All(nodes[..2], node => Assert.InRange(one.Animation(node)!.Weight, 0.3f, 0.7f));
+	}
+
+	private struct Lamp
+	{
+		public Color Color;
+		public int Size;
 	}
 
 	private record struct Step(int Foot);

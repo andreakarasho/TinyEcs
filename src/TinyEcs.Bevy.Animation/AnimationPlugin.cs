@@ -8,7 +8,7 @@ namespace TinyEcs.Bevy.Animation;
 public static class AnimationSystems
 {
 	/// <summary>
-	/// Goes on with all players by <see cref="Time.Frame"/> and writes the <see cref="Transform"/> and <see cref="MorphWeights"/> of what they move, in
+	/// Goes on with all players by <see cref="Time.Frame"/> and writes the <see cref="Transform"/>, the <see cref="MorphWeights"/> and the <see cref="AnimatedField{C, T}"/>s of what they move, in
 	/// <see cref="Stage.PostUpdate"/> before <see cref="TransformSystems.Propagate"/>. Order what changes an animated transform, or animated weights, after it.
 	/// </summary>
 	public static readonly SystemSet Animate = new("animation:animate");
@@ -17,10 +17,13 @@ public static class AnimationSystems
 /// <summary>
 /// Moves entities by <see cref="AnimationClip"/>s: those with a <see cref="Transform"/>, an <see cref="AnimationTargetId"/> and an
 /// <see cref="AnimatedBy"/>, and the <see cref="MorphWeights"/> beside them. Adds <see cref="TransformPlugin"/>, and a <see cref="Time"/>
-/// when there is none, which the host moves on.
+/// when there is none, which the host moves on. For other components there is an <see cref="AnimatedComponentPlugin{C}"/>.
 /// </summary>
 public struct AnimationPlugin : IPlugin
 {
+	/// <summary>Of <see cref="AnimationSystems.Animate"/>: the systems of this plugin. Those of <see cref="AnimatedComponentPlugin{C}"/> come after it.</summary>
+	internal static readonly SystemSet Moved = new("animation:moved");
+
 	public void Build(App app)
 	{
 		app.AddPlugin(new TransformPlugin());
@@ -34,19 +37,15 @@ public struct AnimationPlugin : IPlugin
 		EntityStates.OwnWhenInserted<AnimationPlayer>(app);
 		EntityStates.OwnWhenInserted<AnimationTransitions>(app);
 
+		app.ConfigureSets(Moved).InSet(AnimationSystems.Animate);
 		app.ConfigureSets(AnimationSystems.Animate).After(MorphWeightsPlugin.Separated).Before(TransformSystems.Propagate);
 
 		app.AddResource(new PassedEvents());
+		app.AddResource(new AnimatedComponents());
 		// A trigger runs its observers as soon as its system ends. Those of the players' system would see the pose of the last frame.
 		// Added first, so that a system that the game chains to this plugin comes after the one that moves the targets, and may come before the propagation.
 		// It runs beside no other system, as the scheduler does not know what the observers touch.
-		app.AddSystem((ResMut<PassedEvents> events, Commands commands) =>
-		{
-			foreach (var (player, passed) in events.Value.Found)
-				passed.Trigger(commands, player);
-			// The system that finds them may have a condition, and not run in the next frame.
-			events.Value.Found.Clear();
-		}).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).SingleThreaded().Build();
+		app.AddSystem((ResMut<PassedEvents> events, Query<View<AnimationTargetId, AnimatedBy>> targets, Commands commands) => events.Value.Trigger(targets, commands)).InStage(Stage.PostUpdate).After(TransformSystems.Propagate).SingleThreaded().Build();
 
 		app.AddSystem((Query<Data<AnimationPlayer>> players, Query<Data<AnimationTransitions>> transitions, Query<Data<AnimationTransitions, AnimationPlayer>> fading, Res<Time> time) =>
 		{
@@ -57,13 +56,14 @@ public struct AnimationPlugin : IPlugin
 				EntityStates.Own(app.GetWorld(), entity.Ref, ref transition.Ref);
 			foreach (var (transition, player) in fading)
 				transition.Ref.Advance(player.Ref, time.Value.Frame);
-		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Build();
+		}).InStage(Stage.PostUpdate).InSet(Moved).Build();
 
 		app.AddSystem((
 			Query<Data<AnimationPlayer, Read<AnimationGraphHandle>>, Optional<AnimationGraphHandle>> players,
 			Res<Assets<AnimationGraph>> graphs,
 			Res<Assets<AnimationClip>> clips,
 			ResMut<PassedEvents> events,
+			ResMut<AnimatedComponents> components,
 			Res<Time> time) =>
 		{
 			var (allGraphs, allClips, seconds, found) = (graphs.Value, clips.Value, time.Value.Frame, events.Value.Found);
@@ -75,10 +75,13 @@ public struct AnimationPlugin : IPlugin
 					continue;
 				state.Steps.Clear();
 				state.Groups = null;
+				state.HasFields = false;
 				if (state.Active.Count > 0 && handle.IsValid() && allGraphs.TryGet(handle.Ref.Value.Graph, out var graph))
 					state.Advance(graph, allClips, seconds, found);
+				if (state.HasFields)
+					components.Value.Check(app, CollectionsMarshal.AsSpan(state.Steps));
 			}
-		}).InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
+		}).InStage(Stage.PostUpdate).InSet(Moved).Chain().Build();
 
 		app.AddSystem((
 			Query<Data<Transform, Read<AnimatedBy>, Read<AnimationTargetId>>> targets,
@@ -94,29 +97,51 @@ public struct AnimationPlugin : IPlugin
 				EntityStates.Own(app.GetWorld(), entity.Ref, ref own.Ref);
 			work.Value.Run(app, targets.Inner);
 		})
-			.InStage(Stage.PostUpdate).InSet(AnimationSystems.Animate).Chain().Build();
+			.InStage(Stage.PostUpdate).InSet(Moved).Chain().Build();
 	}
 
 	/// <summary>The events of the frame, from the system that finds them to the one that triggers them.</summary>
 	private sealed class PassedEvents
 	{
 		public readonly List<(ulong Player, ClipEvent Event)> Found = [];
-	}
 
-	/// <summary>The value of one property, of what was added so far.</summary>
-	private struct Blended
-	{
-		public Vector4 Value;
-		public double Weight;
+		// Of the targets that events are for, the first entity in _entities, or -1. There each has the place of the next one.
+		private readonly Dictionary<(ulong Player, AnimationTargetId Target), int> _firsts = [];
+		private readonly List<(ulong Entity, int Next)> _entities = [];
 
-		public void Add(Vector4 value, double weight, bool isRotation)
+		public void Trigger(Query<View<AnimationTargetId, AnimatedBy>> targets, Commands commands)
 		{
-			var isFirst = Weight == 0;
-			Weight += weight;
-			var part = (float)(weight / Weight);
-			Value = isFirst ? value
-				: isRotation ? Quaternion.Slerp(Value.AsQuaternion(), value.AsQuaternion(), part).AsVector4()
-				: Vector4.Lerp(Value, value, part);
+			foreach (var (player, passed) in Found)
+			{
+				if (passed.Target is { } target)
+					_firsts[(player, target)] = -1;
+			}
+			if (_firsts.Count > 0)
+			{
+				foreach (var (entity, target, by) in targets)
+				{
+					ref var first = ref CollectionsMarshal.GetValueRefOrNullRef(_firsts, (by.Ref.Player, target.Ref));
+					if (Unsafe.IsNullRef(ref first))
+						continue;
+					_entities.Add((entity.Ref, first));
+					first = _entities.Count - 1;
+				}
+			}
+
+			foreach (var (player, passed) in Found)
+			{
+				if (passed.Target is { } target)
+				{
+					for (var i = _firsts[(player, target)]; i >= 0; i = _entities[i].Next)
+						passed.Trigger(commands, _entities[i].Entity);
+				}
+				else
+					passed.Trigger(commands, player);
+			}
+			// The system that finds them may have a condition, and not run in the next frame.
+			Found.Clear();
+			_firsts.Clear();
+			_entities.Clear();
 		}
 	}
 
@@ -135,57 +160,6 @@ public struct AnimationPlugin : IPlugin
 				Scale.Add(other.Scale.Value, weight, false);
 			if (other.Weights.Count > 0)
 				room.Mix(ref Weights, other.Weights, weight);
-		}
-	}
-
-	/// <summary>How one property changes, of what was added so far.</summary>
-	private struct Difference
-	{
-		/// <summary>What is to add. A rotation is one in the space of the parent. Its weight only counts in a mix.</summary>
-		public Blended By;
-
-		/// <summary>What it is the difference to, mixed as <see cref="By"/> is, or by the weights of what is summed. Without a weight there is no difference.</summary>
-		public Blended From;
-
-		public Difference(Vector4 value, Vector4 from, bool isRotation)
-		{
-			By.Add(isRotation ? (value.AsQuaternion() * Quaternion.Conjugate(from.AsQuaternion())).AsVector4() : value - from, 1, isRotation);
-			From.Add(from, 1, isRotation);
-		}
-
-		public void Add(in Difference other, double weight, bool isRotation, bool isSum)
-		{
-			if (other.From.Weight == 0)
-				return;
-			if (isSum)
-				By.Value = Sum(From.Weight == 0 && isRotation ? Vector4.UnitW : By.Value, other.By.Value, (float)weight, isRotation);
-			else
-				By.Add(other.By.Value, weight, isRotation);
-			From.Add(other.From.Value, weight, isRotation);
-		}
-
-		/// <summary>Adds it to a pose. Where that has nothing, <see cref="From"/> takes its place.</summary>
-		public readonly void AddTo(ref Blended pose, bool isRotation)
-		{
-			if (From.Weight == 0)
-				return;
-			if (pose.Weight == 0)
-				pose = From;
-			pose.Value = Sum(pose.Value, By.Value, 1, isRotation);
-		}
-
-		// Weights and values are finite, but what is computed of very large ones may not be: that is not added.
-		private static Vector4 Sum(Vector4 value, Vector4 by, float weight, bool isRotation)
-		{
-			if (isRotation)
-			{
-				// As Bevy 0.20 adds them (MIT or Apache-2.0, bevy.org): animatable.rs of bevy_animation.
-				var turned = (Quaternion.Slerp(Quaternion.Identity, by.AsQuaternion(), weight) * value.AsQuaternion()).AsVector4();
-				var length = turned.LengthSquared();
-				return float.IsNormal(length) ? turned / MathF.Sqrt(length) : value;
-			}
-			var sum = value + weight * by;
-			return AnimationCurve.IsFinite(sum) ? sum : value;
 		}
 	}
 
@@ -382,10 +356,7 @@ public struct AnimationPlugin : IPlugin
 		private ReadOnlySpan<AnimationPlayer.Step> StepsOf(ulong player, out Dictionary<AnimationTargetId, ulong>? groups)
 		{
 			groups = null;
-			if (!_world.TryGetRow(player, out var archetype, out var row))
-				return default;
-			var players = QueryRows.Column<AnimationPlayer>(archetype);
-			if (players.IsEmpty || players[row].State is not { } state)
+			if (AnimationPlayer.StateOf(_world, player) is not { } state)
 				return default;
 			groups = state.Groups;
 			return CollectionsMarshal.AsSpan(state.Steps);
