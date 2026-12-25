@@ -206,15 +206,12 @@ public sealed class UiTextEditPlugin : IPlugin
         // owner's business.
         app.AddObserver<On<UiPointerDown>, ResMut<InputFocus>, ResMut<ActiveTextEdit>,
             Query<Data<EditableText>>, Query<Data<TextFieldGeom>>, Query<Data<UiKeepFocusOnClickAway>>,
-            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>>(
-            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ) =>
+            Query<Data<UiNoBlur>>, Query<Data<TinyEcs.Parent>>, UiMouse>(
+            (trigger, focused, edit, editableQ, geomQ, stickyQ, noBlurQ, parentQ, mouse) =>
             {
                 if (editableQ.Contains(trigger.EntityId))
                 {
-                    focused.Value.Entity = trigger.EntityId;
-                    edit.Value.PendingClickEntity = trigger.EntityId;
-                    edit.Value.PendingClickX = trigger.Event.Position.X;
-                    edit.Value.PendingClickY = trigger.Event.Position.Y;
+                    FocusAt(trigger.EntityId, trigger.Event.Position, isPress: true, mouse, focused.Value, edit.Value);
                     return;
                 }
 
@@ -225,6 +222,12 @@ public sealed class UiTextEditPlugin : IPlugin
 
                 BlurSelfEditable(focused.Value, editableQ, geomQ, stickyQ);
             });
+
+        app.AddObserver<On<UiClick>, ResMut<InputFocus>, ResMut<ActiveTextEdit>, Query<Data<EditableText>>, UiMouse>((trigger, focused, edit, editableQ, mouse) =>
+        {
+            if (editableQ.Contains(trigger.EntityId))
+                FocusAt(trigger.EntityId, trigger.Event.Position, isPress: false, mouse, focused.Value, edit.Value);
+        });
 
         // ...and a press on no element at all (bare canvas, or another window of the program) blurs it the same way.
         app.AddSystem((Res<UiPointer> pointer, UiMouse mouse, Res<UiLayoutContext> ctx, Local<bool> prevDown, ResMut<InputFocus> focused,
@@ -239,6 +242,16 @@ public sealed class UiTextEditPlugin : IPlugin
             .InStage(UiPlugin.UiStage).InSet(UiPlugin.PostLayoutSet)
             .RunIfResourceExists<UiLayoutContext>()
             .Build();
+    }
+
+    // Focuses a field, with the caret there: by a press, or by the tap of a finger, whose press may still become a swipe that scrolls. In the field that has the focus already, a finger is as a mouse.
+    internal static void FocusAt(ulong field, System.Numerics.Vector2 at, bool isPress, UiMouse mouse, InputFocus focused, ActiveTextEdit edit)
+    {
+        var waitsForTap = mouse.IsFinger && focused.Entity != field;
+        if (isPress == waitsForTap)
+            return;
+        focused.Entity = field;
+        (edit.PendingClickEntity, edit.PendingClickX, edit.PendingClickY) = (field, at.X, at.Y);
     }
 
     private static void BlurSelfEditable(InputFocus focused, Query<Data<EditableText>> editableQ,

@@ -51,6 +51,9 @@ public readonly struct Touch
 	/// <inheritdoc cref="TouchInput.Force"/>
 	public float? Force { get; init; }
 
+	/// <summary>Another one for each finger that is put down, as an id may come back in the same frame. 0 for one that nobody put down.</summary>
+	internal int Number { get; init; }
+
 	/// <summary>How far it moved since the last frame.</summary>
 	public Vector2 Delta => Position - PreviousPosition;
 	/// <summary>How far it is from where it was put down.</summary>
@@ -67,6 +70,7 @@ public readonly struct Touch
 public sealed class Touches
 {
 	private readonly List<TouchInput> _fed = [];
+	private int _lastNumber;
 	// In the order in which they were put down, or lifted.
 	private readonly List<Touch> _pressed = [], _justPressed = [], _justReleased = [], _justCanceled = [];
 
@@ -102,6 +106,13 @@ public sealed class Touches
 	public bool AnyJustCanceled() => _justCanceled.Count > 0;
 	/// <summary>Whether this one was lost in this frame.</summary>
 	public bool JustCanceled(ulong id) => Find(_justCanceled, id) >= 0;
+
+	/// <summary>This very finger, while it is down.</summary>
+	internal Touch? GetHeld(in Touch touch) => GetPressed(touch.Id) is { } held && held.Number == touch.Number ? held : null;
+	/// <summary>Whether this very finger was lost in this frame.</summary>
+	internal bool WasLost(in Touch touch) => Get(_justCanceled, touch.Id) is { } lost && lost.Number == touch.Number;
+	/// <summary>This very finger, or the last one with its id, when it was lifted in this frame.</summary>
+	internal Touch? GetLifted(in Touch touch) => GetReleased(touch.Id) is { } lifted && lifted.Number >= touch.Number && !WasLost(touch) ? lifted : null;
 
 	/// <summary>Takes a finger as lifted for the rest of the frame and after, until it is put down again.</summary>
 	public void Release(ulong id)
@@ -160,6 +171,7 @@ public sealed class Touches
 		switch (input.Phase)
 		{
 			case TouchPhase.Started:
+				touch = touch with { Number = ++_lastNumber };
 				Put(_pressed, touch);
 				Put(_justPressed, touch);
 				break;

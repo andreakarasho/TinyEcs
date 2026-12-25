@@ -30,18 +30,18 @@ internal sealed class PointerStates
 			var id = finger.Pointer.TouchId.GetValueOrDefault();
 			if (!finger.IsGone && !(touches.JustPressed(id) && (touches.JustReleased(id) || touches.JustCanceled(id))))
 				continue;
-			finger.Leave(frame, isLifted: settings.IsEnabled && !touches.JustCanceled(id));
+			finger.Leave(frame, isLifted: settings.IsEnabled && touches.GetLifted(finger.Touch) is not null);
 			_fingers.RemoveAt(i--);
 			_free.Add(finger);
 		}
 		foreach (ref readonly var touch in touches.IterJustPressed())
 		{
-			if (Find(touch.Id) >= 0)
+			if (Find(touch.Id) >= 0 || touches.WasLost(touch))
 				continue;
 			var finger = _free.Count > 0 ? _free[^1] : new(_taps);
 			if (_free.Count > 0)
 				_free.RemoveAt(_free.Count - 1);
-			finger.Begin(PointerId.Touch(touch.Id));
+			finger.Begin(touch);
 			_fingers.Add(finger);
 		}
 		foreach (var finger in _fingers)
@@ -50,7 +50,7 @@ internal sealed class PointerStates
 			var edges = touches.JustPressed(id) ? ButtonEdges.Pressed : ButtonEdges.None;
 			if (touches.GetPressed(id) is { } touch)
 				edges |= ButtonEdges.Held;
-			else if (touches.GetReleased(id) is { } lifted)
+			else if (touches.GetLifted(finger.Touch) is { } lifted)
 				(touch, edges, finger.IsGone) = (lifted, edges | ButtonEdges.Released, true);
 			else
 			{
@@ -130,13 +130,15 @@ internal sealed class PointerState(List<(ulong Entity, float At, int Count)> cou
 	private Commands _commands = null!;
 
 	public PointerId Pointer { get; private set; }
+	/// <summary>As it was put down; of a finger alone.</summary>
+	public Touch Touch { get; private set; }
 	public Vector2 Position => _position;
 	public ulong Window { get; private set; }
 	/// <summary>A finger that was lifted. In the frame after it is over nothing any more, and then it ends.</summary>
 	public bool IsGone { get; set; }
 
 	/// <summary>For another finger.</summary>
-	public void Begin(PointerId pointer) => (Pointer, _hasPosition, IsGone) = (pointer, false, false);
+	public void Begin(in Touch touch) => (Pointer, Touch, _hasPosition, IsGone) = (PointerId.Touch(touch.Id), touch, false, false);
 
 	/// <summary>Lets everything go, where it was in the last frame, and leaves it.</summary>
 	public void Leave(in Frame frame, bool isLifted)

@@ -155,6 +155,18 @@ public class PickingTouchTests
 	}
 
 	[Fact]
+	public void AnIdThatComesBackAndIsLostClicksOnlyOnce()
+	{
+		Stripe("a");
+		Frame(Down(5, 1));
+		Assert.Equal(["5 a: click 1", "5 a: release", "5 a: out", "5 a: leave"], Frame(Up(5, 1), Down(5, 1), Lost(5, 1)));
+		Assert.Empty(Frame());
+		// The other way round it is the second one that clicks.
+		Frame(Down(5, 1));
+		Assert.Equal(["5 a: cancel", "5 a: out", "5 a: leave", "5 a: enter", "5 a: over", "5 a: press Primary 3", "5 a: click 3", "5 a: release"], Frame(Lost(5, 1), Down(5, 1), Up(5, 1)));
+	}
+
+	[Fact]
 	public void TurnedOffWhileAFingerIsDown()
 	{
 		Stripe("a");

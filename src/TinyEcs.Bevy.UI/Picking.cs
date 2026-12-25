@@ -272,12 +272,14 @@ public sealed class UiGesturePick : CompositeSystemParam
 
 	/// <summary>The modal a point outside every open <see cref="UiModal"/> lands on (0: none open, or
 	/// <paramref name="entity"/> is inside one).</summary>
-	public ulong InertUnder(ulong entity)
+	public ulong InertUnder(ulong entity) => InertUnder(entity, Modals, Parents);
+
+	internal static ulong InertUnder(ulong entity, Query<Data<UiModal>> modals, Query<Data<TinyEcs.Parent>> parents)
 	{
 		ulong any = 0;
-		foreach (var (m, _) in Modals)
+		foreach (var (m, _) in modals)
 		{
-			if (Within(entity, m.Ref)) return 0;
+			if (Widgets.WidgetTree.IsDescendantOrSelf(entity, m.Ref, parents)) return 0;
 			any = m.Ref;
 		}
 		return any;
@@ -288,18 +290,6 @@ public sealed class UiGesturePick : CompositeSystemParam
 	{
 		var modal = InertUnder(hit.Entity);
 		return modal == 0 ? hit : new UiHit(modal, int.MaxValue);
-	}
-
-	private bool Within(ulong entity, ulong ancestor)
-	{
-		for (int i = 0; i < 64 && entity != 0; i++)
-		{
-			if (entity == ancestor) return true;
-			if (!Parents.TryGet(entity, out var row)) return false;
-			var (_, p) = row;
-			entity = (ulong)p.Ref.Id;
-		}
-		return false;
 	}
 
 	/// <summary>Topmost painted, visible element under <paramref name="pos"/>. Served

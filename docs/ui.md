@@ -427,7 +427,7 @@ into a text and selects in it. Elements get the same events. What is different:
 
 - **Dragging scrolls.** A finger that moves more than 8 px in a box that has something to scroll that
   way scrolls it, with what is in it under the finger. The press is given up: there is no
-  `UiClick`. A slider and the text that is being edited keep the drag, and so does a gesture that
+  `UiClick`. So a text field gets the focus by the tap, not already by the press. A slider and the text that is being edited keep the drag, and so does a gesture that
   holds the `UiGestureGate`: claim it at the press if you drag something of your own in a scroll box.
   A window whose list is dragged stays where it is. It does not go on by itself after the finger is lifted.
 - **One finger at a time.** The first one that is put down on an element is the pointer until it is
@@ -435,8 +435,8 @@ into a text and selects in it. Elements get the same events. What is different:
   editing of a text: with a thumb on the world, the other hand can use the buttons. For all fingers at once
   there are the `PointerPress`, `PointerDrag` ... of [picking](render.md#picking).
 - **Nothing hovers** once the finger is lifted: an element gets its `UiOut`, until the mouse is used again.
-- The game sees no mouse. `Res<UiFinger>` has the `Id` of the finger that is on the UI: a game that
-  reads `Touches` leaves that one alone.
+- The game sees no mouse. A game that reads `Touches` skips each finger that went down on an element:
+  `Res<UiFinger>` says it with `IsOnUi(touch.Id)`, for all fingers, and still in the frame in which one is lifted.
 
 A gesture of your own that reads the raw mouse takes the system parameter `UiMouse` instead of
 `Res<MouseInput>`: its `Value` is the mouse, or what the finger does as one. A host without
@@ -769,15 +769,18 @@ commands.Spawn().InsertBundle(new UiNodeBundle(node)).InsertBundle(new UiControl
   it, the arrows are consumed, unless it has `UiFocusPassthrough`; then this plugin does nothing.
 - Held down it goes on after 400 ms, every 100 ms, also while the game is paused.
 - A widget keeps the arrows it uses (`UiKeyCapture`): of a list, a slider, tabs. Tab leaves it. As a
-  pad has no Tab, it moves a slider along its axis and a list or a menu up and down, and leaves them
-  in the other directions.
+  pad has no Tab, it moves a slider along its axis, a list or a menu up and down, and a `RadioGroup` or
+  `TabList` that has the focus itself along its `FlexDirection`, and leaves them in the other directions.
+- A focus that nobody sees is none: while the element is hidden or behind an open `UiModal`, the game gets the
+  arrows, and neither South nor the Enter or Space of a widget does anything.
 - The south button (A) sends a `UiClick`. The east one (B) closes an open menu that has the focus.
   Otherwise "back" is up to the game, which reads `Gamepad` as always; the pad has no "consume", so a
   game that also jumps with A asks `InputFocus` first.
 
 The nearest element is found as in Bevy, by the gap between the two and how straight it lies.
 `AutoNavigationConfig` has Bevy's three settings (`MinAlignmentFactor`, `MaxSearchDistance`,
-`PreferAligned`). Where that is not what you want, say the way yourself; it goes first:
+`PreferAligned`). Where that is not what you want, say the way yourself; it goes first, unless what it
+leads to is gone, hidden or disabled:
 
 ```csharp
 map.Value.AddLoopingEdges([play, options, quit], CompassOctant.South);   // ResMut<DirectionalNavigationMap>
@@ -788,6 +791,8 @@ To move it with other keys, take the system parameter `AutoDirectionalNavigator`
 `Navigate(CompassOctant.NorthEast)`: it knows eight directions.
 
 What differs from Bevy: there the keys and buttons are in an example only; here they are in the plugin.
+Bevy does not skip what is disabled, and among elements that are equally near it takes any; here it is the one
+whose middle is nearer. A d-pad that is held along a row stops at a slider that lies the same way, and changes it.
 
 ## Text editing (`UiTextEditPlugin`)
 

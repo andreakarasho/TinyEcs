@@ -147,6 +147,118 @@ public class UiFingerTests
 	}
 
 	[Fact]
+	public void AGameLeavesAloneWhatIsOnTheUi()
+	{
+		Node("a", 10, 10, 50, 20);
+		Node("b", 100, 10, 50, 20);
+		Frame();
+		var finger = _app.GetResource<UiFinger>();
+		bool[] On(params ulong[] ids) => [.. ids.Select(finger.IsOnUi)];
+		// All of them, not only the one that the UI goes by, and also in the frame in which they are lifted.
+		Frame(Down(20, 20, 1), Down(110, 20, 2), Down(10, 80, 3));
+		Assert.Equal([true, true, false], On(1, 2, 3));
+		Frame(Up(20, 20, 1), Down(20, 20, 4));
+		Assert.Equal([true, true, false, true], On(1, 2, 3, 4));
+		Frame(Move(10, 80, 2), Move(20, 20, 3));
+		Assert.Equal([false, true, false, true], On(1, 2, 3, 4));
+		Frame(At(TouchPhase.Canceled, 10, 80, 2), Up(20, 20, 3), Up(20, 20, 4));
+		Assert.Equal([true, false, true], On(2, 3, 4));
+		Frame();
+		Assert.Equal([false, false, false], On(2, 3, 4));
+		// A tap between two frames, and an id that comes back: the new one counts.
+		Frame(Down(20, 20, 5), Up(20, 20, 5));
+		Assert.Equal([true], On(5));
+		Frame(Down(20, 20, 5));
+		Frame(Up(20, 20, 5), Down(10, 80, 5));
+		Assert.Equal([false], On(5));
+		Frame(Up(10, 80, 5), Down(20, 20, 5));
+		Assert.Equal([true], On(5));
+		Touches.ResetAll();
+		Frame();
+		Frame();
+		Assert.Equal([false], On(5));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFlickWithinAFrameScrollsAndClicksNothing(bool isAllInOne)
+	{
+		var list = List(10, 10);
+		Frame();
+		Frame();
+		List<string> heard = isAllInOne ? [.. Frame(Down(20, 40), Move(20, 25), Up(20, 20))] : [.. Frame(Down(20, 40)), .. Frame(Move(20, 25), Up(20, 20))];
+		heard.AddRange([.. Frame(), .. Frame()]);
+		Assert.DoesNotContain("row1 click", heard);
+		Assert.Equal(20, Scrolled(list));
+		// As one that waited for another to be lifted.
+		Frame(Down(150, 80));
+		heard = [.. Frame(Up(150, 80), Down(20, 40, 2), Up(20, 30, 2)), .. Frame(), .. Frame(), .. Frame()];
+		Assert.DoesNotContain(heard, what => what.EndsWith("click"));
+		Assert.Equal(30, Scrolled(list));
+	}
+
+	[Fact]
+	public void OneThatIsLostClicksNothingBesideAnother()
+	{
+		Node("a", 10, 10, 50, 20);
+		Node("b", 100, 10, 50, 20);
+		Frame();
+		foreach (var id in new ulong[] { 1, 2 })
+		{
+			Frame(Down(20, 20, 1));
+			List<string> heard = [.. Frame(Up(20, 20, 1), Down(110, 20, id), At(TouchPhase.Canceled, 110, 20, id)), .. Frame(), .. Frame(), .. Frame()];
+			Assert.Contains("a click", heard);
+			Assert.DoesNotContain("b click", heard);
+		}
+		// The first is lost, and the second one with its id goes on.
+		Frame(Down(20, 20));
+		Assert.DoesNotContain("a click", Frame(At(TouchPhase.Canceled, 20, 20), Down(110, 20), Up(110, 20)));
+		Assert.Contains("b click", (string[])[.. Frame(), .. Frame(), .. Frame()]);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFormOfTextFieldsIsScrolledAgainAndAgain(bool isUiTextField)
+	{
+		var form = Node("form", 10, 10, 100, 60).Set(new ScrollPosition());
+		ref var node = ref World.Get<Node>(form.ID);
+		(node.Overflow, node.FlexDirection) = (Overflow.Scroll, FlexDirection.Column);
+		for (var i = 0; i < 6; i++)
+		{
+			var field = World.Entity().Set(new Node { Width = Val.Px(90), Height = Val.Px(20), FlexShrink = 0 }).Set(new BackgroundColor(new(1, 1, 1, 1))).Set(new Interaction());
+			form.AddChild(field.ID);
+			if (!isUiTextField)
+				field.Set(new Text("some text")).Set(new TextInput()).Set(new EditableText());
+			else
+				_app.AddSystem((Commands commands, Res<ActiveTextEdit> active) => { UiTextField.Spawn(commands, active.Value.Measurer, commands.Entity(field.ID), new() { Initial = "some text", FlowRow = true }); })
+					.InStage(Stage.Startup).Build();
+		}
+		var (focus, edit) = (_app.GetResource<InputFocus>(), _app.GetResource<ActiveTextEdit>());
+		Frame();
+		Frame();
+		for (var i = 1; i <= 2; i++)
+		{
+			Frame(Down(20, 50));
+			Frame(Move(20, 40));
+			Frame(Move(20, 30));
+			Frame(Up(20, 30));
+			Frame();
+			Frame();
+			Assert.Equal((0ul, 20 * i), (focus.Entity, (int)Scrolled(form)));
+		}
+		// A tap has the caret where it was.
+		Frame(Down(14, 50));
+		Assert.Equal(0ul, focus.Entity);
+		Frame(Up(14, 50));
+		Assert.NotEqual(0ul, focus.Entity);
+		Frame();
+		Frame();
+		Assert.True(edit.Entity == focus.Entity && edit.State.Cursor < 3, $"{edit.State.Cursor}");
+	}
+
+	[Fact]
 	public void QuickTapsAreAllHeard()
 	{
 		Node("a", 10, 10, 50, 20);

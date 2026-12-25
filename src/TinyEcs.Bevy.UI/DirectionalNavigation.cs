@@ -137,7 +137,8 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 		var current = Focus.Value.Entity;
 		if (current == 0)
 			return 0;
-		if (!_map.Value.TryGetNeighbor(current, direction, out var next))
+		if (!_map.Value.TryGetNeighbor(current, direction, out var next)
+			|| next != 0 && !(_pick.Nodes.Contains(next) && _stops.IsReachable(next, _stops.ModalGroupOf(current)) && _pick.InertUnder(next) == 0))
 			next = Nearest(current, direction);
 		if (next == 0)
 			return 0;
@@ -145,6 +146,18 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 		_visible.Value.Value = true;
 		Reveal(next);
 		return next;
+	}
+
+	/// <summary>Whether it is hidden, or behind an open <see cref="UiModal"/>.</summary>
+	internal bool IsOutOfReach(ulong entity) => _stops.IsOutOfReach(entity);
+
+	/// <summary>Whether the items of a group lie side by side.</summary>
+	internal bool IsRow(ulong group)
+	{
+		if (!_pick.Nodes.TryGet(group, out var row))
+			return false;
+		var (_, node) = row;
+		return node.Ref.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse;
 	}
 
 	private ulong Nearest(ulong current, CompassOctant direction)
@@ -266,20 +279,23 @@ public sealed class AutoDirectionalNavigator : CompositeSystemParam
 /// <list type="bullet">
 /// <item>Held down, it goes on after 400 ms, every 100 ms.</item>
 /// <item>Arrows that the focused widget uses itself (<see cref="UiKeyCapture"/>) stay its own; Tab leaves it. All others are consumed while an element has the focus.</item>
-/// <item>A pad moves a <see cref="Slider"/> along its axis, the choice of a focused <see cref="ListBox"/> and the items of an open menu up and down, and leaves them in any other direction.</item>
+/// <item>A pad moves a <see cref="Slider"/> along its axis, the choice of a focused <see cref="RadioGroup"/> or <see cref="TabList"/> along its <see cref="Node.FlexDirection"/>, that of a <see cref="ListBox"/> and the items of an open menu up and down, and leaves them in any other direction.</item>
 /// <item>South sends a <see cref="UiClick"/>. East closes an open menu that has the focus; otherwise it is left to the game, as are all other buttons.</item>
-/// <item>With a <see cref="UiFocusPassthrough"/> on what is focused it does nothing.</item>
+/// <item>With a <see cref="UiFocusPassthrough"/> on what is focused, or when that is hidden or behind an open <see cref="UiModal"/>, it does nothing.</item>
 /// </list>
 /// </summary>
 public sealed class DirectionalNavigationPlugin : IPlugin
 {
 	private const float DelayMs = 400, EveryMs = 100;
 	// A stick has to go further to begin than to stay, or it trembles at the edge.
-	private const float StickOn = 0.6f, StickOff = 0.4f;
+	// And another way has to be clearly further out than the one it goes, or it changes all the time near a diagonal.
+	private const float StickOn = 0.6f, StickOff = 0.4f, StickMargin = 0.2f;
 
 	private sealed class Held
 	{
-		public Way Way, Stick;
+		public Way Way;
+		// Of each gamepad where its stick was.
+		public readonly Dictionary<ulong, Way> Sticks = [];
 		public float NextAt;
 	}
 
@@ -295,13 +311,15 @@ public sealed class DirectionalNavigationPlugin : IPlugin
 
 		app.AddSystem((Commands commands, AutoDirectionalNavigator navigator, ResMut<KeyboardInput> keyboard, Query<View<Gamepad>> pads, Res<Time.Real> time, Local<Held> held,
 				Query<Data<UiFocusPassthrough>> passthrough, Query<Data<UiKeyCapture>> captures, Query<Data<TinyEcs.Parent>> parents,
-				Query<Data<Slider>> sliders, Query<Data<ListBox>> lists, Query<Data<MenuPopup>> menus, Query<Data<InteractionDisabled>> disabled, Query<Data<ComputedNode>> boxes) =>
+				Query<Data<Slider>> sliders, Query<Data<ListBox>> lists, Query<Data<RadioGroup>> radios, Query<Data<TabList>> tabs, Query<Data<MenuPopup>> menus, Query<Data<InteractionDisabled>> disabled, Query<Data<ComputedNode>> boxes) =>
 			{
 				var focused = navigator.Focus.Value.Entity;
-				if (focused == 0 || !commands.Exists(focused) || passthrough.Contains(focused))
+				if (focused == 0 || !commands.Exists(focused) || passthrough.Contains(focused) || navigator.IsOutOfReach(focused))
 				{
 					// What is held now began without the focus.
-					(held.Value.Way, held.Value.Stick) = (Way.None, StickOf(pads, held.Value.Stick));
+					held.Value.Way = Way.None;
+					foreach (var (pad, state) in pads)
+						StepStick(held.Value, pad.Ref, state.Ref.LeftStick, out _);
 					return;
 				}
 
@@ -337,6 +355,8 @@ public sealed class DirectionalNavigationPlugin : IPlugin
 						var (_, slider) = row;
 						return isVertical == (slider.Ref.Orientation == ScrollbarOrientation.Vertical);
 					}
+					if (radios.Contains(focused) || tabs.Contains(focused))
+						return isVertical != navigator.IsRow(focused);
 					return isVertical && (lists.Contains(focused) || WidgetTree.Nearest(focused, menus, parents) != 0);
 				}
 			})
@@ -356,12 +376,13 @@ public sealed class DirectionalNavigationPlugin : IPlugin
 			stays |= way == held.Way && keyboard.IsPressed(key);
 			keyboard.Consume(key);
 		}
-		var stick = StickOf(pads, held.Stick);
-		if (stick != held.Stick && stick != Way.None)
-			(pressed, isPad) = (stick, true);
-		held.Stick = stick;
-		var padStays = stick != Way.None && stick == held.Way;
-		foreach (var (_, pad) in pads)
+		var padStays = false;
+		foreach (var (entity, pad) in pads)
+		{
+			var stick = StepStick(held, entity.Ref, pad.Ref.LeftStick, out var isNew);
+			if (isNew)
+				(pressed, isPad) = (stick, true);
+			padStays |= stick != Way.None && stick == held.Way;
 			for (var way = Way.Up; way <= Way.Left; way++)
 			{
 				var button = way switch { Way.Up => GamepadButton.DPadUp, Way.Right => GamepadButton.DPadRight, Way.Down => GamepadButton.DPadDown, _ => GamepadButton.DPadLeft };
@@ -369,6 +390,7 @@ public sealed class DirectionalNavigationPlugin : IPlugin
 					(pressed, isPad) = (way, true);
 				padStays |= way == held.Way && pad.Ref.Pressed(button);
 			}
+		}
 
 		if (pressed != Way.None)
 		{
@@ -384,15 +406,20 @@ public sealed class DirectionalNavigationPlugin : IPlugin
 		return held.Way;
 	}
 
-	private static Way StickOf(Query<View<Gamepad>> pads, Way was)
+	// Where the stick of a gamepad is, and whether it went there just now.
+	private static Way StepStick(Held held, ulong pad, Vector2 stick, out bool isNew)
 	{
-		foreach (var (_, pad) in pads)
-		{
-			var stick = pad.Ref.LeftStick;
-			var way = MathF.Abs(stick.X) > MathF.Abs(stick.Y) ? stick.X > 0 ? Way.Right : Way.Left : stick.Y > 0 ? Way.Up : Way.Down;
-			if (MathF.Max(MathF.Abs(stick.X), MathF.Abs(stick.Y)) > (was == Way.None ? StickOn : StickOff))
-				return way;
-		}
-		return Way.None;
+		var was = held.Sticks.GetValueOrDefault(pad);
+		var way = MathF.Abs(stick.X) > MathF.Abs(stick.Y) ? stick.X > 0 ? Way.Right : Way.Left : stick.Y > 0 ? Way.Up : Way.Down;
+		if (Out(way) <= StickOn)
+			way = Way.None;
+		if (Out(was) > StickOff && (way == Way.None || Out(way) < Out(was) + StickMargin))
+			way = was;
+		isNew = way != was && way != Way.None;
+		if (way != was)
+			held.Sticks[pad] = way;
+		return way;
+
+		float Out(Way way) => way switch { Way.Up => stick.Y, Way.Right => stick.X, Way.Down => -stick.Y, Way.Left => -stick.X, _ => 0 };
 	}
 }

@@ -227,6 +227,155 @@ public class UiNavigationTests
 	}
 
 	[Fact]
+	public void AStickNearADiagonalKeepsItsWay()
+	{
+		var ids = Enumerable.Range(0, 9).Select(i => Box(i % 3 * 100, i / 3 * 100).ID).ToArray();
+		Focus = ids[0];
+		_pad = Pads.Connect("Pad");
+		Frame();
+		void Stick(float x, float y)
+		{
+			Pads.Set(_pad, GamepadAxis.LeftStickX, x);
+			Pads.Set(_pad, GamepadAxis.LeftStickY, y);
+			Frame();
+		}
+		for (var i = 0; i < 20; i++)
+			Stick(i % 2 == 0 ? 0.72f : 0.69f, i % 2 == 0 ? -0.69f : -0.72f);
+		Assert.Equal(ids[1], Focus);
+		// Rolled on it goes the other way, but only once it is far out.
+		Stick(0.45f, -0.55f);
+		Assert.Equal(ids[1], Focus);
+		Stick(0.5f, -0.85f);
+		Assert.Equal(ids[4], Focus);
+		Stick(0.72f, -0.69f);
+		Assert.Equal(ids[4], Focus);
+		Stick(-0.9f, 0);
+		Assert.Equal(ids[3], Focus);
+	}
+
+	[Fact]
+	public void APadThatRestsAsideDoesNotDisturbTheOther()
+	{
+		var ids = Enumerable.Range(0, 9).Select(i => Box(i % 3 * 100, i / 3 * 100).ID).ToArray();
+		Focus = ids[0];
+		(_pad, var other) = (Pads.Connect("Pad"), Pads.Connect("Other"));
+		Frame();
+		foreach (var (rests, used) in new[] { (_pad, other), (other, _pad) })
+		{
+			Focus = ids[0];
+			Pads.Set(rests, GamepadAxis.LeftStickY, -0.45f);
+			Pads.Set(used, GamepadAxis.LeftStickX, 0.9f);
+			for (var i = 0; i < 10; i++)
+				Frame();
+			Assert.Equal(ids[1], Focus);
+			// Held on, it repeats.
+			Frame(400);
+			Frame();
+			Assert.Equal(ids[2], Focus);
+			Pads.Set(used, GamepadAxis.LeftStickX, 0);
+			Frame();
+			Frame(500);
+			Assert.Equal(ids[2], Focus);
+			Pads.Set(rests, GamepadAxis.LeftStickY, 0);
+			Frame();
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void AFocusThatNobodySeesIsNone(bool isBehindAModal)
+	{
+		var menu = Box(0, 0, 300, 200, tab: false);
+		var button = Box(0, 0, parent: menu).Set(new Button()).ID;
+		Box(100, 0);
+		var (activated, heard) = (0, new List<KeyCode>());
+		_app.AddObserver<On<Activate>>(_ => activated++);
+		_app.AddSystem((Res<KeyboardInput> keyboard) =>
+		{
+			foreach (var key in new[] { KeyCode.Right, KeyCode.Enter })
+				if (keyboard.Value.IsPressedOnce(key))
+					heard.Add(key);
+		}).InStage(Stage.Update).Build();
+		Focus = button;
+		Frame();
+		Press(KeyCode.Enter);
+		Press(GamepadButton.South);
+		Assert.Equal(2, activated);
+		Assert.Empty(heard);
+
+		var dialog = isBehindAModal ? Box(400, 0, tab: false).Set(new UiModal()).ID : 0;
+		if (!isBehindAModal)
+			World.Get<UiNode>(menu.ID).Display = Display.None;
+		_keys.Clear();
+		_clicks.Clear();
+		Press(KeyCode.Enter);
+		Assert.Equal(button, Press(KeyCode.Right));
+		Press(GamepadButton.South);
+		Assert.Equal(button, Press(GamepadButton.DPadRight));
+		Assert.Equal([KeyCode.Enter, KeyCode.Right], heard);
+		Assert.Equal(2, activated);
+		Assert.True(_keys.Count == 0 && _clicks.Count == 0);
+
+		if (isBehindAModal)
+			World.Delete(dialog);
+		else
+			World.Get<UiNode>(menu.ID).Display = Display.Flex;
+		Press(KeyCode.Enter);
+		Assert.Equal(3, activated);
+	}
+
+	[Theory]
+	[InlineData(true, false)]
+	[InlineData(true, true)]
+	[InlineData(false, false)]
+	public void APadChoosesInAGroupThatHasTheFocus(bool isRadio, bool isColumn)
+	{
+		var group = Box(0, 0, 100, 100).Set(new SelfUpdate());
+		World.Get<UiNode>(group.ID).FlexDirection = isColumn ? FlexDirection.Column : FlexDirection.Row;
+		_ = isRadio ? group.Set(new RadioGroup()) : group.Set(new TabList());
+		var items = Enumerable.Range(0, 3).Select(i =>
+		{
+			var item = World.Entity().Set(new UiNode { Width = Val.Px(30), Height = Val.Px(20) });
+			_ = isRadio ? item.Set(new RadioButton()) : item.Set(new Tab());
+			group.AddChild(item.ID);
+			return item.ID;
+		}).ToArray();
+		var (below, beside) = (Box(0, 200).ID, Box(200, 0).ID);
+		bool IsChosen(int i) => isRadio ? World.Has<Checked>(items[i]) : World.Has<Selected>(items[i]);
+		Focus = group.ID;
+		Frame();
+		var (next, back, away) = isColumn ? (GamepadButton.DPadDown, GamepadButton.DPadUp, GamepadButton.DPadRight) : (GamepadButton.DPadRight, GamepadButton.DPadLeft, GamepadButton.DPadDown);
+		Assert.Equal((group.ID, true), (Press(next), IsChosen(0)));
+		Assert.Equal((group.ID, true), (Press(next), IsChosen(1)));
+		Assert.Equal((group.ID, true), (Press(back), IsChosen(0)));
+		Assert.Equal(isColumn ? beside : below, Press(away));
+	}
+
+	[Fact]
+	public void AWayOfYourOwnToWhatIsNotThereIsNone()
+	{
+		var (a, b, c) = (Box(0, 0).ID, Box(100, 0), Box(200, 0).ID);
+		var map = _app.GetResource<DirectionalNavigationMap>();
+		map.AddEdge(a, b.ID, CompassOctant.East);
+		Focus = a;
+		Frame();
+		Assert.Equal(b.ID, Press(KeyCode.Right));
+		foreach (var takeAway in new Action[]
+		{
+			() => b.Set(new InteractionDisabled()),
+			() => { b.Unset<InteractionDisabled>(); World.Get<UiNode>(b.ID).Display = Display.None; },
+			() => b.Delete(),
+		})
+		{
+			takeAway();
+			Focus = a;
+			Frame();
+			Assert.Equal(c, Press(KeyCode.Right)); // by place
+		}
+	}
+
+	[Fact]
 	public void SouthClicksAndEastIsForTheGame()
 	{
 		var button = Box(0, 0).Set(new Button()).ID;

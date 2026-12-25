@@ -8,6 +8,9 @@ namespace TinyEcs.Bevy.UI;
 /// works with both.</summary>
 public sealed class UiMouse : ISystemParam
 {
+	/// <summary>Whether it is that of the finger.</summary>
+	internal bool IsFinger { get; private set; }
+
 	/// <summary>The one of the app, or that of the finger. The left button is all that a finger presses, and between two of them it is outside of the window.</summary>
 	public MouseInput Value { get; private set; } = null!;
 
@@ -21,7 +24,7 @@ public sealed class UiMouse : ISystemParam
 	public void Fetch(App app)
 	{
 		var finger = app.HasResource<UiFinger>() && app.GetResource<UiFinger>() is { IsActive: true } active ? active : null;
-		(Value, ScrollBox) = (finger?.Mouse ?? app.GetResource<MouseInput>(), finger?.ScrollBox ?? 0);
+		(Value, ScrollBox, IsFinger) = (finger?.Mouse ?? app.GetResource<MouseInput>(), finger?.ScrollBox ?? 0, finger is not null);
 	}
 
 	/// <inheritdoc/>
@@ -50,8 +53,22 @@ public sealed class UiFinger
 	/// <summary>The primary one, for a <see cref="TouchInput.Window"/> of 0. Host-fed.</summary>
 	public ulong PrimaryWindow;
 
-	/// <summary>The <see cref="TouchInput.Id"/> of the finger that is on an element, also while it scrolls; null without one. A game that reads <see cref="Touches"/> leaves it alone.</summary>
-	public ulong? Id => _isOnElement && _phase is Phase.Down or Phase.Scrolling ? _id : null;
+	/// <summary>The <see cref="TouchInput.Id"/> of the finger that is on an element, also while it scrolls; null without one.</summary>
+	public ulong? Id => _isOnElement && _phase is Phase.Down or Phase.Scrolling ? _finger.Id : null;
+
+	/// <summary>
+	/// Whether a finger went down on an element, wherever it is by now: a game that reads <see cref="Touches"/> leaves it alone. It is so for each finger, not only for <see cref="Id"/>, and
+	/// still in the frame in which it is lifted or lost. Of an id that is lifted and put down again in one frame the new finger counts.
+	/// </summary>
+	public bool IsOnUi(ulong id)
+	{
+		foreach (var finger in _onUi)
+		{
+			if (finger.Id == id)
+				return true;
+		}
+		return false;
+	}
 
 	internal readonly MouseInput Mouse = new();
 	/// <summary>Whether the UI goes by <see cref="Mouse"/>: from the first finger until the real one is used again.</summary>
@@ -59,46 +76,50 @@ public sealed class UiFinger
 	internal ulong ScrollBox { get; private set; }
 
 	private Phase _phase;
-	private ulong _id, _window;
+	private readonly List<(ulong Id, bool IsGone)> _onUi = [];
+	// As it was put down; with the place where it was lifted, if that is known already.
+	private Touch _finger;
 	private bool _isOnElement, _isUp;
-	// What it went down on, 0 when that is not to be scrolled by it. Where it began, and where it was last.
+	// What it went down on, 0 when that is not to be scrolled by it. Where it was last, and how far the box was scrolled.
 	private ulong _hit;
-	private Vector2 _start, _at, _offset;
+	private Vector2 _at, _offset;
 	// One that came while another was just lifted.
 	private Touch? _next;
 
 	internal void Update(Touches touches, MouseInput mouse, float now, UiGestureGate gate, UiFingerQueries queries)
 	{
+		FindThoseOnUi(touches, queries);
 		if (_phase == Phase.None && !IsActive && !touches.AnyJustPressed())
 			return;
 		Mouse.DoubleClickDelta = mouse.DoubleClickDelta;
-		if (_next is { } waiting && touches.JustCanceled(waiting.Id))
-			_next = null;
+		if (_next is { } waiting)
+			_next = touches.WasLost(waiting) ? null : touches.GetLifted(waiting) ?? waiting;
 
 		var isDown = false;
 		var isInside = false;
 		switch (_phase)
 		{
 			case Phase.Down or Phase.Scrolling:
-				var touch = touches.GetPressed(_id);
-				var isLifted = !_isOnElement || _isUp || touches.JustReleased(_id);
-				if (isLifted || touch is null || touches.JustCanceled(_id))
+				Touch? lifted = _isUp ? _finger : touches.GetLifted(_finger);
+				var isLifted = !_isOnElement || lifted is not null;
+				var here = lifted ?? touches.GetHeld(_finger);
+				if (here is { } touch)
 				{
-					// A finger that is lost lets go outside, and so clicks nothing.
-					isInside = isLifted && _phase == Phase.Down;
-					if (isInside && touches.GetReleased(_id) is { } lifted)
-						_at = lifted.Position;
+					// First the way, as all of a flick may come in the frame in which it is lifted.
+					_at = touch.Position;
+					if (_phase == Phase.Down && Vector2.Distance(_at, _finger.StartPosition) > Slop && gate.IsFree)
+						BeginScroll(queries);
+					if (_phase == Phase.Scrolling)
+						Scroll(queries);
+				}
+				// One that is lost lets go outside, and so clicks nothing.
+				isInside = _phase == Phase.Down && (isLifted || here is not null);
+				isDown = isInside && !isLifted;
+				if (isLifted || here is null)
+				{
 					(_phase, ScrollBox) = (Phase.Lifted, 0);
 					_next = Pick(touches, queries);
-					break;
 				}
-				_at = touch.Value.Position;
-				if (_phase == Phase.Down && Vector2.Distance(_at, _start) > Slop && gate.IsFree)
-					BeginScroll(queries);
-				if (_phase == Phase.Scrolling)
-					Scroll(queries);
-				else
-					isDown = isInside = true;
 				break;
 			// A frame outside, so that the next finger comes from nowhere, as this one did.
 			case Phase.Lifted:
@@ -108,9 +129,9 @@ public sealed class UiFinger
 			default:
 				var found = _next ?? Pick(touches, queries);
 				_next = null;
-				if (found is { } finger && !mouse.IsPressed(MouseButton.Left) && !mouse.IsPressedOnce(MouseButton.Left) && !touches.JustCanceled(finger.Id))
+				if (found is { } finger && !mouse.IsPressed(MouseButton.Left) && !mouse.IsPressedOnce(MouseButton.Left))
 				{
-					Begin(finger, touches.GetPressed(finger.Id) is null, queries);
+					Begin(finger, touches.GetHeld(finger) is null, queries);
 					isDown = isInside = true;
 				}
 				else if (mouse.PositionOffset != Vector2.Zero || mouse.Wheel != 0 || mouse.IsPressedOnce(MouseButton.Left) || mouse.IsPressedOnce(MouseButton.Right) || mouse.IsPressedOnce(MouseButton.Middle))
@@ -119,7 +140,7 @@ public sealed class UiFinger
 		}
 		if (!IsActive)
 			return;
-		Mouse.SetSnapshot(_at, isDown ? MouseButtons.Left : MouseButtons.None, inside: isInside, window: _window);
+		Mouse.SetSnapshot(_at, isDown ? MouseButtons.Left : MouseButtons.None, inside: isInside, window: _finger.Window);
 		Mouse.Update(now);
 	}
 
@@ -129,34 +150,53 @@ public sealed class UiFinger
 		Touch? first = null;
 		foreach (ref readonly var touch in touches.IterJustPressed())
 		{
-			if ((touch.Window == 0 ? PrimaryWindow : touch.Window) != Window)
+			if (!IsInWindow(touch) || touches.WasLost(touch))
 				continue;
-			if (queries.HitAt(touch.StartPosition).Found)
-				return touch;
-			first ??= touch;
+			if (IsOnUi(touch.Id))
+				return touches.GetLifted(touch) ?? touch;
+			first ??= touches.GetLifted(touch) ?? touch;
 		}
 		return first;
+	}
+
+	private bool IsInWindow(in Touch touch) => (touch.Window == 0 ? PrimaryWindow : touch.Window) == Window;
+
+	private void FindThoseOnUi(Touches touches, UiFingerQueries queries)
+	{
+		for (var i = _onUi.Count - 1; i >= 0; i--)
+		{
+			var (id, isGone) = _onUi[i];
+			if (isGone || touches.JustPressed(id))
+				_onUi.RemoveAt(i);
+			else
+				_onUi[i] = (id, touches.GetPressed(id) is null);
+		}
+		foreach (ref readonly var touch in touches.IterJustPressed())
+		{
+			if (IsInWindow(touch) && queries.HitAt(touch.StartPosition).Found)
+				_onUi.Add((touch.Id, touches.GetPressed(touch.Id) is null));
+		}
 	}
 
 	private void Begin(in Touch finger, bool isUp, UiFingerQueries queries)
 	{
 		var hit = queries.HitAt(finger.StartPosition);
-		(IsActive, _phase, _id, _window, _isUp, _isOnElement) = (true, Phase.Down, finger.Id, finger.Window, isUp, hit.Found);
-		_start = _at = finger.StartPosition;
+		(IsActive, _phase, _finger, _isUp, _isOnElement) = (true, Phase.Down, finger, isUp, hit.Found);
+		_at = finger.StartPosition;
 		_hit = hit.Found && !hit.ModalBlock && !queries.NeedsDrag(hit.Entity) ? hit.Entity : 0;
 		ScrollBox = queries.ScrollBoxAbove(_hit, true, true, out _);
 	}
 
 	private void BeginScroll(UiFingerQueries queries)
 	{
-		var way = Vector2.Abs(_at - _start);
+		var way = Vector2.Abs(_at - _finger.StartPosition);
 		var box = queries.ScrollBoxAbove(_hit, way.X > way.Y, way.X <= way.Y, out _offset);
 		if (box == 0)
 			return;
 		(ScrollBox, _phase) = (box, Phase.Scrolling);
 	}
 
-	private void Scroll(UiFingerQueries queries) => queries.ScrollTo(ScrollBox, _offset - (_at - _start) * queries.Picks.MouseToLayout);
+	private void Scroll(UiFingerQueries queries) => queries.ScrollTo(ScrollBox, _offset - (_at - _finger.StartPosition) * queries.Picks.MouseToLayout);
 }
 
 /// <summary>What <see cref="UiFinger"/> asks of the elements.</summary>
