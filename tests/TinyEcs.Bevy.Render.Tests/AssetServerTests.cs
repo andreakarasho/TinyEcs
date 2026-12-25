@@ -79,6 +79,18 @@ public sealed class AssetServerTests : IDisposable
 	}
 
 	[GpuFact]
+	public void ATileMapWaitsForItsTileset()
+	{
+		WriteRed("tiles.png", 32, 16);
+		Start();
+		var tileset = Server.Load<Image>("tiles.png", image => image.GridToArray(16, 16));
+		World.Entity().Set(new TilemapChunk { ChunkSize = new(1, 1), TileDisplaySize = new(16), Tileset = tileset }).Set(new TilemapChunkTileData { Tiles = [new(1)] });
+		ShowsOnceItIsThere(Red);
+		Assert.True(_h.Images.TryGet(tileset, out var loaded));
+		Assert.Equal(2, loaded.ArrayLayers);
+	}
+
+	[GpuFact]
 	public void AMeshWaitsForTheShaderAndTheImageOfItsMaterial()
 	{
 		WriteRed("red.png");
