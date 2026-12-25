@@ -14,6 +14,8 @@ internal struct MaterialTraits
 	public float DepthBias;
 	/// <summary>Whether something of it is left out on a mesh without tangents.</summary>
 	public bool NeedsTangents;
+	/// <summary>Whether it draws the edges of the triangles alone.</summary>
+	public bool Lines;
 
 	public readonly List<PhaseItem> PhaseOf(ViewPhases phases) => Alpha switch
 	{

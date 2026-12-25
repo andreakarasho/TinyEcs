@@ -99,6 +99,8 @@ public sealed class BlankDevice : RenderDevice
 
 	/// <summary>What it says of <see cref="RenderDevice.CanClampDepth"/>.</summary>
 	public bool HasDepthClamp = true;
+	/// <summary>What it says of <see cref="RenderDevice.CanDrawLines"/>.</summary>
+	public bool HasLines = true;
 
 	/// <summary>What it says of <see cref="RenderDevice.CanReadCubeArrays"/>.</summary>
 	public bool HasCubeArrays = true;
@@ -175,6 +177,7 @@ public sealed class BlankDevice : RenderDevice
 	public override ulong MaxBufferSize => LargestBuffer;
 
 	public override bool CanClampDepth => HasDepthClamp;
+	public override bool CanDrawLines => HasLines;
 
 	public override bool CanReadCubeArrays => HasCubeArrays;
 

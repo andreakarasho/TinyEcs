@@ -2653,4 +2653,27 @@ public class DocExamples
 			Assert.Equal(Display.None, node.Ref.Display);
 		Assert.Empty(h.Errors);
 	}
+
+	[Fact]
+	public void Wireframes()
+	{
+		using var h = new RenderHarness(plugins: with => with.AddPlugin(new PbrPlugin()), device: new BlankDevice());
+		var app = h.App;
+		app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
+		var mesh = app.GetResource<Assets<Mesh>>().Add(Mesh.Cuboid());
+		var tree = h.Spawn(new Mesh3d { Mesh = mesh });
+		var other = h.Spawn(new Mesh3d { Mesh = mesh });
+		app.AddSystem((Commands commands) => { commands.Entity(tree).Insert<Wireframe>().Insert(new WireframeColor { Color = Color.Green }); }).InStage(Stage.Startup).Build();
+		h.Frame();
+		Color ColorOf(ulong entity) => app.GetResource<Assets<WireframeMaterial>>().TryGet(h.Get<MeshMaterial3d<WireframeMaterial>>(entity).Material, out var material) ? material.Color : default;
+		Assert.Equal(Color.Green, ColorOf(tree));
+		Assert.False(app.GetWorld().Has<MeshMaterial3d<WireframeMaterial>>(other));
+
+		var config = app.GetResource<WireframeConfig>();
+		config.Global = true;
+		config.DefaultColor = Color.Srgb(1, 1, 0);
+		h.Frame();
+		Assert.Equal((Color.Green, Color.Srgb(1, 1, 0)), (ColorOf(tree), ColorOf(other)));
+		Assert.Empty(h.Errors);
+	}
 }

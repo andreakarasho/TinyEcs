@@ -290,6 +290,7 @@ public sealed class BlankDeviceTests
 		{ "late: it is for None with Opaque", b => b.Device.CreatePipeline("late", s_shadow with { Fragment = s_shader, Blend = BlendMode.Opaque }) },
 		{ "late: it is for R8Unorm with DepthOnly", b => b.Device.CreatePipeline("late", s_shadow with { Format = TextureFormat.R8Unorm }) },
 		{ "pass: it resolves, but its target is none", b => { b.Device.BeginFrame(); b.Device.BeginPass("pass", new(default, LoadOp.Clear, Resolve: b.TargetView, Depth: b.DepthView, KeepDepth: true)); } },
+		{ "late: it draws lines, which this GPU cannot", b => { b.Device.HasLines = false; b.Device.CreatePipeline("late", s_shadow with { Lines = true }); } },
 		{ "late: it clamps depth, which this GPU cannot", b => { b.Device.HasDepthClamp = false; b.Device.CreatePipeline("late", s_shadow with { ClampsDepth = true }); } },
 		{ "late: it shows cubes, which this GPU cannot read", b => { b.Device.HasCubeArrays = false; b.Device.CreateView("late", b.Depth, new(TextureFormat.Depth32Float, Kind: ViewKind.CubeArray)); } },
 		{ "late: its binding 2 is of cubes, which this GPU cannot read", b => { b.Device.HasCubeArrays = false; b.Device.CreateLayout("late", [new(2, BindingKind.DepthCubeArray, ShaderStages.Fragment)]); } },
@@ -954,6 +955,8 @@ public sealed class BlankDeviceTests
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
 			app.AddPlugin(new FpsOverlayPlugin());
+			app.AddPlugin(new WireframePlugin()).AddPlugin(new Wireframe2dPlugin());
+			app.GetResource<WireframeConfig>().Global = app.GetResource<Wireframe2dConfig>().Global = true;
 			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
 			app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
@@ -1272,7 +1275,7 @@ public sealed class BlankDeviceTests
 		Assert.Equal(hasCubeArrays, device.Live.Contains("point shadow map"));
 		// Nothing of it was left out without a word.
 		Assert.Equal(["blit pass", "bloom pass", "camera pass", "clear pass", "depth of field", "environment filter", "mipmap", "motion blur", "prepass", "shadow pass", "ssao", "ssao denoise", "ssao depth", "taa", "ui", "ui backdrop", "ui painter"], scene.Passes.Order());
-		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::standard_material",
+		foreach (var shader in (string[])["tinyecs::sprite", "tinyecs::tilemap_chunk", "tinyecs::text2d", "tinyecs::gizmos", "tinyecs::blit", "tinyecs::final_pass", "tinyecs::fxaa", "tinyecs::bloom", "tinyecs::mipmap", "tinyecs::ui_quad", "tinyecs::ui_backdrop", "tinyecs::frame_time_graph", "tinyecs::color_material", "tinyecs::wireframe2d", "tinyecs::wireframe", "tinyecs::standard_material",
 			"tinyecs::mesh3d_vertex", "tinyecs::standard_material_prepass", "tinyecs::prepass", "tinyecs::prepass_sky", "tinyecs::skybox", "tinyecs::environment_filter", "tinyecs::motion_blur", "tinyecs::depth_of_field", "tinyecs::ssao_depth", "tinyecs::ssao", "tinyecs::ssao_denoise", "test::stripes"])
 			Assert.Contains(device.Live, label => label.StartsWith("pipeline of") && label.EndsWith(shader));
 		Assert.Contains("ui", device.Labels); // in the last frame too

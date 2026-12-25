@@ -29,6 +29,7 @@ internal static class WholeScene
 		app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = new() { Image = h.Target } });
 		// The graph alone: a new number is a new string.
 		app.AddPlugin(new FpsOverlayPlugin { Config = new() { Enabled = false, TextConfig = new() { Size = 4 } } });
+		app.AddPlugin(new WireframePlugin());
 		app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
 		var screen = images.Add(Image.NewRenderTarget(32, 32));
@@ -56,6 +57,7 @@ internal static class WholeScene
 		Add(crate, all, new(-2.4f, 0.6f, -1), new(-1, 1, 1));
 		Add(Mesh.Sphere(0.5f), new DocExamples.Stripes3d(), new(0.2f, 0.5f, 0.3f));
 		var mask = Add(Mesh.Torus(0.3f, 0.6f), new StandardMaterial { BaseColorTexture = photo, AlphaMode = AlphaMode.Mask(0.5f), CullMode = CullMode.None, DoubleSided = true }, new(1.4f, 0.6f, 0.6f));
+		world.Entity(mask).Set<Wireframe>();
 		Add<StandardMaterial>(Mesh.UvSphere(0.6f), Color.Srgb(0.2f, 0.4f, 1, 0.5f), new(0.9f, 1, 1.4f));
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));

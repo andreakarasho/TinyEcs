@@ -26,8 +26,9 @@ public enum CullMode : byte
 /// <param name="DepthBias">Steps of depth that it is moved towards the camera.</param>
 /// <param name="ClampsDepth">As <see cref="PipelineDescriptor.ClampsDepth"/>.</param>
 /// <param name="Second">As <see cref="PipelineDescriptor.SecondFormat"/>.</param>
+/// <param name="Lines">As <see cref="PipelineDescriptor.Lines"/>.</param>
 internal readonly record struct PipelineKey(Handle<Shader> Vertex, Handle<Shader> Fragment, int Defines, int VertexLayout, TextureFormat Format, int Samples, BlendMode Blend,
-	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false, TextureFormat Second = TextureFormat.None);
+	CullMode Cull = CullMode.None, bool Mirrored = false, int DepthBias = 0, bool ClampsDepth = false, TextureFormat Second = TextureFormat.None, bool Lines = false);
 
 /// <summary>As <see cref="PipelineKey"/>, for a compute shader.</summary>
 /// <param name="Shader">Its <c>@compute fn compute</c>.</param>
@@ -219,7 +220,7 @@ internal sealed class PipelineCache(RenderDevice device) : IDisposable
 		if (!hasFragment)
 			second = default;
 		return device.CreatePipeline(isOne ? $"pipeline of {first.Label}" : $"pipeline of {first.Label} and {second.Label}",
-			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, SecondFormat: key.Second));
+			new(first, second, groups, buffers, key.Format, key.Samples, key.Blend, key.Cull, key.Mirrored, key.DepthBias, key.ClampsDepth, SecondFormat: key.Second, Lines: key.Lines));
 	}
 
 	private ComputePipelineId Build(in ComputeKey key, HashSet<string> imports)

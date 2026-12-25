@@ -120,6 +120,7 @@ internal static unsafe class WgpuPipelines
 			depthWriteEnabled = depthUse == DepthUse.TestAndWrite ? WGPUOptionalBool.True : WGPUOptionalBool.False,
 			depthCompare = depthUse == DepthUse.Unused ? WGPUCompareFunction.Always : WGPUCompareFunction.GreaterEqual,
 			depthBias = pipeline.DepthBias,
+			depthBiasSlopeScale = pipeline.Lines ? 1 : 0,
 			stencilFront = stencil,
 			stencilBack = stencil,
 		};
@@ -140,6 +141,7 @@ internal static unsafe class WgpuPipelines
 			targets[1] = new() { format = WgpuDevice.Native(pipeline.SecondFormat), writeMask = WGPUColorWriteMask.All };
 			var targetCount = pipeline.Blend == BlendMode.DepthOnly ? 0u : pipeline.SecondFormat == TextureFormat.None ? 1u : 2;
 			WGPUFragmentState fragmentState = new() { module = fragment, entryPoint = new(fragmentEntry, "fragment"u8.Length), targetCount = targetCount, targets = targets };
+			WGPUPrimitiveStateExtras lines = new() { chain = new() { sType = (WGPUSType)WGPUNativeSType.PrimitiveStateExtras }, polygonMode = WGPUPolygonMode.Line };
 			WGPURenderPipelineDescriptor descriptor = new()
 			{
 				label = new(text, name.Length),
@@ -147,6 +149,7 @@ internal static unsafe class WgpuPipelines
 				vertex = new() { module = vertex, entryPoint = new(vertexEntry, "vertex"u8.Length), bufferCount = (nuint)buffers.Length, buffers = layouts },
 				primitive = new()
 				{
+					nextInChain = pipeline.Lines ? &lines.chain : null,
 					topology = WGPUPrimitiveTopology.TriangleList,
 					frontFace = pipeline.Mirrored ? WGPUFrontFace.CW : WGPUFrontFace.CCW,
 					cullMode = pipeline.Cull switch { CullMode.Front => WGPUCullMode.Front, CullMode.Back => WGPUCullMode.Back, _ => WGPUCullMode.None },

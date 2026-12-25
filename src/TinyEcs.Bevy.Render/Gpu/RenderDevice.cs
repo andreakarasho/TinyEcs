@@ -103,6 +103,9 @@ public abstract class RenderDevice : IDisposable
 	/// </summary>
 	public virtual bool CanDrawIndirect => false;
 
+	/// <summary>Whether it can make pipelines with <see cref="PipelineDescriptor.Lines"/>. False unless the implementation says otherwise; it stays the same. Without it there are no wireframes.</summary>
+	public virtual bool CanDrawLines => false;
+
 	/// <summary>
 	/// Whether it holds on to several windows, and draws to one after the other, each in a frame of its own. Then <see cref="ConfigureWindow"/> with another window leaves the ones before as they are, until
 	/// <see cref="ReleaseWindow(WindowHandle)"/>. False unless the implementation says otherwise; it stays the same. Without it the renderer draws to the primary window alone. One that says so overrides
@@ -674,6 +677,8 @@ public abstract class RenderDevice : IDisposable
 			return "it blends in its own way, but has no colour target";
 		if (pipeline.ClampsDepth && !CanClampDepth)
 			return "it clamps depth, which this GPU cannot";
+		if (pipeline.Lines && !CanDrawLines)
+			return "it draws lines, which this GPU cannot";
 		if (pipeline.SecondFormat != TextureFormat.None && !CanPrepass)
 			return TwoTargets;
 		if (WhatIsWrongWith(pipeline.Groups) is { } wrong)

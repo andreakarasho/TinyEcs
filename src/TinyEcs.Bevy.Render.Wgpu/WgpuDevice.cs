@@ -63,6 +63,9 @@ public sealed unsafe class WgpuDevice : RenderDevice
 	public override bool CanClampDepth { get; }
 
 	/// <inheritdoc/>
+	public override bool CanDrawLines { get; }
+
+	/// <inheritdoc/>
 	public override bool CanReadCubeArrays { get; }
 
 	/// <inheritdoc/>
@@ -166,12 +169,16 @@ public sealed unsafe class WgpuDevice : RenderDevice
 		// Many draws in one call need no feature: where the GPU has none, wgpu makes them one by one.
 		CanDrawIndirect = CanCompute && limits.maxStorageBuffersPerShaderStage >= 8 && Backend is not (WGPUBackendType.OpenGL or WGPUBackendType.OpenGLES)
 			&& wgpuAdapterHasFeature(Adapter, WGPUFeatureName.IndirectFirstInstance);
-		var features = stackalloc WGPUFeatureName[2];
+		const WGPUFeatureName LineMode = (WGPUFeatureName)WGPUNativeFeature.PolygonModeLine;
+		CanDrawLines = wgpuAdapterHasFeature(Adapter, LineMode);
+		var features = stackalloc WGPUFeatureName[3];
 		var featureCount = 0u;
 		if (CanClampDepth)
 			features[featureCount++] = WGPUFeatureName.DepthClipControl;
 		if (CanDrawIndirect)
 			features[featureCount++] = WGPUFeatureName.IndirectFirstInstance;
+		if (CanDrawLines)
+			features[featureCount++] = LineMode;
 		WGPUDeviceDescriptor descriptor = new() { requiredLimits = &limits, requiredFeatures = features, requiredFeatureCount = featureCount };
 		Calls.Attach(ref descriptor);
 		WGPUDevice device = default;
