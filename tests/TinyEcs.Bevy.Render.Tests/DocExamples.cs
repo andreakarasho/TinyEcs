@@ -971,6 +971,24 @@ public class DocExamples
 	}
 
 	[GpuFact]
+	public void FaultsOfALens()
+	{
+		using var h = New3d();
+		h.App.AddSystem((Commands commands) =>
+		{
+			commands.Spawn()
+				.Insert(new Camera3d())
+				.Insert(new ChromaticAberration { Intensity = 0.05f })
+				.Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
+		})
+		.InStage(Stage.Startup).Build();
+		Add3d(h, Mesh.Rectangle(9, 9), new() { Unlit = true }, Transform.FromXYZ(0, 0, -5));
+		TwoFrames(h);
+		var (middle, corner) = (h.Pixel(32, 32), h.Pixel(1, 1));
+		Assert.True(middle.G > 180 && corner.G < middle.G - 60 && corner.R > corner.G, $"{middle} {corner}");
+	}
+
+	[GpuFact]
 	public void SmoothOverTime()
 	{
 		using var h = New3d();

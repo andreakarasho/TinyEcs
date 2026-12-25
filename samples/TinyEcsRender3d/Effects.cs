@@ -25,7 +25,8 @@ enum Effects
 	AutoExposure = 2048,
 	Decals = 4096,
 	Oit = 8192,
-	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals | Oit,
+	Lens = 16384,
+	All = Sky | Light | Fog | Bloom | Fxaa | Ssao | Taa | MotionBlur | Dof | Ssr | Grading | AutoExposure | Decals | Oit | Lens,
 }
 
 /// <summary>What is polished while <see cref="Effects.Ssr"/> is on, so that there is something to mirror things.</summary>
@@ -52,7 +53,7 @@ sealed class EffectsPlugin : IPlugin
 	/// <summary>How far one can see in the fog, in metres.</summary>
 	public float Visibility;
 
-	private const Effects NeedHdr = Effects.Bloom | Effects.Ssr | Effects.Grading | Effects.AutoExposure;
+	private const Effects NeedHdr = Effects.Bloom | Effects.Ssr | Effects.Grading | Effects.AutoExposure | Effects.Lens;
 
 	public void Build(App app)
 	{
@@ -88,6 +89,8 @@ sealed class EffectsPlugin : IPlugin
 				Switch(camera, on.HasFlag(Effects.Grading), DebandDither.Enabled);
 				Switch(camera, on.HasFlag(Effects.AutoExposure), new AutoExposure { CompensationCurve = keepsDark });
 				Switch(camera, on.HasFlag(Effects.Oit), new OrderIndependentTransparencySettings());
+				Switch(camera, on.HasFlag(Effects.Lens), new ChromaticAberration());
+				Switch(camera, on.HasFlag(Effects.Lens), new Vignette { Radius = 1 });
 				if ((on & NeedHdr) == 0)
 					camera.Remove<Hdr>(); // which one of them brought
 				Switch(camera, on.HasFlag(Effects.Fxaa), new Fxaa());

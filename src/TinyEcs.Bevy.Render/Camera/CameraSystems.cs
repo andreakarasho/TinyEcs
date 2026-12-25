@@ -33,6 +33,8 @@ public struct CameraPlugin : IPlugin
 		app.RequireComponent<ColorGrading, Hdr>();
 		app.RequireComponent<DebandDither, Hdr>();
 		app.RequireComponent<AutoExposure, Hdr>();
+		app.RequireComponent<ChromaticAberration, Hdr>();
+		app.RequireComponent<Vignette, Hdr>();
 		app.RequireComponent<Visibility, InheritedVisibility>();
 		app.RequireComponent<Visibility, ViewVisibility>();
 

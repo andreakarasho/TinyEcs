@@ -12,6 +12,10 @@ internal enum FinalParts : byte
 	Graded = 4,
 	Dither = 8,
 	AutoExposure = 16,
+	Aberration = 32,
+	Vignette = 64,
+	/// <summary>Settled by the pass itself, once the image is there.</summary>
+	ColorLut = 128,
 }
 
 /// <summary>The components of a camera for its <see cref="FinalPass"/>.</summary>
@@ -20,6 +24,8 @@ internal struct FinalEffects
 	/// <summary>Which of them do something.</summary>
 	public FinalParts On;
 	public ColorGrading Grading;
+	public ChromaticAberration Aberration;
+	public Vignette Vignette;
 }
 
 /// <summary><c>Effects</c> of <see cref="FinalEffectsShader"/>, as far apart as every GPU takes the offsets.</summary>
@@ -27,7 +33,7 @@ internal struct FinalEffects
 internal struct FinalUniform
 {
 	/// <summary>Of <c>Effects</c> in the shader.</summary>
-	public const int Size = 144;
+	public const int Size = 176;
 
 	private Vector4 _balanceX, _balanceY, _balanceZ;
 	private Vector3 _saturation;
@@ -37,10 +43,12 @@ internal struct FinalUniform
 	private Vector3 _gamma;
 	private float _postSaturation;
 	private Vector3 _gain;
-	private float _unused1;
+	private float _aberration;
 	private Vector3 _lift;
-	private float _unused2;
-	private Vector2 _midtones;
+	private float _mostSamples;
+	private Vector2 _midtones, _center;
+	private Vector3 _color;
+	private float _intensity, _radius, _smoothness, _roundness, _compensation;
 
 	public static FinalUniform Of(in ExtractedView view)
 	{
@@ -48,6 +56,7 @@ internal struct FinalUniform
 		var grading = (view.Final.On & FinalParts.Graded) != 0 ? view.Final.Grading : new();
 		var (balance, global) = (ColorBalance.Of(grading.Global.Temperature, grading.Global.Tint), grading.Global);
 		var (dark, middle, bright) = (grading.Shadows, grading.Midtones, grading.Highlights);
+		var (aberration, vignette) = (view.Final.Aberration, view.Final.Vignette);
 		return new()
 		{
 			_balanceX = new(balance.X, 0), _balanceY = new(balance.Y, 0), _balanceZ = new(balance.Z, 0),
@@ -57,6 +66,9 @@ internal struct FinalUniform
 			_gain = new(dark.Gain, middle.Gain, bright.Gain),
 			_lift = new(dark.Lift, middle.Lift, bright.Lift),
 			_exposure = global.Exposure, _hue = global.Hue / MathF.Tau, _postSaturation = global.PostSaturation, _midtones = global.MidtonesRange,
+			_aberration = aberration.Intensity, _mostSamples = aberration.MaxSamples,
+			_center = vignette.Center, _color = vignette.Color.ToLinear().AsVector3(), _intensity = MathF.Min(vignette.Intensity, 1), _radius = vignette.Radius, _smoothness = vignette.Smoothness,
+			_roundness = vignette.Roundness, _compensation = vignette.EdgeCompensation,
 		};
 	}
 }
@@ -117,6 +129,12 @@ internal static class FinalEffectsShader
 			defines.Add("DEBAND_DITHER");
 		if ((parts & FinalParts.AutoExposure) != 0)
 			defines.Add("AUTO_EXPOSURE");
+		if ((parts & FinalParts.Aberration) != 0)
+			defines.Add("CHROMATIC_ABERRATION");
+		if ((parts & FinalParts.ColorLut) != 0)
+			defines.Add("COLOR_LUT");
+		if ((parts & FinalParts.Vignette) != 0)
+			defines.Add("VIGNETTE");
 		return [.. defines];
 	}
 
@@ -132,12 +150,78 @@ internal static class FinalEffectsShader
 			gamma: vec3f,
 			post_saturation: f32,
 			gain: vec3f,
-			unused1: f32,
+			// How far of the way to the middle the colours are apart, and at how many places at most they are looked at.
+			aberration: f32,
 			lift: vec3f,
-			unused2: f32,
+			most_samples: f32,
 			midtones: vec2f,
+			// Of the vignette.
+			center: vec2f,
+			color: vec3f,
+			intensity: f32,
+			radius: f32,
+			smoothness: f32,
+			roundness: f32,
+			edge_compensation: f32,
 		}
 		@group(0) @binding(5) var<uniform> effects: Effects;
+
+		#ifdef CHROMATIC_ABERRATION
+		#ifdef COLOR_LUT
+		@group(0) @binding(7) var color_lut: texture_2d<f32>;
+		// From the middle of the first pixel to that of the last.
+		fn color_of_shift(shift: f32) -> vec3f {
+			let width = f32(textureDimensions(color_lut).x);
+			return textureSampleLevel(color_lut, tone_sampler, vec2f((shift * (width - 1) + 0.5) / width, 0.5), 0).rgb;
+		}
+		#else
+		fn color_of_shift(shift: f32) -> vec3f {
+			return saturate(vec3f(1 - 2 * shift, 1 - abs(2 * shift - 1), 2 * shift - 1));
+		}
+		#endif
+
+		fn picture_at(uv: vec2f) -> vec3f {
+			let light = min(textureSampleLevel(picture, tone_sampler, uv, 0).rgb, vec3f(tinyecs_most_light));
+		#ifdef BLOOM
+			return min(enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + light * (1 - bloom.cover), vec3f(tinyecs_most_light));
+		#else
+			return light;
+		#endif
+		}
+
+		fn pulled_apart(uv: vec2f) -> vec3f {
+			let way = (vec2f(0.5) - uv) * effects.aberration;
+			let count = min(ceil(length(way * vec2f(textureDimensions(picture)))), effects.most_samples);
+			if (count <= 1) {
+				return picture_at(uv);
+			}
+			var sum = vec3f(0);
+			var weight = vec3f(0);
+			for (var i = 0.5; i < count; i += 1) {
+				let color = color_of_shift(i / count);
+				sum += picture_at(uv + way * i / count) * color;
+				weight += color;
+			}
+			return sum / max(weight, vec3f(1e-5));
+		}
+		#endif
+
+		#ifdef VIGNETTE
+		// The corners cover only what is there, so that what is below the camera is seen as before.
+		fn vignetted(color: vec4f, uv: vec2f) -> vec4f {
+			let size = vec2f(textureDimensions(picture));
+			let offset = (effects.center - 0.5) * vec2f(1, size.y / size.x);
+			var scale = size / min(size.x, size.y) * vec2f(1, 1 / effects.roundness);
+			if (size.x >= size.y) {
+				scale.x *= mix(1.0, size.y / size.x, effects.edge_compensation);
+			} else {
+				scale.y *= mix(1.0, size.x / size.y, effects.edge_compensation);
+			}
+			let distance = length((uv - 0.5 - offset) * scale) / effects.radius;
+			let kept = pow(saturate(1 - distance * distance), effects.smoothness);
+			return vec4f(mix(color.rgb, effects.color * color.a, (1 - kept) * effects.intensity), color.a);
+		}
+		#endif
 
 		#ifdef AUTO_EXPOSURE
 		@group(0) @binding(6) var metered: texture_2d<f32>;

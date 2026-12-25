@@ -82,15 +82,22 @@ internal sealed class FinalPass : IDisposable
 		@fragment fn fragment(@location(0) uv: vec2f) -> @location(0) vec4f {
 			var color = textureLoad(picture, vec2i(uv * vec2f(textureDimensions(picture))), 0);
 			color = vec4f(min(color.rgb, vec3f(tinyecs_most_light)), color.a);
+		#ifdef CHROMATIC_ABERRATION
+			color = vec4f(pulled_apart(uv), color.a);
+		#else
 		#ifdef BLOOM
 			// The alpha stays: the glow is light, and covers nothing of what is below the camera.
 			let light = enlarged(glow, tone_sampler, uv, bloom.scale) * bloom.share + color.rgb * (1 - bloom.cover);
 			color = vec4f(min(light, vec3f(tinyecs_most_light)), color.a);
 		#endif
+		#endif
 			// Where nothing was drawn, and nothing glows: the table has a little light for black too, which would be added to what is below.
 			if (all(color == vec4f(0))) {
 				return color;
 			}
+		#ifdef VIGNETTE
+			color = vignetted(color, uv);
+		#endif
 		#ifdef GRADED
 			color = vec4f(graded(color.rgb, exposure_of()), color.a);
 		#endif
@@ -256,6 +263,7 @@ internal sealed class FinalPass : IDisposable
 	private readonly PipelineCache _pipelines;
 	private readonly Blitter _blitter;
 	private readonly ToneTable _table;
+	private readonly GpuImages _images;
 	private readonly Handle<Shader> _vertex, _fragment, _fxaa;
 	// By the number of the Tonemapping.
 	private readonly int[] _curves, _curvesWithBloom;
@@ -271,9 +279,9 @@ internal sealed class FinalPass : IDisposable
 	/// <param name="vertex">The shader of the <paramref name="blitter"/>.</param>
 	/// <param name="fragment"><see cref="ShaderSource"/>.</param>
 	/// <param name="fxaa"><see cref="FxaaSource"/>.</param>
-	public FinalPass(RenderDevice device, PipelineCache pipelines, Blitter blitter, ToneTable table, Handle<Shader> vertex, Handle<Shader> fragment, Handle<Shader> fxaa)
+	public FinalPass(RenderDevice device, PipelineCache pipelines, Blitter blitter, ToneTable table, GpuImages images, Handle<Shader> vertex, Handle<Shader> fragment, Handle<Shader> fxaa)
 	{
-		(_device, _pipelines, _blitter, _table, _vertex, _fragment, _fxaa) = (device, pipelines, blitter, table, vertex, fragment, fxaa);
+		(_device, _pipelines, _blitter, _table, _images, _vertex, _fragment, _fxaa) = (device, pipelines, blitter, table, images, vertex, fragment, fxaa);
 		string[] curves = ["NONE", "REINHARD", "REINHARD_LUMINANCE", "ACES_FITTED", "TONY_MC_MAPFACE"];
 		_curves = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve));
 		_curvesWithBloom = Array.ConvertAll(curves, curve => pipelines.AddDefines(curve, "BLOOM"));
@@ -339,7 +347,7 @@ internal sealed class FinalPass : IDisposable
 	{
 		// A number that is no curve is none, as in the shader of a material.
 		var curve = _table.CurveOf(view.Tonemapping);
-		if (PartsOf(view) is not 0 and var parts && _uniforms.Buffer.IsNotNull && TryFinishWithEffects(index, parts, curve, from, glow, exposure, target, format, blend, load, viewport))
+		if (PartsOf(view) is not 0 and var parts && _uniforms.Buffer.IsNotNull && TryFinishWithEffects(index, view, parts, curve, from, glow, exposure, target, format, blend, load, viewport))
 			return true;
 		if (curve >= _curves.Length)
 			curve = 0;
@@ -357,7 +365,7 @@ internal sealed class FinalPass : IDisposable
 		return true;
 	}
 
-	private unsafe bool TryFinishWithEffects(int index, FinalParts parts, uint curve, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
+	private unsafe bool TryFinishWithEffects(int index, in ExtractedView view, FinalParts parts, uint curve, CameraTexture from, in Glow glow, TextureViewId exposure, TextureViewId target, TextureFormat format, BlendMode blend, LoadOp load, in Viewport viewport)
 	{
 		if (glow.View.IsNotNull)
 			parts |= FinalParts.Bloom;
@@ -365,13 +373,16 @@ internal sealed class FinalPass : IDisposable
 		var isMetered = exposure.IsNotNull;
 		if (!isMetered)
 			parts &= ~FinalParts.AutoExposure;
+		var lut = _table.View;
+		if ((parts & FinalParts.Aberration) != 0 && _images.TryGet(view.Final.Aberration.ColorLut, out var image))
+			(parts, lut) = (parts | FinalParts.ColorLut, image.View);
 		ref var layout = ref isMetered ? ref _groupWithExposure : ref _groupWithEffects;
 		if (layout.IsNull)
 		{
 			ReadOnlySpan<BindingLayout> bindings = [
 				new(0, BindingKind.Texture, ShaderStages.Fragment), new(1, BindingKind.Texture, ShaderStages.Fragment), new(2, BindingKind.Sampler, ShaderStages.Fragment),
 				new(3, BindingKind.Texture, ShaderStages.Fragment), new(4, BindingKind.Uniform, ShaderStages.Fragment, BloomRender.SettingsSize), new(5, BindingKind.Uniform, ShaderStages.Fragment, FinalUniform.Size),
-				new(6, BindingKind.UnfilteredTexture, ShaderStages.Fragment)];
+				new(7, BindingKind.Texture, ShaderStages.Fragment), new(6, BindingKind.UnfilteredTexture, ShaderStages.Fragment)];
 			layout = _device.CreateLayout("final pass with effects", isMetered ? bindings : bindings[..^1]);
 			if (layout.IsNull)
 				return false;
@@ -385,7 +396,7 @@ internal sealed class FinalPass : IDisposable
 		// Something has to be there for the glow too.
 		ReadOnlySpan<Binding> all = [new(0, from.View), new(1, _table.View), new(2, _table.Sampler),
 			new(3, glow.View.IsNotNull ? glow.View : _table.View), glow.View.IsNotNull ? new(4, glow.Settings, glow.Offset, BloomRender.SettingsSize) : new(4, _uniforms.Buffer, offset, BloomRender.SettingsSize),
-			new(5, _uniforms.Buffer, offset, FinalUniform.Size), new(6, exposure)];
+			new(5, _uniforms.Buffer, offset, FinalUniform.Size), new(7, lut), new(6, exposure)];
 		var group = _device.CreateBindGroup("final pass with effects", layout, isMetered ? all : all[..^1]);
 		if (group.IsNull)
 			return false;

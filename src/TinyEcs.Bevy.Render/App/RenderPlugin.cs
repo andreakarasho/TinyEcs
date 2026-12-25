@@ -147,7 +147,7 @@ public struct RenderPlugin : IPlugin
 		shaders.Add(new() { ImportName = "tinyecs::bloom_light", Source = BloomRender.LightSource });
 		var blit = shaders.Add(new() { ImportName = "tinyecs::blit", Source = Blitter.ShaderSource });
 		var blitter = render.Own(new Blitter(device, pipelines, blit));
-		render.Own(new FinalPass(device, pipelines, blitter, table, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
+		render.Own(new FinalPass(device, pipelines, blitter, table, images, blit, shaders.Add(new() { ImportName = "tinyecs::final_pass", Source = FinalPass.ShaderSource }),
 			shaders.Add(new() { ImportName = "tinyecs::fxaa", Source = FinalPass.FxaaSource })));
 		render.Own(new BloomRender(device, pipelines, table.Sampler, blit, shaders.Add(new() { ImportName = "tinyecs::bloom", Source = BloomRender.ShaderSource })));
 		render.Own(new AutoExposureRender(device, pipelines, images, shaders.Add(new() { ImportName = "tinyecs::auto_exposure", Source = AutoExposureRender.ShaderSource })));
@@ -250,7 +250,8 @@ public struct RenderPlugin : IPlugin
 		app.AddSystem((
 				Query<View<Camera, GlobalTransform, CameraSpawned, RenderLayers, Msaa, Exposure, Tonemapping, Bloom, Fxaa>,
 					Filter<Optional<CameraSpawned>, Optional<RenderLayers>, Optional<Msaa>, Optional<Exposure>, Optional<Tonemapping>, Optional<Bloom>, Optional<Fxaa>>> cameras,
-				Query<View<ColorGrading, DebandDither, AutoExposure>, Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
+				Query<View<ColorGrading, DebandDither, AutoExposure, ChromaticAberration, Vignette>,
+					Filter<With<Hdr>, Optional<ColorGrading>, Optional<DebandDither>, Optional<AutoExposure>, Optional<ChromaticAberration>, Optional<Vignette>>> hdr, Res<ClearColor> clearColor, RenderRes<ExtractedViews> extracted) => extracted.Value.Extract(cameras, hdr, clearColor.Value))
 			.InStage(RenderStages.Extract).Build();
 
 		Screenshots.Build(app);

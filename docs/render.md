@@ -1355,6 +1355,23 @@ commands.Spawn().Insert(Sprite.FromColor(Color.Srgb(4, 2, 1), new Vector2(8, 8))
   the sides, and `ScreenBlur` blurs everything.
 - `Hdr` stays when you remove the `Bloom`: remove both.
 
+### Faults of a lens
+
+`ChromaticAberration` pulls the colours apart towards the edges of the picture, and `Vignette` darkens its corners. Both are for any camera, bring `Hdr`, and cost no pass of their own:
+
+```csharp
+commands.Spawn()
+    .Insert(new Camera3d())
+    .Insert(new ChromaticAberration { Intensity = 0.05f })
+    .Insert(new Vignette { Radius = 0.9f, Color = Color.Srgb(0.2f, 0, 0) });
+```
+
+- For a hit, let `Intensity` of either fall to 0 within a moment: with 0 nothing is computed.
+- `ColorLut` is an image of one row with other colours for the `ChromaticAberration`. `MaxSamples`, 8, is what a pixel costs at most; where colours are farther apart than that many pixels, they show steps.
+- `EdgeCompensation` of a `Vignette`, 1, makes it as wide as the picture. With 0 it is round.
+- Both come after the [bloom](#bloom) and before the tone curve, also with `Tonemapping.None`. A camera over others keeps what is transparent as it was: only its own picture gets dark.
+- Bevy has `LensDistortion` besides, which is not here.
+
 ### FXAA
 
 `Fxaa`, on a camera, smooths edges by a filter over the finished picture. It needs less memory than `Msaa`, and also finds edges within textures, of shadows and of bright
@@ -2738,7 +2755,7 @@ These are the names that a stage can have, and what is defined for it:
 | `tinyecs::ui_backdrop` | none or `ALONG_Y` | both |
 | `tinyecs::blit` | none; those of `tinyecs::final_pass`, `fxaa`, `bloom`, `taa`, `motion_blur`, `depth_of_field` or `volumetric_fog` when it is the vertex shader of that | both |
 | `tinyecs::final_pass` | `NONE`, `REINHARD`, `REINHARD_LUMINANCE`, `ACES_FITTED` or `TONY_MC_MAPFACE`; and `BLOOM` | fragment |
-| the same, with [more](#colour-grading) to do | `EFFECTS`, the curve, and what of `BLOOM`, `GRADED`, `AUTO_EXPOSURE` and `DEBAND_DITHER` the camera has. The curve is one of those above, or `LATER_CURVE` with `AGX`, `SOMEWHAT_BORING_DISPLAY_TRANSFORM` or `KHRONOS_PBR_NEUTRAL` | fragment |
+| the same, with [more](#colour-grading) to do | `EFFECTS`, the curve, and what of `BLOOM`, `CHROMATIC_ABERRATION`, `COLOR_LUT` with that, `VIGNETTE`, `GRADED`, `AUTO_EXPOSURE` and `DEBAND_DITHER` the camera has. The curve is one of those above, or `LATER_CURVE` with `AGX`, `SOMEWHAT_BORING_DISPLAY_TRANSFORM` or `KHRONOS_PBR_NEUTRAL` | fragment |
 | `tinyecs::auto_exposure` | none or `COUNT` | compute, only with `CanDrawIndirect` |
 | `tinyecs::fxaa` | `EDGE_THRESH_` and `EDGE_THRESH_MIN_`, each with `LOW`, `MEDIUM`, `HIGH`, `ULTRA` or `EXTREME` after it | fragment |
 | `tinyecs::bloom` | none, `FIRST` or `UP` | fragment |
