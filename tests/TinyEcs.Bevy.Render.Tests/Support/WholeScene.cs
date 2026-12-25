@@ -159,7 +159,8 @@ internal static class WholeScene
 		}).InStage(Stage.PreUpdate).Build();
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(4), Top = Val.Px(4), Width = Val.Px(60), Height = Val.Px(16) })
 			.Set(new BackgroundColor(new UiColor(20, 30, 40, 180))).Set(new Text("3D \u05D0(\u05D1) \u6F22\u5B57")).Set(new TextFont { Size = 14 }).Set(new TextColor(UiColor.White))
-			.Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1, Offset = 1 });
+			.Set(TextShadow.Default).Set(new Outline { Color = UiColor.Red, Width = 1, Offset = 1 })
+			.Set(new Underline()).Set(new Strikethrough()).Set(new StrikethroughColor(UiColor.Red)).Set(new TextBackgroundColor(UiColor.Black));
 		world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(50), Top = Val.Px(4), Width = Val.Px(12), Height = Val.Px(12) })
 			.Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = app.GetResource<Assets<DocExamples.CooldownMaterial>>().Add(new() { Color = Color.Red, Left = 0.7f }) });
 		var turned = world.Entity().Set(UiNode.Default with { PositionType = PositionType.Absolute, Left = Val.Px(64), Top = Val.Px(4), Width = Val.Px(14), Height = Val.Px(10), Overflow = Overflow.Clip })
@@ -168,7 +169,7 @@ internal static class WholeScene
 			.Set(new UiTargetCamera(above.ID));
 		var ghost = world.Entity().Set(new GhostNode());
 		turned.AddChild(ghost.ID);
-		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(5), Height = Val.Px(6), Border = UiRect.All(1) }).Set(new BorderGradient([new() { Stops = [(0, UiColor.Red), (1, UiColor.Green)] }]))
+		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(5), Height = Val.Px(6), Border = UiRect.All(1) }).Set(new BorderGradient([new() { ColorSpace = TinyEcs.Bevy.UI.Paint.InterpolationColorSpace.OklchaLong, Stops = [(0, UiColor.Red), (1, UiColor.Green)] }]))
 			.Set(new BoxShadow { Color = UiColor.Black, OffsetX = 1, More = [new() { Color = UiColor.Red, OffsetX = 2 }] }).ID);
 		ghost.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(2), Height = Val.Px(6) }).Set(new BackgroundColor(UiColor.Red)).Set(Visibility.Hidden).ID);
 		turned.AddChild(world.Entity().Set(UiNode.Default with { Width = Val.Px(30), Height = Val.Px(6) }).Set(new Text("turned")).Set(new TextFont { Size = 8 }).ID);

@@ -255,10 +255,11 @@ public sealed class UiRenderPlugin : IPlugin
 			Query<Data<BorderSideColors>> sides,
 			Query<Data<TextSpans>> spans,
 			Query<View<TextShadow>> shadows,
+			TextDecorations decorations,
 			Query<View<Text>, With<TextInput>> edited,
 			Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields,
 			Query<View<Camera>> cameras,
-			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, edited, fields, cameras))
+			RenderRes<ExtractedUi> extracted) => extracted.Value.Copy(commands.Value, surface.Value, scale.Value, bars.Value, edit.Value, sides, spans, shadows, decorations, edited, fields, cameras))
 			.InStage(RenderStages.Extract).Build();
 
 		render.App.AddSystem((Res<ExtractedUi> ui, Res<Outputs> outputs) => painter.PaintWindows(ui.Value, outputs.Value)).InStage(RenderSteps.Finish).InSet(FinishSets.Ui).Label("ui:cameras")

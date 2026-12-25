@@ -221,13 +221,15 @@ new Node
 | `BorderColor`     | Border stroke color (width comes from `Node.Border`).     |
 | `BorderRadius`    | Per-corner radius. Use `BorderRadius.All(r)` for uniform. |
 | `Outline`         | A line around the node, `Offset` px outside of the border. Takes no room, follows `BorderRadius`, and the node's own clip does not cut it. `Width` 0 shows nothing. |
-| `UiGradient`      | Gradients over the background, the first on top: linear, `Radial` or `Conic`. |
+| `UiGradient`      | Gradients over the background, the first on top: linear, `Radial` or `Conic`. `ColorSpace` says what the colours between the stops are mixed in: `Srgba`, as in CSS, unless set, or `Oklaba`, `Oklcha`, `LinearRgba`, `Hsla`, `Hsva`. Those with a hue have a `Long` one that goes the other way round. |
 | `BorderGradient`  | Gradients in the border, over the `BorderColor` or without one. The width comes from `Node.Border`. |
 | `BoxShadow`       | Drop shadow (offset / blur / spread). `More` has further ones, each behind those before it. |
 | `BackdropBlur`    | Blurs what is painted behind the node, inside its box.    |
 | `UiImage`         | Image fill (texture id + tint).                           |
 | `Text` / `TextFont` / `TextColor` | Text content + font id/size + color.      |
 | `TextShadow`      | The text once more under itself, moved and in one colour (`TextShadow.Default` is Bevy's). |
+| `Underline`, `Strikethrough` | Tags: a line under or through the `Text`, where its font has it, in the `TextColor` or in the colour of an `UnderlineColor` or a `StrikethroughColor`. It is in the shadow, too. |
+| `TextBackgroundColor` | A colour behind each line of the `Text`, as wide as that line. |
 | `ViewportNode`, `MaterialNode<T>` | What a camera shows, or a shader of your own: [render.md](render.md#the-ui). |
 
 `TextWrap` says where text breaks: `Words` (the default), `Newlines` (at newlines only, CSS `pre`: a
@@ -1055,7 +1057,7 @@ What `bevy_ui` has under another name or in another shape:
 | Bevy | Here |
 |---|---|
 | `UiGlobalTransform` | `ComputedNode.Transform`. |
-| `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB, premultiplied, as in CSS (Bevy's default is Oklab). |
+| `BackgroundGradient`, `ConicGradient` | `UiGradient`, a `Gradient` with `Conic`. Angles are degrees, stops parts of the whole; colours mix in sRGB unless `ColorSpace` says otherwise (Bevy's default is `Oklaba`), and premultiplied, as in CSS. |
 | `BoxShadow` with a list | `BoxShadow`, with the others in `More`. Of Bevy's the last is on top, here the first, as in CSS. |
 | `BorderColor` with four sides | `BorderColor`, and `BorderSideColors` where they differ. |
 | `BorderRadius` in `Node` | A component, in px, round only. |
@@ -1067,10 +1069,10 @@ What `bevy_ui` has under another name or in another shape:
 Not there:
 
 - `IsDefaultUiCamera`: what names no camera is painted to `UiRenderPlugin.Target`.
-- Other colour spaces for gradients, elliptic corners, `OuterColor`.
+- `Okhsla` for gradients, elliptic corners, `OuterColor`.
 - `Em` and `Rem` (markup pages have both), and `Percent` or `Vw` in corners, shadows, outlines and grid tracks.
 - One axis that is clipped alone: a clip cuts both. In markup pages: `overflow-clip-margin`, and more than the first `box-shadow`.
-- Text that is underlined, struck through or has a background; images in a text.
+- A line or a background for a part of a text, or for a text field that wraps: they are for a whole `Text`. A `Text2d` has none, as it is painted by other code. Images in a text.
 - Widgets in the UI of a camera that a `ViewportNode` shows: that UI gets the events of picking alone.
 
 ## Upgrading: renamed names

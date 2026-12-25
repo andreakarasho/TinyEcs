@@ -249,9 +249,11 @@ internal sealed class UiPaintList(UiText text, GpuImages images)
 					break;
 				case RenderCommandType.Text:
 					_pieces.Clear();
+					ui.Decorations.TryGetValue(command.Id, out var decoration);
+					text.Band(command, TextBand.Background, default, decoration.Background, Space, _localClip, _pieces);
 					if (ui.TextShadows.TryGetValue(command.Id, out var textShadow))
-						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
-					text.Text(command, ui.Spans.Find(command.Id), ui.Edit, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
+						text.Shadow(command, textShadow.Offset * UiSpace.Usable(ui.UiScale), textShadow.Color, decoration, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
+					text.Text(command, ui.Spans.Find(command.Id), decoration, ui.Edit, ui.Fields.Contains(command.Id), Space, _localClip, _pieces);
 					AddPieces();
 					break;
 				case RenderCommandType.Image:
@@ -490,11 +492,33 @@ internal sealed class UiPaintList(UiText text, GpuImages images)
 
 		quad.Widths = widths;
 		quad.FirstStop = (uint)Stops.Count;
-		quad.StopCount = (uint)gradient.Stops.Length;
-		foreach (var (at, color) in gradient.Stops)
-			Stops.Add(new() { Color = Premultiply(color), At = at });
+		(float At, UiColor Color) last = default;
+		foreach (var stop in gradient.Stops)
+		{
+			var next = new UiStop { Color = Premultiply(stop.Color), At = stop.At };
+			if (gradient.ColorSpace != InterpolationColorSpace.Srgba && Stops.Count > quad.FirstStop && stop.At > last.At)
+				AddBetween(last, stop, gradient.ColorSpace, Stops[^1], next, 0, 1, 0);
+			Stops.Add(next);
+			last = stop;
+		}
+		quad.StopCount = (uint)Stops.Count - quad.FirstStop;
 		Add(quad);
 	}
+
+	// The shader mixes stops in sRGB: enough of them between two that nobody sees that it is another space.
+	private void AddBetween((float At, UiColor Color) from, (float At, UiColor Color) to, InterpolationColorSpace space, in UiStop first, in UiStop last, float start, float end, int depth)
+	{
+		var by = (start + end) / 2;
+		var middle = new UiStop { Color = Premultiply(from.Color.Mix(to.Color, by, space)), At = from.At + (to.At - from.At) * by };
+		// The first ones always, as a way that bends twice may cross its own middle.
+		if (depth == MaxHalvings || depth >= 2 && Vector4.LessThanAll(Vector4.Abs(middle.Color - (first.Color + last.Color) / 2), new(1 / 255f)))
+			return;
+		AddBetween(from, to, space, first, middle, start, by, depth + 1);
+		Stops.Add(middle);
+		AddBetween(from, to, space, middle, last, by, end, depth + 1);
+	}
+
+	private const int MaxHalvings = 8;
 
 	private void AddShadow(in RenderCommand command)
 	{

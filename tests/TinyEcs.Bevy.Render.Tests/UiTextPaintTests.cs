@@ -47,6 +47,77 @@ public sealed class UiTextPaintTests : UiScene
 
 	private Vector4[] Picture() => [.. Enumerable.Range(0, 100 * 100).Select(i => At(i % 100, i / 100))];
 
+	[GpuFact]
+	public void LinesUnderAndThroughTheLettersAndAColourBehindThem()
+	{
+		Start(size: 100);
+		// A space has no ink: only what is added shows.
+		var label = Label(Node(10, 10, 80, 60), " \n   \n\nH", 20, White).Set(new Underline());
+		label.Get<UiNode>().Width = Val.Px(80);
+		Frames();
+		var (first, second) = ((int)MathF.Round(Width(" ")), (int)MathF.Round(Width("   ")));
+		var (top, thick) = Roboto.Underline(20);
+		Assert.InRange(top, 0.5f, 4);
+		Assert.InRange(thick, 0.5f, 2);
+		var baseline = (int)MathF.Floor(10 + Roboto.Ascent(20) + 0.5f);
+		var (from, to) = (baseline + (int)MathF.Round(top), baseline + (int)MathF.Round(top) + Math.Max(1, (int)MathF.Round(thick)));
+		Assert.Equal((10, from, 10 + first, to), Ink(10, 30));
+		Assert.Equal((10, from + 20, 10 + second, to + 20), Ink(30, 50));
+		Assert.Equal(0, Ink(50, 70).Right);
+		Is(White, (10, from), (10 + first - 1, from));
+
+		label.Unset<Underline>().Set(new Strikethrough());
+		Frames();
+		var struck = (int)MathF.Round(Roboto.Strikethrough(20).Top);
+		Assert.InRange(struck, -(int)Roboto.CapHeight(20), -3);
+		Assert.Equal((10, baseline + struck, 10 + first), Ink(10, 30) is var (l, t, r, _) ? (l, t, r) : default);
+
+		// Colours of their own; the background fills each line, without a gap between them.
+		label.Set(new Underline()).Set(new UnderlineColor(Green)).Set(new StrikethroughColor(Red)).Set(new TextBackgroundColor(Blue));
+		Frames();
+		Is(Green, (10, from), (10 + second - 1, from + 20));
+		Is(Red, (10, baseline + struck));
+		Is(Blue, (10, 10), (10, 29), (10, 30), (10 + second - 1, 49));
+		Is(Black, (10 + first, 29), (10 + second, 40), (10, 9), (10, 55));
+		label.Unset<TextBackgroundColor>().Unset<Underline>().Unset<Strikethrough>().Unset<UnderlineColor>().Unset<StrikethroughColor>().Set(new Text(" "));
+		Frames();
+		Assert.Equal(0, Ink().Right);
+	}
+
+	[GpuFact]
+	public void TheLineIsBelowTheLettersOrOverThemAndIsInTheShadow()
+	{
+		Start(size: 100);
+		var label = Label(Node(10, 10, 80, 60), "gH", 40, White).Set(new Underline()).Set(new UnderlineColor(Red)).Set(new Strikethrough()).Set(new StrikethroughColor(Green))
+			.Set(new TextShadow { Offset = new(0, 40), Color = Blue });
+		Frames();
+		var baseline = (int)MathF.Floor(10 + Roboto.Ascent(40) + 0.5f);
+		var (under, through) = (baseline + (int)MathF.Round(Roboto.Underline(40).Top), baseline + (int)MathF.Round(Roboto.Strikethrough(40).Top));
+		var width = (int)Width("gH", 40);
+		var row = Enumerable.Range(10, width).Select(x => At(x, under)).ToArray();
+		Assert.Contains(Of(Red), row);
+		Assert.Contains(Of(White), row);
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Green), At(x, through)));
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Blue), At(x, through + 40)));
+		Assert.All(Enumerable.Range(10, width), x => Assert.Equal(Of(Blue), At(x, under + 40)));
+	}
+
+	[GpuTheory]
+	[InlineData(TextAlignment.Center)]
+	[InlineData(TextAlignment.Right)]
+	public void TheLinesLieWhereTheTextDoes(TextAlignment alignment)
+	{
+		Start(size: 100);
+		var label = Label(Node(10, 10, 80, 60), "HHH H", 20, White).Set(new TextJustify(alignment));
+		Frames();
+		var ink = Ink();
+		label.Set(new Underline()).Set(new UnderlineColor(Red));
+		Frames();
+		var line = Ink(isInk: p => p.X > 200 && p.Y < 50);
+		Assert.InRange(ink.Left - line.Left, 0, 3);
+		Assert.InRange(line.Right - ink.Right, 0, 3);
+	}
+
 	// Roboto has no letters that go from right to left, but U+202E turns those it has.
 	[GpuFact]
 	public void TextFromRightToLeft()

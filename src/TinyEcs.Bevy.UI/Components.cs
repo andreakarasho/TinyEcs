@@ -185,6 +185,22 @@ public struct TextShadow
 	public static readonly TextShadow Default = new() { Offset = new(4), Color = new(0, 0, 0, 191.25f) };
 }
 
+/// <summary>A line under the letters of the node's <see cref="Text"/>, as its font has it. Painted by <c>UiRenderPlugin</c>, as are <see cref="Strikethrough"/> and
+/// <see cref="TextBackgroundColor"/>: all of them for a <see cref="Text"/> only, not for text fields that wrap.</summary>
+public struct Underline;
+
+/// <summary>The colour of an <see cref="Underline"/>. Without it that is the <see cref="TextColor"/>.</summary>
+public struct UnderlineColor { public UiColor Value; public UnderlineColor(UiColor v) => Value = v; }
+
+/// <summary>A line through the letters of the node's <see cref="Text"/>, as its font has it.</summary>
+public struct Strikethrough;
+
+/// <summary>The colour of a <see cref="Strikethrough"/>. Without it that is the <see cref="TextColor"/>.</summary>
+public struct StrikethroughColor { public UiColor Value; public StrikethroughColor(UiColor v) => Value = v; }
+
+/// <summary>What is painted behind each line of the node's <see cref="Text"/>, as wide as that line. For the whole node there is <see cref="BackgroundColor"/>.</summary>
+public struct TextBackgroundColor { public UiColor Value; public TextBackgroundColor(UiColor v) => Value = v; }
+
 public record struct BoxShadow
 {
 	public UiColor Color;

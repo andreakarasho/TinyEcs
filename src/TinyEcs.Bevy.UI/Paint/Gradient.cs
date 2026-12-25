@@ -14,6 +14,8 @@ public sealed class Gradient
 	public Vector2 Center;
 	public bool Circle;
 	public (float At, Color Color)[] Stops = [];
+	/// <summary>What the colours between the stops are mixed in.</summary>
+	public InterpolationColorSpace ColorSpace;
 
 	/// <summary>The colour at (x, y) of a w x h box.</summary>
 	public Color ColorAt(float x, float y, float w, float h)
@@ -44,14 +46,7 @@ public sealed class Gradient
 		foreach (var s in Stops)
 		{
 			if (t < s.At)
-			{
-				var k = (t - last.At) / MathF.Max(s.At - last.At, Epsilon);
-				Color a = last.Color, b = s.Color;
-				// Premultiplied, as in CSS: fading to `transparent` doesn't pass through its black.
-				var alpha = a.A + (b.A - a.A) * k;
-				float Mix(float p, float q) => alpha <= 0 ? p : (p * a.A + (q * b.A - p * a.A) * k) / alpha;
-				return new Color(Mix(a.R, b.R), Mix(a.G, b.G), Mix(a.B, b.B), alpha);
-			}
+				return last.Color.Mix(s.Color, (t - last.At) / MathF.Max(s.At - last.At, Epsilon), ColorSpace);
 			last = s;
 		}
 		return last.Color;

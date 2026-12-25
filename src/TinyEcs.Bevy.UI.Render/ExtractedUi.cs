@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using TinyEcs.Bevy.Render;
 using TinyEcs.Bevy.UI.Paint;
 using UiColor = TinyEcs.Bevy.UI.Paint.Color;
@@ -19,6 +20,49 @@ internal struct UiSpace
 
 	/// <summary>A scale as the layout takes it (its LayoutSystem.Usable): 0.01 for 0, a NaN and what is endless.</summary>
 	public static float Usable(float scale) => scale is > 0.01f and < float.PositiveInfinity ? scale : 0.01f;
+}
+
+/// <summary>What is painted behind the letters of a text, under and through them.</summary>
+internal struct TextDecoration
+{
+	public UiColor Background;
+	public bool IsUnderlined, IsStruckThrough;
+	/// <summary>Null for the colour of the text.</summary>
+	public UiColor? Underline, Strikethrough;
+}
+
+/// <summary>System parameter: the texts that have some.</summary>
+internal sealed class TextDecorations : CompositeSystemParam
+{
+	private readonly Query<View<TextBackgroundColor>> _backgrounds;
+	private readonly Query<View<Text, UnderlineColor>, Filter<With<Underline>, Optional<UnderlineColor>>> _underlined;
+	private readonly Query<View<Text, StrikethroughColor>, Filter<With<Strikethrough>, Optional<StrikethroughColor>>> _struckThrough;
+
+	public TextDecorations()
+	{
+		_backgrounds = Add(new Query<View<TextBackgroundColor>>());
+		_underlined = Add(new Query<View<Text, UnderlineColor>, Filter<With<Underline>, Optional<UnderlineColor>>>());
+		_struckThrough = Add(new Query<View<Text, StrikethroughColor>, Filter<With<Strikethrough>, Optional<StrikethroughColor>>>());
+	}
+
+	public void CopyTo(Dictionary<uint, TextDecoration> all)
+	{
+		all.Clear();
+		foreach (var (entity, color) in _backgrounds)
+			Of(entity.Ref).Background = color.Ref.Value;
+		foreach (var (entity, _, color) in _underlined)
+		{
+			ref var own = ref Of(entity.Ref);
+			(own.IsUnderlined, own.Underline) = (true, color.IsValid() ? color.Ref.Value : null);
+		}
+		foreach (var (entity, _, color) in _struckThrough)
+		{
+			ref var own = ref Of(entity.Ref);
+			(own.IsStruckThrough, own.Strikethrough) = (true, color.IsValid() ? color.Ref.Value : null);
+		}
+
+		ref TextDecoration Of(ulong entity) => ref CollectionsMarshal.GetValueRefOrAddDefault(all, SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity)), out _);
+	}
 }
 
 /// <summary>What the UI publishes in a frame, copied for the painter. Boxes are in the layout's space.</summary>
@@ -46,13 +90,15 @@ internal sealed class ExtractedUi
 	public readonly TextSpanTable Spans = new();
 	/// <summary>By the id of the text's command.</summary>
 	public readonly Dictionary<uint, TextShadow> TextShadows = new();
+	/// <summary>By the id of the text's command.</summary>
+	public readonly Dictionary<uint, TextDecoration> Decorations = new();
 	/// <summary>The commands of texts that are edited.</summary>
 	public readonly HashSet<uint> Fields = new();
 	/// <summary>The wrapped fields, by the id of their custom command.</summary>
 	public readonly Dictionary<uint, (MultilineText Field, TextFont Font, UiColor Color)> Multiline = new();
 
 	public void Copy(UiRenderCommands commands, UiSurface surface, UiScale scale, ScrollbarOverlays bars, SelfEditOverlay edit,
-		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, Query<View<Text>, With<TextInput>> edited,
+		Query<Data<BorderSideColors>> sides, Query<Data<TextSpans>> spans, Query<View<TextShadow>> shadows, TextDecorations decorations, Query<View<Text>, With<TextInput>> edited,
 		Query<Data<MultilineText, TextFont, TextColor>, Filter<Optional<TextColor>>> fields, Query<View<Camera>> cameras)
 	{
 		Copy(commands.Span, ref Commands, ref Count);
@@ -87,6 +133,8 @@ internal sealed class ExtractedUi
 		TextShadows.Clear();
 		foreach (var (entity, shadow) in shadows)
 			TextShadows[SelfEditGeometry.TextElementId(SelfEditGeometry.NodeElementId(entity.Ref))] = shadow.Ref;
+
+		decorations.CopyTo(Decorations);
 
 		Fields.Clear();
 		foreach (var (entity, _) in edited)

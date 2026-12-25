@@ -177,6 +177,8 @@ public sealed class UiPaintTests : UiScene
 		new Gradient { Radial = true, Center = new(0.25f, 0.5f), Stops = [(0, Red), (0.6f, White), (1, Blue)] },
 		new Gradient { Radial = true, Circle = true, Center = new(0.5f, 1), Stops = [(0, Red), (1, Blue)] },
 		new Gradient { Conic = true, Degrees = 40, Center = new(0.3f, 0.6f), Stops = [(0.1f, Red), (0.5f, Green), (0.9f, Blue)] },
+		new Gradient { Degrees = 90, Stops = [(0, Red), (1, Blue)], ColorSpace = InterpolationColorSpace.Oklaba },
+		new Gradient { Conic = true, Center = new(0.5f), Stops = [(0, Red), (1, Red)], ColorSpace = InterpolationColorSpace.HsvaLong },
 		new Gradient { Degrees = 90, Stops = Enumerable.Range(0, 300).Select(i => (i / 299f, new UiColor(i * 37 % 256, i % 256, 255 - i % 256))).ToArray() },
 	};
 
