@@ -54,7 +54,14 @@ internal sealed unsafe class UiPainter : IDisposable
 	private readonly GpuBuffer<Vector4> _size = new("ui size", BufferUsage.Uniform);
 	private readonly GpuBuffer<UiQuad> _quads = new("ui quads", BufferUsage.Storage);
 	private readonly GpuBuffer<UiStop> _stops = new("ui gradient stops", BufferUsage.Storage);
+	private readonly PassState _state = new(); // of the materials
 	private BindGroupLayoutId _layout;
+
+	/// <summary>Of <c>@group(0)</c>, also that of materials.</summary>
+	public BindGroupLayoutId Layout => _layout;
+
+	/// <summary>The vertex shader of materials without one.</summary>
+	public Handle<Shader> MaterialVertex { get; }
 
 	/// <param name="largestPage">What a page of the glyph atlas grows up to, in texels.</param>
 	public UiPainter(RenderDevice device, PipelineCache pipelines, GpuImages images, Assets<Shader> shaders, FontTextMeasurer measurer, RenderTarget target, int largestPage)
@@ -74,6 +81,8 @@ internal sealed unsafe class UiPainter : IDisposable
 		var shader = shaders.Add(new() { ImportName = "tinyecs::ui_quad", Source = UiQuadShader.Source });
 		_key = new(shader, shader, 0, pipelines.AddLayout([_layout, _textures.Layout]), Format, 1, BlendMode.Blend);
 		_backdrop = new(device, pipelines, images, shaders, _layout);
+		shaders.Add(new() { ImportName = UiMaterialShader.ImportName, Source = UiMaterialShader.Common });
+		MaterialVertex = shaders.Add(new() { ImportName = "tinyecs::ui_material_vertex", Source = UiMaterialShader.Vertex });
 	}
 
 	public void Paint(ExtractedUi ui, Outputs outputs)
@@ -106,6 +115,18 @@ internal sealed unsafe class UiPainter : IDisposable
 			{
 				case UiStepKind.Quads:
 					Switch(UiLabel);
+					if (step.Materials is { } materials)
+					{
+						isSet = false;
+						_state.Begin(pass);
+						if (!materials.TrySet(_state, step.Material))
+							break;
+						pass.SetViewport(0, 0, output.Width, output.Height);
+						pass.SetBindGroup(0, group);
+						Clip(pass, step.Scissor);
+						pass.Draw(6, step.Count, step.First);
+						break;
+					}
 					if (!isSet)
 					{
 						isSet = true;

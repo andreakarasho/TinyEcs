@@ -116,6 +116,9 @@ internal struct UiStep
 	public int First, Count;
 	/// <summary>Of the quads that show one; null when none does.</summary>
 	public UiTexture? Texture;
+	/// <summary>What paints the quads, with its <see cref="Material"/>; null when the UI does.</summary>
+	public UiMaterials? Materials;
+	public uint Material;
 	public Vector4 Box, Radii;
 	public float Sigma;
 	public IUiPainter? Custom;
@@ -209,6 +212,8 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 						text.Multiline(multiline.Field, multiline.Font, multiline.Color, command.BoundingBox, UiSpace.Usable(ui.UiScale), Space, _clip, _pieces);
 						AddPieces();
 					}
+					else if (command.Custom.CustomData is UiMaterials materials)
+						AddMaterial(command, materials);
 					else if (command.Custom.CustomData is IUiPainter painter && TryShape(command.BoundingBox, default, out var custom))
 						Steps.Add(new() { Kind = UiStepKind.Custom, Scissor = _clip, Box = custom.Box, Custom = painter });
 					break;
@@ -246,9 +251,7 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 	private void AddBorder(in RenderCommand command, Dictionary<uint, BorderSideColors> sides)
 	{
 		ref readonly var border = ref command.Border;
-		var widths = new Vector4(
-			Thickness(border.Width.Top, PixelsPerUnit.Y), Thickness(border.Width.Right, PixelsPerUnit.X),
-			Thickness(border.Width.Bottom, PixelsPerUnit.Y), Thickness(border.Width.Left, PixelsPerUnit.X));
+		var widths = Widths(border.Width);
 		if (widths == Vector4.Zero || !TryShape(command.BoundingBox, border.CornerRadius, out var quad))
 			return;
 
@@ -258,6 +261,20 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		if (sides.TryGetValue(command.Id, out var own))
 			(quad.Color, quad.RightColor, quad.BottomColor, quad.LeftColor) = (Premultiply(own.Top), Premultiply(own.Right), Premultiply(own.Bottom), Premultiply(own.Left));
 		Add(quad);
+	}
+
+	private void AddMaterial(in RenderCommand command, UiMaterials materials)
+	{
+		if (!materials.TryGet(command.Id, out var item) || !TryShape(command.BoundingBox, item.Radius, out var quad))
+			return;
+		quad.Widths = Widths(item.Border);
+		Add(quad, null, materials, item.Material);
+	}
+
+	// Of a border in pixels: top, right, bottom, left.
+	private Vector4 Widths(in BorderWidth border)
+	{
+		return new(Thickness(border.Top, PixelsPerUnit.Y), Thickness(border.Right, PixelsPerUnit.X), Thickness(border.Bottom, PixelsPerUnit.Y), Thickness(border.Left, PixelsPerUnit.X));
 
 		// The same wherever the box is, as in browsers: so the inner edge can be a pixel off that of what is inside.
 		static float Thickness(ushort width, float scale)
@@ -426,21 +443,21 @@ internal sealed class UiPaintList(UiText text, GpuImages images, Handle<Image> t
 		AddRectangle(thumb, round, color);
 	}
 
-	// Appends to the run of the last step when that is under the same clip and shows no other texture.
-	private void Add(in UiQuad quad, UiTexture? texture = null)
+	// Appends to the run of the last step when that is under the same clip and shows no other texture or material.
+	private void Add(in UiQuad quad, UiTexture? texture = null, UiMaterials? materials = null, uint material = 0)
 	{
 		Quads.Add(quad);
 		if (Steps.Count > 0)
 		{
 			ref var last = ref CollectionsMarshal.AsSpan(Steps)[^1];
-			if (last.Kind == UiStepKind.Quads && last.Scissor == _clip && (texture is null || last.Texture is null || last.Texture == texture))
+			if (last.Kind == UiStepKind.Quads && last.Scissor == _clip && last.Materials == materials && last.Material == material && (texture is null || last.Texture is null || last.Texture == texture))
 			{
 				last.Texture ??= texture;
 				last.Count++;
 				return;
 			}
 		}
-		Steps.Add(new() { Kind = UiStepKind.Quads, Scissor = _clip, First = Quads.Count - 1, Count = 1, Texture = texture });
+		Steps.Add(new() { Kind = UiStepKind.Quads, Scissor = _clip, First = Quads.Count - 1, Count = 1, Texture = texture, Materials = materials, Material = material });
 	}
 
 	// False when nothing of it can show.

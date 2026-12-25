@@ -1400,6 +1400,67 @@ Pages of markup load their images from files, next to the page, unless you set
 `MarkupHooks.Image`. More on both is in [ui.md](ui.md#painted-by-uirenderplugin). `ImageFit` is in
 the namespace `TinyEcs.Bevy.UI.Markup`.
 
+### A material for a node
+
+`MaterialNode<T>` paints a node with a shader of your own, over its background and under its children. The material is a
+struct with `IUiMaterial<T>`, and `UiMaterialPlugin<T>` makes it usable. Here is what a cooldown over an icon can be:
+
+```csharp
+var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = CooldownMaterial.Shader });
+app.AddPlugin(new UiMaterialPlugin<CooldownMaterial> { FragmentShader = shader });   // after UiRenderPlugin
+
+app.AddSystem((Commands commands, ResMut<Assets<CooldownMaterial>> materials) =>
+{
+    commands.Spawn()
+        .Insert(new Node { Width = Val.Px(40), Height = Val.Px(40) })
+        .Insert(BorderRadius.All(8))
+        .Insert(new BackgroundColor(UiColor.White))
+        .Insert(new MaterialNode<CooldownMaterial>
+        {
+            Material = materials.Value.Add(new CooldownMaterial { Color = Color.Black with { A = 0.7f }, Left = 0.25f }),
+        });
+})
+.InStage(Stage.Startup).Build();
+
+struct CooldownMaterial : IUiMaterial<CooldownMaterial>
+{
+    public Color Color;
+    public float Left;   // 1 to 0
+
+    public readonly void Bind(ref BindGroupBuilder builder)
+    {
+        builder.Uniform(0, Color.ToLinear());
+        builder.Uniform(1, Left);
+    }
+
+    public const string Shader = """
+        #import tinyecs::ui_material
+        @group(2) @binding(0) var<uniform> color: vec4f;
+        @group(2) @binding(1) var<uniform> left: f32;
+
+        @fragment fn fragment(in: UiVertexOutput) -> @location(0) vec4f {
+            let from_center = in.uv - 0.5;
+            let turn = atan2(-from_center.x, from_center.y) / 6.2831853 + 0.5;   // 0 at the top, clockwise
+            return ui_color(vec4f(color.rgb, color.a * step(1.0 - left, turn) * ui_shape(in)));
+        }
+        """;
+}
+```
+
+`Bind`, and how to change a material, are as for [meshes](#a-material-of-your-own). `#import tinyecs::ui_material` gives the shader:
+
+- `UiVertexOutput`: `uv`, `size` in pixels, `border_radius_x` and `border_radius_y` in pixels (top left, top right, bottom
+  right, bottom left; both the same here), and `border_widths` (left, right, top, bottom) as parts of the size.
+- `ui_color(color)`: what `fragment` returns. It takes a linear colour that is not premultiplied, as Bevy's shaders return, and gives what the
+  UI blends, which is sRGB. Without it colours are too dark and transparency is off.
+- `ui_shape(in)`: how much of the pixel is inside the rounded corners. A material fills the whole box unless its shader
+  asks, as in Bevy.
+- `ui_material_vertex(corner, node)`: for a `VertexShader` of your own, which gets the two as `vertex_index` and `instance_index`.
+
+Nodes next to each other in the painting order with the same material are one draw. A node has one `UiCustom` or one material,
+the one that was inserted last. Unlike in Bevy the material is `@group(2)`, not 1, and there are no `globals` with the
+time: put it into the material.
+
 ### Your own drawing
 
 An element whose `UiCustom.Data` is an `IUiPainter` is painted by it, over its background and

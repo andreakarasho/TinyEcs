@@ -2744,4 +2744,59 @@ public class DocExamples
 		Assert.Equal(5, app.GetWorld().Get<GlobalTransform>(entity).Translation.X);
 		Assert.Equal(0, changes);
 	}
+
+	public struct CooldownMaterial : IUiMaterial<CooldownMaterial>
+	{
+		public Color Color;
+		public float Left;   // 1 to 0
+
+		public readonly void Bind(ref BindGroupBuilder builder)
+		{
+			builder.Uniform(0, Color.ToLinear());
+			builder.Uniform(1, Left);
+		}
+
+		public const string Shader = """
+			#import tinyecs::ui_material
+			@group(2) @binding(0) var<uniform> color: vec4f;
+			@group(2) @binding(1) var<uniform> left: f32;
+
+			@fragment fn fragment(in: UiVertexOutput) -> @location(0) vec4f {
+			    let from_center = in.uv - 0.5;
+			    let turn = atan2(-from_center.x, from_center.y) / 6.2831853 + 0.5;   // 0 at the top, clockwise
+			    return ui_color(vec4f(color.rgb, color.a * step(1.0 - left, turn) * ui_shape(in)));
+			}
+			""";
+	}
+
+	[GpuFact]
+	public void MaterialForANode()
+	{
+		using var h = new RenderHarness(40, 40);
+		var app = h.App;
+		app.AddPlugin(new UiRenderPlugin { Target = new() { Image = h.Target } });
+		var shader = app.GetResource<Assets<Shader>>().Add(new Shader { Source = CooldownMaterial.Shader });
+		app.AddPlugin(new UiMaterialPlugin<CooldownMaterial> { FragmentShader = shader });   // after UiRenderPlugin
+
+		app.AddSystem((Commands commands, ResMut<Assets<CooldownMaterial>> materials) =>
+		{
+			commands.Spawn()
+				.Insert(new Node { Width = Val.Px(40), Height = Val.Px(40) })
+				.Insert(BorderRadius.All(8))
+				.Insert(new BackgroundColor(UiColor.White))
+				.Insert(new MaterialNode<CooldownMaterial>
+				{
+					Material = materials.Value.Add(new CooldownMaterial { Color = Color.Black with { A = 0.7f }, Left = 0.25f }),
+				});
+		})
+		.InStage(Stage.Startup).Build();
+		h.Frame();
+		h.Frame();
+		Assert.Empty(h.Errors);
+		// The last quarter of the turn, 30% of the white under it.
+		Assert.InRange(h.Pixel(10, 10).R, 76, 77);
+		Assert.Equal(255, h.Pixel(30, 10).R);
+		Assert.Equal(255, h.Pixel(10, 30).R);
+		Assert.Equal(0, h.Pixel(0, 0).R);
+	}
 }

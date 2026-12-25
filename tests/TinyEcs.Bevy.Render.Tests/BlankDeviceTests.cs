@@ -953,6 +953,7 @@ public sealed class BlankDeviceTests
 			_page = _h.Images.Add(Image.NewRenderTarget(128, 128));
 			app.AddPlugin(new UiRenderPlugin { DefaultFont = FontTests.Roboto, Target = where == UiTarget.Window ? default : new() { Image = _page } });
 			app.AddPlugin(new UiTextEditPlugin());
+			app.AddPlugin(new UiMaterialPlugin<DocExamples.CooldownMaterial> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.CooldownMaterial.Shader }) });
 			app.AddPlugin(new Material2dPlugin<DocExamples.StripeMaterial> { FragmentShader = _h.Shaders.Add(new Shader { ImportName = "test::stripes", Source = DocExamples.StripeMaterial.Shader }) });
 			app.AddPlugin(new MaterialPlugin<DocExamples.Stripes3d> { FragmentShader = _h.Shaders.Add(new Shader { Source = DocExamples.Stripes3d.Shader }) });
 
@@ -1117,6 +1118,7 @@ public sealed class BlankDeviceTests
 			Add(20, 40).Set(new UiImage { ImageData = photo });
 			Add(20, 40).Set(new UiImage { ImageData = new UiImageDraw { Image = picture, Fit = ImageFit.Stretch with { Slice = 1 } } });
 			Add(20, 60).Set(new UiCustom { Data = _painter });
+			Add(20, 60).Set(new MaterialNode<DocExamples.CooldownMaterial> { Material = Assets<DocExamples.CooldownMaterial>().Add(new() { Left = 0.5f }) });
 			var field = Add(20, 80).Set(new Text("Field")).Set(new TextFont { Size = 16 }).Set(new TextInput()).Set(new EditableText()).Set(new Interaction());
 			_h.App.GetResource<InputFocus>().Entity = field.ID;
 		}
