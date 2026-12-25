@@ -715,7 +715,7 @@ float? free = velocity == Vector2.Zero ? null       // a cast needs a direction
   entity: `new Aabb3d(aabb.Center, aabb.HalfExtents).TransformedBy(...)`, scaled before. For hits of the triangles see `MeshRayCast` in [render.md](render.md).
 
 It is no physics: nothing keeps things apart. The shapes to draw or to ask (Bevy's primitives) have no `aabb_2d` here.
-Not as in Bevy: `ClosestPoint` of a circle or a sphere is right wherever its center is; Bevy 0.20 gives the right point only for one at the origin.
+Not as in Bevy: `BoundingSphere.ClosestPoint` is right wherever the center is; Bevy 0.20 gives the right point only for a sphere at the origin.
 
 ## Component bundles
 
