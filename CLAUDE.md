@@ -460,7 +460,7 @@ dotnet test tests/TinyEcs.Bevy.Render.Tests
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender                        # the scene
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --stress 100000     # frame times; also --frames N
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender -- --frames 60 --screenshot out.png --scale 1.5
-dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof, --size 1920x1080, --gizmos
+dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d                      # 3D; the same options, and --model x.glb, --sky x.hdr, --effects sky,bloom,ssao,taa,motion-blur,dof,air,shafts,rect,probes, --sun 2, --size 1920x1080, --gizmos
 dotnet run -c Release -f net10.0 --project samples/TinyEcsRender3d -- --stress 1000 --lights 1000 --range 5    # what each step takes; also --still, --characters 1000
 ```
 With `--screenshot` the 3D sample has a fixed clock: the same frame gives the same picture.
