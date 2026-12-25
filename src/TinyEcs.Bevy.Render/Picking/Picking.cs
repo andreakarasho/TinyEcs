@@ -182,6 +182,8 @@ public sealed class PickingSettings
 	/// <summary>How long after a press or a click the next press of an entity still counts on: 500 ms. By <see cref="Time.Real"/>, also while the game is paused. <c>SdlWindowPlugin</c> moves it; a
 	/// host of your own has to.</summary>
 	public TimeSpan MultiClickInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+	/// <summary>How far the pointer has to be from where a button went down, along X or along Y, for a drag to start, in logical pixels: 0, so that any movement starts one.</summary>
+	public float DragThreshold { get; set; }
 }
 
 /// <summary>The sets of <see cref="PickingPlugin.PickingStage"/>, in this order.</summary>

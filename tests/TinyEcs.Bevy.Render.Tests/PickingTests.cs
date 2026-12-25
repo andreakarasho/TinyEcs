@@ -31,7 +31,7 @@ public class PickingTests
 		Log<PointerMove>(e => $"move {e.Delta.X}");
 		Log<PointerPress>(e => $"press {e.Button} {e.Count}");
 		Log<PointerRelease>(e => $"release {e.Button}");
-		Log<PointerClick>(e => $"click {e.Button} {e.Count} {e.Duration.TotalMilliseconds}");
+		Log<PointerClick>(e => $"click {e.Button} {e.Count} {e.Duration.TotalMilliseconds}{(e.WasDragged ? " dragged" : "")}");
 		Log<PointerCancel>(e => $"cancel {e.Button}");
 		Log<PointerDragStart>(_ => "dragstart");
 		Log<PointerDrag>(e => $"drag {e.Delta.X} {e.Distance.X}");
@@ -190,6 +190,32 @@ public class PickingTests
 	}
 
 	[Fact]
+	public void DragsFromAThresholdOn()
+	{
+		_app.GetResource<PickingSettings>().DragThreshold = 5;
+		var box = Spawn("box");
+		Frame(box);
+		_down = MouseButtons.Left;
+		Frame(box);
+		_at = new(4, -4);
+		Assert.Equal(["box: move 4"], Frame(box));
+		_at = new(5, -4);
+		Assert.Equal(["box: dragstart", "box: drag 5 5", "box: move 1"], Frame(box));
+		// Back at the press it goes on.
+		_at = new(0, 0);
+		Assert.Equal(["box: drag -5 0", "box: move -5"], Frame(box));
+		_down = 0;
+		Assert.Equal(["box: click Primary 1 400 dragged", "box: release Primary", "box: dragend 0"], Frame(box));
+
+		_down = MouseButtons.Left;
+		Frame(box);
+		_at = new(0, 4);
+		Frame(box);
+		_down = 0;
+		Assert.Equal(["box: click Primary 2 200", "box: release Primary"], Frame(box));
+	}
+
+	[Fact]
 	public void DragsAndDrops()
 	{
 		var (box, zone) = (Spawn("box"), Spawn("zone"));
@@ -225,7 +251,7 @@ public class PickingTests
 		Assert.Equal(["box: dragstart", "zone: dragstart", "box: dragenter zone", "zone: dragenter box", "box: drag 1 1", "zone: dragover box", "zone: drag 1 1", "box: dragover zone", "box: move 1", "zone: move 1"], Frame(box, zone));
 		Assert.Equal(["zone: out", "zone: leave", "zone: dragleave box"], Frame(box));
 		_down = default;
-		Assert.Equal(["box: click Primary 1 300", "box: release Primary", "box: dragend 1", "box: drop zone", "zone: dragend 1", "box: dragleave zone"], Frame(box));
+		Assert.Equal(["box: click Primary 1 300 dragged", "box: release Primary", "box: dragend 1", "box: drop zone", "zone: dragend 1", "box: dragleave zone"], Frame(box));
 	}
 
 	[Fact]
@@ -404,6 +430,7 @@ public class PickingTests
 			heard.Append(frame).Append('|').AppendJoin(',', log).Append('\n');
 		}
 		Assert.True(wasLost);
-		Assert.Equal((16942, "5839DEDE7CBA701D"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString())))[..16]));
+		// Clicks tell only since then whether they were dragged.
+		Assert.Equal((16942, "5839DEDE7CBA701D"), (events, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(heard.ToString().Replace(" dragged", ""))))[..16]));
 	}
 }
