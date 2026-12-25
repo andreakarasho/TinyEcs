@@ -16,10 +16,12 @@ internal static class WholeScene
 {
 	public const int Size = 128;
 
+	private static readonly AnimationTargetId Shines = AnimationTargetId.FromNames("shines");
+
 	/// <param name="device">As for a <see cref="RenderHarness"/>.</param>
 	/// <param name="hasEffects">Bloom, and with it <see cref="Hdr"/>, for the camera with the sky and that of the sprites, FXAA and blurs for the first, all four effects of a prepass for the one from above, and a mask that moves by itself: what takes passes of its own.</param>
 	/// <param name="workers">Threads beside the caller. They get all that can be done in parts, as if it were much.</param>
-	/// <param name="hasJoints">Whether it has the bars and the faces.</param>
+	/// <param name="hasJoints">Whether it has the bars and the faces, and with them the animations: also of a light and a sprite.</param>
 	public static RenderHarness Create(RenderDevice? device = null, bool hasEffects = true, int workers = 4, bool hasJoints = true)
 	{
 		var h = new RenderHarness(Size, Size, camera: false, plugins: app => app.AddPlugin(new PbrPlugin()), device: device, executor: new ThreadedSystemExecutor(workers));
@@ -58,9 +60,10 @@ internal static class WholeScene
 		Add(Mesh.Capsule3d(0.3f), new StandardMaterial { BaseColor = Color.Srgb(0.4f, 0.1f, 0.1f, 0.5f), AlphaMode = AlphaMode.Add }, new(-0.6f, 1, 1.6f));
 		Add(Mesh.Rectangle(2, 1.5f), new StandardMaterial { BaseColorTexture = screen, Unlit = true }, new(0, 2, -2));
 
+		var plays = 0ul;
 		if (hasJoints)
 		{
-			app.AddPlugin(new AnimationPlugin());
+			app.AddPlugin(new AnimatedComponentPlugin<PointLight>()).AddPlugin(new AnimatedComponentPlugin<Sprite>());
 			// The clock of the harness stands.
 			app.GetResource<Time>().Frame = 1f / 64;
 			var id = AnimationTargetId.FromNames("bends");
@@ -68,10 +71,12 @@ internal static class WholeScene
 			clip.AddCurve(id, AnimationCurve.Rotation([0, 1, 2], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1), Quaternion.Identity]));
 			var smiles = AnimationTargetId.FromNames("smiles");
 			clip.AddCurve(smiles, AnimationCurve.Weights([0, 1, 2], [0, 0, 0, 1, 0.5f, 0, 0, 0, 0], 3));
+			clip.AddCurve(Shines, AnimationCurve.Field(new AnimatedField<PointLight, float>((ref PointLight light) => ref light.Intensity), [0, 1, 2], [50_000, 100_000, 50_000]).Eased(EaseFunction.SineInOut));
+			clip.AddCurve(Shines, AnimationCurve.Field(new AnimatedField<Sprite, Color>((ref Sprite sprite) => ref sprite.Color), [0, 1, 2], [Color.White, Color.Red, Color.White]));
 			var graph = AnimationGraph.FromClip(app.GetResource<Assets<AnimationClip>>().Add(clip), out var node);
 			AnimationPlayer player = new();
 			player.Play(node).Repeat();
-			var plays = world.Entity().Set(player).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).ID;
+			plays = world.Entity().Set(player).Set(new AnimationGraphHandle { Graph = app.GetResource<Assets<AnimationGraph>>().Add(graph) }).ID;
 			SkinnedMesh Bends(Vector3 at)
 			{
 				var skin = SkinScene.Skin(world, new() { Translation = at, Scale = new(0.6f) });
@@ -90,7 +95,7 @@ internal static class WholeScene
 		Add<StandardMaterial>(Mesh.Cuboid(), Color.Green, new(-2, 5, 5.5f));
 
 		world.Entity().Set(Transform.FromXYZ(-3, 5, 4).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new DirectionalLight { Illuminance = 2000, ShadowMapsEnabled = true });
-		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true });
+		world.Entity().Set(Transform.FromXYZ(1.5f, 2.5f, 2)).Set(new PointLight { Intensity = 100_000, Color = Color.Srgb(1, 0.7f, 0.4f), ShadowMapsEnabled = true }).Set(Shines).Set(new AnimatedBy { Player = plays });
 		world.Entity().Set(Transform.FromXYZ(2.5f, 3, -1).LookingAt(Vector3.Zero, Vector3.UnitY)).Set(new SpotLight { Intensity = 300_000, Color = Color.Srgb(0.4f, 0.7f, 1), ShadowMapsEnabled = true });
 		// More than the 64 that there was room for once.
 		for (var i = 0; i < 100; i++)
@@ -115,7 +120,7 @@ internal static class WholeScene
 			app.AddSystem(() => world.Get<Transform>(mask).Translation.Z += frame++ % 20 < 10 ? 0.05f : -0.05f).InStage(Stage.Update).Build();
 		}
 
-		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) });
+		world.Entity().Set(Transform.FromXY(-50, -50)).Set(new Sprite { Image = photo, CustomSize = new(20, 20) }).Set(Shines).Set(new AnimatedBy { Player = plays });
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 1)).Set(Sprite.FromColor(Color.Green with { A = 0.5f }, new(20, 20)));
 		world.Entity().Set(Transform.FromXYZ(-44, -46, 2)).Set(new Text2d("2D\ntext") { Font = app.GetResource<Assets<Font>>().Add(FontTests.Roboto), FontSize = 12, Justify = Justify.Center });
 		app.GetResource<GizmoConfigStore>().Group<AabbGizmoConfigGroup>().DrawAll = true;

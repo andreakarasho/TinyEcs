@@ -1,13 +1,13 @@
 # Animation
 
-Models that walk, run and go from one to the other smoothly, and any other entity that moves by curves: a sprite, a door, a lamp, a camera.
+Models that walk, run and go from one to the other smoothly, and any other entity that moves by curves: a sprite, a door, a camera, the [light of a lamp or a box of the UI](#any-other-component).
 Names and defaults follow Bevy 0.20; [where it differs](#differences-from-bevy) is listed below. `samples/TinyEcsRender3d` has a figure that walks, waves and smiles while it does, blinks, breathes and leaves footprints, made in code, and plays the animations of a glTF file.
 
 ## Project requirements
 
 | Project | Holds | Targets |
 |---|---|---|
-| `TinyEcs.Bevy.Animation` | Clips, graphs and players, which move `Transform`s and the [weights of faces](#faces); no renderer | .NET 10.0 / 11.0 |
+| `TinyEcs.Bevy.Animation` | Clips, graphs and players, which move `Transform`s, the [weights of faces](#faces) and [any other component](#any-other-component); no renderer | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Pbr` | `SkinnedMesh` and `MeshMorphWeights`: draws a mesh that joints bend, and one that shows expressions | .NET 10.0 / 11.0 |
 | `TinyEcs.Bevy.Gltf` | Reads both from glTF files | .NET 10.0 / 11.0 |
 
@@ -280,12 +280,20 @@ struct Dust;
 
 The event may be any struct. `Dust` is a component of yours, here with nothing to see yet. For one character alone there is `Observe<On<Footstep>>` of its entity. An event does not go up to the parents.
 
+When it matters which part of the figure it was, give the event a target. Observers get the entity that the clip moves as that:
+
+```csharp
+walk.AddEventToTarget(knight.Targets("LeftFoot")[0], 0.1f, new Footstep { IsLeft = true });
+```
+
+It comes for each entity with that `AnimationTargetId` and an `AnimatedBy` that names the player, and for none that a [mask](#a-part-of-the-body) of the node leaves alone. Such an entity needs no `Transform`.
+
 - **They run in `Stage.PostUpdate` after `TransformSystems.Propagate`**, beside no other system and on the thread that calls `app.Update()`, and see the `GlobalTransform`s of the pose of this frame. What they spawn, insert or despawn is there at the end of the stage. So a new entity is first drawn in the next frame, and a character that is despawned still gets the
   other events of this frame.
 - **Each event comes once in a frame at most for each node that plays its clip**, also when the frame is longer than the clip: a pause of the program is not followed by a volley of steps. Two nodes of one clip both trigger it, and of a walk that is mixed with a run each triggers its own steps.
 - In the order in which the animation passes them, also backwards; those of the same time in the order in which they were added. What lies at the end comes when it gets there, and what lies at 0 when it begins and each time it goes round.
 - What ended has given what lies at its end. When it goes on from there by `Repeat()`, forwards or backwards, that does not come again; after `SeekTo`, `Replay` and `Start` it does.
-- Nothing comes from what is paused, finished or stopped, for times that `SeekTo` jumps over, or without a part, when its weight or that of a blend above is 0. What fades out triggers until the fade is over, and what is masked triggers too.
+- Nothing comes from what is paused, finished or stopped, for times that `SeekTo` jumps over, or without a part, when its weight or that of a blend above is 0. What fades out triggers until the fade is over, and what is masked triggers too, but for events with a target.
 - An event after the end makes the clip longer, which holds its last pose until then. A `Duration` that you set shorter silences what comes after it.
 
 ## Clips made in code
@@ -314,7 +322,7 @@ app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<As
 .InStage(Stage.Startup).Build();
 ```
 
-- A curve moves the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces), and overwrites what was there. The first three are relative to the parent. Put the coin below a parent to place it.
+- These curves move the `Translation`, `Rotation` or `Scale` of a `Transform`, or the [weights of a face](#faces). Those of [any other component](#any-other-component) come below. A curve overwrites what was there. The first three are relative to the parent. Put the coin below a parent to place it.
 - The times are seconds, not below 0, and grow. `Interpolation.Linear` is the default, and turns the short way round. `Step` holds each value until the next. `CubicSpline` takes three values for each key, as in glTF: in-tangent, value, out-tangent. What is no curve throws an
   `ArgumentException` that says where.
 - Before its first key a curve has its first value, after its last key the last.
@@ -334,6 +342,83 @@ app.AddSystem((Query<Data<Transform, GltfName>> nodes) =>
 ```
 
 That is for what an animation moves in each frame, as it then begins with the pose of the animation. Of anything else the turns would add up.
+
+## Any other component
+
+A curve can move any field of any component: the light of a lamp, the colour of a sprite, the width of a box of the UI, a number of your own. An `AnimatedField` names it, and the app gets an `AnimatedComponentPlugin` for each type of component:
+
+```csharp
+app.AddPlugin(new AnimatedComponentPlugin<PointLight>());
+
+app.AddSystem((Commands commands, ResMut<Assets<AnimationClip>> clips, ResMut<Assets<AnimationGraph>> graphs) =>
+{
+    AnimatedField<PointLight, float> intensity = new((ref PointLight light) => ref light.Intensity);
+    AnimatedField<PointLight, Color> color = new((ref PointLight light) => ref light.Color);
+
+    var id = AnimationTargetId.FromNames("Lamp");
+    var clip = new AnimationClip();
+    clip.AddCurve(id, AnimationCurve.Field(intensity, [0, 1, 2], [0, 800_000, 0]).Eased(EaseFunction.SineInOut));
+    clip.AddCurve(id, AnimationCurve.Field(color, [0, 2], [Color.Red, Color.White]));
+
+    var graph = AnimationGraph.FromClip(clips.Value.Add(clip), out var node);
+    AnimationPlayer player = new();
+    player.Play(node).Repeat();
+
+    var lamp = commands.Spawn()
+        .Insert(new PointLight())
+        .Insert(new AnimationGraphHandle { Graph = graphs.Value.Add(graph) })
+        .Insert(player)
+        .Insert(id);
+    lamp.Insert(new AnimatedBy { Player = lamp.Id });
+})
+.InStage(Stage.Startup).Build();
+```
+
+All that is said above holds for these too: [weights](#several-at-once), fades, [masks](#a-part-of-the-body) and [what is added](#on-top-of-others). Each field is mixed by itself. The entity needs no `Transform`.
+
+- **What a field can be:** `float`, `Vector2`, `Vector3`, `Vector4`, `Quaternion`, and a struct of up to four `float`s and nothing else that says so with the interface `IAnimatable`, as both `Color`s do. It may lie in a struct of the component: `(ref Node node) => ref node.Width.Value`. Colours are mixed as they are stored, in sRGB.
+- **For anything else** give a function that reads it as one of these and one that writes it:
+
+  ```csharp
+  static readonly AnimatedField<TextFont, float> FontSize = new(font => font.Size, (ref TextFont font, float size) => font.Size = (ushort)size);
+  static readonly AnimatedField<Sprite, float> Frame = new(sprite => sprite.Atlas?.Index ?? 0, (ref Sprite sprite, float index) => sprite.Atlas = sprite.Atlas!.Value with { Index = (int)index });
+  ```
+
+  They run on several threads at once, so they touch nothing but the component. Make such a field **once** and use it in all clips: two that were written twice are two properties, which are not mixed. What was made of `ref` may be made anew each time.
+  For what is on or off use `Interpolation.Step` and write `value > 0.5f`.
+- **`Changed<T>` sees it**, in the same frame, and only when the value is another one than before. So a box of the UI is [laid out anew](ui.md#the-relayout-gate) while it moves, and not while an animation holds its last pose. This is not so for a `Transform` and for `MorphWeights`.
+- Without the plugin nothing moves, which is reported once. An entity that does not have the component is left alone. *Silent.*
+- Do not move a field and a part of it, or the `Translation` of a `Transform` by both kinds of curve: which one is written last is not said.
+
+### What is in an asset
+
+A clip moves components, so it cannot move the colour of a material, in Bevy neither. Let it move a component of yours, and write from that into the asset:
+
+```csharp
+app.AddPlugin(new AnimatedComponentPlugin<Heat>());
+
+app.AddSystem((Query<View<Heat, MeshMaterial3d<StandardMaterial>>, Changed<Heat>> irons, ResMut<Assets<StandardMaterial>> materials) =>
+{
+    foreach (var (_, heat, material) in irons)
+        materials.Value.GetMut(material.Ref.Material).Emissive = new Vector3(1, 0.2f, 0) * heat.Ref.Value;
+})
+.InStage(Stage.PostUpdate).After(AnimationSystems.Animate).Build();
+
+struct Heat { public float Value; }
+```
+
+All that share the material glow with it: give what glows by itself a material of its own. `Changed` saves the work, and the way to the GPU, for what stands still.
+
+## Easings and splines
+
+`Eased` lets a curve go from each key to the next as an [`EaseFunction`](bevy.md#curves) says, for all kinds of curves. With two keys it is an `EasingCurve`. A `CubicCurve` gives the keys of a curve with `ToKeys`, here for a camera that takes four seconds for its way:
+
+```csharp
+var road = CubicCurve.CatmullRom<Vector3>([new(0, 1, 9), new(5, 2, 5), new(9, 1, 0)]);
+float[] times = [0, 1, 4];   // when it is at each point
+clip.AddCurve(id, AnimationCurve.Translation(times, road.ToKeys(times), Interpolation.CubicSpline));
+clip.AddCurve(id, AnimationCurve.Rotation([0, 4], [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.5f)]).Eased(EaseFunction.CubicInOut));
+```
 
 ## Meshes with joints
 
@@ -539,6 +624,7 @@ They are in `knight.Animations` and in the graph of the knight then, beside its 
 9. *Is it left out by a [mask](#a-part-of-the-body)?* Of the node, or of one above it. *Silent.*
 10. *Is it added, and holds one pose?* That is no difference to itself: see [`RelativeTo`](#on-top-of-others). *Silent.*
 11. *Is it a [face](#faces)?* Without a `MeshMorphWeights` beside the `Mesh3d` the `MorphWeights` move nothing. The entity with the weights needs a `Transform`, the `AnimationTargetId` and the `AnimatedBy`, not each of the meshes that show them. *Silent.* A mesh for whose targets the GPU has no room stays at rest, which is reported.
+12. *Is it [another component](#any-other-component)?* A missing `AnimatedComponentPlugin` is reported. When only one of two mixed animations counts, they have two fields made of functions that were written twice. *Silent.*
 
 When an [event](#events) does not come: is the observer one of `On<T>`, does its animation have a weight above 0, and is it not after the `Duration`? *Silent.*
 
@@ -586,8 +672,8 @@ What the same characters cost more when they do more than walk, measured when th
 14. *Masks* are set with one method, `SetMask`. Bevy has several, and makes nodes with a mask.
 15. *Events without a part.* An animation with a weight of 0, its own or of a blend above, triggers nothing. In Bevy it does.
 16. *Events at the end* come once when an animation ends there and goes on. Bevy triggers them twice.
-17. *Events are for the player* alone. Bevy has some for a target too: put into the event which foot it is.
-18. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it.
+17. *Which components clips move* has to be said, with an `AnimatedComponentPlugin` for each: the scheduler asks what a system writes. In Bevy it is found when the clip is played. There an `AnimatedField` is made by a macro, `animated_field!`.
+18. *`Changed<Transform>`* does not see what an animation moves: it writes in place, as a write through `.Ref` does. Compare with the last value if you need it. That of [any other component](#any-other-component) does, and only when the value is another one: in Bevy each frame of an animation is a change.
 19. *`MorphWeights`* lie in `TinyEcs.Bevy`, beside `Transform`, so that animations need no renderer. There may be more than 256 of them. Each entity has its own, as with the player.
 20. *`MeshMorphWeights`* without a `Reference` shows the weights of its own entity. In Bevy it can hold weights itself; here they are always in a `MorphWeights`.
 21. *`Mesh.MorphTargets`* is a list of targets, each with a name and arrays of its own that may be null. In Bevy all differences are one flat list, and the names lie apart. `ComputeMorphNormals`, and `Gltf.MorphTarget`, which finds an expression by its name, are not in Bevy.
@@ -596,4 +682,4 @@ What the same characters cost more when they do more than walk, measured when th
 
 ## What is not there yet
 
-Masks for single expressions, morph targets that change colours or UVs, lips that follow a sound, events that are tied to a joint, layers that cover what is below them by a share (a [weight](#a-part-of-the-body) does that), curves for anything but a `Transform` and the weights of a face, inverse kinematics, root motion, fitting an animation to another skeleton, graphs from files, and joints and faces of a `Mesh2d`.
+Masks for single expressions, morph targets that change colours or UVs, lips that follow a sound, layers that cover what is below them by a share (a [weight](#a-part-of-the-body) does that), functions of your own as curves, inverse kinematics, root motion, fitting an animation to another skeleton, graphs from files, and joints and faces of a `Mesh2d`.
