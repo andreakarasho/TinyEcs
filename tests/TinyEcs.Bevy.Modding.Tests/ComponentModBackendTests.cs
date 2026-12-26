@@ -424,7 +424,7 @@ public sealed class ComponentModBackendTests : IDisposable
         Assert.Equal(0, app.GetResource<CmClock>().Value);
     }
 
-    // The std of Rust 1.100 imports `exit-with-code` of wasi:cli/exit, which Wasmtime 39 lacks.
+    // The std of Rust 1.100 imports `exit-with-code` of wasi:cli/exit, unlike that of 1.99.
     [Fact]
     public void A_guest_built_with_rust_1_100_loads_and_runs()
     {
@@ -467,7 +467,7 @@ public sealed class ComponentModBackendTests : IDisposable
         finally { Console.SetOut(stdout); }
 
         Assert.Contains("system 'watch' 'component-guest' failed", output.ToString());
-        Assert.Contains("the mod called exit", output.ToString());
+        Assert.Contains($"Exited with i32 exit status {(code > 255 ? 1 : code)}\n", output.ToString());
         Assert.DoesNotContain("'other' failed", output.ToString());
         Assert.Equal(2, app.GetResource<CmProbe>().Runs);
         Assert.Equal(3, app.GetResource<CmBeats>().Value);
