@@ -30,6 +30,7 @@
        fixtures/component-guest. -->
   <ItemGroup>
     <None Include="fixtures\component_guest.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\component_guest.wasm" />
+    <None Include="fixtures\component_guest_rust_1_100.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\component_guest_rust_1_100.wasm" />
     <None Include="fixtures\component_guest_missing_export.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\component_guest_missing_export.wasm" />
   </ItemGroup>
 

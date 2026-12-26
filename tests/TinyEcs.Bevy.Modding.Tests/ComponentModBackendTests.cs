@@ -85,12 +85,12 @@ public sealed class ComponentModBackendTests : IDisposable
 
     public ComponentModBackendTests() => InstallFixture("component_guest.wasm");
 
-    private void InstallFixture(string file)
+    private void InstallFixture(string file, string name = "component-guest")
     {
-        var dir = Path.Combine(_modFolder, "component-guest");
+        var dir = Path.Combine(_modFolder, name);
         Directory.CreateDirectory(dir);
         File.Copy(Path.Combine(AppContext.BaseDirectory, "fixtures", file), Path.Combine(dir, "mod.wasm"), overwrite: true);
-        File.WriteAllText(Path.Combine(dir, "mod.json"), """{ "name": "component-guest", "version": "0.1.0", "wasm": "mod.wasm" }""");
+        File.WriteAllText(Path.Combine(dir, "mod.json"), $$"""{ "name": "{{name}}", "version": "0.1.0", "wasm": "mod.wasm" }""");
     }
 
     public void Dispose()
@@ -422,6 +422,55 @@ public sealed class ComponentModBackendTests : IDisposable
         Assert.Contains(message, output.ToString());
         Assert.Equal(1, app.GetResource<CmProbe>().Runs); // its set-resource was discarded
         Assert.Equal(0, app.GetResource<CmClock>().Value);
+    }
+
+    // The std of Rust 1.100 imports `exit-with-code` of wasi:cli/exit, which Wasmtime 39 lacks.
+    [Fact]
+    public void A_guest_built_with_rust_1_100_loads_and_runs()
+    {
+        InstallFixture("component_guest_rust_1_100.wasm");
+        var app = NewApp();
+        app.RunStartup();
+        app.Update();
+        app.Update();
+
+        var info = Assert.Single(app.GetResource<ModControl>().Mods);
+        Assert.True(info.Enabled, info.LastError);
+        Assert.Equal("", info.LastError);
+        Assert.Equal(102, app.GetResource<CmScore>().Value);
+        Assert.Equal(2, app.GetResource<CmBeats>().Value);
+    }
+
+    // Up to 255 a guest exits through `exit-with-code`, above through `exit`. Either ends its
+    // call as a trap does: the process and the other mod, which ignores the poke, go on.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(256)]
+    public void A_mod_that_exits_ends_only_its_own_call(int code)
+    {
+        InstallFixture("component_guest_rust_1_100.wasm");
+        InstallFixture("component_guest.wasm", "other");
+        var app = NewApp();
+        app.RunStartup();
+        app.Update();
+
+        Poke(app, 100 + code);
+        var output = new StringWriter();
+        var stdout = Console.Out;
+        Console.SetOut(output);
+        try
+        {
+            app.Update();
+            app.Update();
+        }
+        finally { Console.SetOut(stdout); }
+
+        Assert.Contains("system 'watch' 'component-guest' failed", output.ToString());
+        Assert.Contains("the mod called exit", output.ToString());
+        Assert.DoesNotContain("'other' failed", output.ToString());
+        Assert.Equal(2, app.GetResource<CmProbe>().Runs);
+        Assert.Equal(3, app.GetResource<CmBeats>().Value);
     }
 
     // A component whose `setup` declares a system it doesn't export (the fixture built
