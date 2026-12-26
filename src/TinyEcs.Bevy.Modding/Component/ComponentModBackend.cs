@@ -65,6 +65,7 @@ internal sealed unsafe class ComponentModBackend : IModBackend
         _pathLookup = _paths.GetAlternateLookup<ReadOnlySpan<char>>();
         Linker = new Cm.Linker(Engine);
         Linker.AddWasiP2();
+        DefineExit();
         DefineEcs();
 
         if (hostImports.Count > 0)
@@ -119,6 +120,22 @@ internal sealed unsafe class ComponentModBackend : IModBackend
         _paths[s] = s;
         return s;
     }
+
+    // ── wasi:cli/exit ─────────────────────────────────────────────────────────
+
+    // Wasmtime 39 defines wasi:cli/exit without `exit-with-code`, which the std of Rust 1.100
+    // imports. This newer version stands beside its own: the linker gives a guest the version
+    // it asks for, or else the newest 0.2, so ours needs `exit` too.
+    private void DefineExit()
+    {
+        using var exit = Linker.DefineInstance("wasi:cli/exit@0.2.12");
+        exit.DefineFunction("exit", Exit);
+        exit.DefineFunction("exit-with-code", Exit);
+    }
+
+    // Traps: only the guest call ends.
+    private static void Exit(object? state, Cm.ComponentCallResults args, Cm.ComponentValue* results, Cm.StoreContext cx)
+        => throw new InvalidOperationException("the mod called exit");
 
     // ── tinyecs:modding/ecs host side ─────────────────────────────────────────────
 

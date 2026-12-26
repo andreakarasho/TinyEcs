@@ -140,7 +140,7 @@ mod fixture {
 
         // Reports each run into test/probe: how many runs so far, whether the knob was
         // unchanged since the value `get` last returned, the rows and pokes seen.
-        // Poke 13 / 14 set a read-only / unknown resource (both trap).
+        // Poke 13 / 14 set a read-only / unknown resource (both trap), 100 + n exits with n.
         fn watch(cmds: Commands, watched: Query, knob: Res, pokes: Events) {
             let runs = WATCH_RUNS.fetch_add(1, Ordering::Relaxed) + 1;
             let unchanged = knob.unchanged();
@@ -155,6 +155,7 @@ mod fixture {
                 match s32_at(p, 0) {
                     13 => values::set_resource(&cmds, "test/clock", &enc_s64(1)),
                     14 => values::set_resource(&cmds, "test/nope", &[]),
+                    n @ 100.. => std::process::exit(n - 100),
                     _ => {}
                 }
             }
