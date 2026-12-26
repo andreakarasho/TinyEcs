@@ -102,7 +102,7 @@ public sealed class ComponentModBackendTests : IDisposable
     private readonly List<string> _lowered = new();
     private static readonly Wasmtime.ByteVector FieldV = Wasmtime.ByteVector.Constant("v");
 
-    private App NewApp(bool posReadOnly = false, bool typedTriggers = true)
+    private App NewApp(bool posReadOnly = false, bool typedTriggers = true, ModBinaryWrite<CmPoke>? writePoke = null)
     {
         var reg = new ModComponentRegistry()
             .Component("test/pos", new ModComponent<CmPos>(readOnly: posReadOnly), CmCodecs.WriteXY, CmCodecs.ReadXY)
@@ -116,7 +116,7 @@ public sealed class ComponentModBackendTests : IDisposable
             .Event<CmPing>("test/ping", CmCodecs.WritePing, CmCodecs.ReadPing)
             .Component("test/watched", new ModComponent<CmWatched>(), CmCodecs.WriteWatched, CmCodecs.ReadWatched)
             .Resource("test/knob", new ModResource<CmKnob>(), CmCodecs.WriteKnob, CmCodecs.ReadKnob)
-            .Event<CmPoke>("test/poke", CmCodecs.WritePoke, CmCodecs.ReadPoke)
+            .Event<CmPoke>("test/poke", writePoke ?? CmCodecs.WritePoke, CmCodecs.ReadPoke)
             .Resource("test/clock", new ModResource<CmClock>(readOnly: true), CmCodecs.WriteClock, CmCodecs.ReadClock)
             .Resource("test/probe", new ModResource<CmProbe>(), CmCodecs.WriteProbe, CmCodecs.ReadProbe)
             .Resource("test/beats", new ModResource<CmBeats>(), CmCodecs.WriteBeats, CmCodecs.ReadBeats);
@@ -424,7 +424,35 @@ public sealed class ComponentModBackendTests : IDisposable
         Assert.Equal(0, app.GetResource<CmClock>().Value);
     }
 
-    // The std of Rust 1.100 imports `exit-with-code` of wasi:cli/exit, which Wasmtime 39 lacks.
+    // The host has no way to take an observer away, so the one of the first load serves them all.
+    [Fact]
+    public void An_event_is_read_once_after_reloads_and_not_at_all_after_an_unload()
+    {
+        var reads = 0;
+        var app = NewApp(writePoke: (in CmPoke v, IBufferWriter<byte> w) => { reads++; CmCodecs.WritePoke(v, w); });
+        app.RunStartup();
+        app.Update();
+        var control = app.GetResource<ModControl>();
+        for (var i = 0; i < 5; i++)
+        {
+            control.Reload(0);
+            app.Update();
+        }
+
+        Poke(app, 1);
+        app.Update();
+        app.Update();
+        Assert.Equal(1, app.GetResource<CmProbe>().Pokes);
+        Assert.Equal(1, reads);
+
+        control.Unload(0);
+        app.Update();
+        Poke(app, 1);
+        app.Update();
+        Assert.Equal(1, reads);
+    }
+
+    // The std of Rust 1.100 imports `exit-with-code` of wasi:cli/exit, unlike that of 1.99.
     [Fact]
     public void A_guest_built_with_rust_1_100_loads_and_runs()
     {
@@ -467,7 +495,7 @@ public sealed class ComponentModBackendTests : IDisposable
         finally { Console.SetOut(stdout); }
 
         Assert.Contains("system 'watch' 'component-guest' failed", output.ToString());
-        Assert.Contains("the mod called exit", output.ToString());
+        Assert.Contains($"Exited with i32 exit status {(code > 255 ? 1 : code)}\n", output.ToString());
         Assert.DoesNotContain("'other' failed", output.ToString());
         Assert.Equal(2, app.GetResource<CmProbe>().Runs);
         Assert.Equal(3, app.GetResource<CmBeats>().Value);

@@ -19,8 +19,8 @@ namespace TinyEcs.Bevy.Modding;
 internal enum ModParamKind { Commands, Query, Res, ResMut, Events }
 
 /// Events of one type sent since the owning system's last run (an Events param). A
-/// host global observer registered when the param is declared pushes into Pending;
-/// each run swaps Pending into Current.
+/// host global observer pushes into Pending (ModHostContext.AddEventBuffer); each run
+/// swaps Pending into Current.
 internal sealed class ModEventBuffer
 {
     // A guest that never runs (disabled, idle) must not grow this forever.
@@ -29,16 +29,11 @@ internal sealed class ModEventBuffer
     // Each event's value (Encoding.Typed).
     public readonly List<byte[]> Pending = new();
     public readonly List<byte[]> Current = new();
-    // Set on reload: the old host observer can't be unregistered, so it keeps firing
-    // into a buffer nobody reads anymore.
-    public bool Dead;
 
     public int Count => Current.Count;
 
     public void Push(ReadOnlySpan<byte> value)
     {
-        if (Dead)
-            return;
         if (Pending.Count == Cap)
             Pending.RemoveAt(0);
         Pending.Add(value.ToArray());
@@ -277,8 +272,9 @@ public sealed class ModHostContext
     // Union of the PacketObservers' id sets — ModPacketChain's cheap pre-check: 256
     // bits per direction, Incoming words 0..3, Outgoing 4..7. Cleared on reload.
     internal readonly ulong[] PacketInterest = new ulong[8];
-    // Every Events-param buffer this mod's setup wired; marked Dead on reload.
-    internal readonly List<ModEventBuffer> EventBuffers = new();
+    // The Events-param buffers of the mod's setup, by event path. A host observer can't be
+    // unregistered, so each path has one, which a reloaded mod uses again.
+    private readonly Dictionary<string, List<ModEventBuffer>> _eventBuffers = new();
     internal readonly List<ModSystemSpec> Systems = new();
     // Systems bucketed by stage so the per-frame runner does a dict lookup
     // instead of scanning every system and filtering. Populated in AddSystems;
@@ -290,6 +286,31 @@ public sealed class ModHostContext
     // Packet observers in declaration order — never wired to host observers; the
     // packet chain calls them directly.
     internal readonly List<ModObserverSpec> PacketObservers = new();
+
+    internal ModEventBuffer AddEventBuffer(string path)
+    {
+        if (!_eventBuffers.TryGetValue(path, out var buffers))
+        {
+            buffers = new();
+            if (App != null)
+                Registry.BinaryEvent(path).Observe(App, () => buffers.Count > 0, (_, value) =>
+                {
+                    foreach (var b in buffers)
+                        b.Push(value);
+                });
+            _eventBuffers[path] = buffers;
+        }
+        var buffer = new ModEventBuffer();
+        buffers.Add(buffer);
+        return buffer;
+    }
+
+    // The mod reloads or goes: nobody reads its buffers any more.
+    internal void ClearEventBuffers()
+    {
+        foreach (var buffers in _eventBuffers.Values)
+            buffers.Clear();
+    }
 
     internal void AddObserver(ModObserverSpec spec)
     {
@@ -378,18 +399,11 @@ internal struct SystemImpl
     public void AddRes(string path, bool mutable)
         => Spec.Params.Add(new ModParam { Kind = mutable ? ModParamKind.ResMut : ModParamKind.Res, TypePath = path });
 
-    // The buffer is filled by a host global observer on the event, wired here.
     public void AddEvents(ModHostContext ctx, string path)
         => Spec.Params.Add(EventsParam(ctx, path));
 
     internal static ModParam EventsParam(ModHostContext ctx, string path)
-    {
-        var buffer = new ModEventBuffer();
-        if (ctx.App != null)
-            ctx.Registry.BinaryEvent(path).Observe(ctx.App, static () => true, (_, value) => buffer.Push(value));
-        ctx.EventBuffers.Add(buffer);
-        return new ModParam { Kind = ModParamKind.Events, TypePath = path, Events = buffer };
-    }
+        => new() { Kind = ModParamKind.Events, TypePath = path, Events = ctx.AddEventBuffer(path) };
 
     public void After(SystemImpl other) => Spec.After.Add(other.Spec.Name);
     public void Before(SystemImpl other) => Spec.Before.Add(other.Spec.Name);
