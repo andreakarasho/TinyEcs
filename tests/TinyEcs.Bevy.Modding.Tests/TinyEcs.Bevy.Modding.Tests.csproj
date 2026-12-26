@@ -34,4 +34,9 @@
     <None Include="fixtures\component_guest_missing_export.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\component_guest_missing_export.wasm" />
   </ItemGroup>
 
+  <!-- The one of PackedColumnTests; source + build.sh in fixtures/packed-guest. -->
+  <ItemGroup>
+    <None Include="fixtures\packed_guest.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\packed_guest.wasm" />
+  </ItemGroup>
+
 </Project>

@@ -20,6 +20,8 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
   with a converter when it has private fields, with a `MapEntities` when it names entities. No plugin calls these methods, as a NativeAOT program without scenes would carry them.
   A `DynamicWorld` keeps JSON and no values, so that instances share nothing; all values are read before the first entity is spawned. `WorldSerializationPlugin.SpawnAnew` lets a root replace its instance.
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
+- `src/TinyEcs.Bevy.Modding/` — WASM mods (README, "Modding"). Wasmtime converts each element of a list that crosses, so a mod takes a whole column as `list<u64>`: `ComponentModQuery.PackedColumn`, `SetPackedColumn`.
+  Its test mods are Rust crates in `tests/TinyEcs.Bevy.Modding.Tests/fixtures/`, each with a `build.sh`; the `.wasm` beside them is checked in.
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios

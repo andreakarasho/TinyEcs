@@ -20,6 +20,7 @@
 
 extern alias WasmtimeCm;
 
+using System.Buffers.Binary;
 using Cm = WasmtimeCm::Wasmtime;
 
 namespace TinyEcs.Bevy.Modding;
@@ -251,6 +252,64 @@ public readonly struct ComponentModQuery
         if (!Term(term, path, "set"))
             throw new InvalidOperationException($"set({term}): {path} is not a `mut` term");
         _mod.Commands.InsertBytes(entity, path, value);
+    }
+
+    /// Reading term `term`'s value of each live entity as one `list<u64>`, for a guest that
+    /// reads the whole column: Wasmtime converts a list element by element, and one of eight
+    /// bytes costs what one of a single byte does. Each value is its Encoding.Typed bytes,
+    /// little-endian, filled up with zeros to whole words; every value of `path` must take the
+    /// same number of bytes, so one with a string or a list has to go another way. Traps on
+    /// such a one and unless that term reads `path`.
+    public Cm.ComponentValue PackedColumn(int term, string path)
+    {
+        Term(term, path, "packed-column");
+        var codec = _mod.Ctx.Registry.Binary(path);
+        var world = World;
+        var ids = Entities;
+        var buf = _mod.Packed;
+        buf.Reset();
+        var size = 0;
+        for (var i = 0; i < ids.Length; i++)
+        {
+            var start = buf.WrittenSpan.Length;
+            if (!codec.TryWrite(world, ids[i], buf))
+                throw new InvalidOperationException($"packed column: entity {ids[i]} has no '{path}'");
+            var written = buf.WrittenSpan.Length - start;
+            if (i == 0)
+                size = written;
+            else if (written != size)
+                throw new InvalidOperationException($"packed column: the values of '{path}' differ in size ({size} and {written} bytes)");
+            buf.PadToWord();
+        }
+        var bytes = buf.WrittenSpan;
+        var list = new Cm.ListBuilder(bytes.Length / 8);
+        for (var i = 0; i < list.Length; i++)
+            list[i] = Cm.ComponentValue.CreateUInt64(BinaryPrimitives.ReadUInt64LittleEndian(bytes[(i * 8)..]));
+        return new Cm.ComponentValue(list, externallyOwned: true);
+    }
+
+    /// Queues a write-back of a whole column, laid out as PackedColumn gives it, in order with
+    /// the call's commands. A row that is equal to the entity's value by then is not written,
+    /// so it neither counts as changed nor runs an observer. Traps unless that term is a `mut`
+    /// term reading `path` and `words` has a value for each live entity.
+    public void SetPackedColumn(int term, string path, in Cm.ComponentValue words)
+    {
+        if (!Term(term, path, "set-packed-column"))
+            throw new InvalidOperationException($"set-packed-column({term}): {path} is not a `mut` term");
+        var ids = Entities;
+        var list = words.ToListBuilder();
+        var perRow = 0;
+        if (ids.Length > 0)
+        {
+            var buf = _mod.Packed;
+            buf.Reset();
+            _mod.Ctx.Registry.Binary(path).TryWrite(World, ids[0], buf);
+            buf.PadToWord();
+            perRow = buf.WrittenSpan.Length / 8;
+        }
+        if (list.Length != ids.Length * perRow)
+            throw new InvalidOperationException($"set-packed-column: '{path}' takes {perRow} word{(perRow == 1 ? "" : "s")} for each of {ids.Length} entities, not {list.Length} in all");
+        _mod.Commands.InsertColumn(path, ids, perRow, list);
     }
 
     private sealed class CountingWriter(System.Buffers.IBufferWriter<byte> inner) : System.Buffers.IBufferWriter<byte>

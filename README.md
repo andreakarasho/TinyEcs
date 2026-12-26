@@ -700,6 +700,50 @@ the current SDK"). A host that itself runs as a wasm guest (no embedded wasmtime
 relayed over the FlatBuffers wire in `abi/mod-abi.fbs` (`ModRelayBackend` + `ModAbiRunner`) to its
 native host, which runs the component mods.
 
+### Packed columns
+
+Wasmtime converts every element of a list that crosses between host and mod, and one of a single byte
+costs as much as one of eight. A mod that reads or writes a component of many entities is therefore
+several times faster with the whole column in one `list<u64>` than with a record, a list of bytes or a call
+for each entity. The game defines the two functions in its own interface:
+
+```wit
+interface columns {
+    use tinyecs:modding/ecs@0.1.0.{query, type-path};
+    read: func(q: borrow<query>, term: u8, path: type-path) -> list<u64>;
+    write: func(q: borrow<query>, term: u8, path: type-path, words: list<u64>);
+}
+```
+
+```csharp
+config.ComponentImports.Add(imports =>
+{
+    using var i = imports.DefineInstance("game:mod/columns@0.1.0");
+    i.DefineFunction("read", (_, args, results, cx) =>
+        results[0] = imports.Query(args[0].ToResourceRep(cx)).PackedColumn(args[1].ToByte(), args[2].ToStringValue()));
+    i.DefineFunction("write", (_, args, _, cx) =>
+        imports.Query(args[0].ToResourceRep(cx)).SetPackedColumn(args[1].ToByte(), args[2].ToStringValue(), args[3]));
+});
+```
+
+```rust
+// Two s32 in one word: x below, y above.
+let mut pos = columns::read(&movers, 0, "game:ent/position");
+for p in &mut pos {
+    let (x, y) = (*p as i32 + 1, (*p >> 32) as i32);
+    *p = x as u32 as u64 | (y as u32 as u64) << 32;
+}
+columns::write(&movers, 0, "game:ent/position", &pos);
+```
+
+- The rows are in the order of `query.entities`. Each is the value as the path's binary codec writes it,
+  little-endian, filled up with zeros to whole words: three `s32` take two words.
+- All values must take the same number of bytes. A component with a string or a list is refused.
+- A write needs a `mut` term and a value for every entity. A row that is equal to the entity's value is not
+  written, so it does not count as changed.
+
+`tests/TinyEcs.Bevy.Modding.Tests/fixtures/packed-guest` is a whole mod that uses them.
+
 > Requires `net10.0` or `net11.0` and the `external/wasmtime-dotnet` submodule
 > (`git submodule update --init --recursive`).
 
