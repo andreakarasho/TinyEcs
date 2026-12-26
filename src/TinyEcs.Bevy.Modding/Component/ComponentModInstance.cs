@@ -91,37 +91,6 @@ internal sealed class HandleTable
 
 internal enum ComponentParamKind : byte { Commands, Query, Res, Events }
 
-/// Events of one type sent since the owning system's last run. Filled by a host global
-/// observer registered when the system declares the parameter.
-internal sealed class ComponentEventBuffer
-{
-    // A guest that never runs (disabled, throttled out) must not grow this forever.
-    private const int Cap = 1024;
-
-    // Each event's value (Encoding.Typed).
-    public readonly List<byte[]> Pending = new();
-    public readonly List<byte[]> Current = new();
-    // Set when the mod reloads: the old host observer can't be unregistered, so it
-    // keeps firing into a buffer nobody reads anymore.
-    public bool Dead;
-
-    public void Push(ReadOnlySpan<byte> value)
-    {
-        if (Dead)
-            return;
-        if (Pending.Count == Cap)
-            Pending.RemoveAt(0);
-        Pending.Add(value.ToArray());
-    }
-
-    public void Swap()
-    {
-        Current.Clear();
-        Current.AddRange(Pending);
-        Pending.Clear();
-    }
-}
-
 internal sealed class ComponentParam
 {
     public ComponentParamKind Kind;
@@ -136,7 +105,7 @@ internal sealed class ComponentParam
     // Res / Events
     public string Path = "";
     public bool Mutable;
-    public ComponentEventBuffer? Events;
+    public ModEventBuffer? Events;
     // Res: the value across runs, and whether this run already encoded it (Same = that
     // run's "equal to the previous observation").
     public ModResValue? Res;
@@ -210,12 +179,7 @@ internal sealed class ComponentSystem
         => Params.Add(new ComponentParam { Kind = ComponentParamKind.Res, Path = path, Mutable = mutable, Res = new ModResValue() });
 
     public void AddEvents(ModHostContext ctx, string path)
-    {
-        var buffer = new ComponentEventBuffer();
-        if (ctx.App != null)
-            ctx.Registry.BinaryEvent(path).Observe(ctx.App, static () => true, (_, value) => buffer.Push(value));
-        Params.Add(new ComponentParam { Kind = ComponentParamKind.Events, Path = path, Events = buffer });
-    }
+        => Params.Add(new ComponentParam { Kind = ComponentParamKind.Events, Path = path, Events = ctx.AddEventBuffer(path) });
 }
 
 /// Commands recorded during one guest call, applied in order once it returns.
@@ -443,7 +407,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     private readonly Dictionary<string, ComponentSystem> _observers = new();
     // Host-called exports (TryCallExport), looked up once per instance; null = not exported.
     private readonly Dictionary<string, Cm.ComponentInstanceFunction?> _exports = new();
-    private readonly List<ComponentEventBuffer> _eventBuffers = new();
     private readonly ModByteBuffer _res = new();
     // The last packet observer's replacement (valid until the next call).
     private byte[] _packetReplacement = new byte[512];
@@ -481,7 +444,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         ReadOnlySpan<SystemImpl> one = [sys.Impl];
         new AppImpl(Ctx).AddSystems(schedule, null, one);
         _systems[sys.Spec] = sys;
-        TrackEvents(sys);
     }
 
     internal void AddObserver(ModObserverKind kind, string path, ComponentSystem sys)
@@ -491,7 +453,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         var spec = new ModObserverSpec { Name = token, Kind = kind, TypePath = path };
         sys.Observer = spec;
         Ctx.AddObserver(spec);
-        TrackEvents(sys);
     }
 
     internal void AddPacketObserver(ModPacketDirection dir, ReadOnlySpan<byte> ids, ComponentSystem sys)
@@ -499,14 +460,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         var token = "c" + _observers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _observers[token] = sys;
         new AppImpl(Ctx).AddPacketObserver(token, dir, ids);
-        TrackEvents(sys);
-    }
-
-    private void TrackEvents(ComponentSystem sys)
-    {
-        foreach (var p in sys.Params)
-            if (p.Events != null && !_eventBuffers.Contains(p.Events))
-                _eventBuffers.Add(p.Events);
     }
 
     // ── call-time callbacks ───────────────────────────────────────────────────
@@ -585,9 +538,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     {
         _systems.Clear();
         _observers.Clear();
-        foreach (var b in _eventBuffers)
-            b.Dead = true;
-        _eventBuffers.Clear();
 
         var prev = Enter();
         var args = stackalloc Cm.ComponentValue[1];
@@ -959,8 +909,6 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     public void Dispose()
     {
         TearDown();
-        foreach (var b in _eventBuffers)
-            b.Dead = true;
         Backend.Forget(Ctx);
     }
 }

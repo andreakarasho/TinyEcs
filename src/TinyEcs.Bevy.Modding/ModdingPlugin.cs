@@ -792,6 +792,7 @@ public readonly struct ModdingPlugin : IPlugin
         rt.Ctx.Spawned.Clear();
         if (wasEnabled)
             NotifyTeardown(config, rt.Manifest.Name);
+        rt.Ctx.ClearEventBuffers();
         try { rt.Instance.Dispose(); }
         catch (Exception e) { Console.WriteLine("[ecs-mod] dispose '{0}': {1}", rt.Manifest.Name, e.Message); }
         runtimes.Runtimes.Remove(rt);
@@ -875,9 +876,7 @@ public readonly struct ModdingPlugin : IPlugin
         rt.Ctx.Observers.Clear();
         rt.Ctx.PacketObservers.Clear();
         Array.Clear(rt.Ctx.PacketInterest);
-        foreach (var buffer in rt.Ctx.EventBuffers)
-            buffer.Dead = true;
-        rt.Ctx.EventBuffers.Clear();
+        rt.Ctx.ClearEventBuffers();
 
         // Backend tears down + re-instantiates (reusing host imports where it applies)
         // and re-runs setup, which repopulates ctx.Systems via the guest.
