@@ -1,0 +1,20 @@
+package test:packed@0.1.0;
+
+// A game's functions for packed columns (README, "Packed columns"): the values of a whole
+// column in one list of 64-bit words.
+interface columns {
+    use tinyecs:modding/ecs@0.1.0.{query, type-path};
+
+    read: func(q: borrow<query>, term: u8, path: type-path) -> list<u64>;
+    write: func(q: borrow<query>, term: u8, path: type-path, words: list<u64>);
+}
+
+world packed {
+    use tinyecs:modding/ecs@0.1.0.{query};
+    import columns;
+
+    export drift: func(movers: query);
+    export climb: func(points: query);
+
+    include tinyecs:modding/guest@0.1.0;
+}

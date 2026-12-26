@@ -34,6 +34,15 @@ internal sealed class ModByteBuffer : IBufferWriter<byte>
     public ReadOnlySpan<byte> WrittenSpan => _buf.AsSpan(0, _len);
 
     public void Advance(int count) => _len += count;
+
+    /// Zeros up to the next whole 64-bit word (a value of a packed column).
+    public void PadToWord()
+    {
+        var n = -_len & 7;
+        GetSpan(n)[..n].Clear();
+        _len += n;
+    }
+
     public Memory<byte> GetMemory(int sizeHint = 0) { Grow(sizeHint); return _buf.AsMemory(_len); }
     public Span<byte> GetSpan(int sizeHint = 0) { Grow(sizeHint); return _buf.AsSpan(_len); }
 

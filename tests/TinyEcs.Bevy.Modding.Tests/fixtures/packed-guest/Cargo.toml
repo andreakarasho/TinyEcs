@@ -1,0 +1,23 @@
+[package]
+name = "packed-guest"
+version = "0.1.0"
+edition = "2021"
+
+# Test fixture for packed columns (PackedColumnTests): a wasm32-wasip2 component built
+# against abi/tinyecs-mod.wit. Rebuild with ./build.sh; the test loads the checked-in
+# ../packed_guest.wasm.
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.57"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

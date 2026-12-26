@@ -21,6 +21,7 @@
 extern alias WasmtimeCm;
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Cm = WasmtimeCm::Wasmtime;
 
@@ -185,7 +186,7 @@ internal sealed class ComponentSystem
 /// Commands recorded during one guest call, applied in order once it returns.
 internal sealed class ComponentCommandBuffer
 {
-    private enum Op : byte { Remove, Despawn, Typed, Insert, SetResource, Send }
+    private enum Op : byte { Remove, Despawn, Typed, Insert, InsertColumn, SetResource, Send }
 
     private struct Entry
     {
@@ -195,8 +196,10 @@ internal sealed class ComponentCommandBuffer
         public int Count;
         // Op.Typed: the slot holding the value (index First).
         public TypedSlot? Slot;
-        // Insert / SetResource / Send: index of the path in _paths.
+        // Insert / InsertColumn / SetResource / Send: index of the path in _paths.
         public int Path;
+        // InsertColumn: Count rows of this many bytes, after their Count entities.
+        public int RowSize;
     }
 
     // Value writes (a game's typed imports, ComponentModImports): the struct is kept as
@@ -293,12 +296,30 @@ internal sealed class ComponentCommandBuffer
 
     private void AddValue(Op op, ulong entity, string path, ReadOnlySpan<byte> value)
     {
-        if (_valuesLen + value.Length > _values.Length)
-            Array.Resize(ref _values, Math.Max(_values.Length * 2, _valuesLen + value.Length));
-        value.CopyTo(_values.AsSpan(_valuesLen));
+        value.CopyTo(Reserve(value.Length));
         _paths.Add(path);
-        _entries.Add(new Entry { Op = op, Entity = entity, First = _valuesLen, Count = value.Length, Slot = null, Path = _paths.Count - 1 });
-        _valuesLen += value.Length;
+        _entries.Add(new Entry { Op = op, Entity = entity, First = _valuesLen - value.Length, Count = value.Length, Slot = null, Path = _paths.Count - 1 });
+    }
+
+    /// An insert of `path` into each of `ids`, `wordsPerRow` of `words` for each.
+    public void InsertColumn(string path, ReadOnlySpan<ulong> ids, int wordsPerRow, in Cm.ListBuilder words)
+    {
+        var first = _valuesLen;
+        var into = Reserve((ids.Length + words.Length) * 8);
+        MemoryMarshal.AsBytes(ids).CopyTo(into);
+        into = into[(ids.Length * 8)..];
+        for (var i = 0; i < words.Length; i++)
+            BinaryPrimitives.WriteUInt64LittleEndian(into[(i * 8)..], words[i].ToUInt64());
+        _paths.Add(path);
+        _entries.Add(new Entry { Op = Op.InsertColumn, First = first, Count = ids.Length, Path = _paths.Count - 1, RowSize = wordsPerRow * 8 });
+    }
+
+    private Span<byte> Reserve(int bytes)
+    {
+        if (_valuesLen + bytes > _values.Length)
+            Array.Resize(ref _values, Math.Max(_values.Length * 2, _valuesLen + bytes));
+        _valuesLen += bytes;
+        return _values.AsSpan(_valuesLen - bytes, bytes);
     }
 
     public void InsertTyped<T>(ulong entity, IModComponentOf<T> target, in T value) where T : struct
@@ -373,6 +394,9 @@ internal sealed class ComponentCommandBuffer
                         commands.EntityById(e.Entity).Insert(CollectionsMarshal.AsSpan(_payloadScratch));
                         break;
                     }
+                    case Op.InsertColumn:
+                        ApplyColumn(e, ctx);
+                        break;
                     case Op.SetResource:
                         commands.ResourceSet(ctx.Registry.BinaryResource(_paths[e.Path]), _values.AsSpan(e.First, e.Count));
                         break;
@@ -387,6 +411,43 @@ internal sealed class ComponentCommandBuffer
             }
         }
         Discard();
+    }
+
+    // A row that fails does not stop the others, as with an insert for each; one line for all.
+    private void ApplyColumn(in Entry e, ModHostContext ctx)
+    {
+        var path = _paths[e.Path];
+        var codec = ctx.Registry.Binary(path);
+        var ids = MemoryMarshal.Cast<byte, ulong>(_values.AsSpan(e.First, e.Count * 8));
+        var rows = _values.AsSpan(e.First + e.Count * 8, e.Count * e.RowSize);
+        var now = _owner.Packed;
+        var failed = 0;
+        Exception? first = null;
+        for (var i = 0; i < ids.Length; i++)
+        {
+            var row = rows.Slice(i * e.RowSize, e.RowSize);
+            try
+            {
+                if (!ctx.World.Exists(ids[i]))
+                    continue;
+                now.Reset();
+                if (codec.TryWrite(ctx.World, ids[i], now))
+                {
+                    now.PadToWord();
+                    if (row.SequenceEqual(now.WrittenSpan))
+                        continue;
+                }
+                ModWriteGuard.Require(ctx, ids[i]);
+                codec.Set(ctx.World, ids[i], row, null);
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                first ??= ex;
+            }
+        }
+        if (first != null)
+            Console.WriteLine("[ecs-mod] {0}: {1} of {2} rows of {3} not written: {4}", ctx.Name, failed, ids.Length, path, first.Message);
     }
 }
 
@@ -408,6 +469,8 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     // Host-called exports (TryCallExport), looked up once per instance; null = not exported.
     private readonly Dictionary<string, Cm.ComponentInstanceFunction?> _exports = new();
     private readonly ModByteBuffer _res = new();
+    // Scratch of the packed columns, for no longer than one call into the host.
+    internal readonly ModByteBuffer Packed = new();
     // The last packet observer's replacement (valid until the next call).
     private byte[] _packetReplacement = new byte[512];
     private int _packetReplacementLength;
