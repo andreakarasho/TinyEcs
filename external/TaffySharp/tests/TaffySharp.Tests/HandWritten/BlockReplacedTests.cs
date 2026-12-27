@@ -105,4 +105,87 @@ public class BlockReplacedTests
         Assert.Equal(142f, childLayout.Size.Width);
         Assert.Equal((600f - 142f) / 2f, childLayout.Location.X);
     }
+
+    // An 8x8 image whose percentage width (or max-width) makes its min-content contribution zero
+    // https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution
+    private static TestNodeContext Square() => TestNodeContext.AspectRatio(8f, 1f);
+
+    // A `float: left` shrink-to-fit wrapper around an image, inside a block container of `containerWidth`.
+    // Returns the widths of the wrapper and of the image.
+    private static (float Wrapper, float Image) ShrinkToFitWrapperAroundImage(float containerWidth, Style imageStyle)
+    {
+        TaffyTree<TestNodeContext> taffy = new();
+        NodeId image = taffy.NewLeafWithContext(imageStyle, Square());
+        NodeId wrapper = taffy.NewWithChildren(new Style { Display = Display.Block, Float = Float.Left }, image);
+        NodeId root = taffy.NewWithChildren(BlockContainer(containerWidth), wrapper);
+        ComputeLayout(taffy, root);
+        return (taffy.Layout(wrapper).Size.Width, taffy.Layout(image).Size.Width);
+    }
+
+    [Fact]
+    public void percentage_width_has_zero_min_content_contribution()
+    {
+        (float wrapper, float image) = ShrinkToFitWrapperAroundImage(
+            4f,
+            new Style
+            {
+                Display = Display.Block,
+                ItemIsReplaced = true,
+                Size = new Size<Dimension>(Dimension.Percent(1f), Dimension.Auto),
+            });
+        Assert.Equal(4f, wrapper);
+        Assert.Equal(4f, image);
+    }
+
+    [Fact]
+    public void percentage_max_width_has_zero_min_content_contribution()
+    {
+        (float wrapper, float image) = ShrinkToFitWrapperAroundImage(
+            4f,
+            new Style
+            {
+                Display = Display.Block,
+                ItemIsReplaced = true,
+                MaxSize = new Size<LengthPercentageAuto>(LengthPercentageAuto.Percent(1f), LengthPercentageAuto.Auto),
+            });
+        Assert.Equal(4f, wrapper);
+        Assert.Equal(4f, image);
+    }
+
+    [Fact]
+    public void percentage_width_max_content_contribution_is_intrinsic_size()
+    {
+        (float wrapper, float image) = ShrinkToFitWrapperAroundImage(
+            100f,
+            new Style
+            {
+                Display = Display.Block,
+                ItemIsReplaced = true,
+                Size = new Size<Dimension>(Dimension.Percent(1f), Dimension.Auto),
+            });
+        Assert.Equal(8f, wrapper);
+        Assert.Equal(8f, image);
+    }
+
+    [Fact]
+    public void percentage_width_min_content_size_of_container_is_zero()
+    {
+        TaffyTree<TestNodeContext> taffy = new();
+        NodeId image = taffy.NewLeafWithContext(
+            new Style
+            {
+                Display = Display.Block,
+                ItemIsReplaced = true,
+                Size = new Size<Dimension>(Dimension.Percent(1f), Dimension.Auto),
+                Padding = new Rect<LengthPercentage>(
+                    LengthPercentage.Length(1f),
+                    LengthPercentage.Length(1f),
+                    LengthPercentage.Length(0f),
+                    LengthPercentage.Length(0f)),
+            },
+            Square());
+        NodeId root = taffy.NewWithChildren(new Style { Display = Display.Block }, image);
+        taffy.ComputeLayoutWithMeasure(root, Size.MinContent, TestHelpers.MeasureFunction);
+        Assert.Equal(2f, taffy.Layout(root).Size.Width);
+    }
 }

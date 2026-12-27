@@ -48,7 +48,8 @@ internal sealed class SlotMap<T>
     public bool Contains(NodeId id)
     {
         int index = IndexOf(id);
-        return index < _values.Count && _occupied[index] && _versions[index] == VersionOf(id);
+        // uint compare: an index of 2^31 or more is negative as an int
+        return (uint)index < (uint)_values.Count && _occupied[index] && _versions[index] == VersionOf(id);
     }
 
     public T this[NodeId id]

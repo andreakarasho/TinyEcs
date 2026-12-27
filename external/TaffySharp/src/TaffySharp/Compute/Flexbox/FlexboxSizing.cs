@@ -134,6 +134,8 @@ internal static partial class FlexboxAlgorithm
                     // not be included here), however for row containers this matches both Chrome and Firefox as of 9th March 2023.
                     // For column containers the flex base size alone is the clamping basis (as the spec says): a column item's
                     // `height` must not inflate the container's max-content size beyond the item's flex-basis.
+                    // The grow:0 cap only selects cheap contentContribution match arms: such items have no
+                    // positive flex-fraction contribution, so the cap no longer changes their final size.
                     //
                     // Spec: https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions
                     // Spec modification: https://www.w3.org/TR/css-flexbox-1/#change-2016-max-contribution
@@ -283,7 +285,9 @@ internal static partial class FlexboxAlgorithm
                     float flexContribution;
                     if (item.ContentFlexFraction > 0f)
                     {
-                        flexContribution = MathHelpers.Max(1f, item.FlexGrow) * flexFraction;
+                        // The spec scales the contribution by a fractional grow factor. Web content relies on
+                        // factors below 1 being treated as 1, so only a factor of exactly 0 removes it.
+                        flexContribution = item.FlexGrow == 0f ? 0f : MathHelpers.Max(1f, item.FlexGrow) * flexFraction;
                     }
                     else if (item.ContentFlexFraction < 0f)
                     {
@@ -295,10 +299,20 @@ internal static partial class FlexboxAlgorithm
                         flexContribution = 0f;
                     }
 
-                    float size = item.FlexBasis + flexContribution + item.Margin.MainAxisSum(constants.Dir);
+                    // CSS Flexbox 9.9.1 step 4: clamp by the max main size floored by the min main size.
+                    float size = (item.FlexBasis + flexContribution)
+                        .MaybeClamp(item.ResolvedMinimumMainSize, item.MaxSize.Main(constants.Dir))
+                        + item.Margin.MainAxisSum(constants.Dir);
                     if (floorByLargestItem)
                     {
-                        largestItemSize = MathHelpers.Max(largestItemSize, size);
+                        // This floor is not in the spec: it exists for web compatibility, where a wrapping row
+                        // is never narrower than an item's content contribution. It therefore ignores both the
+                        // grow factor and the min/max clamp applied to `size` above.
+                        float unclampedContribution = flexFraction > 0f
+                            ? MathHelpers.Max(1f, item.FlexGrow) * flexFraction
+                            : flexContribution;
+                        float unclampedSize = item.FlexBasis + unclampedContribution + item.Margin.MainAxisSum(constants.Dir);
+                        largestItemSize = MathHelpers.Max(largestItemSize, unclampedSize);
                     }
 
                     itemMainSizeSum += size;
@@ -424,11 +438,11 @@ internal static partial class FlexboxAlgorithm
             float freeSpace;
             if (growing && sumFlexGrow < 1f)
             {
-                freeSpace = ((initialFreeSpace * sumFlexGrow) - totalMainAxisGap).MaybeMin(nodeInnerMain.MaybeSub(usedSpace));
+                freeSpace = (initialFreeSpace * sumFlexGrow).MaybeMin(nodeInnerMain.MaybeSub(usedSpace));
             }
             else if (shrinking && sumFlexShrink < 1f)
             {
-                freeSpace = ((initialFreeSpace * sumFlexShrink) - totalMainAxisGap).MaybeMax(nodeInnerMain.MaybeSub(usedSpace));
+                freeSpace = (initialFreeSpace * sumFlexShrink).MaybeMax(nodeInnerMain.MaybeSub(usedSpace));
             }
             else
             {
@@ -555,7 +569,7 @@ internal static partial class FlexboxAlgorithm
         Size<float?> nodeSize,
         Size<AvailableSpace> availableSpace)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         FlexDirection dir = constants.Dir;
 
         // If the flex container is single-line and has a definite cross size then that is the cross size of the
@@ -595,8 +609,8 @@ internal static partial class FlexboxAlgorithm
 
             // A cross size that is a sizing keyword (min-content, max-content, fit-content,
             // fit-content(...)) determines the available space constraint the item is measured under.
-            // The `stretch` keyword is not resolved here: it stretches to the flex line, which is
-            // handled in DetermineUsedCrossSize
+            // A definite stretch-fit cross size participates in the hypothetical measurement. Final
+            // stretching uses the flex line in DetermineUsedCrossSize and may grow beyond this size.
             float? crossStretchSize = (constants.NodeInnerSize.Cross(dir) is float innerCross
                     ? constants.DividedCrossSpace(innerCross)
                     : (float?)null)
@@ -610,6 +624,14 @@ internal static partial class FlexboxAlgorithm
             if (resolution is { IsExact: false } measure)
             {
                 childAvailableCross = measure.MeasureSpace;
+            }
+            else if (resolution is { IsExact: true } exact)
+            {
+                // Like the final stretched size in DetermineUsedCrossSize, a stretch-fit size is
+                // not clamped by min/max sizes transferred through the aspect ratio
+                childCross = ((float?)exact.ExactSize)
+                    .MaybeClamp(child.MinSize.Cross(dir), child.MaxSize.Cross(dir))
+                    .MaybeMax(paddingBorderSum);
             }
 
             float childInnerCross;
@@ -824,7 +846,7 @@ internal static partial class FlexboxAlgorithm
     /// <summary>Determine the used cross size of each flex item.</summary>
     private static void DetermineUsedCrossSize(ILayoutFlexboxContainer tree, List<FlexLine> flexLines, AlgoConstants constants)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         FlexDirection dir = constants.Dir;
 
         foreach (FlexLine line in flexLines)

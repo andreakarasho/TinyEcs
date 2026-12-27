@@ -811,11 +811,24 @@ public readonly struct GridTemplateComponent : IEquatable<GridTemplateComponent>
     /// <summary>Whether this is an auto-repeated <c>repeat()</c> (<c>auto-fill</c> or <c>auto-fit</c>).</summary>
     public bool IsAutoRepetition() => Repetition is { Count.IsAuto: true };
 
-    public bool Equals(GridTemplateComponent other) => SingleTrack.Equals(other.SingleTrack) && ReferenceEquals(Repetition, other.Repetition);
+    // Repetitions compare by value, as upstream's derived PartialEq does
+    public bool Equals(GridTemplateComponent other) => SingleTrack.Equals(other.SingleTrack) && RepetitionEquals(Repetition, other.Repetition);
+
+    private static bool RepetitionEquals(GridTemplateRepetition? a, GridTemplateRepetition? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        return a is not null && b is not null && a.Count.Equals(b.Count) && a.Tracks.SequenceEqual(b.Tracks)
+            && a.LineNames.Count == b.LineNames.Count
+            && a.LineNames.Zip(b.LineNames, (x, y) => x.SequenceEqual(y)).All(equal => equal);
+    }
 
     public override bool Equals(object? obj) => obj is GridTemplateComponent other && Equals(other);
 
-    public override int GetHashCode() => (SingleTrack, Repetition).GetHashCode();
+    public override int GetHashCode() => (SingleTrack, Repetition?.Count, Repetition?.Tracks.Count).GetHashCode();
 
     public override string ToString() => Repetition is null ? SingleTrack.ToString() : $"repeat({Repetition.Count}, ...)";
 }

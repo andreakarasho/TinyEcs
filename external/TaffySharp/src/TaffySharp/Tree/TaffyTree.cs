@@ -30,6 +30,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         public TNodeContext? Context;
         public readonly List<NodeId> HoistedChildren = new();
         public readonly Cache Cache = new();
+
         /// <summary>Its cached layout was made among floats that it shares with its siblings.</summary>
         public bool SharesFloats;
         public DetailedLayoutInfo DetailedLayoutInfo = TaffySharp.DetailedLayoutInfo.None;
@@ -76,6 +77,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     /// <remarks><paramref name="style"/> is stored by reference, as in <see cref="NewLeaf"/>.</remarks>
     public NodeId NewWithChildren(Style style, params NodeId[] children)
     {
+        EnsureNodesExist(children);
         NodeId id = Nodes.Insert(new NodeData(style) { Children = new List<NodeId>(children) });
         foreach (NodeId child in children)
         {
@@ -140,8 +142,10 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     /// <summary>Adds a <paramref name="child"/> node under the supplied <paramref name="parent"/>.</summary>
     public void AddChild(NodeId parent, NodeId child)
     {
+        // Look both nodes up before changing either, so a stale id leaves the tree untouched
+        List<NodeId> children = Nodes[parent].Children;
         Nodes[child].Parent = parent;
-        Nodes[parent].Children.Add(child);
+        children.Add(child);
         MarkDirty(parent);
     }
 
@@ -149,7 +153,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     public void InsertChildAtIndex(NodeId parent, int childIndex, NodeId child)
     {
         List<NodeId> children = Nodes[parent].Children;
-        if (childIndex > children.Count)
+        if (childIndex < 0 || childIndex > children.Count)
         {
             throw ChildIndexOutOfBounds(parent, childIndex, children.Count);
         }
@@ -162,6 +166,8 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
     /// <summary>Directly sets the children of the supplied <paramref name="parent"/>.</summary>
     public void SetChildren(NodeId parent, params NodeId[] children)
     {
+        EnsureNodesExist(children);
+
         // Remove node as parent from all its current children.
         foreach (NodeId child in Nodes[parent].Children)
         {
@@ -236,10 +242,12 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
             throw ChildIndexOutOfBounds(parent, childIndex, children.Count);
         }
 
-        Nodes[newChild].Parent = parent;
+        NodeData newChildData = Nodes[newChild];
         NodeId oldChild = children[childIndex];
         children[childIndex] = newChild;
+        // Clear the old parent first, so replacing a child with itself keeps its parent
         Nodes[oldChild].Parent = null;
+        newChildData.Parent = parent;
         MarkDirty(parent);
         return oldChild;
     }
@@ -323,6 +331,11 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
         Size<AvailableSpace> availableSpace,
         Func<LayoutInput, NodeId, TNodeContext?, Style, LayoutOutput> measureFunction)
     {
+        if (measureFunction is null)
+        {
+            throw new ArgumentNullException(nameof(measureFunction));
+        }
+
         bool useRounding = UseRounding;
         TaffyView<TNodeContext> taffyView = _view is { } view && view.Measures(measureFunction) ? view : _view = new(this, measureFunction);
         Compute.ComputeRootLayout(taffyView, nodeId, availableSpace);
@@ -340,6 +353,20 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
 
     /// <summary>Prints a debug representation of the tree's layout.</summary>
     public void PrintTree(NodeId root) => TreePrinter.PrintTree(this, root);
+
+    // Validates ids up front so a failing call does not leave the tree half-edited
+    private void EnsureNodesExist(NodeId[] children)
+    {
+        if (children is null)
+        {
+            throw new ArgumentNullException(nameof(children));
+        }
+
+        foreach (NodeId child in children)
+        {
+            _ = Nodes[child];
+        }
+    }
 
     private static ArgumentOutOfRangeException ChildIndexOutOfBounds(NodeId parent, int childIndex, int childCount) =>
         new(nameof(childIndex), $"Index (is {childIndex}) should be < child_count ({childCount}) for parent node {parent}");
@@ -387,7 +414,7 @@ public class TaffyTree<TNodeContext> : ITraverseTree, ICacheTree, IPrintTree
 }
 
 /// <summary>View over a <see cref="TaffyTree{TNodeContext}"/> and a measure function that implements the layout interfaces.</summary>
-internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer,
+internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer, ICalcResolver,
     ILayoutFlexboxContainer, ILayoutGridContainer, IRoundTree
 {
     private readonly TaffyTree<TNodeContext> _taffy;
@@ -423,7 +450,8 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         }
 
         // Check the cache for an entry matching the node and inputs, computing (and caching) a new result if there is none
-        // Taffy's cache knows nothing of the floats that a block shares with its siblings (v0.15.1): not those before it, nor those that it adds for the ones after it.
+        // Taffy's cache knows nothing of the floats that a block shares with its siblings: not those before it, nor those
+        // that it adds for the ones after it.
         TaffyTree<TNodeContext>.NodeData shared = Node(nodeId);
         if (shared.SharesFloats || blockCtx is not null && blockCtx.HasFloats())
         {
@@ -436,7 +464,7 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
             Display displayMode = data.Style.Display;
             bool hasChildren = data.Children.Count > 0;
 
-            // Taffy keeps the tracks of a grid that is none any more, and places absolute boxes by them (v0.15.1).
+            // Taffy keeps the tracks of a grid that is none any more, and places absolute boxes by them.
             if (displayMode != Display.Grid)
             {
                 data.DetailedLayoutInfo = DetailedLayoutInfo.None;
@@ -481,8 +509,9 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
             }
             else if (laidOut != tree._laidOut)
             {
-                // Floats, and children whose baselines are aligned, are laid out also while their parent is only measured. What is in them
-                // is then as it was measured, so that the layout which the parent has in its cache is not that of the tree any more (as in Taffy v0.15.1).
+                // Floats, and children whose baselines are aligned, are laid out also while their parent is only measured.
+                // What is in them is then as it was measured, so that the layout which the parent has in its cache is not
+                // that of the tree any more (as in Taffy).
                 data.Cache.ForgetLayout();
             }
 

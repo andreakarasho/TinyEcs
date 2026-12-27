@@ -30,9 +30,6 @@ public interface ILayoutPartialTree : ITraversePartialTree
     /// <summary>Resolve a <c>calc()</c> value (as created by <see cref="LengthPercentage.Calc"/>) against a basis. Return 0 if calc is unused.</summary>
     float ResolveCalcValue(object val, float basis);
 
-    /// <summary><see cref="ResolveCalcValue"/> as a delegate. Implementations cache it, so the algorithms don't allocate one per call.</summary>
-    Func<object, float, float> CalcResolver => ResolveCalcValue;
-
     /// <summary>Set the node's unrounded layout.</summary>
     void SetUnroundedLayout(NodeId nodeId, in Layout layout);
 
@@ -201,4 +198,17 @@ internal static class LayoutPartialTreeExtensions
 
     /// <summary>Alias to <see cref="ILayoutPartialTree.ResolveCalcValue"/> with a shorter name.</summary>
     public static float Calc(this ILayoutPartialTree tree, object val, float basis) => tree.ResolveCalcValue(val, basis);
+}
+
+/// <summary>A tree that keeps <see cref="ILayoutPartialTree.ResolveCalcValue"/> as a delegate.</summary>
+internal interface ICalcResolver
+{
+    Func<object, float, float> CalcResolver { get; }
+}
+
+internal static class CalcResolverExtensions
+{
+    /// <summary><see cref="ILayoutPartialTree.ResolveCalcValue"/> as a delegate: that of the tree if it keeps one, else a new one.</summary>
+    public static Func<object, float, float> CalcResolver(this ILayoutPartialTree tree) =>
+        tree is ICalcResolver keeper ? keeper.CalcResolver : tree.ResolveCalcValue;
 }

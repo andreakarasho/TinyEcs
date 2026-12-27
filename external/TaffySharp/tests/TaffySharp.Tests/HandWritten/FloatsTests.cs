@@ -296,4 +296,146 @@ public class FloatsTests
             Assert.Equal(30f, nestedLayout.Margin.Right);
         }
     }
+
+    // Tests for https://github.com/DioxusLabs/taffy/issues/1456: a box that resolves its own width
+    // (a table) only goes beside a float if its laid-out width fits there.
+    public class TableBesideFloat
+    {
+        // A 300px wide container holding a left float of `floatWidth` followed by an auto-width
+        // table whose content is `contentWidth` wide. Returns the table's location and size.
+        private static (Point<float> Location, Size<float> Size) TableAfterFloat(float floatWidth, float contentWidth)
+        {
+            TaffyTree<TestNodeContext> taffy = new();
+            Func<float, float, Float, Style> block = (width, height, @float) => new Style
+            {
+                Display = Display.Block,
+                Float = @float,
+                Size = Size.FromLengths(width, height),
+            };
+            NodeId floatNode = taffy.NewLeaf(block(floatWidth, 25f, Float.Left));
+            NodeId cell = taffy.NewLeaf(block(contentWidth, 20f, Float.None));
+            NodeId table = taffy.NewWithChildren(new Style { Display = Display.Block, ItemIsTable = true }, cell);
+            NodeId root = taffy.NewWithChildren(
+                new Style
+                {
+                    Display = Display.Block,
+                    Size = new Size<Dimension>(Dimension.Length(300f), Dimension.Auto),
+                },
+                floatNode,
+                table);
+            taffy.ComputeLayout(root, Size.MaxContent);
+            Layout layout = taffy.Layout(table);
+            return (layout.Location, layout.Size);
+        }
+
+        [Fact]
+        public void table_wider_than_slot_moves_below_float()
+        {
+            (Point<float> location, Size<float> size) = TableAfterFloat(270f, 50f);
+            Assert.Equal(new Point<float>(0f, 25f), location);
+            Assert.Equal(50f, size.Width);
+        }
+
+        [Fact]
+        public void table_wider_than_zero_width_slot_moves_below_float()
+        {
+            (Point<float> location, _) = TableAfterFloat(300f, 50f);
+            Assert.Equal(new Point<float>(0f, 25f), location);
+        }
+
+        [Fact]
+        public void table_that_fits_stays_beside_float()
+        {
+            (Point<float> location, Size<float> size) = TableAfterFloat(250f, 50f);
+            Assert.Equal(new Point<float>(250f, 0f), location);
+            Assert.Equal(50f, size.Width);
+        }
+    }
+
+    // Uses the internal upstream-style overloads (float id, content height)
+    [Fact]
+    public void content_slot_after_last_float_segment_is_below_floats()
+    {
+        BlockFormattingContext formattingContext = new();
+        BlockContext floats = formattingContext.RootBlockContext();
+        floats.SetWidth(200f);
+        floats.PlaceFloatedBox(1, new Size<float>(40f, 40f), 0f, FloatDirection.Left, Clear.None, false);
+
+        ContentSlot beside = floats.FindContentSlot(0f, 16f, Clear.None, null);
+        Assert.Equal((40f, 0f, 160f), (beside.X, beside.Y, beside.Width));
+
+        ContentSlot afterLast = floats.FindContentSlot(0f, 16f, Clear.None, beside.SegmentId);
+        Assert.Null(afterLast.SegmentId);
+        Assert.Equal((0f, 40f, 200f), (afterLast.X, afterLast.Y, afterLast.Width));
+    }
+
+    // Not upstream: the 0.1.0 public overloads (no id, no height) delegate to the upstream ones,
+    // and the float id is read back through the internal FloatsPlacedSince.
+    [Fact]
+    public void public_float_api_delegates_to_upstream_overloads()
+    {
+        BlockFormattingContext formattingContext = new();
+        BlockContext floats = formattingContext.RootBlockContext();
+        floats.SetWidth(200f);
+        FloatMark mark = floats.FloatMark();
+        Point<float> first = floats.PlaceFloatedBox(new Size<float>(40f, 20f), 0f, FloatDirection.Left, Clear.None, false);
+        Point<float> second = floats.PlaceFloatedBox(7, new Size<float>(60f, 20f), 0f, FloatDirection.Left, Clear.Left, false);
+        Assert.Equal(new Point<float>(0f, 0f), first);
+        Assert.Equal(new Point<float>(0f, 20f), second);
+        Assert.Equal(
+            new (ulong, Point<float>)[] { (0, new Point<float>(0f, 0f)), (7, new Point<float>(0f, 20f)) },
+            floats.FloatsPlacedSince(mark).ToArray());
+
+        // Both slots avoid only the floats beside their top edge, and stay valid down to the wider float
+        ContentSlot content = floats.FindContentSlot(0f, Clear.None, null);
+        Assert.Equal((40f, 0f, 160f, 20f), (content.X, content.Y, content.Width, content.Height));
+        BfcSlot bfc = floats.FindBfcSlot(0f, new[] { 0f, 0f }, Direction.Ltr, Clear.None, null);
+        Assert.Equal((40f, 0f, 160f, 20f), (bfc.X, bfc.Y, bfc.BorderWidth, bfc.Height));
+
+        // With a height the slot avoids the floats beside all of it
+        ContentSlot tall = floats.FindContentSlot(0f, 30f, Clear.None, null);
+        Assert.Equal((60f, 0f, 140f), (tall.X, tall.Y, tall.Width));
+    }
+
+    // Regression test for https://wpt.live/css/CSS2/floats-clear/floats-039.xht
+    //
+    // A block-level replaced element must not overlap floats: like a box that establishes a
+    // block formatting context, it sits beside a float if it fits and moves below it otherwise.
+    public class ReplacedAvoidsFloats
+    {
+        private static Point<float> ReplacedAfterFloat(float replacedWidth)
+        {
+            TaffyTree<TestNodeContext> taffy = new();
+            NodeId floated = taffy.NewLeaf(new Style
+            {
+                Display = Display.Block,
+                Float = Float.Left,
+                Size = Size.FromLengths(100f, 100f),
+            });
+            NodeId replaced = taffy.NewLeaf(new Style
+            {
+                Display = Display.Block,
+                ItemIsReplaced = true,
+                Size = Size.FromLengths(replacedWidth, 50f),
+            });
+            NodeId root = taffy.NewWithChildren(
+                new Style
+                {
+                    Display = Display.Block,
+                    Size = new Size<Dimension>(Dimension.Length(200f), Dimension.Auto),
+                },
+                floated,
+                replaced);
+            taffy.ComputeLayout(root, Size.MaxContent);
+            return taffy.Layout(replaced).Location;
+        }
+
+        [Fact]
+        public void replaced_that_fits_sits_beside_float() =>
+            Assert.Equal(new Point<float>(100f, 0f), ReplacedAfterFloat(50f));
+
+        [Fact]
+        public void replaced_wider_than_slot_moves_below_float() =>
+            Assert.Equal(new Point<float>(0f, 100f), ReplacedAfterFloat(150f));
+    }
 }

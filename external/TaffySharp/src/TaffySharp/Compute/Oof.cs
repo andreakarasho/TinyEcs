@@ -126,7 +126,7 @@ public static partial class Compute
         ref bool rootIsCached)
         where TTree : ILayoutContainingBlock, ICacheTree
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         Size<float?> knownDimensions = Size.None;
 
         // The available space passed to the root excludes the root's margins
@@ -616,7 +616,7 @@ public static partial class Compute
         NodeId? gridOwner,
         Action<LayoutInput>? beforeLayout)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         IOofItemStyle childStyle = tree.GetOofItemStyle(candidate.Node);
 
         // If the current node is a grid container then the box is positioned relative to the
@@ -734,9 +734,10 @@ public static partial class Compute
         // Resolve any sizing keywords (min-content, max-content, fit-content, fit-content(...),
         // stretch) in the size styles. An explicitly sized axis takes precedence over the
         // automatic size below.
+        bool keywordHeightIsMeasured = false;
         if (sizeStyle.Width.IsSizingKeyword() || sizeStyle.Height.IsSizingKeyword())
         {
-            SizingKeyword.ResolveAbsoluteSizingKeywords(
+            AbsoluteSizingKeywordsOutput keywordsOutput = SizingKeyword.ResolveAbsoluteSizingKeywords(
                 tree,
                 candidate.Node,
                 ref knownDimensions,
@@ -746,6 +747,7 @@ public static partial class Compute
                 margin,
                 SizingMode.ContentSize);
             knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
+            keywordHeightIsMeasured = keywordsOutput.HeightIsMeasured;
         }
 
         // Resolve automatic sizes https://www.w3.org/TR/css-position-3/#abspos-auto-size
@@ -788,7 +790,12 @@ public static partial class Compute
             }
         }
 
-        // In a box narrower than its own border the area is below 0. Taffy passes that on (v0.15.1), and its cache, which knows no
+        // A height that is measured from the box's content (rather than coming from its styles, its
+        // containing block, or an aspect ratio) is not definite: percentage heights of the box's
+        // children do not resolve against it.
+        bool heightIsDefinite = knownDimensions.Height.HasValue && !keywordHeightIsMeasured;
+
+        // In a box narrower than its own border the area is below 0. Taffy passes that on, and its cache, which knows no
         // signs, takes -4 for 4.
         Size<float?> parentSize = new(MathHelpers.Max(areaSize.Width, 0f), MathHelpers.Max(areaSize.Height, 0f));
         Size<float> finalSize;
@@ -813,7 +820,7 @@ public static partial class Compute
         LayoutInput layoutInput = new()
         {
             KnownDimensions = finalSize.AsOptions(),
-            KnownDimensionsAreDefinite = new(true, true),
+            KnownDimensionsAreDefinite = new(true, heightIsDefinite),
             ParentSize = parentSize,
             AvailableSpace = availableSpace,
             SizingMode = SizingMode.ContentSize,
