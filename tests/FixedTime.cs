@@ -8,6 +8,7 @@ namespace TinyEcs.Tests;
 
 using Stage = TinyEcs.Bevy.Stage;
 
+[Collection("WorkerBytes")]
 public class FixedTimeTests
 {
 	private struct Body { public int X; }
