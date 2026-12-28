@@ -95,11 +95,19 @@ public static class Resolve
     public static Size<float?> MaybeResolve(this Size<Dimension> self, Size<float> context, Func<object, float, float> calc) =>
         new(self.Width.MaybeResolve(context.Width, calc), self.Height.MaybeResolve(context.Height, calc));
 
+    /// <summary>
+    /// Resolves an indefinite percentage basis as zero, preserving the absolute part of <c>calc()</c>.
+    /// Auto and intrinsic keywords resolve to zero; use <c>MaybeResolve</c> to preserve indefiniteness.
+    /// </summary>
     public static float ResolveOrZero(this LengthPercentage self, float? context, Func<object, float, float> calc) =>
-        self.MaybeResolve(context, calc) ?? 0f;
+        self.MaybeResolve(context ?? 0f, calc) ?? 0f;
 
+    /// <summary>
+    /// Resolves an indefinite percentage basis as zero, preserving the absolute part of <c>calc()</c>.
+    /// Auto and intrinsic keywords resolve to zero; use <c>MaybeResolve</c> to preserve indefiniteness.
+    /// </summary>
     public static float ResolveOrZero(this LengthPercentageAuto self, float? context, Func<object, float, float> calc) =>
-        self.MaybeResolve(context, calc) ?? 0f;
+        self.MaybeResolve(context ?? 0f, calc) ?? 0f;
 
     public static float ResolveOrZero(this Dimension self, float? context, Func<object, float, float> calc) =>
         self.MaybeResolve(context, calc) ?? 0f;

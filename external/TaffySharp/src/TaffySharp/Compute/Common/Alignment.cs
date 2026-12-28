@@ -36,14 +36,17 @@ internal static class CommonAlignment
         bool isSafe = alignmentMode.Safety == AlignmentSafety.Safe;
 
         // 1. If there is only a single item being aligned or the items overflow the container, the
-        //    distributed alignment keywords (stretch, space-*) fall back to a positional keyword
-        //    and gain implicit safe semantics so step 2 can flip them to Start on overflow.
+        //    distributed alignment keywords (stretch, space-*) fall back to a positional keyword.
+        //    The space-* fallbacks gain implicit safe semantics so step 2 can flip them to Start
+        //    on overflow, whereas stretch falls back to plain flex-start.
         //    https://www.w3.org/TR/css-align-3/#distribution-values
         if (numItems <= 1 || freeSpace <= 0f)
         {
             switch (keyword)
             {
                 case AlignContentKeyword.Stretch:
+                    keyword = AlignContentKeyword.FlexStart;
+                    break;
                 case AlignContentKeyword.SpaceBetween:
                     keyword = AlignContentKeyword.FlexStart;
                     isSafe = true;

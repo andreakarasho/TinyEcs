@@ -10,25 +10,66 @@ public sealed class BlockFormattingContext
     }
 
     /// <summary>Create the <see cref="BlockContext"/> for the root of this block formatting context.</summary>
-    public BlockContext RootBlockContext() => new(this, 0f, new float[2], new float[2], true, new bool[2]);
+    public BlockContext RootBlockContext() => new(this, 0f, FloatInsets.Zero, FloatInsets.Zero, true, new bool[2]);
+}
+
+/// <summary>
+/// A mark of how many floats a Block Formatting Context held when it was taken. See <see cref="BlockContext.FloatMark"/>.
+/// </summary>
+public readonly struct FloatMark : IEquatable<FloatMark>
+{
+    /// <summary>The number of left floats.</summary>
+    internal readonly int Left;
+    /// <summary>The number of right floats.</summary>
+    internal readonly int Right;
+
+    internal FloatMark(int left, int right)
+    {
+        Left = left;
+        Right = right;
+    }
+
+    public bool Equals(FloatMark other) => Left == other.Left && Right == other.Right;
+
+    public override bool Equals(object? obj) => obj is FloatMark other && Equals(other);
+
+    public override int GetHashCode() => (Left, Right).GetHashCode();
+
+    public static bool operator ==(FloatMark a, FloatMark b) => a.Equals(b);
+
+    public static bool operator !=(FloatMark a, FloatMark b) => !a.Equals(b);
 }
 
 /// <summary>
 /// The view of a <see cref="BlockFormattingContext"/> from one block container within it: the container's offset
 /// from the formatting context root and its horizontal insets.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A node of a custom tree gets its context in <see cref="ILayoutBlockContainer.ComputeBlockChildLayout"/>, to
+/// place its own floats and to lay its content (lines of text) out around the floats of the formatting context.
+/// A <see cref="TaffyTree"/> measure function does not get one. Positions are relative to the node's border box:
+/// call <see cref="ApplyContentBoxInset(FloatInsets)"/> with the node's padding and border first.
+/// </para>
+/// <para>
+/// The context is <see langword="null"/> when the node does not share its parent's formatting context (it is
+/// floated or out of flow, or establishes its own), and when a parent only measures it. Such a node makes its own
+/// <see cref="BlockFormattingContext"/>, calls <see cref="SetWidth"/> on the root context and adds
+/// <see cref="FloatedContentHeightContribution"/> to its height.
+/// </para>
+/// </remarks>
 public sealed class BlockContext
 {
     private readonly BlockFormattingContext _bfc;
     private readonly float _yOffset;
-    private readonly float[] _insets;
-    private readonly float[] _contentBoxInsets;
+    private readonly FloatInsets _insets;
+    private FloatInsets _contentBoxInsets;
     private float _floatContentContribution = float.NegativeInfinity;
     private readonly bool _isRoot;
     private bool[] _adjoiningFloats;
     private bool[]? _topAdjoiningFloats;
 
-    internal BlockContext(BlockFormattingContext bfc, float yOffset, float[] insets, float[] contentBoxInsets, bool isRoot, bool[] adjoiningFloats)
+    internal BlockContext(BlockFormattingContext bfc, float yOffset, FloatInsets insets, FloatInsets contentBoxInsets, bool isRoot, bool[] adjoiningFloats)
     {
         _bfc = bfc;
         _yOffset = yOffset;
@@ -39,59 +80,132 @@ public sealed class BlockContext
     }
 
     /// <summary>Create a context for a child block container of this context's container.</summary>
-    public BlockContext SubContext(float additionalYOffset, float[] insets)
+    public BlockContext SubContext(float additionalYOffset, float[] insets) => SubContext(additionalYOffset, FloatInsets.FromArray(insets));
+
+    /// <summary>Create a context for a child block container of this context's container.</summary>
+    public BlockContext SubContext(float additionalYOffset, FloatInsets insets)
     {
-        float[] newInsets = { _insets[0] + insets[0], _insets[1] + insets[1] };
+        FloatInsets newInsets = _insets + insets;
         // Floats adjoining the parent's current strut also adjoin this block's top strut
         // (if this block's top margin collapses with its first child's, which is checked separately)
-        return new BlockContext(_bfc, _yOffset + additionalYOffset, newInsets, (float[])newInsets.Clone(), false, (bool[])_adjoiningFloats.Clone());
+        return new BlockContext(_bfc, _yOffset + additionalYOffset, newInsets, newInsets, false, (bool[])_adjoiningFloats.Clone());
     }
 
     /// <summary>Whether this is the root of its block formatting context.</summary>
     public bool IsBfcRoot() => _isRoot;
 
+    /// <summary>
+    /// Set the width of the whole block formatting context, which positions relative to its right edge (right
+    /// floats) are resolved against. Only the root block calls this: a block within the formatting context gets
+    /// a <see cref="SubContext(float, FloatInsets)"/> with insets instead.
+    /// </summary>
     public void SetWidth(float availableWidth) => _bfc.FloatContext.SetWidth(availableWidth);
 
-    public void ApplyContentBoxInset(float[] contentBoxXInsets)
-    {
-        _contentBoxInsets[0] = _insets[0] + contentBoxXInsets[0];
-        _contentBoxInsets[1] = _insets[1] + contentBoxXInsets[1];
-    }
+    public void ApplyContentBoxInset(float[] contentBoxXInsets) => ApplyContentBoxInset(FloatInsets.FromArray(contentBoxXInsets));
 
+    /// <summary>
+    /// Set the x-axis content-box insets of the context: the difference between the border-box and the
+    /// content-box of the box (padding + border + scrollbar gutter).
+    /// </summary>
+    public void ApplyContentBoxInset(FloatInsets contentBoxXInsets) => _contentBoxInsets = _insets + contentBoxXInsets;
+
+    /// <summary>Whether the block formatting context contains any floats.</summary>
     public bool HasFloats() => _bfc.FloatContext.HasFloats();
 
+    /// <summary>Whether the block formatting context contains any floats that extend below <paramref name="minY"/>.</summary>
     public bool HasActiveFloats(float minY) => _bfc.FloatContext.HasActiveFloats(minY + _yOffset);
 
-    public Point<float> PlaceFloatedBox(Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut)
+    /// <summary>Position a floated box with the context. The box gets the id 0.</summary>
+    public Point<float> PlaceFloatedBox(Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut) =>
+        PlaceFloatedBox(0, floatedBox, minY, direction, clear, adjoinsUnresolvedStrut);
+
+    /// <summary>Position a floated box with the context. <paramref name="id"/> identifies the box in <see cref="FloatsPlacedSince"/>.</summary>
+    public Point<float> PlaceFloatedBox(ulong id, Size<float> floatedBox, float minY, FloatDirection direction, Clear clear, bool adjoinsUnresolvedStrut)
     {
         if (adjoinsUnresolvedStrut)
         {
             _adjoiningFloats[(int)direction] = true;
         }
 
-        Point<float> pos = _bfc.FloatContext.PlaceFloatedBox(floatedBox, minY + _yOffset, _contentBoxInsets, direction, clear);
+        Point<float> pos = _bfc.FloatContext.PlaceFloatedBox(id, floatedBox, minY + _yOffset, _contentBoxInsets, direction, clear);
         pos.Y -= _yOffset;
-        pos.X -= _insets[0];
+        pos.X -= _insets.Left;
         _floatContentContribution = MathHelpers.Max(_floatContentContribution, pos.Y + floatedBox.Height);
         return pos;
     }
 
-    public ContentSlot FindContentSlot(float minY, Clear clear, int? after)
+    /// <summary>A mark of the floats placed in the Block Formatting Context so far, for <see cref="FloatsPlacedSince"/>.</summary>
+    public FloatMark FloatMark() => new(_bfc.FloatContext.LeftFloats().Count, _bfc.FloatContext.RightFloats().Count);
+
+    /// <summary>
+    /// The id and position of each floated box placed since <paramref name="mark"/> was taken: left floats in the
+    /// order they were placed, then right floats. Positions are relative to this block, as returned by
+    /// <see cref="PlaceFloatedBox(ulong, Size{float}, float, FloatDirection, Clear, bool)"/>.
+    /// </summary>
+    public IEnumerable<(ulong Id, Point<float> Position)> FloatsPlacedSince(FloatMark mark)
     {
-        ContentSlot slot = _bfc.FloatContext.FindContentSlot(minY + _yOffset, _contentBoxInsets, clear, after);
+        // A list, not an iterator: the result must not change when floats are placed after the call.
+        List<(ulong, Point<float>)> placedSince = new();
+        FloatContext floatContext = _bfc.FloatContext;
+        IReadOnlyList<PlacedFloatedBox> left = floatContext.LeftFloats();
+        for (int i = mark.Left; i < left.Count; i++)
+        {
+            placedSince.Add(PlacedSince(left[i], FloatDirection.Left));
+        }
+
+        IReadOnlyList<PlacedFloatedBox> right = floatContext.RightFloats();
+        for (int i = mark.Right; i < right.Count; i++)
+        {
+            placedSince.Add(PlacedSince(right[i], FloatDirection.Right));
+        }
+        return placedSince;
+
+        (ulong, Point<float>) PlacedSince(PlacedFloatedBox placed, FloatDirection direction)
+        {
+            Point<float> pos = floatContext.PlacedPosition(placed, direction);
+            return (placed.Id, new Point<float>(pos.X - _insets.Left, pos.Y - _yOffset));
+        }
+    }
+
+    /// <summary>
+    /// Search a space suitable for laying out non-floated content of height 0 into: the slot avoids the floats
+    /// beside its top edge only.
+    /// </summary>
+    public ContentSlot FindContentSlot(float minY, Clear clear, int? after) => FindContentSlot(minY, 0f, clear, after);
+
+    /// <summary>
+    /// Search a space suitable for laying out non-floated content of the given height into
+    /// (see <see cref="FloatContext.FindContentSlot(float, float, FloatInsets, Clear, int?)"/> for the slot's width
+    /// and <paramref name="after"/>).
+    /// </summary>
+    public ContentSlot FindContentSlot(float minY, float height, Clear clear, int? after)
+    {
+        ContentSlot slot = _bfc.FloatContext.FindContentSlot(minY + _yOffset, height, _contentBoxInsets, clear, after);
         slot.Y -= _yOffset;
-        slot.X -= _insets[0];
+        slot.X -= _insets.Left;
         return slot;
     }
 
-    public BfcSlot FindBfcSlot(float minY, float[] margins, Direction direction, Clear clear, int? after)
+    /// <summary>
+    /// Search a space suitable for laying out a box that establishes an independent formatting context into, with
+    /// a minimum height of 0: the box avoids the floats beside its top edge only.
+    /// </summary>
+    public BfcSlot FindBfcSlot(float minY, float[] margins, Direction direction, Clear clear, int? after) =>
+        FindBfcSlot(minY, 0f, FloatInsets.FromArray(margins), direction, clear, after);
+
+    /// <summary>
+    /// Search a space suitable for laying out a box that establishes an independent formatting context into
+    /// (see <see cref="FloatContext.FindBfcSlot(float, float, FloatInsets, FloatInsets, Direction, Clear, int?)"/>).
+    /// </summary>
+    public BfcSlot FindBfcSlot(float minY, float minHeight, FloatInsets margins, Direction direction, Clear clear, int? after)
     {
-        BfcSlot slot = _bfc.FloatContext.FindBfcSlot(minY + _yOffset, _contentBoxInsets, margins, direction, clear, after);
+        BfcSlot slot = _bfc.FloatContext.FindBfcSlot(minY + _yOffset, minHeight, _contentBoxInsets, margins, direction, clear, after);
         slot.Y -= _yOffset;
-        slot.X -= _insets[0];
+        slot.X -= _insets.Left;
         return slot;
     }
 
+    /// <summary>The bottom of the lowest float that <paramref name="clear"/> clears, if there is one.</summary>
     public float? ClearedThreshold(Clear clear) => _bfc.FloatContext.ClearedThreshold(clear) - _yOffset;
 
     /// <summary>Whether a float on the side(s) cleared by <paramref name="clear"/> adjoins the current margin-collapse strut.</summary>
@@ -117,9 +231,17 @@ public sealed class BlockContext
 
     internal bool[] TopAdjoiningFloats() => _topAdjoiningFloats ?? _adjoiningFloats;
 
+    /// <summary>
+    /// Update the height that descendant floats consume with the height that floats consume within a child
+    /// (<paramref name="childContribution"/> is relative to this block's border-top).
+    /// </summary>
     public void AddChildFloatedContentHeightContribution(float childContribution) =>
         _floatContentContribution = MathHelpers.Max(_floatContentContribution, childContribution);
 
+    /// <summary>
+    /// The height that descendant floats consume, relative to this block's border-top:
+    /// <see cref="float.NegativeInfinity"/> when the block's subtree has placed no floats.
+    /// </summary>
     public float FloatedContentHeightContribution() => _floatContentContribution;
 }
 
@@ -130,6 +252,10 @@ internal sealed class BlockItem
     public uint Order;
     public bool IsTable;
     public bool IsCompressibleReplaced;
+    // For compressible replaced items, the cap on their min-content contribution from a
+    // percentage `width` or `max-width` resolved against zero
+    // https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution
+    public float? MinContentWidthCap;
     public bool IsInSameBfc;
     public Float Float;
     public Clear Clear;
@@ -174,7 +300,7 @@ public static partial class Compute
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         RunMode runMode = inputs.RunMode;
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         IBlockContainerStyle style = tree.GetBlockContainerStyle(nodeId);
 
         // Pull these out earlier to avoid borrowing issues
@@ -262,7 +388,7 @@ public static partial class Compute
         Size<AvailableSpace> availableSpace = inputs.AvailableSpace;
         RunMode runMode = inputs.RunMode;
         Line<bool> verticalMarginsAreCollapsible = inputs.VerticalMarginsAreCollapsible;
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
 
         IBlockContainerStyle style = tree.GetBlockContainerStyle(nodeId);
         Rect<LengthPercentage> rawPadding = style.Padding;
@@ -287,7 +413,7 @@ public static partial class Compute
         Rect<float> contentBoxInset = paddingBorder.Add(scrollbarGutter);
 
         // Apply content box inset
-        blockCtx.ApplyContentBoxInset(new[] { contentBoxInset.Left, contentBoxInset.Right });
+        blockCtx.ApplyContentBoxInset(new FloatInsets(contentBoxInset.Left, contentBoxInset.Right));
 
         Size<float> boxSizingAdjustment = style.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : Size.Zero;
         Size<float?> size = style.Size
@@ -404,10 +530,13 @@ public static partial class Compute
             isScrollContainer,
             blockCtx);
 
-        // Root BFCs contain floats
+        // Root BFCs contain floats: the content height extends to the bottom margin edge of any
+        // floated descendant, and the container's bottom padding and border sit below that
         if (blockCtx.IsBfcRoot() || establishesNewBfc)
         {
-            intrinsicOuterHeight = MathHelpers.Max(intrinsicOuterHeight, blockCtx.FloatedContentHeightContribution());
+            intrinsicOuterHeight = MathHelpers.Max(
+                intrinsicOuterHeight,
+                blockCtx.FloatedContentHeightContribution() + resolvedContentBoxInset.Bottom);
         }
 
         float containerOuterHeight = (knownDimensions.Height ?? intrinsicOuterHeight.MaybeClamp(minSize.Height, maxSize.Height))
@@ -593,7 +722,7 @@ public static partial class Compute
     /// <summary>Create a <see cref="BlockItem"/> for each child of the container that generates a box.</summary>
     private static List<BlockItem> GenerateBlockItemList(ILayoutBlockContainer tree, NodeId node, Size<float?> nodeInnerSize)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         List<BlockItem> items = new();
         uint order = 0;
         foreach (NodeId childNodeId in tree.ChildIds(node))
@@ -615,10 +744,20 @@ public static partial class Compute
             bool isNotFloated = floatValue == Float.None;
             bool isBlock = childStyle.IsBlock;
             bool isTable = childStyle.IsTable;
+            bool isCompressibleReplaced = childStyle.IsCompressibleReplaced;
+            float? minContentWidthCap = null;
+            if (isCompressibleReplaced)
+            {
+                float? capWidth = childStyle.Size.Width.MaybeResolve(0f, calc);
+                float? capMaxWidth = childStyle.MaxSize.Width.MaybeResolve(0f, calc);
+                minContentWidthCap = (capWidth is float w ? w.MaybeMin(capMaxWidth) : capMaxWidth).MaybeAdd(boxSizingAdjustment.Width);
+            }
+
             bool isScrollContainer = overflow.X.IsScrollContainer() || overflow.Y.IsScrollContainer();
             Contain contain = childStyle.Contain;
             bool isInSameBfc = isBlock
                 && !isTable
+                && !childStyle.IsReplaced
                 && !position.IsOutOfFlow()
                 && isNotFloated
                 && !isScrollContainer
@@ -631,7 +770,8 @@ public static partial class Compute
                 NodeId = childNodeId,
                 Order = order,
                 IsTable = isTable,
-                IsCompressibleReplaced = childStyle.IsCompressibleReplaced,
+                IsCompressibleReplaced = isCompressibleReplaced,
+                MinContentWidthCap = minContentWidthCap,
                 IsInSameBfc = isInSameBfc,
                 Float = floatValue,
                 Clear = childStyle.Clear,
@@ -693,7 +833,7 @@ public static partial class Compute
             return Point.Zero;
         }
 
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         float? left = item.Inset.Left.MaybeResolve(parentSize.Width, calc);
         float? right = item.Inset.Right.MaybeResolve(parentSize.Width, calc);
         float? top = item.Inset.Top.MaybeResolve(parentSize.Height, calc);
@@ -705,7 +845,7 @@ public static partial class Compute
     /// <summary>Compute the content-based width of a block container whose width is not known.</summary>
     private static float DetermineContentBasedContainerWidth(ILayoutPartialTree tree, List<BlockItem> items, AvailableSpace availableWidth)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         Size<AvailableSpace> availableSpace = new(availableWidth, AvailableSpace.MinContent);
 
         float maxChildWidth = 0f;
@@ -740,6 +880,20 @@ public static partial class Compute
                     AbsoluteAxis.Horizontal,
                     // Must match the value passed when laying the item out (see `Cache`)
                     item.IsInSameBfc ? Line.True : Line.False);
+
+                // The cap is the item's min-content contribution, so its fit-content contribution is
+                // min(max-content, max(cap, available))
+                if (item.MinContentWidthCap is float cap)
+                {
+                    if (itemAvailableWidth.IsMinContent)
+                    {
+                        width = MathHelpers.Min(width, cap).MaybeMax(item.MinSize.Width);
+                    }
+                    else if (itemAvailableWidth.IsDefinite)
+                    {
+                        width = MathHelpers.Min(width, MathHelpers.Max(cap, itemAvailableWidth.Value)).MaybeMax(item.MinSize.Width);
+                    }
+                }
             }
 
             width = MathHelpers.Max(width, item.PaddingBorderSum.Width) + itemXMarginSum;
@@ -754,6 +908,65 @@ public static partial class Compute
         }
 
         return MathHelpers.Max(maxChildWidth, floatContribution.Result());
+    }
+
+    /// <summary>Resolve the known dimensions an in-flow block-level item is laid out with.</summary>
+    private static Size<float?> BlockItemKnownDimensions(
+        ILayoutBlockContainer tree,
+        BlockItem item,
+        float stretchWidth,
+        float containerInnerWidth,
+        float? containerPercentageResolutionHeight,
+        Rect<float> itemNonAutoMargin,
+        Line<bool> childrenMarginsAdjoinOwnEdges,
+        Size<float?> parentSize,
+        bool isStretch,
+        bool isFitContent)
+    {
+        // Unless stretched, tables and compressible replaced elements resolve their own width
+        // https://www.w3.org/TR/CSS22/visudet.html#block-replaced-width
+        if ((item.IsTable || item.IsCompressibleReplaced) && !isStretch)
+        {
+            return Size.None;
+        }
+
+        Func<object, float, float> calc = tree.ResolveCalcValue;
+
+        // The automatic width of a block-level box whose `justify-self` is neither `normal` nor `stretch`
+        // is equivalent to `fit-content` rather than `stretch`
+        Dimension widthStyle = isFitContent && item.SizeStyle.Width.IsAuto()
+            ? Dimension.FitContent
+            : item.SizeStyle.Width;
+
+        // Items with a sizing keyword width (min-content, max-content, fit-content,
+        // fit-content(...), stretch) resolve their width either directly or by measuring
+        // the item under the corresponding available space constraint
+        float? keywordWidth = null;
+        if (SizingKeyword.ResolveSizingKeyword(widthStyle, stretchWidth, containerInnerWidth, calc) is SizingKeywordResolution resolution)
+        {
+            keywordWidth = resolution.IsExact
+                ? resolution.ExactSize
+                : tree.MeasureChildSize(
+                    item.NodeId,
+                    Size.None,
+                    parentSize,
+                    new Size<AvailableSpace>(resolution.MeasureSpace, AvailableSpace.MaxContent),
+                    SizingMode.InherentSize,
+                    AbsoluteAxis.Horizontal,
+                    // Must match the value passed when laying the item out (see `Cache`)
+                    item.IsInSameBfc ? Line.True : Line.False);
+        }
+
+        float? keywordHeight = ResolveStretchHeight(
+            item.SizeStyle.Height,
+            containerPercentageResolutionHeight,
+            itemNonAutoMargin,
+            childrenMarginsAdjoinOwnEdges);
+
+        return new Size<float?>(
+            (item.Size.Width ?? keywordWidth ?? stretchWidth).MaybeClamp(item.MinSize.Width, item.MaxSize.Width),
+            item.Size.Height ?? keywordHeight)
+            .MaybeClamp(item.MinSize, item.MaxSize);
     }
 
     /// <summary>Compute each in-flow (and floated) child's final layout, returning the container's content height and margin sets.</summary>
@@ -775,7 +988,7 @@ public static partial class Compute
         bool isScrollContainer,
         BlockContext blockCtx)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
 
         // Resolve container_inner_width for sizing child nodes using initial content_box_inset
         float containerInnerWidth = MathHelpers.Max(containerOuterWidth - resolvedContentBoxInset.HorizontalAxisSum(), 0f);
@@ -789,7 +1002,7 @@ public static partial class Compute
         if (blockCtx.IsBfcRoot())
         {
             blockCtx.SetWidth(containerOuterWidth);
-            blockCtx.ApplyContentBoxInset(new[] { resolvedContentBoxInset.Left, resolvedContentBoxInset.Right });
+            blockCtx.ApplyContentBoxInset(new FloatInsets(resolvedContentBoxInset.Left, resolvedContentBoxInset.Right));
         }
 
         // If this block's top margin does not collapse with its children's then the position of its
@@ -887,7 +1100,7 @@ public static partial class Compute
                 float yOffsetForFloat = adjoinsUnresolvedStrut
                     ? committedYOffset
                     : committedYOffset + activeCollapsibleMarginSet.Resolve();
-                Point<float> floatLocation = blockCtx.PlaceFloatedBox(marginBox, yOffsetForFloat, floatDirection, item.Clear, adjoinsUnresolvedStrut);
+                Point<float> floatLocation = blockCtx.PlaceFloatedBox((ulong)item.NodeId, marginBox, yOffsetForFloat, floatDirection, item.Clear, adjoinsUnresolvedStrut);
 
                 // Convert the margin-box location returned by float placement into a border-box location
                 // for the output Layout
@@ -933,6 +1146,42 @@ public static partial class Compute
             }
 
             // Handle non-floated boxes
+
+            // `justify-self` on an in-flow block-level box (css-align-3 6.1.1). `None` takes the
+            // container's `justify-items`, and `normal` lays the box out according to the default
+            // block layout rules. `stretch` does too: the default rules already stretch an
+            // auto-width box, so it only differs from `normal` for tables and replaced boxes, which
+            // would otherwise resolve their own width.
+            AlignItems justifySelf = (item.JustifySelf ?? justifyItems).ResolveSelfRelative(item.Direction, direction, true);
+            bool isStretch = justifySelf.Keyword == AlignItemsKeyword.Stretch;
+            // The (resolved) `justify-self` if it is neither `normal` nor `stretch`
+            AlignItems? nonStretchJustifySelf = justifySelf.Keyword is AlignItemsKeyword.Normal or AlignItemsKeyword.Stretch
+                ? null
+                : justifySelf;
+
+            // The inputs to lay the item out with, given the stretch width available to it
+            LayoutInput ItemInputs(float itemStretchWidth) => new()
+            {
+                RunMode = runMode,
+                SizingMode = SizingMode.InherentSize,
+                Axis = RequestedAxis.Both,
+                KnownDimensions = BlockItemKnownDimensions(
+                    tree,
+                    item,
+                    itemStretchWidth,
+                    containerInnerWidth,
+                    containerPercentageResolutionHeight,
+                    itemNonAutoMargin,
+                    childrenMarginsAdjoinOwnEdges,
+                    parentSize,
+                    isStretch,
+                    nonStretchJustifySelf.HasValue),
+                KnownDimensionsAreDefinite = new Size<bool>(true, true),
+                ParentSize = parentSize,
+                AvailableSpace = new Size<AvailableSpace>(AvailableSpace.Definite(itemStretchWidth), availableSpace.Height),
+                VerticalMarginsAreCollapsible = item.IsInSameBfc ? Line.True : Line.False,
+            };
+
             float yMarginOffset = 0f;
             bool itemAvoidsFloats = false;
             bool itemPushedBelowFloat = false;
@@ -961,27 +1210,102 @@ public static partial class Compute
                 // BFC) are not reflected in the flag
                 if (hasActiveFloats || blockCtx.HasActiveFloats(minY))
                 {
-                    float[] xMargins = { itemNonAutoMargin.Left, itemNonAutoMargin.Right };
+                    FloatInsets xMargins = new(itemNonAutoMargin.Left, itemNonAutoMargin.Right);
                     // An auto width resolves to at least the negation of the margin sum
                     // (so that the margin box width is non-negative, per CSS2 10.3.3)
                     float minAutoWidth = -itemNonAutoXMarginSum;
 
                     // Find the highest slot (at or below `minY`) with enough horizontal space
-                    // for the item's border box, which must not overlap any float
+                    // for the item's border box, which must not overlap any float.
+                    // The item's height isn't known until it is laid out, so only its styled
+                    // (minimum) height is checked against floats below its top edge
+                    float minHeight = MathHelpers.Max(
+                        item.Size.Height.MaybeClamp(item.MinSize.Height, item.MaxSize.Height) ?? item.MinSize.Height ?? 0f,
+                        item.PaddingBorderSum.Height);
+
+                    bool FitsInSlot(BfcSlot candidate)
+                    {
+                        float width = MathHelpers.Max(
+                            (item.Size.Width ?? MathHelpers.Max(MathHelpers.Max(candidate.StretchWidth, minAutoWidth), 0f))
+                                .MaybeClamp(item.MinSize.Width, item.MaxSize.Width),
+                            // The border box is never narrower than its padding and borders
+                            item.PaddingBorderSum.Width);
+                        return width <= candidate.BorderWidth + FloatConstants.FitTolerance;
+                    }
+
+                    // The item may be taller than its minimum height, and so extend down beside
+                    // further floats that narrow the slot. Lay it out (with the same inputs as
+                    // its final layout, so that it is cached) and narrow the slot to the floats
+                    // beside its height until its height no longer reaches further floats. Like
+                    // Gecko and Servo, only retry when the slot gets strictly narrower: slot widths
+                    // come from float edges, so this terminates.
+                    // An item that resolves its own width (a table or replaced box that isn't
+                    // stretched) may be laid out wider than the width tested by `FitsInSlot`
+                    // (e.g. a table is never narrower than its min-content width), so its
+                    // laid-out width is checked against the slot too.
+                    // Returns `null` if the item doesn't fit beside the floats at this position.
+                    bool checkLaidOutWidth = (item.IsTable || item.IsCompressibleReplaced) && !isStretch;
+                    BfcSlot? FitToSlot(BfcSlot candidate, int? after)
+                    {
+                        if (candidate.Height == float.PositiveInfinity && !checkLaidOutWidth)
+                        {
+                            return candidate;
+                        }
+
+                        float fitStretchWidth = MathHelpers.Max(MathHelpers.Max(candidate.StretchWidth, minAutoWidth), 0f);
+                        while (true)
+                        {
+                            Size<float> laidOut = tree.ComputeChildLayout(item.NodeId, ItemInputs(fitStretchWidth)).Size;
+                            if (checkLaidOutWidth && laidOut.Width > candidate.BorderWidth + FloatConstants.FitTolerance)
+                            {
+                                return null;
+                            }
+
+                            if (laidOut.Height <= candidate.Height)
+                            {
+                                return candidate;
+                            }
+
+                            candidate = blockCtx.FindBfcSlot(
+                                minY,
+                                MathHelpers.Max(laidOut.Height, minHeight),
+                                xMargins,
+                                direction,
+                                item.Clear,
+                                after);
+                            if (!FitsInSlot(candidate))
+                            {
+                                return null;
+                            }
+
+                            float narrowerStretchWidth = MathHelpers.Max(MathHelpers.Max(candidate.StretchWidth, minAutoWidth), 0f);
+                            if (narrowerStretchWidth >= fitStretchWidth)
+                            {
+                                if (checkLaidOutWidth && laidOut.Width > candidate.BorderWidth + FloatConstants.FitTolerance)
+                                {
+                                    return null;
+                                }
+
+                                return candidate;
+                            }
+
+                            fitStretchWidth = narrowerStretchWidth;
+                        }
+                    }
+
                     int? slotSegment = null;
                     BfcSlot slot;
                     while (true)
                     {
-                        slot = blockCtx.FindBfcSlot(minY, xMargins, direction, item.Clear, slotSegment);
+                        slot = blockCtx.FindBfcSlot(minY, minHeight, xMargins, direction, item.Clear, slotSegment);
                         if (slot.SegmentId is not int segmentId)
                         {
                             break;
                         }
 
-                        float width = (item.Size.Width ?? MathHelpers.Max(MathHelpers.Max(slot.StretchWidth, minAutoWidth), 0f))
-                            .MaybeClamp(item.MinSize.Width, item.MaxSize.Width);
-                        if (width <= slot.BorderWidth + FloatConstants.FitTolerance)
+                        if (FitsInSlot(slot) && FitToSlot(slot, slotSegment) is BfcSlot fitted)
                         {
+                            slot = fitted;
                             break;
                         }
 
@@ -1010,73 +1334,7 @@ public static partial class Compute
                 }
             }
 
-            // `justify-self` on an in-flow block-level box (css-align-3 6.1.1). `None` takes the
-            // container's `justify-items`, and `normal` lays the box out according to the default
-            // block layout rules. `stretch` does too: it only differs from `normal` for tables and
-            // replaced boxes, which would otherwise resolve their own width.
-            AlignItems justifySelf = (item.JustifySelf ?? justifyItems).ResolveSelfRelative(item.Direction, direction, true);
-            bool isStretch = justifySelf.Keyword == AlignItemsKeyword.Stretch;
-            // The (resolved) `justify-self` if it is neither `normal` nor `stretch`
-            AlignItems? nonStretchJustifySelf = justifySelf.Keyword is AlignItemsKeyword.Normal or AlignItemsKeyword.Stretch
-                ? null
-                : justifySelf;
-
-            // Unless stretched, tables and compressible replaced elements resolve their own width
-            Size<float?> knownDimensions;
-            if ((item.IsTable || item.IsCompressibleReplaced) && !isStretch)
-            {
-                knownDimensions = Size.None;
-            }
-            else
-            {
-                // The automatic width of a block-level box whose `justify-self` is neither `normal` nor `stretch`
-                // is equivalent to `fit-content` rather than `stretch`
-                Dimension widthStyle = nonStretchJustifySelf.HasValue && item.SizeStyle.Width.IsAuto()
-                    ? Dimension.FitContent
-                    : item.SizeStyle.Width;
-
-                // Items with a sizing keyword width (min-content, max-content, fit-content,
-                // fit-content(...), stretch) resolve their width either directly or by measuring
-                // the item under the corresponding available space constraint
-                float? keywordWidth = null;
-                if (SizingKeyword.ResolveSizingKeyword(widthStyle, stretchWidth, containerInnerWidth, calc) is SizingKeywordResolution resolution)
-                {
-                    keywordWidth = resolution.IsExact
-                        ? resolution.ExactSize
-                        : tree.MeasureChildSize(
-                            item.NodeId,
-                            Size.None,
-                            parentSize,
-                            new Size<AvailableSpace>(resolution.MeasureSpace, AvailableSpace.MaxContent),
-                            SizingMode.InherentSize,
-                            AbsoluteAxis.Horizontal,
-                            // Must match the value passed when laying the item out (see `Cache`)
-                            item.IsInSameBfc ? Line.True : Line.False);
-                }
-
-                float? keywordHeight = ResolveStretchHeight(
-                    item.SizeStyle.Height,
-                    containerPercentageResolutionHeight,
-                    itemNonAutoMargin,
-                    childrenMarginsAdjoinOwnEdges);
-
-                knownDimensions = new Size<float?>(
-                    (item.Size.Width ?? keywordWidth ?? stretchWidth).MaybeClamp(item.MinSize.Width, item.MaxSize.Width),
-                    item.Size.Height ?? keywordHeight)
-                    .MaybeClamp(item.MinSize, item.MaxSize);
-            }
-
-            LayoutInput inputs = new()
-            {
-                RunMode = runMode,
-                SizingMode = SizingMode.InherentSize,
-                Axis = RequestedAxis.Both,
-                KnownDimensions = knownDimensions,
-                KnownDimensionsAreDefinite = new Size<bool>(true, true),
-                ParentSize = parentSize,
-                AvailableSpace = new Size<AvailableSpace>(AvailableSpace.Definite(stretchWidth), availableSpace.Height),
-                VerticalMarginsAreCollapsible = item.IsInSameBfc ? Line.True : Line.False,
-            };
+            LayoutInput inputs = ItemInputs(stretchWidth);
 
             float? clearThreshold = blockCtx.ClearedThreshold(item.Clear);
             float clearPos = clearThreshold ?? float.NegativeInfinity;
@@ -1090,11 +1348,11 @@ public static partial class Compute
             {
                 // Replaced elements may not have a known width (they are sized by their
                 // measure function rather than stretch-sized)
-                float width = MathHelpers.Max(knownDimensions.Width ?? stretchWidth, item.PaddingBorderSum.Width);
+                float width = MathHelpers.Max(inputs.KnownDimensions.Width ?? stretchWidth, item.PaddingBorderSum.Width);
                 // TODO: account for auto margins
                 float insetLeft = itemNonAutoMargin.Left + contentBoxInset.Left;
                 float insetRight = containerOuterWidth - width - insetLeft;
-                float[] insets = { insetLeft, insetRight };
+                FloatInsets insets = new(insetLeft, insetRight);
 
                 // Compute child layout. The child's position is estimated from its top margin collapsed with
                 // the preceding margins (the child's own collapsed-through margins are not yet known).
@@ -1412,7 +1670,8 @@ public static partial class Compute
         {
             bottomYMarginOffset = activeCollapsibleMarginSet.Resolve();
         }
-        else if (ownMarginsCollapseWithChildren.End)
+        else if (ownMarginsCollapseWithChildren.End
+            || (isCollapsingWithFirstMarginSet && ownMarginsCollapseWithChildren.Start))
         {
             bottomYMarginOffset = 0f;
         }

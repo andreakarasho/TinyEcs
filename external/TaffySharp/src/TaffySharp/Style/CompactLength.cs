@@ -154,15 +154,15 @@ public readonly struct CompactLength : IEquatable<CompactLength>
 
     public override string ToString() => Tag switch
     {
-        LengthTag => $"{_value}px",
-        PercentTag => $"{_value * 100f}%",
+        LengthTag => FormattableString.Invariant($"{_value}px"),
+        PercentTag => FormattableString.Invariant($"{_value * 100f}%"),
         AutoTag => "auto",
-        FrTag => $"{_value}fr",
+        FrTag => FormattableString.Invariant($"{_value}fr"),
         ContentTag => "content",
         MinContentTag => "min-content",
         MaxContentTag => "max-content",
-        FitContentPxTag => $"fit-content({_value}px)",
-        FitContentPercentTag => $"fit-content({_value * 100f}%)",
+        FitContentPxTag => FormattableString.Invariant($"fit-content({_value}px)"),
+        FitContentPercentTag => FormattableString.Invariant($"fit-content({_value * 100f}%)"),
         FitContentKeywordTag => "fit-content",
         StretchTag => "stretch",
         _ => "calc(...)",

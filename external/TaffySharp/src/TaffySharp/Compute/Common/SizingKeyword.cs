@@ -65,7 +65,7 @@ internal static class SizingKeyword
     /// Resolve sizing keywords in the size of an absolutely positioned box, measuring the box where
     /// needed, and write the results into <paramref name="knownDimensions"/>.
     /// </summary>
-    public static void ResolveAbsoluteSizingKeywords(
+    public static AbsoluteSizingKeywordsOutput ResolveAbsoluteSizingKeywords(
         ILayoutPartialTree tree,
         NodeId node,
         ref Size<float?> knownDimensions,
@@ -83,13 +83,15 @@ internal static class SizingKeyword
                 areaSize.Height - (inset.Top ?? 0f) - (inset.Bottom ?? 0f) - (margin.Top ?? 0f) - (margin.Bottom ?? 0f),
                 0f));
 
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         SizingKeywordResolution? keywordWidth = knownDimensions.Width is null
             ? ResolveSizingKeyword(sizeStyle.Width, stretchSize.Width, areaSize.Width, calc)
             : null;
         SizingKeywordResolution? keywordHeight = knownDimensions.Height is null
             ? ResolveSizingKeyword(sizeStyle.Height, stretchSize.Height, areaSize.Height, calc)
             : null;
+
+        bool heightIsMeasured = keywordHeight is { IsExact: false };
 
         // If both axes need to be measured then resolve them with a single measure call
         if (keywordWidth is { IsExact: false } measureWidth && keywordHeight is { IsExact: false } measureHeight)
@@ -102,7 +104,7 @@ internal static class SizingKeyword
                 sizingMode,
                 Line.False);
             knownDimensions = measuredSize.AsOptions();
-            return;
+            return new AbsoluteSizingKeywordsOutput(heightIsMeasured);
         }
 
         if (keywordWidth is SizingKeywordResolution widthResolution)
@@ -134,5 +136,19 @@ internal static class SizingKeyword
                     AbsoluteAxis.Vertical,
                     Line.False);
         }
+
+        return new AbsoluteSizingKeywordsOutput(heightIsMeasured);
     }
+}
+
+/// <summary>The output of <see cref="SizingKeyword.ResolveAbsoluteSizingKeywords"/>.</summary>
+internal readonly struct AbsoluteSizingKeywordsOutput
+{
+    public AbsoluteSizingKeywordsOutput(bool heightIsMeasured) => HeightIsMeasured = heightIsMeasured;
+
+    /// <summary>
+    /// Whether the height was resolved by measuring the item's content (<c>min-content</c>,
+    /// <c>max-content</c> or <c>fit-content</c>). Such a height is not definite.
+    /// </summary>
+    public bool HeightIsMeasured { get; }
 }

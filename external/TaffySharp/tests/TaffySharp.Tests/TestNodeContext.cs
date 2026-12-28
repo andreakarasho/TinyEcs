@@ -14,10 +14,17 @@ public sealed class TestNodeContext
 {
     private readonly Func<Size<float?>, Size<AvailableSpace>, Size<float>> _measure;
 
-    private TestNodeContext(Func<Size<float?>, Size<AvailableSpace>, Size<float>> measure) => _measure = measure;
+    private TestNodeContext(Func<Size<float?>, Size<AvailableSpace>, Size<float>> measure, bool isHorizontalText = false)
+    {
+        _measure = measure;
+        IsHorizontalText = isHorizontalText;
+    }
 
     /// <summary>How many times the measure function has been called.</summary>
     public int Count { get; set; }
+
+    /// <summary>Whether this node is horizontal Ahem text (which reports baselines).</summary>
+    internal bool IsHorizontalText { get; }
 
     public static TestNodeContext Zero() => new((_, _) => Size.Zero);
 
@@ -31,7 +38,8 @@ public sealed class TestNodeContext
     });
 
     public static TestNodeContext AhemText(string textContent, WritingMode writingMode) =>
-        new((knownDimensions, availableSpace) => MeasureAhemText(textContent, writingMode, knownDimensions, availableSpace));
+        new((knownDimensions, availableSpace) => MeasureAhemText(textContent, writingMode, knownDimensions, availableSpace),
+            writingMode == WritingMode.Horizontal);
 
     internal Size<float> Measure(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace) => _measure(knownDimensions, availableSpace);
 
@@ -93,8 +101,9 @@ public sealed class TestNodeContext
 public static class TestHelpers
 {
     /// <summary>A measure function for tests that works with <see cref="TestNodeContext"/>.</summary>
-    public static LayoutOutput MeasureFunction(LayoutInput inputs, NodeId nodeId, TestNodeContext? context, Style style) =>
-        Compute.ComputeLeafLayout(inputs, style, (_, _) => 0f, (knownDimensions, availableSpace) =>
+    public static LayoutOutput MeasureFunction(LayoutInput inputs, NodeId nodeId, TestNodeContext? context, Style style)
+    {
+        LayoutOutput output = Compute.ComputeLeafLayout(inputs, style, (_, _) => 0f, (knownDimensions, availableSpace) =>
         {
             if (knownDimensions.Width is float width && knownDimensions.Height is float height)
             {
@@ -110,6 +119,19 @@ public static class TestHelpers
             Size<float> computeSize = context.Measure(knownDimensions, availableSpace);
             return new Size<float>(knownDimensions.Width ?? computeSize.Width, knownDimensions.Height ?? computeSize.Height);
         });
+
+        // Ahem text (10px, line-height 1): ascent 8px and descent 2px per line
+        if (context is { IsHorizontalText: true })
+        {
+            Rect<float> padding = style.Padding.ResolveOrZero(inputs.ParentSize.Width, (_, _) => 0f);
+            Rect<float> border = style.Border.ResolveOrZero(inputs.ParentSize.Width, (_, _) => 0f);
+            float first = padding.Top + border.Top + 8f;
+            float last = output.Size.Height - padding.Bottom - border.Bottom - 2f;
+            output.Baselines = new Baselines(first, MathHelpers.Max(last, first));
+        }
+
+        return output;
+    }
 
     /// <summary>A single track whose min sizing function is derived from the max one, as the CSS track parser does.</summary>
     public static TrackSizingFunction Track(MaxTrackSizingFunction max) => new(MinTrackSizingFunction.From(max), max);

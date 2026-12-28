@@ -128,7 +128,7 @@ public sealed class Cache
                     CacheKey entryKey = _measureKeys[index];
                     if (entryKey.KdAvailableSpace == key.KdAvailableSpace
                         && entryKey.KnownDimensionsAreDefinite == key.KnownDimensionsAreDefinite
-                        // Taffy compares the width only (cache.rs, v0.15.1). A percent height is then taken from another
+                        // Taffy compares the width only (cache.rs). A percent height is then taken from another
                         // parent height, and a tree that is kept lays out as no new one does.
                         && entryKey.ParentSizeBits() == key.ParentSizeBits()
                         && entryKey.SizeIsValidFor(key))
@@ -159,7 +159,7 @@ public sealed class Cache
             _mode = mode;
         }
 
-        // Also when nothing is stored below, which Taffy leaves out (v0.15.1): the caches of the parents have the size in them,
+        // Also when nothing is stored below, which Taffy leaves out: the caches of the parents have the size in them,
         // and a node that is marked as dirty does not tell its parent when its own cache is empty.
         _isEmpty = false;
         CacheKey key = new(input);

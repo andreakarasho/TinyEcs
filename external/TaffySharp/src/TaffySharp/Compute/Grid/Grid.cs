@@ -34,7 +34,7 @@ public static partial class Compute
     /// <summary>Compute the grid container's constants from its style and the layout inputs.</summary>
     private static GridContainerConstants ComputeContainerConstants(ILayoutGridContainer tree, IGridContainerStyle style, LayoutInput inputs)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         Size<float?> knownDimensions = inputs.KnownDimensions;
         Size<float?> parentSize = inputs.ParentSize;
         Size<AvailableSpace> availableSpace = inputs.AvailableSpace;
@@ -150,7 +150,7 @@ public static partial class Compute
     /// </summary>
     public static LayoutOutput ComputeGridLayout(ILayoutGridContainer tree, NodeId node, LayoutInput inputs)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         Size<float?> knownDimensions = inputs.KnownDimensions;
         RunMode runMode = inputs.RunMode;
 
@@ -264,7 +264,7 @@ public static partial class Compute
             placements.Add(new InBothAbsAxis<Line<GenericGridPlacement<OriginZeroLine>>>(
                 nameResolver.ResolveColumnNames(childStyle.GridColumn).IntoOriginZero(explicitColCount),
                 nameResolver.ResolveRowNames(childStyle.GridRow).IntoOriginZero(explicitRowCount)));
-            items.Add(GridItem.NewWithStyleAndOrder(childNode, childStyle, alignItems, justifyItems, (ushort)index));
+            items.Add(GridItem.NewWithStyleAndOrder(childNode, childStyle, alignItems, justifyItems, (uint)index));
         }
 
         // 4. Implicit Grid: Estimate Track Counts
@@ -331,7 +331,7 @@ public static partial class Compute
             columns,
             rows,
             items,
-            (track, parentSize, t) => track.MaxTrackSizingFunction.DefiniteValue(parentSize, t.CalcResolver),
+            (track, parentSize, t) => track.MaxTrackSizingFunction.DefiniteValue(parentSize, t.CalcResolver()),
             hasBaselineAlignedItem);
         float initialColumnSum = SumBaseSizes(columns);
         innerNodeSize.Width ??= initialColumnSum;

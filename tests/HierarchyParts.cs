@@ -6,6 +6,7 @@ using TinyEcs.Bevy.Render.Tests;
 namespace TinyEcs.Tests;
 
 /// <summary>Transforms go down the hierarchy in parts: <see cref="TransformPlugin"/> on several threads.</summary>
+[Collection("WorkerBytes")]
 public class HierarchyPartsTests
 {
 	private struct A { public int Value; }

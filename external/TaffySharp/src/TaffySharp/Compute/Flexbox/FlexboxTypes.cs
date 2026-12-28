@@ -202,9 +202,15 @@ internal sealed class AlgoConstants
     public Size<float?> NodeOuterSize;
     public Size<float?> NodeInnerSize;
     public bool KnownMainSizeIsDefinite;
+
+    /// <summary>
+    /// Whether the known cross size of the node (if any) is definite. This is false when a parent
+    /// imposes a cross size on this node that is derived from the node's own content, in which case
+    /// it is indefinite for the purposes of resolving percentage sizes of items.
+    /// </summary>
+    public bool KnownCrossSizeIsDefinite;
     public bool HasDefiniteMainSize;
     public bool HasDefiniteCrossSize;
-    public bool CrossAxisAvailableSpaceIsDefinite;
     public Size<float> ContainerSize;
     public Size<float> InnerContainerSize;
 

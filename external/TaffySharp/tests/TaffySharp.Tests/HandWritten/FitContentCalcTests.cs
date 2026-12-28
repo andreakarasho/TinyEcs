@@ -30,12 +30,13 @@ public class FitContentCalcTests
     private enum Kind
     {
         Block,
+        Flexbox,
         Grid,
         // A leaf with the given min-content width, max-content width and height
         Leaf,
     }
 
-    private sealed class Node : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer, ILayoutGridContainer
+    private sealed class Node : ILayoutContainingBlock, ICacheTree, ILayoutBlockContainer, ILayoutFlexboxContainer, ILayoutGridContainer
     {
         private static readonly NodeId Root = new(ulong.MaxValue);
 
@@ -92,10 +93,14 @@ public class FitContentCalcTests
                 Node node = parent.NodeFromId(id);
                 switch (node.NodeKind)
                 {
+                    // The node is the root of its own tree, so it lays itself out as `Root` (passing the
+                    // parent-relative `id` would make it read the style of its first child)
                     case Kind.Block:
-                        return Compute.ComputeBlockLayout(node, id, nodeInputs, null);
+                        return Compute.ComputeBlockLayout(node, Root, nodeInputs, null);
+                    case Kind.Flexbox:
+                        return Compute.ComputeFlexboxLayout(node, Root, nodeInputs);
                     case Kind.Grid:
-                        return Compute.ComputeGridLayout(node, id, nodeInputs);
+                        return Compute.ComputeGridLayout(node, Root, nodeInputs);
                     default:
                         float minWidth = node.MinWidth;
                         float maxWidth = node.MaxWidth;
@@ -133,6 +138,11 @@ public class FitContentCalcTests
 
         public LayoutOutput ComputeBlockChildLayout(NodeId nodeId, LayoutInput inputs, BlockContext? blockCtx) => ComputeChildLayout(nodeId, inputs);
 
+        // ILayoutFlexboxContainer
+        public IFlexboxContainerStyle GetFlexboxContainerStyle(NodeId nodeId) => NodeFromId(nodeId).Style;
+
+        public IFlexboxItemStyle GetFlexboxChildStyle(NodeId childNodeId) => NodeFromId(childNodeId).Style;
+
         // ILayoutGridContainer
         public IGridContainerStyle GetGridContainerStyle(NodeId nodeId) => NodeFromId(nodeId).Style;
 
@@ -141,6 +151,77 @@ public class FitContentCalcTests
         public void SetDetailedGridInfo(NodeId nodeId, DetailedGridInfo detailedGridInfo)
         {
         }
+    }
+
+    // ResolveOrZero resolves an indefinite basis as zero, keeping the absolute part of a calc()
+    [Fact]
+    public void calc_indefinite_basis()
+    {
+        LengthPercentage lp = CalcLength(100f, 0.1f);
+        LengthPercentageAuto lpa = LengthPercentageAuto.Calc(lp.Raw.CalcValue!);
+        Assert.Null(lp.MaybeResolve(null, ResolveCalc));
+        Assert.Null(lpa.MaybeResolve(null, ResolveCalc));
+        Assert.Equal(100f, lp.ResolveOrZero(null, ResolveCalc));
+        Assert.Equal(100f, lpa.ResolveOrZero(null, ResolveCalc));
+        Assert.Equal(0f, LengthPercentage.Percent(0.1f).ResolveOrZero(null, ResolveCalc));
+        Assert.Equal(0f, LengthPercentageAuto.Percent(0.1f).ResolveOrZero(null, ResolveCalc));
+    }
+
+    // Chrome-verified: root width 150; the percentage resolves as 0 for the intrinsic size.
+    [Fact]
+    public void block_margin()
+    {
+        Node child = new(
+            Kind.Block,
+            new Style
+            {
+                Display = Display.Block,
+                Margin = new Rect<LengthPercentageAuto>(
+                    LengthPercentageAuto.Calc(CalcLength(100f, 0.1f).Raw.CalcValue!),
+                    LengthPercentageAuto.Length(0f),
+                    LengthPercentageAuto.Length(0f),
+                    LengthPercentageAuto.Length(0f)),
+            },
+            new List<Node> { Node.Leaf(50f, 50f, 10f, new Style()) });
+        Node root = new(Kind.Block, new Style { Display = Display.Block }, new List<Node> { child });
+        root.ComputeLayout(Size.MaxContent);
+        Assert.Equal(150f, root.Layout.Size.Width);
+    }
+
+    // Chrome-verified: root width 150 (padding-left: calc(10% + 100px) on a block child of a max-content block root).
+    [Fact]
+    public void block_padding()
+    {
+        Node child = new(
+            Kind.Block,
+            new Style
+            {
+                Display = Display.Block,
+                Padding = new Rect<LengthPercentage>(CalcLength(100f, 0.1f), LengthPercentage.Length(0f), LengthPercentage.Length(0f), LengthPercentage.Length(0f)),
+            },
+            new List<Node> { Node.Leaf(50f, 50f, 10f, new Style()) });
+        Node root = new(Kind.Block, new Style { Display = Display.Block }, new List<Node> { child });
+        root.ComputeLayout(Size.MaxContent);
+        Assert.Equal(150f, root.Layout.Size.Width);
+    }
+
+    // Chrome-verified: root width 150; the percentage resolves as 0 for the intrinsic size.
+    [Fact]
+    public void flex_item_padding()
+    {
+        Node root = new(
+            Kind.Flexbox,
+            new Style { Display = Display.Flex },
+            new List<Node>
+            {
+                Node.Leaf(
+                    50f,
+                    50f,
+                    10f,
+                    new Style { Padding = new Rect<LengthPercentage>(CalcLength(100f, 0.1f), LengthPercentage.Length(0f), LengthPercentage.Length(0f), LengthPercentage.Length(0f)) }),
+            });
+        root.ComputeLayout(Size.MaxContent);
+        Assert.Equal(150f, root.Layout.Size.Width);
     }
 
     // Mirrors WPT css/css-grid/grid-definition/fit-content-track-sizing.html (`calculatedArgument`):

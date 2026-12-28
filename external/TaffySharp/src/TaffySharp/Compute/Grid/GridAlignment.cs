@@ -108,7 +108,7 @@ internal static class GridAlignment
         bool containerIsScrollContainer,
         ref OofCandidates bubbledCandidates)
     {
-        Func<object, float, float> calc = tree.CalcResolver;
+        Func<object, float, float> calc = tree.CalcResolver();
         IGridItemStyle style = tree.GetGridChildStyle(node);
 
         Point<Overflow> overflow = style.Overflow;
@@ -244,6 +244,9 @@ internal static class GridAlignment
         Size<float?> sized = new Size<float?>(width, inherentSize.Height).MaybeApplyAspectRatio(aspectRatio);
         width = sized.Width;
 
+        // A height measured from the item's contents is not definite, so percentages within the item
+        // must not resolve against it.
+        bool heightIsDefinite = true;
         float? height = sized.Height ?? ResolveHeight();
         float? ResolveHeight()
         {
@@ -259,6 +262,7 @@ internal static class GridAlignment
                     return resolution.ExactSize;
                 }
 
+                heightIsDefinite = false;
                 return keywordMeasuredSize.Height ?? tree.MeasureChildSize(
                     node,
                     new Size<float?>(width, null),
@@ -301,13 +305,17 @@ internal static class GridAlignment
                 Line.False).AsOptions()
             : clamped;
 
-        LayoutOutput layoutOutput = tree.PerformChildLayout(
-            node,
-            size,
-            containingBlockSize.AsOptions(),
-            gridAreaMinusItemMarginsSize.Map(AvailableSpace.Definite),
-            SizingMode.InherentSize,
-            Line.False);
+        LayoutOutput layoutOutput = tree.ComputeChildLayout(node, new LayoutInput
+        {
+            RunMode = RunMode.PerformLayout,
+            SizingMode = SizingMode.InherentSize,
+            Axis = RequestedAxis.Both,
+            KnownDimensions = size,
+            KnownDimensionsAreDefinite = new Size<bool>(true, heightIsDefinite),
+            ParentSize = containingBlockSize.AsOptions(),
+            AvailableSpace = gridAreaMinusItemMarginsSize.Map(AvailableSpace.Definite),
+            VerticalMarginsAreCollapsible = Line.False,
+        });
 
         // Resolve final size
         Size<float> finalSize = size.UnwrapOr(layoutOutput.Size).MaybeClamp(minSize, maxSize);

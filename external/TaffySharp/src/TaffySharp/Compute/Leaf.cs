@@ -28,13 +28,13 @@ public static partial class Compute
 
         // Resolve node's preferred/min/max sizes (width/heights) against the available space (percentages resolve to pixel values)
         // For ContentSize mode, we pretend that the node has no size styles as these should be ignored.
-        Size<float?> nodeSize;
+        Size<float?> styleSize;
         Size<float?> nodeMinSize;
         Size<float?> nodeMaxSize;
         float? aspectRatio;
         if (sizingMode == SizingMode.ContentSize)
         {
-            nodeSize = knownDimensions;
+            styleSize = Size.None;
             nodeMinSize = Size.None;
             nodeMaxSize = Size.None;
             aspectRatio = null;
@@ -42,20 +42,19 @@ public static partial class Compute
         else
         {
             aspectRatio = style.AspectRatio;
-            Size<float?> styleSize = style.Size
-                .MaybeResolve(parentSize, resolveCalcValue)
-                .MaybeApplyAspectRatio(aspectRatio)
-                .MaybeAdd(boxSizingAdjustment);
+            styleSize = style.Size.MaybeResolve(parentSize, resolveCalcValue).MaybeAdd(boxSizingAdjustment);
             Size<float?> styleMinSize = style.MinSize
                 .MaybeResolve(parentSize, resolveCalcValue)
                 .MaybeApplyAspectRatio(aspectRatio)
                 .MaybeAdd(boxSizingAdjustment);
             Size<float?> styleMaxSize = style.MaxSize.MaybeResolve(parentSize, resolveCalcValue).MaybeAdd(boxSizingAdjustment);
 
-            nodeSize = knownDimensions.Or(styleSize);
             nodeMinSize = styleMinSize;
             nodeMaxSize = styleMaxSize;
         }
+
+        LeafSizing sizing = new(nodeMinSize, nodeMaxSize, pbSum, boxSizingAdjustment, aspectRatio);
+        Size<float?> nodeSize = sizing.PreferredSize(knownDimensions, styleSize);
 
         // Scrollbar gutters are reserved when the overflow property is set to Overflow.Scroll.
         // However, the axis are switched (transposed) because a node that scrolls vertically needs
@@ -81,25 +80,20 @@ public static partial class Compute
             || nodeMinSize.Height is > 0f;
 
         // Return early if both width and height are known
-        if (runMode == RunMode.ComputeSize && hasStylesPreventingBeingCollapsedThrough)
+        if (runMode == RunMode.ComputeSize
+            && hasStylesPreventingBeingCollapsedThrough
+            && nodeSize.Width.HasValue
+            && nodeSize.Height.HasValue)
         {
-            if (nodeSize.Width is float width && nodeSize.Height is float height)
-            {
-                Size<float> earlySize = new Size<float>(width, height)
-                    .MaybeClamp(nodeMinSize, nodeMaxSize)
-                    .MaybeMax(paddingBorder.SumAxes().AsOptions());
-                return new LayoutOutput { Size = earlySize };
-            }
+            return new LayoutOutput { Size = sizing.UsedSize(nodeSize, Size.Zero) };
         }
 
         // Compute available space
         Size<AvailableSpace> measureAvailableSpace = new(
-            (knownDimensions.Width is float kw ? AvailableSpace.Definite(kw) : availableSpace.Width)
-                .MaybeSet(knownDimensions.Width)
+            availableSpace.Width
                 .MaybeSet(nodeSize.Width)
                 .MapDefiniteValue((nodeMinSize.Width, nodeMaxSize.Width, contentBoxInset.HorizontalAxisSum()), static (size, s) => size.MaybeClamp(s.Item1, s.Item2) - s.Item3),
-            (knownDimensions.Height is float kh ? AvailableSpace.Definite(kh) : availableSpace.Height)
-                .MaybeSet(knownDimensions.Height)
+            availableSpace.Height
                 .MaybeSet(nodeSize.Height)
                 .MapDefiniteValue((nodeMinSize.Height, nodeMaxSize.Height, contentBoxInset.VerticalAxisSum()), static (size, s) => size.MaybeClamp(s.Item1, s.Item2) - s.Item3));
 
@@ -112,14 +106,7 @@ public static partial class Compute
                 _ => throw new InvalidOperationException("unreachable"),
             },
             measureAvailableSpace);
-        Size<float> clampedSize = knownDimensions
-            .Or(nodeSize)
-            .UnwrapOr(measuredSize.Add(contentBoxInset.SumAxes()))
-            .MaybeClamp(nodeMinSize, nodeMaxSize);
-        Size<float> size = new(
-            clampedSize.Width,
-            MathHelpers.Max(clampedSize.Height, aspectRatio is float ratio ? clampedSize.Width / ratio : 0f));
-        size = size.MaybeMax(paddingBorder.SumAxes().AsOptions());
+        Size<float> size = sizing.UsedSize(nodeSize, measuredSize.Add(contentBoxInset.SumAxes()));
 
         // A scroll container's own padding at the end of the content is part of its scrollable
         // overflow region, so it is included in the overflow rect. Boxes that are not scroll
@@ -140,5 +127,76 @@ public static partial class Compute
             ScrollableOverflowRect = scrollableOverflowRect,
             MarginsCanCollapseThrough = !hasStylesPreventingBeingCollapsedThrough && size.Height == 0f && measuredSize.Height == 0f,
         };
+    }
+
+    /// <summary>Resolved constraints for the preferred and used sizes of a leaf.</summary>
+    private readonly struct LeafSizing
+    {
+        /// <summary>Minimum border-box size.</summary>
+        private readonly Size<float?> _minSize;
+        /// <summary>Maximum border-box size.</summary>
+        private readonly Size<float?> _maxSize;
+        /// <summary>Padding and border floor, even if it exceeds the maximum.</summary>
+        private readonly Size<float> _paddingBorder;
+        /// <summary>Inset to the box that the aspect ratio applies to.</summary>
+        private readonly Size<float> _boxSizingAdjustment;
+        /// <summary>Preferred width-to-height ratio.</summary>
+        private readonly float? _aspectRatio;
+
+        public LeafSizing(Size<float?> minSize, Size<float?> maxSize, Size<float> paddingBorder, Size<float> boxSizingAdjustment, float? aspectRatio)
+        {
+            _minSize = minSize;
+            _maxSize = maxSize;
+            _paddingBorder = paddingBorder;
+            _boxSizingAdjustment = boxSizingAdjustment;
+            _aspectRatio = aspectRatio;
+        }
+
+        /// <summary>Merge caller and style dimensions, then transfer a styled size to an unresolved axis.</summary>
+        public Size<float?> PreferredSize(Size<float?> knownDimensions, Size<float?> styleSize)
+        {
+            Size<float?> size = knownDimensions.Or(styleSize);
+            if (_aspectRatio is not float ratio)
+            {
+                return size;
+            }
+
+            if (size.Width is float width && !size.Height.HasValue && styleSize.Width.HasValue)
+            {
+                return new Size<float?>(width, HeightFromWidth(ClampWidth(width), ratio));
+            }
+
+            if (!size.Width.HasValue && size.Height is float height && styleSize.Height.HasValue)
+            {
+                float contentHeight = ClampHeight(height) - _boxSizingAdjustment.Height;
+                return new Size<float?>(contentHeight * ratio + _boxSizingAdjustment.Width, height);
+            }
+
+            return size;
+        }
+
+        /// <summary>Resolve the final border-box size, including a ratio floor for measured height.</summary>
+        public Size<float> UsedSize(Size<float?> preferred, Size<float> measured)
+        {
+            float width = ClampWidth(preferred.Width ?? measured.Width);
+            float height = preferred.Height is float preferredHeight
+                ? preferredHeight
+                : _aspectRatio is float ratio
+                    ? MathHelpers.Max(measured.Height, HeightFromWidth(width, ratio))
+                    : measured.Height;
+            return new Size<float>(width, ClampHeight(height));
+        }
+
+        /// <summary>Apply the width bounds and padding/border floor.</summary>
+        private float ClampWidth(float width) =>
+            MathHelpers.Max(width.MaybeClamp(_minSize.Width, _maxSize.Width), _paddingBorder.Width);
+
+        /// <summary>Apply the height bounds and padding/border floor.</summary>
+        private float ClampHeight(float height) =>
+            MathHelpers.Max(height.MaybeClamp(_minSize.Height, _maxSize.Height), _paddingBorder.Height);
+
+        /// <summary>Transfer width to height in the box-sizing basis.</summary>
+        private float HeightFromWidth(float width, float ratio) =>
+            (width - _boxSizingAdjustment.Width) / ratio + _boxSizingAdjustment.Height;
     }
 }
