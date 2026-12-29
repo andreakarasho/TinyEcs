@@ -45,9 +45,17 @@ public sealed class DelayedAction
 			}
 		}
 
-		foreach (var fn in _due)
-			fn();
-		_due.Clear();
+		var next = 0;
+		try
+		{
+			while (next < _due.Count)
+				_due[next++]();
+		}
+		finally
+		{
+			// One that throws is done; those after it are run by the next tick.
+			_due.RemoveRange(0, next);
+		}
 	}
 }
 

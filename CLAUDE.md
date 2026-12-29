@@ -137,7 +137,9 @@ app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system 
 - `ThreadingMode.Multi` - Enable parallel execution
 - **Per-system override**: `.SingleThreaded()` or `.WithThreadingMode(mode)`
 - **Batching** - Systems without conflicts run in parallel batches
-- **Declaration order in batches** - Batches preserve system declaration order
+- **Declaration order in batches** - Nobody overtakes an earlier system that it shares data with (`BuildOneBatch` also counts the access of those it left out)
+- **A system that takes the `World`**: unknown access, so it always runs alone (`SystemDescriptor.GetAccess` is null)
+- **Around a batch** (`ThreadedSystemExecutor.RunBatch`): conditions are asked before it on the calling thread; commands without a stage to wait for, triggers and `OnSpawn` are kept (`KeepsCommands`, `KeepsSpawned`) and told after it, in order. An observer never runs on a worker
 - **Startup stage**: `Stage.Startup` always runs in single-threaded mode regardless of app threading mode. This ensures deterministic initialization and proper resource setup.
 
 ### System Parameters
@@ -310,7 +312,7 @@ commands.Entity(entityId)
 - Completely reflection-free using `IEntityTrigger` interface
 - Observers inserted before Insert/Remove commands in queue
 
-**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once.
+**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once, but for `OnSpawn` in a parallel batch, which fires after it.
 
 ### State Management
 ```csharp

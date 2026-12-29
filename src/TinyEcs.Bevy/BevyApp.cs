@@ -457,18 +457,31 @@ public class SystemDescriptor
 	}
 
 	/// <summary>
-	/// Evaluates the system's set conditions for this stage run without its own. The threaded
-	/// executor calls it on its own thread before a parallel batch, so workers only read the
-	/// cached results and never run a set's condition twice or concurrently.
+	/// What it and its own conditions touch; null when that is unknown, and may be anything. Of a condition without
+	/// system parameters nothing is known, and it is left out: it still never runs beside a system.
 	/// </summary>
-	internal void EvaluateSets(TinyEcs.World world)
+	internal SystemParamAccess? GetAccess()
 	{
-		var sets = ConditionedSets;
-		if (sets.Length == 0)
-			return;
-		var stageRun = App!.StageRun;
-		foreach (var set in sets)
-			set.Evaluate(world, stageRun);
+		if (System is not ParameterizedSystem system)
+			return null;
+		return RunConditions.Count == 0 ? system.GetAccess() : RunCondition.With(system.GetAccess(), RunConditions);
+	}
+
+	/// <summary>Whether it runs alone. One that gets the whole world does, unless it was told otherwise.</summary>
+	internal bool RunsAlone => ThreadingMode == Bevy.ThreadingMode.Single || ThreadingMode == null && System is not ParameterizedSystem;
+
+	/// <summary>Applies the commands of a run beside others.</summary>
+	internal void ApplyKept(TinyEcs.World world)
+	{
+		try
+		{
+			(System as ParameterizedSystem)?.ApplyKept(world);
+		}
+		catch (Exception e)
+		{
+			if (!world.HandleError(ProfName, e))
+				throw;
+		}
 	}
 
 	// --- profiling (opt-in via SystemProfiler.Enabled) ---
@@ -532,6 +545,27 @@ public class SystemDescriptor
 // ============================================================================
 // System Implementation Helpers
 // ============================================================================
+
+/// <summary>A run condition with system parameters, which says what it reads.</summary>
+internal sealed class RunCondition(Func<bool> holds, params ISystemParam[] parameters)
+{
+	public bool Holds(TinyEcs.World _) => holds();
+
+	/// <summary><paramref name="access"/> with what those of the conditions read that are of this kind.</summary>
+	public static SystemParamAccess With(SystemParamAccess access, List<Func<TinyEcs.World, bool>> conditions)
+	{
+		var all = new SystemParamAccess();
+		all.Add(access);
+		foreach (var condition in conditions)
+		{
+			foreach (var param in (condition.Target as RunCondition)?.Parameters ?? [])
+				all.Add(param.GetAccess());
+		}
+		return all;
+	}
+
+	private ISystemParam[] Parameters => parameters;
+}
 
 public class FunctionalSystem : ISystem
 {
@@ -994,10 +1028,7 @@ public partial class App
 		// StatesProcessedThisFrame HashSet (both non-concurrent collections).
 		lock (_appState.SyncRoot)
 		{
-			if (_appState.States.TryGetValue(type, out var current))
-			{
-				_appState.PreviousStates[type] = current;
-			}
+			// PreviousStates keeps the one that was entered last, whatever is set until the transitions run.
 			_appState.States[type] = state;
 			_appState.StatesSet.Add(type);
 			_appState.PendingStateChanges.Remove(type);
@@ -1856,17 +1887,22 @@ public partial class App
 
 	/// <summary>
 	/// Build batches of systems that can run in parallel
-	/// Systems in the same batch have no resource conflicts.
-	/// Systems with SingleThreaded mode are placed in their own exclusive batch.
+	/// Systems in the same batch have no resource conflicts, and none of them is before one
+	/// that it conflicts with and that comes first in <paramref name="systems"/>.
+	/// Systems that run alone are placed in their own exclusive batch.
 	/// </summary>
 	private List<List<SystemDescriptor>> BuildParallelBatches(List<SystemDescriptor> systems)
 	{
 		var batches = new List<List<SystemDescriptor>>();
 		var remaining = new List<SystemDescriptor>(systems);
+		var evaluated = new HashSet<SetDescriptor>();
 
 		while (remaining.Count > 0)
 		{
-			batches.Add(BuildOneBatch(remaining));
+			var batch = BuildOneBatch(remaining, evaluated);
+			batches.Add(batch);
+			foreach (var descriptor in batch)
+				evaluated.UnionWith(descriptor.ConditionedSets);
 		}
 
 		return batches;
@@ -1876,10 +1912,12 @@ public partial class App
 	/// Pulls one batch of compatible systems out of <paramref name="remaining"/>.
 	/// Removes the chosen systems from the list and returns the batch.
 	/// </summary>
-	private static List<SystemDescriptor> BuildOneBatch(List<SystemDescriptor> remaining)
+	/// <param name="evaluated">The sets whose conditions ran in the batches before: they count for no system any more.</param>
+	private static List<SystemDescriptor> BuildOneBatch(List<SystemDescriptor> remaining, HashSet<SetDescriptor> evaluated)
 	{
 		var batch = new List<SystemDescriptor>();
-		var batchAccess = new SystemParamAccess();
+		// Of those in the batch, and of those before that wait for a later one: whom they share data with waits too.
+		var taken = new SystemParamAccess();
 		// Not run before this batch: a system joins only once all its predecessors have.
 		var pending = new HashSet<SystemDescriptor>(remaining);
 
@@ -1887,85 +1925,42 @@ public partial class App
 		for (int i = 0; i < remaining.Count;)
 		{
 			var descriptor = remaining[i];
-
-			if (TryAddToBatch(descriptor, batch, batchAccess, pending))
+			if (descriptor.RunsAlone && batch.Count == 0)
 			{
 				remaining.RemoveAt(i);
-				// Next item shifted into current position — single-threaded batches return immediately
-				if (descriptor.ThreadingMode == ThreadingMode.Single)
+				batch.Add(descriptor);
+				break;
+			}
+
+			var access = descriptor.GetAccess();
+			if (access == null)
+			{
+				// It may touch anything: nobody passes it.
+				if (batch.Count > 0)
 					break;
+				remaining.RemoveAt(i);
+				batch.Add(descriptor);
+				break;
+			}
+			foreach (var set in descriptor.ConditionedSets)
+			{
+				if (!evaluated.Contains(set))
+					access = RunCondition.With(access, set.RunConditions);
+			}
+
+			// A predecessor not yet run, even one with no direct edge to the batch (A→B→C: C
+			// must not share A's batch while B waits).
+			if (!descriptor.RunsAlone && !pending.Overlaps(descriptor.BeforeSystems) && !taken.ConflictsWith(access))
+			{
+				remaining.RemoveAt(i);
+				batch.Add(descriptor);
 			}
 			else
-			{
 				i++;
-			}
+			taken.Add(access);
 		}
 
 		return batch;
-	}
-
-	/// <summary>
-	/// Decides whether <paramref name="descriptor"/> can join <paramref name="batch"/>.
-	/// On success, mutates <paramref name="batchAccess"/> to include the descriptor's access pattern.
-	/// </summary>
-	private static bool TryAddToBatch(SystemDescriptor descriptor, List<SystemDescriptor> batch, SystemParamAccess batchAccess, HashSet<SystemDescriptor> pending)
-	{
-		// A predecessor not yet run, even one with no direct edge to the batch (A→B→C: C
-		// must not share A's batch while B waits).
-		foreach (var before in descriptor.BeforeSystems)
-		{
-			if (pending.Contains(before))
-				return false;
-		}
-
-		bool systemRequiresSingleThread = descriptor.ThreadingMode == ThreadingMode.Single;
-
-		// Single-threaded systems must occupy their own batch
-		if (systemRequiresSingleThread)
-		{
-			if (batch.Count > 0)
-				return false;
-			batch.Add(descriptor);
-			return true;
-		}
-
-		// If batch already contains a single-threaded system, nothing else may join
-		if (batch.Count == 1 && batch[0].ThreadingMode == ThreadingMode.Single)
-			return false;
-
-		// Get access pattern if it's a parameterized system
-		var access = (descriptor.System as ParameterizedSystem)?.GetAccess();
-		if (access == null)
-		{
-			// Non-parameterized systems have unknown access - run them sequentially
-			access = new SystemParamAccess();
-			// Treat as exclusive by adding a unique type marker
-			access.WriteResources.Add(descriptor.System.GetType());
-		}
-
-		// Check if this system has explicit ordering dependencies with systems already in the batch
-		foreach (var batchedSystem in batch)
-		{
-			if (descriptor.BeforeSystems.Contains(batchedSystem) ||
-				descriptor.AfterSystems.Contains(batchedSystem) ||
-				batchedSystem.BeforeSystems.Contains(descriptor) ||
-				batchedSystem.AfterSystems.Contains(descriptor))
-			{
-				return false;
-			}
-		}
-
-		// Check resource conflicts
-		if (batchAccess.ConflictsWith(access))
-			return false;
-
-		// No conflict - add to batch and merge access patterns
-		batch.Add(descriptor);
-		foreach (var read in access.ReadResources)
-			batchAccess.ReadResources.Add(read);
-		foreach (var write in access.WriteResources)
-			batchAccess.WriteResources.Add(write);
-		return true;
 	}
 
 	private void ProcessStateTransitions()
@@ -2018,20 +2013,16 @@ public partial class App
 				detector.Enter();
 			foreach (var state in _derivedStates)
 				state.Detector.Enter();
-
-			lock (_appState.SyncRoot)
-			{
-				foreach (var detector in detectors.AsSpan)
-					detector.Settle();
-				foreach (var state in _derivedStates)
-					state.Detector.Settle();
-			}
 		}
 
-		// After processing all state transitions and running OnEnter/OnExit systems,
-		// update PreviousStates to match current States so StateChanged returns false next frame
+		// PreviousStates becomes what was entered, so StateChanged returns false next frame. What an OnEnter or
+		// OnExit system set meanwhile differs from it, and has its transition then.
 		lock (_appState.SyncRoot)
 		{
+			foreach (var detector in detectors.AsSpan)
+				detector.Settle();
+			foreach (var state in _derivedStates)
+				state.Detector.Settle();
 			foreach (var type in _appState.StatesSet)
 			{
 				_appState.PreviousStates[type] = _appState.States[type];
@@ -2242,8 +2233,8 @@ public class SystemConfigurator : ISystemStageSelector, ISystemConfigurator
 	public ISystemConfigurator RunIfResourceEquals<T>(T value) where T : notnull, IEquatable<T>
 	{
 		var app = _app;
-		return RunIf(_ =>
-			app.HasResource<T>() && app.GetResource<T>().Equals(value));
+		return RunIf(new RunCondition(() =>
+			app.HasResource<T>() && app.GetResource<T>().Equals(value), new Res<T>()).Holds);
 	}
 
 	public ISystemConfigurator RunIfState<TState>(TState state) where TState : struct, Enum

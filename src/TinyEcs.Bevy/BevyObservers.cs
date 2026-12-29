@@ -369,7 +369,10 @@ public static class ObserverExtensions
 			// Skip component type entities
 			if (IsComponentEntity(state, entityId)) return;
 
-			w.EmitTriggerInner(new OnSpawn(entityId));
+			if (!state.KeepsSpawned)
+				w.EmitTriggerInner(new OnSpawn(entityId));
+			else if (state.Observers.ContainsKey(typeof(OnSpawn)))
+				state.Spawned.Enqueue(entityId);
 		};
 
 		// Hook into entity deletion - automatically emit OnDespawn.
@@ -538,9 +541,11 @@ public static class ObserverExtensions
 		// Fire global observers
 		if (state.Observers.TryGetValue(triggerType, out var observers))
 		{
-			foreach (var observer in observers)
+			// Not foreach, here and below: one may add another, which gets the next trigger.
+			var count = observers.Count;
+			for (var i = 0; i < count; i++)
 			{
-				observer.Execute(world, trigger!);
+				observers[i].Execute(world, trigger!);
 			}
 		}
 
@@ -558,11 +563,12 @@ public static class ObserverExtensions
 
 				if (state.EntityObservers.TryGetValue(currentEntityId, out var entityObserversList))
 				{
-					foreach (var observer in entityObserversList)
+					var count = entityObserversList.Count;
+					for (var i = 0; i < count; i++)
 					{
-						if (observer.TriggerType == triggerType)
+						if (entityObserversList[i].TriggerType == triggerType)
 						{
-							observer.Execute(world, trigger);
+							entityObserversList[i].Execute(world, trigger);
 						}
 					}
 				}
@@ -585,6 +591,19 @@ public static class ObserverExtensions
 				}
 			}
 		}
+	}
+
+	/// <summary>Ends <see cref="ObserverState.KeepsSpawned"/>, and tells what was spawned meanwhile.</summary>
+	internal static void TellSpawned(this TinyEcs.World world)
+	{
+		var state = world.GetObserverState();
+		state.KeepsSpawned = false;
+		if (state.Spawned.Count == 0)
+			return;
+
+		SystemTicks.Advance(world);
+		while (state.Spawned.TryDequeue(out var entity))
+			world.EmitTriggerInner(new OnSpawn(entity));
 	}
 
 	/// <summary>
@@ -646,6 +665,9 @@ internal class ObserverState
 	public Dictionary<ulong, List<IObserver>> EntityObservers { get; } = new();
 	public Dictionary<ulong, IComponentHandler> ComponentHandlers { get; } = new();
 	public Queue<(ulong EntityId, IComponentHandler Handler, PendingComponentActionType Action, object? Old)> PendingComponentActions { get; } = new();
+	/// <summary>Systems run beside each other: an <see cref="OnSpawn"/> observer may touch what one of them does, and waits until they ended.</summary>
+	public bool KeepsSpawned { get; set; }
+	public Queue<ulong> Spawned { get; } = new();
 	public bool HooksEnabled { get; set; } = true;
 	public Action<string, Exception>? ErrorHandler { get; set; }
 	public bool ReplaceHooked { get; set; }

@@ -26,7 +26,8 @@ public partial class App
 	/// settles a pair; so does reading with <see cref="View{T0}"/> what both only read.
 	/// <para>
 	/// Not reported: two systems that only share <see cref="Commands"/> or an event (a reader reads the
-	/// events of the stages before, whatever the order), and what a run condition reads.
+	/// events of the stages before, whatever the order), and what the condition of a set reads, or one without
+	/// system parameters.
 	/// Reported though harmless: two queries on the same component that no entity can both match.
 	/// </para>
 	/// </summary>
@@ -78,10 +79,9 @@ public partial class App
 
 	private static List<Type> Conflicts(SystemDescriptor a, SystemDescriptor b)
 	{
-		if (a.System is not ParameterizedSystem first || b.System is not ParameterizedSystem second)
+		if (a.GetAccess() is not { } x || b.GetAccess() is not { } y)
 			return [typeof(TinyEcs.World)];
 
-		SystemParamAccess x = first.GetAccess(), y = second.GetAccess();
 		var conflicts = new HashSet<Type>(x.WriteResources);
 		conflicts.IntersectWith(y.ReadResources.Union(y.WriteResources));
 		conflicts.UnionWith(y.WriteResources.Intersect(x.ReadResources));

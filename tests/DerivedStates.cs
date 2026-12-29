@@ -373,4 +373,59 @@ public class DerivedStateTests
 
 		Assert.Equal(["-Menu", "+Game", "-Dry", "+Wet"], log);
 	}
+
+		private enum Room { A, B, C }
+
+		// What runs in the two frames after the states are set.
+		private static (string Log, Room State) Rooms(bool hasDerived, bool isStarted, Action<App>? add, params Room[] states)
+		{
+			var app = new App(ThreadingMode.Single);
+			app.AddState(Room.A);
+			if (hasDerived)
+				app.AddComputedState<InRoomB, Room>(room => room == Room.B ? InRoomB.Yes : null);
+			var log = new List<string>();
+			foreach (var room in Enum.GetValues<Room>())
+			{
+				app.AddSystem((World _) => log.Add($"+{room}")).OnEnter(room).Build();
+				app.AddSystem((World _) => log.Add($"-{room}")).OnExit(room).Build();
+			}
+			add?.Invoke(app);
+			if (isStarted)
+			{
+				app.Update();
+				log.Clear();
+			}
+			foreach (var state in states)
+				app.SetState(state);
+			for (var i = 0; i < 4; i++)
+				app.Update();
+			return (string.Join(' ', log), app.GetState<Room>());
+		}
+
+		private enum InRoomB { Yes }
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void Every_state_that_is_left_or_entered_is_told(bool hasDerived)
+		{
+			Assert.Equal(("+A", Room.A), Rooms(hasDerived, false, null));
+			Assert.Equal(("+B", Room.B), Rooms(hasDerived, false, null, Room.B)); // A never began
+			Assert.Equal(("+A", Room.A), Rooms(hasDerived, false, null, Room.A));
+			Assert.Equal(("-A +B", Room.B), Rooms(hasDerived, true, null, Room.B));
+			Assert.Equal(("-A +B", Room.B), Rooms(hasDerived, true, null, Room.B, Room.B));
+			Assert.Equal(("-A +C", Room.C), Rooms(hasDerived, true, null, Room.B, Room.C));
+			Assert.Equal(("", Room.A), Rooms(hasDerived, true, null, Room.B, Room.A));
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void A_state_set_while_another_is_entered_or_left_is_entered_too(bool hasDerived)
+		{
+			Assert.Equal(("-A +B -B +C", Room.C), Rooms(hasDerived, true,
+				app => app.AddSystem((World _) => app.SetState(Room.C)).OnEnter(Room.B).Build(), Room.B));
+			Assert.Equal(("-A +B -B +C", Room.C), Rooms(hasDerived, true,
+				app => app.AddSystem((ResMut<NextState<Room>> next) => next.Value.Set(Room.C)).OnEnter(Room.B).Build(), Room.B));
+		}
 }

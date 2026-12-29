@@ -62,5 +62,19 @@ namespace TinyEcs.Tests
 			app.Update();
 			Assert.True(fired);
 		}
+
+	[Fact]
+	public void One_that_throws_is_not_run_again_and_the_others_are_run_once()
+	{
+		var delayed = new DelayedAction();
+		var ran = new List<int>();
+		delayed.Add(() => ran.Add(1), 10);
+		delayed.Add(() => { ran.Add(2); throw new InvalidOperationException(); }, 10);
+		delayed.Add(() => ran.Add(3), 10);
+		Assert.Throws<InvalidOperationException>(() => delayed.Tick(16));
+		delayed.Tick(16);
+		delayed.Tick(16);
+		Assert.Equal([1, 2, 3], ran.Order());
+	}
 	}
 }
