@@ -2,7 +2,8 @@
 // outgoing, the full wire bytes, id first) to the mods' packet observers (trigger
 // `on-packet(filter)`). Mods run in load order, a mod's packet observers in declaration
 // order; each sees the previous one's replacement, and a block stops the chain. A
-// message a mod injected itself skips every packet observer of that mod. The lib
+// message a mod injected itself skips every packet observer of that mod, and so does one
+// that the host sends while it applies that mod's commands. The lib
 // assigns no meaning to the bytes beyond "byte 0 is the id the filters are keyed by".
 //
 // A mod's interest is the union of its packet observers' filters (ModHostContext.
@@ -75,6 +76,16 @@ public sealed class ModPacketChain
     /// and passes the message on unchanged.
     public ModPacketVerdict Run(ModPacketDirection dir, ReadOnlySpan<byte> packet, ModHostContext? injector, out ReadOnlySpan<byte> result)
     {
+        // What a mod does in its observer can make the host send another message before this one
+        // is through: that one must not write into these buffers.
+        var (a, b) = (_a, _b);
+        (_a, _b) = ([], []);
+        try { return Run(dir, packet, injector, ref a, ref b, out result); }
+        finally { (_a, _b) = (a, b); }
+    }
+
+    private ModPacketVerdict Run(ModPacketDirection dir, ReadOnlySpan<byte> packet, ModHostContext? injector, scoped ref byte[] a, scoped ref byte[] b, out ReadOnlySpan<byte> result)
+    {
         result = default;
         var runtimes = Runtimes;
         if (runtimes == null || packet.IsEmpty)
@@ -88,7 +99,7 @@ public sealed class ModPacketChain
         for (var i = 0; i < runtimes.Runtimes.Count; i++)
         {
             var rt = runtimes.Runtimes[i];
-            if (!rt.Enabled || ReferenceEquals(rt.Ctx, injector) || !Interested(rt.Ctx, dir, current[0]))
+            if (!rt.Enabled || rt.Ctx.Applying || ReferenceEquals(rt.Ctx, injector) || !Interested(rt.Ctx, dir, current[0]))
                 continue;
 
             var observers = rt.Ctx.PacketObservers;
@@ -119,7 +130,7 @@ public sealed class ModPacketChain
                 if (verdict != ModPacketVerdict.Replace || replacement.IsEmpty)
                     continue;
 
-                ref var buf = ref useA ? ref _a : ref _b;
+                ref var buf = ref useA ? ref a : ref b;
                 if (buf.Length < replacement.Length)
                     buf = new byte[Math.Max(replacement.Length, buf.Length * 2)];
                 replacement.CopyTo(buf);

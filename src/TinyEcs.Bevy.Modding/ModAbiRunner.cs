@@ -677,7 +677,7 @@ internal sealed class ModAbiRunner : IModInstance
     }
 
     // Copies the replacement out of the parsed reply: it aliases _replyCopy, which the
-    // commands applied next (or NotifySpawned) may re-enter and overwrite.
+    // next call overwrites.
     private ModPacketVerdict TakeVerdict(CommandBuffer cb)
     {
         var verdict = (ModPacketVerdict)(byte)cb.Verdict;
@@ -793,8 +793,8 @@ internal sealed class ModAbiRunner : IModInstance
     // The reply is parsed LAZILY (payloads stay slices of the buffer; greedy parsing
     // copied every component payload into a fresh byte[]) out of a runner-owned copy:
     // the executor's reply buffer is only valid until its next call on this handle, and
-    // applying a command can re-enter it (an emitted action sends a packet -> the
-    // packet chain -> this mod's packet observer) while the walk is still reading.
+    // an executor may share it between mods: applying a command can call another one (an
+    // emitted action sends a packet -> the packet chain) while the walk is still reading.
     private byte[] _replyCopy = new byte[1024];
 
     private CommandBuffer ParseCommands(Memory<byte> reply)
@@ -820,6 +820,7 @@ internal sealed class ModAbiRunner : IModInstance
         // FlatSharp parses lazily, so a malformed payload (or a value the codec
         // refuses) throws WHERE IT IS TOUCHED — mid-iteration. Without a per-command
         // guard that abandons every command after it: half-built UI, one log line.
+        _ctx.Applying = true;
         try
         {
             for (var i = 0; i < cmds.Count; i++)
@@ -841,6 +842,10 @@ internal sealed class ModAbiRunner : IModInstance
         {
             // The vector itself is unreadable — nothing more to salvage.
             Console.WriteLine("[ecs-mod] {0}: command buffer is malformed: {1}", _ctx.Name, e.Message);
+        }
+        finally
+        {
+            _ctx.Applying = false;
         }
     }
 

@@ -1,0 +1,18 @@
+package test:fixture@0.1.0;
+
+// The part of TestValuesHost that this mod uses.
+interface values {
+    use tinyecs:modding/ecs@0.1.0.{commands, type-path};
+    send: func(c: borrow<commands>, path: type-path, v: list<u8>);
+}
+
+world hostile {
+    use tinyecs:modding/ecs@0.1.0.{commands, query, packet-direction, verdict};
+    import values;
+
+    export tick: func(commands: commands, all: query);
+    export on-ping: func(entity: u64, commands: commands);
+    export on-out: func(direction: packet-direction, packet: list<u8>, commands: commands) -> verdict;
+
+    include tinyecs:modding/guest@0.1.0;
+}

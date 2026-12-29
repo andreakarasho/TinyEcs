@@ -27,6 +27,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/TinyEcs.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Audio.Tests/TinyEcs.Bevy.Audio.Tests.csproj" />
+    <Project Path="tests/TinyEcs.Bevy.Modding.Tests/TinyEcs.Bevy.Modding.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Render.Tests/TinyEcs.Bevy.Render.Tests.csproj" />
     <Project Path="tests/TinyEcs.Bevy.Scene.Tests/TinyEcs.Bevy.Scene.Tests.csproj" />
   </Folder>

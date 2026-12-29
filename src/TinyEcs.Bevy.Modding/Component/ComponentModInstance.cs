@@ -367,6 +367,7 @@ internal sealed class ComponentCommandBuffer
             return;
         var ctx = _owner.Ctx;
         var commands = new CommandsImpl(ctx);
+        ctx.Applying = true;
         for (var i = 0; i < _entries.Count; i++)
         {
             var e = _entries[i];
@@ -410,6 +411,7 @@ internal sealed class ComponentCommandBuffer
                 Console.WriteLine("[ecs-mod] {0} command #{1} ({2}) failed: {3}", ctx.Name, i, e.Op, ex.Message);
             }
         }
+        ctx.Applying = false;
         Discard();
     }
 
@@ -463,6 +465,7 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     private Cm.Component _component = null!;
     private Cm.ComponentInstance _instance = null!;
     private Cm.ComponentInstanceFunction _setup;
+    private bool _inSetup;
 
     private readonly Dictionary<ModSystemSpec, ComponentSystem> _systems = new();
     private readonly Dictionary<string, ComponentSystem> _observers = new();
@@ -490,7 +493,10 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         _store = new Cm.Store(_engine);
         _store.AddWasiP2(inheritStdout: true, inheritStderr: true,
             writableDirs: dir != null ? [(dir, "/")] : null);
+        // One memory and two tables are what a mod has. The others are for one that was put together of several.
+        _store.SetLimits(memorySize: Backend.Config.MaxMemory, tableElements: 1_000_000, tables: 32, memories: 4);
         _component = ComponentModBackend.Compile(bytes);
+        StartClock(); // after the compilation, which may take seconds and is no fault of the mod
         _instance = _store.GetComponentInstance(_component, Backend.Linker);
         _exports.Clear();
         _setup = _instance.GetFunction("setup");
@@ -500,7 +506,11 @@ internal sealed unsafe class ComponentModInstance : IModInstance
 
     internal uint NewSystem(string name) => Handles.Alloc(HandleKind.System, new ComponentSystem(name));
 
-    internal ComponentSystem SystemOf(uint rep) => (ComponentSystem)Handles.Get(rep, HandleKind.System).Obj!;
+    // All that is declared goes through here. After setup it is too late: the scheduler may be
+    // walking the systems, and only setup binds them to their exports, without which a call ends the process.
+    internal ComponentSystem SystemOf(uint rep)
+        => _inSetup ? (ComponentSystem)Handles.Get(rep, HandleKind.System).Obj!
+            : throw new InvalidOperationException("systems and observers are declared only in setup");
 
     internal void AddSystem(ModSchedule schedule, ComponentSystem sys)
     {
@@ -607,11 +617,13 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         args[0] = Cm.ComponentValue.CreateOwnResource(Cm.StoreContext.FromStore(_store), Handles.Alloc(HandleKind.App, null), ComponentModBackend.TypeApp);
         try
         {
+            _inSetup = true;
             using var _ = _instance.Call(_setup, 0, args, 1);
         }
         finally
         {
             args[0].Dispose(_store);
+            _inSetup = false;
             Exit(prev);
         }
         foreach (var sys in _systems.Values)
@@ -732,7 +744,7 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         return verdict;
     }
 
-    // Copied out while the results are alive (the commands applied next may re-enter).
+    // Copied out while the results are alive.
     private ModPacketVerdict ReadVerdict(in Cm.ComponentValue value)
     {
         var (disc, payload) = value.ToVariantRaw();
@@ -898,6 +910,8 @@ internal sealed unsafe class ComponentModInstance : IModInstance
 
     internal bool TryCallExport(string name, ReadOnlySpan<Cm.ComponentValue> args, int resultCount, ComponentResultsReader? onResults)
     {
+        if (Ctx.Applying)
+            throw new InvalidOperationException($"{name}: mod '{Ctx.Name}' cannot be called while its commands are applied");
         if (!_exports.TryGetValue(name, out var found))
         {
             try
@@ -932,8 +946,17 @@ internal sealed unsafe class ComponentModInstance : IModInstance
         return true;
     }
 
+    // Before every call into the guest: it may take MaxCallTime from here on. One tick more, as
+    // the one under way is over at any moment.
+    private void StartClock()
+    {
+        var limit = Backend.Config.MaxCallTime;
+        _store.SetEpochDeadline(limit == Timeout.InfiniteTimeSpan ? ulong.MaxValue / 2 : (ulong)(limit / ComponentModBackend.Tick) + 1);
+    }
+
     private ComponentModInstance? Enter()
     {
+        StartClock();
         var prev = Backend.Current;
         Backend.Current = this;
         return prev;
@@ -955,8 +978,10 @@ internal sealed unsafe class ComponentModInstance : IModInstance
     private void TearDown()
     {
         // Handles the old guest still held die with its store; their destructors may
-        // fire during disposal, so keep Current pointed here until it is done.
-        var prev = Enter();
+        // fire during disposal, so keep Current pointed here until it is done. Not by Enter:
+        // after a reload that failed the store is gone already.
+        var prev = Backend.Current;
+        Backend.Current = this;
         try
         {
             _store.Dispose();

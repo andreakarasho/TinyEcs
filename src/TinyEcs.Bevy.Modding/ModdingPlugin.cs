@@ -49,9 +49,14 @@ internal sealed class ModRuntime
     // trapping guest otherwise retries every frame forever.
     public int FailureCount;
     public string LastError = "";
+    // The last reload failed, and there is no instance to enable: Enable loads the mod again.
+    public bool Broken;
     // Observer fires buffered by host global observers, drained by FlushObservers
     // at a safe point (end of frame) so guest callbacks can mutate via the bridge.
-    public readonly ModObserverQueue ObserverFires = new();
+    public ModObserverQueue ObserverFires = new();
+    // The other of the two: what fires while one is handed out waits for the next time, or an
+    // observer that wakes itself would never end.
+    internal ModObserverQueue OtherFires = new();
 }
 
 /// FIFO of observer fires whose values (Encoding.Typed) live in one grow-only byte
@@ -74,9 +79,8 @@ internal sealed class ModObserverQueue
         _len += value.Length;
     }
 
-    /// The value span stays valid until the next TryDequeue — fires enqueued meanwhile
-    /// (the guest call it feeds may trigger more) append past it; the arena is only
-    /// rewound by the TryDequeue that finds the queue drained.
+    /// The value span stays valid until the next TryDequeue: nothing is enqueued while the
+    /// queue is handed out (ModdingPlugin.FlushObservers).
     public bool TryDequeue(out string name, out ulong entity, out ReadOnlySpan<byte> value)
     {
         if (_head == _fires.Count)
@@ -257,6 +261,16 @@ public sealed class ModdingConfig
     /// define the host's own WIT interfaces on the shared component linker (see
     /// Component/ComponentModImports.cs). The generic `tinyecs:modding/ecs` is built in.
     public readonly List<Action<ComponentModImports>> ComponentImports = new();
+
+    /// How long one call into a mod may take, `setup` included. One that takes longer fails as a
+    /// trap does ("wasm trap: interrupt"), and as nothing can call that instance again, the mod is
+    /// soon disabled. Exact to a tenth of a second, and it stops a mod only while it computes: one
+    /// that sleeps in a system call holds the frame until it wakes. Timeout.InfiniteTimeSpan = no limit.
+    public TimeSpan MaxCallTime = TimeSpan.FromSeconds(5);
+
+    /// How many bytes the memory of a mod may grow to. A mod that asks for more is refused
+    /// them, which ends most in a trap.
+    public long MaxMemory = 1L << 30;
 #endif
 }
 
@@ -412,7 +426,7 @@ public readonly struct ModdingPlugin : IPlugin
         }
 #endif
 #if !WASM_GUEST
-        runtimes.Backend = new ComponentModBackend(config.ComponentImports);
+        runtimes.Backend = new ComponentModBackend(config);
 #else
         throw new InvalidOperationException("a WasmGuest build loads mods only through ModdingConfig.WasmExecutor (-p:ModRelayGuest=true)");
 #endif
@@ -443,6 +457,7 @@ public readonly struct ModdingPlugin : IPlugin
         error = "";
         var world = app.GetWorld();
         {
+            ModRuntime? rt = null;
             try
             {
                 var slot = FreeSlot(runtimes);
@@ -456,17 +471,19 @@ public readonly struct ModdingPlugin : IPlugin
                     ? new ModSource(manifest.Name, null)
                     : ReadModBytes(manifest.Name, wasmPath);
                 RejectCoreModule(manifest, source.Bytes);
-                var instance = runtimes.Backend.Load(in source, ctx);
-                instance.Setup();
-
-                var rt = new ModRuntime
+                rt = new ModRuntime
                 {
                     Manifest = manifest,
-                    Instance = instance,
+                    Instance = runtimes.Backend.Load(in source, ctx),
                     Ctx = ctx,
                     Slot = slot,
                     WasmPath = wasmPath,
                 };
+                rt.Instance.Setup();
+                // Wire the observers the mod registered during setup to host globals. Before it is
+                // listed: one that cannot be wired fails the load.
+                RegisterModObservers(app, rt);
+
                 runtimes.Runtimes.Add(rt);
                 rt.Info = new ModInfo
                 {
@@ -480,9 +497,6 @@ public readonly struct ModdingPlugin : IPlugin
                 Console.WriteLine("[ecs-mod] loaded {0} v{1} ({2} systems, {3} observers)",
                     manifest.Name, manifest.Version, ctx.Systems.Count, ctx.Observers.Count + ctx.PacketObservers.Count);
 
-                // Wire the observers the mod registered during setup to host globals.
-                RegisterModObservers(app, rt);
-
                 // mod-startup systems run once, now — or on enable, for a mod the user left disabled.
                 rt.Enabled = rt.Info.Enabled;
                 if (rt.Enabled)
@@ -493,6 +507,8 @@ public readonly struct ModdingPlugin : IPlugin
             {
                 error = e.Message;
                 Console.WriteLine("[ecs-mod] failed to load {0}: {1}", manifest.Name, e);
+                if (rt != null)
+                    DisposeMod(rt);
                 return false;
             }
         }
@@ -589,6 +605,13 @@ public readonly struct ModdingPlugin : IPlugin
         if (!File.Exists(wasmPath))
         {
             Console.WriteLine("[ecs-mod] {0}: wasm '{1}' not found in {2}", manifest.Name, manifest.Wasm, dir);
+            return null;
+        }
+
+        // The folder of the module is the mod's whole filesystem, so the module is not looked for elsewhere.
+        if (!Path.GetFullPath(wasmPath).StartsWith(Path.GetFullPath(dir) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            Console.WriteLine("[ecs-mod] skipped {0}: its wasm '{1}' is outside of its folder", dir, manifest.Wasm);
             return null;
         }
 
@@ -733,7 +756,8 @@ public readonly struct ModdingPlugin : IPlugin
                 switch (action)
                 {
                     case ModAction.Disable: DisableMod(rt, info, configRes.Value); break;
-                    case ModAction.Enable: EnableMod(rt, info); break;
+                    case ModAction.Enable when !rt.Broken: EnableMod(rt, info); break;
+                    case ModAction.Enable:
                     case ModAction.Reload: ReloadMod(runtimes, rt, appRes.Value, info, configRes.Value); break;
                     case ModAction.Unload: UnloadMod(runtimes, control, rt, info, configRes.Value); break;
                 }
@@ -787,19 +811,26 @@ public readonly struct ModdingPlugin : IPlugin
         var wasEnabled = rt.Enabled;
         rt.Enabled = false;
         if (info != null) info.Enabled = false;
-        rt.ObserverFires.Clear();
         DespawnModEntities(rt.Ctx.World, rt.Slot);
         rt.Ctx.Spawned.Clear();
         if (wasEnabled)
             NotifyTeardown(config, rt.Manifest.Name);
-        rt.Ctx.ClearEventBuffers();
-        try { rt.Instance.Dispose(); }
-        catch (Exception e) { Console.WriteLine("[ecs-mod] dispose '{0}': {1}", rt.Manifest.Name, e.Message); }
+        DisposeMod(rt);
         runtimes.Runtimes.Remove(rt);
         if (info != null)
             control.Mods.Remove(info);
         rt.Info = null;
         Console.WriteLine("[ecs-mod] unloaded {0}", rt.Manifest.Name);
+    }
+
+    // Enabled=false: see UnloadMod about its observers.
+    private static void DisposeMod(ModRuntime rt)
+    {
+        rt.Enabled = false;
+        rt.ObserverFires.Clear();
+        rt.Ctx.ClearEventBuffers();
+        try { rt.Instance.Dispose(); }
+        catch (Exception e) { Console.WriteLine("[ecs-mod] dispose '{0}': {1}", rt.Manifest.Name, e.Message); }
     }
 
     // Stop a mod ticking and remove everything it spawned. The wasm instance stays
@@ -893,8 +924,10 @@ public readonly struct ModdingPlugin : IPlugin
             // Its systems and observers are already cleared: left enabled, it would run against the empty tables.
             rt.Enabled = false;
             if (info != null) info.Enabled = false;
+            rt.Broken = true;
             throw;
         }
+        rt.Broken = false;
 
         // The CEILING above, made visible: the host globals wired at first load stay
         // bound to the observer set the mod declared THEN. A reload declaring a
@@ -986,7 +1019,10 @@ public readonly struct ModdingPlugin : IPlugin
     // Dispatch buffered observer fires to the guest.
     private static void FlushObservers(ModRuntime rt)
     {
-        while (rt.ObserverFires.TryDequeue(out var name, out var entity, out var value))
+        var fires = rt.ObserverFires;
+        (rt.ObserverFires, rt.OtherFires) = (rt.OtherFires, fires);
+        // rt.Enabled: a failure may have just disabled the mod.
+        while (rt.Enabled && fires.TryDequeue(out var name, out var entity, out var value))
         {
             try
             {
@@ -997,6 +1033,7 @@ public readonly struct ModdingPlugin : IPlugin
                 NoteFailure(rt, $"observer '{name}'", e);
             }
         }
+        fires.Clear();
     }
 
     // Builds the matching-entity snapshot into an ArrayPool-rented buffer (caller

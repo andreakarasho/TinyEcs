@@ -44,10 +44,16 @@ internal sealed unsafe class ComponentModBackend : IModBackend
     // loaded again by every App a process builds (tests) and by a reload that didn't
     // change the file. A changed file compiles once more; the old entry stays (a reload
     // is a dev action, the cost is bounded by how often you rebuild).
-    private static readonly Cm.Engine Engine = new();
+    private static readonly Cm.Engine Engine = new(epochInterruption: true);
+
+    // Moves the clock of the calls (ComponentModInstance.StartClock).
+    internal static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(100);
+    private static readonly Timer Ticker = new(static _ => Engine.IncrementEpoch(), null, Tick, Tick);
+
     private static readonly ConcurrentDictionary<string, Lazy<Cm.Component>> Compiled = new();
 
     internal readonly Cm.Linker Linker;
+    internal readonly ModdingConfig Config;
     private readonly Dictionary<ModHostContext, ComponentModInstance> _byCtx = new();
 
     // Interned type paths, looked up straight from the guest's UTF8 (no string per call).
@@ -60,17 +66,18 @@ internal sealed unsafe class ComponentModBackend : IModBackend
     // ComponentModImports.TypedTrigger.
     internal ComponentTriggerLowering? TypedTrigger;
 
-    public ComponentModBackend(IReadOnlyList<Action<ComponentModImports>> hostImports)
+    public ComponentModBackend(ModdingConfig config)
     {
+        Config = config;
         _pathLookup = _paths.GetAlternateLookup<ReadOnlySpan<char>>();
         Linker = new Cm.Linker(Engine);
         Linker.AddWasiP2();
         DefineEcs();
 
-        if (hostImports.Count > 0)
+        if (config.ComponentImports.Count > 0)
         {
             var scope = new ComponentModImports(this);
-            foreach (var define in hostImports)
+            foreach (var define in config.ComponentImports)
                 define(scope);
         }
     }

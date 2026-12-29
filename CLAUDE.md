@@ -22,6 +22,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `src/TinyEcs.Bevy.Modding/` — WASM mods (README, "Modding"). Wasmtime converts each element of a list that crosses, so a mod takes a whole column as `list<u64>`: `ComponentModQuery.PackedColumn`, `SetPackedColumn`.
   Its test mods are Rust crates in `tests/TinyEcs.Bevy.Modding.Tests/fixtures/`, each with a `build.sh`; the `.wasm` beside them is checked in.
+  `hostile-guest` is a mod that misbehaves (`HostileModTests`): a new thing that a mod can call gets its misuse there, as a wrong call into Wasmtime ends the process and no `catch` sees it.
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios

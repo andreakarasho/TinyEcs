@@ -256,14 +256,17 @@ public sealed class ModHostContext
     // Absent in bare unit-test apps, so every use is guarded by HasResource.
     public App? App;
     // Which entities this mod may insert into / remove from / despawn / reparent besides
-    // its own (ModEntity.Slot == Slot). Null = any entity. Another mod's entities are
-    // never writable. See ModWriteGuard.
+    // its own (ModEntity.Slot == Slot). Null = any entity of the host. Hidden ones and those of
+    // another mod are never writable. See ModWriteGuard.
     public Func<ulong, bool>? HostEntityWritable;
     // Ids this mod spawned. Not ModEntity: that stamp is deferred while the mod's
     // commands apply, so a same-frame spawn wouldn't be recognised yet.
     // ponytail: ids the host despawns stay listed; ids are generational, so a stale
     // one never matches a new entity — only memory, cleared on reload.
     internal readonly HashSet<ulong> Spawned = new();
+    // The mod's commands are being applied. What they cause must not call the mod: its next
+    // commands would mix with those being read. See ModPacketChain.Run.
+    internal bool Applying;
     // Optional host hook to consume a mouse button (the input-override capability).
     // The generic lib has no input model of its own; the host wires this.
     public Action<byte>? ConsumeMouse;
@@ -457,15 +460,15 @@ internal struct CommandsImpl(ModHostContext ctx, ModEntityResolver? resolve = nu
 
 internal static class ModWriteGuard
 {
-    // Throws (the per-command guards log it with the mod's name) when `entity` is neither
-    // this mod's own nor allowed by the host.
+    // Throws (the per-command guards log it with the mod's name) when `entity` is hidden, of
+    // another mod, or refused by the host.
     public static void Require(ModHostContext ctx, ulong entity)
     {
-        if (ctx.HostEntityWritable is not { } host || !ctx.World.Exists(entity))
+        if (!ctx.World.Exists(entity))
             return;
-        if (ctx.World.Has<ModHidden>(entity))
-            throw new InvalidOperationException($"mod '{ctx.Name}' may not modify entity {entity}");
-        var allowed = ctx.Spawned.Contains(entity) || (!ctx.World.Has<ModEntity>(entity) && host(entity));
+        var allowed = !ctx.World.Has<ModHidden>(entity)
+            && (ctx.Spawned.Contains(entity)
+                || (!ctx.World.Has<ModEntity>(entity) && ctx.HostEntityWritable?.Invoke(entity) != false));
         if (!allowed)
             throw new InvalidOperationException($"mod '{ctx.Name}' may not modify entity {entity}");
     }
@@ -494,7 +497,11 @@ internal struct EntityCommandsImpl(ModHostContext ctx, ulong entity, ModEntityRe
         ModWriteGuard.Require(ctx, entity);
         foreach (var typePath in bundle)
             if (ctx.Registry.TryGet(typePath, out var comp) && ctx.World.Exists(entity))
+            {
+                if (comp.ReadOnly)
+                    throw new InvalidOperationException($"remove: '{typePath}' is read-only");
                 comp.Remove(ctx.World, entity);
+            }
     }
 
     // `entity` is the parent (this entity-commands' entity); add `child` under it.

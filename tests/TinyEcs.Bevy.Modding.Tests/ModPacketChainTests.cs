@@ -138,6 +138,28 @@ public class ModPacketChainTests
         Assert.Empty(after.Seen);
     }
 
+    // The second mod does something that makes the host send another packet meanwhile.
+    [Fact]
+    public void A_message_sent_during_another_leaves_its_replacement_alone()
+    {
+        using var world = new World();
+        ModPacketChain chain = null!;
+        var first = new PacketMod("first", p => (ModPacketVerdict.Replace, new byte[] { p[0], (byte)(p[1] + 1) }));
+        var second = new PacketMod("second", p =>
+        {
+            if (p[0] == 1)
+                chain.Run(ModPacketDirection.Outgoing, new byte[] { 2, 90 }, null, out _);
+            return (ModPacketVerdict.Pass, null);
+        });
+        (chain, var rts) = Chain(world, first, second);
+        foreach (var rt in rts.Runtimes)
+            Observe(rt, "o", ModPacketDirection.Outgoing);
+
+        chain.Run(ModPacketDirection.Outgoing, new byte[] { 1, 2 }, null, out var result);
+
+        Assert.Equal(new byte[] { 1, 3 }, result.ToArray());
+    }
+
     [Fact]
     public void An_injected_message_skips_all_its_injectors_observers_and_disabled_mods()
     {
