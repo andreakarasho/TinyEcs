@@ -141,11 +141,20 @@ public sealed partial class World
 	/// <returns></returns>
 	public EntityView Entity(Archetype arch)
 	{
-		ref var record = ref NewId(out var id);
-		record.Archetype = arch;
-		record.Row = arch.Add(id);
+		lock (_newEntLock)
+		{
+			ref var record = ref NewId(out var id);
+			record.Archetype = arch;
+			record.Row = arch.Add(id);
+			foreach (var column in arch.Columns.AsSpan())
+			{
+				column.Clear(record.Row);
+				column.MarkAdded(record.Row, _ticks);
+				column.MarkChanged(record.Row, _ticks);
+			}
 
-		return new EntityView(this, id);
+			return new EntityView(this, id);
+		}
 	}
 
 	/// <summary>
@@ -154,6 +163,7 @@ public sealed partial class World
 	/// </summary>
 	/// <param name="id"></param>
 	/// <returns></returns>
+	/// <exception cref="InvalidOperationException">The <paramref name="id"/> is dead, and another entity lives in its place.</exception>
 	public EntityView Entity(ulong id = 0)
 	{
 		lock (_newEntLock)
@@ -290,7 +300,7 @@ public sealed partial class World
 	}
 
 	/// <summary>
-	/// Mark the component as changed.<br/>
+	/// Mark the component as changed. A tag has no value that changes: marking one does nothing.
 	/// </summary>
 	public void SetChanged(EcsID entity, EcsID component)
 	{
@@ -302,7 +312,9 @@ public sealed partial class World
 
 		ref var record = ref GetRecord(entity);
 		var index = record.Archetype.GetComponentIndex(component);
-		EcsAssert.Panic(index >= 0, "Component not found in the entity");
+		EcsAssert.Panic(index >= 0 || record.Archetype.HasIndex(component), "Component not found in the entity");
+		if (index < 0)
+			return;
 		// Immediate path only (outside a deferred scope). Inside a system the
 		// world IS deferred, so the mark lands at the stage flush with a fresh
 		// tick instead — see SetChangedDeferred.
@@ -557,8 +569,14 @@ public sealed partial class World
 	public void Deferred(Action<World> fn)
 	{
 		BeginDeferred();
-		fn(this);
-		EndDeferred();
+		try
+		{
+			fn(this);
+		}
+		finally
+		{
+			EndDeferred();
+		}
 	}
 
 	/// <summary>

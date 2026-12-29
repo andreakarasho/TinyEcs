@@ -131,5 +131,58 @@ namespace TinyEcs.Tests
 			// Should recycle the large ID slot
 			Assert.True(IDOp.GetGeneration(e2.ID) > 0);
 		}
+
+		[Fact]
+		public void Asking_for_a_dead_id_whose_place_is_taken_leaves_the_entity_there_alone()
+		{
+			using var ctx = new Context();
+			var old = ctx.World.Entity().ID;
+			ctx.World.Delete(old);
+			var now = ctx.World.Entity().Set(new IntComponent { Value = 7 });
+			Assert.Equal((uint)old, (uint)now.ID);
+
+			Assert.Throws<InvalidOperationException>(() => { ctx.World.Entity(old); });
+			Assert.True(now.Exists());
+			Assert.Equal(7, now.Get<IntComponent>().Value);
+		}
+
+		[Fact]
+		public void Asking_for_a_dead_id_whose_place_is_free_gives_that_id()
+		{
+			using var ctx = new Context();
+			var old = ctx.World.Entity().ID;
+			ctx.World.Delete(old);
+
+			var again = ctx.World.Entity(old);
+			Assert.Equal(old, again.ID);
+			Assert.True(again.Exists());
+			Assert.Equal(1, again.Set(new IntComponent { Value = 1 }).Get<IntComponent>().Value);
+		}
+
+		[Fact]
+		public void An_id_that_no_entity_had_yet_keeps_its_generation()
+		{
+			using var ctx = new Context();
+			var id = IDOp.Compose(5000, 3);
+			Assert.Equal(id, ctx.World.Entity(id).ID);
+			Assert.True(ctx.World.Exists(id));
+			Assert.False(ctx.World.Exists(5000));
+		}
+
+		[Fact]
+		public void A_dead_id_stays_dead_after_65536_others_in_its_place()
+		{
+			using var ctx = new Context();
+			var old = ctx.World.Entity().ID;
+			ctx.World.Delete(old);
+			for (var i = 0; i < 70_000; i++)
+			{
+				var next = ctx.World.Entity();
+				Assert.Equal((uint)old, (uint)next.ID);
+				if (ctx.World.Exists(old))
+					Assert.Fail($"alive again after {i}");
+				next.Delete();
+			}
+		}
 	}
 }

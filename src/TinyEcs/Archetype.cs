@@ -21,6 +21,7 @@ public sealed class Archetype : IComparable<Archetype>
 	private readonly int[] _fastLookup;
 	private readonly ulong[] _componentBits;
 	private readonly int _bitsetMaxId;
+	private readonly bool _hasReferences; // some column does
 
 	internal Column[]? _columns;
 	internal EntityView[] _entities;
@@ -43,7 +44,10 @@ public sealed class Archetype : IComparable<Archetype>
 		if (_columns != null)
 		{
 			for (var i = 0; i < Components.Length; ++i)
+			{
 				_columns[i] = _world.CreateColumn(Components[i].ID, 0);
+				_hasReferences |= _columns[i].HasReferences;
+			}
 		}
 
 		var hash = 0ul;
@@ -107,7 +111,10 @@ public sealed class Archetype : IComparable<Archetype>
 	/// </summary>
 	public object GetBoxed(int column, int row) => _columns![column].GetUntyped(row);
 
-	internal ReadOnlySpan<EntityView> Entities => _entities.AsSpan(0, _count);
+	/// <summary><see cref="Count"/> for who may read while another thread makes entities: that many are there, in <see cref="FirstEntities"/> asked for after it.</summary>
+	internal int PublishedCount => Volatile.Read(ref _count);
+	internal ReadOnlySpan<EntityView> FirstEntities(int start, int count) => _entities.AsSpan(start, count);
+	internal ReadOnlySpan<EntityView> Entities => FirstEntities(0, PublishedCount);
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal ref EntityView EntityAt(int row) => ref _entities[row];
@@ -245,8 +252,10 @@ public sealed class Archetype : IComparable<Archetype>
 	internal int Add(EntityView ent)
 	{
 		EnsureCapacity(_count + 1);
-		_entities[_count] = ent;
-		return _count++;
+		var row = _count;
+		_entities[row] = ent;
+		Volatile.Write(ref _count, row + 1); // last: see PublishedCount
+		return row;
 	}
 
 	internal int Add(EcsID id) => Add(new EntityView(_world, id));
@@ -272,6 +281,15 @@ public sealed class Archetype : IComparable<Archetype>
 
 			ref var rec = ref _world.GetRecord(_entities[row].ID);
 			rec.Row = row;
+		}
+
+		if (_hasReferences)
+		{
+			foreach (var column in _columns!)
+			{
+				if (column.HasReferences)
+					column.Clear(_count);
+			}
 		}
 
 		return removed;

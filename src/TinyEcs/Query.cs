@@ -23,11 +23,13 @@ public sealed class QueryBuilder
 		return this;
 	}
 
+
 	public QueryBuilder With(EcsID id)
 		=> Term(new WithTerm(id));
 
 	public QueryBuilder Without<T>() where T : struct
 		=> Without(_world.Component<T>().ID);
+
 
 	public QueryBuilder Without(EcsID id)
 		=> Term(new WithoutTerm(id));
@@ -250,6 +252,7 @@ public ref struct QueryIterator
 	private readonly ReadOnlySpan<ulong> _termIds;
 	private readonly Span<int> _indices;
 	private readonly int _start, _count;
+	private int _rows; // of the current archetype, from _start on
 	private readonly bool _hasOptional;
 	private readonly uint _currentTick;
 
@@ -288,7 +291,7 @@ public ref struct QueryIterator
 	public readonly int Count
 	{
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		get => _count > 0 ? Math.Min(_count, _archetypeIterator.Current.Count) : _archetypeIterator.Current.Count;
+		get => _rows;
 	}
 
 	public readonly Archetype Archetype => _archetypeIterator.Current;
@@ -397,12 +400,7 @@ public ref struct QueryIterator
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public readonly ReadOnlySpan<EntityView> Entities()
 	{
-		var entities = _archetypeIterator.Current.Entities;
-
-		if (!entities.IsEmpty)
-			entities = entities.Slice(_start, Count);
-
-		return entities;
+		return _archetypeIterator.Current.FirstEntities(_start, _rows);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -412,10 +410,14 @@ public ref struct QueryIterator
 		if (!_archetypeIterator.MoveNext())
 			return false;
 
-		if (_archetypeIterator.Current.Count <= 0)
-			goto REDO;
-
 		ref readonly var arch = ref _archetypeIterator.Current;
+		// Once: Commands.Spawn adds empty entities on other threads meanwhile.
+		_rows = arch.PublishedCount;
+		if (_rows <= 0)
+			goto REDO;
+		if (_count > 0)
+			_rows = Math.Min(_count, _rows);
+
 		for (var i = 0; i < _indices.Length; ++i)
 			_indices[i] = arch.GetComponentIndex(_termIds[i]);
 		return true;

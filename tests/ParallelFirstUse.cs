@@ -1,3 +1,4 @@
+using TinyEcs.Bevy;
 using System.Runtime.InteropServices;
 using TinyEcs;
 
@@ -90,6 +91,30 @@ namespace TinyEcs.Tests
 				Assert.Null(world.ComponentType(id));
 				Assert.Throws<KeyNotFoundException>(() => { world.GetComponentInfo(id); });
 				Assert.Throws<KeyNotFoundException>(() => { world.CreateColumn(id, 1); });
+			}
+		}
+
+		[Fact]
+		public void Spawning_beside_a_query_that_names_no_component()
+		{
+			for (var round = 0; round < 10; round++)
+			{
+				var app = new App(ThreadingMode.Multi);
+				app.AddSystem((Commands commands) =>
+				{
+					for (var i = 0; i < 20_000; i++)
+						commands.Spawn();
+				}).InStage(Stage.Update).Build();
+				app.AddSystem((Query<Empty, Without<Kind<int>>> query) =>
+				{
+					for (var i = 0; i < 20_000; i++)
+					{
+						foreach (var (entities, _) in query)
+							Assert.True(entities.IsEmpty || entities[^1].ID != 0);
+					}
+				}).InStage(Stage.Update).Build();
+				app.Update();
+				app.Update();
 			}
 		}
 	}

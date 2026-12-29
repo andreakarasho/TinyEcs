@@ -20,6 +20,9 @@ internal abstract class Column
 	public abstract void EnsureCapacity(int capacity);
 	public abstract void SetUntyped(int row, object value);
 	public abstract object GetUntyped(int row);
+	/// <summary>Whether values refer to objects, which a row that is free would keep alive.</summary>
+	public abstract bool HasReferences { get; }
+	public abstract void Clear(int row);
 
 	/// <param name="ticks">The world's current tick, so never older than the column's.</param>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -64,6 +67,8 @@ internal sealed class Column<T> : Column where T : struct
 
 	public override void SetUntyped(int row, object value) => Data[row] = (T)value;
 	public override object GetUntyped(int row) => Data[row];
+	public override bool HasReferences => RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+	public override void Clear(int row) => Data[row] = default;
 
 	public override void EnsureCapacity(int capacity)
 	{

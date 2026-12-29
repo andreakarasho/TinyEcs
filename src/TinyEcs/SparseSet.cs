@@ -135,14 +135,18 @@ internal sealed class EntitySparseSet<T>
 		if (dense != 0)
 		{
 			var count = _count;
-			if (dense >= count)
+			if (dense < count)
 			{
-				SwapDense(ref chunk, dense, count);
-				dense = count;
+				if ((_dense[dense] & EcsConst.ECS_GENERATION_MASK) != gen)
+					throw new InvalidOperationException($"{outerIdx | gen} is dead, and {_dense[dense]} lives in its place.");
+			}
+			else
+			{
+				if (dense > count)
+					SwapDense(ref chunk, dense, count);
+				_dense[count] = outerIdx | gen;
 				_count += 1;
 			}
-
-			EcsAssert.Assert(gen == 0 || _dense[dense] == (outerIdx | gen));
 		}
 		else
 		{
@@ -253,7 +257,6 @@ internal sealed class EntitySparseSet<T>
 	private static ulong SplitGeneration(ref ulong index)
 	{
 		var gen = index & EcsConst.ECS_GENERATION_MASK;
-		EcsAssert.Assert(gen == (index & (0xFFFF_FFFFul << 32)));
 		index &= ~EcsConst.ECS_GENERATION_MASK;
 
 		return gen;
