@@ -65,8 +65,14 @@ public sealed partial class MarkupDocuments
 				// vw / vh: the cascade's font sizes and the boxes' lengths.
 				p.Full = p.Dirty = true;
 				foreach (var e in p.Order)
+				{
 					e.Apply = true;
+					foreach (var box in e.Pseudos ?? [])
+						if (box != null)
+							box.Apply = true;
+				}
 			}
+			p.Rules.Viewport = viewport;
 			if (p.Dirty && p.Root != 0 && commands.Exists(p.Root))
 				Sync(p, commands, fields, measurer, now);
 		}

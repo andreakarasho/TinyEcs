@@ -305,4 +305,37 @@ public class UiNodeExtrasTests
 		_rig.Frame();
 		Assert.Equal(3, Commands.Length);
 	}
+
+	[Fact]
+	public void A_scroll_position_set_before_the_first_layout_or_while_hidden_holds()
+	{
+		var rig = new WidgetRig();
+		var list = rig.Spawn(c =>
+		{
+			var l = c.Spawn().Insert(WidgetRig.Box(0, 0, 100, 100) with { Overflow = Overflow.Scroll, FlexDirection = FlexDirection.Column }).Insert(new ScrollPosition { OffsetY = 60 });
+			for (var i = 0; i < 20; i++)
+				l.AddChild(c.Spawn().Insert(WidgetRig.Row() with { FlexShrink = 0 }));
+			return l.Id;
+		});
+		float Offset() => rig.World.Get<ScrollPosition>(list).OffsetY;
+		float Shown() => rig.App.GetResource<UiLayoutContext>().GetScrollContainerData(UiElementId.Of(list).Id).ScrollPosition.Y;
+		void Show(bool shown)
+		{
+			rig.World.Entity(list).Set(rig.World.Get<UiNode>(list) with { Display = shown ? Display.Flex : Display.None });
+			rig.Frame();
+			rig.Frame();
+		}
+
+		Assert.Equal((60, 60), (Offset(), Shown()));
+		Show(false);
+		Show(true);
+		Assert.Equal((60, 60), (Offset(), Shown()));
+		Show(false);
+		rig.World.Entity(list).Set(new ScrollPosition { OffsetY = 90 });
+		Show(true);
+		Assert.Equal((90, 90), (Offset(), Shown()));
+		rig.World.Entity(list).Set(new ScrollPosition { OffsetY = 9000 });
+		rig.Frame();
+		Assert.Equal((500, 500), (Offset(), Shown()));
+	}
 }

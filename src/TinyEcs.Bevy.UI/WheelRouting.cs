@@ -82,7 +82,7 @@ public sealed class UiWheelRoutingPlugin : IPlugin
 			var can = new Vector2(data.Config.Horizontal ? data.MaxScrollX : 0f, data.Config.Vertical ? data.MaxScrollY : 0f);
 			if (can == Vector2.Zero) continue;
 			if (!ctx.Value.IsAtPointer(ent.Ref) || !ctx.Value.TryGetElementBoundingBox(ent.Ref, out var bb)) continue;
-			if (!bb.Contains(ctx.Value.ToElement(ent.Ref, pos))) continue;
+			if (!bb.Contains(ctx.Value.ToElement(ent.Ref, pos)) || pick.IsClippedOut(ent.Ref, pos)) continue;
 			var z = UiHierarchy.ResolveWindowZ(ent.Ref, pick.Parents, zQ);
 			if (z < topZ) continue;
 			// One window can stack overlapping scrollables (a page viewport + a

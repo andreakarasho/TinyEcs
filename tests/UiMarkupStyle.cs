@@ -482,4 +482,70 @@ public class UiMarkupStyleTests
 		Assert.Equal((true, 0f, new Vector2(0.5f)), (Of("b").Conic, Of("b").Degrees, Of("b").Center));
 		Assert.Equal([(0, Red), (1, Blue)], Of("c").Stops);
 	}
+
+	[Fact]
+	public void A_font_size_can_follow_the_viewport()
+	{
+		var p = new PageRig("<style>#a { font-size: 5vw; width: 2em; line-height: 10vh } #b { font-size: 10vmin }</style><div id=a>x</div><div id=b>x</div>");
+		Assert.Equal((64, Val.Px(128)), (p.Get<TextFont>(p.Run(p.E("a")))!.Value.Size, p.Node("a").Width));
+		Assert.Equal("72px", p.Docs.ComputedStyle(p["a"], "line-height"));
+		Assert.Equal(72, p.Get<TextFont>(p.Run(p.E("b")))!.Value.Size);
+		p.App.GetResource<UiSurface>().LogicalSize = new(400, 300);
+		p.Update(2);
+		Assert.Equal((20, Val.Px(40)), (p.Get<TextFont>(p.Run(p.E("a")))!.Value.Size, p.Node("a").Width));
+	}
+
+	[Fact]
+	public void Generated_boxes_follow_the_viewport()
+	{
+		var p = new PageRig("<style>#a::before { content: 'x'; width: 10vw; display: block } #a::after { content: 'y'; width: 20vw; display: block }</style><div id=a></div>");
+		Val[] Widths() => p.Kids(p.E("a")).Select(k => p.World.Get<UiNode>(k).Width).ToArray();
+		Assert.Equal([Val.Px(128), Val.Px(256)], Widths());
+		p.App.GetResource<UiSurface>().LogicalSize = new(400, 300);
+		p.Update(2);
+		Assert.Equal([Val.Px(40), Val.Px(80)], Widths());
+	}
+
+	/// Neither paints anything itself, so both rank by the first thing that is painted in them, which is the same.
+	[Fact]
+	public void Of_nested_elements_the_inner_one_is_hovered()
+	{
+		var p = new PageRig("<style>div { width: 50px; height: 20px } :hover { color: red }</style><div id=a><div id=b><div id=c>t</div></div></div>");
+		p.Update(2);
+		p.App.GetResource<UiPointer>().Position = new(45, 5);
+		p.App.GetResource<MouseInput>().SetSnapshot(new(45, 5), MouseButtons.None);
+		p.Update(3);
+		Assert.Equal(p.E("c"), p.App.GetResource<UiLayoutContext>().HoveredEntity);
+	}
+
+	[Theory]
+	[InlineData(".row:hover .icon")]
+	[InlineData(":is(.row:hover .icon)")]
+	[InlineData(":where(.list > .row:hover) .icon")]
+	[InlineData(":is(:where(.row:hover) .icon)")]
+	[InlineData(".icon:not(:not(.row:hover .icon))")]
+	[InlineData(":is(.before:hover + .row .icon)")]
+	[InlineData(".before:hover + .row .icon")]
+	[InlineData(".icon:not(.row:not(:hover) .icon)")]
+	public void A_state_restyles_wherever_the_selector_has_it(string selector)
+	{
+		var p = new PageRig("<style>.icon { color: blue } " + selector + " { color: red }</style><div class=list>"
+			+ "<div id=b class=before style='width:50px;height:20px'></div><div id=r class=row style='width:50px;height:20px'><span id=i class=icon>t</span></div></div>");
+		p.Update(2);
+		var on = p.Box(p.E(selector.Contains("before") ? "b" : "r"));
+		void Point(float x, float y)
+		{
+			var pointer = p.App.GetResource<UiPointer>();
+			pointer.Position = new(x, y);
+			p.App.GetResource<MouseInput>().SetSnapshot(pointer.Position, MouseButtons.None);
+			p.Update(3);
+		}
+		for (var i = 0; i < 2; i++)
+		{
+			Point(700, 500);
+			Assert.Equal(new UiColor(0, 0, 255, 255), p.Ink("i"));
+			Point(on.X + 45, on.Y + 2);
+			Assert.Equal(Red, p.Ink("i"));
+		}
+	}
 }

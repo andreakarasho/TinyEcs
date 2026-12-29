@@ -204,7 +204,7 @@ public sealed partial class TaffyLayout
 						}
 					if (k < 0)
 					{
-						scroll.Add(new ScrollState { Id = e.Id });
+						scroll.Add(new ScrollState { Id = e.Id, Position = sc.Start });
 						k = scroll.Count - 1;
 					}
 					ref var s = ref CollectionsMarshal.AsSpan(scroll)[k];

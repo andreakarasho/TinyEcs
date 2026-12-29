@@ -177,6 +177,8 @@ public sealed class UiPlugin : IPlugin
 		DirtyOn<OnRemove<TextSpacing>>(app);
 		DirtyOn<OnInsert<UiSizedByContent>>(app);
 		DirtyOn<OnRemove<UiSizedByContent>>(app);
+		DirtyOn<OnInsert<ClipToParent>>(app);
+		DirtyOn<OnRemove<ClipToParent>>(app);
 	}
 
 	private static void LatchPointerScale(UiScale scale, UiLayoutContext context)

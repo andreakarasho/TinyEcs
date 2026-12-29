@@ -611,4 +611,65 @@ public class UiWheelRoutingTests
         Assert.False(consumed);
         Assert.Equal(0f, app.GetWorld().Get<ScrollPosition>(view).OffsetY, 0.1f);
     }
+
+    // In a panel that scrolls (y 200 to 400) a list with a bar, and above the panel another one. What is scrolled out of
+    // the panel lies over that.
+    private static (App App, MouseInput Mouse, ulong Above, ulong Panel, ulong List) Nested()
+    {
+        var app = new App(ThreadingMode.Single);
+        var mouse = new MouseInput();
+        app.AddResource(mouse);
+        app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+        app.AddPlugin(new UiWindowPlugin());
+        app.AddPlugin(new UiWheelRoutingPlugin());
+        app.AddPlugin(new UiScrollbarPlugin());
+        var w = app.GetWorld();
+
+        ulong Box(Node node, ulong parent = 0)
+        {
+            var e = w.Entity().Set(node with { FlexDirection = FlexDirection.Column, FlexShrink = 0 }).Set(new BackgroundColor(new UiColor(40, 40, 60, 255)));
+            if (node.Overflow == Overflow.Scroll) e.Set(new ScrollPosition());
+            if (parent != 0) w.AddChild(parent, e.ID);
+            return e.ID;
+        }
+
+        var at = new Node { PositionType = PositionType.Absolute, Left = Val.Px(100), Width = Val.Px(200), Overflow = Overflow.Scroll };
+        var above = Box(at with { Top = Val.Px(0), Height = Val.Px(190) });
+        Box(new Node { Width = Val.Px(150), Height = Val.Px(900) }, above);
+        var panel = Box(at with { Top = Val.Px(200), Height = Val.Px(200) });
+        var list = Box(new Node { Width = Val.Px(150), Height = Val.Px(100), Overflow = Overflow.Scroll }, panel);
+        w.Set(list, new UiScrollbar());
+        Box(new Node { Width = Val.Px(100), Height = Val.Px(900) }, list);
+        Box(new Node { Width = Val.Px(150), Height = Val.Px(900) }, panel);
+        app.Update();
+        w.Set(panel, new ScrollPosition { OffsetY = 120 }); // the list is at y 80 to 180
+        app.Update();
+        app.Update();
+        return (app, mouse, above, panel, list);
+    }
+
+    [Fact]
+    public void The_wheel_goes_past_a_list_that_is_scrolled_out_of_its_panel()
+    {
+        var (app, mouse, above, panel, list) = Nested();
+        Frame(app, mouse, 150, 120, -1);
+        var w = app.GetWorld();
+        Assert.Equal((90f, 120f, 0f), (w.Get<ScrollPosition>(above).OffsetY, w.Get<ScrollPosition>(panel).OffsetY, w.Get<ScrollPosition>(list).OffsetY));
+    }
+
+    [Fact]
+    public void A_bar_that_is_scrolled_out_of_its_panel_takes_no_press()
+    {
+        var (app, mouse, above, _, list) = Nested();
+        app.GetWorld().Entity(above).Delete(); // then nothing is where the bar would be
+        app.Update();
+        var bar = Assert.Single(app.GetResource<ScrollbarOverlays>().Bars);
+        var at = new Vector2(bar.TrackX + 2, 170);
+        Frame(app, mouse, at.X, at.Y, 0);
+        mouse.SetSnapshot(at, MouseButtons.Left);
+        mouse.Update(_t += 16f);
+        app.Update();
+        Assert.Equal(0f, app.GetWorld().Get<ScrollPosition>(list).OffsetY);
+        Assert.True(app.GetResource<UiGestureGate>().IsFree);
+    }
 }

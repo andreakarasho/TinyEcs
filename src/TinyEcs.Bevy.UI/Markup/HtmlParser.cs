@@ -9,7 +9,7 @@ namespace TinyEcs.Bevy.UI.Markup;
 // shortcut: no adoption agency nor foster parenting (misnested <b><p></b>, text right inside a <table>), add them if a page is written that way.
 public sealed class HtmlParser
 {
-	private static readonly HashSet<string> Void = new()
+	internal static readonly HashSet<string> Void = new()
 		{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" };
 	private static readonly HashSet<string> RawText = new() { "style", "script", "xmp", "iframe", "noembed", "noframes", "noscript" };
 	private static readonly HashSet<string> HeadOnly = new() { "base", "link", "meta", "title", "style", "script", "template", "noscript" };

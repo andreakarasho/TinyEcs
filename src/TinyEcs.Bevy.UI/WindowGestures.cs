@@ -361,7 +361,7 @@ public sealed class UiWindowPlugin : IPlugin
 			if (!(at.X >= b.X && at.X < b.X + b.Width && at.Y >= b.Y && at.Y < b.Y + b.Height)) continue;
 			// A control taller than its scroll viewport keeps its FULL box in the layout
 			// while only the visible slice can be pressed.
-			if (UiPick.HiddenOrClippedOut(e.Ref, pos, pick.Rendered, pick.Parents, pick.Nodes))
+			if (pick.IsClippedOut(e.Ref, pos))
 				continue;
 			if (pick.MovableRoot(e.Ref) == owner)
 				return;

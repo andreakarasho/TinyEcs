@@ -221,7 +221,7 @@ public static class CssValue
 	}
 
 	/// <summary>A computed `font-size` in px from its value and the parent's size.</summary>
-	internal static bool FontSize(string v, float parent, float root, out float px)
+	internal static bool FontSize(string v, float parent, float root, System.Numerics.Vector2 viewport, out float px)
 	{
 		px = v.ToLowerInvariant() switch
 		{
@@ -245,7 +245,7 @@ public static class CssValue
 			px = n * parent / 100f;
 			return true;
 		}
-		return Absolute(n, unit, new LengthContext(parent, root, 0, 0), out px);
+		return Absolute(n, unit, new LengthContext(parent, root, viewport.X, viewport.Y), out px);
 	}
 
 	/// <summary>`200ms` / `0.2s` in milliseconds.</summary>

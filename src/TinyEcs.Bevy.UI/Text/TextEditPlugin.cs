@@ -1423,12 +1423,10 @@ public sealed class UiTextEditPlugin : IPlugin
         // Nothing was edited, or the limit refused all of it.
         if (!a.Edited) return;
         // Read-only: undo whatever the keys did to the buffer, keep caret + selection.
-        if (readOnlyQ.Contains(a.Entity) && textQ.TryGet(a.Entity, out var roRow))
+        if (readOnlyQ.Contains(a.Entity) && shown != null)
         {
-            var (_, rt) = roRow;
-            var text = rt.Ref.Value ?? string.Empty;
-            if (!string.Equals(text, value, StringComparison.Ordinal))
-                a.Revert(text);
+            if (!string.Equals(shown, value, StringComparison.Ordinal))
+                a.Revert(shown);
             a.KeepHistory();
             return;
         }

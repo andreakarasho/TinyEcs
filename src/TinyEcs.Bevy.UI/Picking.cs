@@ -98,6 +98,8 @@ public static class UiPick
 				continue;
 			if (passThrough != null && passThrough.Contains(ent.Ref)) continue;
 			if (parents != null && HiddenOrClippedOut(ent.Ref, pos, rendered, parents, nodes, clipToParent)) continue;
+			// Two that paint nothing rank by what is in both: the inner one is on top.
+			if (parents != null && bb.PaintOrder == hit.PaintOrder && Widgets.WidgetTree.IsDescendantOrSelf(hit.Entity, ent.Ref, parents)) continue;
 			hit = new UiHit(ent.Ref, bb.PaintOrder);
 		}
 		return hit;
@@ -286,6 +288,9 @@ public sealed class UiGesturePick : CompositeSystemParam
 		var (_, computed, _, _, _, _) = row;
 		return computed.Ref.ToLocal(pos);
 	}
+
+	/// <inheritdoc cref="UiPick.HiddenOrClippedOut"/>
+	internal bool IsClippedOut(ulong entity, Vector2 pos) => UiPick.HiddenOrClippedOut(entity, pos, Rendered, Parents, Nodes, ClipToParents);
 
 	/// <inheritdoc cref="UiNodeScale.BoxOf"/>
 	internal BoundingBox BoxOf(ulong entity, in Node node) => Scale.BoxOf(entity, node, Parents);
