@@ -56,6 +56,14 @@ public sealed class HostileModTests : IDisposable
     }
 
     [Fact]
+    public void Systems_that_wait_for_each_other_fail_the_load()
+    {
+        var app = NewApp("cycle");
+        app.RunStartup();
+        Assert.Empty(app.GetResource<ModControl>().Mods);
+    }
+
+    [Fact]
     public void Enable_after_a_failed_reload_loads_the_mod_again()
     {
         var app = NewApp("");

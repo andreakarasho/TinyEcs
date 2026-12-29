@@ -132,7 +132,8 @@ interface ecs {
         /// system's last run.
         add-events: func(path: type-path);
 
-        /// Runs this system after `other` (same schedule).
+        /// Runs this system after `other` (same schedule). A mod whose systems are
+        /// after each other in a circle is not loaded.
         after: func(other: borrow<system>);
 
         /// Runs this system before `other` (same schedule).

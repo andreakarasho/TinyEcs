@@ -626,6 +626,7 @@ internal sealed unsafe class ComponentModInstance : IModInstance
             _inSetup = false;
             Exit(prev);
         }
+        Ctx.OrderSystems();
         foreach (var sys in _systems.Values)
             BindExport(sys);
         foreach (var sys in _observers.Values)

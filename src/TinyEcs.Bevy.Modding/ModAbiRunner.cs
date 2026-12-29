@@ -114,20 +114,14 @@ internal sealed class ModAbiRunner : IModInstance
     }
 
     // SetupReply.systems -> ctx.Systems/SystemsByStage (via AppImpl.AddSystems, exactly
-    // as the component path does) + observers -> ctx.Observers / PacketObservers. Declaration order is the
-    // list order; after/before are recorded on the spec (the runner uses declaration
-    // order, matching how the generic scheduler dispatches).
+    // as the component path does) + observers -> ctx.Observers / PacketObservers.
     private void TranslateSetup(SetupReply reply)
     {
         var appImpl = new AppImpl(_ctx);
 
-        var idToName = new Dictionary<uint, string>();
-        if (reply.Systems != null)
-            foreach (var sd in reply.Systems)
-                idToName[sd.Id] = sd.Name ?? "";
-
         if (reply.Systems != null)
         {
+            var byId = new Dictionary<uint, SystemImpl>();
             var one = new SystemImpl[1];
             foreach (var sd in reply.Systems)
             {
@@ -135,18 +129,21 @@ internal sealed class ModAbiRunner : IModInstance
                 if (sd.Params != null)
                     foreach (var pd in sd.Params)
                         AddParam(si, pd, sd.Name ?? "?");
-                if (sd.After != null)
-                    foreach (var aid in sd.After)
-                        if (idToName.TryGetValue(aid, out var n)) si.Spec.After.Add(n);
-                if (sd.Before != null)
-                    foreach (var bid in sd.Before)
-                        if (idToName.TryGetValue(bid, out var n)) si.Spec.Before.Add(n);
+                byId[sd.Id] = si;
                 si.Spec.RunOnChange = sd.RunOnChange;
 
                 one[0] = si;
                 appImpl.AddSystems((ModSchedule)(byte)sd.Schedule, sd.CustomStage, one);
                 _sysToId[si.Spec] = sd.Id;
             }
+            foreach (var sd in reply.Systems)
+            {
+                foreach (var id in sd.After ?? [])
+                    if (byId.TryGetValue(id, out var other)) byId[sd.Id].After(other);
+                foreach (var id in sd.Before ?? [])
+                    if (byId.TryGetValue(id, out var other)) byId[sd.Id].Before(other);
+            }
+            _ctx.OrderSystems();
         }
 
         if (reply.Observers != null)

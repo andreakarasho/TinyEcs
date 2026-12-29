@@ -440,6 +440,41 @@ public class ModHostHardeningTests
         Assert.Equal(ModPacketVerdict.Block, chain.Run(ModPacketDirection.Outgoing, new byte[] { 1 }, null, out _));
     }
 
+    // ── after / before ───────────────────────────────────────────────────────────
+
+    private static ModHostContext SetUp(params SystemDecl[] systems)
+    {
+        var ctx = new ModHostContext { World = new World(), Registry = new ModComponentRegistry() };
+        var exec = new CannedExecutor { SetupReplyBytes = Bytes(SetupReply.Serializer, new SetupReply { Systems = [.. systems] }) };
+        new ModAbiRunner(exec, 0, new ModRelayState(), ctx).Setup();
+        return ctx;
+    }
+
+    [Fact]
+    public void Systems_run_in_the_order_the_mod_asked_for()
+    {
+        // Two of the same name: the order is that of the systems, not of their names.
+        var ctx = SetUp(
+            new() { Id = 0, Name = "a", Schedule = Schedule.Update, After = [3] },
+            new() { Id = 1, Name = "b", Schedule = Schedule.Update },
+            new() { Id = 2, Name = "same", Schedule = Schedule.Update },
+            new() { Id = 3, Name = "same", Schedule = Schedule.Update, RunOnChange = true },
+            new() { Id = 4, Name = "first", Schedule = Schedule.Update, Before = [3] },
+            new() { Id = 5, Name = "late", Schedule = Schedule.Last, Before = [0] }); // of another schedule: says nothing
+
+        Assert.Equal(["first", "same", "a", "b", "same"], ctx.SystemsByStage[ModSchedule.Update].Select(s => s.Name));
+        Assert.True(ctx.SystemsByStage[ModSchedule.Update][1].RunOnChange);
+    }
+
+    [Fact]
+    public void Systems_that_wait_for_each_other_fail_the_setup()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() => SetUp(
+            new() { Id = 0, Name = "a", Schedule = Schedule.Update, After = [1] },
+            new() { Id = 1, Name = "b", Schedule = Schedule.Update, After = [0] }));
+        Assert.Contains("'a'", e.Message);
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────────
 
     private static byte[] Bytes<T>(ISerializer<T> serializer, T value) where T : class

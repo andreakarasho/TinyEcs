@@ -112,8 +112,8 @@ internal sealed class ModSystemSpec
     public ModSchedule Stage;
     public string? CustomStage;
     public readonly List<ModParam> Params = new();
-    public readonly List<string> After = new();
-    public readonly List<string> Before = new();
+    // These run before it, if they are of its schedule: ModHostContext.OrderSystems.
+    public readonly List<ModSystemSpec> After = new();
     // Consecutive scheduler ticks every query param matched zero entities.
     // Drives the idle-skip in ModdingPlugin.RunSystemsForStage — crossing the
     // component boundary for a no-row tick is a wasted guest call per system.
@@ -315,6 +315,35 @@ public sealed class ModHostContext
             buffers.Clear();
     }
 
+    // At the end of setup: as declared, but for what after / before ask.
+    internal void OrderSystems()
+    {
+        foreach (var (stage, systems) in SystemsByStage)
+        {
+            var ordered = new List<ModSystemSpec>(systems.Count);
+            var begun = new HashSet<ModSystemSpec>();
+            foreach (var system in systems)
+                Add(system);
+            SystemsByStage[stage] = ordered;
+
+            void Add(ModSystemSpec system)
+            {
+                if (!begun.Add(system))
+                {
+                    if (!ordered.Contains(system))
+                        throw new InvalidOperationException($"system '{system.Name}' is after itself");
+                    return;
+                }
+                foreach (var other in system.After)
+                {
+                    if (systems.Contains(other))
+                        Add(other);
+                }
+                ordered.Add(system);
+            }
+        }
+    }
+
     internal void AddObserver(ModObserverSpec spec)
     {
         if (spec.Kind != ModObserverKind.Packet)
@@ -408,8 +437,8 @@ internal struct SystemImpl
     internal static ModParam EventsParam(ModHostContext ctx, string path)
         => new() { Kind = ModParamKind.Events, TypePath = path, Events = ctx.AddEventBuffer(path) };
 
-    public void After(SystemImpl other) => Spec.After.Add(other.Spec.Name);
-    public void Before(SystemImpl other) => Spec.Before.Add(other.Spec.Name);
+    public void After(SystemImpl other) => Spec.After.Add(other.Spec);
+    public void Before(SystemImpl other) => other.Spec.After.Add(Spec);
 }
 
 /// One component of a spawn / insert: its Encoding.Typed value (empty for a tag), applied

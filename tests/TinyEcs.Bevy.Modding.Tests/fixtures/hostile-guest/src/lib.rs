@@ -37,6 +37,7 @@ impl Guest for Hostile {
         tick.add_query(&[Term::Ref("test/pos".into())]);
         app.add_systems(Schedule::Update, &[&tick]);
         match mode().as_str() {
+            "cycle" => tick.after(&tick),
             "unknown-observer" => app.add_observer(&Trigger::OnAdd("test/nope".into()), &system("on-ping")),
             "endless-events" => app.add_observer(&Trigger::OnEvent("test/ping".into()), &system("on-ping")),
             "packets" => app.add_observer(
