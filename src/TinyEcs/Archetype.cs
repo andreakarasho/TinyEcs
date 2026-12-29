@@ -13,9 +13,6 @@ public sealed class Archetype : IComparable<Archetype>
 	private readonly World _world;
 	private readonly ComponentComparer _comparer;
 	private readonly FrozenDictionary<EcsID, int> _componentsLookup, _allLookup
-#if USE_PAIR
-		, _pairsLookup
-#endif
 		;
 	internal readonly List<EcsEdge> _add, _remove;
 	private int _count;
@@ -39,9 +36,6 @@ public sealed class Archetype : IComparable<Archetype>
 		All = sign;
 		Components = All.Where(x => x.Size > 0).ToArray();
 		Tags = All.Where(x => x.Size <= 0).ToArray();
-#if USE_PAIR
-		Pairs = All.Where(x => x.ID.IsPair()).ToImmutableArray();
-#endif
 
 		_capacity = 0;
 		_entities = Array.Empty<EntityView>();
@@ -75,20 +69,11 @@ public sealed class Archetype : IComparable<Archetype>
 		_fastLookup.AsSpan().Fill(-1);
 		foreach ((var id, var i) in dict)
 		{
-#if USE_PAIR
-			if (!id.IsPair())
-#endif
 			_fastLookup[(int)id] = i;
 		}
 
 		_componentsLookup = dict.ToFrozenDictionary();
 		_allLookup = allDict.ToFrozenDictionary();
-#if USE_PAIR
-		_pairsLookup = allDict
-			.Where(s => s.Key.IsPair())
-				.GroupBy(s => s.Key.First())
-			.ToFrozenDictionary(s => s.Key, v => v.First().Value);
-#endif
 
 		var words = world.ComponentBitsetWords;
 		_bitsetMaxId = words << 6;
@@ -96,9 +81,6 @@ public sealed class Archetype : IComparable<Archetype>
 		for (var i = 0; i < sign.Length; ++i)
 		{
 			var sid = sign[i].ID;
-#if USE_PAIR
-			if (sid.IsPair()) continue;
-#endif
 			if (sid < (ulong)_bitsetMaxId)
 				_componentBits[(int)(sid >> 6)] |= 1ul << (int)(sid & 63);
 		}
@@ -214,22 +196,9 @@ public sealed class Archetype : IComparable<Archetype>
 
 	internal int GetComponentIndex(EcsID id)
 	{
-#if USE_PAIR
-		if (id.IsPair())
-		{
-			return _componentsLookup.GetValueOrDefault(id, -1);
-		}
-#endif
 		var i = (uint)id;
 		return i >= (uint)_fastLookup.Length ? -1 : _fastLookup[i];
 	}
-
-#if USE_PAIR
-	internal int GetPairIndex(EcsID id)
-	{
-		return _pairsLookup.GetValueOrDefault(id, -1);
-	}
-#endif
 
 	internal int GetAnyIndex(EcsID id)
 	{
@@ -239,10 +208,6 @@ public sealed class Archetype : IComparable<Archetype>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool HasIndex(EcsID id)
 	{
-#if USE_PAIR
-		if (id.IsPair())
-			return _allLookup.ContainsKey(id);
-#endif
 		if (id < (ulong)_bitsetMaxId)
 			return (_componentBits[(int)(id >> 6)] & (1ul << (int)(id & 63))) != 0;
 		return _allLookup.ContainsKey(id);

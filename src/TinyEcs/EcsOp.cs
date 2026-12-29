@@ -53,29 +53,4 @@ public static class IDOp
 		return id | EcsConst.ECS_ID_FLAGS_MASK;
 	}
 
-#if USE_PAIR
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static EcsID Pair(EcsID first, EcsID second)
-	{
-		return EcsConst.ECS_PAIR | (first << 32) | (uint)second;
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static bool IsPair(EcsID id)
-	{
-		return (id & EcsConst.ECS_ID_FLAGS_MASK) == EcsConst.ECS_PAIR;
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static EcsID GetPairFirst(EcsID id)
-	{
-		return (uint)((id & EcsConst.ECS_COMPONENT_MASK) >> 32);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public static EcsID GetPairSecond(EcsID id)
-	{
-		return (uint)id;
-	}
-#endif
 }

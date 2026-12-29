@@ -9,7 +9,4 @@ static class EcsConst
 
 	public const ulong ECS_TOGGLE = 1ul << 61;
 
-#if USE_PAIR
-	public const ulong ECS_PAIR = 1ul << 63;
-#endif
 }

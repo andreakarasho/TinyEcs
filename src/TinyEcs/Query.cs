@@ -23,39 +23,11 @@ public sealed class QueryBuilder
 		return this;
 	}
 
-#if USE_PAIR
-	public QueryBuilder With<TAction, TTarget>()
-		where TAction : struct
-		where TTarget : struct
-		=> With(_world.Component<TAction>().ID, _world.Component<TTarget>().ID);
-
-	public QueryBuilder With<TAction>(EcsID target)
-		where TAction : struct
-		=> With(_world.Component<TAction>().ID, target);
-
-	public QueryBuilder With(EcsID action, EcsID target)
-		=> With(IDOp.Pair(action, target));
-#endif
-
 	public QueryBuilder With(EcsID id)
 		=> Term(new WithTerm(id));
 
 	public QueryBuilder Without<T>() where T : struct
 		=> Without(_world.Component<T>().ID);
-
-#if USE_PAIR
-	public QueryBuilder Without<TAction, TTarget>()
-		where TAction : struct
-		where TTarget : struct
-		=> Without(_world.Component<TAction>().ID, _world.Component<TTarget>().ID);
-
-	public QueryBuilder Without<TAction>(EcsID target)
-		where TAction : struct
-		=> Without(_world.Component<TAction>().ID, target);
-
-	public QueryBuilder Without(EcsID action, EcsID target)
-		=> Without(IDOp.Pair(action, target));
-#endif
 
 	public QueryBuilder Without(EcsID id)
 		=> Term(new WithoutTerm(id));
@@ -153,9 +125,6 @@ public sealed class Query
 			for (var i = 0; i < _terms.Length; i++)
 			{
 				var id = _termIds[i];
-#if USE_PAIR
-				if (id.IsPair()) { fast = false; break; }
-#endif
 				if (id >= maxBit) { fast = false; break; }
 				var w = (int)(id >> 6);
 				var bit = 1ul << (int)(id & 63);
