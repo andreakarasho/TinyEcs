@@ -170,9 +170,10 @@ internal sealed class TextLines
 			Bounds2d written = new() { Min = new(float.PositiveInfinity, corner.Y - high), Max = new(float.NegativeInfinity, corner.Y) };
 			foreach (ref readonly var line in lines)
 			{
+				var isWide = text.Justify == Justify.Justified && line.IsWrapped;
 				var left = corner.X + text.Justify.Shift(size.X - line.Width, line.IsRightToLeft);
-				written.Min.X = MathF.Min(written.Min.X, left);
-				written.Max.X = MathF.Max(written.Max.X, text.Justify == Justify.Justified && line.IsWrapped ? corner.X + size.X : left + line.Width);
+				written.Min.X = MathF.Min(written.Min.X, isWide ? MathF.Min(corner.X, left) : left);
+				written.Max.X = MathF.Max(written.Max.X, isWide ? MathF.Max(corner.X + size.X, left + line.Width) : left + line.Width);
 			}
 			info.Ref = new()
 			{

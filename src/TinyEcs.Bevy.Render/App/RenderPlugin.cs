@@ -244,6 +244,14 @@ public struct RenderPlugin : IPlugin
 		app.AddStage(RenderStages.Extract).After(Stage.Last);
 		app.AddStage(RenderStages.Render).After(RenderStages.Extract);
 
+		// Before the list of images is emptied: when nothing is drawn any more, what was written to them would pile up.
+		var render = app.GetResource<RenderApp>();
+		render.AfterFrame(() =>
+		{
+			if (render.IsDisposed || render.Device.Errors.Lost is not null)
+				foreach (var image in render.App.GetResource<ExtractedAssets<Image>>().Values)
+					image.DropWrites();
+		});
 		ExtractedAssets<Image>.AddTo(app);
 		ExtractedAssets<Shader>.AddTo(app);
 		app.AddSystem((Query<View<Window>> windows, Query<View<Window>, With<PrimaryWindow>> primary, RenderRes<ExtractedWindows> extracted) => extracted.Value.Extract(windows, primary))

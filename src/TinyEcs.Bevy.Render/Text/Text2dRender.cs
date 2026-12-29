@@ -238,10 +238,12 @@ internal sealed unsafe class Text2dDrawer : IDrawer, IDisposable
 		{
 			baseline = top + line.Ascent;
 			top += line.Height;
-			var room = text.Justify.Shift(text.Layout.Size.X - line.Width, line.IsRightToLeft);
 			var isWide = text.Justify == Justify.Justified && line.IsWrapped;
+			var widening = isWide ? Widening(line, letters, text.Layout.Size.X) : 0;
+			// What fills the box begins at its left, whichever way it is read.
+			var room = widening > 0 ? 0 : text.Justify.Shift(text.Layout.Size.X - line.Width, line.IsRightToLeft);
 			if (line.Length > 0 && Shows(new(room - 2 * largest, baseline - 2 * largest), new(room + (isWide ? text.Layout.Size.X : line.Width) + 2 * largest, baseline + 2 * largest), view.WorldArea))
-				PlaceLine(line, room, view.WorldArea, text, letters, runs, isWide ? Widening(line, letters, text.Layout.Size.X) : 0);
+				PlaceLine(line, room, view.WorldArea, text, letters, runs, widening);
 		}
 
 		void PlaceLine(in TextLine line, float x, in Rect area, in ExtractedText text, ReadOnlySpan<char> letters, ReadOnlySpan<TextRun> runs, float widening)
