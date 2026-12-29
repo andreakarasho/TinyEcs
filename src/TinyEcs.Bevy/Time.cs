@@ -4,8 +4,9 @@ namespace TinyEcs.Bevy;
 /// Engine clock resource. The host backend feeds it once per frame, in <c>Stage.First</c> or before it:
 /// <code>
 /// time.Frame = elapsedSeconds;
-/// time.Total += time.Frame * 1000f;
+/// time.Total = (float)millisecondsSinceStart; // from a clock, or a sum kept in a double
 /// </code>
+/// Do not add up <see cref="Total"/> itself: after some hours a frame is too short to change a float, and the clock stands.
 /// Same contract as the input resources: the library never reads a wall
 /// clock itself. <see cref="Total"/> is monotonic milliseconds from boot;
 /// wall-clock APIs jump on system clock changes and break deterministic
@@ -28,7 +29,7 @@ public sealed partial class Time
 	/// </summary>
 	public float HostTotal => _hostTotal;
 
-	/// <summary>Monotonic clock in milliseconds, accumulated from frame deltas.</summary>
+	/// <summary>Monotonic clock in milliseconds.</summary>
 	public float Total
 	{
 		get => _total;

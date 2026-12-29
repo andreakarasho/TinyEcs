@@ -47,7 +47,7 @@ sealed class RaylibUiPlugin : IPlugin
 			pointer.Value.Position = pos;
 			pointer.Value.Down = Raylib.IsMouseButtonDown(Raylib_cs.MouseButton.Left);
 			time.Value.Frame = Raylib.GetFrameTime();
-			time.Value.Total += time.Value.Frame * 1000f;
+			time.Value.Total = (float)(Raylib.GetTime() * 1000);
 			// The engine multiplies the delta by 30 (UpdateScrollContainers).
 			// One raylib wheel tick (~1.0) thus becomes ~30 pixels of scroll — about one row.
 			var wheel = Raylib.GetMouseWheelMoveV();
