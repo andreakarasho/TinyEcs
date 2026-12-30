@@ -418,7 +418,7 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 	// What the game has, and the middle of the planet; no medium when there is none.
 	private (Atmosphere Atmosphere, ScatteringMedium? Medium, Vector3 Center, float Scale) _air;
 	// What the tables are made of, and FramesSent when they were drawn: while it is the same, that frame did not reach the GPU.
-	private (float Inner, float Outer, Vector3 Albedo, ScatteringMedium? Medium) _made;
+	private (float Inner, float Outer, Vector3 Albedo, ScatteringMedium? Medium) _made, _aroundMade;
 	private uint _madeIn, _aroundIn;
 	private BindGroupLayoutId _layout;
 	private SamplerId _sampler;
@@ -666,7 +666,7 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 		if (!_environment.Uses(Around))
 			return false;
 		ref readonly var now = ref _uniforms.Items[0];
-		var isSame = _aroundView.IsNotNull && _aroundIn != _images.FramesSent && IsMade() && now.SunCount == _aroundOf.Count && IsNear(_seen[0].Up, _aroundOf.Up, Farthest)
+		var isSame = _aroundView.IsNotNull && _aroundIn != _images.FramesSent && IsMade() && _aroundMade == _made && now.SunCount == _aroundOf.Count && IsNear(_seen[0].Up, _aroundOf.Up, Farthest)
 			&& MathF.Abs(now.Radius - _aroundOf.Radius) <= MathF.Min(0.05f * (now.Radius - now.Inner + 100), (now.Outer - now.Inner) / 1000);
 		for (var i = 0; isSame && i < now.SunCount; i++)
 		{
@@ -822,7 +822,7 @@ internal sealed unsafe class AtmosphereRender : IDrawer, IDisposable
 			ReleaseAround();
 			return;
 		}
-		(_aroundIn, _aroundVersion) = (_images.FramesSent, _aroundVersion + 1);
+		(_aroundIn, _aroundVersion, _aroundMade) = (_images.FramesSent, _aroundVersion + 1, _made);
 		Arounds++;
 	}
 

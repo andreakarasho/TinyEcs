@@ -218,19 +218,29 @@ internal sealed class Selector
 			if (!s.ReadsState)
 				continue;
 			rule.Stateful = true;
-			var reaches = s.Combinators.Exists(c => c is '+' or '~') || s.Compounds.Exists(c => c.Parts.Exists(p => p.Kind == SimpleKind.Not));
-			if (reaches)
-				rule.StateTargets = null;
-			foreach (var c in s.Compounds)
-			{
-				var bits = c.StateBits();
-				if (bits == 0)
-					continue;
-				rule.StateTargets?.Add((bits, c.Without(bits)));
-				const ElementState hover = ElementState.Hover | ElementState.Active;
-				if ((bits & hover) != 0)
-					rule.HoverTargets.Add(c.Without(hover));
-			}
+			Targets(rule, s);
+		}
+	}
+
+	private static void Targets(Rule rule, Selector s)
+	{
+		var reaches = s.Combinators.Exists(c => c is '+' or '~') || s.Compounds.Exists(c => c.Parts.Exists(p => p.Kind == SimpleKind.Not));
+		if (reaches)
+			rule.StateTargets = null;
+		foreach (var c in s.Compounds)
+		{
+			var bits = c.StateBits();
+			if (bits == 0)
+				continue;
+			rule.StateTargets?.Add((bits, c.Without(bits)));
+			const ElementState hover = ElementState.Hover | ElementState.Active;
+			if ((bits & hover) != 0)
+				rule.HoverTargets.Add(c.Without(hover));
+			// `:is(.row:hover .icon)`: the state is of another element than this compound's.
+			foreach (var p in c.Parts)
+				foreach (var inner in p.Args ?? [])
+					if (inner.ReadsState && (inner.Compounds.Count > 1 || inner.Compounds[0].Parts.Exists(x => x.Args != null)))
+						Targets(rule, inner);
 		}
 	}
 

@@ -57,9 +57,7 @@ public readonly struct EntityView : IEquatable<EcsID>, IEquatable<EntityView>, I
 
 	/// <inheritdoc cref="World.Add{T}(EcsID)"/>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if !USE_PAIR
 	[Obsolete("PAIRS feature has been disabled. Use Set<T> instead")]
-#endif
 	public readonly EntityView Add<T>() where T : struct
 	{
 		World.Add<T>(ID);
@@ -73,21 +71,6 @@ public readonly struct EntityView : IEquatable<EcsID>, IEquatable<EntityView>, I
 		World.Set(ID, component);
 		return this;
 	}
-
-#if USE_PAIR
-	/// <inheritdoc cref="World.Add(EcsID, EcsID)"/>
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public readonly EntityView Add(EcsID id)
-	{
-		World.Add(ID, id);
-		return this;
-	}
-
-	/// <inheritdoc cref="World.Add(EcsID, EcsID)"/>
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	public readonly EntityView Add(EntityView id)
-		=> Add(id.ID);
-#endif
 
 	/// <inheritdoc cref="World.Unset{T}(EcsID)"/>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -149,22 +132,6 @@ public readonly struct EntityView : IEquatable<EcsID>, IEquatable<EntityView>, I
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public readonly void SetChanged<T>() where T : struct
 		=> World.SetChanged<T>(ID);
-
-#if USE_PAIR
-	/// <inheritdoc cref="World.Rule{TRule}"/>
-	public readonly EntityView Rule<TRule>() where TRule : struct
-	{
-		World.Rule<TRule>(ID);
-		return this;
-	}
-
-	/// <inheritdoc cref="World.Rule(EcsID, EcsID)"/>
-	public readonly EntityView Rule(EcsID ruleId)
-	{
-		World.Rule(ID, ruleId);
-		return this;
-	}
-#endif
 
 	public static implicit operator EcsID(EntityView d) => d.ID;
 

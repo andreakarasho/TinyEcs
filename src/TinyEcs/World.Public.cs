@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using static TinyEcs.Defaults;
 
 namespace TinyEcs;
 
@@ -26,45 +25,6 @@ public sealed partial class World
 		_typeIndex.Add(_archRoot.Id, _archRoot);
 
 		_entities.MaxID = maxComponentId;
-
-#if USE_PAIR
-		_ = Component<Rule>();
-		_ = Component<DoNotDelete>();
-		_ = Component<Unique>();
-		_ = Component<Symmetric>();
-		_ = Component<Wildcard>();
-		// _ = Component<Pair<Wildcard, Wildcard>>();
-		_ = Component<Identifier>();
-		_ = Component<Name>();
-		_ = Component<ChildOf>();
-
-		_ = Component<OnDelete>();
-		_ = Component<Delete>();
-		_ = Component<Panic>();
-		_ = Component<Unset>();
-
-		setCommon(Entity<Rule>(), nameof(Rule));
-		setCommon(Entity<DoNotDelete>(), nameof(DoNotDelete));
-		setCommon(Entity<Unique>(), nameof(Unique));
-		setCommon(Entity<Symmetric>(), nameof(Symmetric));
-		setCommon(Entity<Wildcard>(), nameof(Wildcard));
-		setCommon(Entity<Identifier>(), nameof(Identifier));
-		setCommon(Entity<Name>(), nameof(Name));
-		setCommon(Entity<ChildOf>(), nameof(ChildOf))
-			.Add<OnDelete, Delete>()
-			.Rule<Unique>();
-		setCommon(Entity<OnDelete>(), nameof(OnDelete))
-			.Rule<Unique>();
-		setCommon(Entity<Delete>(), nameof(Delete));
-		setCommon(Entity<Panic>(), nameof(Panic));
-		setCommon(Entity<Unset>(), nameof(Unset));
-
-		Entity<Identifier>()
-			.Rule<Unset>();
-
-		static EntityView setCommon(EntityView entity, string name)
-			=> entity.Add<DoNotDelete>().Set<Identifier>(new (name), Defaults.Name.ID);
-#endif
 
 		RelationshipEntityMapper = new(this);
 		NamingEntityMapper = new(this);
@@ -181,14 +141,20 @@ public sealed partial class World
 	/// <returns></returns>
 	public EntityView Entity(Archetype arch)
 	{
-		ref var record = ref NewId(out var id);
-		record.Archetype = arch;
-		record.Row = arch.Add(id);
-#if USE_PAIR
-		record.Flags = EntityFlags.None;
-#endif
+		lock (_newEntLock)
+		{
+			ref var record = ref NewId(out var id);
+			record.Archetype = arch;
+			record.Row = arch.Add(id);
+			foreach (var column in arch.Columns.AsSpan())
+			{
+				column.Clear(record.Row);
+				column.MarkAdded(record.Row, _ticks);
+				column.MarkChanged(record.Row, _ticks);
+			}
 
-		return new EntityView(this, id);
+			return new EntityView(this, id);
+		}
 	}
 
 	/// <summary>
@@ -197,6 +163,7 @@ public sealed partial class World
 	/// </summary>
 	/// <param name="id"></param>
 	/// <returns></returns>
+	/// <exception cref="InvalidOperationException">The <paramref name="id"/> is dead, and another entity lives in its place.</exception>
 	public EntityView Entity(ulong id = 0)
 	{
 		lock (_newEntLock)
@@ -215,9 +182,6 @@ public sealed partial class World
 				ref var record = ref NewId(out id, id);
 				record.Archetype = _archRoot;
 				record.Row = _archRoot.Add(id);
-#if USE_PAIR
-				record.Flags = EntityFlags.None;
-#endif
 
 				ent = new EntityView(this, id);
 				OnEntityCreated?.Invoke(this, id);
@@ -256,22 +220,7 @@ public sealed partial class World
 		if (string.IsNullOrWhiteSpace(name))
 			return EntityView.Invalid;
 
-#if USE_PAIR
-		EntityView entity;
-		if (_names.TryGetValue(name, out var id) && (GetRecord(id).Flags & EntityFlags.HasName) != 0)
-		{
-			entity = Entity(id);
-		}
-		else
-		{
-			entity = Entity();
-			GetRecord(entity).Flags |= EntityFlags.HasName;
-			_names[name] = entity;
-			entity.Set<Identifier>(new (name), Defaults.Name.ID);
-		}
-#else
 		var entity = new EntityView(this, NamingEntityMapper.SetName(0, name));
-#endif
 
 		return entity;
 	}
@@ -323,53 +272,6 @@ public sealed partial class World
 	{
 		ref var record = ref GetRecord(entity);
 
-#if USE_PAIR
-		EcsAssert.Panic(!Has<DoNotDelete>(entity), "You can't delete this entity!");
-
-		if (record.Flags != EntityFlags.None)
-		{
-			if ((record.Flags & EntityFlags.HasName) != 0)
-			{
-				if (Has<Identifier, Name>(entity))
-				{
-					var name = Get<Identifier>(entity, Defaults.Name.ID).Data;
-					_names.Remove(name, out var _);
-				}
-			}
-
-			static void applyDeleteRules(World world, EcsID entity, params Span<IQueryTerm> terms)
-			{
-				world.BeginDeferred();
-				using var it = world.GetQueryIterator(terms);
-				while (it.Next(out var arch) && arch != null)
-				{
-					foreach (ref readonly var child in arch.Entities)
-					{
-						var action = world.Action(child.ID, entity);
-						if (world.Has<OnDelete, Delete>(action))
-							child.Delete();
-						if (world.Has<OnDelete, Unset>(action))
-							child.Unset(action, entity);
-						if (world.Has<OnDelete, Panic>(action))
-							EcsAssert.Panic(false, "you cant remove this entity because of {OnDelete, Panic} relation");
-					}
-				}
-				world.EndDeferred();
-			}
-
-			if ((record.Flags & EntityFlags.IsAction) != 0)
-			{
-				var term = new QueryTerm(IDOp.Pair(entity, Wildcard.ID), TermOp.With);
-				applyDeleteRules(this, entity, term);
-			}
-
-			if ((record.Flags & EntityFlags.IsTarget) != 0)
-			{
-				var term = new QueryTerm(IDOp.Pair(Wildcard.ID, entity), TermOp.With);
-				applyDeleteRules(this, entity, term);
-			}
-		}
-#endif
 		if (OnComponentUnset != null)
 			TellComponentsRemoved(entity, ref record);
 
@@ -394,19 +296,11 @@ public sealed partial class World
 	/// <returns></returns>
 	public bool Exists(EcsID entity)
 	{
-#if USE_PAIR
-		if (entity.IsPair())
-        {
-			(var first, var second) = entity.Pair();
-            return GetAlive(first).IsValid() && GetAlive(second).IsValid();
-        }
-#endif
-
 		return _entities.Contains(entity);
 	}
 
 	/// <summary>
-	/// Mark the component as changed.<br/>
+	/// Mark the component as changed. A tag has no value that changes: marking one does nothing.
 	/// </summary>
 	public void SetChanged(EcsID entity, EcsID component)
 	{
@@ -418,7 +312,9 @@ public sealed partial class World
 
 		ref var record = ref GetRecord(entity);
 		var index = record.Archetype.GetComponentIndex(component);
-		EcsAssert.Panic(index >= 0, "Component not found in the entity");
+		EcsAssert.Panic(index >= 0 || record.Archetype.HasIndex(component), "Component not found in the entity");
+		if (index < 0)
+			return;
 		// Immediate path only (outside a deferred scope). Inside a system the
 		// world IS deferred, so the mark lands at the stage flush with a fresh
 		// tick instead — see SetChangedDeferred.
@@ -471,9 +367,7 @@ public sealed partial class World
 	/// </summary>
 	/// <typeparam name="T"></typeparam>
 	/// <param name="entity"></param>
-#if !USE_PAIR
 	[Obsolete("PAIRS feature has been disabled. Use Set<T> instead")]
-#endif
 	public void Add<T>(EcsID entity) where T : struct
 	{
 		ref readonly var cmp = ref Component<T>();
@@ -498,9 +392,6 @@ public sealed partial class World
 	public void Set<T>(EcsID entity, T component = default) where T : struct
 	{
 		ref readonly var cmp = ref Component<T>();
-#if USE_PAIR
-		EcsAssert.Panic(cmp.Size > 0, "this is not a component");
-#endif
 		if (QueuesSet(entity, cmp.ID))
 		{
 			if (cmp.Size > 0)
@@ -515,25 +406,6 @@ public sealed partial class World
 		if (col != null)
 			((Column<T>)col).GetRef(row) = component;
 	}
-
-#if USE_PAIR
-	/// <summary>
-	/// Add a Tag to the entity.<br/>Tag is an entity.
-	/// </summary>
-	/// <param name="entity"></param>
-	/// <param name="id"></param>
-	public void Add(EcsID entity, EcsID id)
-	{
-		if (QueuesSet(entity, id))
-		{
-			SetDeferred(entity, id, null, 0);
-
-			return;
-		}
-
-		_ = Attach(entity, id, 0);
-	}
-#endif
 
 	/// <summary>
 	/// Remove a component or a tag from the entity.
@@ -665,16 +537,9 @@ public sealed partial class World
 	/// <returns></returns>
 	public string Name(EcsID id)
 	{
-#if USE_PAIR
-		ref var record = ref GetRecord(id);
-
-		if ((record.Flags & EntityFlags.HasName) != 0)
-			return Get<Identifier>(id, Defaults.Name.ID).Data;
-#else
 		var name = NamingEntityMapper.GetName(id);
 		if (!string.IsNullOrEmpty(name))
 			return name;
-#endif
 		return string.Empty;
 	}
 
@@ -682,27 +547,6 @@ public sealed partial class World
 	{
 		NamingEntityMapper.UnsetName(id);
 	}
-
-#if USE_PAIR
-	/// <inheritdoc cref="Rule(EcsID, EcsID)"/>
-	public void Rule<TRule>(EcsID entity) where TRule : struct
-	{
-		Rule(entity, Component<TRule>().ID);
-	}
-
-	/// <summary>
-	/// Set a rule to an entity.
-	/// </summary>
-	/// <param name="entity"></param>
-	/// <param name="ruleId"></param>
-	public void Rule(EcsID entity, EcsID ruleId)
-	{
-		ref var ruleRecord = ref GetRecord(entity);
-		ruleRecord.Flags |= EntityFlags.HasRules;
-
-		Add(entity, Defaults.Rule.ID, ruleId);
-	}
-#endif
 
 	/// <summary>
 	/// Print the archetype graph.
@@ -725,8 +569,14 @@ public sealed partial class World
 	public void Deferred(Action<World> fn)
 	{
 		BeginDeferred();
-		fn(this);
-		EndDeferred();
+		try
+		{
+			fn(this);
+		}
+		finally
+		{
+			EndDeferred();
+		}
 	}
 
 	/// <summary>

@@ -58,6 +58,9 @@ internal sealed class StyleRules
 	/// The compounds a pick target must match (see `Rule.HoverTargets`).
 	public readonly List<Compound> HoverTargets = new();
 
+	/// What `vw` and `vh` of fonts are of.
+	public System.Numerics.Vector2 Viewport;
+
 	private readonly record struct Entry(long Key, int Rule, Selector Selector);
 
 	private readonly Dictionary<string, List<Entry>> _ids = new(), _classes = new(), _tags = new();
@@ -171,10 +174,10 @@ internal sealed class StyleRules
 			}
 		}
 		var parentFont = parent?.FontSize ?? 16;
-		s.FontSize = s[Prop.FontSize] is { } fs && CssValue.FontSize(fs, parentFont, rootFont, out var size) ? size : parentFont;
+		s.FontSize = s[Prop.FontSize] is { } fs && CssValue.FontSize(fs, parentFont, rootFont, Viewport, out var size) ? size : parentFont;
 		s[Prop.FontSize] = s.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture) + "px";
 		// Relative to this element's font, a descendant inherits the px; a bare number is times its own font.
-		var font = new LengthContext(s.FontSize, rootFont, 0, 0);
+		var font = new LengthContext(s.FontSize, rootFont, Viewport.X, Viewport.Y);
 		foreach (var p in Spacing)
 			if (CssValue.SplitNumber(s[p], out var spacing, out var of) && of is not ("" or "px")
 				&& (of == "%" && p == Prop.LineHeight ? spacing * s.FontSize / 100 : CssValue.Px(s[p], font, out var px) ? px : float.NaN) is var length && !float.IsNaN(length))

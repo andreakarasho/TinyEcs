@@ -22,6 +22,7 @@ TinyEcs is a high-performance, reflection-free entity component system (ECS) fra
 - `src/TinyEcs.Bevy.Audio/`, `src/TinyEcs.Bevy.Audio.Sdl/` — sounds, and their device on SDL_mixer (see "Audio")
 - `src/TinyEcs.Bevy.Modding/` — WASM mods (README, "Modding"). Wasmtime converts each element of a list that crosses, so a mod takes a whole column as `list<u64>`: `ComponentModQuery.PackedColumn`, `SetPackedColumn`.
   Its test mods are Rust crates in `tests/TinyEcs.Bevy.Modding.Tests/fixtures/`, each with a `build.sh`; the `.wasm` beside them is checked in.
+  `hostile-guest` is a mod that misbehaves (`HostileModTests`): a new thing that a mod can call gets its misuse there, as a wrong call into Wasmtime ends the process and no `catch` sees it.
 - `samples/` — Example programs (TinyEcsAudio, TinyEcsGame with Raylib, TinyEcsRender and TinyEcsRender3d with the wgpu renderer, MyBattleground)
 - `tests/` — xUnit test suites covering all features
 - `benchmarks/` — Performance evaluation scenarios
@@ -136,7 +137,9 @@ app.AddSystem(Hud).InStage(Stage.PostUpdate).After(Finish).Build();   // system 
 - `ThreadingMode.Multi` - Enable parallel execution
 - **Per-system override**: `.SingleThreaded()` or `.WithThreadingMode(mode)`
 - **Batching** - Systems without conflicts run in parallel batches
-- **Declaration order in batches** - Batches preserve system declaration order
+- **Declaration order in batches** - Nobody overtakes an earlier system that it shares data with (`BuildOneBatch` also counts the access of those it left out)
+- **A system that takes the `World`**: unknown access, so it always runs alone (`SystemDescriptor.GetAccess` is null)
+- **Around a batch** (`ThreadedSystemExecutor.RunBatch`): conditions are asked before it on the calling thread; commands without a stage to wait for, triggers and `OnSpawn` are kept (`KeepsCommands`, `KeepsSpawned`) and told after it, in order. An observer never runs on a worker
 - **Startup stage**: `Stage.Startup` always runs in single-threaded mode regardless of app threading mode. This ensures deterministic initialization and proper resource setup.
 
 ### System Parameters
@@ -309,7 +312,7 @@ commands.Entity(entityId)
 - Completely reflection-free using `IEntityTrigger` interface
 - Observers inserted before Insert/Remove commands in queue
 
-**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once.
+**When they fire**: `OnAdd` / `OnInsert` of a direct `entity.Set()` outside of systems wait for the next `app.Update()`. `OnSpawn`, `OnRemove` and `OnDespawn` fire at once, but for `OnSpawn` in a parallel batch, which fires after it.
 
 ### State Management
 ```csharp

@@ -325,27 +325,6 @@ public sealed partial class World : IDisposable
 		record.Archetype = foundArch!;
 		EndDeferred();
 
-#if USE_PAIR
-		if (id.IsPair())
-		{
-			(var first, var second) = id.Pair();
-			(first, second) = (GetAlive(first), GetAlive(second));
-
-			ref var firstRec = ref GetRecord(first);
-			ref var secondRec = ref GetRecord(second);
-			firstRec.Flags &= ~EntityFlags.IsAction;
-			secondRec.Flags &= ~EntityFlags.IsTarget;
-
-			if ((firstRec.Flags & EntityFlags.HasRules) != 0)
-			{
-				ExecuteRule(ref record, entity, ref firstRec, first, id, false);
-			}
-			else if ((secondRec.Flags & EntityFlags.HasRules) != 0)
-			{
-				ExecuteRule(ref record, entity, ref secondRec, second, id, false);
-			}
-		}
-#endif
 	}
 
 	// Where to write the value; no column for a tag, or when a handler took the component away again.
@@ -435,28 +414,6 @@ public sealed partial class World : IDisposable
 				return (null, 0);
 		}
 
-#if USE_PAIR
-		if (id.IsPair())
-		{
-			(var first, var second) = id.Pair();
-			(first, second) = (GetAlive(first), GetAlive(second));
-
-			ref var firstRec = ref GetRecord(first);
-			ref var secondRec = ref GetRecord(second);
-			firstRec.Flags |= EntityFlags.IsAction;
-			secondRec.Flags |= EntityFlags.IsTarget;
-
-			if ((firstRec.Flags & EntityFlags.HasRules) != 0)
-			{
-				ExecuteRule(ref record, entity, ref firstRec, first, id, true);
-			}
-			else if ((secondRec.Flags & EntityFlags.HasRules) != 0)
-			{
-				ExecuteRule(ref record, entity, ref secondRec, second, id, true);
-			}
-		}
-#endif
-
 		column = record.Archetype.GetComponentIndex(id);
 		if (size > 0)
 		{
@@ -471,75 +428,8 @@ public sealed partial class World : IDisposable
 		if (record.Archetype.HasIndex(id))
 			return true;
 
-#if USE_PAIR
-		if (id.IsPair())
-		{
-			(var a, var b) = FindPair(ref record, id.First(), id.Second());
-
-			return a.IsValid() && b.IsValid();
-		}
-
-		return id == Defaults.Wildcard.ID;
-#else
 		return false;
-#endif
 	}
-
-#if USE_PAIR
-	private void ExecuteRule(ref EcsRecord entityRecord, EcsID entity, ref EcsRecord ruleRecord, EcsID ruleId, EcsID id, bool onSet)
-	{
-		var i = 0;
-		EcsID target;
-		while ((target = FindPairFromFirst(ref ruleRecord, Defaults.Rule.ID, i++).second).IsValid())
-		{
-			if (target == Defaults.Symmetric.ID)
-			{
-				(var first, var second) = id.Pair();
-
-				var has = Has(second, first, entity);
-				if (!onSet)
-					has = !has;
-
-				if (!has)
-				{
-					if (onSet)
-						Add(second, first, entity);
-					else
-						Unset(second, first, entity);
-				}
-			}
-			else if (target == Defaults.Unique.ID)
-			{
-				if (onSet)
-				{
-					(var first, var second) = id.Pair();
-					var idx = 0;
-					EcsID targetId;
-					while ((targetId = FindPairFromFirst(ref entityRecord, first, idx++).second).IsValid())
-					{
-						if (targetId != second)
-						{
-							Unset(entity, first, targetId);
-						}
-					}
-				}
-			}
-			else if (target == Defaults.Unset.ID)
-			{
-				if (!onSet)
-				{
-					if (ruleId == Defaults.Identifier.ID)
-					{
-						var second = GetAlive(id.Second());
-
-						if (second == Defaults.Name.ID)
-							GetRecord(entity).Flags &= ~EntityFlags.HasName;
-					}
-				}
-			}
-		}
-	}
-#endif
 
 	private Archetype NewArchetype(Archetype oldArch, ComponentInfo[] sign, EcsID id)
 	{
@@ -579,22 +469,5 @@ struct EcsRecord
 	public Archetype Archetype;
 	public int Row;
 	public bool Deleting;
-#if USE_PAIR
-	public EntityFlags Flags;
-#endif
 }
 
-#if USE_PAIR
-[Flags]
-enum EntityFlags
-{
-	None = 0,
-	IsAction = 1 << 0,
-	IsTarget = 1 << 1,
-	IsUnique = 1 << 2,
-	IsSymmetric = 1 << 3,
-	HasName = 1 << 4,
-
-	HasRules = 1 << 5,
-}
-#endif

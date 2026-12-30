@@ -274,6 +274,33 @@ public sealed class AtmosphereTests : LitScene
 		Assert.True(Pixel().B < with.B - 20, $"{Pixel()}");
 	}
 
+	// Nobody asks for the sky all around while the air gets another one.
+	[Fact]
+	public void TheLightOfTheSkyIsThatOfTheAirThereIsNow()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new RenderPlugin { Device = new BlankDevice() });
+		app.AddPlugin(new PbrPlugin());
+		var world = app.GetWorld();
+		var air = app.GetResource<RenderApp>().App.GetResource<AtmosphereRender>();
+		var planet = world.Entity().Set(new Atmosphere());
+		var camera = world.Entity().Set(new Camera { Target = new() { Image = app.GetResource<Assets<Image>>().Add(Image.NewRenderTarget(64, 64)) } }).Set(new Camera3d())
+			.Set(new Transform { Translation = new(0, 100, 0) }).Set(new AtmosphereSettings()).Set(new AtmosphereEnvironmentMapLight());
+		app.Update();
+		app.Update();
+		Assert.Equal(1, air.Arounds);
+		camera.Unset<AtmosphereEnvironmentMapLight>();
+		app.Update();
+		planet.Set(new Atmosphere { Medium = app.GetResource<Assets<ScatteringMedium>>().Add(ScatteringMedium.Earth.WithDensityMultiplier(20)) });
+		app.Update();
+		Assert.Equal(1, air.Arounds);
+		camera.Set(new AtmosphereEnvironmentMapLight());
+		app.Update();
+		app.Update();
+		Assert.Equal(2, air.Arounds);
+		app.GetResource<RenderApp>().Dispose();
+	}
+
 	// While the sun sets, a white floor that the sky alone lights gets darker and jumps nowhere, with an exposure that shows it well each time.
 	[GpuTheory]
 	[InlineData(20, 15)]

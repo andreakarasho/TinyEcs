@@ -867,5 +867,20 @@ namespace TinyEcs.Tests
             }
             Assert.Equal(new[] { 1, 0, 0 }, seen);
         }
+
+        [Fact]
+        public void MarkingATagAsChangedDoesNothing()
+        {
+            using var world = new World();
+            var entity = world.Entity().Set(new NormalTag());
+            world.SetChanged<NormalTag>(entity.ID);
+            world.Deferred(w =>
+            {
+                w.SetChanged<NormalTag>(entity.ID);
+                w.Set(entity.ID, new Position());
+            });
+            Assert.True(entity.Has<Position>()); // what was queued after it
+            Assert.ThrowsAny<Exception>(() => world.SetChanged<LargeComponent>(entity.ID));
+        }
     }
 }

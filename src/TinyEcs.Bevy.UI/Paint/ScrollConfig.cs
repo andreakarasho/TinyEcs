@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 
+using System.Numerics;
+
 namespace TinyEcs.Bevy.UI.Paint;
 
 /// <summary>
@@ -17,6 +19,9 @@ public struct ScrollConfig
     /// Enable vertical scrolling.
     /// </summary>
     public bool Vertical;
+
+    /// <summary>Where a container starts that was not laid out in the last layout.</summary>
+    public Vector2 Start;
 
     /// <summary>
     /// Creates a scroll config with the specified axes enabled.

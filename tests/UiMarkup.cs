@@ -854,4 +854,21 @@ public class UiMarkupTests
 		// A page can't make its host connect to a share.
 		Assert.Equal("/server/share/a.png", File("//server/share/a.png"));
 	}
+
+	/// They have no children, and an element that never gets boxes would hold up the rest of the page.
+	[Theory]
+	[InlineData("<input id=x>")]
+	[InlineData("<textarea id=x></textarea>")]
+	[InlineData("<br id=x>")]
+	public void SetHtml_refuses_an_element_without_children_and_the_other_edits_happen(string tag)
+	{
+		var p = new PageRig(tag + "<div id=list></div>");
+		var errors = new List<string>();
+		p.App.SetErrorHandler((_, e) => errors.Add(e.Message));
+		Assert.False(p.Docs.SetHtml(p["x"], "<b>k</b>"));
+		Assert.True(p.Docs.SetHtml(p["list"], "<p id=n>new row</p>"));
+		p.Update(2);
+		Assert.Equal("new row", p.Text(p.E("n")));
+		Assert.Empty(errors);
+	}
 }

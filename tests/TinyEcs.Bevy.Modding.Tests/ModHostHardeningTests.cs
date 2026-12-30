@@ -356,6 +356,125 @@ public class ModHostHardeningTests
         Assert.False(world.Exists(own) || world.Exists(hostUi));
     }
 
+    // Without HostEntityWritable a mod may write any entity of the host, but still no
+    // hidden one and none of another mod.
+    [Fact]
+    public void Hidden_and_other_mods_entities_are_refused_without_a_host_rule()
+    {
+        using var world = new World();
+        var reg = new ModComponentRegistry().Flag();
+        var a = new CommandsImpl(new ModHostContext { World = world, Registry = reg, Name = "a", Slot = 0 });
+        var other = new CommandsImpl(new ModHostContext { World = world, Registry = reg, Name = "b", Slot = 1 }).SpawnEmpty().Id;
+        var hidden = world.Entity().Set(new ModHidden()).ID;
+        var hostGame = world.Entity().ID;
+
+        Assert.Throws<InvalidOperationException>(() => a.EntityById(other).Despawn());
+        Assert.Throws<InvalidOperationException>(() => a.EntityById(hidden).Despawn());
+        a.EntityById(a.SpawnEmpty().Id).Despawn();
+        a.EntityById(hostGame).Despawn();
+        Assert.True(world.Exists(other) && world.Exists(hidden));
+        Assert.False(world.Exists(hostGame));
+    }
+
+    // ── a mod that fails to load leaves nothing behind ───────────────────────────
+
+    [Fact]
+    public void A_mod_that_fails_in_setup_is_disposed()
+    {
+        var exec = new CannedExecutor(); // an empty reply: setup throws
+        var app = new App(ThreadingMode.Single);
+        app.AddResource(new ModdingConfig { WasmExecutor = exec, WasmManifestSource = () => """[{ "name": "broken", "version": "1" }]""" });
+        app.AddPlugin<ModdingPlugin>();
+        app.RunStartup();
+
+        Assert.Empty(app.GetResource<ModControl>().Mods);
+        Assert.Equal(1, exec.Disposed);
+    }
+
+    // ── a command that comes back to its own mod ─────────────────────────────────
+
+    // An event of the mod makes the host send a packet while the mod's commands apply. Were
+    // its packet observer asked, its reply would take the place of the commands being read.
+    [Fact]
+    public void A_packet_sent_for_a_command_leaves_the_commands_after_it_alone()
+    {
+        var app = new App(ThreadingMode.Single);
+        app.AddPlugin<ModdingPlugin>();
+        app.RunStartup();
+        var reg = new ModComponentRegistry().Flag().Event<WitPing>("test/ping", Codecs.WritePing, Codecs.ReadPing);
+        var ctx = new ModHostContext { World = app.GetWorld(), Registry = reg, App = app, Name = "chatty" };
+        var flag = new List<CompValue> { new() { TypeId = 0, Encoding = ModAbi.Encoding.Typed, Data = new byte[] { 1 } } };
+        var exec = new CannedExecutor
+        {
+            SetupReplyBytes = Bytes(SetupReply.Serializer, new SetupReply
+            {
+                Systems = new List<SystemDecl>
+                {
+                    new() { Id = 0, Name = "s", Schedule = Schedule.Update, Params = new List<ParamDecl> { new() { Kind = ParamKind.Commands } } },
+                },
+                Observers = new List<ObserverDecl> { new() { Id = 1, Kind = ObserverKind.Packet, PacketDirection = PacketDirection.Outgoing } },
+            }),
+            RunReplyBytes = Bytes(CommandBuffer.Serializer, new CommandBuffer
+            {
+                Cmds = new List<Cmd>
+                {
+                    new(new SpawnCmd { TempId = 0 }),
+                    new(new EmitEventCmd { EventName = "test/ping", Encoding = ModAbi.Encoding.Typed, Data = new byte[4] }),
+                    new(new InsertCmd { Entity = -1, Comps = flag }),
+                    new(new SpawnCmd { TempId = 1, Comps = flag }),
+                },
+            }),
+            ObserverReplyBytes = Bytes(CommandBuffer.Serializer, new CommandBuffer { Verdict = PacketVerdict.Block }),
+        };
+        var runner = new ModAbiRunner(exec, 0, new ModRelayState(), ctx);
+        runner.Setup();
+        app.GetResource<ModRuntimes>().Runtimes.Add(new ModRuntime { Manifest = new ModManifest { Name = "chatty" }, Instance = runner, Ctx = ctx });
+        var chain = app.GetResource<ModPacketChain>();
+        var verdicts = new List<ModPacketVerdict>();
+        app.AddObserver<On<WitPing>>(_ => verdicts.Add(chain.Run(ModPacketDirection.Outgoing, new byte[] { 1 }, null, out var _)));
+
+        runner.RunSystem(ctx.Systems[0]);
+
+        Assert.Equal(new[] { ModPacketVerdict.Pass }, verdicts);
+        Assert.Equal(2, ctx.Spawned.Count(e => app.GetWorld().Has<HardFlag>(e)));
+        Assert.Equal(ModPacketVerdict.Block, chain.Run(ModPacketDirection.Outgoing, new byte[] { 1 }, null, out _));
+    }
+
+    // ── after / before ───────────────────────────────────────────────────────────
+
+    private static ModHostContext SetUp(params SystemDecl[] systems)
+    {
+        var ctx = new ModHostContext { World = new World(), Registry = new ModComponentRegistry() };
+        var exec = new CannedExecutor { SetupReplyBytes = Bytes(SetupReply.Serializer, new SetupReply { Systems = [.. systems] }) };
+        new ModAbiRunner(exec, 0, new ModRelayState(), ctx).Setup();
+        return ctx;
+    }
+
+    [Fact]
+    public void Systems_run_in_the_order_the_mod_asked_for()
+    {
+        // Two of the same name: the order is that of the systems, not of their names.
+        var ctx = SetUp(
+            new() { Id = 0, Name = "a", Schedule = Schedule.Update, After = [3] },
+            new() { Id = 1, Name = "b", Schedule = Schedule.Update },
+            new() { Id = 2, Name = "same", Schedule = Schedule.Update },
+            new() { Id = 3, Name = "same", Schedule = Schedule.Update, RunOnChange = true },
+            new() { Id = 4, Name = "first", Schedule = Schedule.Update, Before = [3] },
+            new() { Id = 5, Name = "late", Schedule = Schedule.Last, Before = [0] }); // of another schedule: says nothing
+
+        Assert.Equal(["first", "same", "a", "b", "same"], ctx.SystemsByStage[ModSchedule.Update].Select(s => s.Name));
+        Assert.True(ctx.SystemsByStage[ModSchedule.Update][1].RunOnChange);
+    }
+
+    [Fact]
+    public void Systems_that_wait_for_each_other_fail_the_setup()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() => SetUp(
+            new() { Id = 0, Name = "a", Schedule = Schedule.Update, After = [1] },
+            new() { Id = 1, Name = "b", Schedule = Schedule.Update, After = [0] }));
+        Assert.Contains("'a'", e.Message);
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────────
 
     private static byte[] Bytes<T>(ISerializer<T> serializer, T value) where T : class
@@ -389,15 +508,17 @@ public class ModHostHardeningTests
     {
         public byte[]? SetupReplyBytes;
         public byte[]? RunReplyBytes;
+        public byte[]? ObserverReplyBytes;
         public byte[]? SpawnedBytes;
+        public int Disposed;
 
         public int Load(in ModSource source, int slot, IModImportSink sink) => slot;
         public Memory<byte> CallSetup(int handle, ReadOnlySpan<byte> handshake) => SetupReplyBytes;
         public Memory<byte> CallRun(int handle, uint sysId, ReadOnlySpan<byte> input) => RunReplyBytes;
-        public Memory<byte> CallObserver(int handle, uint obsId, ulong entity, ReadOnlySpan<byte> input) => default;
+        public Memory<byte> CallObserver(int handle, uint obsId, ulong entity, ReadOnlySpan<byte> input) => ObserverReplyBytes;
         public void CallSpawned(int handle, ReadOnlySpan<byte> input) => SpawnedBytes = input.ToArray();
         public void Reload(int handle, in ModSource source) { }
-        public void DisposeInstance(int handle) { }
+        public void DisposeInstance(int handle) => Disposed++;
         public void Dispose() { }
     }
 }

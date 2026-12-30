@@ -13,9 +13,6 @@ public sealed class Archetype : IComparable<Archetype>
 	private readonly World _world;
 	private readonly ComponentComparer _comparer;
 	private readonly FrozenDictionary<EcsID, int> _componentsLookup, _allLookup
-#if USE_PAIR
-		, _pairsLookup
-#endif
 		;
 	internal readonly List<EcsEdge> _add, _remove;
 	private int _count;
@@ -24,6 +21,7 @@ public sealed class Archetype : IComparable<Archetype>
 	private readonly int[] _fastLookup;
 	private readonly ulong[] _componentBits;
 	private readonly int _bitsetMaxId;
+	private readonly bool _hasReferences; // some column does
 
 	internal Column[]? _columns;
 	internal EntityView[] _entities;
@@ -39,9 +37,6 @@ public sealed class Archetype : IComparable<Archetype>
 		All = sign;
 		Components = All.Where(x => x.Size > 0).ToArray();
 		Tags = All.Where(x => x.Size <= 0).ToArray();
-#if USE_PAIR
-		Pairs = All.Where(x => x.ID.IsPair()).ToImmutableArray();
-#endif
 
 		_capacity = 0;
 		_entities = Array.Empty<EntityView>();
@@ -49,7 +44,10 @@ public sealed class Archetype : IComparable<Archetype>
 		if (_columns != null)
 		{
 			for (var i = 0; i < Components.Length; ++i)
+			{
 				_columns[i] = _world.CreateColumn(Components[i].ID, 0);
+				_hasReferences |= _columns[i].HasReferences;
+			}
 		}
 
 		var hash = 0ul;
@@ -75,20 +73,11 @@ public sealed class Archetype : IComparable<Archetype>
 		_fastLookup.AsSpan().Fill(-1);
 		foreach ((var id, var i) in dict)
 		{
-#if USE_PAIR
-			if (!id.IsPair())
-#endif
 			_fastLookup[(int)id] = i;
 		}
 
 		_componentsLookup = dict.ToFrozenDictionary();
 		_allLookup = allDict.ToFrozenDictionary();
-#if USE_PAIR
-		_pairsLookup = allDict
-			.Where(s => s.Key.IsPair())
-				.GroupBy(s => s.Key.First())
-			.ToFrozenDictionary(s => s.Key, v => v.First().Value);
-#endif
 
 		var words = world.ComponentBitsetWords;
 		_bitsetMaxId = words << 6;
@@ -96,9 +85,6 @@ public sealed class Archetype : IComparable<Archetype>
 		for (var i = 0; i < sign.Length; ++i)
 		{
 			var sid = sign[i].ID;
-#if USE_PAIR
-			if (sid.IsPair()) continue;
-#endif
 			if (sid < (ulong)_bitsetMaxId)
 				_componentBits[(int)(sid >> 6)] |= 1ul << (int)(sid & 63);
 		}
@@ -125,7 +111,10 @@ public sealed class Archetype : IComparable<Archetype>
 	/// </summary>
 	public object GetBoxed(int column, int row) => _columns![column].GetUntyped(row);
 
-	internal ReadOnlySpan<EntityView> Entities => _entities.AsSpan(0, _count);
+	/// <summary><see cref="Count"/> for who may read while another thread makes entities: that many are there, in <see cref="FirstEntities"/> asked for after it.</summary>
+	internal int PublishedCount => Volatile.Read(ref _count);
+	internal ReadOnlySpan<EntityView> FirstEntities(int start, int count) => _entities.AsSpan(start, count);
+	internal ReadOnlySpan<EntityView> Entities => FirstEntities(0, PublishedCount);
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal ref EntityView EntityAt(int row) => ref _entities[row];
@@ -214,22 +203,9 @@ public sealed class Archetype : IComparable<Archetype>
 
 	internal int GetComponentIndex(EcsID id)
 	{
-#if USE_PAIR
-		if (id.IsPair())
-		{
-			return _componentsLookup.GetValueOrDefault(id, -1);
-		}
-#endif
 		var i = (uint)id;
 		return i >= (uint)_fastLookup.Length ? -1 : _fastLookup[i];
 	}
-
-#if USE_PAIR
-	internal int GetPairIndex(EcsID id)
-	{
-		return _pairsLookup.GetValueOrDefault(id, -1);
-	}
-#endif
 
 	internal int GetAnyIndex(EcsID id)
 	{
@@ -239,10 +215,6 @@ public sealed class Archetype : IComparable<Archetype>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal bool HasIndex(EcsID id)
 	{
-#if USE_PAIR
-		if (id.IsPair())
-			return _allLookup.ContainsKey(id);
-#endif
 		if (id < (ulong)_bitsetMaxId)
 			return (_componentBits[(int)(id >> 6)] & (1ul << (int)(id & 63))) != 0;
 		return _allLookup.ContainsKey(id);
@@ -280,8 +252,10 @@ public sealed class Archetype : IComparable<Archetype>
 	internal int Add(EntityView ent)
 	{
 		EnsureCapacity(_count + 1);
-		_entities[_count] = ent;
-		return _count++;
+		var row = _count;
+		_entities[row] = ent;
+		Volatile.Write(ref _count, row + 1); // last: see PublishedCount
+		return row;
 	}
 
 	internal int Add(EcsID id) => Add(new EntityView(_world, id));
@@ -307,6 +281,15 @@ public sealed class Archetype : IComparable<Archetype>
 
 			ref var rec = ref _world.GetRecord(_entities[row].ID);
 			rec.Row = row;
+		}
+
+		if (_hasReferences)
+		{
+			foreach (var column in _columns!)
+			{
+				if (column.HasReferences)
+					column.Clear(_count);
+			}
 		}
 
 		return removed;

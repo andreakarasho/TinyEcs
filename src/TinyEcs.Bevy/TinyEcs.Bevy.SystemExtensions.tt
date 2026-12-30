@@ -163,11 +163,11 @@ public static class ConditionExtensions
 	{
 		<#= ParamDecls(i) #>
 		<#= InitCalls(i) #>
-		return _ =>
+		return new RunCondition(() =>
 		{
 			<#= FetchCalls(i) #>
 			return condition(<#= FuncParams(i) #>);
-		};
+		}, <#= FuncParams(i) #>).Holds;
 	}
 
 <#

@@ -26,6 +26,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 	public readonly Query<Data<ComputedNode>> Computed;
 	public readonly Query<Data<UiCustom>> Customs;
 	public readonly Query<Empty, Filter<With<ClipToParent>>> ClipToParents;
+	public readonly Query<Data<ScrollPosition>> ScrollPositions;
 	public readonly Query<Data<GridTemplate>> GridTemplates;
 	public readonly Query<Data<GridPlacement>> GridPlacements;
 	public readonly Query<Data<GridPlacementNames>> GridNames;
@@ -70,6 +71,7 @@ public sealed class UiLayoutQueries : CompositeSystemParam
 		Computed        = Add(new Query<Data<ComputedNode>>());
 		Customs         = Add(new Query<Data<UiCustom>>());
 		ClipToParents   = Add(new Query<Empty, Filter<With<ClipToParent>>>());
+		ScrollPositions = Add(new Query<Data<ScrollPosition>>());
 		GridTemplates   = Add(new Query<Data<GridTemplate>>());
 		GridPlacements  = Add(new Query<Data<GridPlacement>>());
 		GridNames       = Add(new Query<Data<GridPlacementNames>>());
@@ -989,7 +991,15 @@ internal static class LayoutSystem
 		};
 
 		if (node.ScrollsX || node.ScrollsY)
-			decl.Scroll = new ScrollConfig(node.ScrollsX, node.ScrollsY);
+		{
+			var scroll = new ScrollConfig(node.ScrollsX, node.ScrollsY);
+			if (q.ScrollPositions.TryGet(entityId, out var start))
+			{
+				var (_, at) = start;
+				scroll.Start = new Vector2(at.Ref.OffsetX, at.Ref.OffsetY);
+			}
+			decl.Scroll = scroll;
+		}
 
 		if (q.Backgrounds.TryGet(entityId, out var bg))
 		{

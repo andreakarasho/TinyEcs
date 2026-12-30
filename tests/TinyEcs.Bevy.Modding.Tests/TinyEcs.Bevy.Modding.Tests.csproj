@@ -39,4 +39,9 @@
     <None Include="fixtures\packed_guest.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\packed_guest.wasm" />
   </ItemGroup>
 
+  <!-- The one of HostileModTests; source + build.sh in fixtures/hostile-guest. -->
+  <ItemGroup>
+    <None Include="fixtures\hostile_guest.wasm" CopyToOutputDirectory="PreserveNewest" Link="fixtures\hostile_guest.wasm" />
+  </ItemGroup>
+
 </Project>

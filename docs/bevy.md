@@ -132,7 +132,8 @@ foreach (var ambiguity in app.FindAmbiguities())
 ```
 
 Order the pair, or read with `View<...>` or `Data<Read<T>, ...>` what both only read. A pair can be harmless,
-as two queries that no entity can both match: the check does not look at the filters.
+as two queries that no entity can both match: the check does not look at the filters. What a condition of a system with parameters reads is included; what a set's condition, a plain
+`RunIf(_ => ...)` or a system with the `World` touches is not known.
 
 ### Errors
 
@@ -152,8 +153,11 @@ that throws counts as false.
 - `ThreadingMode.Single` — sequential.
 - `ThreadingMode.Multi` — parallel.
 - Per-system overrides: `.SingleThreaded()`, `.WithThreadingMode(mode)`.
-- Systems without conflicting access run in parallel batches.
-- Batches preserve declaration order.
+- Systems without conflicting access run in parallel batches. What the conditions of a system read counts as its access.
+- A system that takes the `World` runs alone, as nobody knows what it touches, and nobody passes it either.
+- No system is started before an earlier one that it shares data with, so without `.After` those two run in declaration order.
+- The conditions of a batch are asked before it starts, on the thread that called `app.Update()`. Observers of what its systems spawn or trigger run
+  after it, on that thread too, in declaration order: at most one system or observer at a time has data that it writes.
 
 ## Systems on demand
 
@@ -543,8 +547,11 @@ See the widgets in `src/TinyEcs.Bevy.UI/Widgets/` for full examples.
 
 ```csharp
 time.Value.Frame = seconds;
-time.Value.Total += seconds * 1000;
+time.Value.Total = (float)stopwatch.Elapsed.TotalMilliseconds;
 ```
+
+Do not write `Total += ...`: after some hours a frame is too short to change a `float` of that size, and the clock stands. Take it from a clock, or keep the sum in
+a `double`.
 
 Until the end of `Stage.First`, and between two frames, `Time` is what was written there, also while the game is paused.
 

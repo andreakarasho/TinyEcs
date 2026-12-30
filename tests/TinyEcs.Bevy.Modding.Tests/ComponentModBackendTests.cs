@@ -155,7 +155,7 @@ public sealed class ComponentModBackendTests : IDisposable
         Assert.Equal(new[] { "tick", "count-added", "watch", "beat" }, ctx.Systems.Select(s => s.Name));
         Assert.Equal(new[] { ModSchedule.Update, ModSchedule.Update, ModSchedule.PostUpdate, ModSchedule.PostUpdate }, ctx.Systems.Select(s => s.Stage));
         Assert.Equal(new[] { false, false, true, true }, ctx.Systems.Select(s => s.RunOnChange));
-        Assert.Equal(new[] { "tick" }, ctx.Systems[1].After);
+        Assert.Equal(new[] { "tick" }, ctx.Systems[1].After.Select(s => s.Name));
         Assert.Equal(2, ctx.Observers.Count);
         Assert.All(ctx.Observers, obs =>
         {

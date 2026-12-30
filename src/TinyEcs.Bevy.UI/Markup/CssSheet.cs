@@ -402,7 +402,7 @@ internal static class CssSheet
 				// [style || weight] size[/line-height] family; what it leaves out goes back to its initial value.
 				string weight = "normal", style = "normal", line = "normal";
 				var i = 0;
-				for (; i < w.Count && !(CssValue.FontSize(w[i], 16, 16, out _) && !CssValue.Float(w[i], out _)); i++)
+				for (; i < w.Count && !(CssValue.FontSize(w[i], 16, 16, default, out _) && !CssValue.Float(w[i], out _)); i++)
 					if (w[i].ToLowerInvariant() is "italic" or "oblique") style = w[i];
 					else if (w[i].ToLowerInvariant() is "bold" or "bolder" or "lighter" || CssValue.Float(w[i], out _)) weight = w[i];
 				var family = i + 1;

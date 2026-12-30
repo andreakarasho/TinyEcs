@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using Microsoft.Collections.Extensions;
 
 namespace TinyEcs;
 
@@ -47,29 +46,6 @@ internal static class Lookup
 		if (exists)
 			return fn(count);
 
-#if USE_PAIR
-		if (hashcode.IsPair())
-		{
-			(var first, var second) = hashcode.Pair();
-
-			fn = ref _arrayCreator.TryGet(first, out exists)!;
-			if (exists)
-			{
-				ref var cmp = ref _components.TryGet(first, out exists);
-				if (exists && cmp.Size > 0)
-					return fn(count);
-			}
-
-			fn = ref _arrayCreator.TryGet(second, out exists)!;
-			if (exists)
-			{
-				ref var cmp = ref _components.TryGet(second, out exists);
-				if (exists && cmp.Size > 0)
-					return fn(count);
-			}
-		}
-#endif
-
 		EcsAssert.Panic(false, $"component not found with hashcode {hashcode}");
 		return null;
 	}
@@ -79,29 +55,6 @@ internal static class Lookup
 		ref var fn = ref _columnCreator.TryGet(hashcode, out var exists);
 		if (exists)
 			return fn(count);
-
-#if USE_PAIR
-		if (hashcode.IsPair())
-		{
-			(var first, var second) = hashcode.Pair();
-
-			fn = ref _columnCreator.TryGet(first, out exists)!;
-			if (exists)
-			{
-				ref var cmp = ref _components.TryGet(first, out exists);
-				if (exists && cmp.Size > 0)
-					return fn(count);
-			}
-
-			fn = ref _columnCreator.TryGet(second, out exists)!;
-			if (exists)
-			{
-				ref var cmp = ref _components.TryGet(second, out exists);
-				if (exists && cmp.Size > 0)
-					return fn(count);
-			}
-		}
-#endif
 
 		EcsAssert.Panic(false, $"component not found with hashcode {hashcode}");
 		return null!;
@@ -183,62 +136,10 @@ internal static class Lookup
 
 internal sealed class FastIdLookup<TValue> where TValue : notnull
 {
-	// private readonly EntitySparseSet<TValue> _set = new ();
-	// private readonly DictionarySlim<EcsID, TValue> _slowLookup = new ();
-
-	// public void Add(EcsID id, TValue value)
-	// {
-	// 	if (id.IsPair())
-	// 	{
-	// 		_slowLookup.GetOrAddValueRef(id, out _) = value;
-	// 	}
-	// 	else
-	// 	{
-	// 		_set.Add(id, value);
-	// 	}
-	// }
-
-	// public ref TValue GetOrCreate(EcsID id, out bool exists)
-	// {
-	// 	if (id.IsPair())
-	// 	{
-	// 		return ref _slowLookup.GetOrAddValueRef(id, out exists);
-	// 	}
-
-	// 	ref var val = ref _set.Get(id);
-	// 	exists = !Unsafe.IsNullRef(ref val);
-
-	// 	if (!exists)
-	// 		return ref _set.Add(id, default);
-	// 	return ref val;
-	// }
-
-	// public ref TValue TryGet(EcsID id, out bool exists)
-	// {
-	// 	if (id.IsPair())
-	// 	{
-	// 		return ref _slowLookup.GetOrNullRef(id, out exists);
-	// 	}
-
-	// 	ref var val = ref _set.Get(id);
-	// 	exists = !Unsafe.IsNullRef(ref val);
-	// 	return ref val;
-	// }
-
-	// public void Clear()
-	// {
-	// 	_set.Clear();
-	// 	_slowLookup.Clear();
-	// }
-
     private const int COMPONENT_MAX_ID = 1024;
     private const int BITSET_LEN = COMPONENT_MAX_ID / 64;
 
-#if NET
     private readonly Dictionary<ulong, TValue> _slowLookup = new();
-#else
-    private readonly DictionarySlim<ulong, TValue> _slowLookup = new();
-#endif
     private readonly TValue[] _fastLookup = new TValue[COMPONENT_MAX_ID];
     private readonly ulong[] _addedBits = new ulong[BITSET_LEN];
     private int _fastLookupCount = 0;
@@ -270,11 +171,7 @@ internal sealed class FastIdLookup<TValue> where TValue : notnull
         }
         else
         {
-#if NET
             CollectionsMarshal.GetValueRefOrAddDefault(_slowLookup, id, out _) = value;
-#else
-            _slowLookup.GetOrAddValueRef(id, out _) = value;
-#endif
         }
     }
 
@@ -294,11 +191,7 @@ internal sealed class FastIdLookup<TValue> where TValue : notnull
             return ref _fastLookup[id];
         }
 
-#if NET
         ref TValue? val = ref CollectionsMarshal.GetValueRefOrAddDefault(_slowLookup, id, out exists);
-#else
-        ref var val = ref _slowLookup.GetOrAddValueRef(id, out exists)!;
-#endif
 
         return ref val!;
     }
@@ -318,13 +211,9 @@ internal sealed class FastIdLookup<TValue> where TValue : notnull
             return ref Unsafe.NullRef<TValue>();
         }
 
-#if NET
         ref TValue val = ref CollectionsMarshal.GetValueRefOrNullRef(_slowLookup, id);
         exists = !Unsafe.IsNullRef(ref val);
         return ref val;
-#else
-        return ref _slowLookup.GetOrNullRef(id, out exists);
-#endif
     }
 
     public void Clear()

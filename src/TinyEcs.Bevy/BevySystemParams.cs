@@ -37,6 +37,12 @@ public class SystemParamAccess
 	public HashSet<Type> ReadResources { get; } = new();
 	public HashSet<Type> WriteResources { get; } = new();
 
+	internal void Add(SystemParamAccess other)
+	{
+		ReadResources.UnionWith(other.ReadResources);
+		WriteResources.UnionWith(other.WriteResources);
+	}
+
 	public bool ConflictsWith(SystemParamAccess other)
 	{
 		// Conflict if either writes to a resource the other reads or writes
@@ -1704,11 +1710,33 @@ public class ParameterizedSystem : ISystem
 		// Run the system
 		_systemFn(world);
 
-		// Apply any queued commands (thread-safe per-system)
+		if (KeepsCommands)
+			_hasKept = _commands.Length > 0;
+		else
+			ApplyCommands();
+	}
+
+	/// <summary>
+	/// Set while it runs beside others: applying commands runs observers, which may touch what the others do.
+	/// <see cref="ApplyKept"/> does it after them.
+	/// </summary>
+	internal bool KeepsCommands;
+	private bool _hasKept; // not after a run that threw
+
+	internal void ApplyKept(TinyEcs.World world)
+	{
+		KeepsCommands = false;
+		if (!_hasKept)
+			return;
+		_hasKept = false;
+		SystemTicks.Advance(world);
+		ApplyCommands();
+	}
+
+	private void ApplyCommands()
+	{
 		foreach (var commands in _commands)
-		{
 			commands.Apply();
-		}
 	}
 
 	/// <summary>
@@ -1721,13 +1749,7 @@ public class ParameterizedSystem : ISystem
 
 		var combinedAccess = new SystemParamAccess();
 		foreach (var param in _parameters)
-		{
-			var access = param.GetAccess();
-			foreach (var read in access.ReadResources)
-				combinedAccess.ReadResources.Add(read);
-			foreach (var write in access.WriteResources)
-				combinedAccess.WriteResources.Add(write);
-		}
+			combinedAccess.Add(param.GetAccess());
 
 		_cachedAccess = combinedAccess;
 		return _cachedAccess;

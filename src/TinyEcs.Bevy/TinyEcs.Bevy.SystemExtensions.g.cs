@@ -648,11 +648,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1();
 		p1.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app);
 			return condition(p1);
-		};
+		}, p1).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2>(this App app, Func<T1, T2, bool> condition)
@@ -660,11 +660,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2();
 		p1.Initialize(app); p2.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app);
 			return condition(p1, p2);
-		};
+		}, p1, p2).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3>(this App app, Func<T1, T2, T3, bool> condition)
@@ -672,11 +672,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app);
 			return condition(p1, p2, p3);
-		};
+		}, p1, p2, p3).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4>(this App app, Func<T1, T2, T3, T4, bool> condition)
@@ -684,11 +684,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app);
 			return condition(p1, p2, p3, p4);
-		};
+		}, p1, p2, p3, p4).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5>(this App app, Func<T1, T2, T3, T4, T5, bool> condition)
@@ -696,11 +696,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app);
 			return condition(p1, p2, p3, p4, p5);
-		};
+		}, p1, p2, p3, p4, p5).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6>(this App app, Func<T1, T2, T3, T4, T5, T6, bool> condition)
@@ -708,11 +708,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6);
-		};
+		}, p1, p2, p3, p4, p5, p6).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, bool> condition)
@@ -720,11 +720,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, bool> condition)
@@ -732,11 +732,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, bool> condition)
@@ -744,11 +744,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, bool> condition)
@@ -756,11 +756,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, bool> condition)
@@ -768,11 +768,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, bool> condition)
@@ -780,11 +780,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11(); var p12 = new T12();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app); p12.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app); p12.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, bool> condition)
@@ -792,11 +792,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11(); var p12 = new T12(); var p13 = new T13();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app); p12.Initialize(app); p13.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app); p12.Fetch(app); p13.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, bool> condition)
@@ -804,11 +804,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11(); var p12 = new T12(); var p13 = new T13(); var p14 = new T14();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app); p12.Initialize(app); p13.Initialize(app); p14.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app); p12.Fetch(app); p13.Fetch(app); p14.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, bool> condition)
@@ -816,11 +816,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11(); var p12 = new T12(); var p13 = new T13(); var p14 = new T14(); var p15 = new T15();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app); p12.Initialize(app); p13.Initialize(app); p14.Initialize(app); p15.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app); p12.Fetch(app); p13.Fetch(app); p14.Fetch(app); p15.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15).Holds;
 	}
 
 	public static Func<World, bool> When<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16>(this App app, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, bool> condition)
@@ -828,11 +828,11 @@ public static class ConditionExtensions
 	{
 		var p1 = new T1(); var p2 = new T2(); var p3 = new T3(); var p4 = new T4(); var p5 = new T5(); var p6 = new T6(); var p7 = new T7(); var p8 = new T8(); var p9 = new T9(); var p10 = new T10(); var p11 = new T11(); var p12 = new T12(); var p13 = new T13(); var p14 = new T14(); var p15 = new T15(); var p16 = new T16();
 		p1.Initialize(app); p2.Initialize(app); p3.Initialize(app); p4.Initialize(app); p5.Initialize(app); p6.Initialize(app); p7.Initialize(app); p8.Initialize(app); p9.Initialize(app); p10.Initialize(app); p11.Initialize(app); p12.Initialize(app); p13.Initialize(app); p14.Initialize(app); p15.Initialize(app); p16.Initialize(app);
-		return _ =>
+		return new RunCondition(() =>
 		{
 			p1.Fetch(app); p2.Fetch(app); p3.Fetch(app); p4.Fetch(app); p5.Fetch(app); p6.Fetch(app); p7.Fetch(app); p8.Fetch(app); p9.Fetch(app); p10.Fetch(app); p11.Fetch(app); p12.Fetch(app); p13.Fetch(app); p14.Fetch(app); p15.Fetch(app); p16.Fetch(app);
 			return condition(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16);
-		};
+		}, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16).Holds;
 	}
 
 }

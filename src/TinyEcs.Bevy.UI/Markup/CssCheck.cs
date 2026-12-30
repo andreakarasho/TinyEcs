@@ -48,7 +48,7 @@ internal static class CssCheck
 			case Prop.Opacity: return CssValue.SplitNumber(v, out _, out var unit) && unit is "" or "%";
 			case Prop.ScrollbarWidth: return In(v, "auto thin none") || CssValue.Px(v, Any, out _);
 			case Prop.ScrollbarColor: return v == "auto" || CssValue.Words(value) is { Count: 2 } bar && bar.TrueForAll(Colour);
-			case Prop.FontSize: return CssValue.FontSize(v, 16, 16, out _);
+			case Prop.FontSize: return CssValue.FontSize(v, 16, 16, default, out _);
 			case Prop.FontWeight: return In(v, "normal bold bolder lighter") || int.TryParse(v, out _);
 			case Prop.FontStyle: return In(v, "normal italic oblique");
 			case Prop.LineHeight: return v == "normal" || CssValue.SplitNumber(v, out _, out var lu) && (lu is "" or "%" || Len(v));

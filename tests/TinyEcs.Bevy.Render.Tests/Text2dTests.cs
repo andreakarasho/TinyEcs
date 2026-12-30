@@ -546,6 +546,29 @@ public class Text2dDrawTests : IDisposable
 		Assert.Equal(left.Item3, third);
 	}
 
+	// Its first line fills the box too, and does not begin where a shorter one would.
+	[GpuTheory]
+	[InlineData("\u200FH H H H H\nH H")]
+	[InlineData("\u202EH H H H H\u202C\nH H")]
+	public void JustifiedLinesFromTheRightStayInTheirBox(string value)
+	{
+		var text = Spawn(new("H H H H H\nH H") { Justify = Justify.Justified }).Set(new TextBounds { Width = 60 });
+		Frame();
+		var (box, first) = (text.Get<TextLayoutInfo>().Written, Words(2));
+		text.Get<Text2d>().Value = value;
+		Frame();
+		Assert.Equal(box, text.Get<TextLayoutInfo>().Written);
+		var turned = Words(2);
+		Assert.Equal(first.Length, turned.Length);
+		Assert.InRange(turned[0].From - first[0].From, -1, 1);
+		Assert.InRange(turned[^1].To - first[^1].To, -1, 1);
+
+		// A word that is cut has no space to widen: it stays at the right.
+		text.Get<Text2d>().Value = "\u200FHHHHHHHH";
+		Frame();
+		Assert.InRange(Words(2)[^1].To, 58, 61);
+	}
+
 	// The spaces of all runs are widened alike, and a word that is cut has none.
 	[GpuFact]
 	public void JustifiedSpansAndCutWords()

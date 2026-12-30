@@ -176,11 +176,14 @@ public sealed partial class MarkupDocuments
 		return true;
 	}
 
+	/// Nothing makes boxes for what is in it.
+	private static bool HasNoChildren(Element e) => HtmlParser.Void.Contains(e.Dom.Tag) || e.Dom.Tag == "textarea";
+
 	/// <summary>Replaces what earlier calls and clones put under the element with this markup. Its ids register like
-	/// the page's own.</summary>
+	/// the page's own. False for an element that has no children, as an `input`.</summary>
 	public bool SetHtml(ulong handle, string html)
 	{
-		if (Find(handle) is not { } e)
+		if (Find(handle) is not { } e || HasNoChildren(e))
 			return false;
 		ClearClones(handle);
 		foreach (var n in HtmlParser.ParseFragment(html))
@@ -195,11 +198,11 @@ public sealed partial class MarkupDocuments
 	}
 
 	/// <summary>Clones the content of `template id=template` to the end of <paramref name="container"/>; returns the
-	/// clone's first element, 0 without such a template. Ids inside a template aren't registered: find the clone's
+	/// clone's first element, 0 without such a template or in an element that has no children. Ids inside a template aren't registered: find the clone's
 	/// parts with <see cref="Part"/>.</summary>
 	public ulong CloneTemplate(ulong container, string template)
 	{
-		if (Find(container) is not { } e)
+		if (Find(container) is not { } e || HasNoChildren(e))
 			return 0;
 		if (!e.Page.Templates.TryGetValue(template, out var t))
 		{

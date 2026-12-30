@@ -87,7 +87,7 @@ public sealed class ThreadedSystemExecutor : SystemExecutor, IDisposable
 	private bool _partsBusy;
 
 	// The batch in progress, for _runSystem.
-	private List<SystemDescriptor>? _batch;
+	private readonly List<SystemDescriptor> _batch = [];
 	private TinyEcs.World? _world;
 
 	public ThreadedSystemExecutor() : this(ParallelSystemExecutor.DefaultWorkers)
@@ -113,31 +113,51 @@ public sealed class ThreadedSystemExecutor : SystemExecutor, IDisposable
 			}
 			else
 			{
-				foreach (var descriptor in batch)
-					descriptor.EvaluateSets(world);
-				_batch = batch;
-				_world = world;
-				try
-				{
-					// The batch is conflict-free: that is the invariant of BuildOneBatch.
-					(_pool ??= new ParallelSystemExecutor(_workers, "tinyecs-worker")).Run(_runSystem, batch.Count);
-				}
-				finally
-				{
-					// This has a finalizer, which would keep the world of a dropped app for one more collection.
-					_batch = null;
-					_world = null;
-				}
+				RunBatch(batch, world);
 			}
 		}
 	}
 
-	private void RunSystem(int index, int count)
+	private void RunBatch(List<SystemDescriptor> batch, TinyEcs.World world)
 	{
-		var descriptor = _batch![index];
-		if (descriptor.ShouldRun(_world!))
-			descriptor.RunProfiled(_world!);
+		var observers = world.GetObserverState();
+		_world = world;
+		try
+		{
+			// Here, not on the workers: a condition may read what a system of the batch writes.
+			foreach (var descriptor in batch)
+			{
+				if (!descriptor.ShouldRun(world))
+					continue;
+				_batch.Add(descriptor);
+				if (descriptor.System is ParameterizedSystem system)
+					system.KeepsCommands = true;
+			}
+			observers.KeepsSpawned = true;
+			// The batch is conflict-free: that is the invariant of BuildOneBatch.
+			if (_batch.Count > 1)
+				(_pool ??= new ParallelSystemExecutor(_workers, "tinyecs-worker")).Run(_runSystem, _batch.Count);
+			else if (_batch.Count == 1)
+				_batch[0].RunProfiled(world);
+		}
+		finally
+		{
+			try
+			{
+				world.TellSpawned();
+				foreach (var descriptor in _batch)
+					descriptor.ApplyKept(world);
+			}
+			finally
+			{
+				// This has a finalizer, which would keep the world of a dropped app for one more collection.
+				_batch.Clear();
+				_world = null;
+			}
+		}
 	}
+
+	private void RunSystem(int index, int count) => _batch[index].RunProfiled(_world!);
 
 	internal override int Threads => _workers + 1;
 

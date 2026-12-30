@@ -1689,4 +1689,28 @@ public class UiTextFieldTests
 			return true;
 		}
 	}
+
+	[Theory]
+	[InlineData("text")]
+	[InlineData("masked")]
+	[InlineData("lines")]
+	public void A_read_only_field_keeps_its_text(string kind)
+	{
+		var app = MakeApp();
+		var field = kind == "lines" ? SpawnWrapped(app, "abc", 180).Glyph : SpawnField(app, "abc", masked: kind == "masked");
+		app.GetWorld().Set(field, new ReadOnlyText());
+		app.Update();
+		app.GetResource<InputFocus>().Entity = field;
+		app.Update();
+		var edit = app.GetResource<ActiveTextEdit>();
+		SetCaret(edit, 1);
+		Type(app, "Z");
+		PressKey(app, KeyCode.Delete);
+		app.Update();
+		Assert.Equal(("abc", "abc"), (TextOf(app, field, kind), edit.Value));
+		app.GetWorld().Entity(field).Unset<ReadOnlyText>();
+		SetCaret(edit, 3);
+		Type(app, "d");
+		Assert.Equal("abcd", TextOf(app, field, kind));
+	}
 }

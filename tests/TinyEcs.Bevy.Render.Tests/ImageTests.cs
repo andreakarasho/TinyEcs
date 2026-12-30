@@ -76,6 +76,30 @@ public class ImageTests
 		Assert.Single(image.Writes); // the first is covered
 	}
 
+	// They would pile up for as long as somebody writes to it.
+	[Theory]
+	[InlineData(100_000, false)]
+	[InlineData(64, true)]
+	public void NothingWaitsForAnImageThatTheGpuDoesNotTake(int width, bool isLost)
+	{
+		var device = new BlankDevice();
+		var app = new App(new World(), ThreadingMode.Single).SetErrorHandler((_, _) => { });
+		app.AddPlugin(new RenderPlugin { Device = device });
+		var images = app.GetResource<Assets<Image>>();
+		var atlas = images.Add(new Image { Width = width, Height = 64, Data = null });
+		app.Update();
+		if (isLost)
+			device.Errors.Lost = "gone";
+		for (var i = 0; i < 10; i++)
+		{
+			images.GetMut(atlas).Write(RectInt.FromSize(0, 0, 8, 8), new byte[256]);
+			app.Update();
+		}
+		Assert.True(images.TryGet(atlas, out var image));
+		Assert.InRange(image.Writes.Count, 0, 1);
+		app.GetResource<RenderApp>().Dispose();
+	}
+
 	[Fact]
 	public void WriteGoesIntoTheDataWhenThereIsSome()
 	{

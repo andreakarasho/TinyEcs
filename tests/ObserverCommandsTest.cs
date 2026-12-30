@@ -93,4 +93,36 @@ public class ObserverCommandsTests
 
 		Assert.Equal([1, 2, 3, 10, 10], seen);
 	}
+
+	private struct Ping;
+
+	[Fact]
+	public void An_observer_may_add_another_one_for_the_same_trigger()
+	{
+		var app = new App(ThreadingMode.Single);
+		var log = new List<string>();
+		var entity = app.GetWorld().Entity().ID;
+		app.AddObserver<On<Ping>, Commands>((_, commands) =>
+		{
+			log.Add("global");
+			if (log.Count == 1)
+			{
+				app.AddObserver<On<Ping>>(_ => log.Add("new global"));
+				commands.Entity(entity).Observe<On<Ping>>(_ => log.Add("new tied"));
+			}
+		});
+		app.AddSystem((Commands commands) => commands.Entity(entity).Observe<On<Ping>, Commands>((_, inner) =>
+		{
+			log.Add("tied");
+			if (!log.Contains("new tied 2") && log.Count < 4)
+				inner.Entity(entity).Observe<On<Ping>>(_ => log.Add("new tied 2"));
+		})).InStage(Stage.Startup).Build();
+		app.AddSystem((Commands commands) => commands.Entity(entity).EmitTrigger(new Ping())).InStage(Stage.Update).Build();
+		app.Update();
+		Assert.DoesNotContain("new tied 2", log); // it was not there when the trigger was sent
+		app.Update();
+		Assert.Contains("new global", log);
+		Assert.Contains("new tied", log);
+		Assert.Contains("new tied 2", log);
+	}
 }

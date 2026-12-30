@@ -385,4 +385,31 @@ public class UiRelayoutGateTests
 				hovered++;
 		Assert.Equal(0, hovered);
 	}
+
+	[Fact]
+	public void ClipToParent_given_or_taken_lays_out_again()
+	{
+		var app = new App(new World(), ThreadingMode.Single);
+		app.AddPlugin(new UiPlugin { LogicalSize = new Vector2(800, 600) });
+		var w = app.GetWorld();
+		var clip = w.Entity().Set(WidgetRig.Box(100, 100) with { Overflow = Overflow.Clip }).Set(new BackgroundColor(UiColor.White));
+		var kid = w.Entity().Set(WidgetRig.Box(0, 0, 500, 50)).Set(new BackgroundColor(UiColor.White));
+		w.AddChild(clip.ID, kid.ID);
+		var ctx = Settle(app);
+		int Scissors()
+		{
+			var n = 0;
+			foreach (ref readonly var c in ctx.LastCommands)
+				n += c.CommandType == RenderCommandType.ScissorStart ? 1 : 0;
+			return n;
+		}
+
+		var before = Scissors();
+		kid.Set<ClipToParent>();
+		Settle(app);
+		Assert.Equal(before + 1, Scissors());
+		kid.Unset<ClipToParent>();
+		Settle(app);
+		Assert.Equal(before, Scissors());
+	}
 }

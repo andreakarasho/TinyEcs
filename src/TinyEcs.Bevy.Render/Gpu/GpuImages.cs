@@ -207,6 +207,7 @@ public sealed class GpuImages : IDisposable
 		if (Problem(source) is { } problem)
 		{
 			_device.Errors.Add(NameOf(handle), problem);
+			source.DropWrites(); // they would pile up
 			Remove(handle);
 			return;
 		}

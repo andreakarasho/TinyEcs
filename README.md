@@ -700,6 +700,20 @@ the current SDK"). A host that itself runs as a wasm guest (no embedded wasmtime
 relayed over the FlatBuffers wire in `abi/mod-abi.fbs` (`ModRelayBackend` + `ModAbiRunner`) to its
 native host, which runs the component mods.
 
+### What a mod can and cannot do
+
+A mod reaches the components, resources, events and functions that the host registers, and the files of its
+own folder, which it may also write. Its `mod.json` cannot name a module outside of that folder.
+
+- One call into a mod takes at most `ModdingConfig.MaxCallTime` (5 seconds), and its memory grows to at most
+  `ModdingConfig.MaxMemory` (1 GB). A mod that traps ten times is disabled.
+- It never changes an entity of another mod or one with `ModHidden`, nor a component registered as read-only.
+  `ModHostContext.HostEntityWritable` says which of the host's own entities it may change: all, unless it is set.
+- Systems and observers are declared in `setup` only.
+
+These limits stop a mod that is broken, not every one that means harm: a mod can still sleep in a system call,
+use its full time in every call, spawn entities without end, or fill the disk. Install only mods you trust.
+
 ### Packed columns
 
 Wasmtime converts every element of a list that crosses between host and mod, and one of a single byte

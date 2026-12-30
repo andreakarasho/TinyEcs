@@ -525,6 +525,21 @@ namespace TinyEcs.Tests
 				world.EndDeferred();
 			}
 		}
+
+        [Fact]
+        public void A_deferred_block_that_throws_leaves_the_world_as_usual()
+        {
+            using var world = new World();
+            var entity = world.Entity();
+            Assert.Throws<InvalidOperationException>(() => world.Deferred(w =>
+            {
+                w.Set(entity.ID, new Number { Value = 1 });
+                throw new InvalidOperationException();
+            }));
+            Assert.False(world.IsDeferred);
+            Assert.Equal(1, entity.Get<Number>().Value);
+            entity.Unset<Number>();
+            Assert.False(entity.Has<Number>());
+        }
     }
 }
-
