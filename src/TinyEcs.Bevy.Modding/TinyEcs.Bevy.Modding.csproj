@@ -121,7 +121,7 @@ $(_ModAbi)</_DerivedModAbi>
   </Target>
 
   <!-- Component-model (wasm32-wasip2) mod backend, Component/ComponentModBackend.cs: the
-       wasmtime-dotnet fork (external/wasmtime-dotnet, branch main). Its
+       wasmtime-dotnet fork (external/wasmtime-dotnet, branch component-model). Its
        assembly (WasmtimeCm.Dotnet) and native (wasmtime-cm.*) are renamed so it loads
        side by side with the upstream Wasmtime NuGet a host may also reference, but it
        keeps the `Wasmtime` namespace — hence the extern alias: inside this lib the fork
