@@ -44,6 +44,28 @@ public class KeptTreeTests
     }
 
     [Fact]
+    public void leaves_beside_a_float_keep_their_cache()
+    {
+        int measured = 0;
+        LayoutOutput Measure(LayoutInput inputs, NodeId node, object? context, Style style)
+        {
+            measured++;
+            return LayoutOutput.FromOuterSize(new Size<float>(inputs.KnownDimensions.Width ?? 50f, 10f));
+        }
+
+        TaffyTree tree = new();
+        NodeId floated = tree.NewLeaf(new Style { Display = Display.Block, Float = Float.Left, Size = Size.FromLengths(20f, 20f) });
+        NodeId changed = tree.NewLeaf(Block());
+        NodeId root = tree.NewWithChildren(Block(), floated, tree.NewLeaf(Block()), changed, tree.NewLeaf(Block()));
+        tree.ComputeLayoutWithMeasure(root, Space, Measure);
+
+        measured = 0;
+        tree.MarkDirty(changed);
+        tree.ComputeLayoutWithMeasure(root, Space, Measure);
+        Assert.Equal(1, measured);
+    }
+
+    [Fact]
     public void former_grid_places_absolute_boxes_as_a_flex_container()
     {
         static Style Container(Display display) => new()

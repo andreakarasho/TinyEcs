@@ -453,7 +453,7 @@ internal sealed class TaffyView<TNodeContext> : ILayoutContainingBlock, ICacheTr
         // Taffy's cache knows nothing of the floats that a block shares with its siblings: not those before it, nor those
         // that it adds for the ones after it.
         TaffyTree<TNodeContext>.NodeData shared = Node(nodeId);
-        if (shared.SharesFloats || blockCtx is not null && blockCtx.HasFloats())
+        if (shared.Children.Count > 0 && (shared.SharesFloats || blockCtx is not null && blockCtx.HasFloats()))
         {
             shared.Cache.Clear();
         }
